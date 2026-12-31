@@ -611,7 +611,7 @@ def plan_damage(
         return _skipped(
             base,
             f"{damage} The repair found nothing to change in the file as it is now; "
-            "audit it again (Tools > Integrity audit), then apply it again.",
+            "check it again (Tools > Audio files > Integrity check), then apply it again.",
         )
     return DamagePlan(path=path, findings=texts, codes=codes, steps=tuple(steps))
 
@@ -697,7 +697,7 @@ def _plan_step(
         return None, (
             f"FLAC repair would keep only the audio that still decodes: {dropped:,} samples "
             f"({seconds} s) are already lost, so it is not run automatically. Run it yourself "
-            "from Tools > FLAC repair if that loss is acceptable, then apply again."
+            "from Tools > Audio files > Repair files if that loss is acceptable, then apply again."
         )
     method = str(plan.get("method"))
     if _audio_unproven(plan):
@@ -705,7 +705,8 @@ def _plan_step(
             "FLAC repair would encode this file again, but its audio does not match the checksum "
             "stored in the file (or it has none), so some of the audio may already be damaged. It "
             "is not run automatically. Listen to the file or compare it with a backup, run the "
-            "repair yourself from Tools > FLAC repair if it sounds right, then apply again."
+            "repair yourself from Tools > Audio files > Repair files if it sounds right, then "
+            "apply again."
         )
     text = (
         "Repair: fix the FLAC metadata chain (every frame and tag kept)"

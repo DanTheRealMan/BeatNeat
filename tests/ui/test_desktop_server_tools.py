@@ -79,7 +79,8 @@ def test_conversion_routes_its_preview_and_run_through_the_same_client():
     calls = []
 
     class Server:
-        def call(self, operation, arguments):
+        def call(self, operation, arguments, *, timeout):
+            assert timeout >= 600, "a plan reads every file"
             calls.append((operation, arguments))
             return {"confirmation_id": "held"}
 

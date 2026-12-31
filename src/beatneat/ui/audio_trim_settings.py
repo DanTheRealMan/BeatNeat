@@ -7,6 +7,7 @@ from typing import Any, Final
 from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QSpinBox, QWidget
 
 from beatneat.config import UserSettings
+from beatneat.ui.exact_values import show_number
 from beatneat.ui.settings_workspace import set_search_terms
 
 ROWS: Final = {
@@ -46,14 +47,14 @@ class AudioTrimSettingsGroup:
             form.addRow(ROWS[name][0], widget)
 
     def set_values(self, settings: UserSettings) -> None:
-        self.silence.setValue(settings.audio_trim_silence_seconds)
-        self.keep.setValue(settings.audio_trim_keep_seconds)
+        show_number(self.silence, settings.audio_trim_silence_seconds)
+        show_number(self.keep, settings.audio_trim_keep_seconds)
         self.level.setValue(settings.audio_trim_silence_level_db)
 
     def values(self) -> dict[str, Any]:
         return {
-            "audio_trim_silence_seconds": round(self.silence.value(), 1),
-            "audio_trim_keep_seconds": round(self.keep.value(), 1),
+            "audio_trim_silence_seconds": self.silence.value(),
+            "audio_trim_keep_seconds": self.keep.value(),
             "audio_trim_silence_level_db": self.level.value(),
         }
 

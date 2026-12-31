@@ -238,7 +238,7 @@ def test_analyze_named_files_reuses_the_cache(library: Any, tmp_path: Path) -> N
     assert headers["profiles"][0]["status"] == "header_only" and not headers["decode"]
     with pytest.raises(ValueError, match="audio file"):
         service.analyze_audio_quality([tmp_path / "notes.txt"])
-    with pytest.raises(ValueError, match="1-256"):
+    with pytest.raises(ValueError, match="Choose at least one file"):
         service.analyze_audio_quality([])
 
 

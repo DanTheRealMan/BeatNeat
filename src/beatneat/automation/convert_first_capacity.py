@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from beatneat.application.recovery_reservation import CONVERSION, ROLLBACK, TAG
+from beatneat.application.recovery_reservation import CONVERSION, COVER, ROLLBACK, TAG
 
 if TYPE_CHECKING:
     from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
@@ -52,6 +52,7 @@ class ConvertFirstNeed:
     converted_files: int = 0
     original_bytes: int = 0
     estimated_bytes: int = 0
+    cover_sizes: tuple[int, ...] = ()
 
     @property
     def extra_files(self) -> int:
@@ -69,7 +70,10 @@ class ConvertFirstNeed:
     def planned(self, backup_count: int, backup_bytes: int) -> tuple[int, int]:
         """``(files, bytes)`` the Apply's check reserves for these tag backups."""
 
-        return backup_count + self.extra_files, backup_bytes + self.extra_bytes
+        return (
+            backup_count + self.extra_files + len(self.cover_sizes),
+            backup_bytes + self.extra_bytes + sum(self.cover_sizes),
+        )
 
     def parts(self, backup_count: int, backup_bytes: int) -> dict[str, tuple[int, int]]:
         """The same room as the Apply's reservation's parts."""
@@ -78,6 +82,7 @@ class ConvertFirstNeed:
             TAG: (backup_count, backup_bytes + self.estimated_bytes - self.original_bytes),
             CONVERSION: (self.converted_files, self.original_bytes),
             ROLLBACK: (self.converted_files, self.estimated_bytes),
+            **({COVER: (len(self.cover_sizes), sum(self.cover_sizes))} if self.cover_sizes else {}),
         }
 
 

@@ -13,6 +13,8 @@ folder that is better than its class's album copy is kept too (``class_copy_kept
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from beatneat.domain import audio_quality as aq
@@ -194,6 +196,37 @@ def test_no_transcode_signs_where_the_clean_copies_have_them_earns_the_repair() 
     assert _rank(copies, transcode_only)[BETTER].repair == "transcode"
     off = aq.QualitySettings(repair_over_transcode=False, repair_bitrate_steps=6)
     assert aq.repair_reasons(views, off) == {}
+    assert _rank(copies, off)[WORSE].kept
+
+
+@pytest.mark.parametrize("settings", [DETAILED, REPAIRED_BASIC], ids=["detailed", "basic"])
+def test_a_wrong_length_in_the_header_is_no_damage_but_errors_while_playing_are(
+    settings: aq.QualitySettings,
+) -> None:
+    """0.9.10: both songs were decoded whole. Only what is wrong with the sound comes before the
+    bit rate. What a repair fixes without touching the sound follows the setting."""
+
+    whole = aq.DecodedFacts(seconds=180.0, decoded_seconds=180.0, decode_errors=0)
+    low = _copy(WORSE, kbps=128, decoded=whole)
+    header = _copy(BETTER, kbps=320, integrity="repairable", decoded=whole)
+    kept = _rank([header, low], settings)
+    assert kept[BETTER].kept and kept[BETTER].repair == "bitrate"
+    assert kept[WORSE].successor == BETTER and kept[BETTER].repair_planned
+    for damage in ({"decode_errors": 10}, {"decode_errors": 1}, {"decoded_seconds": 120.0}):
+        for integrity in ("repairable", "pass", "not_checked"):
+            noisy = replace(header, integrity=integrity)
+            noisy = replace(noisy, quality=replace(noisy.quality, decoded=replace(whole, **damage)))
+            ranked = _rank([noisy, low], settings)
+            assert ranked[WORSE].kept and ranked[WORSE].repair is None, (damage, integrity)
+
+
+def test_the_setting_that_prefers_a_copy_without_a_repair_is_obeyed() -> None:
+    whole = aq.DecodedFacts(seconds=180.0, decoded_seconds=180.0, decode_errors=0)
+    copies = [
+        _copy(BETTER, kbps=320, integrity="repairable", decoded=whole),
+        _copy(WORSE, kbps=128, decoded=whole),
+    ]
+    assert _rank(copies, OLD)[WORSE].kept
 
 
 def test_lossless_always_comes_before_lossy_whatever_its_integrity() -> None:

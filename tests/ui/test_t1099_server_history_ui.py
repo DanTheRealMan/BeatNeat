@@ -80,7 +80,7 @@ def test_full_auto_previews_only_servers_in_scope(qtbot, tmp_path):
     problems = " ".join(spec.problems)
     assert "Jellyfin" in problems and "Emby" not in problems and "Review" in problems
     panel = window.library_page.full_auto_decision_panel
-    summary = "1 song waits in Review to protect history in Jellyfin."
+    summary = "1 song left out to protect history in Jellyfin."
     panel.set_finished({"count": 1, "media_server_summary": summary})
     assert panel.summary_label.text().count(summary) == 1
 
@@ -174,5 +174,5 @@ def test_continued_server_run_reports_all_held_songs_once(tmp_path, monkeypatch)
     assert summary["media_server_review_count"] == 2
     assert (
         summary["media_server_summary"]
-        == "2 songs wait in Review to protect history in Jellyfin and Emby."
+        == "2 songs left out to protect history in Jellyfin and Emby."
     )

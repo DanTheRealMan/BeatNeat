@@ -5,15 +5,21 @@ composition of a recording refusal. Never translate a substring of arbitrary pro
 """
 
 import re
+from collections.abc import Iterable
+from pathlib import Path
 
 from beatneat.application.companion_files import COMPANION_PATH_HOLD
 from beatneat.audio.media import is_supported_media_path
 from beatneat.messages import Message, viewing_draft
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as words
+from beatneat.ui.messages_pages import REVIEW_LOOKING_UP
+from beatneat.ui.messages_tools_audio import INTEGRITY_CHECK_CHANGED
 
 _RECORDING = {
     item.text: item
     for item in (
+        INTEGRITY_CHECK_CHANGED,
         words.JOINSTATUS_PENDING,
         words.JOINSTATUS_PENDING_LENGTH,
         words.JOINSTATUS_UNKNOWN,
@@ -31,12 +37,14 @@ _RECORDING = {
 _EXACT = {
     item.text: item
     for item in (
+        REVIEW_LOOKING_UP,
         words.JOINSTATUS_REJECTED,
         words.JOINSTATUS_UNREADABLE,
         words.JOINSTATUS_ALBUM_FILE,
         words.JOINSTATUS_ALBUM_MEMBERS,
         words.JOINSTATUS_ALBUM_BUSY,
         words.JOINSTATUS_MOVED,
+        pages.REVIEW_LOOKING_UP,
         words.JOINSTATUS_PROPOSAL,
         words.JOINSTATUS_REVIEW,
         words.JOINSTATUS_AGAIN,
@@ -178,6 +186,23 @@ def left_out(name: str, reason: str, *, stays_in_review: bool = False) -> str:
         )
     detail = display_status(reason.removeprefix(f"{name}: "))
     return words.JOINSTATUS_LEFT(reason=words.JOINSTATUS_NAMED(name=name, reason=detail))
+
+
+def not_approved_lines(not_approved: Iterable[tuple[Path, str]]) -> tuple[str, ...]:
+    """0.9.10: the tracks an Approve & Apply did not approve: one line for each reason, with
+    their number and the first names."""
+
+    names: dict[str, list[str]] = {}
+    for path, reason in not_approved:
+        names.setdefault(reason, []).append(path.name)
+    return tuple(
+        words.JOINSTATUS_NOT_APPROVED(
+            n=len(found),
+            names=", ".join(found if len(found) <= 3 else (*found[:3], "…")),
+            reason=display_status(reason).rstrip().rstrip("."),
+        )
+        for reason, found in names.items()
+    )
 
 
 def recording_progress(kind: str, done: object, total: object, text: str) -> str:

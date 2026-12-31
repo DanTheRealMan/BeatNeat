@@ -411,7 +411,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "The default of eight at once overlaps the latency waits of a large audit's tens of "
             "thousands of existence checks on retained copies and rating-frame reads of removed "
-            "copies in managed recovery. Each recovery file's frames are kept for the server's "
+            "copies in the recovery folder. Each recovery file's frames are kept for the server's "
             "lifetime."
         ),
         options=(

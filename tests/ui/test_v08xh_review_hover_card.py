@@ -21,6 +21,7 @@ import pytest
 from mutagen.id3 import ID3, TIT2, TPE1
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QStandardItem, QStandardItemModel
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QTableView, QToolTip, QVBoxLayout, QWidget
 
 from beatneat.config import UserSettings
@@ -388,6 +389,41 @@ def _move(window: _Window, row: int) -> None:
     QApplication.sendEvent(viewport, event)
 
 
+def test_hover_distinguishes_undone_from_applied(qtbot: Any) -> None:
+    window, controller, _ = _controller(qtbot, delay=1)
+    window.items[1] = _item(1, candidate_status="applied", apply_undone=True)
+    window.items[2] = _item(2, candidate_status="applied")
+    _move(window, 1)
+    qtbot.waitUntil(lambda: controller.card_visible)
+    assert controller.card.content.state_word == "Undone"
+    assert selection_summary(window.items[1:3], {}) == ("1 applied · 1 undone",)
+
+
+@pytest.mark.parametrize("row", [9, 10, 11])
+def test_tall_card_scrolls_clear_of_its_row(qtbot: Any, row: int) -> None:
+    from PySide6.QtWidgets import QScrollArea
+
+    window, controller, _ = _controller(qtbot, delay=1)
+    window.resize(1080, 680)
+    window.table.verticalHeader().setDefaultSectionSize(32)
+    controller.cache.put(f"candidate-{row}", _document(reasons=_REASONS))
+    _move(window, row)
+    qtbot.waitUntil(lambda: controller.card_visible)
+    card = controller.card
+    rect = window.table.visualRect(window.table.model().index(row, 0))
+    rect.moveTopLeft(window.table.viewport().mapTo(window, rect.topLeft()))
+    assert window.rect().contains(card.geometry())
+    assert card.geometry().bottom() < rect.top() or card.y() > rect.bottom()
+    scroll = card.findChild(QScrollArea)
+    assert scroll is not None
+    bar = scroll.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0)
+    bar.setValue(bar.maximum())
+    assert bar.value() > 0 and card.isVisible()
+    qtbot.keyClick(window.table, Qt.Key.Key_Escape)
+    assert not card.isVisible()
+
+
 def test_the_card_appears_after_the_delay_and_esc_closes_it(qtbot: Any) -> None:
     window, controller, builds = _controller(qtbot)
     # 0.8.65: twice the half second of before.
@@ -407,6 +443,35 @@ def test_the_card_appears_after_the_delay_and_esc_closes_it(qtbot: Any) -> None:
         QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier),
     )
     assert not controller.card_visible
+
+
+def test_a_key_closes_the_card_and_the_resting_pointer_does_not_bring_it_back(qtbot: Any) -> None:
+    """0.9.10: with the arrows the card covered the details and told of another song."""
+
+    window, controller, builds = _controller(qtbot, delay=10)
+
+    def press(key: Qt.Key) -> None:
+        for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            QApplication.sendEvent(
+                window.table, QKeyEvent(kind, key, Qt.KeyboardModifier.NoModifier)
+            )
+
+    _move(window, 2)
+    qtbot.waitUntil(lambda: controller.card_visible, timeout=5_000)
+    press(Qt.Key.Key_Shift)
+    assert controller.card_visible  # a held key alone does nothing
+    press(Qt.Key.Key_Down)
+    assert not controller.card_visible
+    _move(window, 2)
+    qtbot.wait(100)
+    assert not controller.card_visible and len(builds.calls) == 1
+    # A key also stops a card that is about to come; another song under the pointer brings one.
+    _move(window, 3)
+    press(Qt.Key.Key_Down)
+    qtbot.wait(100)
+    assert not controller.card_visible
+    _move(window, 4)
+    qtbot.waitUntil(lambda: controller.card_visible, timeout=5_000)
 
 
 def test_scrolling_closes_the_card(qtbot: Any) -> None:
@@ -591,6 +656,34 @@ def _library(tmp_path: Path) -> SessionFactory:
             IdentificationReviewRepository(session).replace_candidates(path, (proposal,))
             session.commit()
     return factory
+
+
+@pytest.mark.parametrize("size", [(1080, 680), (1483, 891)])
+def test_hover_leaves_the_whole_review_row_visible(
+    qtbot: Any, tmp_path: Path, size: tuple[int, int]
+) -> None:
+    window = MainWindow(_library(tmp_path), user_settings=UserSettings())
+    qtbot.addWidget(window)
+    window.resize(*size)
+    window.show()
+    window.navigation.setCurrentRow(Workspace.REVIEW)
+    window.review_queue_controller.reload_review_queue()
+    page = window.review_page
+    table = page.review_table
+    row = 2
+    qtbot.waitUntil(lambda: table.isVisible() and table.model().rowCount() == 3)
+    assert table.isColumnHidden(0)
+    cell = table.visualRect(table.model().index(row, 2))
+    assert table.viewport().rect().contains(cell.center())
+    QTest.mouseMove(table.viewport(), cell.center())
+    qtbot.waitUntil(lambda: page.review_hover.card_visible, timeout=10_000)
+    assert page.review_hover.hovered_row == row
+    card = page.review_hover.card.geometry()
+    top = table.viewport().mapTo(window, QPoint(0, table.rowViewportPosition(row)))
+    band = QRect(top, QSize(table.viewport().width(), table.rowHeight(row)))
+    assert window.rect().contains(card)
+    assert not card.intersects(band), (card, band)
+    window.close()
 
 
 def test_a_review_row_shows_its_card_from_the_database(qtbot: Any, tmp_path: Path) -> None:

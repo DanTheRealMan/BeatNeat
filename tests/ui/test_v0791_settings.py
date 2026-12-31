@@ -17,6 +17,7 @@ from tests.ui.test_v0784_curation_rule_settings import _form_row, _window
 from beatneat.application.settings_profile import V0791_PROFILE_FIELDS
 from beatneat.config import UserSettings
 from beatneat.db.models import InventoryRecordModel
+from beatneat.db.repositories import normalize_path
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.ui.curation_rule_0790_settings import ROWS as RULINGS_1030
 from beatneat.ui.curation_rule_0791_settings import ROWS as ALL_ROWS
@@ -246,7 +247,7 @@ def test_the_desktop_approval_records_the_librarys_album_spelling(
             session.add(
                 InventoryRecordModel(
                     path=str(peer),
-                    normalized_path=str(peer).casefold().replace("\\", "/"),
+                    normalized_path=normalize_path(peer),
                     filename=peer.name,
                     size_bytes=1,
                     modified_time_ns=1,

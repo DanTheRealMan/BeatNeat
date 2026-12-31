@@ -289,39 +289,38 @@ def test_a_chosen_track_that_left_the_library_is_named(
 
 @pytest.mark.parametrize("kind", [NEW, FOLDER])
 @pytest.mark.parametrize("fingerprint", [True, False])
-def test_the_tracks_a_limited_run_does_not_take_are_counted(
+def test_the_tracks_a_run_did_not_get_to_are_counted(
     qtbot: Any,
     factory: SessionFactory,
     tmp_path: Path,
     held: list[Any],
-    monkeypatch: pytest.MonkeyPatch,
     kind: str,
     fingerprint: bool,
 ) -> None:
-    """The background server takes 256 tracks at a time: a folder of 300 is not done after them."""
+    """A run takes the whole choice. Two new answers still leave two songs to account for."""
 
     paths = [_track(factory, tmp_path / "Here" / f"{name}.mp3") for name in "abc"]
-    # An answer of before is one: only the others wait for the next run.
+    # A folder includes previously identified songs. The new tracks scope excludes them.
     old = _track(factory, tmp_path / "Here" / "0.mp3", identification_state="identified")
     bare = _track(factory, tmp_path / "Here" / "d.mp3", fingerprint=fingerprint)
     window = _window(qtbot, factory)
-    controller = window.identification_controller
-    monkeypatch.setattr(controller, "_run_limit", lambda: 2)
     page = _choose(window, kind, (*paths, old, bare))
-    left = "2 have not been checked."
+    left = "2 tracks have no answer yet; the list says why."
     if not fingerprint:
-        left = "1 needs a fingerprint first and is left out. 1 has not been checked."
+        left = f"{_NO_ANSWER} 1 needs a fingerprint first and is left out."
 
     page.research_button.click()
-    assert held[0]._paths == tuple(paths[:2])
+    previous = (old,) if kind == FOLDER else ()
+    ready = (*paths, bare) if fingerprint else tuple(paths)
+    assert held[0]._paths == (*previous, *ready)
     for path in paths[:2]:
         _set(factory, path, identification_state="unresolved", provider_lookup_state="no_match")
-    _finish(window, *paths[:2])
+    _finish(window, *previous, *paths[:2])
     _no_all_clear(page, left)
     assert page.steps.facts[PAGE_CHECK].text() == "2 not checked"
     if fingerprint:
-        # The next click takes the rest, and then every track has an answer.
-        page.research_button.click()
+        # Resume the unfinished run. A fresh folder check would include earlier answers.
+        window.identification_controller.resume_identification()
         assert held[1]._paths == (paths[2], bare)
         for path in held[1]._paths:
             _set(factory, path, identification_state="identified")

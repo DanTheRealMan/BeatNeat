@@ -30,7 +30,7 @@ from its reference row.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from html import escape
 from typing import cast
@@ -102,6 +102,10 @@ def info_button_name(control: str) -> str:
 
 
 def _summary(reference: SettingReference) -> str:
+    if reference.field == "notification_sounds":
+        from beatneat.ui.messages_pages import SOUNDS_DESCRIPTION
+
+        return SOUNDS_DESCRIPTION()
     return " ".join(reference.governs.split())
 
 
@@ -675,9 +679,36 @@ def install_setting_info(
     button only where ``row_has_info_button``.
     """
 
+    steps = setting_info_steps(
+        page,
+        tab,
+        open_details,
+        references,
+        previous_focus=previous_focus,
+        describe=describe,
+        buttons=buttons,
+        summaries=summaries,
+        lead=lead,
+    )
+    return tuple(button for button in steps if button is not None)
+
+
+def setting_info_steps(
+    page: QWidget,
+    tab: str | None,
+    open_details: Callable[[SettingInfoButton], None],
+    references: Iterable[SettingReference] = SETTINGS_REFERENCE,
+    *,
+    previous_focus: QWidget | None = None,
+    describe: bool = True,
+    buttons: bool = True,
+    summaries: bool = False,
+    lead: QWidget | None = None,
+) -> Iterator[SettingInfoButton | None]:
+    """Install one row per step, keeping the focus chain across turns."""
     form = page.layout()
     if not isinstance(form, QFormLayout):
-        return ()
+        return
     rows: dict[int, list[SettingReference]] = {}
     for reference in references:
         if tab is not None and reference.tab != tab:
@@ -692,11 +723,11 @@ def install_setting_info(
         if describe:
             describe_control(control, reference)
     if not buttons:
-        return ()
-    installed: list[SettingInfoButton] = []
+        return
     previous = previous_focus
     lead_placed = False
     for row in range(form.rowCount()):
+        added = None
         field = _row_field(form, row)
         label = form_row_widget(form, row, QFormLayout.ItemRole.LabelRole)
         if row in rows and isinstance(label, QLabel) and field is not None:
@@ -719,13 +750,13 @@ def install_setting_info(
                 if previous is not None:
                     QWidget.setTabOrder(previous, button)
                 previous = button
-                installed.append(button)
+                added = button
         # Rows built in separate turns can join Qt's focus chain in a different order.
         for target in () if field is None else _tab_targets(field):
             if previous is not None and previous is not target:
                 QWidget.setTabOrder(previous, target)
             previous = target
-    return tuple(installed)
+        yield added
 
 
 __all__ = [

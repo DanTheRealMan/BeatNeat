@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import json
 import socket
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from threading import Lock
+from typing import TYPE_CHECKING, Any, Final
+from weakref import WeakKeyDictionary
 
-from sqlalchemy import text
+from sqlalchemy import DateTime, bindparam, delete, select, text
 from sqlalchemy.orm import Session
 
 from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.models import AppSettingModel
 from beatneat.db.plex_repair_journal import (
     JournalEntry,
     JournalSpec,
@@ -24,7 +29,8 @@ from beatneat.db.plex_repair_journal import (
 from beatneat.process_alive import program_still_runs
 
 if TYPE_CHECKING:
-    from beatneat.application.playlist_file_transactions import PlaylistSwap
+    from beatneat.application.playlist_file_transactions import PlaylistSwaps, WithJournal
+    from beatneat.application.playlist_file_updates import PlaylistEdit
 
 
 FORMAT_CONVERSION_SPEC: Final = JournalSpec(
@@ -69,20 +75,183 @@ FORMAT_CONVERSION_SPEC: Final = JournalSpec(
 )
 
 
+# The states in which a file is not settled: what its newest event says decides how it stands.
+_NOT_SETTLED: Final = (
+    "STARTED",
+    "STAGED",
+    "RECOVERY_REQUIRED",
+    "UNDO_STARTED",
+    "UNDO_FAILED",
+)
+_RUN_EVENTS: Final = text(
+    "SELECT run_id, event_type, count(*) FROM format_conversion_events "
+    "WHERE run_id IN :runs GROUP BY run_id, event_type"
+).bindparams(bindparam("runs", expanding=True))
+_RUN_SOURCES: Final = text(
+    "SELECT source_path, occurred_at FROM format_conversion_events "
+    "WHERE run_id = :run AND event_index = 1 ORDER BY sequence"
+).columns(occurred_at=DateTime())
+_RUN_NOT_SETTLED: Final = (
+    text(
+        "SELECT event_type, occurred_at, payload_document FROM format_conversion_events AS event "
+        "WHERE run_id = :run AND event_type IN :states AND NOT EXISTS ("
+        "SELECT 1 FROM format_conversion_events AS later "
+        "WHERE later.conversion_id = event.conversion_id AND later.sequence > event.sequence)"
+    )
+    .bindparams(bindparam("states", expanding=True))
+    .columns(occurred_at=DateTime())
+)
+# A file whose original is gone, or whose copy of it could not be read, ends with its new version,
+# and its event says so.
+_RUN_UNSURE_ORIGINAL: Final = text(
+    "SELECT 1 FROM format_conversion_events WHERE run_id = :run AND event_type = 'COMMITTED' "
+    "AND (instr(payload_document, '\"original_gone\"') > 0 "
+    "OR instr(payload_document, '\"unread\"') > 0) LIMIT 1"
+)
+# The newest file of each run but the ones that are known, by the index of the runs.
+_OTHER_RUNS: Final = text(
+    "WITH RECURSIVE runs(run_id) AS (SELECT min(run_id) FROM format_conversion_events "
+    "UNION ALL SELECT (SELECT min(run_id) FROM format_conversion_events "
+    "WHERE run_id > runs.run_id) FROM runs WHERE runs.run_id IS NOT NULL) "
+    "SELECT conversion_id FROM format_conversion_events WHERE sequence IN ("
+    "SELECT (SELECT max(sequence) FROM format_conversion_events AS event "
+    "WHERE event.run_id = runs.run_id) FROM runs "
+    "WHERE runs.run_id IS NOT NULL AND runs.run_id NOT IN :known "
+    "ORDER BY 1 DESC LIMIT :limit) ORDER BY sequence DESC"
+).bindparams(bindparam("known", expanding=True))
+# The songs that a run began more than once, with every event of them in its order.
+_RUN_SONGS_AGAIN: Final = text(
+    "SELECT conversion_id, source_path, event_type FROM format_conversion_events "
+    "WHERE run_id = :run AND source_path IN (SELECT value FROM json_each(:again)) "
+    "ORDER BY sequence"
+)
+# How a song's entry ends that left its original at its place.
+_TAKEN_BACK: Final = frozenset({"FAILED", "UNDONE"})
+_RUNS_SINCE: Final = text(
+    "SELECT DISTINCT run_id FROM format_conversion_events WHERE sequence > :tip"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class FileInRun:
+    """A file of a run that is not settled, with what a journal entry says of how it stands."""
+
+    run_id: str
+    state: str
+    updated_at: datetime
+    outcome: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class ConversionRun:
+    """All files of one run of Audio leveling or Format conversion: how many ended ``written``,
+    ``undone`` or ``failed``, the ones that are not settled, one file of each folder in the order
+    they began, and the start. ``unsure_original``: a new version stands whose original is gone, or
+    could not be read when the row was written."""
+
+    files: int
+    ended: Mapping[str, int]
+    not_settled: tuple[FileInRun, ...]
+    folder_files: tuple[str, ...]
+    started_at: datetime
+    unsure_original: bool
+
+
+# A run of 10,000 files is counted again only after its journal has grown.
+_COUNTED_LOCK: Final = Lock()
+_COUNTED: Final[WeakKeyDictionary[Any, tuple[int, dict[str, ConversionRun]]]] = WeakKeyDictionary()
+
+
+def newest_file_of_other_runs(
+    sessions: SessionFactory, known: Iterable[str], *, limit: int
+) -> list[str]:
+    """The conversion that changed last in each of the newest runs besides the ``known`` ones."""
+
+    with sessions() as session:
+        return list(session.scalars(_OTHER_RUNS, {"known": sorted(known), "limit": limit}))
+
+
+def larger_runs(sessions: SessionFactory, read: Mapping[str, int]) -> dict[str, ConversionRun]:
+    """The runs that hold more files than ``read`` says of them, counted whole."""
+
+    with sessions() as session:
+        tip = int(session.scalar(text("SELECT max(sequence) FROM format_conversion_events")) or 0)
+        engine = session.get_bind()
+        with _COUNTED_LOCK:
+            counted_at, counted = _COUNTED.get(engine, (0, {}))
+        found = dict(counted) if counted_at <= tip else {}
+        if found and counted_at < tip:
+            for run in session.scalars(_RUNS_SINCE, {"tip": counted_at}):
+                found.pop(run, None)
+        events: dict[str, Counter[str]] = {run: Counter() for run in read if run not in found}
+        if events:
+            for run, event, count in session.execute(_RUN_EVENTS, {"runs": list(events)}):
+                events[run][event] = count
+        for run, seen in events.items():
+            # Also of a run that was read whole: a newer one may push it out of what is read.
+            found[run] = _counted_run(session, run, seen)
+    with _COUNTED_LOCK:
+        _COUNTED[engine] = (tip, found)
+    return {run: found[run] for run, files in read.items() if found[run].files > files}
+
+
+def _counted_run(session: Session, run: str, seen: Counter[str]) -> ConversionRun:
+    """Written, failed and undone come once at most in the events of a file. The other states can
+    come again (0.9.9: a later start settles what an earlier one could not), so those files are
+    read by their newest event, and only where the run has any."""
+
+    sources = session.execute(_RUN_SOURCES, {"run": run}).all()
+    seen = _count_without_replaced(session, run, seen, (path for path, _began in sources))
+    folders: dict[str, str] = {}
+    for path, _began in sources:
+        folders.setdefault(path[: max(path.rfind("\\"), path.rfind("/")) + 1], path)
+    unfinished = seen["STARTED"] > seen["COMMITTED"] + seen["FAILED"]
+    rows = (
+        session.execute(_RUN_NOT_SETTLED, {"run": run, "states": list(_NOT_SETTLED)}).all()
+        if unfinished or seen["UNDO_STARTED"] > seen["UNDONE"]
+        else ()
+    )
+    not_settled = tuple(
+        FileInRun(run, state, at, json.loads(document).get("details") or {})
+        for state, at, document in rows
+    )
+    undoing = sum(file.state in {"UNDO_STARTED", "UNDO_FAILED"} for file in not_settled)
+    return ConversionRun(
+        files=seen["STARTED"],
+        ended={
+            "written": seen["COMMITTED"] - seen["UNDONE"] - undoing,
+            "undone": seen["UNDONE"],
+            "failed": seen["FAILED"],
+        },
+        not_settled=not_settled,
+        folder_files=tuple(folders.values()),
+        started_at=sources[0][1],
+        unsure_original=session.scalar(_RUN_UNSURE_ORIGINAL, {"run": run}) is not None,
+    )
+
+
 def active_runs(factory: SessionFactory, run_ids: Iterable[str]) -> frozenset[str]:
     """The conversion runs of these that a program still works on, or is about to. One whose program
-    ended, and that nobody has marked as interrupted yet, is not one of them."""
+    ended, and that nobody has marked as interrupted yet, is not one of them. 0.9.10: one that
+    another run goes on with is: the files are still written under the run that began."""
 
     wanted = sorted(set(run_ids))
     if not wanted:
         return frozenset()
     names = {f"r{index}": run_id for index, run_id in enumerate(wanted)}
+    listed = ",".join(f":{name}" for name in names)
     with factory() as session:
         rows = session.execute(
             text(
                 "SELECT run_id, owner, owner_process_id FROM operation_runs "
                 "WHERE status IN ('queued', 'running') "
-                f"AND run_id IN ({','.join(f':{name}' for name in names)})"  # nosec B608
+                f"AND run_id IN ({listed}) UNION ALL "  # nosec B608
+                "SELECT plan.claimed_run, run.owner, run.owner_process_id "
+                "FROM operation_runs AS run JOIN format_conversion_plans AS plan ON "
+                "plan.confirmation_id = json_extract(run.arguments_document, '$.confirmation_id') "
+                "WHERE run.status IN ('queued', 'running') "
+                "AND run.operation = 'library.convert_formats.execute' "
+                f"AND plan.claimed_run IN ({listed})"  # nosec B608
             ),
             names,
         ).all()
@@ -94,6 +263,43 @@ def active_runs(factory: SessionFactory, run_ids: Iterable[str]) -> frozenset[st
         if not (process_id and owner and owner.partition(":")[0].casefold() == host)
         or program_still_runs(owner, int(process_id))
     )
+
+
+def without_replaced(entries: Iterable[JournalEntry]) -> list[JournalEntry]:
+    """0.9.10: the entries without those of a song that was taken back, and that the same run wrote
+    again: a run that goes on after a stop gives the song an entry of its own."""
+
+    found = list(entries)
+    newest: dict[tuple[str, str], int] = {}
+    for entry in found:
+        song = (entry.run_id, entry.scope)
+        newest[song] = max(entry.sequence, newest.get(song, 0))
+    return [
+        entry
+        for entry in found
+        if entry.state not in _TAKEN_BACK or entry.sequence == newest[entry.run_id, entry.scope]
+    ]
+
+
+def _count_without_replaced(
+    session: Session, run: str, seen: Counter[str], sources: Iterable[str]
+) -> Counter[str]:
+    """The events of a run without those of the entries that :func:`without_replaced` leaves out."""
+
+    again = [path for path, times in Counter(sources).items() if times > 1]
+    if not again:
+        return seen
+    songs: dict[str, dict[str, list[str]]] = {}
+    for entry, path, event in session.execute(
+        _RUN_SONGS_AGAIN, {"run": run, "again": json.dumps(again)}
+    ):
+        songs.setdefault(path, {}).setdefault(entry, []).append(event)
+    left = Counter(seen)
+    for entries in songs.values():
+        for events in [*entries.values()][:-1]:
+            if events[-1] in _TAKEN_BACK:
+                left.subtract(events)
+    return left
 
 
 def has_twin(session: Session, conversion_id: str, sha256: str) -> bool:
@@ -111,6 +317,115 @@ def has_twin(session: Session, conversion_id: str, sha256: str) -> bool:
     return rows.first() is not None
 
 
+# The playlists of the conversions that have not ended.
+_PENDING: Final = text(
+    "SELECT json_extract(edit.value, '$.original.identity.path') "
+    "FROM format_conversion_playlist_checkpoints AS checkpoint, "
+    "json_each(checkpoint.evidence_document, '$.edits') AS edit "
+    "WHERE checkpoint.phase = 'STAGED' AND checkpoint.conversion_id != :exclude "
+    "AND (SELECT event_type FROM format_conversion_events AS head "
+    "WHERE head.conversion_id = checkpoint.conversion_id "
+    "ORDER BY head.event_index DESC LIMIT 1) "
+    "IN ('STAGED', 'RECOVERY_REQUIRED', 'UNDO_STARTED') "
+    "UNION ALL "
+    "SELECT json_extract(edit.value, '$.original.identity.path') "
+    "FROM lossless_conversion_playlist_checkpoints AS checkpoint, "
+    "json_each(checkpoint.evidence_document, '$.edits') AS edit "
+    "WHERE checkpoint.phase = 'ORIGINAL_RECOVERY_INTENT' AND checkpoint.operation_id != :exclude "
+    "AND (SELECT event_type FROM lossless_conversion_events AS head "
+    "WHERE head.operation_id = checkpoint.operation_id "
+    "ORDER BY head.event_index DESC LIMIT 1) "
+    "IN ('ORIGINAL_RECOVERY_INTENT', 'ORIGINAL_RECOVERED', 'UNDO_STARTED', "
+    "'ORIGINAL_RESTORED', 'FLAC_RECOVERED')"
+)
+# What each Undo that failed had prepared for its playlists at its last try.
+_FAILED_UNDOS: Final = text(
+    "SELECT undo.conversion_id, file.value FROM format_conversion_playlist_checkpoints AS undo, "
+    "json_each(undo.evidence_document, '$.swaps.files') AS file "
+    "WHERE undo.phase = 'UNDO_STARTED' AND undo.conversion_id != :exclude "
+    "AND undo.conversion_event_sequence = (SELECT max(newest.conversion_event_sequence) "
+    "FROM format_conversion_playlist_checkpoints AS newest "
+    "WHERE newest.conversion_id = undo.conversion_id AND newest.phase = 'UNDO_STARTED') "
+    "AND (SELECT event_type FROM format_conversion_events AS head "
+    "WHERE head.conversion_id = undo.conversion_id "
+    "ORDER BY head.event_index DESC LIMIT 1) = 'UNDO_FAILED' "
+    "UNION ALL "
+    "SELECT undo.operation_id, file.value FROM lossless_conversion_playlist_checkpoints AS undo, "
+    "json_each(undo.evidence_document, '$.swaps.files') AS file "
+    "WHERE undo.phase = 'UNDO_STARTED' AND undo.operation_id != :exclude "
+    "AND undo.lossless_event_sequence = (SELECT max(newest.lossless_event_sequence) "
+    "FROM lossless_conversion_playlist_checkpoints AS newest "
+    "WHERE newest.operation_id = undo.operation_id AND newest.phase = 'UNDO_STARTED') "
+    "AND (SELECT event_type FROM lossless_conversion_events AS head "
+    "WHERE head.operation_id = undo.operation_id "
+    "ORDER BY head.event_index DESC LIMIT 1) = 'UNDO_FAILED'"
+)
+
+
+_HELD_NOW: Final = text(
+    "SELECT held.conversion_id FROM format_conversion_events AS held "
+    "WHERE held.event_type IN ('RECOVERY_REQUIRED', 'UNDO_FAILED') "
+    "AND NOT EXISTS (SELECT 1 FROM format_conversion_events AS later "
+    "WHERE later.conversion_id = held.conversion_id AND later.sequence > held.sequence) "
+    "ORDER BY held.sequence DESC LIMIT :limit"
+)
+
+# 0.9.10: an Undo of a conversion writes its playlist copies before its journal can name them. This
+# note says so until then, and the next start finds them by it.
+_UNDO_COPIES: Final = "conversion-undo-copies:"
+
+
+def note_undo_copies(sessions: SessionFactory, operation_id: str) -> None:
+    with sessions.begin() as session:
+        session.merge(
+            AppSettingModel(
+                key=_UNDO_COPIES + operation_id, value="{}", updated_at=datetime.now(UTC)
+            )
+        )
+
+
+def noted_undo_copies(sessions: SessionFactory) -> tuple[str, ...]:
+    with sessions() as session:
+        keys = session.scalars(
+            select(AppSettingModel.key).where(
+                AppSettingModel.key.startswith(_UNDO_COPIES, autoescape=True)
+            )
+        )
+        return tuple(key.removeprefix(_UNDO_COPIES) for key in keys)
+
+
+def forget_undo_copies(session: Session, operation_id: str) -> None:
+    session.execute(
+        delete(AppSettingModel).where(AppSettingModel.key == _UNDO_COPIES + operation_id)
+    )
+
+
+def held_entries(
+    sessions: SessionFactory, journal: RepairJournal, limit: int
+) -> tuple[JournalEntry, ...]:
+    """0.9.10: the entries that a start could not settle, the newest first. There are few of them,
+    so they are found by their type and not by reading every conversion."""
+
+    with sessions() as session:
+        found = list(session.scalars(_HELD_NOW, {"limit": limit}))
+    return tuple(entry for entry in map(journal.entry, found) if entry is not None)
+
+
+def discard_failed_undo_copies(sessions: SessionFactory, still_open: Collection[str]) -> None:
+    """0.9.10: remove the prepared copies that Undos left which ended without their song, also by
+    0.9.8 and 0.9.9: exactly the files their journals name. The copies of a playlist that is in the
+    middle stay for the next try, and those of the conversions that are ``still_open``."""
+
+    from beatneat.application.playlist_file_transactions import discard_settled_swap
+
+    with sessions() as session:
+        failed = session.execute(_FAILED_UNDOS, {"exclude": ""}).all()
+    for operation_id, value in failed:
+        if operation_id in still_open:
+            continue
+        discard_settled_swap(json.loads(value), str(operation_id))
+
+
 class FormatConversionPlaylistStore:
     """Bind a complete playlist stage to the audio event in one SQLite commit."""
 
@@ -121,7 +436,7 @@ class FormatConversionPlaylistStore:
     def append(
         self,
         event: NewJournalEvent,
-        swaps: tuple[PlaylistSwap, ...],
+        swaps: PlaylistSwaps,
         *,
         target: Path,
         recovery_root: Path,
@@ -150,12 +465,16 @@ class FormatConversionPlaylistStore:
                     "evidence": document,
                 },
             )
+            if written.event_type == "UNDO_STARTED":
+                forget_undo_copies(session, written.entry_id)
 
     def swaps(
         self, entry: JournalEntry, *, undo: bool = False, required: bool = True
-    ) -> tuple[PlaylistSwap, ...]:
+    ) -> PlaylistSwaps:
+        from beatneat.application.playlist_file_transactions import PlaylistSwaps
+
         if entry.started.get("playlist_bound") is not True:
-            return ()
+            return PlaylistSwaps()
         phase = "UNDO_STARTED" if undo else "STAGED"
         with self._factory() as session:
             value = session.execute(
@@ -167,7 +486,7 @@ class FormatConversionPlaylistStore:
                 {"id": entry.entry_id, "phase": phase},
             ).scalar_one_or_none()
         if value is None and not required:
-            return ()
+            return PlaylistSwaps()
         return validate_conversion_playlist_evidence(
             entry.entry_id,
             phase,
@@ -177,51 +496,54 @@ class FormatConversionPlaylistStore:
             value,
         )
 
+    def require_newest(
+        self,
+        operation_id: str,
+        edit: PlaylistEdit,
+        *,
+        newest: bool = True,
+        copy: Path | None = None,
+        keep: WithJournal | None = None,
+    ) -> tuple[()]:
+        """0.9.10: for an Undo that finds a playlist changed: refuse while a newer change of
+        BeatNeat stands in it, or in this ``copy`` of it. No other conversion shares its lines."""
+
+        from beatneat.db.newer_playlist_changes import require_newest_playlist_change
+
+        staged = next(
+            event for event in self._journal.events(operation_id) if event.event_type == "STAGED"
+        )
+        if keep is not None:
+            keep(self._factory, staged.occurred_at)
+            return ()
+        require_newest_playlist_change(self._factory, edit, staged.occurred_at, copy=copy)
+        return ()
+
     def require_no_pending(self, paths: set[Path], *, exclude: str = "") -> None:
-        """A partially published conversion retains authority over its playlist files."""
+        """A partially published conversion retains authority over its playlist files. 0.9.10: an
+        Undo that ended without its song does only while a playlist is in the middle: the others
+        are as they were, and a later try prepares them anew."""
         if not paths:
             return
-        with self._factory() as session:
-            pending = (
-                session.execute(
-                    text(
-                        "SELECT json_extract(edit.value, '$.original.identity.path') "
-                        "FROM format_conversion_playlist_checkpoints AS checkpoint, "
-                        "json_each(checkpoint.evidence_document, '$.edits') AS edit "
-                        "WHERE checkpoint.phase = 'STAGED' "
-                        "AND checkpoint.conversion_id != :exclude "
-                        "AND (SELECT event_type FROM format_conversion_events AS head "
-                        "WHERE head.conversion_id = checkpoint.conversion_id "
-                        "ORDER BY head.event_index DESC LIMIT 1) "
-                        "IN ('STAGED', 'RECOVERY_REQUIRED', 'UNDO_STARTED', 'UNDO_FAILED') "
-                        "UNION ALL "
-                        "SELECT json_extract(edit.value, '$.original.identity.path') "
-                        "FROM lossless_conversion_playlist_checkpoints AS checkpoint, "
-                        "json_each(checkpoint.evidence_document, '$.edits') AS edit "
-                        "WHERE checkpoint.phase = 'ORIGINAL_RECOVERY_INTENT' "
-                        "AND checkpoint.operation_id != :exclude "
-                        "AND (SELECT event_type FROM lossless_conversion_events AS head "
-                        "WHERE head.operation_id = checkpoint.operation_id "
-                        "ORDER BY head.event_index DESC LIMIT 1) "
-                        "IN ('ORIGINAL_RECOVERY_INTENT', 'ORIGINAL_RECOVERED', 'UNDO_STARTED', "
-                        "'ORIGINAL_RESTORED', 'FLAC_RECOVERED', 'UNDO_FAILED')"
-                    ),
-                    {"exclude": exclude},
-                )
-                .scalars()
-                .all()
-            )
         wanted = {normalize_path(path) for path in paths}
-        if any(normalize_path(Path(path)) in wanted for path in pending):
+        from beatneat.application.playlist_file_transactions import swap_holds_playlist
+
+        with self._factory() as session:
+            pending = session.execute(_PENDING, {"exclude": exclude}).scalars().all()
+            failed = session.execute(_FAILED_UNDOS, {"exclude": exclude}).all()
+        if any(normalize_path(Path(path)) in wanted for path in pending) or any(
+            swap_holds_playlist(json.loads(value), wanted) for _identifier, value in failed
+        ):
             raise ValueError("A selected playlist needs recovery from an earlier conversion.")
 
 
-def conversion_playlist_document(swaps: tuple[PlaylistSwap, ...], operation_id: str) -> str:
+def conversion_playlist_document(swaps: PlaylistSwaps, operation_id: str) -> str:
     from beatneat.application.playlist_file_transactions import playlist_swaps_document
 
     return json.dumps(
         {
-            "edits": [swap.edit.document() for swap in swaps],
+            # 0.9.10: also the playlists that an Undo leaves as they are.
+            "edits": [edit.document() for edit in swaps.edits],
             "swaps": playlist_swaps_document(swaps, operation_id),
         },
         ensure_ascii=False,
@@ -237,7 +559,7 @@ def validate_conversion_playlist_evidence(
     target: object,
     recovery_root: object,
     document: object,
-) -> tuple[PlaylistSwap, ...]:
+) -> PlaylistSwaps:
     from beatneat.application.mutation_plan import _playlists_from_document, _require_exact_dict
     from beatneat.application.playlist_file_transactions import playlist_swaps_from_evidence
 
@@ -270,5 +592,9 @@ def validate_conversion_playlist_evidence(
     ):
         raise ValueError("Playlist edits do not match the exact conversion plan.")
     return playlist_swaps_from_evidence(
-        edits, payload["swaps"], undo=phase == "UNDO_STARTED", operation_id=operation_id
+        edits,
+        payload["swaps"],
+        undo=phase == "UNDO_STARTED",
+        operation_id=operation_id,
+        own_lines=True,
     )

@@ -163,13 +163,11 @@ def test_a_look_alike_whose_fingerprint_differs_is_kept_separate(
     assert MATCH_BIT_ERROR_RATE < 0.3
 
 
-def test_the_measurement_limit_is_reported_and_lists_the_rest_unproven(
+def test_the_next_cluster_is_measured_after_two_hundred_thousand_files(
     library: tuple[AutomationService, Path],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Example: the look-alikes of the 2,165 Plex groups alone needed more than
-    50,000 measurements. Files the limit leaves unmeasured are listed unproven with the reason,
-    and the audit says how many it measured."""
+    """Previously a valid pair was left unproven when earlier albums used up a quota."""
 
     service, music = library
     first = _mp3(music / "Main Library" / "DMB" / "Two Step.mp3", title="Two Step", kbps=256)
@@ -184,25 +182,22 @@ def test_the_measurement_limit_is_reported_and_lists_the_rest_unproven(
     monkeypatch.setattr(
         dc.FileReader, "measured_fingerprint", lambda _self, path: by_path.get(path)
     )
-    assert dc.MAX_MEASURED_FINGERPRINTS == 200_000
-    monkeypatch.setattr(dc, "MAX_MEASURED_FINGERPRINTS", 1)
+    audit = dc.DuplicateCopiesAuditor.audit_cluster
 
+    def after_earlier_albums(self, cluster):
+        self.fingerprints_measured = 200_000
+        groups = audit(self, cluster)
+        assert not self._acoustics
+        return groups
+
+    monkeypatch.setattr(dc.DuplicateCopiesAuditor, "audit_cluster", after_earlier_albums)
     result = service.audit_duplicate_copies(statuses=["copies", "keep_separate", "unproven"])
-
     (item,) = result["items"]
-    assert item["status"] == "unproven"
-    (reason,) = item["reasons"]
-    assert reason["code"] == "fingerprint_limit_reached"
-    assert reason["detail"]["not_measured"] == 1
-    assert result["acoustic"] == {
-        "mode": "measure",
-        "fingerprints_measured": 1,
-        "fingerprints_compared": 0,
-        "measure_limit": 1,
-        "limit_reached": True,
-        "files_not_measured": 1,
-    }
-    assert "Fingerprint the library" in dc.REASON_MESSAGES["fingerprint_limit_reached"]
+    assert item["status"] == "copies"
+    assert result["acoustic"]["fingerprints_measured"] == 200_002
+    assert result["acoustic"]["fingerprints_compared"] > 0
+    assert not result["acoustic"]["limit_reached"]
+    assert result["acoustic"]["files_not_measured"] == 0
 
 
 def test_a_chain_of_matching_rips_groups_the_rips_whose_lengths_agree(

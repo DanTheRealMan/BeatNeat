@@ -727,7 +727,7 @@ def test_very_large_plex_comparison_uses_one_catalog_pass_instead_of_path_probes
 
         def list_tracks(self, _key: str, **kwargs: object) -> tuple[PlexTrack, ...]:
             self.catalog_calls += 1
-            assert kwargs["wanted_paths"] == {track.file_path for track in tracks}
+            assert kwargs["wanted_paths"] is None  # retain identities beyond this part
             return tracks
 
         def list_tracks_for_paths(self, *_args: object, **_kwargs: object) -> tuple[PlexTrack, ...]:
@@ -1128,7 +1128,10 @@ def test_capability_catalog_covers_every_desktop_function_group(tmp_path: Path) 
     assert operations["library.rename.undo"]["confirmation"] == "operation_id"
     assert operations["plex.sync.execute"]["confirmation"] == "preview_id"
     assert operations["plex.sync.execute"]["uses_network"] is True
-    assert "full-section fallback" in operations["plex.sync.execute"]["summary"]
+    sync_summary = operations["plex.sync.execute"]["summary"]
+    assert "Discovery and folder sync stay within the requested folders." in sync_summary
+    assert "scans only the affected source and target directories" in sync_summary
+    assert "full-section fallback" not in sync_summary
     assert "preflight" in operations["plex.sync.preview"]["summary"].lower()
     assert operations["plex.folder_sync.execute"]["confirmation"] == "preview_id"
     assert "saved library root" in operations["plex.folder_sync.preview"]["summary"].lower()
@@ -1708,9 +1711,8 @@ def test_plex_sync_preview_binds_sources_and_execute_records_history(
     assert all(event["stage"] != "scanning" for event in result["progress_events"])
     assert result["progress_event_count"] == len(result["progress_events"])
     assert result["progress_events"][-1]["stage"] == "completed"
-    # One preview lookup, five post-reparent checks, five verification reads, and five
-    # reads after the one exact residual retry. Execute reuses the short-lived preview.
-    assert fake.lookup_calls == 16
+    # One preview and two bounded verification windows. No post-move upload pass.
+    assert fake.lookup_calls == 11
     plex_activity = [item for item in history["activity"] if item["operation_kind"] == "plex_sync"]
     assert [item["event_type"] for item in plex_activity] == ["COMPLETED", "STARTED"]
 
@@ -4842,6 +4844,8 @@ def test_full_auto_same_album_proof_repairs_plex_without_media_write(
         with service.session_factory.begin() as session:
             inventory = session.scalar(select(InventoryRecordModel))
             assert inventory is not None
+            # The seed's proposal stays with a changed file until its new lookup. This is it.
+            inventory.current_identification_run_id = None
             IdentificationReviewRepository(session).replace_candidates(
                 seeded.source_path,
                 (
@@ -6200,7 +6204,9 @@ def test_full_auto_accepts_canonical_original_release_despite_generic_review_not
             candidate.artist = inventory.artist
             candidate.album = "Canonical Original Album"
             if source_album == "Variant Source Album":
-                inventory.title += " (Dutch single version: alternate take)"
+                # Keep the shared title recognizable so the specific version check runs.
+                candidate.title = "The Last Boat Across the Harbor"
+                inventory.title = candidate.title + " (Dutch single version: alternate take)"
             candidate.release_date = release_date
             candidate.edition = edition
             candidate.original_release_date = None
@@ -6236,6 +6242,7 @@ def test_full_auto_accepts_canonical_original_release_despite_generic_review_not
                 service._full_auto_review_selection(seeded.source_path)
             assert held.value.outcome == "manual_release_review"
             assert "version" in held.value.message
+            assert held.value.classification == {"reason": "source_version_context_conflict"}
             return
         if "Bootleg" in edition and decision_origin != "manual":
             with pytest.raises(automation_module._FullAutoExpectedOutcome) as held:
@@ -7566,6 +7573,7 @@ def test_plex_artwork_difference_uploads_the_current_embedded_cover(
     fake = _FakePlexClient(
         PlexTrack(
             rating_key="42",
+            parent_rating_key="album-9",
             file_path="/music/Artist - Track.mp3",
             title="Track",
             artist="Artist",
@@ -7599,7 +7607,12 @@ def test_plex_artwork_difference_uploads_the_current_embedded_cover(
 
     service = AutomationService.open(AppPaths.from_base(tmp_path / "app"))
     try:
-        updated, refreshed = service._update_plex_comparison(fake, "1", item)
+        notes = automation_module.SyncNotes()
+        notes.seen([item])
+        monkeypatch.setattr(
+            fake, "list_tracks_by_rating_keys", lambda keys: (fake.track,), raising=False
+        )
+        updated, refreshed = service._update_plex_comparison(fake, "1", item, notes=notes)
     finally:
         service.close()
 
@@ -7626,7 +7639,7 @@ def test_residual_plex_artwork_is_explicitly_classified_after_exact_retry() -> N
     assert "two exact uploads" in item["artwork_sync_outcome"]
 
 
-def test_plex_sync_reloads_album_parent_after_metadata_reparent_before_artwork(
+def test_plex_sync_never_adds_a_cover_after_metadata_reparent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-plex-reparent-artwork")
@@ -7724,9 +7737,9 @@ def test_plex_sync_reloads_album_parent_after_metadata_reparent_before_artwork(
     finally:
         service.close()
 
-    assert result["attention_count"] == 0
+    assert result["attention_count"] == 1
     assert result["metadata_update_count"] == 1
-    assert result["item_refresh_count"] == 1
+    assert result["item_refresh_count"] == 0
     assert result["artist_metadata_refresh_count"] == 1
     assert result["artist_metadata_refresh_skipped_count"] == 0
     assert result["artist_metadata_refresh_settled"] is True
@@ -7742,8 +7755,8 @@ def test_plex_sync_reloads_album_parent_after_metadata_reparent_before_artwork(
             },
         ),
     ]
-    assert fake.artwork_updates == [("new-album", _ONE_PIXEL_PNG, "image/png")]
-    assert any(event["stage"] == "settling_metadata" for event in result["progress_events"])
+    assert not fake.artwork_updates
+    assert not any(event["stage"] == "settling_metadata" for event in result["progress_events"])
 
 
 def test_full_auto_can_cancel_before_the_next_track_without_changing_it(tmp_path: Path) -> None:
@@ -7982,6 +7995,7 @@ def test_database_history_backup_strategy_releases_file_after_committed_projecti
     tmp_path: Path,
 ) -> None:
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-database-history")
+    original = seeded.source_path.read_bytes()
     service = AutomationService.open(seeded.app_paths)
     try:
         service.update_settings({"backup_strategy": "database_history"})
@@ -7997,8 +8011,9 @@ def test_database_history_backup_strategy_releases_file_after_committed_projecti
         assert receipt["backup_retained"] is False
         assert not Path(str(receipt["backup_path"])).exists()
         assert inspect_mp3(seeded.source_path).metadata.title == "Synthetic Verified Title"
-        with pytest.raises(RuntimeError, match="backup"):
-            service.undo_review_apply(str(receipt["operation_id"]))
+        # 0.9.10: the old tags stay in the database, so Undo makes the earlier file again.
+        service.undo_review_apply(str(receipt["operation_id"]))
+        assert seeded.source_path.read_bytes() == original
     finally:
         service.close()
 
@@ -9406,7 +9421,7 @@ def test_settings_cache_profile_and_database_maintenance_share_one_facade(
             encoding="utf-8"
         )
         profile_preview = service.preview_settings_import(profile_path)
-        with pytest.raises(ValueError, match="confirmation"):
+        with pytest.raises(ValueError, match="Look at it again"):
             service.apply_settings_import(profile_path, confirmation_id="stale")
         imported = service.apply_settings_import(
             profile_path, confirmation_id=str(profile_preview["confirmation_id"])
@@ -9559,7 +9574,7 @@ def test_auto_deduplicate_preview_and_execute_use_recoverable_service(
 def test_automation_selection_and_generic_dispatch_validation(tmp_path: Path) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "application"))
     try:
-        with pytest.raises(ValueError, match="between 1"):
+        with pytest.raises(ValueError, match="Choose at least one file"):
             service.fingerprint([])
         with pytest.raises(ValueError, match="distinct"):
             service.fingerprint([tmp_path / "same.mp3", tmp_path / "same.mp3"])

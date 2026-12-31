@@ -5,9 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLineEdit, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QLineEdit,
+    QPlainTextEdit,
+    QSpinBox,
+    QWidget,
+)
 
 from beatneat.config import UserSettings
+from beatneat.ui.exact_values import entered_names, show_names
 from beatneat.ui.settings_captions import choice_caption, field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
@@ -22,7 +31,8 @@ class ScalarSettingRow:
     label: str
     object_name: str
     accessible: str
-    kind: Literal["choice", "number", "switch", "checkbox", "text"]
+    # "names": one name per line (``domain/name_lists``).
+    kind: Literal["choice", "number", "switch", "checkbox", "text", "names"]
     choices: tuple[tuple[str, str], ...] = ()
     minimum: int = 0
     maximum: int = 0
@@ -76,6 +86,11 @@ class ScalarSettingsEditors:
                 control = WrappingCheckBox(choice_caption(row.field, "switch", row.text))
             elif row.kind == "checkbox":
                 control = QCheckBox(row.text)
+            elif row.kind == "names":
+                names = QPlainTextEdit()
+                names.setPlaceholderText(row.text)
+                names.setMaximumHeight(96)
+                control = names
             else:
                 edit = QLineEdit()
                 edit.setPlaceholderText(row.text)
@@ -111,6 +126,8 @@ class ScalarSettingsEditors:
                 control.setChecked(bool(value))
             elif isinstance(control, QLineEdit):
                 control.setText(str(value or ""))
+            elif isinstance(control, QPlainTextEdit):
+                show_names(control, value)
 
     def values(self) -> dict[str, Any]:
         result: dict[str, Any] = {}
@@ -123,6 +140,8 @@ class ScalarSettingsEditors:
                 result[field] = control.isChecked()
             elif isinstance(control, QLineEdit):
                 result[field] = control.text().strip()
+            elif isinstance(control, QPlainTextEdit):
+                result[field] = entered_names(control)
         return result
 
     def field_widgets(self) -> dict[str, QWidget]:

@@ -27,6 +27,7 @@ from beatneat.application.album_spelling import (
     same_act,
 )
 from beatneat.automation.stale_frames_operations import planned_other_change
+from beatneat.domain.artist_names import PreferredSpellings
 
 
 def _aliases(*groups: tuple[str, ...]):  # type: ignore[no-untyped-def]
@@ -151,11 +152,17 @@ def test_the_owner_order_decides_not_the_majority() -> None:
     assert silent.album_artist == "MC Hammer", "no rule names a spelling: the value stays"
 
 
-def test_the_owner_order_is_preferred_override_billing_then_plex_name() -> None:
+def test_the_owner_order_is_your_pick_preferred_billing_then_plex_name() -> None:
     names = ["98 Degrees", "98\u00b0"]
+    preferred = PreferredSpellings.of([("98 Degrees", "98\u00b0")])
+    assert owner_order_spelling("98 Degrees", names[1:], preferred=preferred) == (
+        "98\u00b0",
+        RULE_PREFERRED,
+    )
+    # 0.9.10: your own pick of either spelling comes before the band's list.
     assert owner_order_spelling(
-        "98 Degrees", names[1:], preferred=lambda name: "98\u00b0" if "98" in name else None
-    ) == ("98\u00b0", RULE_PREFERRED)
+        "98\u00b0", [], preferred=preferred, override={"98degrees": "98 Degrees"}.get
+    ) == ("98 Degrees", RULE_OVERRIDE)
     assert owner_order_spelling(
         "Goo Goo Dolls",
         ["The Goo Goo Dolls"],

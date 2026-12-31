@@ -30,6 +30,7 @@ from beatneat.ui.action_availability import ReadOnlyReason
 from beatneat.ui.cover_only_run import ONE_REQUEST_TRACKS
 from beatneat.ui.folder_art_panel import FolderArtworkPanel
 from beatneat.ui.folder_art_review import FolderPicture, FolderReview, changed_tracks
+from beatneat.ui.named_files import NAMED
 from beatneat.ui.tool_adapters_folder_art import QUARANTINE, REPAIR, FolderArtworkTool
 from beatneat.ui.tool_page_view import on_new_page
 from beatneat.ui.tool_run import ToolRunPage
@@ -215,6 +216,8 @@ class Library:
 
     def preview_cover_only(self, source: Path, **choice: Any) -> dict[str, Any]:
         plan = f"plan-{len(self.called('plan'))}"
+        if getattr(self, "repeatable", False):
+            plan = f"plan-{source.parent.name}"
         self.calls.append(("plan", {"source": source, **choice}))
         if (reason := self.refused.get(source.parent.name)) is not None:
             raise reason
@@ -368,7 +371,8 @@ def drawer(page: ToolRunPage) -> FolderArtworkPanel:
 def counts(page: ToolRunPage) -> dict[str, str]:
     view = page._view
     assert view is not None
-    return {value: button.text() for value, button in view.chips["state"].buttons.items()}
+    buttons = view.chips["state"].buttons.items()
+    return {value: button.text() for value, button in buttons if value != NAMED}
 
 
 def show(page: ToolRunPage, lane: str) -> list[str]:
@@ -410,6 +414,26 @@ def test_every_folder_stands_in_one_chip_and_nothing_is_chosen(make: Any) -> Non
     assert show(page, "left_out") == ["Attic Tapes"]
     assert not chosen(page) and not page.apply_button.isEnabled()
     assert not service.called("plan") and not service.called("write")
+
+
+def test_a_chosen_folder_lists_all_that_is_in_it(qtbot: Any, make: Any, tmp_path: Path) -> None:
+    """0.9.10: also what is up to date. A folder that isn't there is said to be missing."""
+
+    page, service = make(library(), check=False)
+    page.set_filter_values({"folder": str(tmp_path)})
+    page.audit()
+    idle(qtbot, page, lambda: len(page.rows) == len(service.reviews))
+    view = page._view
+    assert view is not None
+    assert view.chips["state"].value() == NAMED
+    assert view.chips["state"].count(NAMED) == len(service.reviews)
+    assert len(show(page, NAMED)) == len(service.reviews)
+
+    listed = len(service.called("list"))
+    page.set_filter_values({"folder": str(tmp_path / "nope")})
+    page.audit()
+    idle(qtbot, page, lambda: "nope isn't there." in view.shell.outcome.message_label.text())
+    assert len(service.called("list")) == listed
 
 
 def test_the_scope_says_what_a_check_reads(qtbot: Any, tmp_path: Path) -> None:
@@ -495,7 +519,9 @@ def test_the_drawer_compares_and_says_why(make: Any) -> None:
     panel = drawer(page)
     choose(page, "Paper Moons")
     assert panel.heading.text() == "Paper Moons" and panel.tracks.text() == "11 tracks"
-    assert panel.path.full_text() == str(MUSIC / "Mara Quill" / "Paper Moons")
+    # The start of the path is the same for every folder: it is on hover (0.9.10).
+    assert panel.path.full_text() == str(Path("Mara Quill") / "Paper Moons")
+    assert panel.path.toolTip() == str(MUSIC / "Mara Quill" / "Paper Moons")
     assert "in the tracks" in panel.now_words.text() and "300" in panel.now_words.text()
     assert "Folder.jpg" in panel.proposed_words.text() and "1,200" in panel.proposed_words.text()
     assert "under your preferred 600 px" in panel.reason.text()
@@ -714,7 +740,7 @@ def test_apply_writes_only_the_chosen_folders_and_undo_brings_them_back(
     assert [plan["source"].parent.name for plan in plans] == ["Paper Moons"]
     assert len(plans[0]["paths"]) == 11 and plans[0]["preserve_capped_original"] is True
     written = service.called("write")[0]
-    assert len(written["albums"]) == 1 and written["synchronize_plex"] is True
+    assert len(written["albums"]) == 1 and written["synchronize_plex"] is False
     assert "Wrote covers to 11 tracks in 1 folder." in page.message_label.text()
     assert page.current_step() == PAGE_DONE and page.undo_button.isEnabled()
     # Only the written folder was read again, and the other decision is still there.
@@ -862,33 +888,34 @@ def test_a_declined_question_writes_nothing_and_keeps_the_choice(qtbot: Any, mak
     assert chosen(page) == ["Paper Moons"] and page.apply_button.isEnabled()
 
 
-def test_one_apply_takes_what_fits_and_the_rest_stays_chosen(qtbot: Any, make: Any) -> None:
+def test_one_apply_and_one_undo_span_several_cover_runs(qtbot: Any, make: Any) -> None:
     asked: list[Any] = []
     page, service = make(
         [review(f"Paper Moons {index}", tracks=200, look=1) for index in range(5)],
         confirm=lambda spec: not asked.append(spec),
     )
+    service.repeatable = True
     drawer(page).sheet.choose_clear.click()
-    assert page.apply_button.text() == "Write covers to 400 tracks…"
+    assert page.apply_button.text() == "Write covers to 1,000 tracks…"
     apply(qtbot, page)
-    assert len(service.called("write")[0]["albums"]) == 2
-    assert asked[0].problems[1].startswith("3 more folders do not fit into this Apply.")
-    assert len(chosen(page)) == 3
-    # The service lets go of the oldest plan when its memory is full: that folder waits too.
-    service.kept_plans = 1
-    page.apply_button.click()
-    idle(qtbot, page)
-    assert len(service.called("write")[1]["albums"]) == 1
-    assert len(chosen(page)) == 2
+    writes = service.called("write")
+    assert len(asked) == 1
+    assert [len(write["albums"]) for write in writes] == [2, 2, 1]
+    assert len({write["selection_id"] for write in writes}) == 1
+    assert not chosen(page)
+    page.undo()
+    idle(qtbot, page, lambda: not page.undo_button.isEnabled())
+    assert len(service.called("undo")) == 1000
 
 
-def test_the_boxes_start_as_in_settings_and_hold_for_every_folder(qtbot: Any, make: Any) -> None:
+def test_automatic_sync_does_not_choose_a_poster_that_undo_cannot_restore(
+    qtbot: Any, make: Any
+) -> None:
     page, service = make(library())
     panel = drawer(page)
     folder_image, plex = panel.boxes["folder_original"], panel.boxes["plex"]
-    assert panel.isAncestorOf(folder_image) and folder_image.isChecked() and plex.isChecked()
+    assert panel.isAncestorOf(folder_image) and folder_image.isChecked() and not plex.isChecked()
     choose(page, "Paper Moons")
-    plex.click()
     folder_image.click()
     panel.use.click()
     apply(qtbot, page)
@@ -1009,10 +1036,12 @@ def test_without_backups_the_page_promises_no_undo_and_the_question_says_so(
         library(), check=False, confirm=lambda spec: not asked.append(spec) and False
     )
     header = page._view.shell.header
-    assert header.touches.touches == ("files", "plex", "can_undo")
+    assert header.touches.touches == ("files", "can_undo")
     service.settings = SETTINGS.model_copy(update={"backup_strategy": "database_history"})
     page.audit()
     idle(qtbot, page, lambda: len(page.rows) == len(service.reviews))
+    assert header.touches.touches == ("files", "no_undo")
+    drawer(page).boxes["plex"].click()
     assert header.touches.touches == ("files", "plex", "no_undo")
     assert not page.checked_rows()
     choose(page, "Paper Moons")
@@ -1123,10 +1152,21 @@ def test_through_a_server_long_work_is_a_run_and_its_lists_are_read_again(
             "folder_count": 1,
             "confirmation_id": "move-1",
             "members": [{**name, "path": str(folders[0] / "Folder.jpg")}],
+            "recovery_paths": {
+                str(folders[0] / "Folder.jpg"): str(MUSIC.parent / "Recovery" / "Folder.jpg")
+            },
         }
 
     def move(_folders: list[Path], **_more: Any) -> dict[str, Any]:
-        return {"moved_count": 1, "batch_operation_id": "a" * 32}
+        receipt = {
+            "path": str(_folders[0] / "Folder.jpg"),
+            "recovery_path": str(MUSIC.parent / "Recovery" / "Folder.jpg"),
+        }
+        return {
+            "moved_count": 1,
+            "batch_operation_id": "a" * 32,
+            "operations": [{"folder": str(_folders[0]), "receipts": [receipt]}],
+        }
 
     def back(_operation: str, **more: Any) -> dict[str, Any]:
         asked.append(("back", more))
@@ -1160,8 +1200,7 @@ def test_the_question_names_the_posters_and_the_result_says_what_happened(
     asked: list[Any] = []
     page, service = make(library(), confirm=lambda spec: not asked.append(spec))
     header = page._view.shell.header
-    assert header.touches.touches == ("files", "plex", "can_undo")
-    drawer(page).boxes["plex"].click()
+    assert not drawer(page).boxes["plex"].isChecked()
     assert header.touches.touches == ("files", "can_undo")
     drawer(page).boxes["plex"].click()
     assert header.touches.touches == ("files", "plex", "can_undo")
@@ -1231,11 +1270,25 @@ def test_an_action_cancelled_in_activity_says_that_nothing_changed(
     move = {"name": "Folder.jpg", "folder": str(folder), "path": str(folder / "Folder.jpg")}
     poster = {"album": "Paper Moons", "action": "refresh_album", "status": "refresh_album"}
     plans = {
-        QUARANTINE: {"folder_count": 1, "confirmation_id": "c", "members": [move]},
+        QUARANTINE: {
+            "folder_count": 1,
+            "confirmation_id": "c",
+            "members": [move],
+            "recovery_paths": {move["path"]: str(MUSIC.parent / "Recovery" / "Folder.jpg")},
+        },
         REPAIR: {"upload_count": 0, "refresh_count": 1, "confirmation_id": "c", "albums": [poster]},
     }
     plan = ended if step == "plan" else plans[action]
-    done = ended if step == "write" else {"moved_count": 1, "batch_operation_id": "a" * 32}
+    receipt = {**move, "recovery_path": str(MUSIC.parent / "Recovery" / "Folder.jpg")}
+    done = (
+        ended
+        if step == "write"
+        else {
+            "moved_count": 1,
+            "batch_operation_id": "a" * 32,
+            "operations": [{"folder": str(folder), "receipts": [receipt]}],
+        }
+    )
     service.preview_folder_art_quarantine = lambda *_args, **_more: plan
     service.preview_plex_folder_art_repair = lambda *_args, **_more: plan
     service.execute_folder_art_quarantine = lambda *_args, **_more: done
@@ -1292,7 +1345,7 @@ def test_a_lost_server_leaves_no_folder_chosen(qtbot: Any, make: Any) -> None:
 def test_a_server_gets_no_more_pictures_than_it_keeps(
     qtbot: Any, make: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The server lets go of the oldest plans: what does not fit waits for the next Apply."""
+    """The server holds only one part in memory. Every part matches the original preview."""
 
     monkeypatch.setattr("beatneat.automation.service._ARTWORK_PLAN_CACHE_MAX_BYTES", 2_500)
     asked: list[Any] = []
@@ -1301,13 +1354,12 @@ def test_a_server_gets_no_more_pictures_than_it_keeps(
         confirm=lambda spec: not asked.append(spec),
     )
     service.writes_via_server, service.kept_plans = True, 2
+    service.repeatable = True
     drawer(page).sheet.choose_clear.click()
-    for left in (3, 1, 0):
-        page.apply_button.click()
-        idle(qtbot, page)
-        assert len(chosen(page)) == left, page.message_label.text()
+    apply(qtbot, page)
+    assert len(asked) == 1
+    assert not chosen(page)
     assert [len(write["albums"]) for write in service.called("write")] == [2, 2, 1]
-    assert any("3 more folders do not fit" in line for line in asked[0].problems)
     # The memory also holds the images that are saved beside the songs.
     assert not page.apply_button.isEnabled()
 
@@ -1378,6 +1430,9 @@ def test_a_folder_that_is_not_moved_has_its_reason(qtbot: Any, make: Any) -> Non
         "members": [
             {"name": "Folder.jpg", "folder": str(folder), "path": str(folder / "Folder.jpg")}
         ],
+        "recovery_paths": {
+            str(folder / "Folder.jpg"): str(MUSIC.parent / "Recovery" / "Folder.jpg")
+        },
         "skipped": [
             {"folder": "M:/Music/One", "reason": "single_album_folder"},
             {"folder": "M:/Music/Two", "reason": "unreadable", "message": "Access is denied."},
@@ -1492,3 +1547,34 @@ def test_the_drawer_settles_at_every_width(make: Any, qtbot: Any) -> None:
         fits = QSignalSpy(panel._width_timer.timeout)
         qtbot.wait(120)
         assert fits.count() == 0, width
+
+
+def test_use_the_last_cover_keeps_it_in_view(qtbot: Any, make: Any) -> None:
+    page, _service = make([replace(review("Paper Moons"), counts=())])
+    panel = drawer(page)
+    panel.use.click()
+    assert page.filter_value("state") == "approved"
+    assert panel.heading.text() == "Paper Moons" and panel.sheet.model.rowCount() == 1
+
+
+def test_undo_reports_the_tracks_it_puts_back(qtbot: Any, make: Any) -> None:
+    page, service = make(library())
+    _write_one(qtbot, page)
+    steps = []
+    page.adapter.undo_with_progress(
+        service,
+        page._applied.undo_operation_id,
+        lambda done, total, words: steps.append((done, total, words)),
+    )
+    assert steps[0][:2] == (0, 11)
+    assert steps[-1][:2] == (11, 11) and "Putting back" in steps[-1][2]
+
+
+def test_a_dropped_cover_plan_cannot_be_replaced_by_a_different_confirmation(
+    qtbot: Any, make: Any
+) -> None:
+    page, service = make([review(f"Album {i}", tracks=2, look=i) for i in range(1, 4)])
+    service.kept_plans = 1
+    drawer(page).sheet.choose_clear.click()
+    apply(qtbot, page)
+    assert not service.called("write")

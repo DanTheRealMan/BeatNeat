@@ -19,11 +19,11 @@ DETAILS: dict[str, SettingDetails] = {
             "whose volume does not answer (a mapped drive's root or a share that cannot be "
             "listed) checks the volumes four times with growing pauses over this many seconds "
             "(and the recovery folder's volume). When they answer it reads the affected files "
-            "again (a rescan of rows a read failure marked, a new integrity audit of rows it "
+            "again (a rescan of rows a read failure marked, a new integrity check of rows it "
             "failed) and retries them; when they do not, it pauses at the item boundary with "
             "`stop_reason` `source_unreachable` and the items not finished stay `recorded`. "
             "No item is failed, skipped as missing or called `source_recovery_required` for "
-            "an outage. Scans and integrity audits record nothing for a file whose volume "
+            "an outage. Scans and integrity checks record nothing for a file whose volume "
             "does not answer, and the recovery folder's measurement retries network errors."
         ),
         options=(

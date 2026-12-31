@@ -14,14 +14,14 @@ _SAFETY = (
     "The quality model only orders copies already proven to be one recording; it never "
     "groups files, never deletes anything and never touches a file. A removal still needs "
     "its preview and confirmation (the settings are bound into it), sends the other "
-    "copies to the Recycle Bin or verified managed recovery with their Plex playlist "
+    "copies to the Recycle Bin or the recovery folder with their Plex playlist "
     "entries carried to the kept copy, and Undo duplicate removal brings a run back. The "
     "format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate "
     "copies: retain full albums) still apply after it."
 )
 _ANALYSIS_SAFETY = (
     "The analysis only reads files: ffmpeg decodes each one into memory and nothing is written "
-    "beside it, and a removed copy in managed recovery is read where it sits. The profiles live "
+    "beside it, and a removed copy in the recovery folder is read where it sits. The profiles live "
     "in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files "
     "are analysed again. A preview or audit never stores what it reads."
 )
@@ -50,9 +50,10 @@ DETAILS: dict[str, SettingDetails] = {
                     "out, and the group's reason names the factor and both values, for "
                     'example "Kept MP3 LAME 3.99.5 -V 0 VBR 245 kbps; removed MP3 CBR 256 '
                     'kbps, 30 decoder error(s): the kept copy has fewer decoder errors". A '
-                    "decoded measurement decides only when every copy still compared has one, "
-                    "so analyse the files first (the audio analysis for files without "
-                    "profiles). A DRM-protected copy never wins."
+                    "copy that nobody analysed is neither better nor worse at a measured "
+                    "step, and an analysed whole copy never goes for it by itself, so analyse "
+                    "the files first (the audio analysis for files without profiles). A "
+                    "DRM-protected copy never wins."
                 ),
             ),
             choice(
@@ -61,7 +62,8 @@ DETAILS: dict[str, SettingDetails] = {
                 (
                     "The basic ranking: lossless first, then the effective bit rate and the "
                     "integrity verdict in the order Duplicate copies: audio quality sets, "
-                    "then the location and tie-breaks. No profile is read. Choose it to go "
+                    "then the location and tie-breaks. No profile is read, so a copy that "
+                    "nobody analysed can win over a whole one. Choose it to go "
                     "back to the basic choice or to compare with an earlier report."
                 ),
             ),
@@ -577,7 +579,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         options=(
             level("Empty", "Every file of the scope is analysed."),
-            level("Names or paths", "Up to 64, separated by semicolons on the desktop."),
+            level("Names or paths", "Up to 64, one per line."),
         ),
         default="Empty: the default scope (the duplicates audit's look-alikes) is already narrow.",
         interactions=(
@@ -630,8 +632,8 @@ DETAILS: dict[str, SettingDetails] = {
             "Two copies of Greenfields: a 192 kbps MP3 whose last frame is cut short and a clean "
             "128 kbps MP3. The bit rates are 2 steps apart (128, 160, 192), so the 192 kbps copy "
             "counts as repaired and is kept; the removal trims its last frame and the 128 kbps "
-            "copy goes to managed recovery. With Prefer a copy that needs no repair the 128 kbps "
-            "copy is kept."
+            "copy goes to the recovery folder. With Prefer a copy that needs no repair the 128 "
+            "kbps copy is kept."
         ),
         interactions=(
             "Read with Duplicate quality: repair bit-rate gap, Duplicate quality: repair "
@@ -738,7 +740,7 @@ DETAILS: dict[str, SettingDetails] = {
             "so the repair belongs to the same step."
         ),
         interactions=(
-            "Uses the backup folder (Safety) like every repair; with database-history backups a "
+            "Uses the recovery folder like every repair. With database-history backups a "
             "trimmed frame cannot be undone (it holds no audio). Plex is synchronized after the "
             "repair."
         ),

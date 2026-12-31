@@ -52,6 +52,7 @@ from beatneat.db.identification_repository import (
     MANUAL_VALUES_RUN_VERSION,
     IdentificationWorkRepository,
 )
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import IdentificationRunModel, InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository
 from beatneat.domain.transient_errors import is_transient_message
@@ -102,7 +103,6 @@ _NOT_DEEP_RESEARCH: Final = frozenset(
 _GONE_STATUSES: Final = ("unavailable", "missing", "error")
 _SUMMARY_LIMIT: Final = 300
 _MAXIMUM_AUDIT_PAGE: Final = 5_000
-_NEXT_STEP_PATHS: Final = 256  # library.deep_research takes at most 256 paths
 _WAIT_STEP_SECONDS: Final = 1.0
 
 
@@ -617,6 +617,39 @@ def _later(first: datetime | None, second: datetime | None) -> bool:
     return one > two
 
 
+def deferred_fingerprint_paths(
+    session_factory: Any, is_cancelled: Callable[[], bool] | None
+) -> list[Path]:
+    """Only stale fingerprints from the unfiltered deferred audit.
+
+    Never-researched files are listed only for an explicitly named audit. The
+    latest run's details do not matter here, only whether such a run exists.
+    """
+    inventory = InventoryRecordModel
+    run = IdentificationRunModel
+    researched = (
+        select(run.inventory_record_id)
+        .where(
+            run.inventory_record_id == inventory.id,
+            run.resolver_version.not_in(_NOT_DEEP_RESEARCH),
+        )
+        .exists()
+    )
+    query = select(inventory.path).where(
+        inventory.current_fingerprint_id.is_(None),
+        inventory.status.not_in(_GONE_STATUSES),
+        inventory.review_state != "approved",
+        researched,
+    )
+    found: list[Path] = []
+    with session_factory() as session:
+        for part in session.scalars(query.execution_options(yield_per=500)).partitions(500):
+            if is_cancelled is not None and is_cancelled():
+                return []
+            found.extend(map(Path, part))
+    return found
+
+
 def deferred_research_audit(
     session_factory: Any,
     *,
@@ -648,6 +681,7 @@ def deferred_research_audit(
     inventory = InventoryRecordModel
     run = IdentificationRunModel
     with session_factory() as session:
+        library = library_files(session, intake=True) if paths is None else []
         current = session.execute(
             select(
                 inventory.id,
@@ -673,6 +707,7 @@ def deferred_research_audit(
                 inventory.review_state != "approved",
                 run.resolver_version.not_in(_NOT_DEEP_RESEARCH),
                 run.status.in_(("completed", "failed")),
+                *library,
             )
         ).all()
         for position, row in enumerate(current, start=1):
@@ -719,6 +754,7 @@ def deferred_research_audit(
                 inventory.current_fingerprint_id.is_(None),
                 inventory.status.not_in(_GONE_STATUSES),
                 inventory.review_state != "approved",
+                *library,
             )
         ).all()
         runs_by_id: dict[str, Any] = {}
@@ -763,9 +799,9 @@ def deferred_research_audit(
         "next_step": (
             {
                 "operation": "library.deep_research",
-                "arguments": {"paths": [item["path"] for item in page[:_NEXT_STEP_PATHS]]},
+                "arguments": {"paths": [item["path"] for item in page]},
                 "note": (
-                    "Run Deep Research for up to 256 of these files at a time. The "
+                    "Run Deep Research for these files. The "
                     "completion pass fingerprints stale files first."
                 ),
             }

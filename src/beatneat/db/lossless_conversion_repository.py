@@ -20,10 +20,16 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application.playlists_left import (
+    PLAYLISTS_LEFT,
+    PlaylistLeft,
+    playlists_left_from,
+)
 from beatneat.db.repositories import InventoryRepository
 
 if TYPE_CHECKING:
-    from beatneat.application.playlist_file_transactions import PlaylistSwap
+    from beatneat.application.playlist_file_transactions import PlaylistSwaps, WithJournal
+    from beatneat.application.playlist_file_updates import PlaylistEdit
 
 type LosslessConversionEventType = Literal[
     "STARTED",
@@ -93,6 +99,13 @@ INTERRUPTED_HEADS: Final[frozenset[str]] = frozenset(
         "FLAC_RECOVERED",
     }
 )
+# 0.9.10: each conversion and each Undo that began has one end. With hundreds of thousands of them,
+# this count says at once that none is open.
+_OPEN_CONVERSIONS: Final = text(
+    "SELECT sum(CASE WHEN event_type IN ('STARTED', 'UNDO_STARTED') THEN 1 ELSE -1 END) "
+    "FROM lossless_conversion_events WHERE event_type IN "
+    "('STARTED', 'COMPLETED', 'FAILED', 'UNDO_STARTED', 'UNDONE', 'UNDO_FAILED')"
+)
 _MAXIMUM_MESSAGE_CHARS = 4096
 _MAXIMUM_PAYLOAD_BYTES = 65_536
 
@@ -126,6 +139,8 @@ class LosslessConversionOperation:
     flac_recovery_path: str | None
     undo_available: bool
     event_count: int
+    # 0.9.10: the playlists that its Undo left as they are.
+    playlists_left: tuple[PlaylistLeft, ...] = ()
 
 
 class LosslessConversionEventStore:
@@ -148,8 +163,12 @@ class LosslessConversionEventStore:
         details: dict[str, Any] | None = None,
         occurred_at: datetime | None = None,
         verified_file: tuple[Path, int, int] | None = None,
-        playlist_checkpoint: tuple[PlaylistSwap, ...] | None = None,
+        evidence: object = None,
+        playlist_checkpoint: PlaylistSwaps | None = None,
     ) -> LosslessConversionEvent:
+        """``verified_file``: a file that the step put at its place, with its size and time.
+        ``evidence`` (0.9.10): it is the exact original, and this is what the Library knew of it."""
+
         _validate_operation_id(operation_id)
         if event_type not in EVENT_TYPES:
             raise ValueError(f"Unknown lossless conversion event: {event_type!r}.")
@@ -212,12 +231,19 @@ class LosslessConversionEventStore:
             sequence = int(result.scalar_one())
             if verified_file is not None:
                 path, size, modified = verified_file
-                InventoryRepository(session).project_verified_scan_identity(
-                    path=path, size_bytes=size, modified_time_ns=modified
-                )
+                inventory = InventoryRepository(session)
+                if evidence is None:
+                    inventory.project_verified_scan_identity(
+                        path=path, size_bytes=size, modified_time_ns=modified
+                    )
+                else:
+                    inventory.project_restored_file(
+                        path=path, size_bytes=size, modified_time_ns=modified, evidence=evidence
+                    )
             if playlist_checkpoint is not None:
                 from beatneat.db.format_conversion_repository import (
                     conversion_playlist_document,
+                    forget_undo_copies,
                     validate_conversion_playlist_evidence,
                 )
 
@@ -252,6 +278,8 @@ class LosslessConversionEventStore:
                         "evidence": evidence,
                     },
                 )
+                if event_type == "UNDO_STARTED":
+                    forget_undo_copies(session, operation_id)
 
         return LosslessConversionEvent(
             sequence=sequence,
@@ -264,6 +292,31 @@ class LosslessConversionEventStore:
             occurred_at=timestamp,
         )
 
+    def require_newest(
+        self,
+        operation_id: str,
+        edit: PlaylistEdit,
+        *,
+        newest: bool = True,
+        copy: Path | None = None,
+        keep: WithJournal | None = None,
+    ) -> tuple[()]:
+        """0.9.10: for an Undo that finds a playlist changed: refuse while a newer change of
+        BeatNeat stands in it, or in this ``copy`` of it. No other conversion shares its lines."""
+
+        from beatneat.db.newer_playlist_changes import require_newest_playlist_change
+
+        started = next(
+            event
+            for event in self.events(operation_id)
+            if event.event_type == "ORIGINAL_RECOVERY_INTENT"
+        )
+        if keep is not None:
+            keep(self._session_factory, started.occurred_at)
+            return ()
+        require_newest_playlist_change(self._session_factory, edit, started.occurred_at, copy=copy)
+        return ()
+
     def playlist_swaps(
         self,
         operation_id: str,
@@ -271,9 +324,11 @@ class LosslessConversionEventStore:
         started: dict[str, Any],
         source: Path,
         undo: bool = False,
-    ) -> tuple[PlaylistSwap, ...]:
+    ) -> PlaylistSwaps:
+        from beatneat.application.playlist_file_transactions import PlaylistSwaps
+
         if "playlist_source_sha256" not in started:
-            return ()
+            return PlaylistSwaps()
         from beatneat.db.format_conversion_repository import (
             validate_conversion_playlist_evidence,
         )
@@ -289,7 +344,7 @@ class LosslessConversionEventStore:
                 {"id": operation_id, "phase": phase},
             ).scalar_one_or_none()
         if value is None:
-            return ()
+            return PlaylistSwaps()
         return validate_conversion_playlist_evidence(
             operation_id,
             phase,
@@ -366,12 +421,16 @@ class LosslessConversionEventStore:
 
         placeholders = ",".join(f"'{event_type}'" for event_type in sorted(INTERRUPTED_HEADS))
         with self._session_factory() as session:
+            if not session.scalar(_OPEN_CONVERSIONS):
+                return ()
             rows = session.execute(
                 text(
-                    "SELECT head.operation_id FROM lossless_conversion_events head "
-                    "WHERE head.event_index = (SELECT MAX(event_index) FROM "
-                    "lossless_conversion_events other WHERE other.operation_id = "
-                    f"head.operation_id) AND head.event_type IN ({placeholders}) "  # nosec B608
+                    "SELECT head.operation_id FROM (SELECT operation_id, MAX(event_index) AS last "
+                    "FROM lossless_conversion_events GROUP BY operation_id) newest "
+                    "CROSS JOIN lossless_conversion_events head "
+                    "ON head.operation_id = newest.operation_id "
+                    "AND head.event_index = newest.last "
+                    f"WHERE +head.event_type IN ({placeholders}) "  # nosec B608
                     "ORDER BY head.sequence"
                 )
             ).all()
@@ -419,6 +478,7 @@ def fold_operation(events: tuple[LosslessConversionEvent, ...]) -> LosslessConve
         flac_recovery_path=flac_recovery,
         undo_available=head.event_type in {"COMPLETED", "UNDO_FAILED"},
         event_count=len(events),
+        playlists_left=playlists_left_from(head.details.get(PLAYLISTS_LEFT)),
     )
 
 

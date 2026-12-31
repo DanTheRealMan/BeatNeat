@@ -29,6 +29,7 @@ The steps of the write, what happens after a stop, and Undo are ``automation/med
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -36,6 +37,7 @@ from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.audio import riff_mp3
 from beatneat.automation.media_repairs import MediaRepairs, Progress, spelled, unchanged
 from beatneat.automation.recovery_transaction import discard, hidden_name, words
+from beatneat.db.inventory_scope import library_filter
 from beatneat.db.media_repair_journal import RIFF_MP3_REPAIR_SPEC
 
 if TYPE_CHECKING:
@@ -65,13 +67,12 @@ class RiffWrappedMp3Operations(MediaRepairs):
         an .mp3 name, at most ``limit`` of them; read-only (see the module)."""
 
         from beatneat.db.repositories import InventoryRepository
-        from beatneat.domain.library import InventoryFilter
 
         if not 1 <= limit <= MAX_CANDIDATES or offset < 0:
             raise ValueError(f"The wrapped MP3 list returns between 1 and {MAX_CANDIDATES} files.")
         mode = self._service._settings().riff_wrapped_mp3_repair
-        damaged = InventoryFilter(pipeline="damaged_source", include_unavailable=False)
         with self._service.session_factory() as session:
+            damaged = replace(library_filter(session), pipeline="damaged_source")
             total = InventoryRepository(session).count(inventory_filter=damaged)
         items: list[dict[str, Any]] = []
         position = offset

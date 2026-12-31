@@ -79,6 +79,7 @@ from beatneat.ui.desktop_writer import (
 )
 from beatneat.ui.home_recovery import ServerRecovery, failed_checks_line, server_recovery
 from beatneat.ui.messages_tools_shared import TOOL_PAGE_READ_ONLY
+from beatneat.ui.notices import job_notice, show_notice
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_controller import WindowController
@@ -545,7 +546,8 @@ class WriterLeaseController(WindowController):
                     command=hint,
                 )
             return
-        QMessageBox.information(
+        show_notice(
+            "information",
             self._window,
             "Start the background server again",
             "This window stopped the background server for Take over writing, but that "
@@ -631,7 +633,8 @@ class WriterLeaseController(WindowController):
         self._installation_timer.stop()
         self.show_database_writer_state()
         self._window.status_label.setText(INSTALLATION_CHANGED_MESSAGE)
-        notice = QMessageBox(
+        notice = show_notice(
+            "box",
             QMessageBox.Icon.Warning,
             "Restart BeatNeat",
             INSTALLATION_CHANGED_MESSAGE,
@@ -645,6 +648,7 @@ class WriterLeaseController(WindowController):
         notice.setWindowModality(Qt.WindowModality.ApplicationModal)
         notice.finished.connect(self._window.close)
         self._installation_notice = notice
+        job_notice(self._window, notice, "blocked")
         notice.show()
 
     def report_database_write_refused(self, message: str) -> None:
@@ -1185,7 +1189,7 @@ class WriterLeaseController(WindowController):
         writer = self._database_writer
         if writer is not None and getattr(writer, "handing_over", False):
             return "handing writing to the server"
-        return "read-only (another BeatNeat process holds the database writer lease)"
+        return words.WINDOW_OTHER()
 
     def _show_recovery_progress(self, writer: DesktopWriter) -> None:
         if self._server_recovery is not None:
@@ -1232,10 +1236,7 @@ class WriterLeaseController(WindowController):
         self.probe_handover_server()
         state = writer.state
         if state == "recovering":
-            self._window.status_label.setText(
-                "Took the database writer lease · startup recovery runs first; changes are "
-                "refused until it has finished"
-            )
+            self._window.status_label.setText(words.WINDOW_CHECKING())
             return
         if writer.recovery_runs == self._database_writer_runs_seen:
             return
@@ -1262,10 +1263,7 @@ class WriterLeaseController(WindowController):
                 "Some files didn't follow their album", album_files_left_message(left)
             )
         self._window.home_workspace.refresh_requested.emit()
-        self._window.status_label.setText(
-            "Startup recovery finished · this window holds the database writer lease and "
-            "accepts changes"
-        )
+        self._window.status_label.setText(words.WINDOW_CAN_CHANGE())
         activity = getattr(self._window, "activity_controller", None)
         if activity is not None:
             activity.update_undo_state()  # 0.9.9: its rows' Undo waited for this
@@ -2364,7 +2362,7 @@ class WriterLeaseController(WindowController):
         if writer is None or route is None:
             self.show_database_writer_state()
             self._window.status_label.setText(
-                "Take over writing · this window already holds the database writer lease"
+                words.WINDOW_CAN_CHANGE()
                 if self._window.database_writer_state == "ready"
                 else "Take over writing is not available · " + self.database_refusal_label()
             )
@@ -2423,7 +2421,7 @@ class WriterLeaseController(WindowController):
             self._window.status_label.setText(
                 "Take over writing · nothing to take over: " + self.database_refusal_label()
                 if writer is not None and writer.state != "ready"
-                else "Take over writing · this window already holds the database writer lease"
+                else words.WINDOW_CAN_CHANGE()
             )
             if writer is not None and writer.state == "ready":
                 self._continue_after_takeover()
@@ -2587,10 +2585,7 @@ class WriterLeaseController(WindowController):
                     "runs first, changes are refused until it has finished"
                 )
             elif state == "ready":
-                self._window.status_label.setText(
-                    "Took over writing · the background server has exited; this window holds "
-                    "the database writer lease and accepts changes"
-                )
+                self._window.status_label.setText(words.WINDOW_CAN_CHANGE())
                 # 0.9.7: the action that asked to switch starts again.
                 self._continue_after_takeover()
             else:

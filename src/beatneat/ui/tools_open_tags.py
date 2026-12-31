@@ -13,6 +13,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from PySide6.QtCore import QTimer
+
 from beatneat.ui import review_messages
 from beatneat.ui.action_availability import ReadOnlyReason
 from beatneat.ui.artist_names_tool import ArtistNamesTool
@@ -83,8 +85,36 @@ def connect_genres_page(wiring: ToolsWiring, page: GenresPage) -> None:
 
     window = wiring._window
     page.write_blocker = partial(genres_write_blocker, wiring)
+
+    def open_rules() -> None:
+        from beatneat.ui.genres_page import FIX_ORDER
+
+        control = (
+            "genreHierarchyComboBox"
+            if page.fix_choice.currentData() == FIX_ORDER
+            else "junkGenresEdit"
+        )
+        window._open_documented_setting("names", control)
+        settings = window.settings_workspace
+        target = settings.find_control(control)
+        group = settings.group_stack.currentIndex()
+        status = settings.search_status.text()
+
+        def focus_rule() -> None:
+            # Opening Settings can rebuild the group and fold its advanced rows.
+            if (
+                window.navigation.currentRow() == Workspace.SETTINGS
+                and settings.group_stack.currentIndex() == group
+                and settings.search_status.text() == status
+                and target is not None
+                and target.visibleRegion().isEmpty()
+            ):
+                settings.open_setting("names", control)
+
+        QTimer.singleShot(250, window, focus_rule)
+
     page.connect_window(
-        settings=lambda: window._open_documented_setting("names", "junkGenresEdit"),
+        settings=open_rules,
         activity=lambda: window.shell.open_history(),
         reads=window._create_ui_automation_service,
     )
@@ -110,7 +140,7 @@ def show_research_page(wiring: ToolsWiring, origin: Workspace = Workspace.TOOLS)
     window.identification_controller.research_page_shown()
 
 
-def open_musicbrainz_recheck(wiring: ToolsWiring) -> None:
+def open_musicbrainz_recheck(wiring: ToolsWiring, *, named: tuple[Path, ...] = ()) -> None:
     """Tools > Tags and names > Check matched tracks against MusicBrainz (0.8.61; 0.9.9: a page
     in Tools). Leaving it keeps the check running. Its new proposals refresh Review (those
     tracks) and Home."""
@@ -121,6 +151,9 @@ def open_musicbrainz_recheck(wiring: ToolsWiring) -> None:
     if page is None:
         page = _musicbrainz_recheck_page(wiring)
         wiring._musicbrainz_recheck_dialog = page
+    page.open_selection(
+        named or wiring._window.library_actions_controller.selected_inventory_paths()
+    )
     wiring.show_tool_form(page)
 
 
@@ -177,7 +210,7 @@ def _open_in_review(wiring: ToolsWiring, paths: tuple[Path, ...]) -> None:
 
     window = wiring._window
     if paths:
-        window.library_page.show_paths_in_review(paths, proposals_wait=True)
+        window.library_page.show_paths_in_review(paths, proposals_wait=True, research=True)
     else:
         window.navigation.setCurrentRow(Workspace.REVIEW)
 
@@ -201,7 +234,11 @@ def open_missing_albums(
 
 
 def open_cover_tool(wiring: ToolsWiring) -> None:
-    wiring._window.reviewer_decisions_controller.open_cover_tool()
+    window = wiring._window
+    paths = window.library_actions_controller.selected_inventory_paths()
+    window.reviewer_decisions_controller.open_cover_tool(
+        paths=paths, origin=Workspace.LIBRARY if paths else Workspace.TOOLS
+    )
 
 
 def open_cover_facts(wiring: ToolsWiring) -> None:

@@ -54,10 +54,10 @@ def test_folder_artwork_keeps_its_decisions_when_opened_again(qtbot: Any, tmp_pa
 
 
 def test_mood_review_words_follow_the_language() -> None:
-    from beatneat.ui.mood_review_panel import band_text
+    from beatneat.ui.mood_songs import word as band_text
 
     assert band_text("High") == "High"
-    assert band_text("Custom") == "Custom"  # a value the panel does not know stays as it is
+    assert band_text("Custom") == "Custom"  # a value the page does not know stays as it is
     with using_catalog(load_catalog("de")):
         assert band_text("High") == "Hoch"
         assert band_text("Unknown") == "Unbekannt"
@@ -206,24 +206,6 @@ def test_missing_albums_progress_counts_release_groups_in_every_language() -> No
 
     with using_catalog(load_catalog("fr")):
         assert _unit("release groups") == "groupes de parutions"
-
-
-def test_each_tempo_and_key_click_has_its_own_name() -> None:
-    from beatneat.ui.tempo_key_page import _ACTIONS
-
-    steps = ("measure", "preview", "write", "undo")
-    assert [_ACTIONS[step][0] for step in steps] == [
-        "measure tempo and key",
-        "preview tempo and key tags",
-        "write tempo and key tags",
-        "undo the tempo and key tags",
-    ]
-    assert [_ACTIONS[step][1] for step in steps] == [
-        "measure mood",
-        "preview mood tags",
-        "write mood tags",
-        "undo the mood tag",
-    ]
 
 
 def test_trim_undo_lists_only_the_songs_still_trimmed() -> None:

@@ -147,6 +147,16 @@ class ReviewInlineValues(QObject):
             keep.setEnabled(enabled)
         self._keep_enabled.clear()
 
+    def draft(self) -> tuple[ReviewDecisionTarget, tuple[str, ...], str] | None:
+        """Include unfinished text too, before validation or normalization."""
+        if self.target is None:
+            return None
+        return (
+            self.target,
+            tuple(entry.text() for entry in self._entries.values()),
+            self.note.text(),
+        )
+
     def ready(self) -> bool:
         return bool(
             self.target is not None

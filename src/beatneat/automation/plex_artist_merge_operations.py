@@ -73,7 +73,7 @@ from .plex_artist_repair_operations import (
     _digest,
     _rating_keys,
     _Snapshot,
-    _sort_title_shown,
+    _sort_as_planned,
     _step_from,
     invalidate_plex_artist_cache,
 )
@@ -702,7 +702,7 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
                     "steps_done": done,
                     "verification": {"merge": findings},
                 }
-            title_ok, title_findings = self._verify_title(client, key, retitle)
+            title_ok, title_findings = self._verify_title(client, key, retitle, before)
             findings = {"merge": findings, "title": title_findings}
             verified = title_ok
         else:
@@ -780,7 +780,7 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
         return verified, findings
 
     def _verify_title(
-        self, client: PlexClient, key: str, step: RepairStep
+        self, client: PlexClient, key: str, step: RepairStep, before: dict[str, Any]
     ) -> tuple[bool, dict[str, Any]]:
         findings: dict[str, Any] = {}
         verified = False
@@ -794,7 +794,7 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
                 continue
             title_ok = item is not None and item.title == step.title
             lock_ok = item is not None and item.title_locked == step.lock
-            sort_ok, omitted = _sort_title_shown(item, step.title_sort, lock=step.lock)
+            sort_ok, omitted = _sort_as_planned(item, step, before)
             findings = {
                 "item": None if item is None else item.document(),
                 "title_set": title_ok,

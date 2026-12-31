@@ -59,9 +59,10 @@ without using library data. The panel shows which step you still need to take.
    profile. **Remove key** removes it after a confirmation.
 3. **Confirm what is sent**: the panel names the provider and its address and lists what each
    question sends (see [What is sent, and to whom](#what-is-sent-and-to-whom)). **Confirm and
-   start** records your confirmation for this provider and this privacy level; choosing another
-   provider or another **Assistant privacy** asks again. The confirmation is interface state of
-   this installation, like the tour's progress: settings profiles do not carry it.
+   start** records your confirmation for this provider, its address and this privacy level;
+   choosing another provider, address or **Assistant privacy** asks again. The confirmation is
+   interface state of this installation, like the tour's progress: settings profiles do not carry
+   it.
 
 An endpoint is `https://`, or `http://` only for this computer (localhost, 127.0.0.1, ::1); it may
 not contain a user name, password, query or fragment. Changing the provider, the model, the

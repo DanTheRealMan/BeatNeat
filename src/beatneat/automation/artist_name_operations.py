@@ -45,7 +45,7 @@ import json
 import os
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -55,7 +55,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
-from beatneat.application import gui_yield, move_warnings
+from beatneat.application import gui_yield, move_warnings, run_capacity
 from beatneat.application.album_name_parts import album_namer
 from beatneat.application.artist_alphabet import (
     ALPHABET_CLASS,
@@ -97,6 +97,7 @@ from beatneat.application.artist_names import (
     VariantPlan,
     build_model,
     canonical_plex_item,
+    count_library_songs,
     plan_file,
     plex_items_by_key,
     read_alias_graph,
@@ -107,6 +108,7 @@ from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
 )
+from beatneat.application.check_steps import CheckStep, CheckSteps, CheckStopped
 from beatneat.application.home_overview import plural
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.media_server_settings import navidrome_reads_first
@@ -123,6 +125,12 @@ from beatneat.application.path_readiness import (
     filename_limits,
     settings_backup_root,
     settings_max_path,
+)
+from beatneat.application.playlists_left import (
+    PLAYLISTS_LEFT,
+    playlists_left_from,
+    playlists_left_in,
+    playlists_left_sentences,
 )
 from beatneat.application.plex_integration import (
     PlexClient,
@@ -189,6 +197,7 @@ from beatneat.domain.artist_names import (
 from beatneat.domain.curation_rules import preferred_spellings
 from beatneat.domain.genre_policy import genre_write_fields
 from beatneat.domain.naming import NamingMetadata, check_kept_path
+from beatneat.domain.near_names import NameWords, NearNames, TypedName, could_be
 from beatneat.domain.playlist_files import playlist_path_key
 
 from .plex_post_write import failure_document
@@ -198,6 +207,8 @@ if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
 MAX_AUDIT_LIMIT: Final = 500
+# So many artists that are right are listed by name when a person looks for one.
+MAX_LOOKED_UP: Final = 200
 MAX_UNIFY_FILES: Final = 256
 # Files read for one plan by identity: refused or already canonical files do not count toward
 # the 256, but the plan reads at most this many.
@@ -410,17 +421,18 @@ _stop_document = stop_document
 _unwritten = unwritten
 
 
-class ArtistNameAuditStopped(RuntimeError):
-    """0.8.34 (part SB): the audit was stopped (its caller's ``is_cancelled``) between two of
-    its reads; nothing was cached or written."""
+# 0.8.34 (part SB): the audit was stopped (its caller's ``is_cancelled``); nothing was cached or
+# written. 0.9.10: any check that builds the model stops this way.
+ArtistNameAuditStopped = CheckStopped
 
-
-def _stop_if_cancelled(is_cancelled: Callable[[], bool] | None) -> None:
-    """0.8.34 (part SB): a stopped audit ends after the read it is in (Tools' Stop waited for
-    every remaining read and the model: about a minute on production)."""
-
-    if is_cancelled is not None and is_cancelled():
-        raise ArtistNameAuditStopped("The artist-name audit was stopped; nothing was written.")
+# 0.9.10: the reads behind the model, by their share of a first check's time on a large library
+# (research is by far the slowest: a row for each file).
+MODEL_STEPS: Final = (
+    CheckStep("library", 4, "Reading the artist names in your files"),
+    CheckStep("plex", 2, "Reading Plex's artists"),
+    CheckStep("musicbrainz", 60, "Reading which artist research found for each file"),
+    CheckStep("model", 6, "Comparing the spellings"),
+)
 
 
 class ArtistNameOperations:
@@ -517,10 +529,13 @@ class ArtistNameOperations:
         *,
         refresh: bool = False,
         require_plex: bool = False,
-        progress: Callable[[int, int | None, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        steps: CheckSteps | None = None,
     ) -> tuple[ArtistNameModel, dict[str, Any], bool]:
-        """The cached model (ten minutes) or a fresh one; (model, sources, cached)."""
+        """The cached model (ten minutes) or a fresh one; (model, sources, cached).
+
+        0.9.10: ``steps`` (that hold :data:`MODEL_STEPS`) report each read and see Cancel within
+        it; a cancelled read raises ``ArtistNameAuditStopped`` and keeps nothing."""
 
         settings = self._settings()
         key = self._cache_key(settings)
@@ -537,15 +552,14 @@ class ArtistNameOperations:
                 return cached[1], cached[2], True
         timings: dict[str, float] = {}
         started = time.monotonic()
+        if steps is None:
+            steps = CheckSteps(MODEL_STEPS, is_cancelled=is_cancelled)
+        steps.begin("library")
         library = read_library_spellings(
-            self._service.session_factory,
-            intake_folders=settings.intake_folders,
-            is_cancelled=is_cancelled,
+            self._service.session_factory, intake_folders=settings.intake_folders, steps=steps
         )
         timings["library_seconds"] = round(time.monotonic() - started, 3)
-        _stop_if_cancelled(is_cancelled)
-        if progress is not None:
-            progress(1, 4, "library")
+        steps.begin("plex")
         plex_items: list[PlexArtistItem] = []
         plex_source: dict[str, Any] = {"status": "not_configured"}
         started = time.monotonic()
@@ -558,7 +572,7 @@ class ArtistNameOperations:
             plex_settings, client, _mapper = configured
             try:
                 artists = client.list_artists(
-                    str(plex_settings.plex_library_key), is_cancelled=is_cancelled
+                    str(plex_settings.plex_library_key), is_cancelled=steps.is_cancelled
                 )
             except (PlexIntegrationError, ValueError) as exc:
                 plex_source = {"status": "error", "message": str(exc) or type(exc).__name__}
@@ -584,19 +598,13 @@ class ArtistNameOperations:
                 "Plex could not be read; a unification needs Plex's artist names. "
                 + str(plex_source.get("message") or "")
             )
-        if progress is not None:
-            progress(2, 4, "plex")
-        _stop_if_cancelled(is_cancelled)
+        steps.begin("musicbrainz")
         started = time.monotonic()
-        research = read_research_evidence(self._service.session_factory, library.rows)
-        _stop_if_cancelled(is_cancelled)
-        aliases = read_alias_graph(self._service.session_factory)
+        research = read_research_evidence(self._service.session_factory, library.rows, steps=steps)
+        aliases = read_alias_graph(self._service.session_factory, steps=steps)
         timings["musicbrainz_seconds"] = round(time.monotonic() - started, 3)
-        _stop_if_cancelled(is_cancelled)
-        if progress is not None:
-            progress(3, 4, "musicbrainz")
+        steps.begin("model")
         authority = {entry.spelling_key: entry for entry in self._authority().entries()}
-        overrides = [key for key, entry in authority.items() if entry.is_override]
         preferred = preferred_spellings_of(settings)
         # 0.9.8: the names in your alphabet, below the band's list: the library names research
         # ties to a looked-up artist join the saved ones, and only the pairs the library's own
@@ -621,8 +629,8 @@ class ArtistNameOperations:
             names = names_from(
                 names.choice, names.artists, {**names.library_names, **live}, evidence
             )
-            # Your own choice of an artist's spelling stays (an override).
-            preferred = names.preferred(preferred, overrides=overrides)
+            # Keep proven pairs together. build_model applies the person's pick first.
+            preferred = names.preferred(preferred)
         model = build_model(
             library=library,
             plex_items=plex_items,
@@ -634,6 +642,11 @@ class ArtistNameOperations:
             join_style=settings.featured_artist_join_style,
             # 0.7.90 (ruling af): "98°", not "98 Degrees".
             preferred=preferred,
+            blocked_pairs=frozenset(
+                frozenset((preferred.key(pair.original), preferred.key(pair.name)))
+                for pair in (names.pairs.blocked.values() if names else ())
+            ),
+            steps=steps,
         )
         if names is not None:
             describe_alphabet(model, names, live, evidence)
@@ -648,6 +661,7 @@ class ArtistNameOperations:
             "multi_valued_values_skipped": library.multi_valued,
             # 0.9.9: what the check did not compare, in files.
             "files_unread": library.unread,
+            **library.left_out.document(),
             "files_with_several_artists": library.multi_valued_files,
             "distinct_spellings": {
                 field_name: len(counter) for field_name, counter in library.counts.items()
@@ -670,12 +684,10 @@ class ArtistNameOperations:
             "alphabet": None if names is None else alphabet_summary(model, names),
             "timings": timings,
         }
-        if progress is not None:
-            progress(4, 4, "model")
-        if is_cancelled is None or not is_cancelled():
-            with _MODEL_LOCK:
-                _MODEL_CACHE.clear()
-                _MODEL_CACHE[key] = (time.monotonic() + _MODEL_CACHE_SECONDS, model, sources)
+        steps.stop_if_cancelled()
+        with _MODEL_LOCK:
+            _MODEL_CACHE.clear()
+            _MODEL_CACHE[key] = (time.monotonic() + _MODEL_CACHE_SECONDS, model, sources)
         return model, sources, False
 
     # -- audit ----------------------------------------------------------------------------------
@@ -705,17 +717,24 @@ class ArtistNameOperations:
             raise ValueError(f"Artist-name audit pages hold 1-{MAX_AUDIT_LIMIT} identities.")
         keys = _identity_keys(identity_ids)
         needle = " ".join((query or "").split()).casefold() or None
+        typed = TypedName.of(needle) if needle is not None else None
         if needle is not None and len(needle) > 200:
             raise ValueError("query holds at most 200 characters.")
         started = time.monotonic()
-        model, sources, cached = self.model(
-            refresh=refresh, progress=progress, is_cancelled=is_cancelled
+        steps = CheckSteps(
+            MODEL_STEPS,
+            report=progress,
+            is_cancelled=is_cancelled,
+            songs=0 if progress is None else count_library_songs(self._service.session_factory),
+            keys_only=whole,
         )
+        model, sources, cached = self.model(refresh=refresh, steps=steps)
+        keys = _now(model, keys)
         # 0.8.35 (part QB): one pause point per identity (gui_yield, as the model build).
         selected = [
             identity
             for identity in sorted(model.identities.values(), key=lambda item: item.key)
-            if _pause_then(_selected(identity, classes=selected_classes, keys=keys, needle=needle))
+            if _pause_then(_selected(identity, classes=selected_classes, keys=keys, typed=typed))
         ]
         page = selected if whole else selected[offset : offset + limit]
         report_document = (
@@ -728,7 +747,10 @@ class ArtistNameOperations:
             for identity, item in zip(page, items, strict=True):
                 gui_yield.pause_for_gui()
                 names = {str(spelling["value"]) for spelling in item["spellings"]}
+                names.update(v.value for v in identity.variants if v.variant_class == "review")
                 names.update(str(name) for name in item["alternatives"].values() if name)
+                if identity.listed:
+                    names.add(identity.listed)
                 if item["canonical"]:
                     names.add(str(item["canonical"]))
                 item["files_by_spelling"] = model.files_by_spelling(identity, ("", *sorted(names)))
@@ -782,6 +804,44 @@ class ArtistNameOperations:
             )
             else None,
         }
+
+    def looked_up(
+        self,
+        text: str,
+        *,
+        listed: Collection[str] = (),
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """0.9.10: what a typed text finds beside the artists that :meth:`audit` ``listed`` (their
+        IDs): those whose files all have one spelling (``right``), those left out because of the
+        kind that was looked for (``other``), and, when the library has none by it, the names that
+        look most like it (``near``). At most ``MAX_LOOKED_UP`` of each.
+
+        For the check that was just made: it reads nothing a second time."""
+
+        model, _sources, _cached = self.model(is_cancelled=is_cancelled)
+        typed = TypedName.of(text)
+        found: dict[bool, list[dict[str, Any]]] = {False: [], True: []}
+        known, names = bool(listed), []
+        for identity in sorted(model.identities.values(), key=lambda item: item.key):
+            gui_yield.pause_for_gui()
+            if not identity.distinct_files:
+                continue  # Plex or a saved choice names it, no file does
+            names.append(identity.display_name)
+            if not _named_so(identity, typed):
+                continue
+            known = True
+            kind = found[identity.reportable]
+            if identity.identity_id not in listed and len(kind) < MAX_LOOKED_UP:
+                kind.append(
+                    {
+                        "identity_id": identity.identity_id,
+                        "name": identity.display_name,
+                        "files": identity.distinct_files,
+                    }
+                )
+        near = () if known else NearNames(names).of(text)
+        return {"right": found[False], "other": found[True], "near": near}
 
     def _write_report(
         self,
@@ -856,21 +916,40 @@ class ArtistNameOperations:
         identity: str | None = None,
         note: str | None = None,
     ) -> dict[str, Any]:
-        """Make ``canonical`` the identity's spelling (its spelling key must be the identity's)."""
+        """Make ``canonical`` the identity's spelling (its spelling key must be the identity's).
+
+        0.9.10: or another name of the same artist in the preferred spellings: your pick comes
+        before the pair. It is kept under its own identity, which is the answer's ``identity_id``,
+        and takes the place of the artist's earlier pick."""
 
         name = clean_spelling(canonical)
         if not name or len(name) > 500:
             raise ValueError("The canonical spelling holds 1-500 characters.")
-        key = parse_identity_id(identity) if identity else artist_spelling_key(name)
-        if artist_spelling_key(name) != key:
+        key = artist_spelling_key(name)
+        named = parse_identity_id(identity) if identity else key
+        names = self._names_of(named)
+        if identity and (key not in names or name != _repair(name)):
+            # Only exact alternatives still offered for this artist count. A reviewed
+            # alias belongs to this row, never to another artist's automatic spelling.
+            model, _, _ = self.model(refresh=True, require_plex=True)
+            artist = model.identities.get(named)
+            if artist and any(
+                v.variant_class == "review" and v.value == name for v in artist.variants
+            ):
+                key = named
+            elif name != _repair(name) and (not artist or name not in artist.spellings):
+                raise ValueError("A stand-in character must match a listed spelling.")
+        if key != named and key not in names:
             raise ValueError(
                 "An override chooses a spelling of the same identity (look-alikes, case, "
-                "typography, 'The', '&'/'and', spacing); an alias is unified from the review "
-                "list instead."
+                "typography, 'The', '&'/'and', spacing) or another name of the same artist in "
+                "your preferred spellings; an alias is unified from the review list instead."
             )
-        if name != _repair(name):
+        if not identity and name != _repair(name):
             raise ValueError("A look-alike stand-in is never canonical; use the real character.")
         previous, current = self._authority().set_override(key, name, note=note)
+        others = [name for name in names if name != key] if key != named else []
+        replaced = [entry for name in others if (entry := self._authority().remove_override(name))]
         operation_id = uuid4().hex
         self._events().append(
             operation_id=operation_id,
@@ -882,6 +961,7 @@ class ArtistNameOperations:
                 "identity_id": identity_id(key),
                 "canonical": name,
                 "previous": None if previous is None else previous.document(),
+                **({"replaced": [entry.document() for entry in replaced]} if replaced else {}),
                 "note": current.note,
             },
         )
@@ -895,11 +975,32 @@ class ArtistNameOperations:
             "next_action": _PREVIEW_ACTION,
         }
 
+    def _names_of(self, key: str) -> tuple[str, ...]:
+        """The identity ``key`` and the others your preferred spellings name as that artist, in
+        the order in which their picks count."""
+
+        settings = self._settings()
+        listed = PreferredSpellings.of(
+            preferred_spellings(settings.artist_name_preferred_spellings)
+        )
+        names = alphabet_names(self._service.session_factory, settings)
+        if names and key in names.preferred(listed).alphabet:
+            # Revalidate both spellings against the current files and Plex before accepting
+            # a choice across alphabets. A cached provider answer alone is insufficient.
+            model, _, _ = self.model(refresh=True, require_plex=True)
+            listed = model.preferred
+        return tuple(dict.fromkeys((key, *listed.one_artist.get(key, ()))))
+
     def remove_override(self, identity: str) -> dict[str, Any]:
-        key = parse_identity_id(identity)
-        removed = self._authority().remove_override(key)
+        """Take your pick back. 0.9.10: also when the artist has it under its other name in the
+        preferred spellings (the answer's ``identity_id``); they decide again then."""
+
+        store = self._authority()
+        names = self._names_of(parse_identity_id(identity))
+        removed = next((entry for name in names if (entry := store.remove_override(name))), None)
         if removed is None:
             raise ValueError(f"No override is set for {identity}.")
+        key = removed.spelling_key
         operation_id = uuid4().hex
         self._events().append(
             operation_id=operation_id,
@@ -1044,6 +1145,7 @@ class ArtistNameOperations:
         mode, template = _effective_naming_configuration(
             settings, naming_template=None, path_update_mode=None
         )
+        keys = _now(model, keys)
         selection, remaining, refused = self._select_files(
             model, paths=paths, keys=keys, classes=selected_classes
         )
@@ -1450,8 +1552,8 @@ class ArtistNameOperations:
             merge_plex_artists=merge_plex_artists,
             merge_album_splits=merge_album_splits,
         )
-        if document["confirmation_id"] is not None:
-            _CONFIRMED_MERGES.remember(document["confirmation_id"], planned["bound_merges"])
+        if token := run_capacity.repair_token(document):
+            _CONFIRMED_MERGES.remember(token, planned["bound_merges"])
             document.update(
                 _playlist_fields(
                     cast(RunPlaylistPlan | None, planned["playlists"]),
@@ -1502,8 +1604,7 @@ class ArtistNameOperations:
         confirmation_id = _digest(authority) if planned["confirmation_id"] is not None else None
         renames = [plan for plan in files if plan.renamed]
         return {
-            "confirmation_id": confirmation_id,
-            "preview_id": confirmation_id,
+            **run_capacity.repair_fields(planned, confirmation_id, capacity),
             "files": [plan.document() for plan in files],
             **move_warnings.preview_changes(
                 planned["settings"],
@@ -1627,10 +1728,10 @@ class ArtistNameOperations:
         )
         # 0.7.59: seconds per phase, in the result and the journal's COMPLETED event.
         timing: dict[str, float] = {"plan_seconds": _seconds_since(execute_started)}
-        if preview["confirmation_id"] is None:
+        if run_capacity.repair_token(preview) is None:
             raise ValueError("Nothing to unify; no file was written.")
         run_playlists = cast(RunPlaylistPlan | None, planned["playlists"])
-        if confirmation_id != preview["confirmation_id"]:
+        if confirmation_id != run_capacity.repair_token(preview):
             if run_playlists is not None and run_playlists.state == "busy":
                 raise ValueError(
                     "A playlist check is running, so the local playlists could not be compared "
@@ -1644,13 +1745,14 @@ class ArtistNameOperations:
         files = cast(list[FilePlan], planned["files"])
         check_unread_moves(self._service, files)
         sizes = _backup_sizes(planned)
-        self._service._require_recovery_capacity(
-            self._service._recovery_capacity(
-                cast(Path, planned["backup_root"]),
-                planned_file_count=len(sizes),
-                planned_bytes=sum(sizes),
+        with run_capacity.allowed_for_run(preview.get("raise_limits")):
+            self._service._require_recovery_capacity(
+                self._service._recovery_capacity(
+                    cast(Path, planned["backup_root"]),
+                    planned_file_count=len(sizes),
+                    planned_bytes=sum(sizes),
+                )
             )
-        )
         playlists = None if run_playlists is None else run_playlists.playlists
         settings = cast(UserSettings, planned["settings"])
         model = cast(ArtistNameModel, planned["model"])
@@ -2647,7 +2749,7 @@ class ArtistNameOperations:
         )
         chunks_not_undone: list[str] = []
         receipts: list[dict[str, Any]] = []
-        restored: dict[str, Any] = {}
+        undone: list[dict[str, Any]] = []
         refusal: str | None = None
         try:
             if not transactions:
@@ -2662,6 +2764,7 @@ class ArtistNameOperations:
                         receipts.extend(
                             cast(list[dict[str, Any]], restored.get("member_receipts", []))
                         )
+                    undone.append(restored)
                 except Exception as exc:
                     if not receipts:
                         raise
@@ -2705,6 +2808,8 @@ class ArtistNameOperations:
                     and normalize_path(Path(str(item["path"]))) in back
                 ]
             )
+        playlists = playlists_left_in(undone)
+        left = playlists_left_from(playlists.get(PLAYLISTS_LEFT))
         message = f"Undo restored {plural(len(restored_paths), 'file')}."
         if refusal is not None:
             message += (
@@ -2712,6 +2817,8 @@ class ArtistNameOperations:
                 f"{'stays' if len(not_restored) == 1 else 'stay'} as the unification left "
                 f"{'it' if len(not_restored) == 1 else 'them'}, because the Undo refused: {refusal}"
             )
+        if left:
+            message += f" {playlists_left_sentences(left)}"
         events.append(
             operation_id=undo_id,
             operation_kind="unify_undo",
@@ -2721,6 +2828,7 @@ class ArtistNameOperations:
             details={
                 "restored": restored_paths,
                 "authority_forgotten": forgotten,
+                **playlists,
                 **(
                     {}
                     if refusal is None
@@ -2745,8 +2853,9 @@ class ArtistNameOperations:
             "files_not_undone": not_restored,
             "files_not_undone_count": len(not_restored),
             "authority_forgotten": forgotten,
+            **playlists,
             # The restored files' playlist entries (the Undo's own 0.7.45 carry scope).
-            "playlist_carry": restored.get("playlist_carry"),
+            "playlist_carry": undone[-1].get("playlist_carry") if undone else None,
             "plex_sync": plex_sync,
             "plex_artist_merges_undone": False,
             "undo_note": UNDO_NOTE,
@@ -2915,6 +3024,20 @@ def _identity_keys(values: Sequence[str] | None) -> list[str] | None:
     return keys
 
 
+def _now(model: ArtistNameModel, keys: list[str] | None) -> list[str] | None:
+    """0.9.10: ``keys`` as the model names them now: picking the other name of an artist in your
+    preferred spellings (or taking that pick back) moves the artist to that name's identity."""
+
+    if keys is None:
+        return None
+    listed = model.preferred
+    return list(
+        dict.fromkeys(
+            listed.remap.get(key, key) if key in listed.one_artist else key for key in keys
+        )
+    )
+
+
 def _pause_then(value: bool) -> bool:
     """``value``, after a pause point for a busy GUI thread (``gui_yield``; 0.8.35)."""
 
@@ -2927,7 +3050,7 @@ def _selected(
     *,
     classes: set[str] | None,
     keys: list[str] | None,
-    needle: str | None,
+    typed: TypedName | None,
 ) -> bool:
     if keys is not None and identity.key not in keys:
         return False
@@ -2945,16 +3068,24 @@ def _selected(
         or (ALPHABET_CLASS in classes and identity.alphabet is not None)
     ):
         return False
-    if needle is not None:
-        names = [
-            identity.key,
-            *identity.spellings,
-            *(item.title for item, _ in identity.plex_items),
-        ]
-        names += [variant.value for variant in identity.variants]
-        if not any(needle in name.casefold() for name in names):
-            return False
-    return True
+    return typed is None or _named_so(identity, typed)
+
+
+def _named_so(identity: IdentityAnalysis, typed: TypedName) -> bool:
+    """Whether a typed name is one of the artist's names, or a part of one. Accents, "The", "&"
+    and "and" and punctuation make no difference (0.9.10)."""
+
+    names = [
+        identity.key,
+        *identity.spellings,
+        *(item.title for item, _ in identity.plex_items),
+        *(variant.value for variant in identity.variants),
+    ]
+    if any(typed.text in name.casefold() for name in names):
+        return True
+    longest = typed.longest
+    names = [name for name in names if could_be(name, longest)]
+    return bool(names) and NameWords.of(names).has(typed)
 
 
 def _identity_decision(identity: IdentityAnalysis) -> dict[str, Any]:

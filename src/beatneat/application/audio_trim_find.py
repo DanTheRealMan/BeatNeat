@@ -154,10 +154,15 @@ class FindOptions:
 @dataclass(slots=True)
 class _Tally:
     total: int = 0
+    # A quick read counts as reached for cancellation, but the file may still
+    # need an exact measurement before it counts as finished on screen.
     done: int = 0
+    pending: int = 0
     read: int = 0
     reused: int = 0
     unreadable: int = 0
+    # Of the unreadable ones: those the last scan could not read.
+    scan: int = 0
     # Files that are not what the Library knows, and files that could not be reached: by path, as
     # one can go away between its two reads.
     changed: set[str] = field(default_factory=set)
@@ -237,6 +242,7 @@ class TrimFinder:
             total=len(scope) + len(unread),
             not_supported=len(scope) - len(files),
             unreadable=len(unread),
+            scan=len(unread),
             problems=dict.fromkeys(unread[:_PROBLEMS_NAMED], _UNREAD),
         )
         self._tally.done = self._tally.not_supported + len(unread)
@@ -259,7 +265,8 @@ class TrimFinder:
         return _summary(self._tally, radio=radio, cancelled=self._cancelled())
 
     def _say(self, message: str) -> None:
-        self._report(self._tally.done, self._tally.total, message)
+        tally = self._tally
+        self._report(tally.done - tally.pending, tally.total, message)
 
     # -- one odd song ------------------------------------------------------------------------
 
@@ -377,6 +384,7 @@ class TrimFinder:
             for track, job in asked.items()
             if (scans[self._songs[track].key].exact or {}).get("asked") != job.asked()
         }
+        self._tally.pending = len(jobs)
         measured = self._measure(jobs, scans)
         waited = [one for one in self._waiting if one[0].song.folder != goes_on]
         self._waiting = [one for one in self._waiting if one[0].song.folder == goes_on]
@@ -425,6 +433,8 @@ class TrimFinder:
             else:
                 judge(item, scan, album)
         self._save((), judged, findings)
+        if not self._cancelled():
+            self._say(batch[-1].song.path)
 
     def _quick_looks(self, files: Sequence[Song], *, counted: bool) -> dict[str, StoredScan]:
         """The quick look at each file, from the store or read now. ``counted``: these are files
@@ -436,6 +446,7 @@ class TrimFinder:
         if counted:
             tally.reused += len(scans)
             tally.done += len(scans)
+            tally.pending += sum(scan.state == "read" for scan in scans.values())
             for song in files:
                 if song.key in scans and scans[song.key].state == "unreadable":
                     self._unreadable(song)
@@ -449,6 +460,7 @@ class TrimFinder:
         for number, (song, (outcome, document)) in enumerate(answers, start=1):
             if counted:
                 tally.done += 1
+                tally.pending += outcome == "read"
                 self._gone(song, outcome)
                 tally.read += outcome in ("read", "unreadable")
                 if outcome == "unreadable":
@@ -633,6 +645,7 @@ class TrimFinder:
         answers = self._read(read_exactly, files, list(jobs.values()))
         for number, (song, (outcome, document)) in enumerate(answers, start=1):
             self._say(f"Measuring {song.name}")
+            self._tally.pending -= 1
             self._gone(song, outcome)
             if outcome == "failed":
                 self._failed(song, copy=document.get("why") == "copy")
@@ -880,6 +893,21 @@ def _by_folder(files: Sequence[Song]) -> Iterator[list[Song]]:
         yield batch
 
 
+def _unread(tally: _Tally, *, cancelled: bool) -> dict[str, int]:
+    """0.9.10: the files of the scope that got no answer, by reason. With any of them, a look that
+    found nothing doesn't mean that nothing is there."""
+
+    counts = {
+        "unreadable": tally.unreadable - tally.scan,
+        "scan": tally.scan,
+        "unreachable": len(tally.away),
+        "changed": len(tally.changed - tally.away),
+        "not_checked": len(tally.not_checked),
+        "not_reached": max(0, tally.total - tally.done) if cancelled else 0,
+    }
+    return {reason: count for reason, count in counts.items() if count > 0}
+
+
 def _summary(tally: _Tally, *, radio: bool, cancelled: bool) -> dict[str, Any]:
     held = [(reason, count) for reason, count in tally.held.items() if reason != "unclear"]
     result: dict[str, Any] = {
@@ -895,6 +923,7 @@ def _summary(tally: _Tally, *, radio: bool, cancelled: bool) -> dict[str, Any]:
         "changed_or_unavailable": len(tally.changed | tally.away),
         "unreachable": len(tally.away),
         "not_supported": tally.not_supported,
+        "unread": _unread(tally, cancelled=cancelled),
         "found": tally.new,
         "still_dismissed": tally.dismissed,
         "by_reason": dict(tally.reasons),

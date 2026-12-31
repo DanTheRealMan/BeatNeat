@@ -75,7 +75,7 @@ Andernfalls behält er den Status **Wiederherstellung nötig**.
   - Hat sich eine Datei seit dem Schreiben geändert oder fehlt eine Sicherung, aus der
     sie sich wiederherstellen ließe, bleibt die Datei unverändert. BeatNeat listet sie
     mit dem Grund auf und stellt die übrigen Dateien trotzdem wieder her. Ist der
-    Sicherungsordner einer Datei nicht erreichbar, etwa weil eine Netzwerkfreigabe
+    Wiederherstellungsordner einer Datei nicht erreichbar, etwa weil eine Netzwerkfreigabe
     fehlt, bleibt auch diese Datei unverändert. Sobald der Ordner wieder erreichbar ist,
     bietet BeatNeat die Datei erneut an.
   - Hat der Automatisierungsserver den Schreibzugriff, läuft die Rücknahme dort wie

@@ -15,6 +15,7 @@ from typing import Literal, Protocol, cast
 from uuid import UUID
 
 from beatneat.application.disc_titles import refresh_researched_disc_title
+from beatneat.application.lookup_consent import LookupsOff, until_off
 from beatneat.application.manual_research import is_manual_research
 from beatneat.application.metadata_comparison import review_values_differ, with_file_spelling
 from beatneat.application.proposal_quality import (
@@ -130,6 +131,14 @@ class IdentificationOutcome:
     limiter_wait_seconds: float = 0.0
     timed_out: bool = False
     summary_kind: ResearchSummaryKind | None = field(default=None, metadata={"omit_if_none": True})
+    # 0.9.10: the lookups were switched off, so this song was not looked up (or not to the end).
+    lookups_off: bool | None = field(default=None, metadata={"omit_if_none": True})
+
+
+def not_looked_up(reason: str) -> IdentificationOutcome:
+    """A song research did not begin with, because its lookups are off: nothing is written."""
+
+    return IdentificationOutcome("cancelled", 0, "", reason, lookups_off=True)
 
 
 class CurrentFingerprintRequired(ValueError):
@@ -234,6 +243,7 @@ class IdentificationService:
         written_twin_checks: WrittenTwinChecks = "todays_rules",
         album_title_source: AlbumTitleSource = "release_title",
         plain_punctuation: bool = True,
+        lookups_off: LookupsOff | None = None,
     ) -> None:
         if not 0 <= minimum_candidate_score <= 1:
             raise ValueError("Candidate threshold must be between zero and one.")
@@ -263,6 +273,8 @@ class IdentificationService:
         self._acoustid = acoustid
         self._musicbrainz = musicbrainz
         self._now = now
+        # 0.9.10: why the lookups must stop now, or None.
+        self._lookups_off = lookups_off
         self._minimum_candidate_score = minimum_candidate_score
         self._maximum_candidates = maximum_candidates
         self._maximum_recording_lookups = recording_lookup_limit
@@ -317,6 +329,8 @@ class IdentificationService:
         if carried is not None:
             self._report_progress("Carried the values written to a byte-identical twin")
             return IdentificationOutcome("review_required", 1, carried.run_id, carried.summary)
+        if (switched_off := self._switched_off()) is not None:
+            return not_looked_up(switched_off)
         self._track_state.run_id = None
         try:
             with album_title_source(getattr(self, "_album_title_source", "release_title")):
@@ -335,13 +349,19 @@ class IdentificationService:
         finally:
             self._track_state.run_id = None
 
+    def _switched_off(self) -> str | None:
+        off = getattr(self, "_lookups_off", None)
+        return None if off is None else off(fresh=True)
+
     def _identify_track(
         self,
         path: Path,
         *,
         is_cancelled: Callable[[], bool] | None = None,
     ) -> IdentificationOutcome:
-        cancellation_requested = is_cancelled or (lambda: False)
+        cancellation_requested = until_off(is_cancelled, getattr(self, "_lookups_off", None)) or (
+            lambda: False
+        )
         timestamp = _as_utc(self._now())
         with self._session_factory() as session:
             inventory = InventoryRepository(session).get_by_path(path)
@@ -434,7 +454,7 @@ class IdentificationService:
                 summary=reason,
             )
         except ProviderHttpError as error:
-            if cancellation_requested():
+            if cancellation_requested() or self._switched_off() is not None:
                 return self._cancel_run(
                     run_id=run.id,
                     inventory_record_id=inventory.id,
@@ -615,7 +635,7 @@ class IdentificationService:
                 )
                 _validate_musicbrainz_recording(recording, expected_recording_id=recording_id)
             except ProviderHttpError as error:
-                if cancellation_requested():
+                if cancellation_requested() or self._switched_off() is not None:
                     return self._cancel_run(
                         run_id=run.id,
                         inventory_record_id=inventory.id,
@@ -712,7 +732,7 @@ class IdentificationService:
                 )
                 break
 
-        if cancellation_requested():
+        if cancellation_requested() or self._switched_off() is not None:
             return self._cancel_run(
                 run_id=run.id,
                 inventory_record_id=inventory.id,
@@ -882,7 +902,10 @@ class IdentificationService:
         completed_job_ids: set[str],
         timestamp: datetime,
     ) -> IdentificationOutcome:
-        reason = "Identification was cancelled before provider enrichment completed."
+        switched_off = self._switched_off()
+        reason = (
+            switched_off or "Identification was cancelled before provider enrichment completed."
+        )
         with self._session_factory() as session:
             work = IdentificationWorkRepository(session)
             for job in musicbrainz_jobs.values():
@@ -917,6 +940,7 @@ class IdentificationService:
             candidate_count=0,
             run_id=run_id,
             summary=reason,
+            lookups_off=True if switched_off else None,
         )
 
     @staticmethod

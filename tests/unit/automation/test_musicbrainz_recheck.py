@@ -423,6 +423,51 @@ def test_the_matched_tracks_a_check_can_t_reach_are_counted_apart(matched) -> No
     assert counts() == (0, 0, 3, 3, 0)
 
 
+def test_existing_proposal_can_be_opened_without_claiming_it_is_new(matched) -> None:
+    _, service, decided = matched
+    source = FakeMusicBrainz(_recording(title="Synthetic Corrected Title"))
+    now = decided + timedelta(days=100)
+    first, _ = _run(service, source, now)
+    assert first["proposed_count"] == 1
+    run_id = "b" * 32
+    second, _ = _run(service, source, now + timedelta(days=100), run_id=run_id)
+    assert second["proposed_count"] == 0
+    runs = MusicBrainzRecheckRuns(service)
+    result = runs.status(run_id, proposed_only=True)
+    assert result["waiting_count"] == 1
+    assert result["earlier_waiting_count"] == 1
+    assert result["items"][0]["outcome"] == "in_review"
+    assert result["items"][0]["waiting"]
+    with service.session_factory() as session:
+        item = IdentificationReviewRepository(session).list_queue(limit=5, offset=0)[0]
+    assert result["items"][0]["path"] == item.path
+    assert result["items"][0]["candidate_id"] == item.top_candidate_id
+    service.reject(Path(item.path), item.top_candidate_id, reason="synthetic")
+    assert runs.status(run_id, proposed_only=True)["waiting_count"] == 0
+
+
+def test_a_previous_match_below_the_review_floor_is_not_an_openable_proposal(matched) -> None:
+    _, service, decided = matched
+    source = FakeMusicBrainz(_recording(title="Synthetic Corrected Title"))
+    now = decided + timedelta(days=100)
+    _run(service, source, now)
+    with service.session_factory.begin() as session:
+        candidate = session.scalar(
+            select(IdentificationCandidateModel).where(
+                IdentificationCandidateModel.status == "proposed"
+            )
+        )
+        assert candidate is not None
+        candidate.release_confidence_score = 0.01
+    with service.session_factory() as session:
+        assert not IdentificationReviewRepository(session).list_queue(limit=5, offset=0)
+    run_id = "b" * 32
+    _run(service, source, now + timedelta(days=100), run_id=run_id)
+    result = MusicBrainzRecheckRuns(service).status(run_id, proposed_only=True)
+    assert result["waiting_count"] == 0
+    assert not result["items"]
+
+
 def test_a_track_waiting_in_review_or_a_field_changed_since_is_never_proposed_over(
     matched,
 ) -> None:
@@ -1187,3 +1232,21 @@ def test_a_run_whose_writer_goes_without_a_pause_ends_paused_and_continues(
     assert done["status"] == "completed", done
     assert done["result"]["checked_count"] == 1 and done["result"]["proposed_count"] == 1
     service.operation_runs.stop()
+
+
+def test_warning_waits_for_one_personal_approval(matched) -> None:
+    from beatneat.automation.service import _FullAutoExpectedOutcome
+    from beatneat.domain.musicbrainz_recheck import RECHECK_REASON
+
+    seeded, service, decided = matched
+    _run(service, FakeMusicBrainz(_recording(title="Another Title")), decided + timedelta(days=100))
+    (row,) = service.list_review()["items"]
+    assert RECHECK_REASON in row["approval_warnings"]
+    assert service.invoke("review.approve_all.preview", {})["proposal_count"] == 0
+    assert service.approve_all()["approved"] == 0
+    with pytest.raises(_FullAutoExpectedOutcome) as held:
+        service.approve(seeded.source_path, row["top_candidate_id"], decision_origin="full_auto")
+    assert RECHECK_REASON in held.value.message
+    assert _record(service, seeded.source_path).review_state == "required"
+    service.approve(seeded.source_path, row["top_candidate_id"])
+    assert _record(service, seeded.source_path).review_state == "approved"

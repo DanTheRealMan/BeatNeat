@@ -4,9 +4,11 @@ Kodi connections (JRiver and Kodi since 0.8.63; their own controls are in
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from threading import Event
 from typing import Any
 
 from pydantic import ValidationError
@@ -54,9 +56,11 @@ from beatneat.providers.media_server_http import (
 )
 from beatneat.providers.media_server_jriver import encode_jriver_credential
 from beatneat.providers.media_server_navidrome import valid_navidrome_api_key
+from beatneat.ui import messages_tools_plex as notes
 from beatneat.ui.jriver_settings import JRiverControls, approved_certificate
 from beatneat.ui.kodi_settings import KodiControls, KodiDevicesRow
-from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.notices import show_notice
+from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.settings_credentials import (
     CHANGE_CREDENTIAL,
     CredentialStatusLabel,
@@ -531,7 +535,8 @@ class _ConnectionRow(QWidget):
         reference = self._reference
         if reference is None or not self._credential_changes_allowed():
             return
-        choice = QMessageBox.question(
+        choice = show_notice(
+            "question",
             self,
             f"Remove {self.name} {self.credential_name}",
             "Remove the credential stored for this server address?",
@@ -643,6 +648,7 @@ class MediaServerSettingsGroup:
         self._check = _button("Check Lidarr", "Check Lidarr tag settings", "checkLidarrTagSettings")
         self._check.setToolTip("Check the saved Lidarr connection for overlapping tag writes.")
         self._check_status = _status("lidarrTagSettingsStatus")
+        self._runner.time_label(self._check_status)
         self._check_status.setAccessibleName("Lidarr tag check status")
         lidarr.rows.addWidget(self._check, 0, Qt.AlignmentFlag.AlignLeft)
         lidarr.rows.addWidget(self._check_status)
@@ -658,8 +664,16 @@ class MediaServerSettingsGroup:
         navidrome = self._rows["navidrome"]
         self._navidrome_runner = TaskRunner(navidrome)
         self._navidrome_status = _status("navidromeScanStatus")
+        self._navidrome_runner.time_label(self._navidrome_status)
         self._navidrome_status.setAccessibleName("What Navidrome hasn't read yet")
-        self._navidrome_scan = _button("Scan now", "Scan now in Navidrome", "navidromeScanNow")
+        self._scan_stop = Event()
+        self._scan_clock = QTimer(navidrome)
+        self._scan_clock.setInterval(500)
+        self._scan_clock.timeout.connect(self._scan_elapsed)
+        self._navidrome_runner.progress.connect(self._scan_progress)
+        self._navidrome_scan = _button(
+            notes.NAVIDROME_SCAN(), "Scan now in Navidrome", "navidromeScanNow"
+        )
         self._navidrome_scan.setToolTip(
             "Navidrome reads what changed. BeatNeat asks for this by itself after each change."
         )
@@ -673,9 +687,9 @@ class MediaServerSettingsGroup:
         self._navidrome_runner.failed.connect(
             lambda _phase, message: _show_status(self._navidrome_status, message)
         )
-        self._navidrome_runner.busy_changed.connect(
-            lambda busy: self._navidrome_scan.setEnabled(not busy and self._ui_service is not None)
-        )
+        self._navidrome_runner.busy_changed.connect(self._scan_busy)
+        navidrome.changed.connect(self._scan_stop.set)
+        navidrome.destroyed.connect(self._scan_stop.set)
         navidrome.changed.connect(self._navidrome_runner.discard)
         # Only a certificate this computer doesn't trust needs this button.
         self._navidrome_certificate = _button(
@@ -703,13 +717,66 @@ class MediaServerSettingsGroup:
         service = self._ui_service
         if service is None:
             return
-        _show_status(self._navidrome_status, "Starting the scan…")
-        self._navidrome_runner.start(
-            "scan",
-            lambda _progress: service().submit_operation_run(
-                "media_servers.navidrome.scan", {}, transport="desktop"
+        if self._navidrome_runner.busy:
+            self._scan_stop.set()
+            self._scan_clock.stop()
+            self._navidrome_scan.setEnabled(False)
+            _show_status(self._navidrome_status, notes.NAVIDROME_STOPPED())
+            return
+        self._scan_started = time.monotonic()
+        self._last_answer = notes.NAVIDROME_NONE()
+        stop = self._scan_stop
+        stop.clear()
+        self._scan_clock.start()
+        self._scan_elapsed()
+
+        def follow(progress: Progress) -> object:
+            api = service()
+            run = api.submit_operation_run("media_servers.navidrome.scan", {}, transport="desktop")
+            run_id = run.get("run_id")
+            if not run_id:
+                return run
+            while True:
+                if stop.is_set():
+                    api.cancel_operation_run(run_id)
+                    return {"status": "stopped"}
+                run = api.get_operation_run(run_id)
+                if run.get("status") not in {
+                    "running",
+                    "queued",
+                    "starting",
+                    "submitted",
+                    "cancelling",
+                }:
+                    return run.get("result") or run.get("error") or run
+                message = (run.get("progress") or {}).get("message")
+                if message:
+                    progress(0, 1, str(message))
+                stop.wait(0.5)
+
+        self._navidrome_runner.start("scan", follow)
+
+    def _scan_elapsed(self) -> None:
+        _show_status(
+            self._navidrome_status,
+            notes.NAVIDROME_WAIT(
+                seconds=int(time.monotonic() - self._scan_started), answer=self._last_answer
             ),
         )
+
+    def _scan_progress(self, phase: str, _done: int, _total: int, answer: str) -> None:
+        if phase == "scan" and not self._scan_stop.is_set():
+            self._last_answer = answer
+            self._scan_elapsed()
+
+    def _scan_busy(self, busy: bool) -> None:
+        waiting = busy and self._scan_clock.isActive()
+        if not busy:
+            self._scan_clock.stop()
+        label = notes.NAVIDROME_STOP() if waiting else notes.NAVIDROME_SCAN()
+        self._navidrome_scan.setText(label)
+        self._navidrome_scan.setAccessibleName(label)
+        self._navidrome_scan.setEnabled((waiting or not busy) and self._ui_service is not None)
 
     @Slot(bool)
     def navidrome_tested(self, certificate_problem: bool) -> None:
@@ -738,7 +805,7 @@ class MediaServerSettingsGroup:
         if not document.get("fingerprint"):
             return "Navidrome's certificate could not be read. Check the address."
         names = ", ".join(str(name) for name in document.get("names") or ()) or "none"
-        box = QMessageBox(self._rows["navidrome"])
+        box = show_notice("box", self._rows["navidrome"])
         box.setObjectName("navidromeCertificate")
         box.setWindowTitle("Navidrome's certificate")
         box.setText(
@@ -786,9 +853,13 @@ class MediaServerSettingsGroup:
             message = self._show_navidrome_certificate(document)
         elif phase == "scan":
             message = (
-                "Navidrome is asked for a scan. Activity shows when it's done."
-                if document.get("run_id")
-                else "The scan could not start."
+                notes.NAVIDROME_CONFIRMED()
+                if document.get("status") == "proven"
+                else notes.NAVIDROME_STOPPED()
+                if document.get("status") == "stopped"
+                else notes.NAVIDROME_TIMEOUT()
+                if document.get("accepted")
+                else str(document.get("message") or notes.NAVIDROME_UNKNOWN())
             )
         else:
             state = document.get("navidrome")

@@ -38,7 +38,9 @@ from beatneat.ui.widget_paint import widget_painter
 
 type Side = Literal["start", "end"]
 
-_HEIGHT: Final = 90
+_HEIGHT: Final = 104
+# An end where nothing is cut needs a look only.
+_LOW: Final = 56
 _MARGIN: Final = 2.0
 _LABEL_HEIGHT: Final = 18.0
 _QUIETEST_DB: Final = -66.0
@@ -83,6 +85,7 @@ class TrimWaveform(QAbstractSlider):
         self._overlap = 0.0
         self._message = ""
         self._dragging = False
+        self._height = _HEIGHT
         self.setObjectName(f"trimWaveform{side.capitalize()}")
         self.setAccessibleName(
             words.AUDIO_WAVE_START() if side == "start" else words.AUDIO_WAVE_END()
@@ -96,6 +99,14 @@ class TrimWaveform(QAbstractSlider):
         self.valueChanged.connect(self._moved)
 
     # -- what it shows -----------------------------------------------------------------------
+
+    def set_low(self, low: bool) -> None:
+        """Draw it lower, for an end where nothing is cut (0.9.10)."""
+
+        height = _LOW if low else _HEIGHT
+        if height != self._height:
+            self._height = height
+            self.updateGeometry()
 
     def show_message(self, text: str) -> None:
         """Words in place of the sound: while it is read, or why it cannot be shown."""
@@ -211,10 +222,10 @@ class TrimWaveform(QAbstractSlider):
     # -- painting ----------------------------------------------------------------------------
 
     def sizeHint(self) -> QSize:
-        return QSize(420, _HEIGHT)
+        return QSize(420, self._height)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(160, _HEIGHT)
+        return QSize(160, self._height)
 
     def _x(self, seconds: float) -> float:
         part = self._part

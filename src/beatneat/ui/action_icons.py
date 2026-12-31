@@ -347,7 +347,58 @@ def add_line_edit_icon(line_edit: QLineEdit, name: str) -> QAction:
     action = line_edit.addAction(QIcon(), QLineEdit.ActionPosition.LeadingPosition)
     action.setProperty(ICON_KEY_PROPERTY, key)
     set_action_icon(line_edit, key, size=16)
+    for button in line_edit.findChildren(QToolButton):
+        if button.defaultAction() is action:
+            # Qt draws the icon as a button without a name. Children with this name are parts of
+            # a drawing to its accessibility tree: a screen reader does not come across it.
+            button.setObjectName("qt_rubberband")
     return action
+
+
+class _FocusRing(QWidget):
+    """Qt draws the button that clears a line edit without a sign of the focus."""
+
+    def __init__(self, button: QToolButton) -> None:
+        super().__init__(button.parentWidget())
+        self._button = button
+        self.setObjectName("qt_rubberband")  # see add_line_edit_icon
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+        button.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._button:
+            if event.type() in (QEvent.Type.FocusIn, QEvent.Type.Move, QEvent.Type.Resize):
+                self.setGeometry(self._button.geometry())
+                self.raise_()
+            if event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+                self.setVisible(event.type() == QEvent.Type.FocusIn)
+        return False
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(_theme_tokens()["focus"]), 2))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 4, 4)
+        painter.end()
+
+
+def reach_clear_button(line_edit: QLineEdit, name: str) -> QToolButton | None:
+    """Tab goes from ``line_edit`` to the button that clears it, and a screen reader says ``name``.
+    The focus is in the field again after it. Returns the button, for a page that sets its own Tab
+    order (None: Qt made none)."""
+
+    clear = line_edit.findChild(QAction, "_q_qlineeditclearaction")
+    buttons = line_edit.findChildren(QToolButton)
+    button = next((one for one in buttons if clear and one.defaultAction() is clear), None)
+    if clear is None or button is None:
+        return None
+    button.setAccessibleName(name)
+    button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+    QWidget.setTabOrder(line_edit, button)
+    _FocusRing(button)
+    clear.triggered.connect(lambda: line_edit.setFocus(Qt.FocusReason.OtherFocusReason))
+    return button
 
 
 # -- menus: the actions' icons, and the actions that write in write-text ---------------------

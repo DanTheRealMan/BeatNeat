@@ -1410,7 +1410,7 @@ def why_record(candidate: WhyCandidate, context: WhyContext | None) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
-def why_from_record(record: str, candidate: WhyCandidate) -> WhyDocument | None:
+def parsed_record(record: str) -> tuple[ParsedSummary, WhyContext | None] | None:
     """The document of a stored record (origin "recorded"), rendered with today's registry; None
     when the record does not read or names a rule the registry no longer has (the caller maps
     the sentence instead)."""
@@ -1452,7 +1452,34 @@ def why_from_record(record: str, candidate: WhyCandidate) -> WhyDocument | None:
         )
     except (TypeError, ValueError, KeyError, IndexError, AttributeError):
         return None
+    return parsed, context
+
+
+def why_from_record(record: str, candidate: WhyCandidate) -> WhyDocument | None:
+    saved = parsed_record(record)
+    if saved is None:
+        return None
+    parsed, context = saved
     return render_why(parsed, candidate, context, origin="recorded")
+
+
+def review_reasons(
+    parsed: ParsedSummary, candidate: WhyCandidate, context: WhyContext | None
+) -> tuple[WhyReviewReason, ...]:
+    """Reasons for a personal check, shared by Why and approval routing."""
+    reasons: list[WhyReviewReason] = []
+    for hit in parsed.hits:
+        if hit.spec.review is None:
+            continue
+        file_name = context.file_name if context and "{file_name}" in hit.spec.review else None
+        text = _format_review(hit.spec.review, candidate, file_name)
+        if text not in {reason.text for reason in reasons}:
+            reasons.append(
+                WhyReviewReason(
+                    text=text, rule=hit.spec.ref, listen=hit.spec.listen, file_name=file_name
+                )
+            )
+    return tuple(reasons)
 
 
 def render_why(
@@ -1619,18 +1646,7 @@ def render_why(
             )
 
     # Review.
-    reasons: list[WhyReviewReason] = []
-    for hit in parsed.hits:
-        if hit.spec.review is None:
-            continue
-        file_name = context.file_name if context and "{file_name}" in hit.spec.review else None
-        text = _format_review(hit.spec.review, candidate, file_name)
-        if text not in {reason.text for reason in reasons}:
-            reasons.append(
-                WhyReviewReason(
-                    text=text, rule=hit.spec.ref, listen=hit.spec.listen, file_name=file_name
-                )
-            )
+    reasons = review_reasons(parsed, candidate, context)
     if kind in {"manual_values", "written_twin"}:
         required = bool(reasons)
     else:

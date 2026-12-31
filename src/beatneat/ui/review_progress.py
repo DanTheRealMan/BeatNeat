@@ -29,10 +29,12 @@ from __future__ import annotations
 
 from typing import Final
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget
 
 from beatneat.application.job_progress import ScopeProgress, job_line, progress_text, run_line
+from beatneat.ui import messages_review as run_words
+from beatneat.ui import review_messages as words
 
 # The step words a Review job uses (the line and the activity strip show them).
 STEP_APPROVING: Final = "Recording the approval…"
@@ -189,6 +191,7 @@ class ReviewProgressLine(QFrame):
         self.cancel_button = self._control("Cancel…", "reviewProgressCancelButton", "", "")
         self._server_apply = False
         self._server_approvals = False
+        self._review_run = False
         self._cancelling_apply = False
         self.cancel_button.clicked.connect(self.cancel)
         # 0.8.64: Skip the whole check (shown only while one with a previous check runs).
@@ -197,7 +200,7 @@ class ReviewProgressLine(QFrame):
             "reviewProgressSkipButton",
             "Skip the check of every library folder",
             "End the check of every folder and use the playlists known from the last check; "
-            "the Apply checks only the moving songs' own folders. History notes it.",
+            "the Apply checks only the moving songs' own folders. Activity notes it.",
         )
         self.skip_button.clicked.connect(self._skip)
         self._skip_offer = ""
@@ -216,6 +219,9 @@ class ReviewProgressLine(QFrame):
         self._counts = ""
         # 0.8.65: a batch's pace, for its time left.
         self._scope = ScopeProgress()
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(500)
+        self._pulse.timeout.connect(self._refresh_time)
         self.hide()
 
     @staticmethod
@@ -258,9 +264,12 @@ class ReviewProgressLine(QFrame):
         self._step = step
         self._counts = ""
         self._scope = ScopeProgress()
+        self._scope.start(None)
+        self._pulse.start()
         self._cancellable = cancellable
         self._server_apply = False
         self._server_approvals = False
+        self._review_run = False
         self._cancelling_apply = False
         self._searching = False
         self._paused = False
@@ -288,7 +297,7 @@ class ReviewProgressLine(QFrame):
         self.skip_button.setEnabled(True)
         self.skip_button.setToolTip(
             f"End the check of every folder and {text}; the Apply checks only the moving songs' "
-            "own folders. History notes it."
+            "own folders. Activity notes it."
             if text
             else self.skip_button.toolTip()
         )
@@ -302,9 +311,24 @@ class ReviewProgressLine(QFrame):
         self._render()
         self.skip_requested.emit()
 
+    def run_controls(self, *, paused: bool = False) -> None:
+        self._review_run = True
+        self._paused = paused
+        self._cancellable = True
+        self.pause_button.setAccessibleName(run_words.RUN_WAIT())
+        self.pause_button.setToolTip(run_words.RUN_WAIT())
+        self.continue_button.setToolTip(run_words.RUN_WAIT())
+        self._show_controls()
+        if paused:
+            self._step = run_words.RUN_PAUSED()
+            self._render()
+
     def _show_controls(self) -> None:
         running = self._cancellable and not self._paused and not self._cancelling_apply
-        if self._server_approvals:
+        if self._review_run:
+            name = run_words.RUN_CANCEL()
+            tip = run_words.RUN_STOP()
+        elif self._server_approvals:
             name = "Cancel Approve all"
             tip = "End Approve all after the current group. Saved approvals stay."
         elif self._server_apply:
@@ -319,7 +343,7 @@ class ReviewProgressLine(QFrame):
         self.cancel_button.setAccessibleName(name)
         self.cancel_button.setToolTip(tip if running or self._paused else "")
         self.skip_button.setVisible(running and self._searching and bool(self._skip_offer))
-        self.pause_button.setVisible(running and self._searching)
+        self.pause_button.setVisible(running and (self._searching or self._review_run))
         self.continue_button.setVisible(self._paused)
         self.cancel_button.setVisible(running or self._paused)
 
@@ -336,6 +360,7 @@ class ReviewProgressLine(QFrame):
         Cancel until one is pressed or another Review job starts."""
 
         self._paused = True
+        self._pulse.stop()
         self._step = text
         self.bar.setRange(0, 1)
         self.bar.setValue(0)
@@ -348,6 +373,23 @@ class ReviewProgressLine(QFrame):
         if not step or not self.busy or self._cancelling_apply:
             return
         self._step = step
+        self._scope.report()
+        self._render()
+
+    def _refresh_time(self) -> None:
+        if not self.busy:
+            return
+        snapshot = self._scope.snapshot()
+        if snapshot.elapsed < 1:
+            return
+        if self._scope.total is not None:
+            self._counts = job_line(self._scope, unit="files")
+        else:
+            self._counts = (
+                words.WORK_QUIET(n=snapshot.quiet)
+                if snapshot.silent
+                else words.WORK_ELAPSED(n=snapshot.elapsed)
+            )
         self._render()
 
     def set_progress(self, done: int, total: int) -> None:
@@ -360,8 +402,8 @@ class ReviewProgressLine(QFrame):
         done = max(0, min(done, total))
         self.bar.setRange(0, total)
         self.bar.setValue(done)
+        self._scope.advance(done, total)
         if total > 1:
-            self._scope.advance(done, total)
             self._counts = job_line(self._scope, unit="files")
         else:
             self._counts = progress_text(done, total, "files")
@@ -385,6 +427,19 @@ class ReviewProgressLine(QFrame):
             return
         paused = self._paused
         scope = self._scope
+        if self._review_run:
+            if not ask_cancel(
+                self.window(),
+                CancelQuestion(
+                    title=run_words.RUN_CANCEL(),
+                    text=run_words.RUN_STOP(),
+                    detail=run_words.RUN_UNDO(),
+                ),
+            ):
+                return
+            if self._scope is scope:
+                self.stop_requested.emit()
+            return
         if self._server_approvals:
             question = CancelQuestion(
                 title="Cancel Approve all?",
@@ -438,6 +493,7 @@ class ReviewProgressLine(QFrame):
 
         if self._paused and keep_paused and not self.isHidden():
             return
+        self._pulse.stop()
         self._title = ""
         self._step = ""
         self._counts = ""

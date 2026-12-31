@@ -82,7 +82,8 @@ schedule a restore from Settings, take over writing first.
   left. Each backup reads one committed SQLite snapshot, even when the writer commits more
   changes during the copy. SQLite retains the WAL pages needed by the snapshot until copying
   finishes. **Checking the copy** reports when the integrity check can delay Cancel. Cancel
-  discards the partial copy.
+  discards the partial copy. If BeatNeat cannot save a backup, check the folder and reason
+  shown in Settings. Choose a folder you can write to with enough free space for the copy.
 - Home shows the backup in progress and updates its backup record when the verified copy is
   available. A verified backup made here counts wherever you saved it.
 

@@ -205,8 +205,14 @@ Home opens while it reads the library. You can use the navigation and Home's lin
 sections fill in. The library totals and recent activity appear when their own reads finish.
 Library quality shows which check it is reading and how many checks have finished.
 
-Home opens with your library figures, work waiting for you, and recent activity. Reads run in the
-background. **Refresh** updates the dashboard and leaves the last figures visible while it reads.
+Use **Next step** above the figures to add a folder and scan it. After the scan, choose
+**Identify** to check the scanned songs by sound and look them up online. This works on the
+whole scanned library, even if you highlighted a few tracks in Library. If online lookup needs
+setting up, Home opens the identification choices first. Return to Home after saving them.
+
+The search changes no files. Open **Review** to compare the suggestions, approve the changes
+you want and choose **Apply**. If any proposals are waiting, Home offers those before another
+search. A song without a proposal may still need attention. **Refresh** reads the figures again.
 
 Home's header is one row:
 
@@ -219,9 +225,9 @@ Home's header is one row:
 Home has no **Needs you** button: **Configuration and health** lists every need. The other
 workspaces show the button in their title row (see [Needs you and notices](#needs-you-and-notices)).
 
-- **Library figures** show the number of tracks and the latest statistics snapshot's identified,
-  covered, fingerprinted and lossless-format shares. When the snapshot history is old enough, the
-  figures include the change in seven days. Select a figure to open the matching Library view
+- **Library figures** show the track count. Identified and Fingerprinted show Library's
+  current counts and percentages. Cover and lossless shares come from saved statistics and
+  can include a comparison with an earlier week. Select a figure to open the matching Library view
   or Analytics. An empty library offers a way to get started.
 - **Last 7 days** and **Last 30 days** choose the comparison period for library figures and
   the changes-written total. The weekly chart continues to show the last eight weeks.
@@ -231,7 +237,9 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   - **Needs you** lists each check that found something, with its count and its action.
     Unreadable files and files that failed the full decode check come first, in red. Then come
     check-up findings, albums without covers, paths too long to write, older fingerprint failures
-    and albums Plex split after writes. The heading shows when the statistics snapshot was taken.
+    and albums Plex split after writes. **Show files** for the full decode check opens the
+    Library's findings even if you have selected just a few songs. The heading shows when
+    the statistics were counted.
     With nothing to do, one line says "Nothing below needs you".
   - **All good** folds each check that ran and found nothing into a green chip, such as
     **Fingerprints** or **Full decode check**. Hover over a chip to see what was checked; click it
@@ -287,18 +295,24 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   - **Approved**: the changes ready to write. Approving writes nothing. **Apply N…** opens
     Review's Apply confirmation, which lists every change first. It is disabled, with the reason
     in its tooltip, in Safe Mode or while a write runs.
-  - **Written** counts changes in the comparison period. Choose **View in Activity** to see
-    which changes you can undo.
+  - **Written** counts songs with changes from the comparison period still in place.
+    Writing the same song twice counts once. Undo both writes and the song drops out.
+    If a scan finds that another program changed the file, the earlier write stops
+    counting. A later verified write counts again.
+    **View in Activity** shows the individual writes and what you can undo.
+    For Kodi and JRiver, Home counts files waiting for updates. A write and its Undo
+    cancel each other when both are still waiting for the same player. The send preview
+    still checks the queued work.
   - Under the path, the time the proposals take at your pace, one at a time and in bulk.
   - **Also waiting for you** lists duplicate groups (with past removals to review under them),
     damaged files, intake and check-up findings. A queue at 0 drops out. With nothing waiting
     at all, the card says "Nothing waiting for you."
-  - It also says how many files were checked by an older version of the integrity audit,
-    counted apart from the damaged files. **Check again** starts
-    [Check files again](tools.md#check-files-again).
+  - It also says how many files were checked by an older version of the integrity check,
+    counted apart from the damaged files. **Check again** starts the
+    [Integrity check](tools.md#integrity-check) of these files.
   - Under 640 px the path turns vertical.
 - The footer of **Your decisions** shows your pace, the last eight weeks of decisions as a small
-  chart (approved, with kept as is on top), and the released model's cross-validation figure.
+  chart (approved, with kept as is on top), and how often proposals matched past decisions.
   The pace has two figures from the decisions Review already stores. Both leave out breaks over
   two minutes. Turn off **Show approval pace** in Home settings to hide both.
   - **One at a time**, such as "One at a time 6 s each". It is the median time between
@@ -353,8 +367,7 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   - With nothing running, Now says so for this computer and the automation server, and names
     the next scheduled check with a countdown. **Done today** lists the runs that finished
     today.
-  - **Next** lists the runs waiting in the server's queue and the next best step, with its
-    button.
+  - **Next** lists the runs waiting in the server's queue.
   - **Later** lists the scheduled checks by local time, including the deep check-up and the
     monthly accuracy report. Each says how often it runs and where, and links to its settings.
     Four show at once; the rest are under "N more".
@@ -653,7 +666,7 @@ close first. The window opens and works as usual while a notice waits.
   advanced) change the two shares; they belong to this computer, so settings profiles do not
   carry them.
 - **A provider rejected its key** (AcoustID, Discogs or Plex), with the button to its key.
-- **Transaction recovery needs attention**, with **Check and resolve** and **Open in Activity**.
+- **Interrupted changes need attention**, with **Check and resolve** and **Open in Activity**.
 - **A crash report from an earlier session**, with **Show crash report**.
 - **Problems from work that ran in the background**: a write, a cover embed or a rename that
   failed or was refused, a take-over or hand-over that left the window read-only, Plex
@@ -687,20 +700,32 @@ notification with the same title and detail as the completion message. Clicking 
 brings the window forward on the job's result. The notification-area icon that carries it shows
 only while a notification waits, and goes away when the window is active again.
 
-To turn notifications off, set **Settings > Appearance > Notifications > Windows notifications**
+To silence alerts, choose **Settings > Appearance > Notifications > Sounds > Off**.
+Messages stay visible and music playback stays the same. The default, **Only when something
+needs me**, allows an alert when work needs your answer to continue or a job fails after at
+least 30 seconds. Questions you open yourself, successful results and server status notices
+are silent. A job triggers at most one alert, even when both the window and the tray show a notice.
+
+To turn completion notices off, set **Settings > Appearance > Notifications > Windows notifications**
 (`windows_notifications`) to **Off**. Windows' own notification settings and Focus assist still
 decide whether Windows shows a notification at all.
 
 ## The activity strip
 
 There is no standalone scan queue. The global activity strip stays visible in every workspace and
-reports each running stage, the completed and total work, and the time remaining.
+names the running job. When the size of the job is known, you also see the count,
+percentage and an estimate of the time left.
 
 It also names every job the desktop is running and what the first one is doing: Review's approvals
 and applies ("Writing tags · Backing up 1 file to the recovery folder…"), cover writes, renames,
 moves to the Recycle Bin, Plex syncs, scans and the rest, with "1 more: …" when several run. When
-the last one ends it says what finished, and when ("Finished 14:02 · Wrote 1 track"), until the next
-job starts. A click on that line opens Activity.
+the last one ends, a completion notice can say “Finished 14:02 · Wrote 1 track”. Without
+confirmation the strip says “Last activity” and names the job. Open Activity for details.
+A paused job with work saved for later keeps **Continue** available.
+
+“This window can make changes” means the startup checks are complete. If another BeatNeat
+is making changes, switch to it or wait for it to close. BeatNeat checks interrupted work
+before allowing changes here.
 
 Its **Activity** button opens [Activity](activity-undo-and-recovery.md#activity) at the newest row (at the running scan's row
 while a scan runs). The table of recent scans and the latest state of each artwork, tag and path,
@@ -709,10 +734,10 @@ entries**, with **Continue selected scan** beside it, and every time in it is yo
 
 ## Long jobs: start, pause, continue and cancel
 
-Every job that can take more than a few seconds on a large library has the same controls and the
-same progress line. They show in the job's own place (the Library's header, the research and Full
-Auto panels, Review's cover status, Duplicates, Settings' backup cleanup and the Tools page), on
-Home's **Running and next**, and in the activity strip, which acts on the first running job.
+Long jobs share a progress line and controls. Look in the Library header, the research
+and Full Auto panels, Review's cover status, Duplicates, Settings' backup cleanup or
+the Tools page. You can also check Home's **Running and next** and the activity strip,
+which acts on the first running job.
 
 When a tool, recovery check, cover request or other desktop action has to wait, the control or
 status line names the work in progress. If a shortcut reaches the command while it is busy,
@@ -723,9 +748,13 @@ the same reason appears in the tool or main window.
 | **Start** | The job's own button (**Scan now**, **Audit**, **Fingerprint**…). When the job is paused with its work kept, it asks first: **Continue from N of M** (the default) or **Start over**. |
 | **Pause** | Holds the job at its next safe point (after the current file, batch or group). What is done is kept, in memory and on disk. A job that can continue lets go of the database and its workers, so a paused job never blocks other writes. |
 | **Continue** | Goes on from where the job paused. It never renews a confirmation: a job that needs a new one says so and sends you to confirm. |
-| **Cancel…** | Asks first, then ends the job at its next safe point (a paused job at once) and discards its progress, so the next Start begins fresh. |
+| **Cancel…** | Ends a job at its next safe point. If it has saved progress, cancelling discards it and the next run starts fresh. |
 
-**Cancel asks first.** The question names the job and what it has done ("410 of 1,000 files
+**Cancel** can leave a read-only check or preview right away. If the page says a late reply
+will be ignored, you can start again. Stopping an unanswered Assistant question this way
+starts a new conversation for your next question.
+
+When Cancel needs confirmation, the question names the job and what it has done ("410 of 1,000 files
 done"). **Keep it** is the default answer. For a job that writes files it says plainly that no
 more files are written, and that the files already written stay written, with their Undo.
 
@@ -749,18 +778,28 @@ The line counts the whole job first, in the job's own unit (files, groups, track
 
 - While it counts: "Counting… 12,400 files so far".
 - While it runs: "54,321 of 147,907 files done · 37% · about 1 h 20 min left · done around 15:40".
-- Until about 3% of the job or 20 items are done, the time left reads "Estimating…".
+- On the shared tool page, "Working out the time" can appear for the first ten seconds.
+  If there is too little information to estimate, the line shows elapsed time.
 - While paused: "Paused · 54,321 of 147,907 files done · 37% · 93,586 files left".
 
-The time left is what is left divided by the measured rate: the items done per second of work
-since the start. It is smoothed, so one slow file does not swing it. Paused time is left out.
-After Pause and Continue the rate goes on from the work done so far, never from zero.
+Scanning folders, even after a restart, counts files as they are found. A previous scan
+cannot tell how many files are there now. A scan of selected files starts with a known count.
 
-A job continued over several runs estimates over all of them: the time every run worked, without
-the time between runs, divided by the share of the whole job done. Its count never falls back when
-the job goes over files an earlier run already finished (the genre repair skips them in seconds).
-Those fast skips do not count as its pace: counted as pace, they made a continued genre repair
-show about 2 h for 80,000 files that took about 11 h.
+Scanning and identification show **Working out the time** until enough files have finished.
+When a search has several steps, the time shown is for the current step. A quick fingerprint
+check tells you little about how long a lookup will take.
+
+Once several batches have finished, the estimate follows the speed of recent work.
+After ten seconds without a completion, the estimate clears. Paused time is left out.
+A continued job can use its earlier work to get started. It keeps the count of
+finished items while it goes back over them.
+
+If the tool has had no news for 15 seconds, check the last count and item on its
+running line or in the bottom strip. The time without news keeps increasing until
+an update arrives. This alone cannot tell you whether a service has stopped.
+When BeatNeat knows what it is waiting for, it shows the reason and the time spent
+waiting. Cancel takes effect at a safe point. A request already sent may need
+to finish first.
 
 ### What each job can do
 
@@ -768,13 +807,15 @@ show about 2 h for 80,000 files that took about 11 h.
 |---|---|---|---|
 | Scan | at the next saved batch (kept on disk) | after the current batch | yes |
 | Fingerprinting, integrity check, research, library processing, the coverage check | before the next file or folder (kept on disk) | after the current one | yes, after a restart too |
-| Move to the Recycle Bin, Auto Deduplicate, unreadable-file removal, duplicate swaps | before the next file, group or swap (kept on disk) | after the current one; written files stay, with Undo | yes, after a restart too; Continue previews what is left and asks you to confirm again |
+| Move to the Recycle Bin, removal in Fingerprint look-alikes, unreadable-file removal, duplicate swaps | before the next file, group or swap (kept on disk) | after the current one; written files stay, with Undo | yes, after a restart too; Continue previews what is left and asks you to confirm again |
 | Full Auto | before the next track (kept on disk; on the server, in its paused run) | after the current one; written tracks stay, with Undo | yes, after a restart too; Continue asks you to confirm the tracks left again |
 | Genre repair, format conversion, audio leveling, BPM and key, mood, lyrics, large tag edits, saved-view export, the check-up, the accuracy report, the refit preview, the full decode check, Read cover facts, Make the database smaller | at the next file, batch or chunk (operation runs, kept on disk) | yes | yes, after a restart too |
 | Plex sync | after the active request | yes | yes; a paused write continues after a new comparison |
-| Tools page audits | after the files being read | yes | yes; **Audit** asks Continue or Start over |
-| Clear all backups | before the next backup folder (its preview) or between two transactions' backups (its clear), kept on disk | yes; backups already cleared stay cleared | yes, after a restart too; Continue checks what is left and asks you to confirm it again |
-| Review eligible backups (the retention dry run) | before the next backup folder, once the journal is read (kept on disk) | yes; the dry run changes nothing | yes, after a restart too; Continue reads the journal again and checks only the folders left; the prune still asks |
+| Tools page checks with Pause | after the files being read | yes | **Audit** asks Continue or Start over |
+| Artist names, Plex artist items and Plex playlist repeats on the Tools page | no | at the next safe point | start again |
+| Give back lost approvals and Media servers on the Tools page | no | no | start again |
+| Clear all backups | before the next set of backups (its preview) or between two transactions' backups (its clear), kept on disk | yes; backups already cleared stay cleared | yes, after a restart too; Continue checks what is left and asks you to confirm it again |
+| Review eligible backups (the retention dry run) | before the next set of backups, once the journal is read (kept on disk) | yes; the dry run changes nothing | yes, after a restart too; Continue reads the journal again and checks only the folders left; the prune still asks |
 | Byte check, cover lookup, checks before a write (but their playlist search) | no: it can't hold part-way | at the next item | start again; done work is skipped where it is stored |
 | Duplicates comparison | after the groups being compared (kept on disk) | at its next group | yes, after a restart too |
 | The playlist search before a rename or move Apply | at the next folder (the folders checked are kept) | yes; nothing is written | yes: Continue runs the Apply's checks again |
@@ -838,7 +879,7 @@ A state badge always shows its word after a small glyph; a solid badge is settle
 pending: ○ Not started, ● Read, ∅ No match, ↻ Retryable and ? Unresolved are grey, and so is
 ✓ Up to date (solid: identified, and its tags already match, so nothing needs to change); → Ready
 (solid) and ✓ Approved (outlined) are indigo, because Approved means you decided and nothing is
-written yet; ✓ Applied is green; ! Blocked (outlined) and ✕ Failed (solid) are red. The read-only
+written yet; ✓ Applied is green; ↻ Undone (solid: a written change was undone) is grey; ! Blocked (outlined) and ✕ Failed (solid) are red. The read-only
 chip in the top bar is grey with a padlock: it states a fact, not a warning.
 
 Library rows are neutral: its **State** column carries each track's badge (a running step shows
@@ -890,7 +931,7 @@ explains. Open Help with:
 
 | How | What opens |
 |---|---|
-| `F1`, anywhere | The topic of the focused control (for example **Audio integrity audit** from **Audit**), a setting's explanation for a Settings control, else the current workspace's topic. |
+| `F1`, anywhere | The topic of the focused control (for example **Audio integrity check** from **Check audio integrity**), a setting's explanation for a Settings control, else the current workspace's topic. |
 | `?`, outside a text field | The same. In a text field `?` types a question mark. |
 | **Help** in the top bar | The current workspace's topic; pressed again, it closes Help. |
 | The round **i** button beside a setting, then **Open in Help** | That setting's explanation (see [How settings work](settings.md#how-settings-work)). |
@@ -909,8 +950,9 @@ A topic starts with:
 Then:
 
 - **Keys on this page** shows each shortcut beside the action it performs. A short window shows
-  six shortcuts with **Show all** for the rest. **Keys everywhere** adds `F1`, `Ctrl+F1`, `?`, `Esc`, `Ctrl+1` to
-  `Ctrl+9`, and Back and Forward (`Alt+Left` and `Alt+Right`; `Cmd+[` and `Cmd+]` on a Mac).
+  six shortcuts with **Show all** for the rest. **Keys everywhere** adds `F1`, `Ctrl+F1`, `?`,
+  `Esc`, `Ctrl+1` to `Ctrl+9`, `Ctrl+K` (find a tool), and Back and Forward (`Alt+Left` and
+  `Alt+Right`; `Cmd+[` and `Cmd+]` on a Mac).
 - **Do next** and **Understand**: cards for the related topics, each with one line; a card opens
   its topic in Help.
 - **Settings for this page** shows the saved values by group. Choose a row for its explanation,
@@ -999,7 +1041,10 @@ whole figure in the window. Press `Esc` to return to the guide.
 
 ## The guided tour
 
-The tour points at the main controls one at a time: the navigation rail, Home, its queues,
+Setup and Home offer a short tour with up to six stops. It ends on Home. For all the stops,
+choose **Take the tour again** in Help.
+
+The full tour points at the navigation rail, Home, its queues,
 Library, Approve in Review, Review's filters rail and bulk bar, Review's apply bar and its
 confirmation, the completion messages, Undo in Activity, Analytics, the Settings search, the
 Settings groups, the profile card's changes from the profile, the Settings save bar, Help and the
@@ -1050,8 +1095,10 @@ line:
    - **Test** asks one fixed question that holds nothing about your music. For a cloud service,
      **Confirm and test** also confirms what may be sent.
    - **Skip this step** changes nothing. You can do it later in **Settings > AI providers**.
-6. **Summary**: what will be saved, and **Scan the music folders now** (off unless you choose it).
-   **Finish** saves; **Finish and take the tour** saves and starts the [tour](#the-guided-tour).
+6. **Summary** shows the choices to save. Check the suggested **Recovery folder for Undo copies**
+   or enter a different folder outside your music. You can leave it blank to choose later.
+   Adding a folder selects **Scan the music folders now**. Clear it to scan later.
+   **Finish** saves. **Finish and take the tour** also starts the [tour](#the-guided-tour).
 
 Setup never changes a music file. Finishing saves the settings through the same validated path as
 the Settings **Save**, stores a key or token in Windows Credential Manager (never in the settings)
@@ -1077,7 +1124,7 @@ Every user-operable control has concise hover help. Small book icons beside work
 pipeline next action and relevant settings open the matching in-app documentation section.
 
 The **Documentation** workspace covers the safety model, Library and scan scope, fingerprinting, the
-audio integrity audit and truncated-frame repair, providers and cache, Review, Plex, Deep Research,
+audio integrity check and truncated-frame repair, providers and cache, Review, Plex, Deep Research,
 Apply / artwork / Undo, duplicate evidence, Activity, **How it works: business logic and settings**,
 Settings and accessibility, portable profiles, and maintenance.
 
@@ -1120,11 +1167,27 @@ The contributor design specification lives under `docs/ui/`; it is not an applic
 Right-click a track in any list of tracks, or select it and press `Shift+F10` or the Menu key,
 for one menu with every file and track action that list offers for the selection. The lists are
 Library's tracks, Review's queue (and its Damaged files and Your decisions lists), the Albums view (its grid, its list and the tracks in its
-details panel), Duplicates (the groups, each copy and the fingerprint look-alikes), a tool's
+details panel), Duplicates (the groups and each copy), Fingerprint look-alikes (each copy), a tool's
 results in Tools (a file's row, or a duplicate group's copies), and Activity rows that name files. Right-clicking a track outside the selection selects
-that track first; right-clicking inside it keeps the selection.
+that track first. Right-clicking inside it keeps the selection. The keyboard menu uses the
+selected songs wherever the pointer rests. With no songs selected, it uses the focused row.
 
-The menu is grouped by purpose, always in this order, with a line between groups:
+Choose **Open in Tool** to see tools grouped as on the Tools page. Hover over it or press
+the Right arrow. BeatNeat keeps the songs you selected when you opened the menu. In Albums,
+it takes the songs of the selected albums. Check the scope before starting. For example,
+**Full decode check** shows **Selected in Library (2)** and **Check 2 files** for two songs.
+After a conversion or its Undo, Library keeps your ticks on the same songs as their rows
+load again. A new copy starts unticked.
+**Plex music sidecars** needs just one song. In Fingerprint look-alikes, copies outside your
+selection are there to compare. You can mark only a selected song for removal.
+
+In Tracks, common actions such as Play, Identify, Edit tags, Rename and Undo stay on the first
+menu. Look under **More** for other shortcuts. With no songs selected in Library or Review,
+choose **Plex playlists** on the first menu to use the current filter as playlist rules.
+After a restart, you can **Continue** or **Cancel** a paused server job without selecting
+any songs. In Library, look under **More**. The job remembers its own songs.
+You can also stop playback or show and hide Review's evidence without selecting a song.
+These are the kinds of actions you may see across the menus.
 
 | Group | What it holds |
 |---|---|
@@ -1137,14 +1200,9 @@ The menu is grouped by purpose, always in this order, with a line between groups
 | **Audio checks** | Check audio integrity, Repair truncated frames…, Repair duration header…, Repair FLAC…, Repair MP4 containers…, Take audio from a backup copy… |
 | **Undo** | The Undo Activity offers for the file (Undo the last change to this file… and Undo the last cover change to this file… when the last change was that file's, a row's Undo… or Revoke, Undo managed removal), Show in Activity |
 
-A list shows only the groups it has actions for, and only the actions on the selected tracks:
-the library-wide tools (Release IDs…, Credits…, Artist name spellings…, Copied comments…, Plex
-artist items…, Duplicate albums in Plex…, Folder artwork…, Open Duplicates, Convert WAV
-and SHN to FLAC…, Plex setup), Review's rechecks of the whole queue and the Undo of the last
-change of any file stay in **More**. Nothing in the menu is new: each item does exactly
-what the button or menu item of the same name does in that workspace, with the same confirmation,
-the same job and the activity strip's progress, and it is available exactly when that button is,
-with the button's tooltip saying why when it is not. These rules also apply:
+A list offers actions for its selection. To compare whole folders or backup copies, use
+Tools. A search for missing albums starts with the artist's name and covers their catalog.
+Changes still need the same preview and confirmation as elsewhere in the app.
 
 - **Read-only.** Library and Review can send Plex Sync to the verified local automation writer.
   Library can also send selected fingerprinting, identification, album research, Process to
@@ -1204,6 +1262,7 @@ Changing the app theme leaves your Windows settings alone.
 | **Theme** (`theme`) | Follow Windows | **Midnight** (dark), **Daylight** (light) or **Follow Windows**: Midnight while Windows is set to dark mode and Daylight while it is set to light mode (Windows Settings > Personalization > Colors > Choose your mode). With Follow Windows, switching Windows between light and dark changes the open window at once. The top bar's theme switch changes and saves the same setting. Follow Windows is the default of a new installation; an installation that saved its settings keeps its theme. Earlier versions offered **System** (the native Windows palette); a saved System choice now follows Windows. |
 | **Text size** (`font_size`) | Medium | Five sizes: Small, Medium small, Medium, Medium large and Large (0.9 to 1.2 times the designed sizes). Every text style grows or shrinks with it: titles, headings, body text, labels, captions and file paths, and every table row. Saving a change updates the running application. |
 | **Row height** (`table_row_height_mode`) | Standard | **Compact**, **Standard**, **Comfortable** or **Spacious** table and list rows: 24, 28, 32 or 36 pixels at Medium text. The Text size scales the chosen height, rounded up so text never clips, and no row is shorter than 24 pixels. For example, Large text with Spacious rows gives 44-pixel rows. Saving a change resizes every table at once. |
+| **Sounds** (`notification_sounds`) | Only when something needs me | Choose **Off** to silence alerts while keeping messages and music. |
 | **Windows notifications** (`windows_notifications`) | When a long job finishes in the background | A job of at least 30 seconds that finishes while the window is not active also sends a Windows notification; **Off** sends none. See [Windows notifications](#windows-notifications). |
 | **Accessibility > Reduce non-essential motion** (`reduced_motion`) | Off | Takes effect when Settings are saved and at every start. Busy indicators stand still instead of moving, and menus, list popups, tooltips and tool boxes open at once instead of sliding or fading. Progress values and elapsed-time counters still update. The **Motion status** row says which applies. With it off, menus and tooltips follow Windows' own animation settings. |
 

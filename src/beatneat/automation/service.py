@@ -17,17 +17,18 @@ from collections import Counter, OrderedDict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager, suppress
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime, timedelta
+from functools import wraps
 from io import BytesIO
 from math import nextafter
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Condition, Event, Lock, Thread, Timer, current_thread
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Concatenate, Final, Literal, cast
 from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
@@ -76,6 +77,12 @@ from beatneat.application.album_spelling import (
     release_group_memo,
 )
 from beatneat.application.apply_companions import plan_shared_album_companions
+from beatneat.application.apply_parts import (
+    TooManyPlaylistLines,
+    confirmed_name,
+    confirmed_plan,
+    names_are_confirmed,
+)
 from beatneat.application.artist_alphabet import (
     AlphabetNames,
     alphabet_names,
@@ -299,6 +306,7 @@ from beatneat.application.frame_trim_receipts import (
     settle_receipt,
 )
 from beatneat.application.full_auto_album_undo import FullAutoAlbumMoveStore
+from beatneat.application.full_auto_results import song_result, split_albums
 from beatneat.application.home_overview import (  # 0.8.4: history.recent_changes
     BATCH_GAP as RECENT_CHANGE_BATCH_GAP,
 )
@@ -321,7 +329,9 @@ from beatneat.application.identification_service import (
 )
 from beatneat.application.intake_inbox import intake_scope_warning, is_manual_lane
 from beatneat.application.interrupted_restores import (
+    broken_playlist_restore,
     finish_waiting_restore_of,
+    settle_broken_restore,
     waiting_restores,
 )
 from beatneat.application.interrupted_stage_cleanup import (
@@ -356,6 +366,7 @@ from beatneat.application.library_statistics import (
     LibraryStatisticsMonitor,
     LibraryStatisticsService,
 )
+from beatneat.application.look_alikes import ChosenGroup
 from beatneat.application.lossless_conversion import (
     ConversionProgress,
     ConversionSettings,
@@ -417,6 +428,7 @@ from beatneat.application.mutation_plan import (
 from beatneat.application.named_settings_profiles import NamedSettingsProfiles
 from beatneat.application.over_long_paths import PLEX_NOTE as OVER_LONG_PLEX_NOTE
 from beatneat.application.over_long_paths import KeptPathRefused, write_target
+from beatneat.application.overnight_measure import SCHEDULE_NAME as OVERNIGHT_MEASURE
 from beatneat.application.path_readiness import (
     filename_limits,
     settings_backup_root,
@@ -433,8 +445,15 @@ from beatneat.application.playlist_file_updates import (
     require_playlist_exception_confirmation,
     review_library_playlist_review,
 )
+from beatneat.application.playlist_turns import PlaylistTurnTimeout, playlist_turn
+from beatneat.application.playlists_left import (
+    playlists_left_in,
+    playlists_result,
+    removal_left_document,
+)
 from beatneat.application.plex_activity import UpdateRow
 from beatneat.application.plex_album_duplicates import PlexAlbumDuplicateAuditor
+from beatneat.application.plex_album_joins import UNTITLED, full_date
 from beatneat.application.plex_integration import (
     MAX_PLEX_ARTWORK_UPLOAD_BYTES,
     DistinctFileProbe,
@@ -521,6 +540,7 @@ from beatneat.application.recovery_limit import (
 )
 from beatneat.application.recovery_reservation import (
     CONVERSION,
+    COVER,
     ROLLBACK,
     TAG,
     ApplyReservation,
@@ -592,6 +612,7 @@ from beatneat.application.release_policy import (
     ORIGINAL_SINGLE_MARKER,
     ORIGINAL_TRACKLIST_PROVEN_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
     OTHER_VERSION_MARKER,
     POSTDATES_SOURCE_MARKER,
     PRECISION_GUARDS_POLICY_MARKER,
@@ -639,6 +660,7 @@ from beatneat.application.release_policy import (
     title_is_catalog_identifier,
     title_requires_structured_original_album_verification,
 )
+from beatneat.application.removal_playlist_undo import PlaylistUndoWaits, RemovalPlaylistUndo
 from beatneat.application.removal_playlists import (
     PlaylistRemovalChoice,
     PlaylistRemovalPlan,
@@ -673,6 +695,9 @@ from beatneat.application.review_rows import (
     review_item_has_metadata_changes,
     review_item_waits_for_date_choice,
 )
+from beatneat.application.review_tag_history import forget_undone, history_bytes, recovered_members
+from beatneat.application.review_tag_history import remember as remember_tags
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.application.reviewed_cover_store import (
     ReviewedCoverStore,
     StoredCover,
@@ -698,6 +723,7 @@ from beatneat.application.song_artists import (
     plan_song_artists,
     song_artist_previews,
 )
+from beatneat.application.song_turns import SongInUse, song_turn
 from beatneat.application.sort_names import plan_sort_names, sort_name_previews
 from beatneat.application.sqlite_updates import (
     STATE_FILE_NAME as SQLITE_UPDATE_STATE_FILE_NAME,
@@ -755,6 +781,7 @@ from beatneat.application.write_readiness import (
     WriteRefusal,
     WriteRefusedError,
     apply_write_refusal,
+    approvals_left_out,
     identity_write_refusal,
     manifest_path_refusal,
     member_build_document,
@@ -804,6 +831,7 @@ from beatneat.automation import (
     convert_first_capacity,
     release_fill,
 )
+from beatneat.automation import plex_sync_catalog as catalog
 from beatneat.automation.acoustid_link_contract import (
     ACOUSTID_LINK_OPERATIONS,
     ACOUSTID_LINK_POLL,
@@ -894,6 +922,7 @@ from beatneat.automation.interface_map import (
 from beatneat.automation.jriver_operations import JRiverOperations
 from beatneat.automation.kodi_operations import KodiOperations
 from beatneat.automation.lanes import LanePolicy, lane_key
+from beatneat.automation.leveling_review import preview_leveling
 from beatneat.automation.local_lyrics import LocalLyricsOperations
 from beatneat.automation.lyrics_batch import (
     LYRICS_LOOKUP,
@@ -908,7 +937,14 @@ from beatneat.automation.media_server_operations import (
     after_media_write,
 )
 from beatneat.automation.mood_batch import MOOD_BATCH_MEASURE, MoodBatchOperations
+from beatneat.automation.mood_batch_write import (
+    MOOD_BATCH_EXECUTE,
+    MOOD_BATCH_PREVIEW,
+    MOOD_BATCH_UNDO,
+    MoodBatchWrite,
+)
 from beatneat.automation.mood_operations import MoodOperations, mood_profile
+from beatneat.automation.mood_readings import MoodReadings
 from beatneat.automation.mood_review import MoodReviewOperations
 from beatneat.automation.move_after_tags import (
     copies_words,
@@ -931,6 +967,12 @@ from beatneat.automation.playlist_check_operations import (
     PLAYLIST_CHECK_CATALOG,
     PlaylistCheckOperations,
 )
+from beatneat.automation.plex_album_covers import leave_album_cover, settle_album_covers
+from beatneat.automation.plex_artist_changes import (
+    artist_item_changes,
+    fields_without,
+    plex_read_the_file,
+)
 from beatneat.automation.plex_batch_memory import (
     DEFERRED_PLEX_RECHECKS,
     DeferredBatch,
@@ -945,12 +987,17 @@ from beatneat.automation.plex_playlist_tag_reads import read_playlist_tags
 from beatneat.automation.plex_playlist_tag_reads import (
     request_full_speed as request_playlist_tags_at_full_speed,
 )
+from beatneat.automation.plex_sync_catalog import Identity as _PlexPathIdentityCacheEntry
+from beatneat.automation.plex_sync_members import SyncMembers
+from beatneat.automation.plex_sync_notes import SyncNotes
 from beatneat.automation.plugin_runs import (
     PLUGIN_RESULTS,
     PLUGIN_RUN,
     PluginRunOperations,
 )
+from beatneat.automation.repair_files import RepairFiles
 from beatneat.automation.review_bulk_approval import ReviewBulkApproval
+from beatneat.automation.review_part_reads import PartReads
 from beatneat.automation.reviewed_cover_evidence import (
     MATCH_CAA_RENDITION_FALLBACK,
     MATCH_PERCEPTUAL_REENCODED,
@@ -970,6 +1017,12 @@ from beatneat.automation.saved_views_operations import SAVED_VIEW_EXPORT, SavedV
 from beatneat.automation.standing_decision_contract import (
     StandingBatchPreview,
     StandingBatchRecord,
+)
+from beatneat.automation.tag_batch_writes import (
+    MOOD,
+    TAG_BATCH_UNDOS,
+    TEMPO_KEY,
+    TagBatchRuns,
 )
 from beatneat.automation.tag_editor import (
     TAG_NAMES_PREVIEW,
@@ -993,8 +1046,10 @@ from beatneat.automation.tempo_key_batch import (
 from beatneat.automation.tempo_key_batch_write import (
     TEMPO_KEY_BATCH_EXECUTE,
     TEMPO_KEY_BATCH_PREVIEW,
+    TEMPO_KEY_BATCH_UNDO,
     TempoKeyBatchWrite,
 )
+from beatneat.automation.tempo_key_review import preview_tempo_key
 from beatneat.automation.track_list import TRACK_LIST_PREVIEW, preview_track_list
 from beatneat.config import (
     AUDD_DESKTOP_CONSENT_FIELDS,
@@ -1019,7 +1074,10 @@ from beatneat.db.audio_repair_repository import (
 )
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
 from beatneat.db.companion_creation_repository import CompanionCreationEventStore
-from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
+from beatneat.db.duplicate_recovery_repository import (
+    DuplicateRecoveryEvent,
+    DuplicateRecoveryEventStore,
+)
 from beatneat.db.engine import (
     ANALYSIS_LIMIT,
     SessionFactory,
@@ -1035,7 +1093,8 @@ from beatneat.db.identification_repository import (
     IdentificationWorkRepository,
 )
 from beatneat.db.inventory_path_history import former_paths
-from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, scope_expressions
+from beatneat.db.inventory_scope import library_files, library_filter
+from beatneat.db.left_out_files import left_out_files
 from beatneat.db.lossless_conversion_repository import LosslessConversionEventStore
 from beatneat.db.models import (
     ArtworkExecutionSnapshotModel,
@@ -1127,6 +1186,7 @@ from beatneat.domain.identification import (
     ReviewQueueItem,
     carries_exact_values,
 )
+from beatneat.domain.leveling_preview import LevelingPreview
 from beatneat.domain.library import (
     PIPELINE_FILTERS,
     InventoryFilter,
@@ -1150,7 +1210,13 @@ from beatneat.domain.lossless_conversion import (
     flac_target_path,
 )
 from beatneat.domain.metadata import Positions, normalize_position
-from beatneat.domain.mood_review import MoodReviewConfirmation, MoodReviewList, MoodReviewTrack
+from beatneat.domain.mood_review import (
+    MoodReadingsQuery,
+    MoodReviewConfirmation,
+    MoodReviewList,
+    MoodReviewTrack,
+    TagBatchWritesQuery,
+)
 from beatneat.domain.naming import (
     DEFAULT_FILENAME_LIMITS,
     FilenameLimits,
@@ -1169,7 +1235,7 @@ from beatneat.domain.naming_parts import (
     album_year,
     parse_naming_pattern,
 )
-from beatneat.domain.pipeline import RECORDING_HOLDS
+from beatneat.domain.pipeline import LOOKING_UP, RECORDING_HOLDS
 from beatneat.domain.pipeline import ReviewState as _ReviewState
 from beatneat.domain.plugin_provider import PLUGIN_NEEDS_REVIEW, is_plugin_provider
 from beatneat.domain.release_identity import ReleaseIdentityPlan
@@ -1208,6 +1274,7 @@ from beatneat.domain.source_damage import (
 )
 from beatneat.domain.spelling_splits import is_billing_form
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
+from beatneat.domain.tempo_key_choice import TempoKeyBatchPreview
 from beatneat.domain.track_list import TrackListPreviewRequest
 from beatneat.domain.various_artists import (
     VARIOUS_ARTISTS_NAMES,
@@ -1270,9 +1337,13 @@ from .plex_album_split_repair import (
     record_held_splits,
 )
 from .plex_album_split_repair import summarize as summarize_album_consolidation
+from .plex_moved_albums import joined_albums, read_before
 from .plex_nfo_operations import PlexNfoOperations
 from .plex_sync_coverage import (
+    accepted_note,
+    albums_note,
     failed_note,
+    folder_gaps,
     item_not_compared,
     not_compared,
     not_read_back_note,
@@ -1300,6 +1371,7 @@ if TYPE_CHECKING:
     from beatneat.automation.batched_operations import BatchedOperations
     from beatneat.automation.changed_files import ChangedFiles
     from beatneat.automation.comment_frame_operations import CommentFrameOperations
+    from beatneat.automation.comparison_undo import ComparisonUndo
     from beatneat.automation.credits_operations import CreditsOperations
     from beatneat.automation.decode_verify_runs import DecodeAuditContinuation
     from beatneat.automation.duplicate_copy_operations import DuplicateCopyOperations
@@ -1337,6 +1409,7 @@ if TYPE_CHECKING:
     from beatneat.automation.representative_cover_operations import (
         RepresentativeCoverOperations,
     )
+    from beatneat.automation.restored_songs_plex import RestoredSongs
     from beatneat.automation.reviewer_decision_operations import ReviewerDecisionOperations
     from beatneat.automation.whole_rename import WholeRename
     from beatneat.domain.genre_policy import GenrePolicy
@@ -1487,6 +1560,7 @@ _PLEX_PATH_IDENTITY_CACHE_SECONDS = 30 * 24 * 60 * 60
 # 0.7.59: a re-confirmed identity's later expiry is written to the cache file at most this often.
 _PLEX_PATH_IDENTITY_REFRESH_SECONDS = 24 * 60 * 60
 _PLEX_INDEXED_PATH_BULK_LIMIT = 2_000
+_PLEX_SYNC_PART_SIZE = 5_120
 _PLEX_MUTATION_MAX_PARALLEL = 8
 _PLEX_MUTATION_RECOVERY_SUCCESSES = 32
 # 0.7.19: Full Auto's repair-first Plex lane runs as apply-ordered chunks on this many workers,
@@ -1544,7 +1618,6 @@ _PLUGIN_PROPOSAL = ("plugin_proposal", PLUGIN_NEEDS_REVIEW)
 
 
 # 0.8.62 (T0913): Keep selected as is decides at most this many proposals together.
-REJECT_BATCH_LIMIT: Final = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -1625,6 +1698,7 @@ class _ArtworkPlan:
     strong_cover_evidence: bool = False
     preserve_capped_original: bool | None = None
     selection_source_identity: SourceIdentity | None = None
+    selection_id: str | None = None
     folder_image_format: str | None = None
     companion_source_identities: tuple[SourceIdentity, ...] = ()
     embedded_source_identity: SourceIdentity | None = None
@@ -1849,16 +1923,6 @@ class _PlexPreviewCacheEntry:
     settings_signature: tuple[object, ...]
     source_identities: tuple[tuple[str, int, int], ...]
     preview: dict[str, Any]
-
-
-@dataclass(frozen=True, slots=True)
-class _PlexPathIdentityCacheEntry:
-    expires_at: float
-    configuration_digest: str
-    mapped_path: str
-    plex_item_path: str
-    rating_key: str
-    parent_rating_key: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2229,6 +2293,8 @@ class _PlexLookupContext:
     new_items_after: str | None
     automatic_followup: bool = False
     catalog_fallback_pending: bool = False
+    removal_run: str | None = None
+    cancelled: Callable[[], bool] | None = None
     telemetry: _PlexLookupTelemetry = dataclass_field(default_factory=_PlexLookupTelemetry)
 
 
@@ -2773,6 +2839,10 @@ _CAPABILITIES = (
         "up again by the next `library.process` once the key works; for AcoustID, `same_keys` "
         "says the application API key was the same key as the user API key, compared in memory "
         "and never shown, and the message names the mix-up; `attention`, `next_steps`); "
+        "`deezer` (`enabled` is Ask Deezer; `silent_since`, `refused_tries` and `last_try_at` once "
+        "Deezer has refused 20 requests in a row with refusals on at least 3 of the last 7 days, "
+        "when it is tried once a day and searches "
+        "aren't incomplete because of it); "
         "`acoustid_user_key` (the AcoustID user API key's state, requirement and the link to "
         "acoustid.org's API key page); "
         "`fpcalc` (Chromaprint version cached for the session, with upgrade advice below 1.6.2). "
@@ -3646,7 +3716,10 @@ _CAPABILITIES = (
         "`musicbrainz_url`, `in_library`, `matched_by`: `release_group` or `title`, the "
         "Library's `library_albums` and `same_title_albums`), `groups` (missing and in the "
         "Library per type), `counts`, `undated` (release groups of the chosen types without a "
-        "date while a year is set, so not compared), `read`, `total`, `next_offset` when "
+        "date while a year is set, so not compared), `library` (the artist's `albums`, "
+        "`matched_files` and `unmatched_files`, `out_of_reach_count`: the artist's files that the "
+        "last scan could not reach, so an album of theirs can be listed as missing, and "
+        "`gone_count`: files that are no longer there), `read`, `total`, `next_offset` when "
         "stopped, `limited` "
         "past 5,000 release groups (with a `csv_note`), and `csv` only when the run read the "
         "whole discography from its first page (a stopped run never exports). Safety: "
@@ -3678,13 +3751,13 @@ _CAPABILITIES = (
         "`mixed_covers_compilations` is `leave`), `not_mixed`, `tie` (no clear main cover while "
         "`mixed_covers_ties` is `leave`), `stand_in_only`, `no_main_in_folder`, `small` (the main "
         "cover is under `albums_small_cover_min_pixels`: find a better cover instead), "
-        "`nothing_to_write`, `too_many`, `choice_mismatch`. A tie (the most carried pictures "
+        "`nothing_to_write`, `choice_mismatch`. A tie (the most carried pictures "
         "carried by the same number of tracks) under `mixed_covers_ties` `ask` (the default) is "
         "`needs_choice`: never decided automatically, it lists its `candidates` (two or more; a "
         "stand-in is never one), each with its largest rendition, size, file, how many tracks "
         "carry it, from which folders, the odd tracks it would be written to and its `choice` "
         "(the SHA-256 that `library.albums.mixed_covers.preview` takes in `choices`). Arguments: "
-        "`keys` (1-500 album keys from `library.albums.list`; default: every Mixed covers album); "
+        "`keys` (album keys from `library.albums.list`; default: every Mixed covers album); "
         "`status` (`all`, default; `offered`; `needs_choice`; `skipped`); `limit` (1-500, default "
         "50); `offset`. Result: the page of albums (`status`, `main_cover`, `odd_tracks`, "
         "`tracks_offered`, `tracks_checked`, `skipped`, `why`, `needs_choice`, `candidates`), "
@@ -3707,7 +3780,7 @@ _CAPABILITIES = (
         "(`mixed_covers_ties` `ask`) named without a choice comes back `needs_choice` with its "
         "`candidates` and is not bound (nothing of it can be written); with a choice its picked "
         "picture is the main cover, checked and bound like any other, and a choice that names no "
-        "candidate leaves it out (`choice_mismatch`). Arguments: `keys` (1-500 album keys); "
+        "candidate leaves it out (`choice_mismatch`). Arguments: `keys` (one or more album keys); "
         "`choices` (optional: album key -> the `choice` of one of its candidates, the SHA-256 of "
         "the picked picture; every chosen album must be among `keys`). Result: each album's plan "
         "with `source_verified`, `tracks_left_out`, the counts, `albums_needing_choice` and "
@@ -3717,7 +3790,7 @@ _CAPABILITIES = (
         "picked picture, every offered track (record, path, size, time, checked) and the write "
         "settings; it is held for 15 minutes and used once (an execute that names the same "
         "`keys` and `choices` rebuilds it in another process). Safety: preview; reads tags only "
-        "and writes nothing. Limits: at most 5,000 offered tracks per preview.",
+        "and writes nothing. Writes use parts of up to 500 tracks.",
     ),
     AutomationCapability(
         "library.albums.mixed_covers.execute",
@@ -3812,8 +3885,8 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.delete.preview",
         "library",
-        "Preview the recoverable removal of 1-256 exact current inventory files. Arguments: "
-        "`paths` (1-256 exact inventory paths) and an optional `playlist_removal_choice`. "
+        "Preview recoverable removal of the selected inventory files. Arguments: "
+        "`paths` (exact inventory paths) and an optional `playlist_removal_choice`. "
         "When Windows Recycle Bin removal would affect local playlists, `playlist_choice_required` "
         "lists choices `use_recovery` and `leave_playlists` before a confirmation ID is issued. "
         "`playlist_problems` names any playlist or folder that could not be reviewed or updated "
@@ -3841,7 +3914,9 @@ _CAPABILITIES = (
         "Optional "
         "`successor_paths` (removed path to the file that keeps its place, such as the kept "
         "duplicate) carry the removed files' Plex playlist entries to that file. Result: the "
-        "removed files, `failed` entries (each with its `operation_id`), `run_id` (journaled per "
+        "removed files (with `playlists_left`, `path`, `code` and `message`, when another program "
+        "saved a playlist while the song left its folder: that playlist stays as it is), `failed` "
+        "entries (each with its `operation_id`), `run_id` (journaled per "
         "file as `library_delete_run_id`; `library.recovery.restore` restores the whole run), "
         "`companion_completed` and `companion_failed` for approved orphaned files backed up "
         "before removal, "
@@ -3860,13 +3935,17 @@ _CAPABILITIES = (
         "library.leveling.plan",
         "library",
         "Count a leveling scope without reading audio. Arguments: `request` with `scope`, "
-        "method, mode and target. Safety: read-only.",
+        "method, mode and target. Result: `total`, `potential_count` (the tracks it can measure), "
+        "`out_of_reach_count` (songs of the scope that the last scan could not reach, in no other "
+        "number: never report the scope as done while there are any), `gone_count` (files that are "
+        "no longer there) and `notice`. No drive is asked. Safety: read-only.",
     ),
     AutomationCapability(
         LEVELING_MEASURE,
         "library",
         "Measure full-track loudness and true peaks without changing audio or tags. "
-        "Arguments: `request`. Pause, Continue and Cancel work between tracks. "
+        "Arguments: `request`. Pause, Continue and Cancel work between tracks. The result repeats "
+        "`out_of_reach_count` and `gone_count` of `library.leveling.plan`. "
         "Safety: stores measurement checkpoints only.",
         mutates_database=True,
     ),
@@ -3874,7 +3953,12 @@ _CAPABILITIES = (
         "library.leveling.preview",
         "library",
         "Preview the audio and tag changes for a completed `measurement_run_id` and return "
-        "one-use `confirmation_id`. Safety: reads exact source identities and saves a plan.",
+        "one-use `confirmation_id`. Optional `method`, `mode` and `target_lufs` use the same "
+        "measurement for another choice, and `missing_only` leaves out tracks that have loudness "
+        "tags. `chosen` maps the wanted paths to the `change` listed for each; a track whose "
+        "change is another one now is in `left_out` with the reason. "
+        "As a run it has progress and Cancel. "
+        "Safety: reads exact source identities and saves a plan.",
         mutates_database=True,
     ),
     AutomationCapability(
@@ -3892,8 +3976,8 @@ _CAPABILITIES = (
         "library.leveling.undo",
         "library",
         "Restore the original bytes from a verified audio leveling write by `operation_id`. "
-        "Result: `state` is `UNDONE`, or `FAILED` with the original at its place when the write "
-        "had stopped in the middle; `message` says where the files are otherwise. "
+        "Result: `state` is `UNDONE`, or `FAILED` when the write had stopped in the middle and is "
+        "taken back; `message` says where the original is, or that nothing changed it. "
         "Safety: checks both file identities and preserves an Undo recovery copy.",
         mutates_database=True,
         mutates_media=True,
@@ -3904,6 +3988,9 @@ _CAPABILITIES = (
         "library.convert_formats.plan",
         "library",
         "Count selected tracks, one album, a folder tree or a filtered Library before conversion. "
+        "Result `extensions` counts the files of each extension. For the whole Library the counts "
+        "come from the last scan, and `out_of_reach_count` (files of any kind that it could not "
+        "reach) and `gone_count` (files that are no longer there) are in none of them. "
         "Arguments: `request` with `scope`, format, quality and destination. Safety: read-only.",
     ),
     AutomationCapability(
@@ -3912,6 +3999,11 @@ _CAPABILITIES = (
         "Preview format, quality, location and recovery for the counted scope. Result: a one-use "
         "`confirmation_id` and a preview of the exact sources, targets, verification and unmapped "
         "fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`. "
+        "`quality_loss` says what the sound loses for good: empty, `reduced` (fewer bits or a "
+        "lower rate), `lossy` or `lossy_again`; `quality_note` says it in words. "
+        "A lossless file of a loud lossy song is made quieter so that it doesn't clip: `audio` has "
+        "the decibels as `headroom_db`. `named_in` lists "
+        "cue and checksum files that go on naming a replaced file. "
         "When conversion leaves out ARTISTS, the row includes `song_artists_note`. The WAV and "
         "SHN preset lists untouched companion files. "
         "Result `playlist_edits` shows exact local entries that follow a replaced path. "
@@ -3921,6 +4013,8 @@ _CAPABILITIES = (
         "choice: with only those the id is null. "
         "`playlist_notes` holds plain lines that need no confirmation, such as a Kodi device "
         "whose playlist files weren't checked. "
+        "Matching format and quality are left out and counted in `already_count`. "
+        "Set `request.convert_matching` to true to include them. "
         "Arguments: `request`. With `pilot_first` for more than 1,000 independent "
         "beside-original or replace-original candidates, the confirmation binds only the first "
         "50 candidates. Preview `pilot.remaining_paths` separately for the rest. "
@@ -3932,8 +4026,9 @@ _CAPABILITIES = (
         "library",
         "Submit the conversion matching `confirmation_id`. The run verifies the stage before "
         "no-overwrite publication. Original bytes are held for Undo. Pause, Continue and Cancel "
-        "work between files. Result: transaction IDs. Safety: confirmed writes with verified "
-        "recovery and Undo. Arguments: `confirmation_id` and "
+        "work between files. Continue (`operations.runs.resume`) also takes up an interrupted run: "
+        "it converts only the files that are left. Result: transaction IDs. Safety: confirmed "
+        "writes with verified recovery and Undo. Arguments: `confirmation_id` and "
         "`playlist_exception_confirmation_id` when explicitly leaving the listed playlists.",
         mutates_media=True,
         mutates_database=True,
@@ -3950,10 +4045,17 @@ _CAPABILITIES = (
         "library.convert_formats.undo",
         "library",
         "Undo a format conversion by its `operation_id`. The converted file goes to managed "
-        "recovery and restores the verified original and playlist bytes if changed. Result: "
-        "`state` is `UNDONE`, or `FAILED` with the original at its place when the conversion had "
-        "stopped in the middle; `message` says where the files are otherwise. Safety: writes "
-        "media after checking recorded file identities.",
+        "recovery and restores the verified original and playlist bytes if changed. In a playlist "
+        "changed since, only this song's lines go back; one that has none any more stays as it is "
+        "(`playlists_left`: `path`, `code`, `message`). Result: `state` is `UNDONE`, or `FAILED` "
+        "when the conversion had stopped in the middle and is taken back; `message` says where the "
+        "original is, or that nothing changed it. `new_file_missed`: the converted file was not "
+        "at its place, so the song can be there twice; `new_file` is where it is now, if its "
+        "folder has it, and `new_file_note` says so in a sentence. "
+        "`undone_count` counts only a reversal made by this call. A repeated receipt returns "
+        "`already_undone` and zero. `complete` is true only for a new reversal with no missing "
+        "output or outstanding playlist changes. "
+        "Safety: writes media after checking recorded file identities.",
         mutates_media=True,
         mutates_database=True,
         uses_network=True,
@@ -4010,10 +4112,12 @@ _CAPABILITIES = (
         "library.convert_lossless.undo",
         "library",
         "Undo one lossless conversion: restore the original from recovery and move the FLAC to "
-        "recovery. Arguments: `operation_id`. Result: the restored original and the FLAC's "
-        "recovery path. Safety: writes media and database; the original is verified and never "
-        "restored over an existing file. Limits: refused when the FLAC changed since the "
-        "conversion.",
+        "recovery. Arguments: `operation_id`. Result: the restored original, the FLAC's "
+        "recovery path, `restored_playlist_paths` and `playlists_left` (`path`, `code`, "
+        "`message`: it has no line of this song any more, so it stays as it is), and "
+        "`new_file_missed` with `new_file_note` when the FLAC was not at its place. Safety: "
+        "writes media and database; the original is verified and never restored over an existing "
+        "file. Limits: refused when the FLAC changed since the conversion.",
         mutates_media=True,
         mutates_database=True,
         confirmation="operation_id",
@@ -4027,8 +4131,8 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.fingerprint",
         "library",
-        "Fingerprint 1-256 selected inventory files with fpcalc (Chromaprint). Arguments: `paths` "
-        "(1-256). Result: each file's fingerprint state and `scan_errors` for files the scan "
+        "Fingerprint selected inventory files with fpcalc (Chromaprint). Arguments: `paths` "
+        "(one or more). Result: each file's fingerprint state and `scan_errors` for files the scan "
         "could not inspect. Safety: writes the database "
         "(fingerprints); reads media only; runs in the research lane. Limits: a call naming a file "
         "a media write is working on is refused with HTTP 409 `lane_conflict` (`Retry-After` 30); "
@@ -4042,8 +4146,8 @@ _CAPABILITIES = (
         "library",
         "Fingerprint every current Library file that was never fingerprinted, or a named subset, "
         "in lane-admitted chunks. Selection: files whose `fingerprint_state` is `not_started` "
-        "(`include_failed` adds `failed` and `blocked`), or only the named `paths` (up to "
-        "200,000), or the files below `roots`, leaving out the folders `fingerprint_skip_folders` "
+        "(`include_failed` adds `failed` and `blocked`), or only the named `paths`, "
+        "or the files below `roots`, leaving out the folders `fingerprint_skip_folders` "
         "names (a folder name such as Audio Books anywhere in the path, or a folder path), at most "
         "`limit` files. `deferred_stale` selects the rows `library.deep_research.deferred` lists "
         "for a stale or missing fingerprint (failed ones included); `va_first` takes the Various "
@@ -4152,7 +4256,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.audio_quality.analyze",
         "library",
-        "Analyse 1-256 named audio files now and store their audio-quality profiles for the "
+        "Analyse named audio files now and store their audio-quality profiles for the "
         "duplicate-quality model. Files may be Library files or removed copies waiting in managed "
         "recovery. The header facts are the codec, bit rate and VBR/CBR, the LAME/Xing encoder and "
         "preset and its lowpass, sample rate, bit depth, channels, DRM and the FLAC MD5. With "
@@ -4160,7 +4264,7 @@ _CAPABILITIES = (
         "measurements are added: spectral cutoff and transcode signs, effective bit depth, "
         "upsampling, stereo, peak, EBU R128 loudness, dynamic range, clipping, DC offset, "
         "dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 check, over "
-        "`duplicate_copies_analysis_seconds` (0: the whole file). Arguments: `paths` (1-256); "
+        "`duplicate_copies_analysis_seconds` (0: the whole file). Arguments: `paths`; "
         "`reanalyze` (ignore a current profile); `decode` (false reads only the headers). Result: "
         "each profile with its summary and transcode verdict. Safety: writes the profile cache "
         "only; files are only read; a cache-only operation, so it runs beside any media write "
@@ -4231,6 +4335,9 @@ _CAPABILITIES = (
         "Arguments: `scope` with one of `paths`, `folder`, `album`, or `library`. "
         "Optional scope filters: `album_artist`, `suffixes` and `unmeasured_only` (only tracks "
         "without a current measurement, including failures and abstentions on a manual run). "
+        "Result: `total`, `potential_count`, `out_of_reach_count` (songs of the scope that the "
+        "last scan could not reach, in no other number: never report the scope as done while "
+        "there are any) and `gone_count` (files that are no longer there). No drive is asked. "
         "One explicit path can return its saved `current_measurement`, agreement and any "
         "earlier values marked unconfirmed. Safety: read-only inventory query.",
     ),
@@ -4532,7 +4639,8 @@ _CAPABILITIES = (
         "`field_policy_bpm`, `field_policy_initial_key`; `overnight_measure` starts it in a "
         "nightly window with `unmeasured_only` and revisits older tempo measurements. "
         "Unattended runs defer complete failures and abstentions until the file or rule "
-        "changes. A manual run tries them again. Results include `unreadable_count` and "
+        "changes. A manual run tries them again. Results include `unreadable_count`, "
+        "`out_of_reach_count` and `gone_count` as they were when the scope was chosen, and "
         "when applicable `retained_count` for tracks with an unconfirmed earlier field.",
         mutates_database=True,
     ),
@@ -4559,7 +4667,7 @@ _CAPABILITIES = (
         "library",
         "Preview one exact mood tag for an empty field. Arguments: `path` and optional "
         "`expected_sha256` from a previous measurement. Result: current and proposed mood, "
-        "independent Energy and Valence, held-out accuracy and coverage, and a single-use "
+        "independent Energy and Feel (`valence`), held-out accuracy and coverage, and a single-use "
         "`confirmation_id` for an eligible tag. "
         "Safety: local-only measurement, abstains below the cutoff, no media changes. "
         "Settings: `mood_model_directory`, `ffmpeg_executable`.",
@@ -4582,7 +4690,12 @@ _CAPABILITIES = (
         "Count inventoried tracks and supported mood-tag formats. Arguments: `scope` with "
         "one of `paths`, `folder`, `album`, or `library`, plus optional `album_artist`, "
         "`suffixes` and `unmeasured_only` (only tracks without a current mood measurement). "
-        "Safety: read-only inventory query.",
+        "Result: `total`, `potential_count`, `out_of_reach_count` (songs of the scope that the "
+        "last scan could not reach, in no other number: never report the scope as done while "
+        "there are any), `gone_count` (files that are no longer there), and for `paths` also "
+        "`not_measured` when a chosen file is left out (`path` and `status`: `not_in_library`, "
+        "`unavailable`, which is out of reach, `gone`, `unsupported_format` or "
+        "`measured_already`). No drive is asked. Safety: read-only inventory query.",
     ),
     AutomationCapability(
         MOOD_BATCH_MEASURE,
@@ -4595,7 +4708,8 @@ _CAPABILITIES = (
         "and only as many as leave 8 GB of memory free (half the read lanes while tempo and key "
         "measure). Settings: `overnight_measure` starts it in a nightly window with "
         "`unmeasured_only`. A manual run retries complete decoder failures and abstentions "
-        "that the schedule defers until the file or rule changes.",
+        "that the schedule defers until the file or rule changes. The result repeats "
+        "`out_of_reach_count`, `gone_count` and `not_measured` of the plan.",
         mutates_database=True,
     ),
     AutomationCapability(
@@ -4625,7 +4739,10 @@ _CAPABILITIES = (
         "are matched and due now, how many it leaves out because their file can't be found "
         "(`unavailable_count`, `unavailable_due_count`), how many files somebody deleted or moved "
         "(`gone_count`: nothing is left to check), how many of the check's tracks are gone since "
-        "(`gone_since`), the match age setting and where requests go. Safety: read-only.",
+        "(`gone_since`), the match age setting and where requests go. The `proposed_only` page "
+        "includes earlier proposals encountered by this check. `waiting_count` counts those "
+        "and new proposals still waiting for a decision. Only new proposals count towards "
+        "`proposed_count`. Safety: read-only.",
     ),
     AutomationCapability(
         "library.mood.batch.results",
@@ -4635,6 +4752,24 @@ _CAPABILITIES = (
         "mood suggestions, their source identities, unreadable file outcomes and "
         "`unreadable_count`. `decoder_windows` records the original sample share and error "
         "count. `decoder_note` explains skipped damage when applicable. Safety: read-only.",
+    ),
+    AutomationCapability(
+        "library.mood.readings",
+        "library",
+        "Read the saved mood readings with their songs, for the whole Library or one measurement. "
+        "Arguments: optional `run_id` (only the songs of this mood measurement, also those that "
+        "could not be measured), `group` (`suggested`, `to_confirm`, `confirmed`, `unknown` or "
+        "`tagged`), `after` (the last answer's `next_after`), `limit` (1-5000, default 500) and "
+        "`include_counts` (default true). Result: `items` (Energy and Feel, `valence`, with band, "
+        "confidence and the confirmed band, the suggested `mood`, the `review_id` for "
+        "`review.mood.confirm`, the file's `mood_tag`), `next_after`, `counts` for each group and "
+        "`left_open`: how many songs were `read`, those without a reading by reason (`unread`; for "
+        "the whole Library also `not_measured`, `unavailable`, which the last scan could not "
+        "reach, and `unsupported_format`) and those "
+        "read `without_mood` (no tag, no clear mood). "
+        "Every song is in one group: it has a mood tag, a mood is suggested, a band waits to be "
+        "confirmed, a band is confirmed, or nothing is known. With `mood_review_low_confidence` "
+        "on, a band below the confidence bar waits to be confirmed too. Safety: read-only.",
     ),
     AutomationCapability(
         "review.mood.list",
@@ -4654,7 +4789,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "review.mood.confirm",
         "review",
-        "Record an explicit Energy or Valence choice for `track_id` and current `review_id`. "
+        "Record an explicit Energy or Feel choice for `track_id` and current `review_id`. "
         "Choose `energy` Low or High, `valence` Negative or Positive, or one of each. "
         "Choose Unknown to clear a previously confirmed band for that axis. "
         "Safety: rechecks exact source bytes and requires a current review ID. Stores the "
@@ -4665,8 +4800,12 @@ _CAPABILITIES = (
         TEMPO_KEY_BATCH_PREVIEW,
         "library",
         "Preview BPM and key changes for selected tracks from one measurement run. "
-        "Arguments: `run_id` and `paths` (1-10,000 exact measured paths). Result: "
-        "before and after values, paths left out, backup requirements and the confirmation ID. "
+        "Arguments: `run_id` and `paths` (exact measured paths). Optional `tags` (`bpm`, "
+        "`initial_key`) chooses the tags to write. Optional `existing` says what happens to a tag "
+        "with a value: `settings` (default) follows the policies in Settings, `keep` leaves it, "
+        "`replace` writes the measured value. A tag that Settings protects stays protected. "
+        "Result: before and after values, paths left out, backup requirements and the "
+        "confirmation ID. For many tracks submit it as an operation run with progress and Cancel. "
         "Safety: records the exact plan and leaves media untouched.",
         mutates_database=True,
     ),
@@ -4677,16 +4816,99 @@ _CAPABILITIES = (
         "Result: resumable operation run with the per-track receipt or reason it was left out; "
         "`recovery_required` marks a track that may have changed and could not be put back. "
         "Safety: consumes the preview once, verifies each original and backup before writing, "
-        "and returns one Undo operation ID per committed file for `review.undo`.",
+        "and returns one Undo operation ID per committed file for `review.undo`. Without the "
+        "recovery folder the run pauses with its `message`; Continue goes on. "
+        "`library.tempo_key.batch.undo` with this `run_id` undoes the whole write.",
         mutates_database=True,
         mutates_media=True,
         confirmation="preview_id",
+    ),
+    AutomationCapability(
+        "library.tempo_key.batch.writes",
+        "library",
+        "List the last batches of BPM and key tags that `library.tempo_key.batch.execute` wrote, "
+        "newest first, with what can still be undone. Arguments, result and safety are those of "
+        "`library.mood.batch.writes`. Undo a batch with `library.tempo_key.batch.undo` and its "
+        "`run_id`. Safety: read-only.",
+    ),
+    AutomationCapability(
+        TEMPO_KEY_BATCH_UNDO,
+        "library",
+        "Undo the BPM and key tags of one batch, newest first. Arguments: `run_id` of the write "
+        "for everything it wrote, or `operation_ids` of individual written songs from its "
+        "result. Result: that of `library.mood.batch.undo`, an operation run with Pause, "
+        "Continue, Cancel, percent and estimated time. "
+        "Safety: restores each file from its verified backup. A song that changed since the "
+        "write stays as it is, and the others are still undone.",
+        mutates_database=True,
+        mutates_media=True,
+        confirmation="operation_id",
+    ),
+    AutomationCapability(
+        MOOD_BATCH_PREVIEW,
+        "library",
+        "Preview the suggested mood tags for selected songs. "
+        "Arguments: `paths` (exact measured paths) and optional `run_id`: the "
+        "suggestions of that mood measurement instead of each song's current saved reading. "
+        "Result: the mood to "
+        "write per song, songs left out with their reason, backup requirements and the "
+        "`confirmation_id`, valid for 20 minutes. For many songs submit it as an operation run "
+        "with progress and Cancel. "
+        "Safety: records the exact plan and leaves media untouched. A song with a mood tag, a "
+        "song that changed since it was measured and a song without a clear suggestion are "
+        "left out.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        MOOD_BATCH_EXECUTE,
+        "library",
+        "Write the mood tags in one exact preview. Arguments: `confirmation_id`. Result: an "
+        "operation run with Pause, Continue, Cancel, percent and estimated time; its result has "
+        "each song's receipt or the reason it was left out. "
+        "Safety: consumes the preview once, verifies each original and backup before writing, "
+        "and Continue never writes a song twice. Without the recovery folder the run pauses with "
+        "its `message`. `library.mood.batch.undo` with this `run_id` "
+        "undoes the whole write; `review.undo` undoes one song by its `operation_id`.",
+        mutates_database=True,
+        mutates_media=True,
+        confirmation="preview_id",
+    ),
+    AutomationCapability(
+        "library.mood.batch.writes",
+        "library",
+        "List the last batches of mood tags that `library.mood.batch.execute` wrote, newest "
+        "first, with what can still be undone. Arguments: optional `limit` (1-100, default 10) "
+        "and `standing` (true: only batches with something left to undo), or `run_id` for one "
+        "batch with its files. Result: `writes` (`run_id`, `status`, "
+        "`written_at`, `written_count`, `undone_count`, `standing_count` and `first_track`, the "
+        "first song that stands), and for one "
+        "`run_id` also `items` (`path`, `operation_id`, `undone`). The numbers come from the "
+        "journal: a write that stopped early counts, and a file undone in Activity counts as "
+        "undone. Undo a batch with `library.mood.batch.undo` and its `run_id`. "
+        "Safety: read-only.",
+    ),
+    AutomationCapability(
+        MOOD_BATCH_UNDO,
+        "library",
+        "Undo the mood tags of one batch, newest first. Arguments: `run_id` of the write for "
+        "everything it wrote, or `operation_ids` of individual written songs from its "
+        "result. Result: an operation run with Pause, Continue, Cancel, percent and estimated "
+        "time; its result has the songs `restored`, those `already_undone` before, and each "
+        "song left out with its reason. `library_behind` names restored songs whose Library "
+        "entry could "
+        "not follow yet. A song whose write was interrupted is finished and then undone, or it is "
+        "left out. A second Undo of a run is refused while the first goes on. "
+        "Safety: restores each file from its verified backup. A song that changed since the "
+        "write stays as it is, and the others are still undone.",
+        mutates_database=True,
+        mutates_media=True,
+        confirmation="operation_id",
     ),
     # 0.8.37 (part RP): the full-decode verification audit.
     AutomationCapability(
         "library.decode_verify.check",
         "library",
-        "Verify 1-256 named Library files now by decoding each from its first frame to its last "
+        "Verify named Library files now by decoding each from its first frame to its last "
         "with ffmpeg (`ffmpeg_executable`), the duplicate quality analysis's decoder, and store "
         "the results. Measured: the decoder errors (with CRC checks) and errors a minute, "
         "non-conformant frames (counted apart, never damage), for a FLAC file whether the decoded "
@@ -4695,7 +4917,7 @@ _CAPABILITIES = (
         "finding gives the missing seconds even when ffmpeg played the surviving part of a "
         "WavPack, Matroska or WebM file with a readable duration. Judged by "
         "`decode_verify_sensitivity` into `verified`, `attention`, `damaged` or `undecodable`, "
-        "each finding in plain words. Arguments: `paths` (1-256); `reverify` "
+        "each finding in plain words. Arguments: `paths`; `reverify` "
         "(ignore a current result). Result: each file's verdict, findings and measurement, and for "
         "a damaged MP3 or FLAC the `audio.replace_from_backup.preview` next step; a check that was "
         "not completed (no ffmpeg, a failed run) has no result, and `not_stored` says why. "
@@ -4779,8 +5001,13 @@ _CAPABILITIES = (
         "be read in full), `problems` (the first 50 "
         "of both by path, with the reason; one never stops the others), "
         "`changed_or_unavailable`, `unreachable` (the files of these that could not be reached; "
-        "the next look reads them), `not_supported`, `radio_check` (`needs_addon` "
-        "without the audio-analysis add-on: then only silence is looked for) and `cancelled`. "
+        "the next look reads them), `not_supported`, `unread` (the files that got no answer, by "
+        "reason: `unreadable`, `scan` when the last scan could not read them, `unreachable`, "
+        "`changed`, `not_checked`, and `not_reached` after Cancel; empty when every file was "
+        "checked), `radio_check` (`needs_addon` "
+        "without the audio-analysis add-on: then only silence is looked for), `cancelled`, "
+        "`out_of_reach_count` (files of the scope that the last scan could not reach, in no other "
+        "number) and `gone_count` (files that are no longer there). "
         "Safety: files are only read; it keeps measurements and proposals. Full Auto never runs "
         "it. An operation run gives Pause, Continue, Cancel, progress and time left. Settings: "
         "`audio_trim_silence_seconds`, `audio_trim_keep_seconds`, `audio_trim_silence_level_db`, "
@@ -4800,7 +5027,8 @@ _CAPABILITIES = (
         "two copies first, and the file is trimmed only when that person asks for it), `problem` "
         "(why a stored finding can't be read) and `request`, which `audio.trim.preview` takes "
         "unchanged (null when nothing is cut, also with `compare`); "
-        "`total`, `counts` by reason and confidence, `measured_files` and `unreadable_files`. "
+        "`total`, `counts` by reason and confidence, `measured_files`, `unreadable_files`, and of "
+        "the whole Library `out_of_reach_count` and `gone_count` (as `audio.trim.find` has them). "
         "Safety: reads stored evidence only; a file that changed since, or whose other copy is "
         "gone, is not offered.",
     ),
@@ -4863,6 +5091,8 @@ _CAPABILITIES = (
         "library.decode_verify.findings",
         "library",
         "List what the full-decode verification found for the current Library files. "
+        "Use `paths` to list just those files. The summary covers the whole Library. "
+        "Set `include_summary` to false to skip it on later pages. "
         "Arguments: `statuses` (verdicts to list; default `damaged` and `undecodable`; also "
         "`attention`, `verified`); `limit` (1-1,000, default 100); `offset`. "
         "Result: each file's verdict, findings in plain words, measurement and verification time, "
@@ -5058,7 +5288,7 @@ _CAPABILITIES = (
         "`paths`, or a page with `limit` and `offset`. Result: items with `path`, `reason`, "
         "`run_id`, `finished_at`, `status`, `disposition`, `resolver_version` and `summary`; "
         "`count`, `counts` per reason, `truncated`, `cancelled`, and `next_step` naming "
-        "`library.deep_research` with the page's paths (at most 256). Safety: read-only.",
+        "`library.deep_research` with the page's paths. Safety: read-only.",
     ),
     AutomationCapability(
         "library.conductor_research.run",
@@ -5107,7 +5337,7 @@ _CAPABILITIES = (
         "sending and stops at a reported limit. A limit can be passed by part of one Grok request. "
         "A custom endpoint needs both token prices or the free local setting. "
         "Deezer citations are shown as not used. A report citing only Deezer is uncited. "
-        "Arguments: `paths` (up to 10,000), `limit`, "
+        "Arguments: `paths`, `limit`, "
         "`refresh`, `count_only` (only counts, and gives the cost ceiling; sends nothing). "
         "Result: `selected`, `asked`, `cached`, `answered`, `unreadable`, `refused`, `failed`, "
         "`over_item_cap`, `cost_usd`, `tokens`, `budget` (caps, this month's spend and what is "
@@ -5145,8 +5375,8 @@ _CAPABILITIES = (
         "picture starts only while this month's and this run's remaining budgets "
         "(`ai_cover_reading_monthly_budget_usd`, `ai_cover_reading_run_budget_usd`) each cover "
         "the per-picture cap (`ai_cover_reading_image_budget_usd`). A custom endpoint needs both "
-        "token prices or the free local setting. Arguments: `paths` (up to "
-        "10,000), `limit`, `refresh`, `count_only`. Result: as `library.ai_research_report.run`, "
+        "token prices or the free local setting. Arguments: `paths`, "
+        "`limit`, `refresh`, `count_only`. Result: as `library.ai_research_report.run`, "
         "plus `skipped` (no picture, an unreadable file or picture). Safety: evidence only; "
         "writes only its own tables, never a file, a tag, a cover or a Review decision. Best as "
         "a run (`operations.runs.submit`), which stops between tracks, with Continue.",
@@ -5183,8 +5413,8 @@ _CAPABILITIES = (
         "`ambiguous`; none: `unresolved`) and the newest reviewer decision that closed research "
         "(`written`: `identified`; `kept`: `unresolved`); the newest decides, only when its "
         "research ran on the row's current fingerprint (reviewer-supplied values approved for a "
-        "never-fingerprinted track count as they are). Arguments: `paths` (optional, at most "
-        "100,000; default the whole Library), `reasons` (optional: apply only these reasons), "
+        "never-fingerprinted track count as they are). Arguments: `paths` (optional, "
+        "default the whole Library), `reasons` (optional: apply only these reasons), "
         "`item_limit` (0-500, default 50). Result: `examined`, `changes`, `by_state`, "
         "`by_reason`, `unclassified` and `unclassified_by_reason` (`no_evidence`, "
         "`not_fingerprinted`, `audio_changed`, `audio_unverified`), `items` and "
@@ -5232,7 +5462,10 @@ _CAPABILITIES = (
         "library",
         "Files that changed by themselves. Count tracks and bytes in the Library or a saved "
         "folder. Show how many whole files or sounds have records and the estimated time "
-        "at the chosen speed. Set use_filter to saved_since or everything for the count and "
+        "at the chosen speed. `out_of_reach_count` files are in no other number: the last scan "
+        "could not reach them and no check reads them, so with one of them never say that no file "
+        "changed. `gone_count` files are no longer there. Set use_filter to saved_since or "
+        "everything for the count and "
         "use_present agreement for ordinary saves. Findings always require a separate selection. "
         "Safety: reads the database only. A check can find more records in completed local "
         "manifest checks.",
@@ -5249,9 +5482,39 @@ _CAPABILITIES = (
         "damaged before. Speeds are Gentle (gentle, about 30 MB/s), "
         "Normal (normal, about 100 MB/s) or As fast as possible (fast). Omit hours for no "
         "session limit. Submit as an operation run for Pause, Continue and Cancel. The run "
-        "pauses with database_busy if the database stays busy after retries. Safety: only "
+        "pauses with database_busy if the database stays busy after retries. The result of a "
+        "check names the files that it could not read at all (`out_of_reach_count`) and those "
+        "that are no longer there (`gone_count`). A decision to use "
+        "present files keeps each earlier record; its result's `undo` names the `run_id` for "
+        "`library.changed_files.undo.preview`. Safety: only "
         "comparison records change. Never changes, repairs or replaces a media file.",
         mutates_database=True,
+    ),
+    # 0.9.10: the Undo of "Use this file from now on" (automation/comparison_undo).
+    AutomationCapability(
+        "library.changed_files.undo.preview",
+        "library",
+        "Files that changed by themselves. Plan the Undo of a decision to use present files from "
+        "now on. Arguments: `run_id` (from the decision's `undo`) for all of its files, or "
+        "`decisions` (1-500 numbers from the `undo` of each result); without either, the newest "
+        "decision. Result: `count`, the first files with the result each had before (`items`, "
+        "`earlier_results`), the ones that can't be undone with a reason (`refused`) and the "
+        "`confirmation_id`. Decisions made before BeatNeat kept the earlier record have no Undo. "
+        "Safety: reads the database only.",
+        confirmation="preview_id",
+    ),
+    AutomationCapability(
+        "library.changed_files.undo.execute",
+        "library",
+        "Files that changed by themselves. Undo a previewed decision: bring back the earlier "
+        "record of each file and the result it had. Arguments: the same `run_id` or `decisions` "
+        "and the `confirmation_id`. Result: `undone_count` and the files that stay, with a "
+        "reason (`refused`): a file saved again, or a record with a newer result, is never "
+        "changed. Each decision can be undone once. Submit as an operation run for Pause, "
+        "Continue and Cancel. Safety: only comparison records change. Never changes a media "
+        "file.",
+        mutates_database=True,
+        confirmation="preview_id",
     ),
     AutomationCapability(
         "library.changed_files.results",
@@ -5262,7 +5525,8 @@ _CAPABILITIES = (
         "Unchanged (unchanged), Could not be read (could_not_read) and Everything (everything). "
         "Needs a look includes sound_lost for previously readable sound and sound_uncertain "
         "for a smaller file whose sound cannot be separated. Neither is an ordinary save. "
-        "Pass next back as after for another page of up to 500 results. "
+        "Pass next back as after for another page of up to 500 results. For an accepted record, "
+        "`undo` holds the `decision` that can be undone, or says why there is no Undo. "
         "Safety: reads saved results only. Compare with a backup copy of this file before you "
         "replace anything.",
     ),
@@ -5273,16 +5537,27 @@ _CAPABILITIES = (
         "Audit again every Library track whose saved integrity verdict comes from an older audit "
         "version that today's audit does not stand behind (`integrity_class` `outdated`, Library "
         "filter `integrity_outdated`; such a verdict is never counted as damage and planners "
-        "treat it as unknown), so its badge becomes current. Each file is read with bounded "
+        "treat it as unknown), so its badge becomes current; with `which`, the tracks never "
+        "checked or all of them instead. The files the last scan could not read are included. "
+        "Each file is read with bounded "
         "reads and today's verdict is saved while the file is still the scanned snapshot. "
         "Arguments: `paths` (only these Library files); `limit`; `count_only` (only counts; "
-        "read-only). Result: `outdated`, `selected`, `processed`, `checked`, `by_outcome` "
-        "(`pass`, `attention`, `fail`, `changed_since_scan` (left for a scan), `unreachable`, "
-        "`left_the_library`, `failed`) and `failures`. Safety: writes the database (the saved "
+        "read-only); `which` (`outdated`, the default; `never_checked`; `all`); `folder` (only "
+        "files there and below); `checked_before` (a time with its zone: leaves out what was "
+        "checked since; give it with `all`, so a resume reads no file twice). Result: `which`, "
+        "`matching` (`outdated` too for the default), `selected`, `processed`, `checked`, "
+        "`by_outcome` "
+        "(`pass`, `attention`, `fail`, and why a file got no verdict: `changed_since_scan` (left "
+        "for a scan), `unreachable`, `missing`, `unreadable`, `failed`, `left_the_library`, "
+        "`not_in_library`), `already_checked` (since `checked_before`), `failures` and "
+        "`not_checked` (the first 1,000 files left without today's verdict: `path`, `reason`). "
+        "A file without a verdict may be damaged: name it, never report it as fine. "
+        "Safety: writes the database (the saved "
         "findings) and reads media only; no file changes; between chunks of files it waits "
         "while a media write runs in this process; best as an operation run "
         "(`operations.runs.submit`): it reports its position and time left, stops between "
-        "files (cancel, pause, drain) and a resume selects the files still outdated.",
+        "files (cancel, pause, drain) and a resume selects the files still outdated or never "
+        "checked.",
         mutates_database=True,
     ),
     AutomationCapability(
@@ -5328,7 +5603,8 @@ _CAPABILITIES = (
         "(`not_mismatched`; `mpeg_layer_2`, which `library.mp2_in_mp3.preview` converts to a real "
         "MP3; `content_not_in_library_formats`, such as WAV or raw AAC); or `refused` "
         "(`target_exists`: never renamed over an existing file; `content_mismatch_files_leave`; "
-        "`no_backup_directory`; `unavailable`); `files`, `recovery_capacity` and the "
+        "`no_backup_directory`; `unavailable`; `not_in_library`: renamed or moved since, and the "
+        "others go on); `files`, `recovery_capacity` and the "
         "`confirmation_id` binding each file's bytes and both settings. An audio-only "
         "`.webm` or `.mkv` file (`kind` `mka_name`) is `ready` for its `.mka` name while "
         "`matroska_rename_to_mka` is on; else `refused` (`matroska_rename_to_mka_off`, "
@@ -5638,9 +5914,10 @@ _CAPABILITIES = (
     AutomationCapability(
         "audio.repair_truncated_frames.preview",
         "library",
-        "Find which of up to 256 exact sources end in a truncated final MPEG frame and bind their "
-        "current size and modification time into a `preview_id`. Arguments: `paths` (at most 256). "
-        "Result: the repairable files and the `preview_id`. Safety: preview; no media changes. "
+        "Find truncated final MPEG frames in the selected files and bind their "
+        "current size and modification time into a `preview_id`. Arguments: `paths`. "
+        "Result: the selection's `preview_id` and a separate `preview_id` on each repairable "
+        "file for individual execution. Safety: preview; no media changes. "
         "Settings: Full Auto follows `truncated_frame_handling` (`repair` (default): trim only a "
         "file Full Auto writes, immediately before the write; `write_as_is`; `skip`) and binds it "
         "into its own `preview_id`.",
@@ -5683,7 +5960,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "audio.repair_duration_header.preview",
         "library",
-        "Find which of 1-256 MP3 files need a lossless repair for a wrong playing-time header, "
+        "Find which selected MP3 files need a lossless repair for a wrong playing-time header, "
         "mismatched Xing/Info or VBRI counts, a wrong VBRI seek table, incorrect frame checksums, "
         "or stray bytes after the ID3 tag. The manual tool can replace a damaged VBRI header "
         "with Xing or Info, remove a first frame the decoder skips, or remove zero bytes before "
@@ -5737,14 +6014,18 @@ _CAPABILITIES = (
     AutomationCapability(
         "audio.rebuild_flac.preview",
         "library",
-        "Find which of 1-256 FLAC files fail the structure checks or decode with errors, and "
+        "Find which selected FLAC files fail the structure checks or decode with errors, and "
         "plan a rebuild with the same sample rate, bit depth and channels. Each file is decoded "
         "(error-tolerant): the samples it gives, the samples the decoder already drops "
         "(STREAMINFO's total minus the decoded count), whether they still match STREAMINFO's MD5 "
         "and the bytes before the first valid frame. A file that decodes cleanly is `not_needed` "
         "only when the MD5 or the checksum of every frame proves its audio; else it is `refused` "
-        "(`damaged_audio_frames`). Arguments: `paths`. Result: per file its "
-        "`status`, these facts and the plan, `recovery_capacity` and the `confirmation_id`. "
+        "(`damaged_audio_frames`). Arguments: `paths`; optional "
+        "`accept_possible_loss`, the files whose possible audio loss the person accepted one by "
+        "one. Result: per file its `status`, these facts and the plan, `recovery_capacity` and "
+        "the `confirmation_id`. `needs_choice`: the file must be encoded again, and its audio does "
+        "not match its own checksum (MD5) or it has none; `plan.dropped_seconds` is the time that "
+        "no longer decodes. It is left out until its path is in `accept_possible_loss`. "
         "Safety: preview; changes nothing. Settings: `flac_compression_level` (default 8) is "
         "bound. Limits: never run automatically.",
     ),
@@ -5757,7 +6038,8 @@ _CAPABILITIES = (
         "error and pass the structure audit; every Vorbis comment (order and vendor), picture, "
         "application and cue sheet block is carried; the original moves to managed recovery and "
         "the new file takes the name, keeping the inventory row's evidence and decisions. "
-        "Arguments: `paths`, `confirmation_id`. Result: per file its state (journaled in "
+        "Arguments: `paths`, `confirmation_id` and the same `accept_possible_loss` as the preview. "
+        "Result: per file its state (journaled in "
         "`audio_repair_events`) with the samples dropped, the run id and the next steps. Safety: "
         "writes media and database; undoable (`audio.lossless_repairs.undo`); an operation run "
         "that stops between files.",
@@ -5768,7 +6050,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "audio.replace_from_backup.preview",
         "library",
-        "Look for copies of 1-256 MP3 or FLAC files in the folders that mirror their Library "
+        "Look for copies of selected MP3 or FLAC files in the folders that mirror their Library "
         "root (`genre_restore_mirror_roots`, machine-local): the copy at the same relative path, "
         "or a file of the same format whose name has the same title in the mirrored folder. Each "
         "copy is decoded and compared with the Library file: the same recording (the same "
@@ -5798,7 +6080,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "audio.repair_mp4_container.preview",
         "library",
-        "Find which of 1-256 MP4 or M4A files have a media-data (`mdat`) box that declares more "
+        "Find which selected MP4 or M4A files have a media-data (`mdat`) box that declares more "
         "bytes than the file holds while every audio sample the sample tables list lies inside "
         "the file (audio taken out of a video download often keeps the video's size; the "
         "integrity audit notes it as `mp4_media_size_stale`). The MP4 writer refuses such a "
@@ -5827,9 +6109,63 @@ _CAPABILITIES = (
         confirmation="preview_id",
     ),
     AutomationCapability(
+        "audio.repair_files.preview",
+        "library",
+        "Look at the songs for everything the four audio repairs can fix, in one step: a "
+        "cut-short last frame (`final_frames`) and a wrong playing-time header "
+        "(`duration_header`) of an MP3, a damaged FLAC (`flac_rebuild`), and a wrong size field "
+        "in an MP4 or M4A (`mp4_container`). An MP3 can need both of its repairs; the second one "
+        "is planned for the file as the first one leaves it. Arguments: `paths`; optional "
+        "`repairs` (only these of the four); optional `accept_possible_loss`, the songs whose "
+        "possible audio loss the person accepted one by one. Result: per song its `status` "
+        "(`ready`, `needs_choice`, `not_needed`, `refused` with a `reason`, or `skipped` for "
+        "another format) and its `repairs` in the order they run, each with its own status, "
+        "`plan` and `messages`; `needs_choice_count`, `repair_count`, `recovery_capacity` and "
+        "the `confirmation_id`. A song waits as `needs_choice` when a gap in an MP3 may once "
+        "have been audio, or when a FLAC to encode again does not match its own audio checksum "
+        "(MD5) or has none; it is left out whole until its path is in `accept_possible_loss`. "
+        "Safety: preview; changes nothing. Each song is read whole, so many songs are best as a "
+        "run. The older previews of the single repairs stay available.",
+    ),
+    AutomationCapability(
+        "audio.repair_files.execute",
+        "library",
+        "Repair each ready song of an unchanged `audio.repair_files.preview`. The repairs of a "
+        "song run one after the other, each through its own existing transaction with its own "
+        "backup, checks and receipt. Arguments: `paths`, `confirmation_id`, and the same "
+        "`repairs` and `accept_possible_loss` as the preview. Result: per song its state "
+        "(`repaired`, `partly_repaired`, `stopped`, `failed`, `unfinished`, `not_started`) and "
+        "each repair with its `operation_id`; `not_ready` lists the songs left out and why; "
+        "`undo` holds the receipts for `audio.repair_files.undo`, newest first; "
+        "`plex.check.resync` is the next step. Safety: writes media and database. The "
+        "confirmation works once and any change refuses it. When one repair of a song fails, its "
+        "later repairs do not run, the finished ones stay and can be undone, and the other songs "
+        "go on. An operation run stops between songs and between two repairs of one song; "
+        "continue it with a new preview. A song that ends `unfinished` may have changed: its "
+        "receipt is in `undo`, and Undo or the next start settles it.",
+        mutates_media=True,
+        mutates_database=True,
+        confirmation="preview_id",
+    ),
+    AutomationCapability(
+        "audio.repair_files.undo",
+        "library",
+        "Undo audio repairs by receipt, newest first. Arguments: `operation_ids` (receipts), "
+        "as `audio.repair_files.execute` returns them in `undo`; receipts of the single repair "
+        "operations work, too. Result: each repair with its state (`undone`, `already_undone`, "
+        "`failed` with the reason, `not_started`) and the counts. Safety: writes media and "
+        "database. Each repair goes back through its own existing Undo, which checks the backup "
+        "and the file first. A repair already undone is skipped. When a newer repair of a song "
+        "cannot be undone, its older ones stay as they are; other songs go on. An identifier "
+        "that is no such repair refuses the whole request before anything changes.",
+        mutates_media=True,
+        mutates_database=True,
+        confirmation="operation_id",
+    ),
+    AutomationCapability(
         "audio.trim.preview",
         "library",
-        "Say what trimming the start and end of 1-256 songs would do, without writing anything: "
+        "Say what trimming the start and end of songs would do, without writing anything: "
         "silence, or the end of the song before and the start of the song after on a radio "
         "recording. Arguments: `requests`, each an object with `path`, `size_bytes` and "
         "`modified_time_ns` (the file the cut was planned for), `sample_rate`, `total_samples` "
@@ -5843,7 +6179,8 @@ _CAPABILITIES = (
         "frames, nothing is encoded again), FLAC (encoded again without loss), WAV and AIFF are "
         "trimmed to the sample. Refused: other formats, chapters, cue sheets, cue points and beat "
         "grids of DJ programs, synchronized lyrics the cut would move, damaged files, and a file "
-        "that changed since the plan; one refused file does not stop the others. `library_note` "
+        "that changed since the plan or left the Library (`not_in_library`); one refused file "
+        "does not stop the others. `library_note` "
         "says when a proposal waiting in Review goes because it was made from the old audio, or an "
         "approval because the file has changed after it. "
         "Safety: preview; changes nothing. Settings: `flac_compression_level` is bound. Limits: "
@@ -5909,8 +6246,9 @@ _CAPABILITIES = (
         "audio.lossless_repairs.journal",
         "library",
         "Read the lossless audio repair journal (`audio_repair_events`). Arguments: `run_id` "
-        "(one run's entries), `limit`. Result: entries newest first with their `kind`, state and "
-        "details, the runs and `interrupted` entries. Safety: read-only.",
+        "(one run's entries), `limit`, `before` (the previous page's `next_before`). Result: "
+        "entries newest first with their `kind`, state and details, the runs on the first "
+        "page, `interrupted` entries and `next_before` on a full page. Safety: read-only.",
     ),
     AutomationCapability(
         "library.source_recovery.review",
@@ -6023,7 +6361,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.full_auto.plan",
         "library",
-        "Plan Full Auto for up to 1,000 tracks as a dry run, decided by Full Auto's own code with "
+        "Plan Full Auto for selected tracks as a dry run, decided by Full Auto's own code with "
         "no write. "
         "Waiting and applied approvals count even when only the path changes. "
         "Folders without year, edition or release type keep ordinary per-song placement. "
@@ -6376,7 +6714,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.full_auto.batches.preview",
         "library",
-        "Plan Full Auto for 1-100,000 files in batches the tool packs, and bind every batch's "
+        "Plan Full Auto for selected files in batches the tool packs, and bind every batch's "
         "preview into one confirmation. The tracks of one album (folder and album tag, or album "
         "artist and album tag) and the copies of one recording (one stored fingerprint: one "
         "identity decision) are never split; batches hold `full_auto_batch_size` files (default "
@@ -6387,7 +6725,7 @@ _CAPABILITIES = (
         "the same reason as "
         "last time (`write_refused`, `source_recovery_required`) with an unchanged inventory row "
         "is a standing refusal and is skipped unless `retry_refused`. Arguments: `paths` "
-        "(1-100,000); `artwork_choices`; `naming_template`; `path_update_mode`; `retry_refused` "
+        "(one or more); `artwork_choices`; `naming_template`; `path_update_mode`; `retry_refused` "
         "(default false). Result: the batches with their previews, the plan's `confirmation_id`, "
         "the standing refusals, `recovery_forecast` (backs up each track and its companions, an "
         "upper bound) and each batch's `recovery_need`. Safety: preview; changes nothing. "
@@ -6596,14 +6934,14 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.rename.batch.preview",
         "library",
-        "Preview the saved naming pattern across all saved Library folders. "
+        "Preview the saved naming pattern across saved Library folders or `selected_paths`. "
         "Result: a run whose result counts songs and albums that would move, "
         "already match, are held or are unavailable. Check `playlist_count`, `recovery` and "
         "`copy_recovery`. Use `preview_id` to page through `library.rename.batch.items`. "
         "`confirmation_id` covers the previewed moves and required copies. "
         "`copy_confirmation_id` covers keeping a copy of every moving song. A missing ID "
         "means that choice cannot run. Safety: stores a plan and changes no music. "
-        "To rename selected songs only, use `library.rename.preview`. "
+        "Partial albums stay in place. Use `library.rename.preview` for individual songs. "
         "Albums that share a playlist file move one by one: each changes only its own lines. "
         "Limits: unused confirmations expire after `operation_run_retention_days`.",
         mutates_database=True,
@@ -6713,7 +7051,9 @@ _CAPABILITIES = (
         "library",
         "Show the earlier song names, returning companions and any lyrics that stay where they "
         "are. Arguments: operation_id from a committed Rename. Result: restored_paths, "
-        "restored_companion_paths and lyrics_notes. Optional `folder_image_notes` warns of "
+        "restored_companion_paths and lyrics_notes. `restored_playlist_paths` get their lines "
+        "back; `playlists_left` (`path`, `code`, `message`) have none any more and stay. "
+        "Optional `folder_image_notes` warns of "
         "other songs or a cover in another format beside a returning cover. It also names "
         "songs that would lose their folder cover when Undo recovers a copy or moves a moved "
         "cover back, also for an album move of a whole-library Rename. "
@@ -6724,7 +7064,8 @@ _CAPABILITIES = (
         "library",
         "Undo a committed filename-only transaction from its verified transaction evidence. "
         "Arguments: `operation_id`. Result: restored paths, `restored_companion_paths`, "
-        "`recovered_companion_copy_paths`, `restored_playlist_paths`, "
+        "`recovered_companion_copy_paths`, `restored_playlist_paths`, `playlists_left` (`path`, "
+        "`code`, `message`: it has none of these lines any more, so it stays as it is), "
         "`folder_image_notes` when a cover goes back beside songs of another album or "
         "a cover in another format, or when songs lose their folder cover as Undo recovers "
         "a copy or moves a moved cover back (also in a whole-library album move's result), "
@@ -6782,7 +7123,9 @@ _CAPABILITIES = (
         "`duration_kind` such as `truncated`, `extended`, `edit`, `medley` or `header`, with a "
         "`reason`; null when not applicable). `include_why` (default false) adds each item's "
         "structured `why` (the document `review.why.get` returns). Each item includes "
-        "`recording_check_pending`. When true, a person must listen to the current file "
+        "`approval_warnings` (reasons to check a proposal individually, even at high confidence) "
+        "and `undone_at` (time of a verified Undo, otherwise null). When "
+        "`recording_check_pending` is true, a person must listen to the current file "
         "before approving it individually. Safety: read-only. Limits: no row proposes a "
         "candidate of a release a reviewer rejected.",
     ),
@@ -6802,7 +7145,8 @@ _CAPABILITIES = (
         "`changes`, `evidence` and the `precondition` a decision may carry), `cursor` (null on "
         "the last page), `revision`, `revision_changed`, `loading` (true while the index the "
         "filters, search and other orders need is built; a plain state never waits) and, with "
-        "`include_counts`, `counts`. Each row includes `recording_check_pending`. When true, "
+        "`include_counts`, `counts`. Each row includes `approval_warnings` (reasons to check "
+        "individually), `undone_at` and `recording_check_pending`. When true, "
         "a person must listen to the current file before approving it individually. "
         "Safety: read-only. Limits: at most 100 rows a page; no offset paging.",
     ),
@@ -7011,12 +7355,15 @@ _CAPABILITIES = (
         "Compare the Library with its backup copies (mirror folders holding each file at the same "
         "path relative to its Library root) and classify every missing, changed or emptied audio "
         "file: `unexpected`, `removed_by_app` (Library Delete or an unreadable file), "
-        "`poorer_duplicate` (a duplicate removal whose kept copy is in the Library) or "
+        "`poorer_duplicate` (a duplicate removal whose kept copy is in the Library, proven by its "
+        "records or else by its sound) or "
         "`before_first_scan` (gone or changed before the app first saw it); unchanged files and "
         "the app's moves and writes are counted while the file is still as they left it. "
         "`not_compared` names each backup folder, file or link that could not be looked into "
         "(`unread_path`, `problem`): nothing is known about it, so the Library is only complete "
-        "without one, without a `skipped` mirror and with more than 0 `listed`. The latest Library "
+        "without one, without a `skipped` mirror and with more than 0 `listed`. `clear` says that: "
+        "it is true only when every song was found. The songs that BeatNeat removed are counted "
+        "apart (`removed_in_app`), and with one of them `clear` is false. The latest Library "
         "manifest check's findings join the report. A finding whose managed-recovery copy can come "
         "back names its removal (`restore_operation_id`) for `library.recovery.restore.preview`. "
         "Arguments: "
@@ -7024,9 +7371,10 @@ _CAPABILITIES = (
         "`report_id` (page a kept report), `classes`, `kinds` (`missing`, `changed`, "
         "`zero_length`, `unreadable`), `limit`, `offset`, `fresh` (start over instead of going on "
         "from a stopped comparison), `manifest_check` (run `library.manifest.check` first). "
-        "Result: `report_id`, `counts`, `by_class`, `rows`, `restorable`, `restore_operation_ids`, "
-        "`mirrors`, `manifest_check`. Safety: read-only (the mirrors and the Library are listed, "
-        "and read for hashes under `backup_compare_depth` `hashes`). Settings: "
+        "Result: `report_id`, `counts`, `by_class`, `removed_in_app`, `clear`, `rows`, "
+        "`restorable`, `restore_operation_ids`, `mirrors`, `manifest_check`. Safety: read-only "
+        "(the mirrors and the Library are listed, and read for hashes under `backup_compare_depth` "
+        "`hashes`; a kept copy that no record proves is read for its sound). Settings: "
         "`backup_compare_mirror_roots`, `genre_restore_mirror_roots`, `backup_compare_depth`.",
     ),
     AutomationCapability(
@@ -7224,7 +7572,7 @@ _CAPABILITIES = (
         "review",
         "Check the covers approvals saved in Review whose approved tags a write applied and that "
         "no write embedded yet. Every Apply embeds the cover its approval saved; one is left owed "
-        "when embedding was off or no backup folder was chosen, the window closed first, or a "
+        "when embedding was off or no recovery folder was chosen, the window closed first, or a "
         "file failed. Result: `covers` (each `path`, `name`, `candidate_id`, `picture_sha256` "
         "and `problem` when it cannot be written now: the file changed or is gone since its "
         "Apply), `owed_count`, `offered`, `reason`, `backup_retained` and the `confirmation_id` "
@@ -7346,7 +7694,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "review.approvals.batch.preview",
         "review",
-        "Preview exact approvals for up to 256 selected proposals without changing records. "
+        "Preview exact approvals for selected proposals without changing records. "
         "Arguments: `selections` (ordered `path`, `candidate_id`, `needs_approval` and optional "
         "`review.approve` Keep choices). Result: existing and proposed values with "
         "`confirmation_id`. Safety: read-only approval preview.",
@@ -7432,6 +7780,9 @@ _CAPABILITIES = (
         "Approvals include date-only proposals. `date_change_count` counts proposals with a "
         "different date and `date_choice` names the starting choice used. "
         "A researched value that only drops the file's diacritics keeps the file's spelling. "
+        "The artist is written as Review shows it: your own pick, a preferred spelling and the "
+        "Library's spelling come before research's. A track whose artist changed since it was "
+        "read stays in Review (`left_out`: `path`, `reason` `artist_pick_reapproval`, `message`). "
         "Result: the approved count and the skipped groups. Safety: writes the database only; no "
         "media is written.",
         mutates_database=True,
@@ -7440,7 +7791,10 @@ _CAPABILITIES = (
         "review.approve_all.preview",
         "review",
         "Preview the exact eligible Review proposals for Approve all. "
-        "Result: one confirmation ID and proposal counts. "
+        "Result: one confirmation ID and proposal counts. `own_edit_count` counts songs that "
+        "keep fields the user changed. `respelled_artist` and "
+        "`respelled_artist_count` name one artist written as Review shows it, in another spelling "
+        "than research's, and its tracks. "
         "Safety: Review decisions and audio stay unchanged. "
         "Limits: the preview expires after ten minutes or when the writer restarts.",
     ),
@@ -7448,7 +7802,9 @@ _CAPABILITIES = (
         "review.approve_all.confirmed",
         "review",
         "Record approvals for the unchanged proposals in the exact confirmed set. "
-        "Arguments: confirmation_id. Result: approved count and changed Library track IDs. "
+        "Arguments: confirmation_id. Result: approved count, changed Library track IDs and "
+        "`left_out` (`path`, `reason` `artist_pick_reapproval`, `message`) for tracks whose "
+        "artist would now be written otherwise. "
         "Safety: checks the writer and the proposals again for each group of up to 500. "
         "Stopping between groups keeps the approvals already recorded and reports their count. "
         "Audio stays unchanged.",
@@ -7501,7 +7857,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "review.reject.batch",
         "review",
-        "Keep up to 50 selected proposals as they are (reject each candidate and keep the "
+        "Keep selected proposals as they are (reject each candidate and keep the "
         "track's tags) in one transaction. Arguments: `selections` (each `path`, `candidate_id` "
         "and optional `precondition` from `review.queue.page`), `reason`. Result: "
         "`kept_unresolved` and the `items`. Safety: writes the database only; no media is "
@@ -7705,7 +8061,7 @@ _CAPABILITIES = (
         "`saved_covers` lists each cover an approval saved that this Apply writes after the "
         "tags (`path`, `name`, `decision_id`, `picture_sha256`, `width`, `height`), bound into "
         "the `confirmation_id`; `saved_covers_note` says why none is written now (embedding "
-        "off, no backup folder). `album_years` names the album whose new folder gets the year "
+        "off, no recovery folder). `album_years` names the album whose new folder gets the year "
         "most of its songs carry, not all, or none because another album has that name. "
         "For `{edition}` or `{release_type}`, `album_years` may also contain a `release_note` "
         "and a `message` about an omitted label or versions sharing a folder. "
@@ -7816,7 +8172,15 @@ _CAPABILITIES = (
     AutomationCapability(
         "review.apply.bulk_preview",
         "review",
-        "Build one exact plan for 2-256 approved selections, including classified "
+        "Preview two or more approved songs together. Above 256 check `songs_fit`, "
+        "`kept_files`, `kept_bytes`, `temporary_bytes` and `raise_limits` before confirming. "
+        "A confirmation accepts the listed recovery limits for this run. To use history "
+        "instead pass `use_history: true` at preview and execution. History keeps verified "
+        "copies for approved covers. One confirmation binds the ordered selection and every "
+        "part. The result lists total, planned, refused, path_changes, folders, saved_covers "
+        "and warnings. "
+        "Use the same selections and confirmation IDs to continue an interrupted run. "
+        "For one transaction, build one exact plan including classified "
         "filename and folder changes. Songs taking shared images out of a folder precede "
         "arrivals there. Arguments: `selections` (each `path` and `candidate_id`, "
         "with optional locks). Result: the plan, canonical `confirmation_manifests`, and "
@@ -7859,7 +8223,7 @@ _CAPABILITIES = (
         "`saved_covers` lists each cover an approval saved that this Apply writes after the "
         "tags (`path`, `name`, `decision_id`, `picture_sha256`, `width`, `height`), bound into "
         "the `confirmation_id`; `saved_covers_note` says why none is written now (embedding "
-        "off, no backup folder). `album_years` names the albums whose new folder gets the year "
+        "off, no recovery folder). `album_years` names the albums whose new folder gets the year "
         "most of their songs carry, not all, or none because another album has that name. "
         "For `{edition}` or `{release_type}`, `album_years` may also contain a `release_note` "
         "and a `message` about an omitted label or versions sharing a folder. "
@@ -7936,7 +8300,9 @@ _CAPABILITIES = (
     AutomationCapability(
         "review.apply.bulk_execute",
         "review",
-        "Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of "
+        "Execute a confirmed plan with any number of approved songs. Above 256, the result "
+        "gives written, total, cancelled and one operation_id for Undo. Each part keeps the "
+        "source and staged-copy guard of "
         "`review.apply.execute`. When enabled, `song_artists` shows each song's list. "
         "See `conductors`, `orchestras` and `soloists` for the confirmed recording credits. "
         "Rechecks the recordings and requires a fresh preview if the "
@@ -7994,6 +8360,8 @@ _CAPABILITIES = (
         "`saved_covers_undone` (the saved cover this Apply embedded, undone first), "
         "`saved_covers_note` when a saved cover stays with the song (nothing writes it; it is "
         "used only if a new approval chooses it), "
+        "`restored_playlist_paths`, `playlists_left` (`path`, `code`, `message`: it has no line of "
+        "this song any more, so it stays as it is), "
         "`playlist_carry` when a moved file was in a static Plex playlist, and with "
         "`with_repairs` the `repairs_undone` (or `repairs_undo_problems`). Safety: writes media "
         "and database; confirmed by the `operation_id` it undoes.",
@@ -8004,13 +8372,16 @@ _CAPABILITIES = (
     AutomationCapability(
         "review.bulk_undo",
         "review",
-        "Undo a committed bulk metadata transaction, member by member, from its verified backups. "
+        "Undo a confirmed run or one committed transaction from its verified backups. "
+        "For a Review or Full Auto run, restore its written parts in reverse order and return "
+        "undone_count. Full Auto also names any files it could not restore in left_out. "
         "If Navidrome stops answering after the files return, repeat Undo with the same "
         "operation ID once it answers. Only set `navidrome_write_now` (default false) if "
         "the user accepts losing plays to finish this Undo without waiting for Navidrome. "
         "Arguments: `operation_id`; `with_repairs` (true: then also each member's repairs Apply "
         "ran before the batch, newest first). Result: the restored members, "
-        "`saved_covers_undone` and `saved_covers_note` (as `review.undo`), `playlist_carry` and "
+        "`saved_covers_undone`, `saved_covers_note`, `restored_playlist_paths` and "
+        "`playlists_left` (as `review.undo`), `playlist_carry` and "
         "with `with_repairs` the `repairs_undone`. Safety: "
         "writes media and database; confirmed by the `operation_id` it undoes.",
         mutates_media=True,
@@ -8036,7 +8407,7 @@ _CAPABILITIES = (
         "applies; fully put back; that wrote nothing; that did not keep its files; whose files "
         "all changed since, have no backup to go back to or whose backups could not be reached; or "
         "whose Undo is running), `refused_kind` per file (`changed`, `no_backup` or "
-        "`backup_unreachable`: its backup folder does not answer), `no_backup_count`, "
+        "`backup_unreachable`: its recovery folder does not answer), `no_backup_count`, "
         "`backup_unreachable_count`, `repair_count` per file and in all "
         "with a `repairs_note` (what stays unless the repairs are undone too) and the "
         "`confirmation_id` (it binds the files offered). Safety: read-only; reads each "
@@ -8269,6 +8640,8 @@ _CAPABILITIES = (
         "artwork",
         "Start a cover write for separately reviewed albums. Arguments: `albums` (ordered "
         "`path` and `confirmation_id` pairs from `artwork.cover_only.preview`), "
+        "`raise_limits` (true only after confirming the extra recovery space for this run), "
+        "optional `selection_id` (32 lowercase hex digits shared by parts of one choice), "
         "`synchronize_plex` (left out: as in Settings; true: also when Settings update Plex by "
         "hand; false: never). Result: an operation run, with the albums' posters in Plex in "
         "`plex_posters`. Pause or Cancel between "
@@ -8432,14 +8805,17 @@ _CAPABILITIES = (
         "List the acoustic duplicate groups (files sharing a fingerprint) with their members. "
         "Arguments: `limit`, `offset`, `member_limit` (members per group), `sort_column`, "
         "`descending`. Result: `items` (the groups with their fingerprint digest and members), "
-        "`count` and `total`. Safety: read-only.",
+        "`count` and `total`; `out_of_reach_count`, the files that the last scan could not "
+        "reach and that no group has (`total` 0 proves nothing about them, nor about a track "
+        "without a fingerprint); `gone_count`, the files that are no longer there. Safety: "
+        "read-only.",
     ),
     AutomationCapability(
         "duplicates.verify",
         "duplicates",
         "Hash the members of one candidate duplicate group by their exact bytes, to tell "
         "byte-identical copies from acoustic look-alikes. Arguments: `fingerprint_digest`, or "
-        "`paths`: 2-256 current Library files, such as the copies of one "
+        "`paths`: two or more current Library files, such as the copies of one "
         "`library.duplicates.audit` group (`named_paths` true). Result: "
         "the verification: each member's exact-byte hash and which members are byte-identical. "
         "The files Duplicates leaves out (a video track under "
@@ -8502,10 +8878,15 @@ _CAPABILITIES = (
         "duplicates",
         "Restore the managed recovery copy of one duplicate removal or one Library Delete by its "
         "operation id, however old. Arguments: `operation_id`. Result: the restored file. Safety: "
-        "writes media and database; never overwrites an existing file. Limits: a folder-art "
-        "quarantine is restored by `library.folder_art.restore`.",
+        "writes media and database; never overwrites an existing file. A playlist that can't get "
+        "its lines back stays as it is (`playlists_left`: `path`, `code`, `message`). While one "
+        "can't be opened, nothing is restored, and the error names it. Then Plex is told to read "
+        "the folder, and the song gets its own rating, plays, tags and playlist places again "
+        "where Plex shows none (`plex_rescan`, `plex_songs`, as `library.duplicates.restore`). "
+        "Limits: a folder-art quarantine is restored by `library.folder_art.restore`.",
         mutates_media=True,
         mutates_database=True,
+        uses_network=True,
         confirmation="operation_id",
     ),
     AutomationCapability(
@@ -8530,7 +8911,8 @@ _CAPABILITIES = (
         "`latest_undo` (the newest such row: `index`, `journal`, `operation_id`, `operation`, "
         "or null), `folding` (`batch_gap_seconds`) and `media_changed: false`. Safety: "
         "read-only; never undoes anything (the row names the Undo operation, which asks for its "
-        "own `operation_id` confirmation). Limits: reads at most 1,000 journal heads.",
+        "own `operation_id` confirmation). Limits: reads at most 1,000 journal heads, so a "
+        "longer batch counts only what was read; `history.activity` has its whole count.",
     ),
     AutomationCapability(
         "history.activity",
@@ -8541,10 +8923,10 @@ _CAPABILITIES = (
         "minutes apart fold into one row, consecutive Review decisions of one kind are one row "
         "(approvals an Apply used within two minutes are that Apply's), and scans, workflow "
         "outcomes, conversions, repairs and Plex repairs are a row each (an Audio leveling or "
-        "Format conversion run is one row, and so is a trim of several songs, whose "
-        "`undo_operation_id` is the `run_id` for `audio.trim.undo`). Covers of several songs in "
-        "one row have no `undo_operation`: `history.activity.detail` names each one's. A change "
-        "that a tool made in "
+        "Format conversion run is one row, and so are a trim of several songs and one Apply of "
+        "Mood or BPM and key; `undo_operation_id` is then the `run_id` that its Undo takes). "
+        "Covers of several songs in one row have no `undo_operation`: `history.activity.detail` "
+        "names each one's. A change that a tool made in "
         "Kodi, JRiver or a Plex playlist, and approvals given back, are a row each too: "
         "`undo_operation_id` is the `change_id` for `plex.playlists.recipes.undo`, `.m3u.undo` "
         "and `.repeats.undo`, the `run_id` for `review.rolled_back_approvals.undo` and the "
@@ -8553,13 +8935,17 @@ _CAPABILITIES = (
         "`duplicates`, `plex`, `tools` or `scans`), `query` (words every row must contain: "
         "titles, artists, albums, folders). Result: `entries` (each `key`, `kind`, `filters`, "
         "`title`, `detail`, `at` and `first_at` in UTC, `outcome`, `journal`, `operation_ids`, "
-        "`count`, `writes_files`, `source`, `undo_operation` and `undo_operation_id` when an Undo "
+        "`count`, `at_least` (the group has more files than were read: `count` and its Undo cover "
+        "only those), `undo_count` (how many files its Undo still takes back: 0 when all are back "
+        "and for a row without an Undo), `writes_files`, "
+        "`source`, `undo_operation` and `undo_operation_id` when an Undo "
         "operation reverses it, `batch_undo_operation_id` for a group of Review writes or "
         "a stopped Bulk Apply (pass to `review.stopped_batch_undo.preview`), "
         "`revoke_paths` (approvals `review.unapprove` can withdraw), "
         "`scan_job_id` of a resumable scan and up to 50 `tracks`), `truncated`, `filters` and "
         "`media_changed: false`. Safety: read-only; never undoes or revokes anything. Limits: "
-        "reads at most 1,000 heads of each undoable journal and the newest 2,000 decisions.",
+        "reads at most 1,000 heads of each undoable journal and the newest 2,000 decisions. A "
+        "recorded run has its whole count all the same.",
     ),
     AutomationCapability(
         "history.activity.detail",
@@ -8568,11 +8954,12 @@ _CAPABILITIES = (
         "(a row's `key` from `history.activity`). Result: `entry` (the row), `tracks` (title "
         "and what was done: the tags a write replaced, moved to a folder, renamed; each with "
         "`changes`: `field`, `label`, `before` and `after` of every tag the write changed, from "
-        "its journal), `recycled_files` (local duplicate removals with path, time and batch), "
+        "its journal), `track_count` (all of them; `tracks` holds the newest 1,000), "
+        "`recycled_files` (local duplicate removals with path, time and batch), "
         "`verified_steps`, `steps` (each event's journal, operation, index, type "
-        "and UTC time) and `undo_items` (individual Review writes grouped in Activity, covers of "
-        "several songs and files of Audio leveling, Format conversion or trim runs). Each names "
-        "an `operation_id`, "
+        "and UTC time) and `undo_items` (individual Review writes grouped in Activity, songs of "
+        "one Apply of Mood or BPM and key, covers of several songs, and files of Audio leveling, "
+        "Format conversion or trim runs). Each names an `operation_id`, "
         "`title`, `undo_operation` and `undone`. Use `review.undo` for one Review write. "
         "A separate `with_repairs` choice also undoes its earlier repairs. Safety: "
         "read-only; it undoes nothing. Limits: the row must be among those "
@@ -8587,7 +8974,9 @@ _CAPABILITIES = (
         "(`count`, "
         "`projection_blocked`, `recovery_required`) come from the complete bounded current-head "
         "query, not a page of recent events. A change waiting for a drive is listed with the stage "
-        "Waiting. Arguments: `limit` (1 to 1,000), `earlier_failures` (default false), `offset` "
+        "Waiting. A conversion or leveling that no start can settle is listed with where its files "
+        "are and what you can do: Check and reconcile change nothing for it. "
+        "Arguments: `limit` (1 to 1,000), `earlier_failures` (default false), `offset` "
         "(default zero, for earlier failures only). Set `earlier_failures` to true to check at "
         "most `limit` earlier conversion, companion and removal failures. A direct call returns "
         "a separate `earlier_failures` page with observations, counts and `next_offset`. "
@@ -8925,7 +9314,8 @@ _CAPABILITIES = (
         "(`midnight`, `light`, or `system`, which follows the Windows light or dark mode), "
         "`font_size` (the Text size, which scales every type style and row) and "
         "`table_row_height_mode` (the Row height); the desktop's Windows notifications for long "
-        "jobs that finish in the background: `windows_notifications`; whether Review's evidence "
+        "jobs that finish in the background: `windows_notifications`; alert sounds: "
+        "`notification_sounds` (attention or never); whether Review's evidence "
         "drawer opens by itself: `review_evidence_drawer` (`on_demand` or `always`); how its "
         "Why pane starts: `review_why_pane_start` (`collapsed`, `expanded` or `last`); what "
         "hovering a Review row shows: `review_row_hover` (`card`, `short_text` or `off`); "
@@ -9412,7 +9802,9 @@ _CAPABILITIES = (
         "Ask Kodi to scan the confirmed folders for new pictures. For replacements use a "
         "cache refresh instead. Arguments: `confirmation_id` from "
         "`media_servers.kodi.album_covers.scan.preview`. Submit as a run for progress, "
-        "Pause, Continue and Cancel. Result: `status` and `done_count`. Safety: checks the "
+        "Pause, Continue and Cancel. Result: `status` and `done_count` describe the requests. "
+        "After submission, `scan_status` is `requested` unless Kodi reported scanning and then "
+        "idle for every folder (`finished`). Safety: checks the "
         "device, mapping and saved pictures again. Waits until Kodi is idle and scans one "
         "folder at a time. Changes only Kodi's library. Each picture keeps its own Undo.",
         mutates_database=True,
@@ -9446,7 +9838,10 @@ _CAPABILITIES = (
         "media_servers.kodi.clean.preview",
         "media servers",
         "Preview Kodi's Clean on request: the exact songs whose files are gone, with their "
-        "ratings and plays. Refused (with each reason) when Kodi: Clean the library is Never, "
+        "ratings and plays. A possible rename from playlist repair history or punctuation "
+        "changes in the same folder blocks Clean. Scan in Kodi first. The refusal lists "
+        "`renamed` paths with `candidates`, `renamed_count` and `gone_count` without matches. "
+        "Also refused (with each reason) when Kodi: Clean the library is Never, "
         "when a mapped folder is not reachable on this computer, when that folder or a Kodi "
         "music source looks missing from it (it isn't reachable here, none of its songs is on "
         "disk, or more than half and at least 20 are not), when a folder could not be read "
@@ -9461,7 +9856,7 @@ _CAPABILITIES = (
         "Cancel. Result: `status` (`ready`, `refused`, `nothing_to_clean`, `stopped`, "
         "`not_answering` with `reason` `credential_rejected` for a refused password), `count`, "
         "`lines`, `more`, `gone_folders` (each `folder` in a mapped one with 20 `songs` or more "
-        "and none of them on disk: it was deleted, or its drive is off), `small_folders` (the "
+        "and no files found at their listed paths), `small_folders` (the "
         "`count`, the `songs` and the `folders` with fewer songs), `confirmation_id`, "
         "`expires_at` (one hour), and when refused `reasons` and `listed`, the number of songs "
         "Kodi has. Safety: reads Kodi and journals the preview.",
@@ -9658,7 +10053,8 @@ _CAPABILITIES = (
         "settings",
         "Apply a confirmed settings-profile import. Arguments: `source`, `confirmation_id`. "
         "Result: the applied settings. Safety: writes the database (settings); refuses a stale "
-        "`confirmation_id` (the file changed since the preview). Limits: no typed MCP tool or HTTP "
+        "`confirmation_id` (the file or the saved settings changed since the preview). Limits: no "
+        "typed MCP tool or HTTP "
         "route; `settings.update` changes settings directly."
         " If the profile would turn Last.fm covers on, BeatNeat leaves them off and explains "
         "why in `warnings`.",
@@ -10253,13 +10649,22 @@ _CAPABILITIES = (
         "plex.sync.preview",
         "plex",
         "Preflight the stored token and server, then preview root-deduplicated scans and direct, "
-        "exact-item Plex updates for up to 100,000 inventory paths. Implicit discovery scans use "
+        "exact-item Plex updates for the selected inventory paths. Large comparisons have one "
+        "confirmation for every part together. Implicit discovery scans use "
         "only unmatched tracks' narrow parent directories; explicit folder-sync roots stay "
-        "authoritative; Prefer local metadata is not required. Arguments: `paths` (at most "
-        "100,000); `scan_roots` (the folders a targeted scan covers) and `scan_required` (default "
-        "true), which run a batch writer's failed post-write sync again exactly. Result: the "
+        "authoritative; Prefer local metadata is not required. Arguments: `paths`, "
+        "`scan_roots` (the folders a targeted scan covers) and `scan_required` (default "
+        "true), which run a batch writer's failed post-write sync again exactly. "
+        "Use `refresh_catalog` to read all songs again. A complete read otherwise covers "
+        "missing paths for 30 minutes when Plex can list new songs. Result: the "
         "planned scans and updates and the `confirmation_id`, which binds `scan_parent_policy` "
-        "and, when `plex_merge_sync_album_splits` is off, `merge_album_splits: false`. Safety: "
+        "and, when `plex_merge_sync_album_splits` is off, `merge_album_splits: false`; "
+        "`plex_artist_changes`, the artists that Plex shows under a name of its own (a sync can't "
+        "change those, `plex.artists.repair.preview` can); and in a compared file `album_cover`, "
+        "when its album has another cover (Plex has one cover for each album, so a sync never "
+        "sends this one); and `album_joins` (`path`, `album`, `album_rating_key`), the album "
+        "already in Plex that a song joins when its album or album artist changes: confirming "
+        "the preview lets it. Safety: "
         "preview; changes nothing; uses the network. Settings: `plex_merge_sync_album_splits`, "
         "`plex_scan_parent_min_siblings`, `plex_scan_parent_max_subfolders`.",
         uses_network=True,
@@ -10270,9 +10675,9 @@ _CAPABILITIES = (
         "plex",
         "Synchronize the confirmed paths with Plex: revalidate the token and server, reuse a "
         "still-valid exact preview, update matched tracks directly and scan only where needed. "
-        "Matched tracks are updated without a library scan; targeted scans plus one full-section "
-        "fallback are reserved for unmatched discovery or folder synchronization; sibling folders "
-        "are scanned through their parent. Album siblings share one deterministic "
+        "Discovery and folder sync stay within the requested folders. A reviewed sync skips "
+        "artist refreshes and reports changed or unverified omitted fields in `attention_items`. "
+        "Album siblings share one deterministic "
         "highest-resolution cover upload; remote artwork fingerprints and path identities persist "
         "in non-secret caches. Automatic post-rename work scans only the affected source and "
         "target directories, while path-stable updates overlap the accepted scan. Scan waits end "
@@ -10286,13 +10691,24 @@ _CAPABILITIES = (
         "evidence. An artist container's title is compared with the expected album artist by exact "
         "folded identity, tracks whose album artist still differs under an online agent match are "
         "checked too, and `mbid://` guids count as agent matches (reason "
-        "`various_artists_container`). Plex creates a new album container for every reparenting "
-        "edit, so after its edits every sync merges the containers it split (same-folder splits, "
-        "journaled in `plex_album_merge_events`, verified, following the duplicate-album "
-        "keep-separate rules); the split check reads the artist's albums from the catalog, "
+        "`various_artists_container`). A confirmed sync merges only the exact split albums "
+        "in the preview, with intent and verification in `plex_album_merge_events`. "
+        "Each upload requires the track to still belong to the confirmed album. "
+        "The split check reads the artist's albums from the catalog, "
         "compilations included. Arguments: `paths`, `confirmation_id`, `fields` (the Plex fields "
         "it may change: `title`, `artist`, `album_artist`, `album`, `date`, `artwork`; all by "
-        "default), `scan_roots`, `scan_required`. Result: the updates and scans, "
+        "default), `leave_out` (`{path: [fields]}`: fields of single files that it doesn't "
+        "change, including `album_merge` to keep that song's split album apart while sending "
+        "its other changes), `scan_roots`, `scan_required`. When the new album or artist of its "
+        "songs makes Plex split an album, it merges the new albums again: only albums that were "
+        "not there before its first request and that hold nothing but the songs it moved from "
+        "that one album. They join an album that was there before only if the preview's "
+        "`album_joins` names it for each of the songs, by its key, and it still holds the "
+        "compared songs. Result: `album_splits` (each with `release`, `source_paths` and "
+        "`together`) and `songs_apart` (songs in an album of their own beside the one they "
+        "belong to), both counted from Plex's final answer. `album_locations` gives the first "
+        "and final album keys. `album_unconfirmed` names files without a confirmed final album. "
+        "The result also includes updates and scans, "
         "`album_consolidation_*` fields with the same-folder splits it left "
         "(`album_consolidation_remaining_count`, remaining `reason` such as `albums_unreadable`), "
         "`scan_wait_activity_done_count`, `scan_folder_count`, `scan_parent_merges`, "
@@ -10303,7 +10719,9 @@ _CAPABILITIES = (
         "(the reason, the file and what to do) and `steps` that can work (as `plex.followup.get` "
         "lists them; `kind` `plex_artist_mismatch` with `plex_artist` and "
         "`expected_album_artist` for an artist Plex keeps, `poster_not_applied` when Plex does "
-        "not show an uploaded cover). Safety: writes "
+        "not show an uploaded cover). A cancelled run has `cancelled` and `sent_paths`, "
+        "`part_sent_paths` and `unsent_paths`. The `sync_rows` list gives the path, field, target "
+        "and state (`unsent`, `unconfirmed` or `verified`) for each change. Safety: writes "
         "Plex and the database journals; never writes media files; uses the network; best as an "
         "operation run, which stops between tracks. Settings: `plex_refresh_metadata` (off: no "
         "cover is uploaded, not even in the verification's retry), `plex_scan_end_on_activity`, "
@@ -10317,9 +10735,12 @@ _CAPABILITIES = (
         "plex.folder_sync.preview",
         "plex",
         "Preview one recursive Plex synchronization of all current inventory tracks in 1-100 "
-        "available saved library roots, without the 256-track limit of a user selection. "
-        "Arguments: `roots` (1-100 saved roots). Result: the planned scans and updates and the "
-        "`confirmation_id`. Safety: preview; changes nothing; uses the network.",
+        "available saved library roots under one confirmation. "
+        "Arguments: `roots` (1-100 saved roots). Result: the planned scans and updates, the "
+        "`confirmation_id` and `not_compared` (what the comparison has no answer about, by "
+        "reason; of the folders' files `not_reached`: the last scan could not reach them, and "
+        "`not_found`: they are no longer there). Safety: preview; changes nothing; uses the "
+        "network.",
         uses_network=True,
         confirmation="preview_id",
     ),
@@ -10328,7 +10749,9 @@ _CAPABILITIES = (
         "plex",
         "Execute a confirmed saved-root synchronization: one scan per shallow root, bounded "
         "parallel direct updates, convergence verification and a verbose ETA trace. Arguments: "
-        "`roots`, `confirmation_id`. Result: the scans, updates and convergence. Safety: writes "
+        "`roots`, `confirmation_id`, `leave_out` (as in `plex.sync.execute`). Result: the scans, "
+        "updates, convergence, `album_locations` and `album_unconfirmed` as in "
+        "`plex.sync.execute`. Safety: writes "
         "Plex; never writes media files; uses the network.",
         mutates_database=True,
         uses_network=True,
@@ -10355,8 +10778,8 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.folder_art.quarantine.preview",
         "library",
-        "Bind the folder images of 1-256 mixed-album folders (at most 4,096 images) by size and "
-        "modification time into a confirmation identifier. Arguments: `folders` (1-256), "
+        "Bind the folder images of the selected mixed-album folders by size and "
+        "modification time into a confirmation identifier. Arguments: `folders`, "
         "`excluded_roots`. Result: the images and `confirmation_id`. Safety: read-only. "
         "Limits: single-album folders, configured intake folders, explicit "
         "`excluded_roots`, their subfolders and audio files are never included.",
@@ -10389,10 +10812,10 @@ _CAPABILITIES = (
     AutomationCapability(
         "plex.folder_art.repair.preview",
         "plex",
-        "Plan each Plex album's own poster for the tracks of 1-256 folders. An album whose tracks "
+        "Plan each Plex album's own poster for the selected folders. An album whose tracks "
         "consistently embed one cover gets that cover uploaded; an album whose poster is a "
         "(quarantined) folder image is refreshed; albums without an embedded cover are reported as "
-        "needing a cover. Arguments: `folders` (1-256). Result: the plan per album and the "
+        "needing a cover. Arguments: `folders`. Result: the plan per album and the "
         "`confirmation_id`. Safety: read-only; uses the network.",
         uses_network=True,
     ),
@@ -10513,14 +10936,14 @@ _CAPABILITIES = (
     AutomationCapability(
         "plex.album_duplicates.consolidate.preview",
         "plex",
-        "Bind 1-256 duplicate-album groups into a confirmation identifier: their containers, every "
+        "Bind the duplicate-album groups into a confirmation identifier: their containers, every "
         "container's exact track rating keys and the primary. Keep-separate groups are refused "
         "with their reason. A mixed group (containers in several folders, one folder holding two "
         "or more) is planned in same-folder parts under `plex_album_consolidation_mixed_groups` = "
         "`same_folder_parts` (the default): each folder's containers are decided and merged on "
         "their own (an entry with `part`), and the containers alone in other folders are listed in "
         "`held_cross_folder` for the duplicates pass; `whole_group` decides the group as one. "
-        "Arguments: `group_ids` (1-256); `scope` (`same_folder` merges same-folder parts only, "
+        "Arguments: `group_ids`; `scope` (`same_folder` merges same-folder parts only, "
         "never a group whose containers all sit in different folders). Result: the plans and the "
         "`confirmation_id`; the preview says why there is no automatic Undo. Safety: read-only; "
         "uses the network. Settings: `plex_album_consolidation_mixed_groups`.",
@@ -10937,7 +11360,10 @@ _CAPABILITIES = (
         "and every variant classified `auto`, `featured`, `review`, `needs_decision` or "
         "`keep_separate`; each artist written in another alphabet has `alphabet` (`status`, "
         "`message`, `name`, `original`, `artist_id`, `language`, `musicbrainz_url`) and the "
-        "result has `alphabet` (counts, `needs_lookup`, `without_name`). Safety: read-only; "
+        "result has `alphabet` (counts, `needs_lookup`, `without_name`). `sources` counts what "
+        "was read and what was not, with `out_of_reach_count` (files that the last scan could not "
+        "reach, in no other number) and `gone_count` (files that are no longer there). Safety: "
+        "read-only; "
         "uses the network for Plex. Settings: "
         "`artist_name_canonical_source` (approvals and Full Auto write the canonical spelling), "
         "`artist_name_preferred_spellings`, `artist_names_alphabet`.",
@@ -10974,15 +11400,18 @@ _CAPABILITIES = (
         "library.artist_names.overrides.set",
         "library",
         "Choose the canonical spelling of one artist identity. The spelling must be a spelling of "
-        "the same identity, never a look-alike stand-in. Arguments: `canonical`, `identity_id`, "
-        "`note`. Result: the saved override. Safety: writes the database only (journaled); no "
-        "media is written.",
+        "the same identity, or another name of the same artist in "
+        "`artist_name_preferred_spellings`. With an explicit identity you can also choose an "
+        "exact listed spelling or review alternative. Review changes still require the named "
+        "identity and review class. Arguments: `canonical`, `identity_id`, `note`. Result: the "
+        "saved override and its `identity_id`. Safety: only the journaled database choice changes.",
         mutates_database=True,
     ),
     AutomationCapability(
         "library.artist_names.overrides.remove",
         "library",
-        "Remove one canonical-spelling override, so the computed canonical spelling applies again. "
+        "Remove one canonical-spelling override, so the preferred or computed canonical spelling "
+        "applies again. "
         "Arguments: `identity_id`. Result: the removed override. Safety: writes the database only "
         "(journaled).",
         mutates_database=True,
@@ -11167,7 +11596,8 @@ _CAPABILITIES = (
         "`genre_hierarchy` set to `prefer_specific`). Result: `counts` (by reason, source, "
         "reason and source, "
         "`several`, `more_genres_possible`, `no_source`), `samples` per source, `rows`, "
-        "`timings`, `stats`. "
+        "`timings`, `stats` (with `out_of_reach_count`: files of the scope that the last scan "
+        "could not reach, in no other number, and `gone_count`: files that are no longer there). "
         "Safety: read-only for media; reads mirror copies and journal-named backups, never "
         "writes them; asks the MusicBrainz mirror only when `musicbrainz_mirror_url` is set.",
         uses_network=True,
@@ -11304,7 +11734,9 @@ _CAPABILITIES = (
         "Arguments: `paths` (only these files), `limit`, `workers` (1-16; default "
         "`nas_read_lanes`), `count_only` (only how many rows have no genres yet). Result: "
         "`selected`, `stored`, `several_genres`, `by_outcome` (`read`, `unavailable`, "
-        "`changed_since_scan`, `unreadable`), `remaining`, `stopped`, `seconds_per_file`. "
+        "`changed_since_scan`, `unreadable`), `remaining`, `stopped`, `seconds_per_file`; with "
+        "`count_only` `remaining`, `out_of_reach_count` (files that the last scan could not reach) "
+        "and `gone_count` (files that are no longer there). "
         "Safety: writes the database (one column) and reads media only; stores in "
         "transactions of 500 rows and stops between them (best as an operation run: a resume "
         "selects the rows still missing).",
@@ -11556,7 +11988,7 @@ _CAPABILITIES = (
         "List the files whose track total or track number is larger than their album's track "
         "count, such as compilation numbers 19/23 left on an album of 10 tracks. The album's count "
         "is the count of the release the file's own applied candidate names, else the count the "
-        "applied candidates of the same album agree on. Arguments: `paths` (1-1,000), or a page "
+        "applied candidates of the same album agree on. Arguments: `paths`, or a page "
         "(`limit`, `offset`). Result: each item's `proposed` numbers (the album's count as total "
         "and the release's position as number; an item without a known position `needs_review`), "
         "and `tranche_items` (the proposals as reviewer values decisions for "
@@ -11747,18 +12179,21 @@ _CAPABILITIES = (
         "versions (live, remix, edit, remaster, explicit or clean, mono or stereo) and longer or "
         "shorter cuts are `keep_separate` with the reason (such as `fingerprint_differs` or "
         "`numbered_title`); look-alikes without proof are `unproven` (`fingerprint_limit_reached` "
-        "when the measuring limit left them unmeasured). Ranking: lossless (a file that BeatNeat "
-        "made from a lossy one counts as that source: `made_from`), then the effective bit "
-        "rate (the detailed quality model: each copy's `quality` with `summary`, `status`, "
-        "`analysed`, codec, mode, encoder, `equivalent_kbps`, `transcode`, `drm` and the decoded "
-        "measurements), then the integrity verdict, then `duplicate_copies_location_priority`, "
+        "when the measuring limit left them unmeasured). Both models compare playback before "
+        "format or preferences. Intact sound beats missing sound, errors while playing and a "
+        "failed built-in check. A fault repairable without loss (a cut-short last frame, a wrong "
+        "length in the header) is no damage to the sound: `duplicate_copies_repairable_defects` "
+        "decides about it with the quality factors. "
+        "A damaged copy beside an unmeasured alternative waits for analysis. "
+        "Next come format (a file BeatNeat made from a lossy one counts as its source, "
+        "`made_from`), the selected quality factors and `duplicate_copies_location_priority`, "
         "then the folder fit (a sync tool's version or backup folder last, `sync_backup_folder`), "
         "then reviewed tags, the standard name, the shorter path, then A to Z (the detailed model "
         "puts the lossless copy that reaches higher before the path, `reach`). Whole albums stay "
         "together under Retain full albums (`duplicate_copies_keep_whole_albums`): each copy names "
         "its `album_unit` (folder, album, discs, track count, whole) or is a loose copy; a copy in "
         "a whole album is never removed for a loose copy (a better loose copy is kept too: "
-        "`kept_paths`); of two or more whole copies of one album the best (lossless share, mean "
+        "`kept_paths`). Of two or more whole copies the best (playback, lossless share, mean "
         "bit rate, integrity, location, folder fit, reviewed tags, standard names, path) is kept "
         "whole, and another is removed whole only when every one of its tracks has a proven copy "
         "in the kept album, else both are kept (`album_overlap_kept`). Under "
@@ -11776,7 +12211,8 @@ _CAPABILITIES = (
         "`compare` to save a complete library comparison, or `saved` to read its paged groups "
         "and counts without rereading music; `pattern` selects a deciding pattern. Saved "
         "comparisons also accept `search` (up to 160 characters, title and artist word prefixes), "
-        "`subsets` (`lossless`, `many_copies`, `skipped`, `plex`), and `skipped_groups` "
+        "`subsets` (`lossless`, `many_copies`, `skipped`, `plex`, `removable` for groups with "
+        "copies to remove, `kept` for the rest), and `skipped_groups` "
         "(current review session IDs for the Skipped subset). Filters combine and `matching` "
         "counts all qualifying groups before paging. A `compare` keeps a checkpoint and pauses at"
         " a group boundary when `max_groups` more groups are compared or when asked (Pause in the"
@@ -11795,7 +12231,9 @@ _CAPABILITIES = (
         "later Pause), `already_completed` (too late: every group was compared) or "
         "`already_finished` (none runs). Result: the groups "
         "with their proof, kept and removed copies, `pattern`, `decided_by` (possibly `album`), "
-        "the exact `deciding_stage` for each ranked copy, "
+        "the exact `deciding_stage` for each ranked copy, `decided_against` (a third copy that "
+        "was better there when the kept one wasn't), a comparison's `ranking` (its `rounds` "
+        "with every step: `state`, `values` and `out`, the copies that it ruled out), "
         "`quality_reason`, `quality_model`, `album_rule`, `album_cluster_id`, `album_units` and "
         "per member `album_role`, `album_unit`, `album_decision`, `kept_because` / "
         "`removed_because`; `not_removable` refusal codes (`album_overlap_kept`, "
@@ -11957,7 +12395,7 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.duplicates.remove.batches.preview",
         "library",
-        "Plan the album-aware removal of 2-100,000 named files in batches the tool packs, and bind "
+        "Plan the album-aware removal of selected files in batches the tool packs, and bind "
         "every batch's preview into one confirmation. Batches with affected local playlists "
         "are refused. Use the direct duplicate removal to review their playlist changes. "
         "The named files' look-alike clusters and "
@@ -11975,7 +12413,7 @@ _CAPABILITIES = (
         "refusals such as `user_data_unreadable` and `playlists_unreadable` (Plex did not answer) "
         "are never remembered as standing and expire. Under `duplicates_plex_outage` = "
         "`pause_and_resume`, the preview pauses while Plex does not answer (`paused`, "
-        "`stop_reason` `plex_unreachable`). Arguments: `paths` (2-100,000) or `pattern` from "
+        "`stop_reason` `plex_unreachable`). Arguments: `paths` (two or more) or `pattern` from "
         "the saved comparison, with optional `comparison_id` and `pilot` (on by default). The "
         "pilot previews up to `duplicate_copies_pattern_pilot_groups` removable groups. "
         "`oversized_components`, `split_groups`, `retry_refused`, `synchronize_plex`. Result: the "
@@ -12063,7 +12501,18 @@ _CAPABILITIES = (
         "For a re-audit run, the copies it restored from backup copies (unchanged since, or "
         "changed only by the app's own writes) then go to the recovery folder through the "
         "Library removal (`backup_restores_undone`), only when every copy the run removed came "
-        "back. Result: the restored copies, the undone carries, `user_data_carry_undo` and "
+        "back. While a playlist of these copies can't be opened, nothing is restored, and the "
+        "error names it. A copy that can't come back is in `failed` and keeps no other one back; "
+        "its playlist lines and carries stay until a later restore brings it back. Then Plex is "
+        "told to read the folders (`plex_rescan`), and each song gets its own rating, plays, tags "
+        "and playlist places again where Plex shows none (`plex_songs`: `status` `shown`, "
+        "`waiting`, `incomplete` or `unknown`, the counts and a `message`); what waits goes on in "
+        "the background, also after a restart, as a row in Activity. Result: the "
+        "restored copies (with `playlists_left`, the playlists that stay as they are, or whose "
+        "line needs a look (`playlist_placed`), or that another program had saved "
+        "(`playlist_own_lines`), and why), "
+        "`already_restored` (removals an earlier restore reversed; skipped), the undone carries, "
+        "`user_data_carry_undo` and "
         "`backup_restores_undone`. Safety: writes media and database; uses the network; never "
         "overwrites a file; never changes a backup copy.",
         mutates_media=True,
@@ -12287,15 +12736,22 @@ _CAPABILITIES = (
         "library.recovery.restore.preview",
         "library",
         "Plan the bulk restore of managed-recovery removals and bind it into a confirmation "
-        "identifier. The plan takes every removal of 1-256 `run_ids` (duplicates removal runs, "
-        "planned `batch_run_id`s, Library Delete runs) and/or 1-100,000 `operation_ids` (with "
+        "identifier. The plan takes every removal of the given `run_ids` (duplicates removal runs, "
+        "planned `batch_run_id`s, Library Delete runs) and/or `operation_ids` (with "
         "`recovery_restore_whole_albums`, the other removals of the same album in the same run "
         "too). Each removal is `restorable`, `already_restored`, `recycle_bin`, `folder_art` or "
-        "refused (`target_occupied`, `recovery_missing`, `recovery_changed`); restorable ones are "
-        "batched by folder (`recovery_restore_batch_size`). Arguments: `run_ids`, `operation_ids`, "
-        "`retry_refused`, `undo_metadata_carry`, `synchronize_plex`. Result: the removals by "
-        "state, the batches and the `confirmation_id`, which binds the restorable removals, "
-        "`undo_metadata_carry` and `synchronize_plex`. Safety: read-only. Settings: "
+        "refused (`target_occupied`, `recovery_missing`, with `recovery_away` when the recovery "
+        "folder can't be reached, `recovery_changed`, `no_inventory_record`, "
+        "`path_held_by_another_record`); a refused one keeps no other one back. An "
+        "`already_restored` one has `carry_unfinished` when its restore broke off before it took "
+        "ratings and tags back from the kept copy. A "
+        "restorable one names the playlists that can't get its lines back (`playlists_left`). "
+        "While a playlist can't be opened, nothing is restorable, and `playlists_waiting` names it "
+        "(`path`, `code`, `message`). The removals "
+        "are batched by folder (`recovery_restore_batch_size`). Arguments: `run_ids`, "
+        "`operation_ids`, `retry_refused`, `undo_metadata_carry`, `synchronize_plex`. Result: the "
+        "removals by state, the batches and the `confirmation_id`, which binds the restorable "
+        "removals, `undo_metadata_carry` and `synchronize_plex`. Safety: read-only. Settings: "
         "`recovery_restore_whole_albums`, `recovery_restore_batch_size`, "
         "`recovery_restore_plex_sync`.",
         confirmation="preview_id",
@@ -12307,7 +12763,9 @@ _CAPABILITIES = (
         "`duplicates.restore` path, never overwriting a file. Each metadata carry (and user-data "
         "carry) whose copies are all back is undone; the restored files' folders are rescanned "
         "once and Plex is verified to list them (`plex_rescan`, `not_listed`); then the restored "
-        "files are synchronized with Plex in paced batches. A refusal is remembered and skipped "
+        "files are synchronized with Plex in paced batches, and each song gets its own rating, "
+        "plays, tags and playlist places again where Plex shows none (`plex_songs`, as "
+        "`library.duplicates.restore`). A refusal is remembered and skipped "
         "next time while nothing changed (`retry_refused` takes it in). Arguments: "
         "`confirmation_id`, `run_ids`, `operation_ids`, `retry_refused`, `undo_metadata_carry`, "
         "`synchronize_plex` (default `recovery_restore_plex_sync`). Result: per batch its "
@@ -12315,6 +12773,44 @@ _CAPABILITIES = (
         "writes media and database; uses the network; cancel and pause stop between files. "
         "Settings: `batch_failure_policy` (a failed batch stops unless `continue`), "
         "`recovery_restore_plex_sync`.",
+        mutates_media=True,
+        mutates_database=True,
+        uses_network=True,
+        confirmation="preview_id",
+    ),
+    # 0.9.10: the Undo of a restore (automation/restore_undo).
+    AutomationCapability(
+        "library.recovery.restore.undo.preview",
+        "library",
+        "Plan the Undo of one restore from the recovery folder and bind it into a confirmation "
+        "identifier. Arguments: `restore_run_id` (from the restore's result; without it, the "
+        "newest restore that has an Undo) and `synchronize_plex`. Result: the songs that can go "
+        "back (`undoable`), the ones that stay with a reason (`refused`), restored companion "
+        "files, the exact playlist changes, what each kept copy gets back (`gives_back`: ratings, "
+        "plays, Plex tags, file tags; `since_restore`: what a song got in Plex after the restore) "
+        "and the `confirmation_id`. A song that changed since the restore, or whose kept copy is "
+        "gone or isn't proven to be the same recording to its end, stays. Restores from older "
+        "versions have no Undo and are refused. Safety: read-only; reads every restored file and "
+        "kept copy whole and may read Plex. Settings: `recovery_restore_plex_sync`, "
+        "`playlist_files_follow_changes`, `duplicate_copies_carry_user_data`.",
+        uses_network=True,
+        confirmation="preview_id",
+    ),
+    AutomationCapability(
+        "library.recovery.restore.undo.execute",
+        "library",
+        "Undo a confirmed restore: give the kept copies back what the restore took from them, "
+        "move the restored songs back to the recovery folder and point their playlist lines to "
+        "the kept copies again. Songs that share a rating or a tag write are undone together or "
+        "not at all. Arguments: `restore_run_id`, `confirmation_id`, "
+        "`playlist_exception_confirmation_id` (when the preview lists playlists that need it) and "
+        "`synchronize_plex` (default `recovery_restore_plex_sync`). Result: `moved_to_recovery`, "
+        "`failed`, `refused`, `gave_back`, `plex_rescan`, `unfinished` (songs that left and whose "
+        "record the next start finishes, with their `recovery_path`), `remaining_count` (songs "
+        "that waited) and the `operation_ids` that restore the songs and their companion files "
+        "again. Safety: writes media and database; uses the network; a stop ends "
+        "the reading of files at once and otherwise waits for the song in work. The confirmation "
+        "is used once: any change or earlier attempt ends it.",
         mutates_media=True,
         mutates_database=True,
         uses_network=True,
@@ -12351,7 +12847,8 @@ _CAPABILITIES = (
         "playlist entries of each moved file before it moves and give them to its successor. "
         "Arguments: `states`, `limit`. Result: the open carries, labelled `waiting` (for Plex), "
         "`failed` or `needs_successor` (a removed file without a named successor), and the most "
-        "recent carries. Safety: read-only. Settings: `plex_playlist_carry` (default true).",
+        "recent carries. `recoveries` lists choices for interrupted playlists and recent restores. "
+        "Safety: read-only. Settings: `plex_playlist_carry` (default true).",
     ),
     AutomationCapability(
         "plex.playlists.carry.preview",
@@ -12359,7 +12856,10 @@ _CAPABILITIES = (
         "Bind open playlist carries, successors named for removed files and carries to dismiss "
         "into a confirmation identifier. Arguments: `carry_ids` (default all open carries); "
         "`successors` (removed source path to an existing file); `dismiss` (carry ids to drop). "
-        "Result: the planned carries and the `confirmation_id`. Safety: read-only.",
+        "For a recovery, supply only one ID in `carry_ids` and `settle` (`restore` the saved list, "
+        "`leave` the current list or `undo` a restore). Result: the planned changes and "
+        "`confirmation_id`. Safety: read-only. Restore and Undo read the live Plex playlist.",
+        uses_network=True,
     ),
     AutomationCapability(
         "plex.playlists.carry.execute",
@@ -12367,8 +12867,10 @@ _CAPABILITIES = (
         "Carry an unchanged preview's playlist entries: add each successor's Plex item to its "
         "playlist after the entry's nearest surviving neighbour, remove the moved file's stale "
         "entry, verify and journal. Arguments: `confirmation_id`, `carry_ids`, `successors`, "
-        "`dismiss` (the same as the preview's). Result: per carry its outcome. Safety: writes Plex "
-        "playlists and the journal; uses the network; never adds an item a playlist already holds; "
+        "`dismiss`, `settle` (same as preview). Leave closes the row without editing Plex. "
+        "Restore replaces the current list with the saved copy, including repeats. Undo requires "
+        "the verified restored order. Result: per carry its outcome. Safety: writes Plex "
+        "playlists and the journal; uses the network; "
         "smart playlists and media files are not changed.",
         mutates_database=True,
         uses_network=True,
@@ -12447,7 +12949,8 @@ _CAPABILITIES = (
         "List saved playlist recipes and recent change receipts. "
         "Arguments: optional `limit`, `include_targets` and `recipe_id` (the receipts of that "
         "recipe only). Result: recipes, receipts and "
-        "eligible Plex targets and mapped playlist file availability when requested. "
+        "Plex targets including read-only smart playlists, rule counts and mapped playlist "
+        "file availability and interrupted transfers (`recoveries`) when requested. "
         "Safety: read-only; Plex target listing uses the network.",
         uses_network=True,
     ),
@@ -12455,9 +12958,9 @@ _CAPABILITIES = (
         "plex.playlists.recipes.save",
         "plex",
         "Save rules or an ordered Library track list. Arguments: `recipe` and optional "
-        "`recipe_id` to edit an existing recipe. Energy and Valence rules accept a confirmed "
-        "band, `Unknown` for no confirmed band, or a current model score range with inclusive "
-        "`min` and `max` using `mood_playlist_include_low_confidence`. "
+        "`recipe_id` to edit an existing recipe. Energy and Feel (`valence`) rules accept a "
+        "confirmed band, `Unknown` for no confirmed band, or a current model score range with "
+        "inclusive `min` and `max` using `mood_playlist_include_low_confidence`. "
         "A rule can set `order` to `as_listed` (default) or `key_and_energy`. "
         "Choose an absolute `file_path` inside a mapped Navidrome library to save an M3U "
         "destination in place of a Plex `playlist_key`. Result: the saved recipe and its ID. "
@@ -12606,8 +13109,10 @@ _CAPABILITIES = (
         "recipe is ready. Unsaved rules return `unsaved` and never a confirmation ID: save the "
         "recipe and preview it again to apply it. "
         "Key-and-energy order also shows musical key, BPM, eligible Energy, a transition "
-        "summary, matches left out beyond 500 tracks, and a tag read offer when key or BPM "
-        "is unavailable. "
+        "summary and a tag read offer when key or BPM is unavailable. "
+        "Plex previews list skipped songs and distinguish missing from ambiguous matches. "
+        "Set review_existing on the recipe to review a chosen static playlist from Plex. "
+        "Large changes use checked parts and can be stopped between parts and undone. "
         "For an existing playlist in random order, `new_random_order` tells whether the songs "
         "that stay change places. "
         "File previews include the exact M3U path and expire after 20 minutes. Plex "
@@ -12622,7 +13127,8 @@ _CAPABILITIES = (
         "plex",
         "Create or refresh a playlist after confirmation of its current preview. Arguments: "
         "`recipe_id` and `confirmation_id`. Result: the verified Plex ID or file path "
-        "and the change ID. Safety: verifies each Plex command or publishes the exact backed-up "
+        "and the change ID, or a stopped change ID for Undo. Safety: verifies each Plex edit "
+        "or batch and the final order, or publishes the exact backed-up "
         "playlist file. Audio is read only.",
         mutates_media=True,
         mutates_database=True,
@@ -12776,11 +13282,11 @@ _CAPABILITIES = (
     AutomationCapability(
         "maintenance.backups.status",
         "maintenance",
-        "Measure the configured backup folder: files, bytes and the disk's free space. Result: the "
+        "Measure the recovery folder: files, bytes and the disk's free space. Result: the "
         "counts and bytes, the free space, the capacity assessment's `proposal` (the recovery "
         "limit proposed from the volume) and `warnings` for the saved limits; every capacity "
         "assessment reports `planned_file_count`, `planned_bytes`, `maximum_file_count`, "
-        "`maximum_bytes` and `limit_source`; `configured: false` when no backup folder is set. "
+        "`maximum_bytes` and `limit_source`; `configured: false` when no recovery folder is set. "
         "Safety: read-only.",
     ),
     AutomationCapability(
@@ -12811,7 +13317,7 @@ _CAPABILITIES = (
         "maintenance.interrupted_stage.preview",
         "maintenance",
         "Preview clearing the interrupted-stage copies: the incomplete copies startup recovery "
-        "set aside in the backup folder's `interrupted-stage` folder (a half-written staged "
+        "set aside in the recovery folder's `interrupted-stage` folder (a half-written staged "
         "copy, a partial backup, an Undo's partial safety copy), one folder per operation. "
         "Arguments: optional `operation_ids` to preview a run's remaining folders. "
         "The destination is the Recycle Bin. Result: `folders` (each "
@@ -13242,6 +13748,22 @@ def _run_hooks(controls: Any | None, kind: str) -> dict[str, Any]:
     return dict(controls.hooks(kind))
 
 
+def _checked_run(
+    controls: Any | None, check: Callable[..., dict[str, Any]], **arguments: Any
+) -> dict[str, Any]:
+    """0.9.10: a long read-only check with a run's progress; one that was cancelled ends the run
+    as cancelled (outside a run its ``CheckStopped`` is the caller's)."""
+
+    from beatneat.application.check_steps import CheckStopped
+
+    try:
+        return check(**arguments, **_run_hooks(controls, "items"))
+    except CheckStopped as stopped:
+        if controls is None:
+            raise
+        return {"cancelled": True, "message": str(stopped)}
+
+
 def _capability_effects() -> dict[str, str]:
     """Each catalog operation's effect, for the activity registry (0.7.54)."""
 
@@ -13288,6 +13810,17 @@ class _RebuildRefused(Exception):
     def __init__(self, refused: list[dict[str, Any]]) -> None:
         super().__init__("A confirmed member would be left out.")
         self.refused = refused
+
+
+def _defer_identity_writes[**P, R](
+    operation: Callable[Concatenate[AutomationService, P], R],
+) -> Callable[Concatenate[AutomationService, P], R]:
+    @wraps(operation)
+    def run(self: AutomationService, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        with self.plex_sync_comparison():
+            return operation(self, *args, **kwargs)
+
+    return run
 
 
 class AutomationService(ReviewAlbumArtistRules):
@@ -13347,13 +13880,12 @@ class AutomationService(ReviewAlbumArtistRules):
         self._cover_only_runs = CoverOnlyRuns(self)
         # 0.8.17: the held previews of library.albums.mixed_covers (used once each).
         self._mixed_covers_held: object | None = None
-        self._plex_path_cache: dict[str, _PlexPathIdentityCacheEntry] = (
-            self._load_plex_path_identity_cache()
-        )
+        self._plex_identities: dict[str, _PlexPathIdentityCacheEntry] | None = None
         self._plex_path_cache_lock = Lock()
-        # 0.7.94 (part A, F3): the path-identity file (about 35 MB in production) is written at
-        # most every _PLEX_PATH_PERSIST_SECONDS and when a Full Auto batch ends or the service
-        # closes, not on every identity change.
+        self._plex_path_write_lock = Lock()
+        self._plex_comparisons = 0
+        self._recent_catalog: catalog.RecentCatalog | None = None
+        self._catalog_generation = 0
         self._plex_path_persist_lock = Lock()
         self._plex_path_persisted_at = float("-inf")
         self._plex_path_dirty = False
@@ -13427,6 +13959,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 "media_servers.jriver.playlists.repair.execute": self._discard_media_server_send,
             },
             start_problem=self._ai_app_run_problem,
+            continue_problem=self._continue_problem,
         )
         # 0.8.64 review (T1013e): each run segment records the writer lease it runs under.
         self.review_bulk_approval = ReviewBulkApproval(self)
@@ -13533,69 +14066,43 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if getattr(operation, "__name__", "") in {"scan_directory", "scan_library"}:
             # A scan can index any path Plex did not know; look everything up in full again.
-            with self._plex_catalog_misses_lock:
-                self._plex_catalog_misses.clear()
+            self._invalidate_plex_catalog()
         return self._plex_mutation_coordinator.run(operation, *args, **kwargs)
 
     @property
     def _plex_path_identity_cache_path(self) -> Path:
         return self.paths.cache_dir / "plex-path-identities-v1.json"
 
-    def _load_plex_path_identity_cache(self) -> dict[str, _PlexPathIdentityCacheEntry]:
-        """Load bounded non-secret Plex path identities for fresh rating-key resolution."""
+    @property
+    def _plex_path_cache(self) -> dict[str, _PlexPathIdentityCacheEntry]:
+        # First used inside the lookup worker with the cache lock held, not at window creation.
+        if self._plex_identities is None:
+            self._plex_identities = self._load_plex_path_identity_cache()
+        return self._plex_identities
 
-        path = self._plex_path_identity_cache_path
+    def _load_plex_path_identity_cache(self) -> dict[str, _PlexPathIdentityCacheEntry]:
+        return catalog.load(self._plex_path_identity_cache_path, time.time())
+
+    def _invalidate_plex_catalog(self) -> None:
+        with self._plex_path_cache_lock:
+            self._catalog_generation += 1
+            self._recent_catalog = None
+        with self._plex_catalog_misses_lock:
+            self._plex_catalog_misses.clear()
+
+    @contextmanager
+    def plex_sync_comparison(self) -> Iterator[None]:
+        """Group a worker's preview parts. Flush changes once the last comparison ends."""
+        with self._plex_path_persist_lock:
+            self._plex_comparisons += 1
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            return {}
-        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
-            return {}
-        raw_items = payload.get("items")
-        if not isinstance(raw_items, dict):
-            return {}
-        now = time.time()
-        entries: list[tuple[str, _PlexPathIdentityCacheEntry]] = []
-        for key, raw in raw_items.items():
-            if not isinstance(key, str) or not isinstance(raw, dict):
-                continue
-            expires_at = raw.get("expires_at")
-            configuration_digest = raw.get("configuration_digest")
-            mapped_path = raw.get("mapped_path")
-            plex_item_path = raw.get("plex_item_path")
-            rating_key = raw.get("rating_key")
-            parent_rating_key = raw.get("parent_rating_key")
-            if (
-                not isinstance(expires_at, (int, float))
-                or isinstance(expires_at, bool)
-                or expires_at <= now
-                or not all(
-                    isinstance(value, str) and value
-                    for value in (
-                        configuration_digest,
-                        mapped_path,
-                        plex_item_path,
-                        rating_key,
-                    )
-                )
-                or (parent_rating_key is not None and not isinstance(parent_rating_key, str))
-            ):
-                continue
-            entries.append(
-                (
-                    key,
-                    _PlexPathIdentityCacheEntry(
-                        expires_at=float(expires_at),
-                        configuration_digest=cast(str, configuration_digest),
-                        mapped_path=cast(str, mapped_path),
-                        plex_item_path=cast(str, plex_item_path),
-                        rating_key=cast(str, rating_key),
-                        parent_rating_key=parent_rating_key,
-                    ),
-                )
-            )
-        entries.sort(key=lambda item: item[1].expires_at, reverse=True)
-        return dict(entries[:100_000])
+            yield
+        finally:
+            with self._plex_path_persist_lock:
+                self._plex_comparisons -= 1
+                flush = self._plex_comparisons == 0 and self._plex_path_dirty
+            if flush:
+                self.flush_plex_path_identity_cache()
 
     def _persist_plex_path_identity_cache(self) -> None:
         """Persist the path identities, coalesced (0.7.94 part A, F3): at once when the last
@@ -13605,6 +14112,8 @@ class AutomationService(ReviewAlbumArtistRules):
         now = time.monotonic()
         with self._plex_path_persist_lock:
             self._plex_path_dirty = True
+            if self._plex_comparisons:
+                return
             if now - self._plex_path_persisted_at < _PLEX_PATH_PERSIST_SECONDS:
                 if self._plex_path_persist_timer is None:
                     timer = Timer(
@@ -13628,6 +14137,8 @@ class AutomationService(ReviewAlbumArtistRules):
 
     def _persist_plex_path_now(self) -> None:
         with self._plex_path_persist_lock:
+            if self._plex_comparisons or not self._plex_path_dirty:
+                return
             self._plex_path_dirty = False
             self._plex_path_persisted_at = time.monotonic()
             pending, self._plex_path_persist_timer = self._plex_path_persist_timer, None
@@ -13636,48 +14147,11 @@ class AutomationService(ReviewAlbumArtistRules):
         self._write_plex_path_identity_cache()
 
     def _write_plex_path_identity_cache(self) -> None:
-        """Atomically persist path identities without caching Plex metadata or credentials."""
-
-        with self._plex_path_cache_lock:
-            now = time.time()
-            ordered = sorted(
-                (
-                    (key, value)
-                    for key, value in self._plex_path_cache.items()
-                    if value.expires_at > now
-                ),
-                key=lambda item: item[1].expires_at,
-                reverse=True,
-            )[:100_000]
-            self._plex_path_cache = dict(ordered)
-            payload = {
-                "schema_version": 1,
-                "items": {
-                    key: {
-                        "expires_at": value.expires_at,
-                        "configuration_digest": value.configuration_digest,
-                        "mapped_path": value.mapped_path,
-                        "plex_item_path": value.plex_item_path,
-                        "rating_key": value.rating_key,
-                        "parent_rating_key": value.parent_rating_key,
-                    }
-                    for key, value in ordered
-                },
-            }
-        path = self._plex_path_identity_cache_path
-        temporary: Path | None = None
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(path.suffix + f".{uuid4().hex}.tmp")
-            temporary.write_text(
-                json.dumps(payload, sort_keys=True, separators=(",", ":")),
-                encoding="utf-8",
-            )
-            os.replace(temporary, path)
-        except OSError:
-            if temporary is not None:
-                with suppress(OSError):
-                    temporary.unlink(missing_ok=True)
+        """Serialize outside the lookup lock. Only immutable rows are shared with readers."""
+        with self._plex_path_write_lock:
+            with self._plex_path_cache_lock:
+                snapshot = self._plex_path_cache.copy()
+            catalog.save(self._plex_path_identity_cache_path, snapshot, time.time())
 
     def _clear_plex_path_identity_cache(self) -> None:
         with self._plex_path_persist_lock:
@@ -13685,10 +14159,12 @@ class AutomationService(ReviewAlbumArtistRules):
             pending, self._plex_path_persist_timer = self._plex_path_persist_timer, None
         if pending is not None:
             pending.cancel()
-        with self._plex_path_cache_lock:
-            self._plex_path_cache.clear()
-        with suppress(OSError):
-            self._plex_path_identity_cache_path.unlink(missing_ok=True)
+        self._invalidate_plex_catalog()
+        with self._plex_path_write_lock:
+            with self._plex_path_cache_lock:
+                self._plex_identities = {}
+            with suppress(OSError):
+                self._plex_path_identity_cache_path.unlink(missing_ok=True)
 
     @property
     def _plex_artwork_fingerprint_cache_path(self) -> Path:
@@ -14002,6 +14478,13 @@ class AutomationService(ReviewAlbumArtistRules):
             from beatneat.automation.changed_files import check_options
 
             check_options(values)
+        if operation in {
+            "library.changed_files.undo.preview",
+            "library.changed_files.undo.execute",
+        }:
+            from beatneat.automation.comparison_undo import check_selection
+
+            check_selection(operation, values)
 
         def path(name: str) -> Path:
             return Path(_required_string(values, name))
@@ -14409,8 +14892,8 @@ class AutomationService(ReviewAlbumArtistRules):
             "library.leveling.measure": lambda: self._start_audio_leveling_measurement(
                 LevelingRequest.model_validate(_object(values, "request")), controls
             ),
-            "library.leveling.preview": lambda: AudioLevelingOperations(self).preview(
-                _required_string(values, "measurement_run_id")
+            "library.leveling.preview": lambda: preview_leveling(
+                AudioLevelingOperations(self), LevelingPreview.model_validate(values), controls
             ),
             "library.leveling.execute": lambda: self._start_audio_leveling_write(
                 _required_string(values, "confirmation_id"), controls
@@ -14419,10 +14902,12 @@ class AutomationService(ReviewAlbumArtistRules):
                 _required_string(values, "operation_id")
             ),
             "library.convert_formats.plan": lambda: FormatConversionOperations(self).plan(
-                FormatConversionRequest.model_validate(_object(values, "request"))
+                FormatConversionRequest.model_validate(_object(values, "request")),
+                **_run_hooks(controls, "items"),
             ),
             "library.convert_formats.preview": lambda: FormatConversionOperations(self).preview(
-                FormatConversionRequest.model_validate(_object(values, "request"))
+                FormatConversionRequest.model_validate(_object(values, "request")),
+                **_run_hooks(controls, "items"),
             ),
             "library.convert_formats.execute": lambda: self._start_format_conversion(
                 _required_string(values, "confirmation_id"),
@@ -14604,6 +15089,15 @@ class AutomationService(ReviewAlbumArtistRules):
                 suggestions_only=_optional_bool(values.get("suggestions_only"), "suggestions_only")
                 is True,
             ),
+            "library.mood.readings": lambda: MoodReadings(self).read(
+                MoodReadingsQuery.model_validate(values)
+            ),
+            "library.mood.batch.writes": lambda: TagBatchRuns(self, MOOD).read(
+                TagBatchWritesQuery.model_validate(values)
+            ),
+            "library.tempo_key.batch.writes": lambda: TagBatchRuns(self, TEMPO_KEY).read(
+                TagBatchWritesQuery.model_validate(values)
+            ),
             "review.mood.list": lambda: MoodReviewOperations(self).listing(
                 MoodReviewList.model_validate(values)
             ),
@@ -14613,11 +15107,33 @@ class AutomationService(ReviewAlbumArtistRules):
             "review.mood.confirm": lambda: MoodReviewOperations(self).confirm(
                 MoodReviewConfirmation.model_validate(values)
             ),
-            "library.tempo_key.batch.preview": lambda: TempoKeyBatchWrite(self).preview(
-                _required_string(values, "run_id"), paths("paths")
+            "library.tempo_key.batch.preview": lambda: preview_tempo_key(
+                self,
+                TempoKeyBatchPreview.model_validate(values),
+                **_run_hooks(controls, "items"),
             ),
             "library.tempo_key.batch.execute": lambda: self._start_tempo_key_batch_write(
                 _required_string(values, "confirmation_id"), controls
+            ),
+            "library.tempo_key.batch.undo": lambda: self._start_tag_batch_undo(
+                TEMPO_KEY_BATCH_UNDO,
+                _optional_string(values.get("run_id")),
+                _optional_string_list(values, "operation_ids"),
+                controls,
+            ),
+            "library.mood.batch.preview": lambda: MoodBatchWrite(self).preview(
+                _optional_string(values.get("run_id")),
+                paths("paths"),
+                **_run_hooks(controls, "items"),
+            ),
+            "library.mood.batch.execute": lambda: self._start_mood_batch_write(
+                _required_string(values, "confirmation_id"), controls
+            ),
+            "library.mood.batch.undo": lambda: self._start_tag_batch_undo(
+                MOOD_BATCH_UNDO,
+                _optional_string(values.get("run_id")),
+                _optional_string_list(values, "operation_ids"),
+                controls,
             ),
             # 0.8.37 (part RP): the full-decode verification audit.
             "library.decode_verify.check": lambda: self.check_decodes(
@@ -14681,6 +15197,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 restore=bool(values.get("restore", False)),
             ),
             "library.decode_verify.findings": lambda: self.decode_findings(
+                paths=paths("paths") if values.get("paths") is not None else None,
+                include_summary=bool(values.get("include_summary", True)),
                 statuses=(
                     _string_list(values, "statuses") if values.get("statuses") is not None else None
                 ),
@@ -14797,6 +15315,16 @@ class AutomationService(ReviewAlbumArtistRules):
                 controls=controls,
                 **_run_hooks(controls, "checkpoint"),
             ),
+            "library.changed_files.undo.preview": lambda: self._comparison_undo().preview(
+                run_id=values.get("run_id"), decisions=values.get("decisions")
+            ),
+            "library.changed_files.undo.execute": lambda: self._comparison_undo().execute(
+                confirmation_id=_required_string(values, "confirmation_id"),
+                run_id=values.get("run_id"),
+                decisions=values.get("decisions"),
+                controls=controls,
+                **_run_hooks(controls, "items"),
+            ),
             "library.changed_files.results": lambda: self._changed_files().results(
                 folder=values.get("folder"),
                 limit=values.get("limit", 100),
@@ -14808,6 +15336,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 paths=paths("paths") if values.get("paths") is not None else None,
                 limit=None if values.get("limit") is None else int(values["limit"]),
                 count_only=bool(values.get("count_only", False)),
+                which=values.get("which", "outdated"),
+                folder=None if values.get("folder") is None else path("folder"),
+                checked_before=_optional_moment(values.get("checked_before")),
                 **_run_hooks(controls, "items"),
             ),
             "library.content_mismatch.audit": lambda: self.content_mismatch_audit(
@@ -14945,10 +15476,18 @@ class AutomationService(ReviewAlbumArtistRules):
                 else (),
                 **_run_hooks(controls, "items"),
             ),
-            "audio.rebuild_flac.preview": lambda: self.preview_flac_rebuild(paths("paths")),
+            "audio.rebuild_flac.preview": lambda: self.preview_flac_rebuild(
+                paths("paths"),
+                accept_possible_loss=paths("accept_possible_loss")
+                if values.get("accept_possible_loss")
+                else (),
+            ),
             "audio.rebuild_flac.execute": lambda: self.execute_flac_rebuild(
                 paths("paths"),
                 confirmation_id=_required_string(values, "confirmation_id"),
+                accept_possible_loss=paths("accept_possible_loss")
+                if values.get("accept_possible_loss")
+                else (),
                 **_run_hooks(controls, "items"),
             ),
             "audio.replace_from_backup.preview": lambda: self.preview_backup_replacement(
@@ -14968,8 +15507,32 @@ class AutomationService(ReviewAlbumArtistRules):
                 confirmation_id=_required_string(values, "confirmation_id"),
                 **_run_hooks(controls, "items"),
             ),
+            # The four audio repairs in one step (automation/repair_files.py).
+            "audio.repair_files.preview": lambda: self.preview_repair_files(
+                paths("paths"),
+                repairs=_optional_string_list(values, "repairs"),
+                accept_possible_loss=paths("accept_possible_loss")
+                if values.get("accept_possible_loss")
+                else (),
+                **_run_hooks(controls, "items"),
+            ),
+            "audio.repair_files.execute": lambda: self.execute_repair_files(
+                paths("paths"),
+                confirmation_id=_required_string(values, "confirmation_id"),
+                repairs=_optional_string_list(values, "repairs"),
+                accept_possible_loss=paths("accept_possible_loss")
+                if values.get("accept_possible_loss")
+                else (),
+                operation_run_id=getattr(controls, "run_id", None),
+                **_run_hooks(controls, "items"),
+            ),
+            "audio.repair_files.undo": lambda: self.undo_repair_files(
+                _string_list(values, "operation_ids"), **_run_hooks(controls, "items")
+            ),
             # 0.9.1: silence or another song's audio cut off a song's start or end.
-            "audio.trim.preview": lambda: self.preview_audio_trim(_trim_requests(values)),
+            "audio.trim.preview": lambda: self.preview_audio_trim(
+                _trim_requests(values), **_run_hooks(controls, "items")
+            ),
             "audio.trim.execute": lambda: self.execute_audio_trim(
                 _trim_requests(values),
                 confirmation_id=_required_string(values, "confirmation_id"),
@@ -15000,6 +15563,7 @@ class AutomationService(ReviewAlbumArtistRules):
             "audio.lossless_repairs.journal": lambda: self.lossless_repairs_journal(
                 run_id=_optional_string(values.get("run_id")),
                 limit=int(values.get("limit", 200)),
+                before=int(values["before"]) if values.get("before") is not None else None,
             ),
             "library.source_recovery.review": lambda: self.source_recovery_review(paths("paths")),
             "library.written_twins.lookup": lambda: self.lookup_written_twins(paths("paths")),
@@ -15897,10 +16461,12 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "review.apply.bulk_preview": lambda: self.preview_bulk_review_apply(
                 _selections(values),
+                use_history=bool(_optional_bool(values.get("use_history"), "use_history")),
                 navidrome_write_now=_write_now(values.get("navidrome_write_now", False)),
             ),
             "review.apply.bulk_execute": lambda: self.execute_bulk_review_apply(
                 _selections(values),
+                use_history=bool(_optional_bool(values.get("use_history"), "use_history")),
                 navidrome_write_now=_write_now(values.get("navidrome_write_now", False)),
                 confirmation_id=_required_string(values, "confirmation_id"),
                 source_removal_confirmation_id=_optional_string(
@@ -16007,6 +16573,8 @@ class AutomationService(ReviewAlbumArtistRules):
             "artwork.cover_only_batch.execute": lambda: (
                 self.execute_cover_only_batch(
                     values.get("albums"),
+                    raise_limits=bool(_optional_bool(values.get("raise_limits"), "raise_limits")),
+                    selection_id=_optional_string(values.get("selection_id")),
                     synchronize_plex=_optional_bool(
                         values.get("synchronize_plex"), "synchronize_plex"
                     ),
@@ -16380,13 +16948,20 @@ class AutomationService(ReviewAlbumArtistRules):
                 limit=int(values.get("limit", 200)),
             ),
             "plex.sync.preview": lambda: self.preview_plex_sync(
-                paths("paths"), **_plex_sync_scan_scope(values), **_run_hooks(controls, "plex_sync")
+                paths("paths"),
+                refresh_catalog=bool(
+                    _optional_bool(values.get("refresh_catalog"), "refresh_catalog")
+                ),
+                **_plex_sync_scan_scope(values),
+                **_run_hooks(controls, "plex_sync"),
             ),
             "plex.sync.execute": lambda: self.execute_plex_sync(
                 paths("paths"),
+                _sync_run=controls,
                 confirmation_id=_required_string(values, "confirmation_id"),
                 merges_confirmed=True,
                 allowed_fields=_plex_sync_fields(values),
+                leave_out=_plex_sync_leave_out(values),
                 **_plex_sync_scan_scope(values),
                 **_run_hooks(controls, "plex_sync"),
             ),
@@ -16395,7 +16970,9 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "plex.folder_sync.execute": lambda: self.execute_plex_folder_sync(
                 paths("roots"),
+                _sync_run=controls,
                 confirmation_id=_required_string(values, "confirmation_id"),
+                leave_out=_plex_sync_leave_out(values),
                 **_run_hooks(controls, "plex_sync"),
             ),
             # 0.7.43: folder-level album art.
@@ -16449,6 +17026,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 self.preview_plex_album_consolidation(
                     _string_list(values, "group_ids"),
                     scope=str(values.get("scope") or "group"),
+                    **_run_hooks(controls, "items"),
                 )
             ),
             "plex.album_duplicates.consolidate.execute": lambda: (
@@ -16464,7 +17042,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 group_id=_optional_string(values.get("group_id")),
             ),
             # 0.7.62: Plex artist items against their tracks' tags.
-            "plex.artists.audit": lambda: self.audit_plex_artists(
+            "plex.artists.audit": lambda: _checked_run(
+                controls,
+                self.audit_plex_artists,
                 classes=_string_list(values, "classes") if values.get("classes") else None,
                 query=_optional_string(values.get("query")),
                 rating_keys=(
@@ -16584,7 +17164,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 **_run_hooks(controls, "progress"),
             ),
             # 0.7.46: artist names.
-            "library.artist_names.audit": lambda: self.audit_artist_names(
+            "library.artist_names.audit": lambda: _checked_run(
+                controls,
+                self.audit_artist_names,
                 classes=_string_list(values, "classes") if values.get("classes") else None,
                 query=_optional_text(values.get("query"), "query"),
                 identity_ids=(
@@ -17065,6 +17647,19 @@ class AutomationService(ReviewAlbumArtistRules):
                 retry_refused=bool(values.get("retry_refused", False)),
                 **_run_hooks(controls, "plex_sync"),
             ),
+            "library.recovery.restore.undo.preview": lambda: self.preview_recovery_restore_undo(
+                restore_run_id=_optional_string(values.get("restore_run_id")),
+                synchronize_plex=_optional_bool(values.get("synchronize_plex"), "synchronize_plex"),
+            ),
+            "library.recovery.restore.undo.execute": lambda: self.execute_recovery_restore_undo(
+                restore_run_id=_required_string(values, "restore_run_id"),
+                confirmation_id=_required_string(values, "confirmation_id"),
+                playlist_exception_confirmation_id=_optional_string(
+                    values.get("playlist_exception_confirmation_id")
+                ),
+                synchronize_plex=_optional_bool(values.get("synchronize_plex"), "synchronize_plex"),
+                **_run_hooks(controls, "plex_sync"),
+            ),
             "library.duplicates.albums.audit": lambda: self.audit_duplicate_album_breaks(
                 run_ids=_string_list(values, "run_ids") if values.get("run_ids") else None,
                 limit=int(values.get("limit", 200)),
@@ -17092,12 +17687,14 @@ class AutomationService(ReviewAlbumArtistRules):
             "plex.playlists.carry.preview": lambda: self.preview_plex_playlist_carry(
                 carry_ids=(_string_list(values, "carry_ids") if values.get("carry_ids") else None),
                 successors=_string_mapping(values, "successors"),
+                settle=_optional_text(values.get("settle"), "settle"),
                 dismiss=_string_list(values, "dismiss") if values.get("dismiss") else None,
             ),
             "plex.playlists.carry.execute": lambda: self.execute_plex_playlist_carry(
                 confirmation_id=_required_string(values, "confirmation_id"),
                 carry_ids=(_string_list(values, "carry_ids") if values.get("carry_ids") else None),
                 successors=_string_mapping(values, "successors"),
+                settle=_optional_text(values.get("settle"), "settle"),
                 dismiss=_string_list(values, "dismiss") if values.get("dismiss") else None,
             ),
             # 0.8.x (unreleased): Plex ratings and plays follow renamed files.
@@ -17421,6 +18018,8 @@ class AutomationService(ReviewAlbumArtistRules):
             # 0.8.x (unreleased): keys a provider rejected (AcoustID's "invalid API key"),
             # whose lookups are paused until the key changes; never the key itself.
             "provider_credentials": self._provider_credentials_summary(),
+            # 0.9.10: whether Deezer is asked, and since when it has refused everything.
+            "deezer": self._deezer_summary(),
             "acoustid_user_key": acoustid_user_key_status(),
             "fpcalc": FPCALC_VERSION.status(self._settings().fingerprint_executable),
         }
@@ -17453,7 +18052,9 @@ class AutomationService(ReviewAlbumArtistRules):
                     "configuration": read_home_configuration(
                         settings, database, roots=roots, acoustid_key_configured=key, fpcalc=fpcalc
                     ),
-                    "providers": read_home_provider_health(settings, database.parent),
+                    "providers": read_home_provider_health(
+                        settings, database.parent, session_factory=self.session_factory
+                    ),
                 }
             )
         except (OSError, SQLAlchemyError, ValueError):
@@ -17472,6 +18073,19 @@ class AutomationService(ReviewAlbumArtistRules):
             return CREDENTIALS.snapshot(cache=TransactionalProviderCache(self.session_factory))
         except Exception:  # status must not fail on the record
             return CREDENTIALS.snapshot(cache=None)
+
+    def _deezer_summary(self) -> dict[str, Any]:
+        """``system.status``'s ``deezer``: the setting, and its refusals once it is away."""
+
+        from beatneat.application.provider_runtime import deezer_silence
+
+        silence = deezer_silence(self.session_factory)
+        return {
+            "enabled": self._settings().deezer_enabled,
+            "silent_since": None if silence is None else silence.since.isoformat(),
+            "refused_tries": 0 if silence is None else silence.tries,
+            "last_try_at": None if silence is None else silence.last_try.isoformat(),
+        }
 
     def _musicbrainz_mirror_summary(self) -> dict[str, Any]:
         """0.7.99: ``system.status``'s ``musicbrainz_mirror`` from memory; a
@@ -18377,22 +18991,18 @@ class AutomationService(ReviewAlbumArtistRules):
         )
         with self.session_factory() as session:
             repository = InventoryRepository(session)
-            roots = tuple(
-                ScanRoot(root.path, recursive=root.recursive)
-                for root in RootRepository(session).list_roots()
-            )
+            # 0.9.10: without a saved folder too, the Library is only what is there now.
+            scope = library_filter(session) if active_roots_only else InventoryFilter()
             # 0.8.64: the Plex filter pinned to one published read for the count and the page
             # (a read published meanwhile never mixes into one answer); the view counts keep the
             # Library's scope and do not read it.
             from beatneat.automation.plex_plays_operations import pin_plex_read
 
             inventory_filter = pin_plex_read(
-                InventoryFilter(
+                replace(
+                    scope,
                     text=text,
                     pipeline=pipeline_filter,
-                    scope_roots=roots,
-                    scope_required=active_roots_only and bool(roots),
-                    include_unavailable=not active_roots_only or not roots,
                     formats=tuple(formats or ()),
                     browse=browse,
                 )
@@ -18569,17 +19179,10 @@ class AutomationService(ReviewAlbumArtistRules):
         """Expose the same exhaustive, current-state accounting used by the desktop ribbon."""
 
         with self.session_factory() as session:
-            roots = tuple(
-                ScanRoot(root.path, recursive=root.recursive)
-                for root in RootRepository(session).list_roots()
-            )
-            inventory_filter = InventoryFilter(
-                scope_roots=roots,
-                scope_required=active_roots_only and bool(roots),
-                include_unavailable=not active_roots_only or not roots,
-            )
             summary = InventoryRepository(session).pipeline_summary(
-                inventory_filter=inventory_filter
+                inventory_filter=(
+                    library_filter(session) if active_roots_only else InventoryFilter()
+                )
             )
         return {
             **document(summary),
@@ -18641,8 +19244,9 @@ class AutomationService(ReviewAlbumArtistRules):
         approved_playlists: RemovalPlaylistBatch | None,
         room: BatchReservation | None = None,
         check_capacity: bool = True,
+        confirmed: str | None = None,
     ) -> tuple[dict[str, Any], tuple[CompanionRemoval, ...], Path | None, PlaylistRemovalPlan]:
-        records = self._inventory_records(paths, maximum=256)
+        records = self._inventory_records(paths, maximum=None)
         settings = self._settings()
         members = [
             {
@@ -18722,24 +19326,35 @@ class AutomationService(ReviewAlbumArtistRules):
             if managed:
                 capacity = companion_capacity
         companion_documents = [item.document() for item in companions]
+        from beatneat.db.proposal_continuity import proposals_leaving
+
+        with self.session_factory() as session:
+            proposals = proposals_leaving(session, [str(record.path) for record in records])
         authority: dict[str, object] = {
             "members": members,
             "removal_destinations": destinations,
             "recovery_root": str(backup_root) if managed else None,
         }
+        if proposals:
+            authority["proposals_removed"] = proposals
         if companions:
             authority.update(
                 companions=companion_documents,
                 companion_backup_root=None if backup is None else str(backup),
                 companion_ready=not companion_refusal,
             )
-        authority.update(playlist_plan.authority())
-        confirmation_id = None if playlist_plan.choice_required else _confirmation_digest(authority)
+        confirmation_id = (
+            None
+            if playlist_plan.choice_required
+            else playlist_plan.confirmation(authority, _confirmation_digest, confirmed)
+        )
         preview = {
             "confirmation_id": confirmation_id,
             "preview_id": confirmation_id,
             "file_count": len(records),
             "total_bytes": sum(record.size_bytes for record in records),
+            "proposals_removed": len(proposals),
+            "proposal_paths": list(proposals),
             "members": members,
             "companions": companion_documents,
             **playlist_plan.document(confirmation_id),
@@ -18771,9 +19386,12 @@ class AutomationService(ReviewAlbumArtistRules):
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         include_playlist_files: bool = True,
         _approved_playlists: RemovalPlaylistBatch | None = None,
+        _refusal: Callable[[Path], str | None] | None = None,
         _room: BatchReservation | None = None,
     ) -> dict[str, Any]:
         """Execute only an unchanged recoverable Library deletion preview.
+
+        0.9.10: ``_refusal`` (internal) is asked right before each file: words mean it stays.
 
         0.8.64: ``_room`` (internal) owns this removal's room in the recovery folder: its one
         check reserves it, and only the copies it left stay counted, however it ends.
@@ -18806,6 +19424,7 @@ class AutomationService(ReviewAlbumArtistRules):
             include_playlist_files=include_playlist_files,
             approved_playlists=_approved_playlists,
             room=room,
+            confirmed=confirmation_id,
         )
         if preview["playlist_choice_required"]:
             raise ValueError(
@@ -18878,6 +19497,9 @@ class AutomationService(ReviewAlbumArtistRules):
                     remaining = [str(_absolute(path)) for path in paths[index:]]
                     break
                 source = _absolute(raw_path)
+                if _refusal is not None and (why := _refusal(source)) is not None:
+                    failed.append({"path": str(source), "message": why})
+                    continue
                 done_before = len(completed)
                 settled = self._delete_library_file(
                     source,
@@ -18892,6 +19514,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     context={
                         **(details_by_path.get(normalize_path(source)) or {}),
                         "library_delete_run_id": run_id,
+                        "selection_id": run_id,
                     },
                     room=room,
                 )
@@ -18924,6 +19547,11 @@ class AutomationService(ReviewAlbumArtistRules):
             "run_id": run_id,
             "completed": completed,
             "completed_count": len(completed),
+            "proposals_removed": len(
+                set(preview["proposal_paths"]).intersection(
+                    str(entry["receipt"]["path"]) for entry in completed
+                )
+            ),
             "failed": failed,
             "failed_count": len(failed),
             "companion_completed": companion_completed,
@@ -18990,6 +19618,29 @@ class AutomationService(ReviewAlbumArtistRules):
         self,
         source: Path,
         *,
+        failed: list[dict[str, str]],
+        playlist_batch: RemovalPlaylistBatch | None = None,
+        **how: Any,
+    ) -> bool:
+        """Remove one file, in turn with every other change of its playlists (0.9.10). A song
+        that another change has now stays."""
+
+        try:
+            with (
+                song_turn(source),
+                playlist_turn(playlist_batch is not None and playlist_batch.affects(source)),
+            ):
+                return self._delete_library_file_now(
+                    source, failed=failed, playlist_batch=playlist_batch, **how
+                )
+        except (PlaylistTurnTimeout, SongInUse) as late:
+            failed.append({"path": str(source), "message": str(late)})
+            return True
+
+    def _delete_library_file_now(
+        self,
+        source: Path,
+        *,
         service: RecoverableFileRemovalService,
         event_store: DuplicateRecoveryEventStore,
         recovery_directory: Path | None,
@@ -19036,7 +19687,13 @@ class AutomationService(ReviewAlbumArtistRules):
             journal.complete(receipt)
             if playlist_batch is not None:
                 playlist_batch.committed(journal.playlist_swaps)
-            completed.append({"operation_id": operation_id, "receipt": jsonable(receipt)})
+            completed.append(
+                {
+                    "operation_id": operation_id,
+                    "receipt": jsonable(receipt),
+                    **removal_left_document(journal.playlists_left),
+                }
+            )
             playlist_carry.moved(source, None)
         except Exception as exc:
             message = str(exc) or type(exc).__name__
@@ -19063,6 +19720,15 @@ class AutomationService(ReviewAlbumArtistRules):
         if controls is None:
             return self.submit_operation_run(LEVELING_EXECUTE, {"confirmation_id": confirmation_id})
         return execute_leveling(AudioLevelingOperations(self), confirmation_id, controls)
+
+    def _continue_problem(self, operation: str, arguments: Mapping[str, Any]) -> str | None:
+        """0.9.10: why a stopped run of ``operation`` can't go on now; None when it can."""
+
+        if operation != CONVERSION_EXECUTE:
+            return None
+        return FormatConversionOperations(self).continue_problem(
+            str(arguments.get("confirmation_id") or "")
+        )
 
     @after_media_write
     def _start_format_conversion(
@@ -19257,7 +19923,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     "not inventoried; a Library scan adds it once it is."
                 ),
             )
-        self.scan(selected_files=[path])
+        self.scan(selected_files=[path], after_write=True)
         with self.session_factory() as session:
             record = InventoryRepository(session).get_by_path(path)
         if record is None:
@@ -19646,6 +20312,7 @@ class AutomationService(ReviewAlbumArtistRules):
         roots: list[Path] | None = None,
         selected_files: list[Path] | None = None,
         recursive: bool = True,
+        after_write: bool = False,
     ) -> dict[str, Any]:
         scope = OperationScope(
             roots=tuple(ScanRoot(_absolute(path), recursive) for path in (roots or [])),
@@ -19656,7 +20323,7 @@ class AutomationService(ReviewAlbumArtistRules):
         # follow the settings.
         result = ScanService.for_settings(
             self.session_factory, settings, inspector=inspect_media
-        ).scan(scope)
+        ).scan(scope, after_write=after_write)
         # 0.8.4 part C: a completed scan's statistics snapshot is due (the monitor looks now).
         monitor = self.library_statistics_monitor
         if monitor is not None:
@@ -20103,7 +20770,62 @@ class AutomationService(ReviewAlbumArtistRules):
             return self.submit_operation_run(
                 TEMPO_KEY_BATCH_EXECUTE, {"confirmation_id": confirmation_id}
             )
+        return self._write_tempo_key_batch(confirmation_id, controls)
+
+    @after_media_write
+    def _write_tempo_key_batch(self, confirmation_id: str, controls: Any) -> dict[str, Any]:
         return TempoKeyBatchWrite(self).execute(confirmation_id, controls)
+
+    def _start_mood_batch_write(self, confirmation_id: str, controls: Any) -> dict[str, Any]:
+        """``library.mood.batch.execute``: a run; with controls, its work."""
+
+        if controls is None:
+            return self.submit_operation_run(
+                MOOD_BATCH_EXECUTE, {"confirmation_id": confirmation_id}
+            )
+        return self._write_mood_batch(confirmation_id, controls)
+
+    @after_media_write
+    def _write_mood_batch(self, confirmation_id: str, controls: Any) -> dict[str, Any]:
+        return MoodBatchWrite(self).execute(confirmation_id, controls)
+
+    def _start_tag_batch_undo(
+        self,
+        operation: str,
+        run_id: str | None,
+        operation_ids: Sequence[str] | None,
+        controls: Any,
+    ) -> dict[str, Any]:
+        """``library.mood.batch.undo`` and ``library.tempo_key.batch.undo``: a run; with
+        controls, its work."""
+
+        named = {"run_id": run_id, "operation_ids": operation_ids}
+        if controls is None:
+            return self.submit_operation_run(
+                operation, {name: value for name, value in named.items() if value is not None}
+            )
+        return self.undo_tag_batch(
+            operation, run_id=run_id, operation_ids=operation_ids, **_run_hooks(controls, "items")
+        )
+
+    @after_media_write
+    def undo_tag_batch(
+        self,
+        operation: str,
+        *,
+        run_id: str | None = None,
+        operation_ids: Sequence[str] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """One Undo for everything that one Apply of Mood or of BPM and key wrote."""
+
+        return TagBatchRuns(self, TAG_BATCH_UNDOS[operation]).undo(
+            run_id=run_id,
+            operation_ids=operation_ids,
+            progress=progress,
+            is_cancelled=is_cancelled,
+        )
 
     # -- 0.8.37 (part RP): the full-decode verification (automation/decode_verify_runs.py) ----
 
@@ -20283,13 +21005,25 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     def decode_findings(
-        self, *, statuses: Sequence[str] | None = None, limit: int = 100, offset: int = 0
+        self,
+        *,
+        statuses: Sequence[str] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        paths: Sequence[Path] | None = None,
+        include_summary: bool = True,
     ) -> dict[str, Any]:
         """``library.decode_verify.findings`` (0.8.37 part RP)."""
 
         from beatneat.automation.decode_verify_runs import DecodeVerifyRuns
 
-        return DecodeVerifyRuns(self).findings(statuses=statuses, limit=limit, offset=offset)
+        return DecodeVerifyRuns(self).findings(
+            statuses=statuses,
+            limit=limit,
+            offset=offset,
+            paths=paths,
+            include_summary=include_summary,
+        )
 
     # -- 0.8.14: the cover facts (automation/cover_facts_runs.py) -----------------------
 
@@ -20581,7 +21315,10 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if count_only:
             with self.session_factory() as session:
-                return {"remaining": genre_reading.missing_count(session)}
+                return {
+                    "remaining": genre_reading.missing_count(session),
+                    **left_out_files(session).document(),
+                }
         if workers is not None and not 1 <= workers <= genre_reading.MAX_WORKERS:
             raise ValueError(f"workers is 1-{genre_reading.MAX_WORKERS}.")
         lanes = workers or int(getattr(self._settings(), "nas_read_lanes", 0) or 0)
@@ -20710,7 +21447,7 @@ class AutomationService(ReviewAlbumArtistRules):
         narrowing = _lane_narrowing(self, "library.fingerprint", [str(path) for path in paths])
         if narrowing is not None:
             paths = narrowing.allowed(paths)
-        selected = self._inventory_records(paths, maximum=256)
+        selected = self._inventory_records(paths, maximum=None)
         adapter = ChromaprintAdapter(executable=self._settings().fingerprint_executable)
         # 0.7.97 part A (P3-4): with the error-tolerant decode as fallback.
         configure_decode_fallback(adapter, self._settings())
@@ -20747,7 +21484,7 @@ class AutomationService(ReviewAlbumArtistRules):
         adds ``completion``, and a retried item is its new outcome with ``deferred_first``.
         """
 
-        selected = self._inventory_records(paths, maximum=256)
+        selected = self._inventory_records(paths, maximum=None)
         settings = self._settings()
         # 0.7.96 part B, ruling ct: personal recordings stay out of research and
         # provider lookups.
@@ -21041,7 +21778,7 @@ class AutomationService(ReviewAlbumArtistRules):
         cancellation: CancellationSignal | None = None,
         progress: Callable[[int, int, Path], None] | None = None,
     ) -> dict[str, Any]:
-        selected = self._inventory_records(paths, maximum=256)
+        selected = self._inventory_records(paths, maximum=None)
         result = AudioIntegrityAuditService(self.session_factory).audit(
             selected, cancellation or _NeverCancelled(), progress=progress
         )
@@ -21052,12 +21789,20 @@ class AutomationService(ReviewAlbumArtistRules):
 
         return ChangedFiles(self)
 
+    def _comparison_undo(self) -> ComparisonUndo:
+        from beatneat.automation.comparison_undo import ComparisonUndo
+
+        return ComparisonUndo(self)
+
     def recheck_outdated_integrity(
         self,
         *,
         paths: Sequence[Path] | None = None,
         limit: int | None = None,
         count_only: bool = False,
+        which: Any = "outdated",
+        folder: Path | None = None,
+        checked_before: datetime | None = None,
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
@@ -21069,6 +21814,9 @@ class AutomationService(ReviewAlbumArtistRules):
             paths=None if paths is None else [_absolute(path) for path in paths],
             limit=limit,
             count_only=count_only,
+            which=which,
+            folder=None if folder is None else _absolute(folder),
+            checked_before=checked_before,
             is_cancelled=is_cancelled,
             progress=progress,
         )
@@ -21475,10 +22223,16 @@ class AutomationService(ReviewAlbumArtistRules):
             )
         )
 
-    def preview_flac_rebuild(self, paths: Sequence[Path]) -> dict[str, Any]:
+    def preview_flac_rebuild(
+        self, paths: Sequence[Path], *, accept_possible_loss: Sequence[Path] = ()
+    ) -> dict[str, Any]:
         """``audio.rebuild_flac.preview`` (read-only)."""
 
-        return dict(self._audio_repairs().flac_rebuild_preview([Path(path) for path in paths]))
+        return dict(
+            self._audio_repairs().flac_rebuild_preview(
+                [Path(path) for path in paths], accept_possible_loss=accept_possible_loss
+            )
+        )
 
     @after_media_write
     def execute_flac_rebuild(
@@ -21486,6 +22240,7 @@ class AutomationService(ReviewAlbumArtistRules):
         paths: Sequence[Path],
         *,
         confirmation_id: str,
+        accept_possible_loss: Sequence[Path] = (),
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
@@ -21495,6 +22250,7 @@ class AutomationService(ReviewAlbumArtistRules):
             self._audio_repairs().flac_rebuild_execute(
                 [Path(path) for path in paths],
                 confirmation_id=confirmation_id,
+                accept_possible_loss=accept_possible_loss,
                 is_cancelled=is_cancelled,
                 progress=progress,
             )
@@ -21560,6 +22316,62 @@ class AutomationService(ReviewAlbumArtistRules):
             )
         )
 
+    def preview_repair_files(
+        self,
+        paths: Sequence[Path],
+        *,
+        repairs: Sequence[str] | None = None,
+        accept_possible_loss: Sequence[Path] = (),
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """``audio.repair_files.preview`` (read-only)."""
+
+        return RepairFiles(self).preview(
+            [Path(path) for path in paths],
+            repairs=repairs,
+            accept_possible_loss=[Path(path) for path in accept_possible_loss],
+            is_cancelled=is_cancelled,
+            progress=progress,
+        )
+
+    @after_media_write
+    def execute_repair_files(
+        self,
+        paths: Sequence[Path],
+        *,
+        confirmation_id: str,
+        repairs: Sequence[str] | None = None,
+        accept_possible_loss: Sequence[Path] = (),
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+        operation_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        """``audio.repair_files.execute``. ``operation_run_id``: the run's id, which its journals
+        keep (a new one when it isn't given)."""
+
+        return RepairFiles(self).execute(
+            [Path(path) for path in paths],
+            confirmation_id=confirmation_id,
+            repairs=repairs,
+            accept_possible_loss=[Path(path) for path in accept_possible_loss],
+            is_cancelled=is_cancelled,
+            progress=progress,
+            run_id=operation_run_id,
+        )
+
+    @after_media_write
+    def undo_repair_files(
+        self,
+        operation_ids: Sequence[str],
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """``audio.repair_files.undo``."""
+
+        return RepairFiles(self).undo(operation_ids, is_cancelled=is_cancelled, progress=progress)
+
     @after_media_write
     def undo_lossless_repairs(
         self,
@@ -21578,11 +22390,11 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     def lossless_repairs_journal(
-        self, *, run_id: str | None = None, limit: int = 200
+        self, *, run_id: str | None = None, limit: int = 200, before: int | None = None
     ) -> dict[str, Any]:
         """``audio.lossless_repairs.journal`` (read-only)."""
 
-        return dict(self._audio_repairs().journal(run_id=run_id, limit=limit))
+        return dict(self._audio_repairs().journal(run_id=run_id, limit=limit, before=before))
 
     # -- 0.9.1: trimming the start and end of songs -----------------------------
 
@@ -21591,11 +22403,21 @@ class AutomationService(ReviewAlbumArtistRules):
 
         return AudioTrimOperations(self)
 
-    def preview_audio_trim(self, requests: Sequence[object]) -> dict[str, Any]:
+    def preview_audio_trim(
+        self,
+        requests: Sequence[object],
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
         """``audio.trim.preview`` (read-only). Each request is a ``TrimRequest`` or its
         document."""
 
-        return dict(self._audio_trims().preview(list(requests)))
+        return dict(
+            self._audio_trims().preview(
+                list(requests), is_cancelled=is_cancelled, progress=progress
+            )
+        )
 
     @after_media_write
     def execute_audio_trim(
@@ -21809,10 +22631,10 @@ class AutomationService(ReviewAlbumArtistRules):
 
         from beatneat.application.ai_evidence_runs import ResearchReportRun
 
-        if paths is not None and not 1 <= len(paths) <= 10_000:
-            raise ValueError("Name 1 to 10,000 paths.")
-        if limit is not None and not 1 <= limit <= 100_000:
-            raise ValueError("The limit is 1 to 100,000 tracks.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
+        if limit is not None and (isinstance(limit, bool) or limit < 1):
+            raise ValueError("Choose a limit of at least one file.")
         return ResearchReportRun(self.session_factory, self._settings()).run(
             paths=None if paths is None else [str(_absolute(path)) for path in paths],
             limit=limit,
@@ -21847,10 +22669,10 @@ class AutomationService(ReviewAlbumArtistRules):
 
         from beatneat.application.ai_evidence_runs import CoverReadingRun
 
-        if paths is not None and not 1 <= len(paths) <= 10_000:
-            raise ValueError("Name 1 to 10,000 paths.")
-        if limit is not None and not 1 <= limit <= 100_000:
-            raise ValueError("The limit is 1 to 100,000 tracks.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
+        if limit is not None and (isinstance(limit, bool) or limit < 1):
+            raise ValueError("Choose a limit of at least one file.")
         return CoverReadingRun(self.session_factory, self._settings()).run(
             paths=None if paths is None else [str(_absolute(path)) for path in paths],
             limit=limit,
@@ -21984,8 +22806,8 @@ class AutomationService(ReviewAlbumArtistRules):
     def preview_truncated_frame_repair(self, paths: list[Path]) -> dict[str, Any]:
         """List the sources whose final MPEG frame is truncated (0.7.11); no media changes."""
 
-        if not 1 <= len(paths) <= 256:
-            raise ValueError("Preview between 1 and 256 sources.")
+        if not paths:
+            raise ValueError("Choose at least one file.")
         items: list[dict[str, Any]] = []
         binding: list[tuple[str, int, int]] = []
         for raw in paths:
@@ -22005,7 +22827,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 removed_bytes=0 if frame is None else frame.length,
             )
             if frame is not None:
-                binding.append((str(source), stat_result.st_size, stat_result.st_mtime_ns))
+                identity = (str(source), stat_result.st_size, stat_result.st_mtime_ns)
+                binding.append(identity)
+                item["preview_id"] = _confirmation_digest({"truncated_frame_repair": [identity]})
             items.append(item)
         preview_id = _confirmation_digest({"truncated_frame_repair": sorted(binding)})
         return {
@@ -22016,19 +22840,40 @@ class AutomationService(ReviewAlbumArtistRules):
         }
 
     @after_media_write
-    def execute_truncated_frame_repair(self, paths: list[Path], preview_id: str) -> dict[str, Any]:
+    def execute_truncated_frame_repair(
+        self,
+        paths: list[Path],
+        preview_id: str,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
         """Repair previewed sources whose size/mtime still match the preview (0.7.11)."""
 
         preview = self.preview_truncated_frame_repair(paths)
         if preview["preview_id"] != preview_id:
             raise ValueError("The sources changed since the preview; preview the repair again.")
-        items = [
-            self._repair_truncated_frame(Path(item["path"]))
-            if item.get("repairable")
-            else {"path": item["path"], "outcome": "not_needed"}
-            for item in preview["items"]
-        ]
+        items: list[dict[str, Any]] = []
+        cancelled = False
+        for number, item in enumerate(preview["items"]):
+            if progress is not None:
+                progress(number, len(paths), Path(item["path"]).name)
+            if is_cancelled is not None and is_cancelled():
+                items.extend(
+                    {"path": entry["path"], "outcome": "not_started"}
+                    for entry in preview["items"][number:]
+                )
+                cancelled = True
+                break
+            items.append(
+                self._repair_truncated_frame(Path(item["path"]))
+                if item.get("repairable")
+                else {"path": item["path"], "outcome": "not_needed"}
+            )
+        if progress is not None and not cancelled:
+            progress(len(paths), len(paths), "done")
         return {
+            **({"cancelled": True} if cancelled else {}),
             "items": items,
             "repaired_count": sum(item.get("outcome") == "repaired" for item in items),
             "failed_count": sum(item.get("outcome") == "failed" for item in items),
@@ -22514,10 +23359,33 @@ class AutomationService(ReviewAlbumArtistRules):
                 is_cancelled=is_cancelled,
                 retry_due_provider_work=retry_due_provider_work,
             )
-        selected = self._inventory_records(paths, maximum=100_000)
+        # Validate every name before starting work. Keep only the canonical paths,
+        # not the full metadata of half a million songs.
+        from beatneat.db.inventory_selection import InventorySelection, SelectionCancelled
+
+        if not paths:
+            raise ValueError("Choose at least one file.")
+        absolute = [_absolute(path) for path in paths]
+        model = InventoryRecordModel
+        try:
+            scope = InventorySelection(absolute, is_cancelled)
+            if scope.keys is None or len(scope.keys) != len(absolute):
+                raise ValueError("Selection paths must be distinct.")
+            with self.session_factory() as session:
+                current = {
+                    row.normalized_path: row.path
+                    for row in scope.rows(session, select(model.normalized_path, model.path))
+                }
+        except SelectionCancelled:
+            return {"cancelled": True, "requested": len(paths), "audited": 0}
+        try:
+            selected = tuple(Path(current[normalize_path(path)]) for path in absolute)
+        except KeyError as exc:
+            raise ValueError(f"Unknown inventory path: {exc.args[0]}") from None
+        del absolute, current, scope
         settings = self._settings()
         result = self._library_processing_service(settings).process(
-            tuple(record.path for record in selected),
+            selected,
             _CallbackCancellation(is_cancelled),
             progress=progress,
             research_artwork=research_artwork,
@@ -22978,6 +23846,18 @@ class AutomationService(ReviewAlbumArtistRules):
     @cue_scope()
     # The confirmation check considers current tags before Full Auto approves anything.
     # Those provisional companion destinations must not decide the run's album folders.
+    def _check_full_auto_space(self, settings: UserSettings, count: int, size: int) -> None:
+        """Check the entire choice before offering a large run. Writes still reserve space."""
+        root = settings_backup_root(settings)
+        if root is None:
+            self._require_full_auto_settings(settings)
+            return
+        self._require_recovery_capacity(
+            self._recovery_capacity(
+                root, planned_file_count=count, planned_bytes=size, reserve=False
+            )
+        )
+
     @album_names_plan(independent=True)
     def preview_full_auto(
         self,
@@ -23017,6 +23897,10 @@ class AutomationService(ReviewAlbumArtistRules):
             paths, self._settings()
         )
         if conversion_sources:
+            if len(paths) > 256:
+                self._check_full_auto_space(
+                    self._settings(), len(paths), sum(path.stat().st_size for path in paths)
+                )
             return self._preview_full_auto_with_conversion(
                 conversion_sources,
                 other_paths,
@@ -23024,7 +23908,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 path_update_mode=path_update_mode,
                 artwork_choices=artwork_choices,
             )
-        selected = self._inventory_records(paths, maximum=256)
+        selected = self._inventory_records(paths, maximum=None)
         # 0.7.70 (roadmap 10): a track's reviewed cover decision is its artwork choice when the
         # request names none (settings reviewer_decisions_in_full_auto and
         # reviewer_decision_covers_in_full_auto); bound by the confirmation like any choice.
@@ -23056,6 +23940,13 @@ class AutomationService(ReviewAlbumArtistRules):
             )
             for record in selected
         ]
+        if len(sources) > 256:
+            if settings.backup_strategy == "database_history":
+                self._check_full_auto_space(settings, 1, max(s.size_bytes for s in sources))
+            else:
+                self._check_full_auto_space(
+                    settings, len(sources), sum(s.size_bytes for s in sources)
+                )
         for source in sources:
             # 0.7.36: the written-twin lookup of preparation reads these instead of hashing again.
             remember_source_sha256(
@@ -23090,6 +23981,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 "artwork_max_dimension": settings.artwork_max_dimension,
                 "artwork_preserve_capped_originals": settings.artwork_preserve_capped_originals,
                 "backup_directory": settings.backup_directory,
+                "backup_strategy": settings.backup_strategy,
                 # 0.7.11: a Full Auto run may trim truncated final frames (Settings > Safety),
                 # and these settings change what the confirmed run writes, so they bind too.
                 "truncated_frame_handling": settings.truncated_frame_handling,
@@ -23193,11 +24085,16 @@ class AutomationService(ReviewAlbumArtistRules):
             settings,
             write_refusals,
         )
+        keep_names = self._full_auto_album_paths(
+            selected, playlist_holds, history, write_refusals, effective_template, settings
+        )
+        if keep_names:
+            preview["keep_album_paths"] = keep_names
         preview.update(history)
         waiting_for_review = {row["path"] for row in history.get("media_server_review_holds", ())}
         if playlist_holds:
             preview["playlist_review_holds"] = playlist_holds
-        held_paths = {row["path"] for row in playlist_holds} | waiting_for_review
+        held_paths = {row["path"] for row in playlist_holds} | waiting_for_review | set(keep_names)
         movable = [source for source in sources if str(source.path) not in held_paths]
         if effective_mode == "keep_current" and movable:
             # A kept path can still need shortening or a visible spelling.
@@ -23342,8 +24239,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     else ""
                 )
                 + (
-                    f" {len(playlist_holds)} track(s) with potential path changes "
-                    "need to be applied in Review because of local playlists."
+                    f" {len(playlist_holds)} songs keep their paths to protect local playlists."
                     if playlist_holds
                     else ""
                 )
@@ -23357,6 +24253,77 @@ class AutomationService(ReviewAlbumArtistRules):
                     else ""
                 )
             ),
+        }
+
+    @contextmanager
+    def full_auto_history_choice(self, change_anyway: bool) -> Iterator[None]:
+        """Preview and execute the same explicit one-run choice without saving a preference."""
+        if not change_anyway:
+            yield
+            return
+        settings = self._settings().model_copy(
+            update={"full_auto_media_server_history": "change_anyway"}
+        )
+        token = _BATCH_SETTINGS.set((id(self), settings))
+        try:
+            yield
+        finally:
+            _BATCH_SETTINGS.reset(token)
+
+    def _full_auto_album_paths(
+        self,
+        records: Sequence[Any],
+        playlists: Sequence[Mapping[str, str]],
+        history: Mapping[str, Any],
+        refused: Sequence[Mapping[str, Any]],
+        template: str,
+        settings: UserSettings,
+    ) -> dict[str, str]:
+        """Keep a folder together when one song must stay. Never assume Keep cannot move."""
+        from beatneat.application.full_auto_albums import album_folder
+        from beatneat.db.own_edits import own_edits
+        from beatneat.db.proposal_continuity import kept_filenames
+
+        reasons: dict[Path, str] = {}
+        unavailable = set()
+        for row in (*history.get("media_server_review_holds", ()), *refused):
+            path = Path(row["path"])
+            unavailable.add(path)
+            reasons[album_folder(path)] = f"Names kept together because {path.name} cannot move."
+        by_id = {record.id: Path(record.path) for record in records}
+        with self.session_factory() as session:
+            if len(records) > 1:
+                # A still-current edit to a folder component can split the album. A
+                # change to an unrelated tag is no instruction to keep the file name.
+                fields = parse_naming_pattern(template).folder_fields if template else frozenset()
+                if fields:
+                    folder_tags = fields | ({"date"} if "year" in fields else set())
+                    for value, edits in own_edits(session, records).items():
+                        if folder_tags.intersection(dict(edits)):
+                            path = by_id[value]
+                            reasons[album_folder(path)] = (
+                                f"Names kept together because an edit to {path.name} "
+                                "affects the album folder."
+                            )
+                for value in sorted(kept_filenames(session, by_id)):
+                    path = by_id[value]
+                    reasons[album_folder(path)] = (
+                        f"Names kept together because you kept {path.name}."
+                    )
+            for hold in playlists:
+                reasons[album_folder(Path(hold["path"]))] = hold["reason"]
+            affected = [
+                path
+                for path in by_id.values()
+                if path not in unavailable and album_folder(path) in reasons
+            ]
+            if not affected:
+                return {}
+            roots = RootRepository(session).list_roots()
+        return {
+            str(path): reasons[album_folder(path)]
+            for path in affected
+            if not _full_auto_kept_path_can_move(path, roots, template, settings)
         }
 
     def _full_auto_path_risks(
@@ -23401,18 +24368,23 @@ class AutomationService(ReviewAlbumArtistRules):
         if not settings.playlist_files_follow_changes:
             return [], history
         review = review_library_playlist_review(self.session_factory, dict.fromkeys(paths))
-        referenced = {edit.source_key(entry) for edit in review.edits for entry in edit.entries}
+        referenced = {
+            edit.source_key(entry): edit.path.stem
+            for edit in review.edits
+            for entry in edit.entries
+        }
         # 0.8.64: a library folder the search could not look in holds nothing.
         unchecked = bool(problems_needing_choice(review.problems))
         return [
             {
                 "path": str(path),
                 "reason": (
-                    "This track may change path and some local playlists could not be checked. "
-                    "Use Review Apply."
+                    "Names kept because some local playlists could not be checked."
                     if unchecked
-                    else "This track may change path and appears in a local playlist. "
-                    "Use Review Apply to see the exact lines."
+                    else (
+                        "Names kept because the local playlist "
+                        f"{referenced[normalize_path(path)]} names a song here."
+                    )
                 ),
             }
             for path in paths
@@ -23843,10 +24815,13 @@ class AutomationService(ReviewAlbumArtistRules):
         replacement, and every moved track's playlist entries follow it to its new Plex item.
         """
 
+        from beatneat.db import full_auto_runs
+
         recording_notice = _recording_notice or FullAutoRecordingNotice(self.session_factory)
         # 0.7.94 (part A, F9): where the batch's time went (application/phase_timing); F3: the
         # settings and each track's release-group spellings read once for the batch.
         with (
+            full_auto_runs.recording(),
             phase_timing.timing_scope() as timing,
             self._batch_settings(),
             release_group_memo(),
@@ -23980,9 +24955,11 @@ class AutomationService(ReviewAlbumArtistRules):
         }
         emby_checks = set(preview["preview"].get("media_server_tag_checks", []))
         unread_moves = self.unread_navidrome_moves([_absolute(path) for path in paths])
+        keep_names = preview["preview"].get("keep_album_paths", {})
         playlist_holds = {
             Path(row["path"]): row["reason"]
             for row in preview["preview"].get("playlist_review_holds", [])
+            if row["path"] not in keep_names
         }
         artwork_choice_by_path = {
             normalize_path(Path(str(choice["path"]))): choice
@@ -24108,6 +25085,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 self._settings(),
                 awaiting_research=preview["preview"].get("pending_album_folders"),
             )
+        batch_path_mode = effective_path_update_mode
         batch_started_at = time.monotonic()
         # 0.7.96 part C (P3-1, P3-9): the shared provider limiters' waits so far.
         provider_waits_at_start = _provider_limiter_wait_seconds()
@@ -24132,16 +25110,21 @@ class AutomationService(ReviewAlbumArtistRules):
         latest_recovery_capacity_block: RecoveryCapacityAssessment | None = None
         cancelled = False
         stop_reason: str | None = None
-        operation_id = uuid4().hex
+        from beatneat.db import full_auto_runs
+
+        group_id = full_auto_runs.current_group()
+        operation_id = group_id or uuid4().hex
+        full_auto_runs.started(operation_id)
         activity = WorkflowActivityEventStore(self.session_factory)
         source_scope = f"{len(absolute_paths)} Library track(s)"
-        activity.append(
-            operation_kind="full_auto",
-            event_type="STARTED",
-            source_path=source_scope,
-            message="Confirmed Full Auto Process batch started.",
-            operation_id=operation_id,
-        )
+        if group_id is None:
+            activity.append(
+                operation_kind="full_auto",
+                event_type="STARTED",
+                source_path=source_scope,
+                message="Confirmed Full Auto Process batch started.",
+                operation_id=operation_id,
+            )
         _emit_full_auto_event(
             event_callback,
             {
@@ -24165,24 +25148,16 @@ class AutomationService(ReviewAlbumArtistRules):
         if current_settings.plex_enabled and current_settings.plex_sync_mode == "automatic":
             # 0.7.71 (part D): read before anything of this batch is written.
             plex_scan_watch.new_items_after = self._plex_track_watermark()
-        inventory_records = self._inventory_records(absolute_paths, maximum=100_000)
+        inventory_records = self._inventory_records(absolute_paths, maximum=None)
         # 0.7.38: a row whose file changed since inventory is rescanned before the source-health
         # gate, which refused it as unreadable once an audit reported "stale_inventory".
-        stale_refresh = refresh_stale_inventory(
-            self.session_factory,
-            inventory_records,
-            batch_size=current_settings.scan_batch_size,
-        )
+        stale_refresh = refresh_stale_inventory(self.session_factory, inventory_records)
         # 0.7.93 (production finding 3): a row an unreadable moment (a NAS outage) marked
         # unreadable or failed is read again when its file answers now, before the source-health
         # gate, so a healthy file is never source_recovery_required without that re-check.
-        outage_recheck = recheck_unreachable_reads(
-            self.session_factory,
-            inventory_records,
-            batch_size=current_settings.scan_batch_size,
-        )
+        outage_recheck = recheck_unreachable_reads(self.session_factory, inventory_records)
         if stale_refresh.rescanned or outage_recheck.changed:
-            inventory_records = self._inventory_records(absolute_paths, maximum=100_000)
+            inventory_records = self._inventory_records(absolute_paths, maximum=None)
         if outage_recheck.changed:
             _emit_full_auto_event(
                 event_callback,
@@ -24255,6 +25230,8 @@ class AutomationService(ReviewAlbumArtistRules):
         for source, record in inventory_by_path.items():
             if (
                 not record.recording_check_pending
+                # This run looks it up again itself. Only what it then finds can be written.
+                or record.unresolved_reason == LOOKING_UP
                 or source in history_holds
                 or source in playlist_holds
                 or source in write_refused_sources
@@ -24437,7 +25414,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 )
                 # Re-read only database projections; the audit itself already proved each exact
                 # size/mtime snapshot and process_library will reuse every current passing result.
-                inventory_records = self._inventory_records(absolute_paths, maximum=100_000)
+                inventory_records = self._inventory_records(absolute_paths, maximum=None)
                 inventory_by_path = {
                     Path(record.path).expanduser().absolute(): record
                     for record in inventory_records
@@ -25319,6 +26296,10 @@ class AutomationService(ReviewAlbumArtistRules):
                 "filename_operation_id": None,
                 "artwork_operation_ids": [],
             }
+            effective_path_update_mode = batch_path_mode
+            if path_reason := keep_names.get(str(source)):
+                item["path_kept"] = path_reason
+                effective_path_update_mode = "keep_current"
             decision_started_at = time.monotonic()
             phase_timing.enter("decision", f"deciding {source.name}")
             filename_locked = False
@@ -26306,11 +27287,9 @@ class AutomationService(ReviewAlbumArtistRules):
                             path_update_mode=effective_path_update_mode,
                             confirmed_companions=confirmed_companions,
                             completed_folder_operations=completed_folder_operations,
-                            # 0.7.97 part A (frames_only_backup = retain): a write
-                            # of only the (cl) frames keeps its verified backup, so review.undo
-                            # of its metadata operation id restores the file. Under
-                            # backup_strategy = database_history, a frames-only tranche
-                            # would otherwise release the backup and refuse Undo.
+                            # Use Review's single-song run path, including verified history
+                            # and the return of temporary space after each projection.
+                            _run_operation=uuid4().hex,
                             retain_backup=bool(item.get("frames_only_write"))
                             and current_settings.frames_only_backup == "retain",
                             include_classical_tags=False,
@@ -26672,6 +27651,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 try:
                     filename_result = self._apply_full_auto_filename_only(
                         source,
+                        approved_candidate=str(item.get("candidate_id") or ""),
                         naming_template=effective_naming_template,
                         path_update_mode=effective_path_update_mode,
                         confirmed_companions=confirmed_companions,
@@ -26996,6 +27976,8 @@ class AutomationService(ReviewAlbumArtistRules):
                         **_full_auto_path_details(item),
                         "artwork_operation_ids": item["artwork_operation_ids"],
                         "outcome": item.get("outcome"),
+                        "outcome_reason": item.get("outcome_reason"),
+                        "path_kept": item.get("path_kept"),
                         "requires_attention": item.get("requires_attention", False),
                         "release_position_review_required": item.get(
                             "release_position_review_required", False
@@ -27048,7 +28030,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     filename_only=held_sources,
                     confirmed_companions=confirmed_companions_by_path,
                     naming_template=effective_naming_template,
-                    path_update_mode=effective_path_update_mode,
+                    path_update_mode=batch_path_mode,
                     cancelled=cancelled,
                     is_cancelled=is_cancelled,
                     event_callback=event_callback,
@@ -27429,92 +28411,97 @@ class AutomationService(ReviewAlbumArtistRules):
             for item in items
             if item.get("outcome") == STORE_GRAPHIC_HOLD_OUTCOME and "error" not in item
         ]
-        activity.append(
-            operation_kind="full_auto",
-            event_type="CANCELLED" if cancelled else "COMPLETED",
-            source_path=source_scope,
-            message=(
-                f"Full Auto Process cancelled after {len(items)} of {len(absolute_paths)} tracks; "
-                f"{applied_count} verified change(s) completed."
-                if cancelled
-                else f"Full Auto Process completed {len(items)} tracks; {applied_count} applied "
-                f"and {failed_count} failed safely."
-            )
-            + (
-                f" {len(position_review_paths)} track(s) with changed Albums require "
-                "track/disc numbering review."
-                if position_review_paths
-                else ""
-            )
-            + (
-                f" {len(plex_review_paths)} applied track(s) still require Plex verification."
-                if plex_review_paths
-                else ""
-            )
-            + (
-                f" {stale_cover_count} track(s) changed album but kept the previous album's "
-                "cover; retry their artwork."
-                if (stale_cover_count := sum(bool(item.get("artwork_stale")) for item in items))
-                else ""
-            )
-            + (
-                f" {lookalike_repairs} tag(s) now use real punctuation instead of filename-safe "
-                "look-alikes."
-                if lookalike_repairs
-                else ""
-            )
-            + (
-                f" {same_album_dates} track(s) kept their album and took its original release "
-                f"date ({SAME_ALBUM_ORIGINAL_DATE_REASON})."
-                if same_album_dates
-                else ""
-            )
-            + (
-                f" {filename_collisions} track(s) kept their name because another file holds "
-                "the standardized one; review the duplicates."
-                if filename_collisions
-                else ""
-            )
-            + (
-                (
-                    f" {len(artwork_choice_not_applied_paths)} reviewed cover(s) were left "
-                    f"out. Each item explains why."
+        from beatneat.ui import messages_full_auto as auto_words
+
+        split = split_albums(absolute_paths, items)
+        counts = Counter(song_result(item) for item in items)
+        counts["left_out"] += len(absolute_paths) - len(items)
+        if group_id is None:
+            activity.append(
+                operation_kind="full_auto",
+                event_type="CANCELLED" if cancelled else "COMPLETED",
+                source_path=source_scope,
+                message=(
+                    (auto_words.SPLIT(albums=", ".join(split)) + " " if split else "")
+                    + ("Full Auto cancelled. " if cancelled else "Full Auto finished. ")
+                    + f"{counts['written']} written, {counts['unchanged']} unchanged, "
+                    + f"{counts['left_out']} left out, {counts['failed']} failed."
                 )
-                if artwork_choice_not_applied_paths
-                else ""
-            )
-            + (
-                f" {len(album_deferred_paths)} approved album change(s) were not written "
-                "because their cover could not be fetched (album_deferred; "
-                "proposed.not_written names the values)."
-                if album_deferred_paths
-                else ""
-            )
-            + (
-                (
-                    f" {len(cover_on_hold_paths)} held track(s) received their reviewed cover. "
-                    f"Their tags and Review holds stay in place."
+                + (
+                    f" {len(position_review_paths)} track(s) with changed Albums require "
+                    "track/disc numbering review."
+                    if position_review_paths
+                    else ""
                 )
-                if cover_on_hold_paths
-                else ""
-            )
-            + (
-                (
-                    f" {len(cover_retry_paths)} reviewed cover(s) could not be obtained. Their "
-                    f"album and tags were written. Retry the pending cover writes separately."
+                + (
+                    f" {len(plex_review_paths)} applied track(s) still require Plex verification."
+                    if plex_review_paths
+                    else ""
                 )
-                if cover_retry_paths
-                else ""
+                + (
+                    f" {stale_cover_count} track(s) changed album but kept the previous album's "
+                    "cover; retry their artwork."
+                    if (stale_cover_count := sum(bool(item.get("artwork_stale")) for item in items))
+                    else ""
+                )
+                + (
+                    f" {lookalike_repairs} tag(s) now use real punctuation instead of "
+                    "filename-safe look-alikes."
+                    if lookalike_repairs
+                    else ""
+                )
+                + (
+                    f" {same_album_dates} track(s) kept their album and took its original release "
+                    f"date ({SAME_ALBUM_ORIGINAL_DATE_REASON})."
+                    if same_album_dates
+                    else ""
+                )
+                + (
+                    f" {filename_collisions} track(s) kept their name because another file holds "
+                    "the standardized one; review the duplicates."
+                    if filename_collisions
+                    else ""
+                )
+                + (
+                    (
+                        f" {len(artwork_choice_not_applied_paths)} reviewed cover(s) were left "
+                        f"out. Each item explains why."
+                    )
+                    if artwork_choice_not_applied_paths
+                    else ""
+                )
+                + (
+                    f" {len(album_deferred_paths)} approved album change(s) were not written "
+                    "because their cover could not be fetched (album_deferred; "
+                    "proposed.not_written names the values)."
+                    if album_deferred_paths
+                    else ""
+                )
+                + (
+                    (
+                        f" {len(cover_on_hold_paths)} held track(s) received their reviewed cover. "
+                        f"Their tags and Review holds stay in place."
+                    )
+                    if cover_on_hold_paths
+                    else ""
+                )
+                + (
+                    (
+                        f" {len(cover_retry_paths)} reviewed cover(s) could not be obtained. Their "
+                        f"album and tags were written. Retry the pending cover writes separately."
+                    )
+                    if cover_retry_paths
+                    else ""
+                )
+                + (
+                    f" {len(store_graphic_held_paths)} track(s) were held whole for a reviewer's "
+                    "cover because their best cover is a store graphic; nothing of them was "
+                    "written (store_graphic_cover_held; proposed.not_written names the values)."
+                    if store_graphic_held_paths
+                    else ""
+                ),
+                operation_id=operation_id,
             )
-            + (
-                f" {len(store_graphic_held_paths)} track(s) were held whole for a reviewer's cover "
-                "because their best cover is a store graphic; nothing of them was written "
-                "(store_graphic_cover_held; proposed.not_written names the values)."
-                if store_graphic_held_paths
-                else ""
-            ),
-            operation_id=operation_id,
-        )
         album_undo_result: dict[str, Any] = {}
         if album_plans := preview["preview"].get("album_undo_groups"):
             try:
@@ -27537,6 +28524,10 @@ class AutomationService(ReviewAlbumArtistRules):
                 else {}
             ),
             **album_undo_result,
+            **({"split_albums": split} if split else {}),
+            "song_results": {
+                key: counts[key] for key in ("written", "unchanged", "left_out", "failed")
+            },
             "count": len(items),
             "processed_count": sum(bool(item["processed"]) for item in items),
             "trusted_local_plex_fast_path_count": sum(
@@ -29840,6 +30831,7 @@ class AutomationService(ReviewAlbumArtistRules):
         # becomes the manual approval written below as it stands.
         self._full_auto_reviewer_gate(source, settings)
         review_item = self._review_queue_item(source)
+        _hold_warning(review_item)
         if review_item is not None and review_item_waits_for_date_choice(review_item):
             return self._full_auto_decline(
                 source, "date_choice_required", "Choose the release date in Review."
@@ -32009,6 +33001,7 @@ class AutomationService(ReviewAlbumArtistRules):
             "filename": filename_result,
             "metadata": metadata_result,
             "artwork": artwork_results,
+            **playlists_left_in(filter(None, (filename_result, metadata_result))),
             "operation_count": (
                 int(filename_result is not None)
                 + int(metadata_result is not None)
@@ -32072,6 +33065,7 @@ class AutomationService(ReviewAlbumArtistRules):
             FullAutoAlbumMoveStore(self.session_factory).claim(group_id, operation_run_id)
         restore = preview["moves"]
         restored = [move["target"] for move in restore[:completed]]
+        results: list[dict[str, Any]] = []
         if progress is not None:
             progress(len(restored), len(restore), "")
         for index, move in enumerate(restore[completed:], start=completed):
@@ -32081,18 +33075,22 @@ class AutomationService(ReviewAlbumArtistRules):
                     "undone": False,
                     "cancelled": True,
                     "restored_paths": restored,
+                    **playlists_left_in(results),
                     "remaining_paths": [item["source"] for item in restore[index:]],
                 }
             try:
                 if move["kind"] == "metadata":
-                    self.undo_review_apply(move["operation_id"])
+                    results.append(self.undo_review_apply(move["operation_id"]))
                 else:
-                    self.undo_filename_rename(move["operation_id"], synchronize_plex=False)
+                    results.append(
+                        self.undo_filename_rename(move["operation_id"], synchronize_plex=False)
+                    )
             except Exception as exc:
                 return {
                     "group_id": group_id,
                     "undone": False,
                     "restored_paths": restored,
+                    **playlists_left_in(results),
                     "attention_path": move["source"],
                     "remaining_paths": [item["source"] for item in restore[index + 1 :]],
                     "message": (
@@ -32102,7 +33100,12 @@ class AutomationService(ReviewAlbumArtistRules):
             restored.append(move["target"])
             if progress is not None:
                 progress(len(restored), len(restore), move["target"])
-        return {"group_id": group_id, "undone": True, "restored_paths": restored}
+        return {
+            "group_id": group_id,
+            "undone": True,
+            "restored_paths": restored,
+            **playlists_left_in(results),
+        }
 
     @staticmethod
     def _require_full_auto_settings(settings: UserSettings) -> None:
@@ -32512,6 +33515,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 str(item.source.path) for item in receipt.restored_companions if not item.copy
             ],
             "lyrics_notes": list(receipt.lyrics_notes),
+            **playlists_result(receipt.plan.playlist_edits, receipt.playlists_left),
             **(
                 {"folder_image_notes": list(receipt.folder_image_notes)}
                 if receipt.folder_image_notes
@@ -32573,7 +33577,8 @@ class AutomationService(ReviewAlbumArtistRules):
             "recovered_companion_copy_paths": [
                 str(item.target_path) for item in receipt.plan.companion_moves if item.copy
             ],
-            "restored_playlist_paths": [str(edit.path) for edit in receipt.plan.playlist_edits],
+            "restored_playlist_paths": [],
+            **playlists_result(receipt.plan.playlist_edits, receipt.playlists_left),
             "mp3_bytes_changed": False,
             "id3_tags_changed": False,
             **self._moved_along(operation_id),
@@ -32770,6 +33775,7 @@ class AutomationService(ReviewAlbumArtistRules):
         path_update_mode: Literal["standardized", "keep_current"],
         confirmed_companions: ConfirmedCompanionMoves | None = None,
         completed_folder_operations: Mapping[Path, str] | None = None,
+        approved_candidate: str = "",
         check_only: bool = False,
     ) -> dict[str, Any]:
         """Apply the exact Full Auto filename policy when no metadata write carried it.
@@ -32949,6 +33955,8 @@ class AutomationService(ReviewAlbumArtistRules):
         with self._plex_playlists().scope(
             [preview.plan.members[0].source.path], operation_kind="full_auto"
         ) as playlist_carry:
+            from beatneat.db.full_auto_runs import remember_approval
+
             receipt = FilenameRenameService(
                 self.session_factory,
                 full_auto_intake=bool(authority and authority.intake_album),
@@ -32956,6 +33964,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 plan,
                 confirmation_id=plan.plan_id,
                 completed_folder_operations=completed_folder_operations,
+                on_intent=lambda session, op: remember_approval(
+                    session, op, source, approved_candidate
+                ),
             )
             member = receipt.plan.members[0]
             playlist_carry.moved(member.source.path, member.target_path)
@@ -33008,16 +34019,19 @@ class AutomationService(ReviewAlbumArtistRules):
             sort_column=sort_column,
             descending=descending,
         )
+        with self.session_factory() as session:
+            left = left_out_files(session)
         return {
             "items": [jsonable(item) for item in groups],
             "count": len(groups),
             "total": processor.count_groups(),
+            **left.document(),
         }
 
     def verify_duplicates(
         self, fingerprint_digest: str | None = None, *, paths: Sequence[Path] | None = None
     ) -> dict[str, Any]:
-        """Exact bytes of one fingerprint group, or (0.8.10) of 2-256 named files. 0.8.62
+        """Exact bytes of one fingerprint group, or (0.8.10) of two or more named files. 0.8.62
         (T0994): never of the files Duplicates leaves out (``left_out_video_paths``)."""
 
         service = ExactDuplicateAnalysisService.for_settings(self.session_factory, self._settings())
@@ -33026,7 +34040,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 raise ValueError("Name either fingerprint_digest or paths, not both.")
             return document(service.classify_paths([_absolute(path) for path in paths]))
         if not fingerprint_digest:
-            raise ValueError("Name fingerprint_digest, or 2-256 paths.")
+            raise ValueError("Choose a fingerprint group or at least two files.")
         return document(service.classify(fingerprint_digest))
 
     def preview_duplicate_recycle(
@@ -33054,6 +34068,7 @@ class AutomationService(ReviewAlbumArtistRules):
         allow_playlist_files: bool = True,
         room: BatchReservation | None = None,
         check_capacity: bool = True,
+        confirmed: str | None = None,
     ) -> tuple[dict[str, Any], PlaylistRemovalPlan]:
         source = _absolute(path)
         record = self._inventory_records([source], maximum=1)[0]
@@ -33113,7 +34128,11 @@ class AutomationService(ReviewAlbumArtistRules):
             "recovery_directory": None if backup is None else str(backup),
             **playlists.authority(),
         }
-        preview_id = None if playlists.choice_required else _confirmation_digest(document_value)
+        preview_id = (
+            None
+            if playlists.choice_required
+            else playlists.confirmation(document_value, _confirmation_digest, confirmed)
+        )
         playlist_sizes = playlists.recovery_sizes([str(source)])
         capacity = (
             self._batch_capacity(
@@ -33165,6 +34184,7 @@ class AutomationService(ReviewAlbumArtistRules):
             playlist_removal_choice=playlist_removal_choice,
             allow_playlist_files=removal_batch is None,
             room=_room or BatchReservation(),
+            confirmed=confirmation_id,
         )
         if playlists.choice_required:
             raise ValueError(
@@ -33256,6 +34276,23 @@ class AutomationService(ReviewAlbumArtistRules):
         source: Path,
         removal_batch: str | None,
         *,
+        playlists: PlaylistRemovalPlan,
+        **how: Any,
+    ) -> dict[str, Any]:
+        """Remove one copy, in turn with every other change of its playlists (0.9.10). A song
+        that another change has now stays."""
+
+        with song_turn(source), playlist_turn(playlists.changes):
+            return self._recycle_duplicate_now(
+                fingerprint_digest, source, removal_batch, playlists=playlists, **how
+            )
+
+    def _recycle_duplicate_now(
+        self,
+        fingerprint_digest: str,
+        source: Path,
+        removal_batch: str | None,
+        *,
         destination: RemovalDestination,
         backup: Path | None,
         playlists: PlaylistRemovalPlan,
@@ -33265,11 +34302,15 @@ class AutomationService(ReviewAlbumArtistRules):
         size = _size_or_none(source)
         context: dict[str, object] = {"batch_operation_id": removal_batch or operation_id}
         if playlists.changes:
+            try:
+                edits, successor = RemovalPlaylistBatch(playlists).member(source)
+            except (CompanionFileError, MetadataMutationError, OSError) as exc:
+                raise ValueError(str(exc)) from exc
             context.update(
-                playlist_edits=[edit.document() for edit in playlists.changes],
+                playlist_edits=[edit.document() for edit in edits],
                 recovery_namespace="duplicate-recovery",
             )
-            if successor := playlists.successors.get(normalize_path(source)):
+            if successor:
                 context["playlist_successor"] = successor.document()
         journal = RemovalJournal(
             DuplicateRecoveryEventStore(self.session_factory),
@@ -33301,7 +34342,11 @@ class AutomationService(ReviewAlbumArtistRules):
             raise
         finally:
             _count_kept(room, journal, size, playlists.changes)
-        return {"operation_id": operation_id, "receipt": jsonable(receipt)}
+        return {
+            "operation_id": operation_id,
+            "receipt": jsonable(receipt),
+            **removal_left_document(journal.playlists_left),
+        }
 
     def preview_auto_deduplicate(
         self, *, limit: int = 100, _room: BatchReservation | None = None
@@ -33344,7 +34389,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     if other.path not in {member.path, keeper.path}
                 ):
                     reason = SAME_FILE_AS_ANOTHER
-                elif (code := unproven_keeper(keeper, member)) is not None:
+                elif (code := unproven_keeper(keeper, member, settings)) is not None:
                     # 0.9.9: nothing proves the kept copy to be the better one.
                     refused.append(
                         {
@@ -33538,13 +34583,31 @@ class AutomationService(ReviewAlbumArtistRules):
         return result
 
     @after_media_write
-    def restore_duplicate(self, operation_id: str) -> dict[str, Any]:
+    def restore_duplicate(
+        self,
+        operation_id: str,
+        *,
+        playlists: RemovalPlaylistUndo | None = None,
+        _context: Mapping[str, object] | None = None,
+        _plex_run: str | None = "",
+    ) -> dict[str, Any]:
         """Restore the managed recovery copy of one duplicate removal or Library Delete.
+
+        0.9.10: afterwards Plex reads the folder, and the song gets its own stars, plays and
+        playlist places again (``automation/restored_songs_plex``; ``plex_songs``). ``_plex_run``
+        (internal): the run that does this once for all its songs; None when the kept copy leaves
+        for this one and gives it everything (the re-audit's swaps).
+
+        0.9.10: ``_context`` (internal: ``library.recovery.restore.execute``) joins the restore's
+        journal entries. It names the restore's run, which its Undo needs.
 
         0.7.43: the operation is looked up by its id (indexed), not among the newest 1,000
         events, which a library-wide folder-art quarantine would fill; and a Library Delete's
         managed-recovery receipt is restorable too (same receipt, same verified restore).
         Folder-art quarantines are restored by ``library.folder_art.restore``.
+
+        0.9.10: ``playlists`` is the plan of a run that undoes several removals. A playlist that
+        can't be put back stays as it is, and ``playlists_left`` names it and says why.
         """
 
         events = DuplicateRecoveryEventStore(self.session_factory).load_operation(operation_id)
@@ -33570,8 +34633,42 @@ class AutomationService(ReviewAlbumArtistRules):
         earlier = finish_waiting_restore_of(self.session_factory, operation_id)
         if earlier.get("outcome") == "waiting":
             raise DuplicateRecycleError(f"An earlier restore still waits. {earlier['detail']}")
+        own = {**(_context or {}), "parent_operation_id": operation_id}
         if details.get("artifact") == "companion_file":
-            return self._restore_removed_companion(operation_id, details)
+            return self._restore_removed_companion(operation_id, details, context=own)
+        if _plex_run is None:
+            return self._restore_song(events[0], completed, details, earlier, playlists, _context)
+        songs, run = self._restored_songs(), _plex_run or uuid4().hex
+        noted = songs.note(details, removal_id=operation_id, run_id=run)
+        back = False
+        try:
+            result = self._restore_song(events[0], completed, details, earlier, playlists, _context)
+            back = True
+        finally:
+            noted(back)
+        if not _plex_run:
+            path = _mapping_string(details, "path")
+            result |= songs.finish(run, [path], origin="duplicates.restore")
+        return result
+
+    def _restored_songs(self) -> RestoredSongs:
+        from beatneat.automation.restored_songs_plex import RestoredSongs
+
+        return RestoredSongs(self)
+
+    def _restore_song(
+        self,
+        started: DuplicateRecoveryEvent,
+        completed: DuplicateRecoveryEvent,
+        details: dict[str, Any],
+        earlier: Mapping[str, str],
+        playlists: RemovalPlaylistUndo | None,
+        context: Mapping[str, object] | None,
+    ) -> dict[str, Any]:
+        """The song of one removal back at its path, with its playlists' lines."""
+
+        operation_id = completed.operation_id
+        own = {**(context or {}), "parent_operation_id": operation_id}
         receipt = DuplicateRecycleReceipt(
             path=Path(_mapping_string(details, "path")),
             size_bytes=_mapping_int(details, "size_bytes"),
@@ -33591,14 +34688,22 @@ class AutomationService(ReviewAlbumArtistRules):
                 "operation_id": earlier["operation_id"],
                 "receipt": jsonable(replace(receipt, notice=earlier["detail"])),
             }
-        if "playlist_edits" in details:
-            restore_id, playlists, restored = restore_with_playlists(
-                self.session_factory, events[0], receipt
-            )
+        if details.get("playlist_edits"):
+            try:
+                restore_id, undo, restored = restore_with_playlists(
+                    self.session_factory, started, receipt, playlists, context=context
+                )
+            except Exception as exc:
+                # 0.9.10: a restore that broke off after its song was back is listed as waiting.
+                unfinished = broken_playlist_restore(self.session_factory, operation_id, exc)
+                if unfinished is exc or isinstance(exc, PlaylistUndoWaits):
+                    raise
+                raise unfinished from exc
             return {
                 "operation_id": restore_id,
                 "receipt": jsonable(restored),
-                "restored_playlist_paths": [str(path) for path in playlists],
+                "restored_playlist_paths": [str(edit.path) for edit in undo.edits],
+                **({"playlists_left": left} if (left := undo.left_documents()) else {}),
             }
         restore_id = uuid4().hex
         store = DuplicateRecoveryEventStore(self.session_factory)
@@ -33608,34 +34713,31 @@ class AutomationService(ReviewAlbumArtistRules):
             event_type="STARTED",
             source_path=receipt.path,
             message="Confirmed managed recovery restore started.",
-            details={"parent_operation_id": operation_id},
+            details=own,
         )
+        occupied = os.path.lexists(receipt.path)
         try:
             restored = DuplicateRecycleService(self.session_factory).restore(
-                receipt, operation_id=restore_id
+                receipt, operation_id=restore_id, evidence=details.get("prior_evidence")
             )
-        except Exception as exc:
             store.append(
                 operation_id=restore_id,
                 transaction_kind="duplicate_restore",
-                event_type="FAILED",
+                event_type="COMPLETED",
                 source_path=receipt.path,
-                message=str(exc) or type(exc).__name__,
-                details={"parent_operation_id": operation_id},
+                message=" ".join(
+                    filter(None, ("Managed recovery copy restored and verified.", restored.notice))
+                ),
+                details=own,
+                # 0.8.64 (bus 0122): the original file back byte for byte: no tag field set.
+                fields_set=(),
             )
-            raise
-        store.append(
-            operation_id=restore_id,
-            transaction_kind="duplicate_restore",
-            event_type="COMPLETED",
-            source_path=receipt.path,
-            message=" ".join(
-                filter(None, ("Managed recovery copy restored and verified.", restored.notice))
-            ),
-            details={"parent_operation_id": operation_id},
-            # 0.8.64 (bus 0122): the original file back byte for byte: no tag field set.
-            fields_set=(),
-        )
+        except Exception as exc:
+            # 0.9.10: it can break off after the file is back. Then it is finished now, or waits.
+            settled = settle_broken_restore(
+                self.session_factory, restore_id, exc, back=not occupied
+            )
+            restored = replace(receipt, notice=settled)
         return {"operation_id": restore_id, "receipt": jsonable(restored)}
 
     @after_media_write
@@ -33653,7 +34755,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     def _restore_removed_companion(
-        self, operation_id: str, details: dict[str, object]
+        self, operation_id: str, details: dict[str, object], *, context: Mapping[str, object]
     ) -> dict[str, Any]:
         from beatneat.application.filename_playlist_recovery import guard_rename_paths
 
@@ -33676,7 +34778,8 @@ class AutomationService(ReviewAlbumArtistRules):
         ):
             raise ValueError("The original companion or its recovery path is unavailable.")
         restore_id = uuid4().hex
-        context: dict[str, object] = {
+        own: dict[str, object] = {
+            **context,
             "artifact": "companion_file",
             "parent_operation_id": operation_id,
             "recovery_path": str(backup),
@@ -33687,8 +34790,9 @@ class AutomationService(ReviewAlbumArtistRules):
             event_type="STARTED",
             source_path=target,
             message="Confirmed companion recovery started.",
-            details=context,
+            details=own,
         )
+        occupied = os.path.lexists(target)
         try:
             guard_rename_paths(self.session_factory, (target,), CompanionFileError)
             restore_companion_backup(
@@ -33700,24 +34804,25 @@ class AutomationService(ReviewAlbumArtistRules):
                 size_bytes=_mapping_int(details, "size_bytes"),
                 sha256=_mapping_string(details, "recovery_sha256"),
             )
-        except (CompanionFileError, MetadataMutationError, OSError, ValueError) as exc:
             store.append(
                 operation_id=restore_id,
                 transaction_kind="duplicate_restore",
-                event_type="FAILED",
+                event_type="COMPLETED",
                 source_path=target,
-                message=str(exc) or "The companion recovery could not be verified.",
-                details=context,
+                message="The companion was restored from its verified backup.",
+                details=own,
             )
-            raise ValueError(str(exc)) from exc
-        store.append(
-            operation_id=restore_id,
-            transaction_kind="duplicate_restore",
-            event_type="COMPLETED",
-            source_path=target,
-            message="The companion was restored from its verified backup.",
-            details=context,
-        )
+        except (
+            CompanionFileError,
+            MetadataMutationError,
+            OSError,
+            SQLAlchemyError,
+            ValueError,
+        ) as exc:
+            try:
+                settle_broken_restore(self.session_factory, restore_id, exc, back=not occupied)
+            except (CompanionFileError, MetadataMutationError, OSError) as failure:
+                raise ValueError(str(failure)) from failure
         return {
             "operation_id": restore_id,
             "receipt": {"path": str(target), "artifact": "companion_file"},
@@ -34006,6 +35111,8 @@ class AutomationService(ReviewAlbumArtistRules):
                     # 0.8.37 (part LE): markers by the rule's name, never its code.
                     "reason": plain_summary(item.reason),
                     "reviewer_decision": summaries.get(item.inventory_record_id),
+                    "approval_warnings": list(approval_warnings(item)),
+                    "undone_at": item.undone_at.isoformat() if item.undone_at else None,
                     "recording_check_pending": item.recording_check_pending,
                     **(
                         {"why": whys[item.top_candidate_id].to_dict()}
@@ -34114,8 +35221,8 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if not 1 <= limit <= 1000 or offset < 0:
             raise ValueError("Damaged-source pagination is outside the supported bounds.")
-        damaged_filter = InventoryFilter(pipeline="damaged_source", include_unavailable=False)
         with self.session_factory() as session:
+            damaged_filter = replace(library_filter(session), pipeline="damaged_source")
             repository = InventoryRepository(session)
             total = repository.count(inventory_filter=damaged_filter)
             records = repository.list_page(
@@ -34226,8 +35333,8 @@ class AutomationService(ReviewAlbumArtistRules):
 
         audited: set[str] = set()
         if first_page and exclude:
-            damaged_filter = InventoryFilter(pipeline="damaged_source", include_unavailable=False)
             with self.session_factory() as session:
+                damaged_filter = replace(library_filter(session), pipeline="damaged_source")
                 for record in InventoryRepository(session).list_page(
                     limit=min(int(exclude), 5_000),
                     offset=0,
@@ -34867,6 +35974,7 @@ class AutomationService(ReviewAlbumArtistRules):
         }
         if decision_origin == "full_auto":
             item = self._review_queue_item(absolute)
+            _hold_warning(item)
             if item is not None and review_item_waits_for_date_choice(item):
                 raise _FullAutoExpectedOutcome(
                     outcome="manual_release_review",
@@ -35629,7 +36737,10 @@ class AutomationService(ReviewAlbumArtistRules):
             settings.full_auto_identity_mismatch == "review"
             and candidate.provider != WRITTEN_TWIN_PROVIDER
         ):
-            if OTHER_ACT_RECORDING_MARKER.casefold() in summary:
+            if any(
+                marker.casefold() in summary
+                for marker in (OTHER_ACT_RECORDING_MARKER, OTHER_SONG_RECORDING_MARKER)
+            ):
                 raise _FullAutoExpectedOutcome(
                     outcome="manual_release_review",
                     requires_attention=True,
@@ -36373,15 +37484,24 @@ class AutomationService(ReviewAlbumArtistRules):
         date_source = default_review_date_choice()
         date_summary = review_date_confirmation(date_change_count)
         approved = 0
+        left_out: list[tuple[Path, str]] = []
         for start in range(0, len(pending), 500):
-            targets = tuple(
-                ReviewDecisionTarget(path=Path(item.path), candidate_id=item.top_candidate_id)
-                for item in pending[start : start + 500]
-            )
+            group = pending[start : start + 500]
             with self.session_factory.begin() as session:
-                approved += IdentificationReviewRepository(session).approve_candidates(targets)
+                approved += IdentificationReviewRepository(session).approve_candidates(
+                    tuple(
+                        ReviewDecisionTarget(
+                            path=Path(item.path), candidate_id=item.top_candidate_id
+                        )
+                        for item in group
+                    ),
+                    shown_artists={item.top_candidate_id: item.proposed_artist for item in group},
+                    left_out=left_out,
+                )
         return {
             "approved": approved,
+            "left_out": approvals_left_out(left_out),
+            "skipped_warnings": sum(bool(approval_warnings(item)) for item in queue),
             "skipped_unrecognized_providers": skipped_unrecognized,
             "skipped_plugin_proposals": skipped_plugins,
             "skipped_damaged_sources": skipped_damaged,
@@ -36551,15 +37671,15 @@ class AutomationService(ReviewAlbumArtistRules):
         return {"kept_unresolved": True, "path": str(absolute), "candidate_id": candidate_id}
 
     def reject_batch(self, selections: object, *, reason: str) -> dict[str, Any]:
-        """Keep up to 50 selected proposals as they are in one transaction (0.8.62, T0913).
+        """Keep selected proposals as they are in one transaction (0.8.62, T0913).
 
         Each selection names its ``path``, ``candidate_id`` and optional ``precondition``. The
         whole batch is refused (nothing recorded) when any row changed since it was shown, is
         no longer waiting for a decision, or is a damaged source.
         """
 
-        if not isinstance(selections, list) or not 1 <= len(selections) <= REJECT_BATCH_LIMIT:
-            raise ValueError(f"selections must list 1 to {REJECT_BATCH_LIMIT} proposals.")
+        if not isinstance(selections, list) or not selections:
+            raise ValueError("Select at least one proposal.")
         clean_reason = " ".join(reason.split())
         if not clean_reason:
             raise ValueError("A keep-unresolved reason is required.")
@@ -36597,13 +37717,16 @@ class AutomationService(ReviewAlbumArtistRules):
                         "A damaged source is kept as is one at a time: remove it from the "
                         "selection."
                     )
-            repository.keep_unresolved_candidates(
-                tuple(
-                    ReviewDecisionTarget(absolute, candidate_id)
-                    for absolute, candidate_id, _precondition in targets
-                ),
-                reason=clean_reason[:500],
-            )
+            # Keep the transaction around the whole decision. A stale proposal or
+            # failed write on any page rolls back all earlier pages.
+            for start in range(0, len(targets), 500):
+                repository.keep_unresolved_candidates(
+                    tuple(
+                        ReviewDecisionTarget(absolute, candidate_id)
+                        for absolute, candidate_id, _ in targets[start : start + 500]
+                    ),
+                    reason=clean_reason[:500],
+                )
         return {
             "kept_unresolved": len(targets),
             "items": [
@@ -36770,26 +37893,27 @@ class AutomationService(ReviewAlbumArtistRules):
         manifest = resolved.manifest
         skipped = resolved.skipped_occupied_destination
         path_change_kind = mutation_path_change_kind(manifest)
-        capacity = self._recovery_capacity(
-            manifest.backup_path.parent.parent,
-            planned_file_count=manifest.backup_count,
-            planned_bytes=manifest.backup_bytes,
-            reserve=False,
-        )
+        covers = self._saved_covers_for_apply([(manifest.source.path, candidate_id)])
+        covered = bool(covers["saved_covers"])
+        capacity = self._review_capacity(manifest, {manifest.source.path} if covered else set())
         damage = self._apply_damage_plan(manifest.source.path, damage_handling)
         refusal = (
             WriteRefusal("review_date_reapproval", LEGACY_YEAR_REAPPROVAL)
             if resolved.review_date_reapproval
+            else WriteRefusal("artist_pick_reapproval", resolved.artist_reapproval)
+            if resolved.artist_reapproval
             else self._apply_write_refusal(manifest, damage)
         )
         confirmation_id = moves_confirmation(
-            repair_confirmation(manifest.manifest_id, () if damage is None else (damage,)),
+            repair_confirmation(
+                confirmed_plan(manifest.manifest_id, [manifest], resolved.moving_along),
+                () if damage is None else (damage,),
+            ),
             _moves_after(resolved),
         )
         # 0.8.65 verification: the confirmation also binds the saved covers this preview lists.
-        covers = self._saved_covers_for_apply([(manifest.source.path, candidate_id)])
-        backup_retained = settings.backup_strategy == "full_file" or requires_review_backup(
-            manifest
+        backup_retained = (
+            covered or settings.backup_strategy == "full_file" or requires_review_backup(manifest)
         )
         pending_moves = self.unread_navidrome_tag_changes([manifest])
         confirmation_id = tag_write_confirmation(
@@ -36882,7 +38006,13 @@ class AutomationService(ReviewAlbumArtistRules):
             "recovery_capacity": document(capacity),
             "backup_retained": backup_retained,
             **(
-                {"backup_note": review_backup_note([manifest], retained=backup_retained)}
+                {
+                    "backup_note": review_backup_note(
+                        [manifest],
+                        retained=backup_retained,
+                        cover_paths=(manifest.source.path,) if covered else (),
+                    )
+                }
                 if settings.fill_missing_disc_titles
                 or settings.fill_missing_sort_names
                 or settings.fill_missing_song_artists
@@ -37255,6 +38385,8 @@ class AutomationService(ReviewAlbumArtistRules):
         move_after_navidrome: bool = True,
         progress: Callable[[str], None] | None = None,
         begin_write: Callable[[str], bool] | None = None,
+        _run_operation: str | None = None,
+        use_history: bool = False,
     ) -> dict[str, Any]:
         # 0.8.67: with Navidrome on, the file moves after it has read the new tags.
         # ``navidrome_unread``: what happens when it doesn't answer. ``move_after_navidrome``
@@ -37297,8 +38429,9 @@ class AutomationService(ReviewAlbumArtistRules):
             damage = self._apply_damage_plan(manifest.source.path, damage_handling)
             if damage is not None and damage.skipped:
                 raise WriteRefusedError(manifest.source.path, damage.refusal())
+            plan_id = confirmed_plan(manifest.manifest_id, [manifest], resolved.moving_along)
             expected_id = moves_confirmation(
-                repair_confirmation(manifest.manifest_id, () if damage is None else (damage,)),
+                repair_confirmation(plan_id, () if damage is None else (damage,)),
                 _moves_after(resolved),
             )
             expected_id = tag_write_confirmation(
@@ -37313,14 +38446,6 @@ class AutomationService(ReviewAlbumArtistRules):
             # anything changed gives it all back.
             early = reservation or ApplyReservation()
             try:
-                self._require_recovery_capacity(
-                    self._recovery_capacity(
-                        manifest.backup_path.parent.parent,
-                        planned_file_count=manifest.backup_count,
-                        planned_bytes=manifest.backup_bytes,
-                        on_reserved=early.holder(manifest.backup_path.parent.parent),
-                    )
-                )
                 path_change_kind = mutation_path_change_kind(manifest)
                 confirmed_covers = self._confirmed_saved_covers(
                     confirmation_id,
@@ -37339,6 +38464,9 @@ class AutomationService(ReviewAlbumArtistRules):
                             holds=() if held is None else [(manifest.source.path.name, held)],
                         )
                     )
+                self._require_recovery_capacity(
+                    self._review_capacity(manifest, confirmed_covers[3], early)
+                )
                 if (
                     manifest.requires_source_removal
                     and source_removal_confirmation_id != confirmation_id
@@ -37346,7 +38474,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     change = "filename change" if path_change_kind == "rename" else "folder move"
                     raise ValueError(f"The {change} requires separate source-removal confirmation.")
                 require_playlist_exception_confirmation(
-                    manifest.manifest_id,
+                    plan_id,
                     resolved.playlist_problems,
                     playlist_exception_confirmation_id,
                 )
@@ -37370,8 +38498,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 # Apply does).
                 early.give_back()
                 raise
-        if reservation is None:
-            early.keep()  # counted until the next count of the folder, as before
+        if reservation is None and not _run_operation:
+            early.keep()
         repairs: tuple[DoneRepair, ...] = ()
         # 0.8.64: library folders the playlist search could not look in that changed after the
         # confirmation (never a refusal; said in the result).
@@ -37436,7 +38564,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 receipt = executor.apply(
                     manifest=manifest,
                     authorization=authorization,
-                    operation_id=uuid4().hex,
+                    operation_id=_run_operation or uuid4().hex,
                     completed_folder_operations=completed_folder_operations,
                     intake_approval=confirmed_companions,
                 )
@@ -37457,16 +38585,20 @@ class AutomationService(ReviewAlbumArtistRules):
         # The confirmation carries the backup choice. Mandatory backups still take precedence.
         retained = (
             confirmed_covers[2]
+            or bool(confirmed_covers[0])
             or requires_review_backup(manifest)
             or retain_backup
-            or full_backups_are_on(self.session_factory)
+            or (not (_run_operation and use_history) and full_backups_are_on(self.session_factory))
         )
         kept = None
         if not retained:
-            kept = release_after_write(receipt, manifest.backup_path.parent.parent)
-            retained = kept is not None
-        if reservation is not None:
-            reservation.after_write_succeeded(retained=retained)
+            if not remember_tags(self.session_factory, receipt):
+                retained = True
+            else:
+                kept = release_after_write(receipt, manifest.backup_path.parent.parent)
+                retained = kept is not None
+        if reservation is not None or _run_operation:
+            early.after_write_succeeded(retained=retained)
         result = document(receipt)
         result.update(disc_title_previews([manifest]))
         result["backup_retained"] = retained
@@ -37565,6 +38697,39 @@ class AutomationService(ReviewAlbumArtistRules):
             result["playlist_carry"] = carry_summary
         return result
 
+    def _review_capacity(
+        self,
+        plan: MutationManifest | BulkMutationPlan,
+        covered: set[Path] | frozenset[Path],
+        reservation: ApplyReservation | None = None,
+    ) -> RecoveryCapacityAssessment:
+        """Check both writes together. The artwork writer reserves its own share again
+        at the exact size after tagging."""
+        manifests = (
+            [m.manifest for m in plan.members] if isinstance(plan, BulkMutationPlan) else [plan]
+        )
+        root = manifests[0].backup_path.parent.parent
+        count, size = plan.backup_count, plan.backup_bytes
+        extra = sum(m.source.size_bytes for m in manifests if m.source.path in covered)
+        check = self._recovery_capacity(
+            root,
+            planned_file_count=count + len(covered),
+            planned_bytes=size + extra,
+            reserve=reservation is not None,
+            on_reserved=reservation.splitter(
+                root, {TAG: (count, size), COVER: (len(covered), extra)}
+            )
+            if reservation
+            else None,
+        )
+        if reservation and covered:
+            reservation.give_back(COVER)
+            if check.planned_bytes > check.disk_free_bytes:
+                from beatneat.ui.messages_review import RUN_FOLDER_SMALL
+
+                raise ValueError(RUN_FOLDER_SMALL.text)
+        return check
+
     def _saved_covers_for_apply(self, selections: Sequence[tuple[Path, str]]) -> dict[str, Any]:
         """What an Apply preview says about the covers approvals saved (0.8.65 review): each one
         it will write after the tags (``saved_covers``: pass their ``decision_id`` values to the
@@ -37575,6 +38740,20 @@ class AutomationService(ReviewAlbumArtistRules):
 
         covers: list[dict[str, Any]] = []
         with self.session_factory() as session:
+            if len(selections) > 1:
+                from beatneat.db.reviewer_decision_repository import ReviewerDecisionRepository
+
+                inventory = InventoryRepository(session).get_by_paths(
+                    [_absolute(p) for p, _ in selections]
+                )
+                waiting = ReviewerDecisionRepository(session).approved_cover_candidates(
+                    row.id for row in inventory if row
+                )
+                selections = [
+                    pair
+                    for pair, row in zip(selections, inventory, strict=True)
+                    if row is None or row.status == "unavailable" or row.id in waiting
+                ]
             for path, candidate_id in selections:
                 saved = saved_cover_for(session, _absolute(path), candidate_id=candidate_id)
                 if saved is None:
@@ -37609,10 +38788,11 @@ class AutomationService(ReviewAlbumArtistRules):
         *,
         write: Sequence[str] | None,
         withdraw: Sequence[str] | None,
-    ) -> tuple[list[str], list[str], bool] | None:
+    ) -> tuple[list[str], list[str], bool, frozenset[Path]] | None:
         """0.8.65 verification: the saved covers an Apply's confirmed preview listed, read from
         the confirmation itself. Returns the covers to write, the ones to withdraw (each
-        still the track's saved cover) and the backup choice. None when it matches neither the write
+        still the track's saved cover), the backup choice and the covered sources.
+        None when it matches neither the write
         alone nor the write with those covers: the plan or its saved covers changed since the
         preview. Never "whatever is saved now".
 
@@ -37624,18 +38804,13 @@ class AutomationService(ReviewAlbumArtistRules):
         from beatneat.application.saved_covers import saved_cover_for
 
         with self.session_factory() as session:
-            current = sorted(
-                {
-                    saved.decision_id
-                    for path, candidate_id in selections
-                    if (
-                        saved := saved_cover_for(
-                            session, _absolute(path), candidate_id=candidate_id
-                        )
-                    )
-                    is not None
-                }
-            )
+            sources = {
+                saved.decision_id: path
+                for path, candidate_id in selections
+                if (saved := saved_cover_for(session, _absolute(path), candidate_id=candidate_id))
+                is not None
+            }
+        current = sorted(sources)
         named = [*(write or ()), *(withdraw or ())]
         # The covers named first; then none and the ones still saved, so a named cover the
         # preview never listed is refused as that, not as a changed plan.
@@ -37674,7 +38849,12 @@ class AutomationService(ReviewAlbumArtistRules):
             for decision in (listed if write is None else write)
             if decision in current and decision not in withdrawn
         ]
-        return list(dict.fromkeys(to_write)), list(dict.fromkeys(withdrawn)), retained
+        return (
+            list(dict.fromkeys(to_write)),
+            list(dict.fromkeys(withdrawn)),
+            retained,
+            frozenset(sources[decision] for decision in to_write),
+        )
 
     def _settle_saved_cover_withdrawals(self, decision_ids: Sequence[str]) -> None:
         """0.8.65 second verification: after an Apply, successful or not, the covers Keep this
@@ -37854,6 +39034,7 @@ class AutomationService(ReviewAlbumArtistRules):
         plex_after: bool = False,
         backup_retained: bool | None = None,
         expected_artist_option: bool | None = None,
+        _sealed_applies: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         """0.8.65 review: write the covers approvals saved whose approved tags a write applied
         and that no write embedded yet: those of ``paths`` (an Apply's files, or the ones
@@ -37884,6 +39065,14 @@ class AutomationService(ReviewAlbumArtistRules):
                 if paths is None
                 else covers_waiting_after_apply(session, [_absolute(path) for path in paths])
             )
+        if _sealed_applies is not None:
+            waiting = [
+                saved
+                for saved in waiting
+                if saved.sealed
+                and saved.sealed_file is not None
+                and _sealed_applies.get(saved.decision_id) == saved.apply_operation_id
+            ]
         if not waiting:
             return {"status": "nothing_owed", "embedded_count": 0, "waiting_count": 0}
         settings = self._settings()
@@ -38024,8 +39213,8 @@ class AutomationService(ReviewAlbumArtistRules):
         from beatneat.db.repositories import RootRepository
 
         targets = [(_absolute(path), candidate_id) for path, candidate_id in selections]
-        if not 1 <= len(targets) <= 10_000:
-            raise ValueError("Approve as is takes between one and 10,000 tracks.")
+        if not targets:
+            raise ValueError("Choose at least one track.")
         if len(targets) == 1:
             path, candidate_id = targets[0]
             with self.session_factory.begin() as session:
@@ -38115,12 +39304,15 @@ class AutomationService(ReviewAlbumArtistRules):
         *,
         only: Sequence[str] | None = None,
         backup_retained: bool | None = None,
+        sealed_applies: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         """The saved covers of an Apply's files, written after its tags; never fails the Apply
         (a cover that could not be written stays owed and is listed in Activity)."""
 
         try:
-            return self.embed_saved_covers(paths, only=only, backup_retained=backup_retained)
+            return self.embed_saved_covers(
+                paths, only=only, backup_retained=backup_retained, _sealed_applies=sealed_applies
+            )
         except Exception as exc:
             return {
                 "status": "failed",
@@ -38230,20 +39422,12 @@ class AutomationService(ReviewAlbumArtistRules):
                 raise
             playlist_carry.moved(receipt.source_path, receipt.target_path)
         FileProjectionService(session_factory=self.session_factory).project(receipt.operation_id)
-        retained = self._settings().backup_strategy == "full_file" or requires_review_backup(
-            manifest
-        )
-        kept = None
-        if not retained:
-            kept = release_after_write(receipt, manifest.backup_path.parent.parent)
-            retained = kept is not None
+        # This transaction replaces the cover as well as the tags.
         result = document(receipt)
         result.update(disc_title_previews([manifest]))
-        result["backup_retained"] = retained
+        result["backup_retained"] = True
         result.update(sort_name_previews([manifest]))
         result.update(song_artist_previews([manifest]))
-        if kept:
-            result["backup_notices"] = [kept]
         result["companions"] = jsonable([move.document() for move in manifest.companions])
         result.update(self._moved_along(receipt.operation_id))
         result["artwork_committed_with_metadata"] = True
@@ -38354,12 +39538,14 @@ class AutomationService(ReviewAlbumArtistRules):
         progress: Callable[[str], None] | None = None,
         begin_write: Callable[[str], bool] | None = None,
         in_batch: bool = False,
+        _undo_operation_id: str | None = None,
     ) -> dict[str, Any]:
         """Undo one committed tag and path change. ``with_repairs`` (0.8.61, part
         repair-on-apply): then also undo the repairs Apply ran before it, newest first (the change
         and its repair together); each repair's own Undo checks the file is its exact result.
         ``in_batch`` (0.9.9, not an argument of the operation): the song's batch goes back, one
-        that stopped before it updated the playlist its songs share."""
+        that stopped before it updated the playlist its songs share.
+        ``_undo_operation_id`` (0.9.10, internal): the id of this Undo in the journal."""
 
         event_store = FileTransactionEventStore(self.session_factory)
         events = event_store.load_transaction(operation_id)
@@ -38384,6 +39570,7 @@ class AutomationService(ReviewAlbumArtistRules):
             )
             if not ready:
                 return {"status": "cancelled"}
+            undo.enter_context(recovered_members(self.session_factory, [operation_id]))
             covers_undone = undo.enter_context(self._undo_saved_cover_writes([written]))
             receipt = receipt_from_event(events[-1])
             chained = (
@@ -38399,13 +39586,17 @@ class AutomationService(ReviewAlbumArtistRules):
                 moving=not _same_spelling(receipt.source_path, receipt.target_path),
             ) as playlist_carry:
                 undo_receipt = MetadataMutationExecutor(event_store=event_store).undo(
-                    receipt, grouped=in_batch
+                    receipt, operation_id=_undo_operation_id, grouped=in_batch
                 )
                 playlist_carry.moved(receipt.target_path, receipt.source_path)
         FileProjectionService(session_factory=self.session_factory).project(
             undo_receipt.operation_id
         )
+        forget_undone(self.session_factory, [operation_id])
         result = document(undo_receipt)
+        result.update(
+            playlists_result(receipt.manifest.playlist_edits, undo_receipt.playlists_left)
+        )
         result["saved_covers_undone"] = jsonable(covers_undone)
         result.update(self._covers_kept_after_undo([receipt.source_path]))
         if copies := [str(move.target_path) for move in receipt.manifest.companions if move.copy]:
@@ -38447,7 +39638,10 @@ class AutomationService(ReviewAlbumArtistRules):
             if not ready:
                 yield None, note
                 return
-            with self._undo_saved_cover_writes(applies, batch_id=operation_id) as covers:
+            with (
+                recovered_members(self.session_factory, [a.operation_id for a in applies]),
+                self._undo_saved_cover_writes(applies, batch_id=operation_id) as covers,
+            ):
                 yield covers, note
 
     def _undo_scan_paths(
@@ -38852,45 +40046,78 @@ class AutomationService(ReviewAlbumArtistRules):
         *,
         album_review: AlbumReviewAuthority | None = None,
         navidrome_write_now: bool = False,
+        _part: bool = False,
+        use_history: bool = False,
+        progress: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
+        from beatneat.automation.review_runs import PART_SIZE, ReviewRuns
+
+        def in_parts() -> dict[str, Any]:
+            return ReviewRuns(self).preview(
+                selections,
+                use_history=use_history,
+                navidrome_write_now=navidrome_write_now,
+                progress=progress,
+                is_cancelled=is_cancelled,
+            )
+
+        if album_review is None and len(selections) > PART_SIZE:
+            return in_parts()
         # 0.8.64: the playlist review's plain notes, shown with the preview.
         playlist_notes: list[PlaylistProblem] = []
         image_notes: list[str] = []
         changed_songs: set[Path] = set()
-        with self._batch_settings():
-            settings = self._settings()
-            servers = move_warnings.connections(settings)
-            (
-                plan,
-                collisions,
-                refused,
-                renamed_to_fit,
-                path_change_holds,
-                playlist_problems,
-                damage_plans,
-            ) = self._build_bulk_plan(
-                selections,
-                recording_preview=True,
-                album_matches=[] if album_review is not None else None,
-                playlist_notes=playlist_notes,
-                image_notes=image_notes,
-                changed_songs=changed_songs if servers else None,
-            )
+        try:
+            with self._batch_settings():
+                settings = self._settings()
+                servers = move_warnings.connections(settings)
+                (
+                    plan,
+                    collisions,
+                    refused,
+                    renamed_to_fit,
+                    path_change_holds,
+                    playlist_problems,
+                    damage_plans,
+                ) = self._build_bulk_plan(
+                    selections,
+                    recording_preview=True,
+                    part=_part,
+                    progress=progress,
+                    is_cancelled=is_cancelled,
+                    album_matches=[] if album_review is not None else None,
+                    playlist_notes=playlist_notes,
+                    image_notes=image_notes,
+                    changed_songs=changed_songs if servers else None,
+                )
+        except TooManyPlaylistLines:
+            if _part or album_review is not None:
+                raise
+            return in_parts()  # 0.9.10: each part has room for the playlist lines of its songs
         skipped = [occupant for _source, occupant in collisions]
-        capacity = self._recovery_capacity(
-            plan.members[0].manifest.backup_path.parent.parent,
-            planned_file_count=plan.backup_count,
-            planned_bytes=plan.backup_bytes,
-            reserve=False,
+        covers = self._saved_covers_for_apply(
+            [(member.manifest.source.path, member.review_candidate_id) for member in plan.members]
         )
-        confirmation_id = plan.plan_id
+        covered = {Path(item["path"]) for item in covers["saved_covers"]}
+        capacity = self._review_capacity(plan, covered)
+        confirmation_id = confirmed_plan(
+            plan.plan_id,
+            [member.manifest for member in plan.members],
+            [folder for member in plan.members for folder in member.moving_along],
+        )
         # The files that move along are named below, once and in short.
-        plan_document = document(
-            replace(
-                plan,
-                members=tuple(
-                    replace(member, moving_along=(), staying_files=()) for member in plan.members
-                ),
+        plan_document = (
+            {}
+            if _part
+            else document(
+                replace(
+                    plan,
+                    members=tuple(
+                        replace(member, moving_along=(), staying_files=())
+                        for member in plan.members
+                    ),
+                )
             )
         )
         serial_manifests = [
@@ -38915,9 +40142,6 @@ class AutomationService(ReviewAlbumArtistRules):
         )
         # 0.8.65 verification: the confirmation also binds the saved covers this preview lists
         # (the playlist exceptions stay bound to the write's own confirmation, as before).
-        covers = self._saved_covers_for_apply(
-            [(member.manifest.source.path, member.review_candidate_id) for member in plan.members]
-        )
         backup_retained = (
             album_review is not None
             or settings.backup_strategy == "full_file"
@@ -39014,8 +40238,21 @@ class AutomationService(ReviewAlbumArtistRules):
             "backup_retained": backup_retained,
             **(
                 {
+                    "kept_sources": [
+                        str(m.manifest.source.path)
+                        for m in plan.members
+                        if requires_review_backup(m.manifest, covered)
+                    ]
+                }
+                if _part or covered
+                else {}
+            ),
+            **(
+                {
                     "backup_note": review_backup_note(
-                        [member.manifest for member in plan.members], retained=backup_retained
+                        [member.manifest for member in plan.members],
+                        retained=backup_retained,
+                        cover_paths=covered,
                     )
                 }
                 if settings.fill_missing_disc_titles
@@ -39026,7 +40263,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 or settings.fill_missing_soloists
                 else {}
             ),
-            "lookalike_punctuation_repaired": sum(
+            "lookalike_punctuation_repaired": 0
+            if _part
+            else sum(
                 self._lookalike_punctuation_repaired(member.manifest) for member in plan.members
             ),
             # 0.7.50: each member's managed MusicBrainz identifiers (set, or [] to remove).
@@ -39138,8 +40377,34 @@ class AutomationService(ReviewAlbumArtistRules):
         withdraw_saved_cover_decisions: Sequence[str] | None = None,
         navidrome_write_now: bool = False,
         navidrome_unread: str = "leave",
+        _run_operation: str | None = None,
+        _prepared: tuple[dict[str, Any], list[dict[str, Any]]] | None = None,
+        use_history: bool = False,
     ) -> dict[str, Any]:
+        from beatneat.automation.review_runs import PART_SIZE, ReviewRuns
+
         unread = when_unread(navidrome_unread)
+
+        def in_parts() -> dict[str, Any]:
+            return ReviewRuns(self).execute(
+                selections,
+                use_history=use_history,
+                _prepared=_prepared,
+                confirmation_id=confirmation_id,
+                source_removal_confirmation_id=source_removal_confirmation_id,
+                playlist_exception_confirmation_id=playlist_exception_confirmation_id,
+                navidrome_write_now=navidrome_write_now,
+                navidrome_unread=navidrome_unread,
+                synchronize_plex=synchronize_plex,
+                is_cancelled=is_cancelled,
+                before_write=before_write,
+                progress=progress,
+                saved_cover_decisions=saved_cover_decisions,
+                withdraw_saved_cover_decisions=withdraw_saved_cover_decisions,
+            )
+
+        if album_review is None and (len(selections) > PART_SIZE or _prepared is not None):
+            return in_parts()
         # 0.8.65 verification: as the single Apply, the confirmation binds the saved covers
         # its preview listed (``saved_cover_decisions`` and ``withdraw_saved_cover_decisions``).
         if _cancel_requested(is_cancelled):
@@ -39147,16 +40412,28 @@ class AutomationService(ReviewAlbumArtistRules):
         album_matches: list[DeferredRecordingMatch] | None = (
             [] if album_review is not None else None
         )
-        with self._batch_settings():
-            (
-                plan,
-                collisions,
-                refused,
-                renamed_to_fit,
-                path_change_holds,
-                playlist_problems,
-                damage_plans,
-            ) = self._build_bulk_plan(selections, album_matches=album_matches)
+        try:
+            with self._batch_settings():
+                (
+                    plan,
+                    collisions,
+                    refused,
+                    renamed_to_fit,
+                    path_change_holds,
+                    playlist_problems,
+                    damage_plans,
+                ) = self._build_bulk_plan(
+                    selections,
+                    album_matches=album_matches,
+                    progress=(lambda _n, total, name: progress(0, total, name))
+                    if _run_operation and progress
+                    else None,
+                    is_cancelled=is_cancelled if _run_operation else None,
+                )
+        except TooManyPlaylistLines:
+            if _run_operation or album_review is not None:
+                raise
+            return in_parts()
         # 0.8.63 (T1006 finding 2): a batch with members converted first keeps its room as parts.
         recovery_root = plan.members[0].manifest.backup_path.parent.parent
         converting = convert_first_capacity.need(damage_plans)
@@ -39165,19 +40442,14 @@ class AutomationService(ReviewAlbumArtistRules):
         # anything changed gives it all back.
         early = reservation or ApplyReservation()
         try:
-            capacity = self._recovery_capacity(
-                recovery_root,
-                planned_file_count=plan.backup_count,
-                planned_bytes=plan.backup_bytes,
-                on_reserved=early.holder(recovery_root),
+            expected_id = confirmed_plan(
+                plan.plan_id,
+                [member.manifest for member in plan.members],
+                [folder for member in plan.members for folder in member.moving_along],
             )
-            expected_id = plan.plan_id
             if album_review is not None:
                 self._require_album_review_plan(plan, refused)
-                self._require_album_review_space(capacity)
                 expected_id = album_review.confirmation(plan.plan_id)
-            else:
-                self._require_recovery_capacity(capacity)
             # 0.8.61 (part repair-on-apply): the repair steps the preview showed are confirmed too.
             expected_id = moves_confirmation(
                 repair_confirmation(expected_id, damage_plans), moves_waiting(plan.members)
@@ -39210,6 +40482,11 @@ class AutomationService(ReviewAlbumArtistRules):
                         ],
                     )
                 )
+            capacity = self._review_capacity(plan, confirmed_covers[3], early)
+            if album_review is not None:
+                self._require_album_review_space(capacity)
+            else:
+                self._require_recovery_capacity(capacity)
             removals = tuple(
                 member.manifest.manifest_id
                 for member in plan.members
@@ -39236,8 +40513,8 @@ class AutomationService(ReviewAlbumArtistRules):
             # 0.8.64 (T1010b): refused before anything changed: no room stays held.
             early.give_back()
             raise
-        if reservation is None:
-            early.keep()  # counted until the next count of the folder, as before
+        if reservation is None and not _run_operation:
+            early.keep()
         repairs: dict[str, tuple[DoneRepair, ...]] = {}
         left_changed: list[LeftChanged] = []
         # 0.8.64: library folders the playlist search could not look in that changed after the
@@ -39322,8 +40599,11 @@ class AutomationService(ReviewAlbumArtistRules):
                 album_review=album_review,
                 progress=progress,
                 stop_requested=is_cancelled,
+                run_operation=_run_operation,
+                use_history=use_history,
                 repairs=all_repairs,
                 saved_cover_decisions=confirmed_covers[0],
+                cover_paths=confirmed_covers[3],
                 backup_retained=confirmed_covers[2],
                 confirmation_id=confirmation_id,
             )
@@ -39362,10 +40642,11 @@ class AutomationService(ReviewAlbumArtistRules):
                 }
             raise
         self._settle_saved_cover_withdrawals(confirmed_covers[1])
-        if reservation is not None:
-            reservation.after_write_succeeded(
-                retained=bool(result.get("backup_retained")),
+        if reservation is not None or _run_operation:
+            early.after_write_succeeded(
+                retained=bool(result.get("backup_retained") or result.get("backup_notices")),
                 manifests=tuple(member.manifest for member in plan.members),
+                cover_paths=confirmed_covers[3],
             )
         if waiting := moves_waiting(plan.members):
             result["moves_after_navidrome"] = {str(p): str(t) for p, t in waiting.items()}
@@ -39628,7 +40909,10 @@ class AutomationService(ReviewAlbumArtistRules):
         repairs: tuple[DoneRepair, ...],
         backup_retained: bool,
         stop_requested: Callable[[], bool] | None = None,
+        run_operation: str | None = None,
+        use_history: bool = False,
         saved_cover_decisions: Sequence[str] | None = None,
+        cover_paths: frozenset[Path] = frozenset(),
         confirmation_id: str | None = None,
     ) -> dict[str, Any]:
         """Bind and write a confirmed bulk plan (its members' repairs already done)."""
@@ -39705,6 +40989,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         album_review=album_review is not None,
                         when_stopped="put_back" if album_review is not None else "keep_written",
                         stop_requested=stop_requested,
+                        operation_id=run_operation,
                     )
                 except BulkMetadataMutationError as error:
                     if error.stopped is not None:
@@ -39715,25 +41000,37 @@ class AutomationService(ReviewAlbumArtistRules):
                     playlist_carry.moved(member_receipt.source_path, member_receipt.target_path)
         except BulkMetadataMutationError as error:
             if error.stopped is not None:
-                retained = retained or full_backups_are_on(self.session_factory)
+                retained = retained or (
+                    not (run_operation and use_history)
+                    and full_backups_are_on(self.session_factory)
+                )
                 left = self._follow_stopped_bulk_review(
-                    plan, error.stopped, synchronize_plex, retained=retained
+                    plan,
+                    error.stopped,
+                    synchronize_plex,
+                    retained=retained,
+                    cover_paths=cover_paths,
                 )
                 if left:
                     error.args = (" ".join((str(error), *shown_notices(left))),)
                 from beatneat.application.saved_covers import keep_stopped_cover_promises
 
                 keep_stopped_cover_promises(
-                    self.session_factory, error.stopped.kept, saved_cover_decisions or (), retained
+                    self.session_factory, error.stopped.kept, saved_cover_decisions or (), True
                 )
                 self._say_covers_waiting(error, error.stopped, saved_cover_decisions or ())
             raise
-        retained = retained or full_backups_are_on(self.session_factory)
+        retained = retained or (
+            not (run_operation and use_history) and full_backups_are_on(self.session_factory)
+        )
         notices: list[JSONValue] = []
         if not retained:
             backup_root = plan.members[0].manifest.backup_path.parent.parent
             for member_receipt in receipt.member_receipts:
-                if requires_review_backup(member_receipt.manifest):
+                if requires_review_backup(member_receipt.manifest, cover_paths):
+                    continue
+                if not remember_tags(self.session_factory, member_receipt):
+                    notices.append(str(member_receipt.backup_path))
                     continue
                 if notice := release_after_write(member_receipt, backup_root):
                     notices.append(notice)
@@ -39787,11 +41084,9 @@ class AutomationService(ReviewAlbumArtistRules):
             for path in (item.source_path, item.target_path)
         ]
         if confirmation_id is not None and saved_cover_decisions:
-            self._seal_confirmed_covers(
-                written_paths, saved_cover_decisions, confirmation_id, retained
-            )
+            self._seal_confirmed_covers(written_paths, saved_cover_decisions, confirmation_id, True)
         result["saved_covers"] = self._write_saved_covers_after_apply(
-            written_paths, only=saved_cover_decisions, backup_retained=retained
+            written_paths, only=saved_cover_decisions, backup_retained=retained or bool(cover_paths)
         )
         # 0.8.67: a file that moves once Navidrome has read its tags is synchronized after that.
         waiting = moves_waiting(plan.members)
@@ -39849,6 +41144,7 @@ class AutomationService(ReviewAlbumArtistRules):
         synchronize_plex: bool,
         *,
         retained: bool = True,
+        cover_paths: frozenset[Path] = frozenset(),
     ) -> list[str]:
         """Returns the texts about the backups that have to stay."""
         notices: list[str] = []
@@ -39857,7 +41153,10 @@ class AutomationService(ReviewAlbumArtistRules):
         try:
             if not retained:
                 notices = release_temporary_kept_backups(
-                    stopped, plan.members[0].manifest.backup_path.parent.parent
+                    self.session_factory,
+                    stopped,
+                    plan.members[0].manifest.backup_path.parent.parent,
+                    cover_paths,
                 )
             if not synchronize_plex:
                 return notices
@@ -40639,6 +41938,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 continue
         with self._plex_path_cache_lock:
             removed = [key for key in keys if self._plex_path_cache.pop(key, None) is not None]
+            if removed:
+                self._recent_catalog = None
         if removed:
             self._persist_plex_path_identity_cache()
         return len(removed)
@@ -40980,7 +42281,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 **scope,
             )
             if preview.get("cancelled") is True:
-                return _cancelled_plex_execution(track_count=len(paths))
+                return _cancelled_plex_execution(track_count=len(paths), unsent=paths)
             execution_attempted = True
             executed = self.execute_plex_sync(
                 paths,
@@ -41048,6 +42349,9 @@ class AutomationService(ReviewAlbumArtistRules):
         selections: list[dict[str, str]],
         *,
         preview: bool = True,
+        part: bool = False,
+        progress: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
         recording_preview: bool = False,
         album_matches: list[DeferredRecordingMatch] | None = None,
         playlist_notes: list[PlaylistProblem] | None = None,
@@ -41087,8 +42391,27 @@ class AutomationService(ReviewAlbumArtistRules):
             self, [_absolute(Path(_required_string(item, "path"))) for item in selections]
         )
         member_damage: list[DamagePlan] = []
-        for selection in selections:
+        rehearsed: dict[tuple[str, str], ManagedID3Values] = {}
+        reads = (
+            PartReads(
+                self,
+                [
+                    ReviewDecisionTarget(
+                        _absolute(Path(_required_string(row, "path"))),
+                        _required_string(row, "candidate_id"),
+                    )
+                    for row in selections
+                ],
+            )
+            if part and recording_preview
+            else None
+        )
+        for position, selection in enumerate(selections):
             path = Path(_required_string(selection, "path"))
+            if is_cancelled and is_cancelled():
+                raise ValueError("Cancelled before anything was written.")
+            if progress:
+                progress(position, len(selections), str(path))
             candidate_id = _required_string(selection, "candidate_id")
             damage = damage_plans.get(normalize_path(_absolute(path)))
             if damage is not None and damage.skipped:
@@ -41096,6 +42419,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 continue
             try:
                 resolved = self._build_file_manifest(
+                    reads=reads,
                     check_recording=True,
                     recording_preview=recording_preview,
                     album_matches=album_matches,
@@ -41126,16 +42450,32 @@ class AutomationService(ReviewAlbumArtistRules):
             # here, in the writer's words, instead of stopping the batch part-way. The writer
             # still checks every file as it writes. 0.8.63: one verdict and order for both
             # routes (paths, policies, rehearsal).
+            # An identical file with the same suffix and proposed frames has the
+            # same in-memory ID3 rehearsal. Still check each source, path and policy.
+            manifest = resolved.manifest
+            key_for_rehearsal = (manifest.source.sha256_hex, path.suffix.lower())
+            rehearse = preview and (damage is None or not damage.steps)
+            repeat = (
+                reads is not None
+                and key_for_rehearsal[1] == ".mp3"
+                and rehearsed.get(key_for_rehearsal) == manifest.managed_values
+            )
+            from beatneat.application.write_readiness import media_write_refusal
+
             write_refusal = member_write_refusal(
-                resolved.manifest,
+                manifest,
                 settings=self._settings(),
                 session_factory=self.session_factory,
-                rehearse=preview and (damage is None or not damage.steps),
-                rehearsal=apply_write_refusal,
+                rehearse=rehearse,
+                rehearsal=(lambda source, _values, **opts: media_write_refusal(source, **opts))
+                if repeat
+                else apply_write_refusal,
             )
             if write_refusal is not None:
                 refused.append(write_refusal.document(_absolute(path)))
                 continue
+            if reads and rehearse and self._settings().rehearse_tag_writes:
+                rehearsed[key_for_rehearsal] = manifest.managed_values
             if resolved.renamed_to_fit is not None:
                 renamed_to_fit.append(dict(resolved.renamed_to_fit))
             if resolved.path_change_hold is not None:
@@ -41203,6 +42543,10 @@ class AutomationService(ReviewAlbumArtistRules):
                 ]
         if not preview and refused:
             raise _RebuildRefused(refused)
+        if part and len(members) < 2:
+            from beatneat.automation.review_runs import ShortPart
+
+            raise ShortPart(refused)
         if not members and refused:
             raise KeptPathRefused(
                 str(refused[0]["reason"]),
@@ -41259,6 +42603,19 @@ class AutomationService(ReviewAlbumArtistRules):
         """Undo one committed batch. ``with_repairs`` (0.8.61): then also each member's repairs
         that Apply ran before the batch, newest first."""
 
+        from beatneat.automation.review_runs import ReviewRuns
+
+        runs = ReviewRuns(self)
+        if runs.store.find(operation_id) or runs.is_auto(operation_id):
+            return runs.undo(
+                operation_id,
+                with_repairs=with_repairs,
+                navidrome_write_now=navidrome_write_now,
+                is_cancelled=is_cancelled,
+                progress=progress,
+                begin_write=begin_write,
+            )
+
         executor = BulkMetadataMutationExecutor(
             event_store=BulkFileTransactionEventStore(self.session_factory),
             file_event_store=FileTransactionEventStore(self.session_factory),
@@ -41302,7 +42659,18 @@ class AutomationService(ReviewAlbumArtistRules):
                 operation_kind="review.bulk_undo",
                 moving=bool(moved),
             ) as playlist_carry:
-                result = document(executor.undo(receipt))
+                undone = executor.undo(receipt)
+                result = document(undone)
+                result.update(
+                    playlists_result(
+                        (
+                            edit
+                            for member in receipt.plan.members
+                            for edit in member.manifest.playlist_edits
+                        ),
+                        undone.playlists_left,
+                    )
+                )
                 result["saved_covers_undone"] = jsonable(covers_undone)
                 result.update(
                     self._covers_kept_after_undo(
@@ -41581,6 +42949,7 @@ class AutomationService(ReviewAlbumArtistRules):
         decision: ReviewDecisionRecord | ReviewDecisionValues,
         cleared: Sequence[str],
         *,
+        rules: ReviewAlbumArtistRules | None = None,
         lock_title: bool = False,
         lock_artist: bool = False,
         lock_album: bool = False,
@@ -41625,7 +42994,7 @@ class AutomationService(ReviewAlbumArtistRules):
         title = keep_file_display_spelling(inventory.title, title, spelling) or title
         artist = keep_file_display_spelling(inventory.artist, artist, spelling) or artist
         album = keep_file_display_spelling(inventory.album, album, spelling)
-        album_artist, album_locked, value_convergence = self.plan_album_artist(
+        album_artist, album_locked, value_convergence = (rules or self).plan_album_artist(
             inventory=inventory,
             decision_album=proposed_album,
             album=album,
@@ -41726,6 +43095,7 @@ class AutomationService(ReviewAlbumArtistRules):
         tags_first: bool = True,
         changed_songs: set[Path] | None = None,
         move_folder_rest: bool = False,
+        reads: PartReads | None = None,
     ) -> CollisionSafeMutationManifest:
         source = _absolute(path)
         settings = self._settings()
@@ -41738,13 +43108,19 @@ class AutomationService(ReviewAlbumArtistRules):
             raise ValueError("Choose a backup directory in Safety settings first.")
         backup_root = absolute_path_spelling(settings.backup_directory)
         with self.session_factory() as session:
-            roots = RootRepository(session).list_roots()
-            inventory = InventoryRepository(session).get_by_path(source)
-            review = IdentificationReviewRepository(session, settings=settings)
-            decision = review.get_approved_decision(source, candidate_id)
-            researched = review.get_candidate_release_context(candidate_id)
-            # 0.7.96 part B: the fields the decision clears.
-            cleared = () if decision is None else review.decision_clears(decision.id)
+            if reads is not None:
+                roots = reads.roots
+                inventory = reads.inventory[source]
+                decision = reads.approved.get(candidate_id)
+                researched = reads.contexts.get(candidate_id)
+                cleared = () if decision is None else reads.clears.get(decision.id, ())
+            else:
+                roots = RootRepository(session).list_roots()
+                inventory = InventoryRepository(session).get_by_path(source)
+                review = IdentificationReviewRepository(session, settings=settings)
+                decision = review.get_approved_decision(source, candidate_id)
+                researched = review.get_candidate_release_context(candidate_id)
+                cleared = () if decision is None else review.decision_clears(decision.id)
             classical_tags = (
                 plan_classical_work_tags(session, decision, source)
                 if include_classical_tags and settings.classical_work_tags
@@ -41780,6 +43156,13 @@ class AutomationService(ReviewAlbumArtistRules):
             raise WriteRefusedError(
                 source, WriteRefusal("review_date_reapproval", LEGACY_YEAR_REAPPROVAL)
             )
+        artist_reapproval = (
+            None if lock_artist else self.artist_reapproval(decision, inventory.artist)
+        )
+        if artist_reapproval is not None and not preview_legacy_year:
+            raise WriteRefusedError(
+                source, WriteRefusal("artist_pick_reapproval", artist_reapproval)
+            )
         song, album_locked, value_convergence = self._planned_song_values(
             inventory,
             settings,
@@ -41787,6 +43170,7 @@ class AutomationService(ReviewAlbumArtistRules):
             researched,
             decision,
             cleared,
+            rules=reads.rules if reads else self,
             lock_title=lock_title,
             lock_artist=lock_artist,
             lock_album=lock_album,
@@ -41809,7 +43193,7 @@ class AutomationService(ReviewAlbumArtistRules):
             None
             if "genre" in cleared
             else review_written_genre(
-                self._genre_policy(),
+                reads.policy if reads else self._genre_policy(),
                 decision.proposed_genre,
                 inventory.genre,
                 field_policy=settings.field_policy_genre,
@@ -41840,13 +43224,19 @@ class AutomationService(ReviewAlbumArtistRules):
             # 0.8.37 (part LA): a hidden folder is kept in its visible spelling.
             visible_folders=settings.hidden_folders == "make_visible",
         )
-        target_relative = write_to.relative
+        target_relative = confirmed_name(source, write_to.relative)
         # 0.7.50: the write manages the file's MusicBrainz release identity: the approved
         # candidate's release when the written album is that release, the former release's
         # identifiers removed when the album changes without one, left alone otherwise.
+        from beatneat.audio.release_identity import read_musicbrainz_identifiers
+
         release_identity = plan_write_release_identity(
             self.session_factory,
             source=source,
+            reader=reads.reader_for(source, identity.sha256_hex)
+            if reads
+            else read_musicbrainz_identifiers,
+            evidence=reads.recordings.get(candidate_id) if reads else None,
             candidate_id=candidate_id,
             current_album=inventory.album,
             current_album_artist=inventory.album_artist,
@@ -41974,8 +43364,11 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             # 0.7.97 part A (P3-8, ruling dh): a standardized name another recording
             # or a distinct track of the same album holds is written numbered, not skipped.
-            numbered_name=lambda occupant: self._numbered_on_collision(
-                source, occupant, title=title, album=album, album_artist=album_artist
+            numbered_name=lambda occupant: (
+                not names_are_confirmed()
+                and self._numbered_on_collision(
+                    source, occupant, title=title, album=album, album_artist=album_artist
+                )
             ),
         )
         if (
@@ -42004,6 +43397,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 enabled=settings.playlist_files_follow_changes,
                 search=library_search(self.session_factory, settings),
                 notes=playlist_notes,
+                factory=self.session_factory,
             )
             collision_safe = replace(
                 collision_safe,
@@ -42022,6 +43416,7 @@ class AutomationService(ReviewAlbumArtistRules):
             release_identity=release_identity,
             value_convergence=value_convergence,
             review_date_reapproval=review_date_reapproval,
+            artist_reapproval=artist_reapproval,
             renamed_to_fit=(
                 write_to.fit_document(library_root, collision_safe.manifest.target_path)
                 if collision_safe.manifest.requires_source_removal
@@ -44268,6 +45663,24 @@ class AutomationService(ReviewAlbumArtistRules):
     ) -> dict[str, Any]:
         """The preview of a built cover plan, which is held for its execute (confirmation)."""
 
+        # Check every member of the actual write set, including a cover-only selection.
+        # A scan can prove a tag-only change before the person prepares a new preview.
+        with self.session_factory() as session:
+            records = InventoryRepository(session).get_by_paths(
+                [source.path for source in plan.source_identities]
+            )
+        for source, record in zip(plan.source_identities, records, strict=True):
+            if (
+                record is None
+                or record.status == "unavailable"
+                or (record.size_bytes, record.modified_time_ns)
+                != (source.size_bytes, source.modified_time_ns)
+            ):
+                raise ValueError(
+                    f"{source.path.name}: The file changed since the last scan. "
+                    "Scan it, then check again."
+                )
+
         inspection = inspect_media(plan.source)
         skipped_source = any(
             item["path"] == str(plan.source) and item["reason"] == "unreadable"
@@ -44672,8 +46085,10 @@ class AutomationService(ReviewAlbumArtistRules):
         self,
         albums: object,
         *,
+        selection_id: str | None = None,
         synchronize_plex: bool | None = None,
         transport: str = "call",
+        raise_limits: bool = False,
     ) -> dict[str, Any]:
         """Start a run for the exact set of already-previewed cover writes.
 
@@ -44681,7 +46096,11 @@ class AutomationService(ReviewAlbumArtistRules):
         also when Settings leave it alone (the person asked for it), False never."""
 
         return self._cover_only_runs.start(
-            albums, synchronize_plex=synchronize_plex, transport=transport
+            albums,
+            selection_id=selection_id,
+            synchronize_plex=synchronize_plex,
+            transport=transport,
+            raise_limits=raise_limits,
         )
 
     # -- 0.7.71 (part C): what the desktop shows of a discovery and a held cover plan ------------
@@ -45415,8 +46834,10 @@ class AutomationService(ReviewAlbumArtistRules):
     ) -> dict[str, Any]:
         """Commit one already built immutable artwork plan."""
 
+        from beatneat.db import full_auto_runs
+
         def keeps_backup() -> bool:
-            if retain_backup:
+            if retain_backup or full_auto_runs.active():
                 return True
             if plan.backup_retained is not None:
                 return plan.backup_retained
@@ -45484,6 +46905,7 @@ class AutomationService(ReviewAlbumArtistRules):
         ) as artwork_pool:
             futures = {
                 artwork_pool.submit(
+                    copy_context().run,
                     executor.apply,
                     source=source,
                     artwork=plan.artwork,
@@ -45494,6 +46916,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     cover_marker=plan.cover_marker,
                     # 0.7.92: a re-encoded pin's or a rendition fallback's evidence.
                     reviewed_cover_evidence=_journal_cover_evidence(plan),
+                    selection_id=plan.selection_id,
                     operation_id=parent_operations.get(source),
                     expected_source=(
                         source_identities[source]
@@ -46636,8 +48059,14 @@ class AutomationService(ReviewAlbumArtistRules):
         with self._acoustid_link_lock:
             if self._acoustid_link is None:
                 from beatneat.application.acoustid_link import AcoustIdLinkSession
+                from beatneat.application.lookup_consent import saved_consent
+                from beatneat.application.provider_runtime import create_acoustid_link_gateway
 
-                self._acoustid_link = AcoustIdLinkSession()
+                self._acoustid_link = AcoustIdLinkSession(
+                    gateway_factory=lambda settings: create_acoustid_link_gateway(
+                        settings, saved_consent(self.session_factory, settings)
+                    )
+                )
                 if self._acoustid_link_closed:
                     self._acoustid_link.close()
             return self._acoustid_link
@@ -47009,12 +48438,16 @@ class AutomationService(ReviewAlbumArtistRules):
             if not self.derived_writes_allowed():
                 raise ValueError("Batch measurement needs the inventory writer to be available.")
             scope = TempoKeyScope.model_validate(_object(arguments or {}, "scope"))
-            arguments = TempoKeyBatchOperations(self).arguments_for_measurement(scope)
+            arguments = TempoKeyBatchOperations(self).arguments_for_measurement(
+                scope, for_nightly=scheduled_by == OVERNIGHT_MEASURE
+            )
         if operation == MOOD_BATCH_MEASURE:
             if not self.derived_writes_allowed():
                 raise ValueError("Batch measurement needs the inventory writer to be available.")
             scope = TempoKeyScope.model_validate(_object(arguments or {}, "scope"))
-            arguments = MoodBatchOperations(self).arguments_for_measurement(scope)
+            arguments = MoodBatchOperations(self).arguments_for_measurement(
+                scope, for_nightly=scheduled_by == OVERNIGHT_MEASURE
+            )
         if operation == PLUGIN_RUN:
             arguments = PluginRunOperations(self).arguments_for_submit(arguments or {})
         if operation == RECHECK_START:
@@ -47032,6 +48465,11 @@ class AutomationService(ReviewAlbumArtistRules):
         if operation == TEMPO_KEY_BATCH_EXECUTE:
             confirmation = _required_string(arguments or {}, "confirmation_id")
             arguments = TempoKeyBatchWrite(self).arguments_for_submit(confirmation)
+        if operation == MOOD_BATCH_EXECUTE:
+            confirmation = _required_string(arguments or {}, "confirmation_id")
+            arguments = MoodBatchWrite(self).arguments_for_submit(confirmation)
+        if kind := TAG_BATCH_UNDOS.get(operation):
+            arguments = TagBatchRuns(self, kind).arguments_for_undo(arguments or {})
         if operation == release_fill.PREVIEW:
             if not self.derived_writes_allowed():
                 raise ValueError("The Library writer is needed to preview missing release fields.")
@@ -47064,6 +48502,8 @@ class AutomationService(ReviewAlbumArtistRules):
             values = arguments or {}
             return self.execute_cover_only_batch(
                 values.get("albums"),
+                raise_limits=bool(_optional_bool(values.get("raise_limits"), "raise_limits")),
+                selection_id=_optional_string(values.get("selection_id")),
                 synchronize_plex=_optional_bool(values.get("synchronize_plex"), "synchronize_plex"),
                 transport=transport,
             )
@@ -47079,6 +48519,8 @@ class AutomationService(ReviewAlbumArtistRules):
         request_id: str,
         writer_acquisition: int,
     ) -> dict[str, Any]:
+        from beatneat.automation.desktop_versions import DESKTOP_TOOL_REQUESTS
+
         if operation not in {
             "review.apply.execute",
             "review.apply.bulk_execute",
@@ -47087,12 +48529,15 @@ class AutomationService(ReviewAlbumArtistRules):
             "review.stopped_batch_undo.execute",
             "artwork.undo",
             "review.approve_all.confirmed",
+            *DESKTOP_TOOL_REQUESTS,
         }:
             raise ValueError("This operation is outside the desktop Review run route.")
         from beatneat.automation.writer_permit import WriterPermit
 
         writer = WriterPermit.admit(self)
         if writer is None or writer.acquired_count != writer_acquisition:
+            if operation in DESKTOP_TOOL_REQUESTS:
+                raise ValueError("The program that writes changed. Check again.")
             raise ReviewChanged(
                 "The background server writer changed. Open a fresh Review preview."
             )
@@ -47411,6 +48856,25 @@ class AutomationService(ReviewAlbumArtistRules):
                 roots = RootRepository(session).list_roots()
             if intake_warning := intake_scope_warning(updated, (root.path for root in roots)):
                 warnings.append(intake_warning)
+        extra: dict[str, Any] = {}
+        if conflict_check.introduced:
+            extra["rule_conflicts"] = conflict_check.document()
+        if "sqlite_library" in changes:
+            # 0.7.95: the choice is read before the database opens, so it is also
+            # written beside the database; it applies at the next start.
+            extra["sqlite"] = self._save_sqlite_library_choice(updated.sqlite_library)
+        self._follow_saved_settings(current, updated)
+        return {
+            **updated.model_dump(mode="json"),
+            "warnings": warnings,
+            **({"recovery_limit": recovery_limit} if recovery_limit is not None else {}),
+            **extra,
+        }
+
+    def _follow_saved_settings(self, current: UserSettings, updated: UserSettings) -> None:
+        """What this server keeps ready follows the settings saved now, at once: after
+        ``settings.update`` and (0.9.10) after an imported or named profile."""
+
         if self.update_scheduler is not None and (
             current.update_check_schedule != updated.update_check_schedule
             or current.update_check_releases != updated.update_check_releases
@@ -47430,24 +48894,11 @@ class AutomationService(ReviewAlbumArtistRules):
             and (navidrome_scans := self.media_server_operations.navidrome) is not None
         ):
             navidrome_scans.start()
-        extra: dict[str, Any] = {}
-        if conflict_check.introduced:
-            extra["rule_conflicts"] = conflict_check.document()
-        if "sqlite_library" in changes:
-            # 0.7.95: the choice is read before the database opens, so it is also
-            # written beside the database; it applies at the next start.
-            extra["sqlite"] = self._save_sqlite_library_choice(updated.sqlite_library)
         if self.sqlite_monitor is not None and (
             current.sqlite_auto_update != updated.sqlite_auto_update
             or current.update_check_schedule != updated.update_check_schedule
         ):
             self.sqlite_monitor.wake()
-        return {
-            **updated.model_dump(mode="json"),
-            "warnings": warnings,
-            **({"recovery_limit": recovery_limit} if recovery_limit is not None else {}),
-            **extra,
-        }
 
     # -- 0.8.11: the starting profiles -----------------------
 
@@ -47617,7 +49068,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 "blank_media_fields": settings.plex_empty_field_policy,
             },
             "performance": {
-                "cached_path_identities": len(self._plex_path_cache),
+                "cached_path_identities": len(self._plex_identities or {}),
                 "cached_artwork_fingerprints": len(self._plex_artwork_fingerprint_cache),
                 "cached_provider_artist_cohorts": len(self._provider_artist_alias_cache),
                 "fresh_rating_key_batch_size": 64,
@@ -47828,9 +49279,16 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     def preview_plex_album_consolidation(
-        self, group_ids: Sequence[str], *, scope: str = "group"
+        self,
+        group_ids: Sequence[str],
+        *,
+        scope: str = "group",
+        progress: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
-        return self._plex_album_duplicates().preview(group_ids, scope=scope)
+        return self._plex_album_duplicates().preview(
+            group_ids, scope=scope, progress=progress, is_cancelled=is_cancelled
+        )
 
     def execute_plex_album_consolidation(
         self,
@@ -48737,8 +50195,8 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if not 1 <= limit <= audit.MAX_LIMIT or offset < 0:
             raise ValueError(f"A stale-frames audit page holds 1-{audit.MAX_LIMIT} files.")
-        if paths is not None and not 1 <= len(paths) <= audit.MAX_LIMIT:
-            raise ValueError(f"paths names 1-{audit.MAX_LIMIT} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         wanted = tuple(statuses) if statuses else ("stale", "unreadable")
         unknown = sorted(set(wanted) - set(audit.STALE_FRAME_STATUSES))
         if unknown:
@@ -48796,8 +50254,8 @@ class AutomationService(ReviewAlbumArtistRules):
 
         from beatneat.application import title_repeats
 
-        if paths is not None and not 1 <= len(paths) <= title_repeats.MAX_LIMIT:
-            raise ValueError(f"paths names 1-{title_repeats.MAX_LIMIT} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         return title_repeats.audit(
             self.session_factory,
             paths=None if paths is None else [Path(path).expanduser().absolute() for path in paths],
@@ -48821,8 +50279,8 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if not 1 <= limit <= audit.MAX_LIMIT or offset < 0:
             raise ValueError(f"A track-totals audit page holds 1-{audit.MAX_LIMIT} files.")
-        if paths is not None and not 1 <= len(paths) <= audit.MAX_LIMIT:
-            raise ValueError(f"paths names 1-{audit.MAX_LIMIT} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         items = audit.audit_track_totals(
             self.session_factory,
             paths=None if paths is None else [Path(path).expanduser().absolute() for path in paths],
@@ -49092,10 +50550,12 @@ class AutomationService(ReviewAlbumArtistRules):
         recovery_capacity: bool = True,
         allow_other_albums: bool = False,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
+        chosen: Sequence[ChosenGroup] | None = None,
     ) -> dict[str, Any]:
         """Plan a removal. Desktop browsing can defer capacity checking until confirmation."""
 
         return self._duplicate_copies().preview(
+            chosen=chosen,
             paths=paths,
             group_ids=group_ids,
             synchronize_plex=synchronize_plex,
@@ -49119,8 +50579,10 @@ class AutomationService(ReviewAlbumArtistRules):
         keep: Mapping[str, Path] | None = None,
         allow_other_albums: bool = False,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
+        chosen: Sequence[ChosenGroup] | None = None,
     ) -> dict[str, Any]:
         return self._duplicate_copies().execute(
+            chosen=chosen,
             allow_other_albums=allow_other_albums,
             paths=paths,
             confirmation_id=confirmation_id,
@@ -49390,8 +50852,6 @@ class AutomationService(ReviewAlbumArtistRules):
         ``duplicates_batch_oversized`` and ``duplicates_batch_split_groups`` for this plan.
         """
 
-        from beatneat.automation.batched_operations import MAX_PLANNED_PATHS
-
         group_ids: frozenset[str] | None = None
         if pattern is not None:
             if paths is not None:
@@ -49400,7 +50860,6 @@ class AutomationService(ReviewAlbumArtistRules):
                 pattern=pattern,
                 pilot=pilot,
                 comparison_id=comparison_id,
-                max_paths=MAX_PLANNED_PATHS,
             )
             if not group_ids:
                 return {
@@ -49549,6 +51008,51 @@ class AutomationService(ReviewAlbumArtistRules):
             undo_metadata_carry=undo_metadata_carry,
             synchronize_plex=synchronize_plex,
             retry_refused=retry_refused,
+            is_cancelled=is_cancelled,
+            progress=progress,
+        )
+
+    # -- 0.9.10: the Undo of a restore (automation/restore_undo) ------------------------------
+
+    def preview_recovery_restore_undo(
+        self,
+        *,
+        restore_run_id: str | None = None,
+        synchronize_plex: bool | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Plan the Undo of one restore run (read-only)."""
+
+        from beatneat.automation.restore_undo import RestoreUndoOperations
+
+        return RestoreUndoOperations(self).preview(
+            restore_run_id=restore_run_id,
+            synchronize_plex=synchronize_plex,
+            is_cancelled=is_cancelled,
+            progress=progress,
+        )
+
+    @after_media_write
+    def execute_recovery_restore_undo(
+        self,
+        *,
+        restore_run_id: str,
+        confirmation_id: str,
+        playlist_exception_confirmation_id: str | None = None,
+        synchronize_plex: bool | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Undo exactly the previewed restore."""
+
+        from beatneat.automation.restore_undo import RestoreUndoOperations
+
+        return RestoreUndoOperations(self).execute(
+            restore_run_id=restore_run_id,
+            confirmation_id=confirmation_id,
+            playlist_exception_confirmation_id=playlist_exception_confirmation_id,
+            synchronize_plex=synchronize_plex,
             is_cancelled=is_cancelled,
             progress=progress,
         )
@@ -49911,9 +51415,10 @@ class AutomationService(ReviewAlbumArtistRules):
         )
 
     def _plex_playlists(self) -> PlexPlaylistOperations:
+        from beatneat.automation.playlist_settlements import PlaylistSettlements
         from beatneat.automation.plex_playlist_operations import PlexPlaylistOperations
 
-        return PlexPlaylistOperations(self)
+        return PlexPlaylistOperations(self, PlaylistSettlements(self))
 
     def read_plex_plays(self, *, again: bool = False) -> dict[str, Any]:
         """``plex.plays.read`` (0.8.64): read Plex's plays now, in the background; ``again``:
@@ -49964,9 +51469,10 @@ class AutomationService(ReviewAlbumArtistRules):
         carry_ids: Sequence[str] | None = None,
         successors: Mapping[str, str] | None = None,
         dismiss: Sequence[str] | None = None,
+        settle: str | None = None,
     ) -> dict[str, Any]:
         return self._plex_playlists().preview_run(
-            carry_ids=carry_ids, successors=successors, dismiss=dismiss
+            carry_ids=carry_ids, successors=successors, dismiss=dismiss, settle=settle
         )
 
     def execute_plex_playlist_carry(
@@ -49976,12 +51482,14 @@ class AutomationService(ReviewAlbumArtistRules):
         carry_ids: Sequence[str] | None = None,
         successors: Mapping[str, str] | None = None,
         dismiss: Sequence[str] | None = None,
+        settle: str | None = None,
     ) -> dict[str, Any]:
         return self._plex_playlists().execute_run(
             confirmation_id=confirmation_id,
             carry_ids=carry_ids,
             successors=successors,
             dismiss=dismiss,
+            settle=settle,
         )
 
     # -- 0.8.x (unreleased): Plex ratings and plays follow renamed files -----------------------
@@ -50177,6 +51685,7 @@ class AutomationService(ReviewAlbumArtistRules):
         decided = decided_paths(self.session_factory, normalized_paths=keys)
         return frozenset(key for key in keys if key not in decided)
 
+    @_defer_identity_writes
     def compare_plex(
         self,
         paths: list[Path],
@@ -50186,6 +51695,8 @@ class AutomationService(ReviewAlbumArtistRules):
         allow_catalog_fallback: bool = True,
         allow_title_fallback: bool = False,
         verify_artwork_content: bool = True,
+        _members: SyncMembers | None = None,
+        refresh_catalog: bool = False,
         allow_artist_aliases: bool = True,
         new_items_after: str | None = None,
         pending_discovery: Collection[Path] | None = None,
@@ -50212,10 +51723,19 @@ class AutomationService(ReviewAlbumArtistRules):
             context.catalog_fallback_pending = False
         if new_items_after is None and context is not None:
             new_items_after = context.new_items_after
-        settings, client, mapper = self._configured_plex(validate_connection=True)
+        try:
+            settings, client, mapper = self._configured_plex(validate_connection=True)
+        except ValueError:
+            if _cancel_requested(is_cancelled):
+                return _cancelled_plex_comparison(())
+            raise
+        if is_cancelled is not None and hasattr(client, "with_request_guard"):
+            client = client.with_request_guard(is_cancelled)
         if _cancel_requested(is_cancelled):
             return _cancelled_plex_comparison(())
-        records = self._inventory_records(paths, maximum=100_000)
+        records = self._inventory_records(
+            paths, maximum=_PLEX_SYNC_PART_SIZE if len(paths) <= _PLEX_SYNC_PART_SIZE else None
+        )
         tracker = _PlexProgressTracker(total=len(records) + 1, callback=progress)
         tracker.emit(
             "loading",
@@ -50244,7 +51764,9 @@ class AutomationService(ReviewAlbumArtistRules):
         )
         pending_skipped: set[str] = set()
         ambiguous_paths: set[str] = set()
-        miss_prefix = _plex_cache_configuration_digest(plex_configuration_signature(settings)) + "|"
+        configuration = plex_configuration_signature(settings)
+        digest = _plex_cache_configuration_digest(configuration)
+        miss_prefix = digest + "|"
 
         def report_lookup(completed: int, total: int | None, strategy: str) -> None:
             elapsed = max(0.001, time.monotonic() - lookup_started)
@@ -50267,12 +51789,20 @@ class AutomationService(ReviewAlbumArtistRules):
             )
 
         try:
-            cached_tracks = self._fresh_cached_plex_tracks(
-                client,
-                configuration=plex_configuration_signature(settings),
-                mapped_paths=tuple(mapped.values()),
-                is_cancelled=is_cancelled,
-                distinct_file=distinct_file,
+            if refresh_catalog:
+                self._invalidate_plex_catalog()
+            with self._plex_path_cache_lock:
+                generation = self._catalog_generation
+            cached_tracks = (
+                ()
+                if refresh_catalog
+                else self._fresh_cached_plex_tracks(
+                    client,
+                    configuration=configuration,
+                    mapped_paths=tuple(mapped.values()),
+                    is_cancelled=is_cancelled,
+                    distinct_file=distinct_file,
+                )
             )
             cached_identity_count = len(cached_tracks)
             cached_paths = {
@@ -50283,6 +51813,27 @@ class AutomationService(ReviewAlbumArtistRules):
                 for record in records
                 if _plex_path_key(mapped[str(record.path)]) not in cached_paths
             }
+            recent = None
+            if (
+                unresolved_titles
+                and allow_catalog_fallback
+                # Sync previews share their membership index. Small standalone probes
+                # and post-write polls still need to find changes to existing items.
+                and (_members is not None or len(paths) > _PLEX_INDEXED_PATH_BULK_LIMIT)
+                and new_items_after is None
+                and not pending_keys
+                and not refresh_catalog
+                and callable(getattr(client, "list_tracks_added_after", None))
+            ):
+                with self._plex_path_cache_lock:
+                    snapshot = self._recent_catalog
+                    if (
+                        snapshot is not None
+                        and snapshot.configuration == digest
+                        and time.monotonic() < snapshot.until
+                    ):
+                        recent = snapshot
+                        new_items_after = recent.watermark
             new_item_tracks: tuple[PlexTrack, ...] = ()
             if new_items_after is not None and unresolved_titles:
                 # 0.7.59: the items Plex created since the batch writer started, read once,
@@ -50299,6 +51850,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 else:
                     new_item_listing_pages = listing.pages
                     new_item_listing_complete = listing.complete
+                    if recent is not None and listing.complete:
+                        recent = self._extend_plex_catalog(recent, listing.tracks)
                     new_item_tracks = tuple(
                         resolve_new_item_tracks(unresolved_titles, listing.tracks).values()
                     )
@@ -50312,6 +51865,16 @@ class AutomationService(ReviewAlbumArtistRules):
                     for path, title in unresolved_titles.items()
                     if _plex_path_key(path) not in bound_keys
                 }
+            if recent is not None and new_item_listing_complete:
+                # Only *absent* keys qualify. A stale or differently spelled mapping
+                # still needs the normal exact lookup and distinct-file checks.
+                with self._plex_path_cache_lock:
+                    if self._recent_catalog is recent and time.monotonic() < recent.until:
+                        unresolved_titles = {
+                            path: title
+                            for path, title in unresolved_titles.items()
+                            if _plex_path_key(path) in self._plex_path_cache
+                        }
             if pending_keys:
                 # 0.7.59: just-renamed files Plex has not been asked to scan yet.
                 pending_skipped = {
@@ -50324,14 +51887,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     for path, title in unresolved_titles.items()
                     if _plex_path_key(path) not in pending_skipped
                 }
-            # Production evidence from a 2,700-track correction run showed that pre-emptively
-            # paging the 189,054-track
-            # catalog cost 543 seconds and overflowed the bounded identity cache, which forced a
-            # second full scan. Probe every unresolved physical path through the index first.
-            # ``list_tracks_for_paths`` still owns the safe title/catalog fallbacks for the rare
-            # paths that Plex cannot resolve directly, so correctness is unchanged while the
-            # common case remains proportional to the requested selection.
-            # 0.7.19: a path the full lookup chain recently missed gets the index probe only.
+            # A recent miss without a complete catalog still needs an index query.
             now = time.monotonic()
             with self._plex_catalog_misses_lock:
                 known_missing = {
@@ -50354,21 +51910,42 @@ class AutomationService(ReviewAlbumArtistRules):
                 for path, title in unresolved_titles.items()
                 if path not in known_missing
             }
-            if len(targeted_titles) > _PLEX_INDEXED_PATH_BULK_LIMIT and allow_catalog_fallback:
-                # Production telemetry measured roughly four one-path index probes per second,
-                # while one bounded catalog pass resolves any number of requested paths. Once
-                # the unresolved set crosses this break-even ceiling, page the catalog once and
-                # retain only exact physical-path matches instead of scheduling hours of probes.
+            read = catalog.CatalogRead(
+                digest, time.time() + _PLEX_PATH_IDENTITY_CACHE_SECONDS, targeted_titles
+            )
+            if refresh_catalog or (
+                len(targeted_titles) > _PLEX_INDEXED_PATH_BULK_LIMIT and allow_catalog_fallback
+            ):
                 catalog_path_query_count = len(targeted_titles)
-                targeted_tracks = client.list_tracks(
+                options: dict[str, Any] = {}
+                if _callable_accepts(client.list_tracks, "catalog_page"):
+                    options["catalog_page"] = read.page
+                returned = client.list_tracks(
                     settings.plex_library_key or "",
-                    wanted_paths=set(targeted_titles),
+                    wanted_paths=None,
                     is_cancelled=is_cancelled,
                     progress=report_lookup,
+                    **options,
                 )
-                catalog_identities_indexed = len(targeted_tracks)
+                if _cancel_requested(is_cancelled):
+                    return _cancelled_plex_comparison(())
+                if not read.started:
+                    # Clients without a streaming observer return the full listing.
+                    read.page(returned, True)
+                if not read.complete:
+                    raise PlexIntegrationError("Plex returned an invalid track response.")
+                targeted_tracks = tuple(read.matches.values())
+                ambiguous_paths.update(
+                    normalize_plex_path(path)
+                    for key, path in read.wanted.items()
+                    if key in read.ambiguous
+                )
             else:
                 indexed_path_query_count = len(targeted_titles)
+                if allow_catalog_fallback and _callable_accepts(
+                    client.list_tracks_for_paths, "catalog_page"
+                ):
+                    ambiguity["catalog_page"] = read.page
                 targeted_tracks = (
                     client.list_tracks_for_paths(
                         settings.plex_library_key or "",
@@ -50383,6 +51960,23 @@ class AutomationService(ReviewAlbumArtistRules):
                     if targeted_titles
                     else ()
                 )
+            if read.complete and not _cancel_requested(is_cancelled):
+                catalog_identities_indexed = len(read.entries)
+                with self._plex_path_cache_lock:
+                    current = generation == self._catalog_generation
+                    if current:
+                        self._plex_identities = read.entries
+                        self._plex_path_cache_swept = True
+                        self._recent_catalog = (
+                            catalog.RecentCatalog(
+                                digest, time.monotonic() + catalog.RECENT_SECONDS, str(read.highest)
+                            )
+                            if read.reusable and not read.ambiguous
+                            else None
+                        )
+                if current:
+                    self._persist_plex_path_identity_cache()
+            ambiguity.pop("catalog_page", None)
             memo_tracks = (
                 client.list_tracks_for_paths(
                     settings.plex_library_key or "",
@@ -50403,7 +51997,11 @@ class AutomationService(ReviewAlbumArtistRules):
                 distinct_file=distinct_file,
             )
         except PlexIntegrationError as exc:
+            if _cancel_requested(is_cancelled):
+                return _cancelled_plex_comparison(())
             raise ValueError(str(exc)) from exc
+        if _cancel_requested(is_cancelled):
+            return _cancelled_plex_comparison(())
         tracker.advance(
             "matching",
             f"Plex returned {plural(len(tracks), 'exact path match', 'exact path matches')}",
@@ -50431,7 +52029,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         self._plex_catalog_misses.pop(miss_key, None)
                     else:
                         self._plex_catalog_misses[miss_key] = expires_at
-                if len(self._plex_catalog_misses) > 100_000:
+                if len(self._plex_catalog_misses) > catalog.MAX_IDENTITIES:
                     now = time.monotonic()
                     self._plex_catalog_misses = {
                         key: expiry
@@ -50439,6 +52037,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         if expiry > now
                     }
         poster_findings: dict[str, dict[str, Any]] = {}
+        other_covers: dict[str, dict[str, Any]] = {}
         if verify_artwork_content:
             artwork_equivalence, artwork_performance, poster_findings = (
                 self._plex_artwork_equivalence(
@@ -50446,7 +52045,23 @@ class AutomationService(ReviewAlbumArtistRules):
                     records=records,
                     mapped=mapped,
                     tracks_by_path=tracks_by_path,
+                    is_cancelled=is_cancelled,
                 )
+            )
+            if _cancel_requested(is_cancelled):
+                return _cancelled_plex_comparison(())
+            # 0.9.10: one cover for each album, by the same rule in every comparison.
+            other_covers = settle_album_covers(
+                self,
+                client,
+                mapper,
+                records=records,
+                mapped=mapped,
+                tracks_by_path=tracks_by_path,
+                equivalence=artwork_equivalence,
+                findings=poster_findings,
+                is_cancelled=is_cancelled,
+                index=_members or SyncMembers(settings.plex_library_key or "", is_cancelled),
             )
         else:
             artwork_equivalence = {}
@@ -50478,6 +52093,7 @@ class AutomationService(ReviewAlbumArtistRules):
             except Exception as exc:  # the check is advisory; the comparison stands
                 folder_art_performance = {"failed": True, "message": str(exc) or type(exc).__name__}
         comparisons: list[dict[str, Any]] = []
+        own_artist_names: list[str] = []
         reported = 0
         ambiguous_keys = {_plex_path_key(path) for path in ambiguous_paths}
         # A song whose original release is a soundtrack or compilation keeps "Various Artists"
@@ -50609,6 +52225,10 @@ class AutomationService(ReviewAlbumArtistRules):
                     **poster_missing_argument,
                 )
             item: dict[str, Any] = document(comparison)
+            if "album_artist" in comparison.differences and plex_read_the_file(
+                record, matched_track
+            ):
+                own_artist_names.append(str(record.path))
             if comparison.status == "not_in_plex":
                 # 0.9.7: why Plex has no item for this file: none, more than one, or one whose
                 # path is another file's (``plex_attention`` words each).
@@ -50659,10 +52279,10 @@ class AutomationService(ReviewAlbumArtistRules):
                 # album needs one (nothing to upload), otherwise the cover is uploaded.
                 item["folder_art_override"] = folder_art_override
                 item["needs_cover"] = not record.artwork_count
+            if (album_has := other_covers.get(str(record.path))) is not None:
+                leave_album_cover(item, album_has)
             if matched_track is not None:
-                item["artwork_rating_key"] = (
-                    matched_track.parent_rating_key or matched_track.rating_key
-                )
+                item["artwork_rating_key"] = matched_track.parent_rating_key
                 item["artist_rating_key"] = matched_track.artist_rating_key
                 item["plex_artwork_path"] = matched_track.artwork_path
             elif _plex_path_key(plex_path) in pending_skipped:
@@ -50673,7 +52293,12 @@ class AutomationService(ReviewAlbumArtistRules):
                     "after the targeted scan."
                 )
             # 0.9.9: what of this track had no answer, so that nothing calls it a match.
-            if unread := item_not_compared(record.status, item, covers=verify_artwork_content):
+            if unread := item_not_compared(
+                record.status,
+                item,
+                covers=verify_artwork_content,
+                error_message=getattr(record, "error_message", None),
+            ):
                 item["not_compared"] = unread
             comparisons.append(item)
             if index == len(records) or index - reported >= 250:
@@ -50726,9 +52351,41 @@ class AutomationService(ReviewAlbumArtistRules):
             # 0.7.43: compared tracks whose mixed-album folder lends its folder art to every
             # album in it, and posters that are such a folder image.
             "folder_art_attention": folder_art_attention,
+            # 0.9.10: files that Plex has read as they are and lists under another album artist.
+            "own_artist_names": own_artist_names,
             "folder_art_override_count": len(folder_art_overrides),
             "folder_art_performance": folder_art_performance,
         }
+
+    def _extend_plex_catalog(
+        self, recent: catalog.RecentCatalog, tracks: Sequence[PlexTrack]
+    ) -> catalog.RecentCatalog | None:
+        if not tracks:
+            return recent
+        delta = catalog.CatalogRead(
+            recent.configuration, time.time() + _PLEX_PATH_IDENTITY_CACHE_SECONDS, ()
+        )
+        delta.page(tracks, True)
+        with self._plex_path_cache_lock:
+            if self._recent_catalog is not recent:
+                return None
+            cache = self._plex_path_cache
+            if (
+                not delta.reusable
+                or delta.ambiguous
+                or len(cache) + len(delta.entries) > catalog.MAX_IDENTITIES
+                or any(
+                    key in cache and cache[key].rating_key != row.rating_key
+                    for key, row in delta.entries.items()
+                )
+            ):
+                self._recent_catalog = None
+                return None
+            cache.update(delta.entries)
+            updated = replace(recent, watermark=str(delta.highest))
+            self._recent_catalog = updated
+        self._persist_plex_path_identity_cache()
+        return updated
 
     def _cached_plex_identity_tracks(
         self,
@@ -50774,26 +52431,28 @@ class AutomationService(ReviewAlbumArtistRules):
         wanted = {_plex_path_key(path): path for path in mapped_paths}
         cache_changed = False
         with self._plex_path_cache_lock:
-            previous_count = len(self._plex_path_cache)
-            self._plex_path_cache = {
-                key: value
-                for key, value in self._plex_path_cache.items()
-                if value.expires_at > now and value.configuration_digest == configuration_digest
-            }
-            cache_changed = len(self._plex_path_cache) != previous_count
+            if self._recent_catalog and self._recent_catalog.configuration != configuration_digest:
+                self._recent_catalog = None
             sweep = distinct_file is not None and not self._plex_path_cache_swept
             if sweep:
                 self._plex_path_cache_swept = True
         if sweep and distinct_file is not None:
             cache_changed = self._drop_cross_file_plex_identities(distinct_file) or cache_changed
         with self._plex_path_cache_lock:
-            entries = {
-                key: self._plex_path_cache[key]
-                for key in wanted
-                if key in self._plex_path_cache
-                and normalize_plex_path(self._plex_path_cache[key].mapped_path)
-                == normalize_plex_path(wanted[key])
-            }
+            cache = self._plex_path_cache
+            entries: dict[str, _PlexPathIdentityCacheEntry] = {}
+            for key, path in wanted.items():
+                entry = cache.get(key)
+                if entry is None:
+                    continue
+                if entry.expires_at <= now or entry.configuration_digest != configuration_digest:
+                    cache.pop(key)
+                    self._recent_catalog = None
+                    cache_changed = True
+                elif entry.mapped_path == path or normalize_plex_path(
+                    entry.mapped_path
+                ) == normalize_plex_path(path):
+                    entries[key] = entry
         if cache_changed:
             self._persist_plex_path_identity_cache()
         if not entries:
@@ -50808,8 +52467,10 @@ class AutomationService(ReviewAlbumArtistRules):
             )
         except PlexIntegrationError:
             with self._plex_path_cache_lock:
+                self._recent_catalog = None
                 for key in entries:
-                    self._plex_path_cache.pop(key, None)
+                    if self._plex_path_cache.get(key) is entries[key]:
+                        self._plex_path_cache.pop(key)
             self._persist_plex_path_identity_cache()
             return ()
         by_rating_key = {track.rating_key: track for track in fresh}
@@ -50821,10 +52482,14 @@ class AutomationService(ReviewAlbumArtistRules):
                 track is None
                 or _plex_path_key(entry.mapped_path) != key
                 or not any(
-                    _plex_path_key(path) == _plex_path_key(entry.plex_item_path)
+                    (
+                        path == entry.plex_item_path
+                        or _plex_path_key(path) == _plex_path_key(entry.plex_item_path)
+                    )
                     and plex_paths_equivalent(wanted[key], path)
                     and (
                         distinct_file is None
+                        or path == wanted[key]
                         or normalize_plex_path(path) == normalize_plex_path(wanted[key])
                         or not distinct_file(wanted[key], path)
                     )
@@ -50842,8 +52507,10 @@ class AutomationService(ReviewAlbumArtistRules):
             )
         if stale:
             with self._plex_path_cache_lock:
+                self._recent_catalog = None
                 for key in stale:
-                    self._plex_path_cache.pop(key, None)
+                    if self._plex_path_cache.get(key) is entries[key]:
+                        self._plex_path_cache.pop(key)
             self._persist_plex_path_identity_cache()
         return tuple(resolved)
 
@@ -50854,7 +52521,8 @@ class AutomationService(ReviewAlbumArtistRules):
             folded = [
                 (key, entry)
                 for key, entry in self._plex_path_cache.items()
-                if normalize_plex_path(entry.mapped_path)
+                if entry.mapped_path != entry.plex_item_path
+                and normalize_plex_path(entry.mapped_path)
                 != normalize_plex_path(entry.plex_item_path)
             ]
         cross_file = [
@@ -50898,6 +52566,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     if plex_paths_equivalent(mapped_path, path)
                     and (
                         distinct_file is None
+                        or path == mapped_path
                         or normalize_plex_path(path) == normalize_plex_path(mapped_path)
                         or not distinct_file(mapped_path, path)
                     )
@@ -50908,16 +52577,24 @@ class AutomationService(ReviewAlbumArtistRules):
         with self._plex_path_cache_lock:
             for track, mapped_path, compatible_paths in mapped_candidates:
                 mapped_key = _plex_path_key(mapped_path)
-                plex_item_path = next(
-                    (
-                        path
-                        for path in compatible_paths
-                        if normalize_plex_path(path) == normalize_plex_path(mapped_path)
-                    ),
-                    next(
-                        (path for path in compatible_paths if _plex_path_key(path) == mapped_key),
-                        compatible_paths[0],
-                    ),
+                plex_item_path = (
+                    mapped_path
+                    if mapped_path in compatible_paths
+                    else next(
+                        (
+                            path
+                            for path in compatible_paths
+                            if normalize_plex_path(path) == normalize_plex_path(mapped_path)
+                        ),
+                        next(
+                            (
+                                path
+                                for path in compatible_paths
+                                if _plex_path_key(path) == mapped_key
+                            ),
+                            compatible_paths[0],
+                        ),
+                    )
                 )
                 entry = _PlexPathIdentityCacheEntry(
                     expires_at=expires_at,
@@ -50928,7 +52605,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     parent_rating_key=track.parent_rating_key,
                 )
                 previous = self._plex_path_cache.get(mapped_key)
-                # 0.7.59: the file (100,000 identities, about 35 MB on production) is written
+                # 0.7.59: the identity cache is written
                 # only when an identity is new or changed, or its expiry is a day stale; it was
                 # rewritten by every comparison, dozens of times per batch sync. An identity
                 # confirmed again unchanged keeps its entry (and expiry) until then.
@@ -50940,13 +52617,13 @@ class AutomationService(ReviewAlbumArtistRules):
                     continue
                 changed = True
                 self._plex_path_cache[mapped_key] = entry
-            if len(self._plex_path_cache) > 100_000:
-                newest = sorted(
-                    self._plex_path_cache.items(),
-                    key=lambda item: item[1].expires_at,
-                    reverse=True,
-                )[:100_000]
-                self._plex_path_cache = dict(newest)
+            if len(self._plex_path_cache) > catalog.MAX_IDENTITIES:
+                self._recent_catalog = None
+                # Evict a small block so the next insertion doesn't sort the whole cache.
+                oldest = iter(self._plex_path_cache)
+                discard = len(self._plex_path_cache) - catalog.MAX_IDENTITIES + 1024
+                for key in [next(oldest) for _ in range(min(discard, len(self._plex_path_cache)))]:
+                    self._plex_path_cache.pop(key)
                 changed = True
         if changed:
             self._persist_plex_path_identity_cache()
@@ -50958,6 +52635,7 @@ class AutomationService(ReviewAlbumArtistRules):
         records: list[Any],
         mapped: dict[str, str],
         tracks_by_path: dict[str, PlexTrack],
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[dict[str, bool | None], dict[str, object], dict[str, dict[str, Any]]]:
         """Compare covers with incremental fingerprints and bounded worker memory.
 
@@ -51007,53 +52685,7 @@ class AutomationService(ReviewAlbumArtistRules):
             )
 
         now = time.time()
-        local_keys = {
-            str(record.path): _local_artwork_fingerprint_key(record) for record in eligible
-        }
-        local_hashes: dict[str, str | None] = {}
-        with self._plex_artwork_fingerprint_cache_lock:
-            for source_path, cache_key in local_keys.items():
-                cached = self._plex_artwork_fingerprint_cache.get(cache_key)
-                if cached is not None and cached.expires_at > now:
-                    local_hashes[source_path] = cached.fingerprint
-        uncached_local = [record for record in eligible if str(record.path) not in local_hashes]
-        if uncached_local:
-            with ThreadPoolExecutor(
-                max_workers=min(8, len(uncached_local)), thread_name_prefix="plex-local-art"
-            ) as executor:
-                local_jobs = {
-                    executor.submit(_media_artwork_fingerprint_and_size, record.path): str(
-                        record.path
-                    )
-                    for record in uncached_local
-                }
-                for local_future in as_completed(local_jobs):
-                    source_path = local_jobs[local_future]
-                    try:
-                        local_hashes[source_path], local_size = local_future.result()
-                    except (OSError, RuntimeError, ValueError):
-                        local_hashes[source_path], local_size = None, None
-                    if local_size is not None:
-                        # 0.8.1: the cover's size, for plex_check_poster_size.
-                        with self._plex_artwork_fingerprint_cache_lock:
-                            self._plex_artwork_sizes["local:" + local_keys[source_path]] = (
-                                local_size
-                            )
-            with self._plex_artwork_fingerprint_cache_lock:
-                for record in uncached_local:
-                    source_path = str(record.path)
-                    fingerprint = local_hashes.get(source_path)
-                    self._plex_artwork_fingerprint_cache[local_keys[source_path]] = (
-                        _PlexArtworkFingerprintCacheEntry(
-                            expires_at=(
-                                time.time() + 30 * 24 * 60 * 60
-                                if fingerprint is not None
-                                else time.time() + 15 * 60
-                            ),
-                            fingerprint=fingerprint,
-                        )
-                    )
-
+        local_hashes, uncached_local = self._local_cover_fingerprints(eligible)
         artwork_paths = tuple(
             dict.fromkeys(
                 cast(str, tracks_by_path[_plex_path_key(mapped[str(record.path)])].artwork_path)
@@ -51069,17 +52701,34 @@ class AutomationService(ReviewAlbumArtistRules):
         uncached = [path for path in artwork_paths if path not in remote_hashes]
         if uncached:
             fetched: dict[str, Any] = {}
+
+            def fetch(path: str) -> Any:
+                if _cancel_requested(is_cancelled):
+                    return None
+                return _plex_poster_fetch(client, path)
+
             with ThreadPoolExecutor(
-                max_workers=min(8, len(uncached)), thread_name_prefix="plex-remote-art"
+                max_workers=1 if is_cancelled else min(8, len(uncached)),
+                thread_name_prefix="plex-remote-art",
             ) as executor:
                 remote_jobs = {
-                    executor.submit(_plex_poster_fetch, client, path): path for path in uncached
+                    executor.submit(fetch, path): path
+                    for path in uncached
+                    if not _cancel_requested(is_cancelled)
                 }
                 for remote_future in as_completed(remote_jobs):
+                    if _cancel_requested(is_cancelled):
+                        for pending in remote_jobs:
+                            pending.cancel()
+                        break
                     try:
                         fetched[remote_jobs[remote_future]] = remote_future.result()
                     except (PlexIntegrationError, OSError, RuntimeError, ValueError):
                         fetched[remote_jobs[remote_future]] = None
+            # A cancelled read is no evidence about the poster. In particular it must
+            # not poison the next comparison's negative cache.
+            if _cancel_requested(is_cancelled):
+                return {}, {}, {}
             # In the paths' order, whatever order the fetches finished in.
             for path in uncached:
                 outcome = fetched.get(path)
@@ -51153,8 +52802,8 @@ class AutomationService(ReviewAlbumArtistRules):
             result,
             {
                 "eligible_track_count": len(eligible),
-                "local_cache_hits": len(eligible) - len(uncached_local),
-                "local_fingerprints_computed": len(uncached_local),
+                "local_cache_hits": len(eligible) - uncached_local,
+                "local_fingerprints_computed": uncached_local,
                 "remote_cache_hits": len(artwork_paths) - len(uncached),
                 "remote_fingerprints_computed": len(uncached),
                 "elapsed_seconds": round(time.monotonic() - started, 3),
@@ -51162,6 +52811,67 @@ class AutomationService(ReviewAlbumArtistRules):
             },
             findings,
         )
+
+    def _local_cover_fingerprints(
+        self, records: Sequence[Any]
+    ) -> tuple[dict[str, str | None], int]:
+        """{file: fingerprint of its embedded cover}, and how many of them were read just now."""
+
+        now = time.time()
+        local_keys = {
+            str(record.path): _local_artwork_fingerprint_key(record) for record in records
+        }
+        local_hashes: dict[str, str | None] = {}
+        with self._plex_artwork_fingerprint_cache_lock:
+            for source_path, cache_key in local_keys.items():
+                cached = self._plex_artwork_fingerprint_cache.get(cache_key)
+                if cached is not None and cached.expires_at > now:
+                    local_hashes[source_path] = cached.fingerprint
+        uncached_local = [record for record in records if str(record.path) not in local_hashes]
+        if uncached_local:
+            with ThreadPoolExecutor(
+                max_workers=min(8, len(uncached_local)), thread_name_prefix="plex-local-art"
+            ) as executor:
+                local_jobs = {
+                    executor.submit(_media_artwork_fingerprint_and_size, record.path): str(
+                        record.path
+                    )
+                    for record in uncached_local
+                }
+                for local_future in as_completed(local_jobs):
+                    source_path = local_jobs[local_future]
+                    try:
+                        local_hashes[source_path], local_size = local_future.result()
+                    except (OSError, RuntimeError, ValueError):
+                        local_hashes[source_path], local_size = None, None
+                    if local_size is not None:
+                        # 0.8.1: the cover's size, for plex_check_poster_size.
+                        with self._plex_artwork_fingerprint_cache_lock:
+                            self._plex_artwork_sizes["local:" + local_keys[source_path]] = (
+                                local_size
+                            )
+            with self._plex_artwork_fingerprint_cache_lock:
+                for record in uncached_local:
+                    source_path = str(record.path)
+                    fingerprint = local_hashes.get(source_path)
+                    self._plex_artwork_fingerprint_cache[local_keys[source_path]] = (
+                        _PlexArtworkFingerprintCacheEntry(
+                            expires_at=(
+                                time.time() + 30 * 24 * 60 * 60
+                                if fingerprint is not None
+                                else time.time() + 15 * 60
+                            ),
+                            fingerprint=fingerprint,
+                        )
+                    )
+        return local_hashes, len(uncached_local)
+
+    def _known_poster_fingerprint(self, artwork_path: str | None) -> str | None:
+        """The fingerprint of a Plex cover that a comparison has just read."""
+
+        with self._plex_artwork_fingerprint_cache_lock:
+            known = self._plex_artwork_fingerprint_cache.get(artwork_path or "")
+        return None if known is None else known.fingerprint
 
     def _local_cover_size(
         self, record: Any, image_size: Callable[[bytes], tuple[int, int] | None]
@@ -51325,6 +53035,80 @@ class AutomationService(ReviewAlbumArtistRules):
                 "cached_artist_cohorts": len(self._provider_artist_alias_cache),
             }
 
+    def _compare_plex_sync_parts(self, paths: list[Path], **options: Any) -> dict[str, Any]:
+        """Bound intermediate metadata. Only the joined, ordered scope can be confirmed."""
+        if len(paths) <= _PLEX_SYNC_PART_SIZE:
+            return self.compare_plex(paths, **options)
+        if len({normalize_path(_absolute(path)) for path in paths}) != len(paths):
+            raise ValueError("Selection paths must be distinct.")
+        cancelled = options.get("is_cancelled")
+        progress = options.pop("progress", None)
+        items: list[dict[str, Any]] = []
+        names: list[str] = []
+        events: list[dict[str, Any]] = []
+        event_count = 0
+        lookup: dict[str, Any] = {}
+        with self.plex_sync_comparison():
+            for start in range(0, len(paths), _PLEX_SYNC_PART_SIZE):
+                if _cancel_requested(cancelled):
+                    return _cancelled_plex_comparison(())
+                batch = paths[start : start + _PLEX_SYNC_PART_SIZE]
+
+                def report(
+                    done: int,
+                    total: int,
+                    message: str,
+                    *,
+                    offset: int = start,
+                    size: int = len(batch),
+                ) -> None:
+                    if progress is not None:
+                        progress(
+                            offset + min(size, done * size // max(1, total)), len(paths), message
+                        )
+
+                result = self.compare_plex(
+                    batch, **options, progress=report if progress is not None else None
+                )
+                options["refresh_catalog"] = False
+                if result.get("cancelled") or _cancel_requested(cancelled):
+                    return _cancelled_plex_comparison(())
+                rows = result["items"]
+                if len(rows) != len(batch) or any(
+                    normalize_path(row["source_path"]) != normalize_path(_absolute(path))
+                    for row, path in zip(rows, batch, strict=True)
+                ):
+                    from beatneat.ui.messages_tools_plex import PLEX_SYNC_INCOMPLETE
+
+                    raise ValueError(PLEX_SYNC_INCOMPLETE())
+                items.extend(rows)
+                names.extend(result.get("own_artist_names", ()))
+                event_count += result["progress_event_count"]
+                events.extend(result["progress_events"])
+                for key, value in result.get("lookup_performance", {}).items():
+                    if key == "new_item_listing_complete":
+                        if value is not None:
+                            lookup[key] = value and lookup.get(key, True)
+                    elif isinstance(value, (int, float)):
+                        lookup[key] = lookup.get(key, 0) + value
+        return {
+            "items": items,
+            "count": len(items),
+            "cancelled": False,
+            "counts": {
+                state: sum(item["status"] == state for item in items)
+                for state in ("synchronized", "different", "not_in_plex")
+            },
+            "source_of_truth": "current media file metadata",
+            "own_artist_names": names,
+            "progress_events": events,
+            "progress_event_count": event_count,
+            "lookup_performance": lookup,
+            "folder_art_attention": self._folder_art().attention_for_paths(paths, label="compared")
+            if options.get("verify_artwork_content", True)
+            else None,
+        }
+
     def preview_plex_sync(
         self,
         paths: list[Path],
@@ -51337,6 +53121,8 @@ class AutomationService(ReviewAlbumArtistRules):
         pending_discovery: Collection[Path] | None = None,
         automatic_followup: bool = False,
         check_catalog: bool = False,
+        refresh_catalog: bool = False,
+        _display_only: bool = False,
     ) -> dict[str, Any]:
         """Preview one exact Plex synchronization (read-only for media, database and Plex).
 
@@ -51353,21 +53139,44 @@ class AutomationService(ReviewAlbumArtistRules):
         settings, client, mapper = self._configured_plex()
         if _cancel_requested(is_cancelled):
             return _cancelled_plex_preview()
-        records = self._inventory_records(paths, maximum=100_000)
+        if is_cancelled is not None and hasattr(client, "with_request_guard"):
+            client = client.with_request_guard(is_cancelled)
+        sources: list[dict[str, str | int]] = []
+        if not paths:
+            raise ValueError("Choose at least one file.")
+        for start in range(0, len(paths), _PLEX_SYNC_PART_SIZE):
+            if _cancel_requested(is_cancelled):
+                return _cancelled_plex_preview()
+            sources.extend(
+                {
+                    "path": str(record.path),
+                    "size_bytes": record.size_bytes,
+                    "modified_time_ns": record.modified_time_ns,
+                }
+                for record in self._inventory_records(
+                    paths[start : start + _PLEX_SYNC_PART_SIZE], maximum=_PLEX_SYNC_PART_SIZE
+                )
+            )
         pending = _plex_pending_discovery(
             pending_discovery, paths=paths, scan_roots=scan_roots, scan_required=scan_required
         )
-        comparison = self.compare_plex(
+        members = SyncMembers(settings.plex_library_key or "", is_cancelled)
+        comparison = self._compare_plex_sync_parts(
             paths,
+            _members=members,
+            refresh_catalog=refresh_catalog,
             is_cancelled=is_cancelled,
             progress=progress,
             allow_catalog_fallback=(check_catalog or not automatic_followup)
-            and not (scan_required and scan_roots is not None),
+            and (
+                not (scan_required and scan_roots is not None)
+                or (not automatic_followup and len(paths) > _PLEX_INDEXED_PATH_BULK_LIMIT)
+            ),
             allow_title_fallback=automatic_followup,
             new_items_after=new_items_after,
             pending_discovery=pending,
         )
-        if comparison.get("cancelled") is True:
+        if comparison.get("cancelled") is True or _cancel_requested(is_cancelled):
             return _cancelled_plex_preview()
         comparison_counts = cast(dict[str, int], comparison["counts"])
         unmatched_count = comparison_counts.get("not_in_plex", 0)
@@ -51385,13 +53194,13 @@ class AutomationService(ReviewAlbumArtistRules):
                 for item in comparison_items
                 if item.get("status") == "not_in_plex" and item.get("source_path")
             ]
-            affected_paths = unmatched_paths or [record.path for record in records]
+            affected_paths = unmatched_paths or [Path(str(source["path"])) for source in sources]
             effective_scan_roots = list(
                 _narrow_scan_roots([path.parent for path in affected_paths])
             )
         selected_roots = (
             self._plex_scan_roots(
-                records,
+                [Path(str(source["path"])) for source in sources],
                 settings=settings,
                 explicit_roots=effective_scan_roots,
             )
@@ -51408,18 +53217,11 @@ class AutomationService(ReviewAlbumArtistRules):
                 "windows_root": settings.plex_windows_root,
                 "plex_root": settings.plex_server_root,
             },
-            "sources": [
-                {
-                    "path": str(record.path),
-                    "size_bytes": record.size_bytes,
-                    "modified_time_ns": record.modified_time_ns,
-                }
-                for record in records
-            ],
+            "sources": sources,
             "target_directories": directories,
             "scan_roots": [str(root) for root in selected_roots],
             "scan_required": effective_scan_required,
-            # 0.7.69: sibling folders are scanned through their shared parent (execute plans it).
+            # Only unrestricted background work can group siblings under their parent.
             "scan_parent_policy": {
                 "min_siblings": settings.plex_scan_parent_min_siblings,
                 "max_subfolders": settings.plex_scan_parent_max_subfolders,
@@ -51438,7 +53240,9 @@ class AutomationService(ReviewAlbumArtistRules):
             scope["automatic_followup"] = True
         if check_catalog:
             scope["check_catalog"] = True
-        preview_id = _confirmation_digest(_plex_confirmation_scope(scope))
+        # A page of a longer comparison cannot authorize a send. The worker requests
+        # one exact preview for the selected paths after the person finishes choosing.
+        preview_id = "" if _display_only else _plex_confirmation_digest(scope)
         result = {
             "preview": scope,
             "preview_id": preview_id,
@@ -51446,9 +53250,7 @@ class AutomationService(ReviewAlbumArtistRules):
             "effect": (
                 (
                     "Scan each selected library root at most once, directly update and lock exact "
-                    "changed Plex fields, then verify convergence. If a targeted refresh is "
-                    "rejected or remains unresolved after bounded retries, request one full "
-                    "music-library scan as a bounded fallback. "
+                    "changed Plex fields, then verify convergence. "
                     if effective_scan_required
                     else "Every selected physical path already matched. Directly update and lock "
                     "only changed Plex fields, then verify convergence without a library scan. "
@@ -51456,9 +53258,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 + "Media files and Plex library-wide preferences remain unchanged."
                 if settings.plex_refresh_metadata
                 else "Scan each selected library root at most once when required and verify the "
-                "comparison. If a targeted refresh is rejected or remains unresolved after "
-                "bounded retries, request one full music-library scan as a bounded fallback. "
-                "Direct metadata reconciliation is disabled in "
+                "comparison. Direct metadata reconciliation is disabled in "
                 "Settings; media files and Plex library-wide preferences remain unchanged."
             ),
             "progress_events": comparison["progress_events"],
@@ -51489,8 +53289,33 @@ class AutomationService(ReviewAlbumArtistRules):
             result["artist_container_checks"], unread_artists = self._plex_artist_container_plan(
                 client, items, is_cancelled=is_cancelled
             )
+            if _cancel_requested(is_cancelled):
+                return _cancelled_plex_preview()
+            # 0.9.10: the album artists that only a repair of the artist in Plex can change.
+            result["plex_artist_changes"] = artist_item_changes(
+                self,
+                client,
+                mapper,
+                library_key=settings.plex_library_key or "",
+                items=items,
+                checks=result["artist_container_checks"],
+                members=members,
+                own_names=frozenset(comparison.get("own_artist_names") or ()),
+                is_cancelled=is_cancelled,
+            )
+            # 0.9.10: the album already in Plex that a song joins with its new album or artist.
+            # The page says it in the song's row, so whoever confirms the row confirms the album.
+            result["album_joins"] = joined_albums(result)
             # 0.9.9: what the comparison has no answer about (``plex_sync_coverage``).
             result["not_compared"] = not_compared(items, artists=unread_artists)
+        if _cancel_requested(is_cancelled):
+            return _cancelled_plex_preview()
+        if _display_only:
+            del result["confirmation_id"], result["preview_id"]
+            return result
+        if len(paths) > _PLEX_SYNC_PART_SIZE:
+            # Recheck the full scope on execute instead of pinning a second copy in memory.
+            return result
         self._store_plex_preview(
             result,
             paths=paths,
@@ -51554,6 +53379,7 @@ class AutomationService(ReviewAlbumArtistRules):
                             InventoryRecordModel.review_state == "not_ready",
                             InventoryRecordModel.unresolved_reason
                             == PROVIDER_MATCHES_CURRENT_TAGS_REASON,
+                            *library_files(session),
                         )
                         .order_by(InventoryRecordModel.normalized_path)
                         .limit(100_001)
@@ -51689,43 +53515,20 @@ class AutomationService(ReviewAlbumArtistRules):
         self, result: dict[str, Any], roots: Sequence[Path]
     ) -> dict[str, Any]:
         """0.9.9: ``result`` with what a comparison or an update of these saved folders leaves out:
-        files that the last scan did not find, and folders no scan read whole by today's rules."""
+        files that the last scan did not find or could not reach, and folders no scan read whole by
+        today's rules."""
 
         if "not_compared" not in result:  # cancelled
             return result
         with self.session_factory() as session:
-            wanted = {normalize_path(root) for root in roots}
-            scan_roots = tuple(
-                ScanRoot(root.path, recursive=root.recursive)
-                for root in RootRepository(session).list_roots()
-                if normalize_path(root.path) in wanted
-            )
-            row = InventoryRecordModel
-            not_found = session.scalars(
-                select(row.path)
-                .where(
-                    row.status == "unavailable",
-                    row.error_message == MISSING_FROM_SCAN_REASON,
-                    *scope_expressions(
-                        InventoryFilter(
-                            scope_roots=scan_roots, scope_required=True, include_unavailable=True
-                        )
-                    ),
-                )
-                .order_by(row.normalized_path)
-            ).all()
-            covered = {
-                normalize_path(Path(root["path"])): bool(root["covered"])
-                for root in rescan_status(session)["roots"]
-            }
-        not_scanned = [str(root) for root in roots if not _covered_by_scan(root, covered)]
-        gaps = not_compared((), not_found=not_found, folders=not_scanned)
+            gaps = folder_gaps(session, roots)
         return result | {"not_compared": [*result["not_compared"], *gaps]}
 
     def execute_plex_sync(
         self,
         paths: list[Path],
         *,
+        _sync_run: Any | None = None,
         confirmation_id: str,
         allowed_fields: set[str] | None = None,
         allowed_fields_by_path: dict[str, set[str]] | None = None,
@@ -51740,8 +53543,14 @@ class AutomationService(ReviewAlbumArtistRules):
         check_catalog: bool = False,
         can_carry_history: Callable[[], bool] | None = None,
         merges_confirmed: bool = False,
+        leave_out: Mapping[Any, Collection[str]] | None = None,
+        _removal_run: str | None = None,
     ) -> dict[str, Any]:
         """Execute one confirmed exact Plex synchronization.
+
+        0.9.10: ``leave_out`` names fields of single files that the sync doesn't change: changes
+        of the comparison that nobody ticked, and artists that wait for Plex artist items.
+        The exclusion album_merge holds the whole split, without excluding any tag.
 
         0.9.9: ``merges_confirmed`` says that somebody confirmed the split albums of the
         comparison. Without it (a job, a schedule, an automatic update) the sync merges a split
@@ -51763,7 +53572,10 @@ class AutomationService(ReviewAlbumArtistRules):
             pending_discovery, paths=paths, scan_roots=scan_roots, scan_required=scan_required
         )
         context = _PlexLookupContext(
-            new_items_after=new_items_after, automatic_followup=automatic_followup
+            new_items_after=new_items_after,
+            automatic_followup=automatic_followup,
+            removal_run=_removal_run,
+            cancelled=is_cancelled,
         )
         token = _PLEX_LOOKUP_CONTEXT.set(context)
         started = time.monotonic()
@@ -51772,12 +53584,36 @@ class AutomationService(ReviewAlbumArtistRules):
         sync_started_epoch = int(time.time()) - 60
         row = UpdateRow()
         try:
+            no_merge = {
+                normalize_path(path)
+                for path, fields in (leave_out or {}).items()
+                if "album_merge" in fields
+            }
+            excluded = {
+                path: fields
+                for path, fields in (leave_out or {}).items()
+                if _PLEX_SYNC_FIELDS.intersection(fields)
+            }
+            explicit = fields_without(
+                paths, excluded, _PLEX_SYNC_FIELDS if allowed_fields is None else allowed_fields
+            )
+            if allowed_fields_by_path:
+                base = _PLEX_SYNC_FIELDS if allowed_fields is None else allowed_fields
+                explicit = {
+                    normalize_path(path): set(fields)
+                    & set(explicit.get(normalize_path(path), base))
+                    for path, fields in allowed_fields_by_path.items()
+                }
             result = self._execute_plex_sync(
                 paths,
                 row=row,
+                sync_run=_sync_run,
                 confirmation_id=confirmation_id,
                 allowed_fields=allowed_fields,
-                allowed_fields_by_path=allowed_fields_by_path,
+                allowed_fields_by_path=explicit,
+                fill_blanks=bool(allowed_fields_by_path)
+                and not leave_out
+                and allowed_fields is None,
                 is_cancelled=is_cancelled,
                 scan_roots=scan_roots,
                 scan_required=scan_required,
@@ -51789,6 +53625,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 check_catalog=check_catalog,
                 can_carry_history=can_carry_history,
                 merges_confirmed=merges_confirmed and not automatic_followup,
+                no_merge=no_merge,
             )
         except Exception as error:
             # 0.9.9: whatever ended the update, its Activity row says that it did not finish.
@@ -51799,6 +53636,7 @@ class AutomationService(ReviewAlbumArtistRules):
         if (
             self._settings().plex_various_artists_after_sync
             and not result.get("cancelled")
+            and not _cancel_requested(is_cancelled)
             and _plex_sync_names_various_artists(self, paths)
         ):
             result["various_artists"] = self._plex_various_artists_after_sync(sync_started_epoch)
@@ -51817,6 +53655,8 @@ class AutomationService(ReviewAlbumArtistRules):
         paths: list[Path],
         *,
         row: UpdateRow,
+        sync_run: Any | None,
+        fill_blanks: bool,
         confirmation_id: str,
         allowed_fields: set[str] | None,
         allowed_fields_by_path: dict[str, set[str]] | None,
@@ -51831,6 +53671,7 @@ class AutomationService(ReviewAlbumArtistRules):
         check_catalog: bool,
         can_carry_history: Callable[[], bool] | None,
         merges_confirmed: bool,
+        no_merge: set[str],
     ) -> dict[str, Any]:
         supported_fields = {"title", "artist", "album_artist", "album", "date", "artwork"}
         normalized_fields_by_path = {
@@ -51857,8 +53698,10 @@ class AutomationService(ReviewAlbumArtistRules):
             )
             # A restricted (release-preserved) item never replaces a Plex album or date, but
             # fills one Plex left blank ("[Unknown Album]") after the file changed (0.7.6).
-            return fields | _blank_plex_release_fields(item) if fields else fields
+            return fields | _blank_plex_release_fields(item) if fill_blanks and fields else fields
 
+        if _cancel_requested(is_cancelled):
+            return _cancelled_plex_execution(track_count=len(paths), unsent=paths)
         preview = self._cached_plex_preview(
             confirmation_id,
             paths=paths,
@@ -51869,20 +53712,55 @@ class AutomationService(ReviewAlbumArtistRules):
             automatic_followup=automatic_followup,
             check_catalog=check_catalog,
         )
+        # A field choice can leave out an entire song (even in a different part).
+        # An artist refresh would re-import unlocked tags for every descendant.
+        selective = merges_confirmed or (
+            not automatic_followup
+            and (bool(normalized_fields_by_path) or allowed_fields is not None)
+        )
+        comparing = two_steps = preview is None
+        position = (0, 1)
+        song_total = processed = 0
+
+        def report(done: int, total: int, message: str) -> None:
+            nonlocal position
+            if progress is None:
+                return
+            if merges_confirmed:
+                # Scans, retries and verification are not additional songs.
+                progress(processed, song_total, message)
+                return
+            # The tracker includes the step's real counts and ETA in the message. Its
+            # estimate can grow as Plex discovers work, but the overall bar cannot retreat.
+            if two_steps:
+                from beatneat.ui import messages_tools_plex as words
+
+                label = (
+                    words.PLEX_SYNC_STEP_COMPARE() if comparing else words.PLEX_SYNC_STEP_SENDING()
+                )
+                message = f"{label} · {message}"
+                if not comparing:
+                    done += total
+                total *= 2
+            if done * position[1] >= position[0] * total:
+                position = (done, total)
+            progress(*position, message)
+
         if preview is None:
             preview = self.preview_plex_sync(
                 paths,
                 is_cancelled=is_cancelled,
                 scan_roots=scan_roots,
                 scan_required=scan_required,
-                progress=progress,
+                progress=report,
                 new_items_after=new_items_after,
                 pending_discovery=pending_discovery,
                 automatic_followup=automatic_followup,
                 check_catalog=check_catalog,
             )
-        if preview.get("cancelled") is True:
-            return _cancelled_plex_execution(track_count=len(paths))
+        comparing = False
+        if preview.get("cancelled") is True or _cancel_requested(is_cancelled):
+            return _cancelled_plex_execution(track_count=len(paths), unsent=paths)
         if confirmation_id != preview["preview_id"]:
             raise ValueError("Plex sync confirmation does not match the current exact preview.")
         settings, client, mapper = self._configured_plex()
@@ -51890,6 +53768,8 @@ class AutomationService(ReviewAlbumArtistRules):
         operation_id = uuid4().hex
         activity = WorkflowActivityEventStore(self.session_factory)
         source_scope = plural(len(paths), "Plex library track")
+        if (scope := _PLEX_LOOKUP_CONTEXT.get()) and scope.removal_run:
+            source_scope += f" · Duplicates {scope.removal_run}"
         # 0.7.49: the library's highest album rating key before any edit (an album container
         # with a greater key was created after this sync started), the album containers of the
         # sync's tracks before their edits, and the tracks this sync reparented. Together they
@@ -51939,6 +53819,8 @@ class AutomationService(ReviewAlbumArtistRules):
         )
         library_key = settings.plex_library_key or ""
         failed_items: list[dict[str, str]] = []
+        notes = SyncNotes(activity, operation_id, controls=sync_run)
+        checked_items: list[dict[str, Any]] = []
 
         def received(*, broken_off: bool = False) -> str:
             """0.9.9: what Plex has by now, for the Activity row of an update that ends early."""
@@ -51946,8 +53828,8 @@ class AutomationService(ReviewAlbumArtistRules):
             return received_note(
                 broken_off=broken_off,
                 scans=scan_count + library_scan_fallback_count,
-                updates=update_count,
-                refreshes=refresh_count,
+                updates=max(update_count, notes.updates),
+                refreshes=max(refresh_count, notes.covers),
                 merges=album_container_merge_count,
                 failed=len(failed_items),
             )
@@ -51962,32 +53844,43 @@ class AutomationService(ReviewAlbumArtistRules):
         non_retryable_paths: set[str] = set()
         artist_refresh_paths: set[str] = set()
         comparisons = cast(list[dict[str, Any]], preview_scope["comparisons"])
-        tracks_before, albums_before = rating_keys_in(comparisons)
         albums_together: dict[str, str] = {}
 
         def note_albums(items: Sequence[dict[str, Any]]) -> None:
             pre_edit_parents.update(rating_keys_in(items)[1])
             albums_together.update(_plex_albums_by_track(items))
 
+        def note_listed(items: Iterable[dict[str, Any]]) -> None:
+            """0.9.10: tracks that Plex listed only after the comparison join no album."""
+
+            if notes.moved is not None:
+                notes.moved.listed_since(
+                    (
+                        item
+                        for item in items
+                        if {"album_artist", "album"}.issubset(fields_for_item(item))
+                    ),
+                    albums_together,
+                )
+                notes.record_albums()
+
         note_albums(comparisons)
         # 0.9.9: a merge has no Undo, so a confirmed sync merges only the split albums that its
         # comparison listed. Any other sync was not confirmed against that list.
-        mergeable = MergeableSplits(
-            confirmed=(
-                tuple(
-                    frozenset(group["parent_rating_keys"])
-                    for group in self._plex_album_consolidation_groups(
-                        {"items": comparisons}, dates_sent=settings.plex_refresh_metadata
-                    )
-                )
-                if merges_confirmed
-                else None
-            ),
-            before_tracks=frozenset(tracks_before),
-            before_albums=frozenset(albums_before),
-            together=albums_together,
-            watermark=album_start_watermark,
+        planned_groups = (
+            self._plex_album_consolidation_groups(
+                {"items": comparisons}, dates_sent=settings.plex_refresh_metadata
+            )
+            if merges_confirmed and preview_scope.get("merge_album_splits", True)
+            else []
         )
+        mergeable = MergeableSplits(
+            confirmed=frozenset(MergeableSplits.members(group["items"]) for group in planned_groups)
+            if merges_confirmed
+            else None,
+            together=albums_together,
+        )
+        notes.seen(comparisons)
         initial_difference_fields_by_path = {
             str(item.get("source_path", "")): set(
                 cast(dict[str, Any], item.get("differences", {}))
@@ -51995,6 +53888,16 @@ class AutomationService(ReviewAlbumArtistRules):
             for item in comparisons
             if item.get("status") == "different" and isinstance(item.get("differences"), dict)
         }
+        wanted = {
+            path: set(fields)
+            for path, fields in initial_difference_fields_by_path.items()
+            if settings.plex_refresh_metadata
+        }
+        for group in planned_groups:
+            if not any(normalize_path(i["source_path"]) in no_merge for i in group["items"]):
+                for item in group["items"]:
+                    wanted.setdefault(item["source_path"], set()).add("album_merge")
+        notes.record_plan(wanted)
         matched = [
             item
             for item in comparisons
@@ -52003,35 +53906,25 @@ class AutomationService(ReviewAlbumArtistRules):
             and isinstance(item.get("rating_key"), str)
             and bool(initial_difference_fields_by_path.get(str(item.get("source_path", ""))))
         ]
-        matched_artwork_count = sum(
-            isinstance(item.get("differences"), dict)
-            and "artwork" in cast(dict[str, Any], item["differences"])
-            for item in matched
-            if "artwork" in fields_for_item(item)
-        )
-        post_metadata_artwork_count = sum(
-            isinstance(item.get("effective_expected"), dict)
-            and cast(dict[str, Any], item["effective_expected"]).get("artwork") == "present"
-            and item.get("status") in {"different", "not_in_plex"}
-            for item in comparisons
-            if "artwork" in fields_for_item(item)
-        )
         unresolved_paths = [
             Path(str(item["source_path"]))
             for item in comparisons
             if item.get("status") == "not_in_plex"
         ]
-        initial_unresolved_count = len(unresolved_paths)
+        song_total = len(
+            {path for path, fields in wanted.items() if fields}
+            | {
+                str(item["source_path"])
+                for item in comparisons
+                if item.get("status") == "not_in_plex" and fields_for_item(item)
+            }
+        )
         tracker = _PlexProgressTracker(
             total=max(
                 1,
-                len(preview_scope["target_directories"])
-                + len(matched)
-                + len(unresolved_paths)
-                + matched_artwork_count
-                + 1,
+                len(preview_scope["target_directories"]) + len(matched) + len(unresolved_paths) + 1,
             ),
-            callback=progress,
+            callback=report,
         )
         tracker.emit("starting", f"Preparing {len(paths):,} exact Plex track updates")
 
@@ -52085,19 +53978,87 @@ class AutomationService(ReviewAlbumArtistRules):
                 if probe is not None:
                     scan_wait_stats.probed_track_count += probe.probed_track_count
 
-        scan_plan = self._plex_scan_plan(preview_scope, settings=settings, mapper=mapper)
+        def cancelled() -> dict[str, Any]:
+            """0.9.10: a cancelled sync says what Plex has got by then, file by file."""
+
+            if notes.moved is not None and notes.needs_album_read:
+                # The person has stopped the sync, so this one look can't be cancelled again.
+                notes.moved.count(
+                    client.list_tracks_by_rating_keys, comparisons, asked=notes.asked, stopped=True
+                )
+            notes.finish_albums(comparisons)
+            receipts = notes.outcome(wanted, map(str, unresolved_paths), verified=checked_items)
+            notes.record_result(receipts)
+            return self._cancel_active_plex_sync(
+                activity,
+                operation_id=operation_id,
+                source_scope=source_scope,
+                track_count=len(paths),
+                scan_count=scan_count,
+                refresh_count=max(refresh_count, notes.covers),
+                received=received() + albums_note(notes.albums()),
+                progress_events=tracker.events,
+            ) | {
+                **notes.albums(),
+                "metadata_update_count": max(update_count, notes.updates),
+                "library_scan_fallback_count": library_scan_fallback_count,
+                "poster_upload_shared_count": notes.shared_count(matched),
+                **receipts,
+            }
+
+        if selective:
+            # Discovery needs a folder scan. Never expand that to a common parent or
+            # the entire library when only specific changes have been authorized.
+            scan_plan = _PlexScanPlan(tuple(preview_scope["target_directories"]), ())
+        else:
+            scan_plan = self._plex_scan_plan(preview_scope, settings=settings, mapper=mapper)
+        # 0.9.10: the album that each track joins, as its row named it, and the tracks that this
+        # comparison finds an album for, but not their own rows.
+        named_albums: dict[str, str] = {}
+        unnamed: dict[str, str] = {}
         try:
+            if (
+                merges_confirmed
+                and preview_scope.get("merge_album_splits", True) is not False
+                and {"album_artist", "album"}.issubset(effective_allowed_fields)
+            ):
+                # 0.9.10: what proves later that a piece of an album is this sync's own work.
+                tracker.emit("starting", "Reading the albums that Plex has now")
+                for joined in joined_albums(preview):
+                    left_apart = normalize_path(joined["path"]) in no_merge
+                    (unnamed if left_apart else named_albums)[joined["path"]] = joined[
+                        "album_rating_key"
+                    ]
+                if unnamed:
+                    # A merge that the person left out names all of its tracks. Those may still
+                    # come together with the album that they were in.
+                    separate = {
+                        str(item["artwork_rating_key"])
+                        for item in comparisons
+                        if item["source_path"] not in unnamed
+                        and item.get("artwork_rating_key")
+                        and normalize_path(item["source_path"]) in no_merge
+                    }
+                    unnamed = {p: album for p, album in unnamed.items() if album not in separate}
+                notes.moved = read_before(
+                    client,
+                    library_key,
+                    (
+                        item
+                        for item in matched
+                        if {"album_artist", "album"}.issubset(fields_for_item(item))
+                        and {"album_artist", "album"}.intersection(item["differences"])
+                    ),
+                    homes=albums_together,
+                    joins=named_albums,
+                    compared=comparisons,
+                    left=unnamed,
+                    is_cancelled=is_cancelled,
+                )
+                notes.record_albums()
             for directory in scan_plan.directories:
                 if _cancel_requested(is_cancelled):
-                    return self._cancel_active_plex_sync(
-                        activity,
-                        operation_id=operation_id,
-                        source_scope=source_scope,
-                        track_count=len(paths),
-                        scan_count=scan_count,
-                        refresh_count=refresh_count,
-                        received=received(),
-                    )
+                    return cancelled()
                 try:
                     self._run_plex_mutation(
                         client.scan_directory,
@@ -52105,7 +54066,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         directory,
                     )
                 except PlexIntegrationError as targeted_error:
-                    if automatic_followup:
+                    if automatic_followup or selective:
                         failed_items.append(
                             {
                                 "path": directory,
@@ -52118,6 +54079,8 @@ class AutomationService(ReviewAlbumArtistRules):
                     # configured section accepts a full refresh. One confirmed section scan is
                     # a bounded, explicit fallback and is preferable to failing every missing
                     # track before Plex has had a chance to index it.
+                    if _cancel_requested(is_cancelled):
+                        return cancelled()
                     try:
                         self._run_plex_mutation(
                             client.scan_library,
@@ -52170,11 +54133,10 @@ class AutomationService(ReviewAlbumArtistRules):
             artist_wait_seconds = 0.0
             # 0.7.96 part C (plex_poster_upload once_per_album): one upload per Plex
             # album (its canonical cover) in this sync's first pass.
-            poster_shared_count = (
+            if _cancel_requested(is_cancelled):
+                return cancelled()
+            if settings.plex_poster_upload == "once_per_album":
                 self._mark_shared_poster_uploads(matched, fields_for_item)
-                if settings.plex_poster_upload == "once_per_album"
-                else 0
-            )
             # 0.7.49: the first reparenting edit of each album artist runs before the rest of
             # that artist's edits, so Plex finds the artist by name instead of racing to create
             # it once per concurrent edit.
@@ -52194,8 +54156,11 @@ class AutomationService(ReviewAlbumArtistRules):
                             settings.plex_library_key or "",
                             item,
                             allowed_fields=fields_for_item(item),
+                            notes=notes,
+                            is_cancelled=is_cancelled,
                         ): item
                         for item in batch
+                        if not _cancel_requested(is_cancelled)
                     }
                     for future in as_completed(futures):
                         item = futures[future]
@@ -52240,39 +54205,19 @@ class AutomationService(ReviewAlbumArtistRules):
                                 "Updated Plex metadata · "
                                 f"{Path(str(item.get('source_path', 'track'))).name}"
                             )
-                        tracker.advance(
-                            "updating",
-                            progress_message,
-                        )
+                        processed += 1
+                        tracker.advance("updating", progress_message)
                     if _cancel_requested(is_cancelled):
                         break
             note_reparented(matched)
             if _cancel_requested(is_cancelled):
-                return self._cancel_active_plex_sync(
-                    activity,
-                    operation_id=operation_id,
-                    source_scope=source_scope,
-                    track_count=len(paths),
-                    scan_count=scan_count,
-                    refresh_count=refresh_count,
-                    received=received(),
-                    progress_events=tracker.events,
-                )
+                return cancelled()
 
             if (scan_count or library_scan_fallback_count) and not wait_for_discovery_scan(
                 unresolved_paths
             ):
                 if _cancel_requested(is_cancelled):
-                    return self._cancel_active_plex_sync(
-                        activity,
-                        operation_id=operation_id,
-                        source_scope=source_scope,
-                        track_count=len(paths),
-                        scan_count=scan_count,
-                        refresh_count=refresh_count,
-                        received=received(),
-                        progress_events=tracker.events,
-                    )
+                    return cancelled()
                 failed_items.append(
                     {
                         "path": "Plex library scan",
@@ -52296,12 +54241,11 @@ class AutomationService(ReviewAlbumArtistRules):
                     if item.get("status") == "different" and isinstance(
                         item.get("differences"), dict
                     ):
-                        initial_difference_fields_by_path.setdefault(
-                            str(item.get("source_path", "")),
-                            set(cast(dict[str, Any], item["differences"])).intersection(
-                                fields_for_item(item)
-                            ),
-                        )
+                        path = str(item.get("source_path", ""))
+                        fields = set(item["differences"]).intersection(fields_for_item(item))
+                        initial_difference_fields_by_path.setdefault(path, fields)
+                        if settings.plex_refresh_metadata:
+                            wanted.setdefault(path, fields)
 
             if unresolved_paths:
                 context = _PLEX_LOOKUP_CONTEXT.get()
@@ -52319,17 +54263,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 )
                 record_discovered_differences(resolved)
                 note_albums(resolved.get("items", []))
+                note_listed(resolved.get("items", []))
                 if _cancel_requested(is_cancelled):
-                    return self._cancel_active_plex_sync(
-                        activity,
-                        operation_id=operation_id,
-                        source_scope=source_scope,
-                        track_count=len(paths),
-                        scan_count=scan_count,
-                        refresh_count=refresh_count,
-                        received=received(),
-                        progress_events=tracker.events,
-                    )
+                    return cancelled()
                 updated, refreshed = self._update_resolved_plex_comparisons(
                     client,
                     settings.plex_library_key or "",
@@ -52341,7 +54277,11 @@ class AutomationService(ReviewAlbumArtistRules):
                     allowed_fields_by_path=normalized_fields_by_path,
                     artist_refresh_paths=artist_refresh_paths,
                     poster_upload_once=settings.plex_poster_upload == "once_per_album",
+                    is_cancelled=is_cancelled,
+                    notes=notes,
                 )
+                if _cancel_requested(is_cancelled):
+                    return cancelled()
                 note_reparented(resolved.get("items", []))
                 update_count += updated
                 refresh_count += refreshed
@@ -52354,6 +54294,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 if (
                     unresolved_paths
                     and not automatic_followup
+                    and not selective
                     and library_scan_fallback_count == 0
                     and preview_scope.get("scan_required") is True
                 ):
@@ -52362,6 +54303,8 @@ class AutomationService(ReviewAlbumArtistRules):
                         "Targeted refresh did not resolve every selected track; requesting the "
                         "confirmed one-time full music-library scan",
                     )
+                    if _cancel_requested(is_cancelled):
+                        return cancelled()
                     try:
                         self._run_plex_mutation(
                             client.scan_library,
@@ -52392,17 +54335,9 @@ class AutomationService(ReviewAlbumArtistRules):
                         )
                         record_discovered_differences(resolved)
                         note_albums(resolved.get("items", []))
+                        note_listed(resolved.get("items", []))
                         if _cancel_requested(is_cancelled):
-                            return self._cancel_active_plex_sync(
-                                activity,
-                                operation_id=operation_id,
-                                source_scope=source_scope,
-                                track_count=len(paths),
-                                scan_count=scan_count,
-                                refresh_count=refresh_count,
-                                received=received(),
-                                progress_events=tracker.events,
-                            )
+                            return cancelled()
                         updated, refreshed = self._update_resolved_plex_comparisons(
                             client,
                             settings.plex_library_key or "",
@@ -52414,48 +54349,17 @@ class AutomationService(ReviewAlbumArtistRules):
                             allowed_fields_by_path=normalized_fields_by_path,
                             artist_refresh_paths=artist_refresh_paths,
                             poster_upload_once=settings.plex_poster_upload == "once_per_album",
+                            is_cancelled=is_cancelled,
+                            notes=notes,
                         )
                         note_reparented(resolved.get("items", []))
                         update_count += updated
                         refresh_count += refreshed
 
-            # Only enter the eventual-consistency lane when Plex accepted work or an
-            # artwork-only difference still needs reconciliation. A direct metadata
-            # rejection is terminal for that path and must not manufacture a misleading
-            # "waiting for Plex" phase. 0.7.71 (part D): a cover upload is a direct edit, so
-            # Reconciliation (plex_refresh_metadata) off uploads none, here or in the retry.
-            if (
-                settings.plex_refresh_metadata
-                and "artwork" in effective_allowed_fields
-                and (
-                    matched_artwork_count
-                    or (post_metadata_artwork_count and (update_count or initial_unresolved_count))
-                )
-            ):
-                metadata_retries, artwork_refreshes = self._sync_plex_artwork_after_metadata(
-                    client,
-                    settings.plex_library_key or "",
-                    paths,
-                    matched_artwork_count=matched_artwork_count,
-                    is_cancelled=is_cancelled,
-                    tracker=tracker,
-                    failed_items=failed_items,
-                    non_retryable_paths=non_retryable_paths,
-                    allowed_fields_by_path=normalized_fields_by_path,
-                )
-                update_count += metadata_retries
-                refresh_count += artwork_refreshes
+            # Only the confirmed comparison supplies write targets. The verification
+            # below can trigger one retry of the same request, never a new upload.
             if _cancel_requested(is_cancelled):
-                return self._cancel_active_plex_sync(
-                    activity,
-                    operation_id=operation_id,
-                    source_scope=source_scope,
-                    track_count=len(paths),
-                    scan_count=scan_count,
-                    refresh_count=refresh_count,
-                    received=received(),
-                    progress_events=tracker.events,
-                )
+                return cancelled()
 
             non_retryable_paths.update(item["path"] for item in failed_items if item.get("path"))
             tracker.emit("verifying", "Verifying every synchronized Plex track")
@@ -52473,6 +54377,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 non_retryable_paths=non_retryable_paths,
                 retry_difference_fields=effective_allowed_fields,
                 allowed_fields_by_path=normalized_fields_by_path,
+                notes=notes,
             )
             metadata_retry_updates = 0
             metadata_retry_refreshes = 0
@@ -52494,6 +54399,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     artist_refresh_paths=artist_refresh_paths,
                     allowed_fields=effective_allowed_fields,
                     allowed_fields_by_path=normalized_fields_by_path,
+                    notes=notes,
                 )
                 note_reparented(verification.get("items", []))
             update_count += metadata_retry_updates
@@ -52509,6 +54415,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     non_retryable_paths=non_retryable_paths,
                     retry_difference_fields=effective_allowed_fields.difference({"artwork"}),
                     allowed_fields_by_path=normalized_fields_by_path,
+                    notes=notes,
                 )
                 verification = self._merge_plex_comparisons(verification, retried_metadata)
             artwork_retry_count, artwork_retry_refreshes = (0, 0)
@@ -52522,6 +54429,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     failed_items=failed_items,
                     non_retryable_paths=non_retryable_paths,
                     allowed_fields_by_path=normalized_fields_by_path,
+                    notes=notes,
                 )
             refresh_count += artwork_retry_refreshes
             if artwork_retry_count and not _cancel_requested(is_cancelled):
@@ -52539,6 +54447,7 @@ class AutomationService(ReviewAlbumArtistRules):
             if (
                 settings.plex_refresh_metadata
                 and artist_refresh_paths
+                and not selective
                 and bool(effective_allowed_fields.intersection({"artist", "album_artist"}))
                 and not _cancel_requested(is_cancelled)
             ):
@@ -52589,6 +54498,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         non_retryable_paths=non_retryable_paths,
                         retry_difference_fields=effective_allowed_fields,
                         allowed_fields_by_path=normalized_fields_by_path,
+                        notes=notes,
                     )
                     (
                         post_enrichment_retry_count,
@@ -52605,6 +54515,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         non_retryable_paths=non_retryable_paths,
                         allowed_fields=effective_allowed_fields,
                         allowed_fields_by_path=normalized_fields_by_path,
+                        notes=notes,
                     )
                     note_reparented(verification.get("items", []))
                     metadata_retry_count += post_enrichment_retry_count
@@ -52623,6 +54534,7 @@ class AutomationService(ReviewAlbumArtistRules):
                                 {"artwork"}
                             ),
                             allowed_fields_by_path=normalized_fields_by_path,
+                            notes=notes,
                         )
                         verification = self._merge_plex_comparisons(verification, restored)
             # 0.7.71 (setting plex_merge_sync_album_splits, bound by the preview when off).
@@ -52636,6 +54548,56 @@ class AutomationService(ReviewAlbumArtistRules):
                 is_cancelled=is_cancelled,
                 tracker=tracker,
             )
+            if no_merge:
+                # Bind both sides of reparenting. A song can have a new parent by verification.
+                for rows in (comparisons, verification.get("items", [])):
+                    split_repair.leave_apart(
+                        item
+                        for item in rows
+                        if normalize_path(item["source_path"]) in no_merge
+                        and item["source_path"] not in unnamed
+                    )
+                for group in self._plex_album_consolidation_groups(
+                    {"items": comparisons}, dates_sent=settings.plex_refresh_metadata
+                ):
+                    if split_repair.left_out(*rating_keys_in(group["items"])):
+                        split_repair.leave_apart(group["items"])
+                # A track that joins nothing keeps to its own album only. The one that it left
+                # may have a merge that the person confirmed.
+                split_repair.leave_apart(
+                    item for item in verification.get("items", []) if item["source_path"] in unnamed
+                )
+            own_outcomes: list[dict[str, Any]] = []
+            if notes.moved is not None and not _cancel_requested(is_cancelled):
+                # 0.9.10: first the albums that this sync's own edits took apart.
+                def albums_done(done: int, total: int, album: str) -> None:
+                    said = f"Putting split Plex albums back together · {done:,} of {total:,}"
+                    if done:
+                        tracker.advance("consolidating_albums", said)
+                    else:
+                        tracker.total += total
+                        tracker.emit("consolidating_albums", f"{said} · {album}")
+
+                own_outcomes = notes.moved.put_together(
+                    split_repair,
+                    verification.get("items", []),
+                    asked=notes.asked,
+                    moved=reparented_keys,
+                    dispatched=lambda items, verified: notes.merged(items, verified=verified),
+                    progress=albums_done,
+                )
+                failed_items += [
+                    {
+                        "path": f"Plex album {outcome.get('artist')} - {outcome.get('title')}",
+                        "message": f"Plex album merge {outcome['outcome']}: "
+                        + str(
+                            outcome.get("message")
+                            or "Plex accepted it, but does not show one album with all songs."
+                        ),
+                    }
+                    for outcome in own_outcomes
+                    if outcome["outcome"] in {"failed", "unverified"}
+                ]
             if {"album_artist", "album"}.issubset(effective_allowed_fields):
                 album_authorized_verification = dict(verification)
                 album_authorized_verification["items"] = [
@@ -52658,11 +54620,16 @@ class AutomationService(ReviewAlbumArtistRules):
                     repair=split_repair,
                     merge=merge_album_splits,
                     mergeable=mergeable,
-                    reparented=reparented_keys,
+                    check_left_out=bool(no_merge),
+                    notes=notes,
                 )
-            if not _cancel_requested(is_cancelled):
-                # 0.7.49: every sync checks the albums of the tracks it reparented for containers
-                # Plex split them into (one per reparenting edit) and merges its own artifacts.
+            album_consolidation_outcomes += own_outcomes
+            for outcome in own_outcomes:
+                if outcome["outcome"] == "verified":
+                    album_consolidation_group_count += 1
+                    album_container_merge_count += len(outcome["duplicate_rating_keys"])
+            if not merges_confirmed and not _cancel_requested(is_cancelled):
+                # Automatic jobs can still repair containers created by their own edits.
                 album_split_report = self._repair_plex_album_splits(
                     split_repair,
                     verification,
@@ -52684,7 +54651,8 @@ class AutomationService(ReviewAlbumArtistRules):
                     for outcome in verified_splits
                 )
             if (
-                settings.plex_various_artists_tag_authority == "enforce"
+                not merges_confirmed
+                and settings.plex_various_artists_tag_authority == "enforce"
                 and {"album_artist", "album"}.issubset(effective_allowed_fields)
                 and not _cancel_requested(is_cancelled)
             ):
@@ -52720,7 +54688,8 @@ class AutomationService(ReviewAlbumArtistRules):
             held_split_albums = held_splits(
                 album_consolidation_skipped_items, verification.get("items", [])
             )
-            record_held_splits(self.session_factory, watch.not_named_yet(held_split_albums))
+            if held_split_albums:
+                record_held_splits(self.session_factory, watch.not_named_yet(held_split_albums))
             if not _cancel_requested(is_cancelled):
                 # 0.7.19: the tracks can match while Plex's online agent renamed their artist.
                 (
@@ -52736,6 +54705,27 @@ class AutomationService(ReviewAlbumArtistRules):
                     tracker=tracker,
                     allowed_fields_by_path=normalized_fields_by_path,
                 )
+            if _cancel_requested(is_cancelled):
+                # 0.9.10: also while it only waits or looks. Nothing is called verified that
+                # nobody read back.
+                return cancelled()
+            if notes.moved is not None and notes.needs_album_read:
+                # 0.9.10: nothing is sent any more. What the result says of the albums is what
+                # Plex answers now.
+                looked = 0
+
+                def look(keys: Sequence[str]) -> tuple[PlexTrack, ...]:
+                    nonlocal looked
+                    tracker.emit(
+                        "verifying", f"Reading the albums of the moved tracks · {looked:,} read"
+                    )
+                    looked += len(keys)
+                    return client.list_tracks_by_rating_keys(keys, is_cancelled=is_cancelled)
+
+                notes.moved.count(look, verification.get("items", []), asked=notes.asked)
+                if _cancel_requested(is_cancelled):
+                    return cancelled()
+            notes.finish_albums(verification.get("items", []))
             if "artwork" in effective_allowed_fields:
                 alternate_artwork_count = self._classify_residual_plex_artwork(
                     verification,
@@ -52744,22 +54734,32 @@ class AutomationService(ReviewAlbumArtistRules):
                         for item in cast(list[dict[str, Any]], verification.get("items", []))
                         if item.get("status") == "different"
                         and set(cast(dict[str, Any], item.get("differences", {}))) == {"artwork"}
-                        and "artwork" in fields_for_item(item)
+                        and notes.uploaded_twice(item)
                         and str(item.get("source_path", "")) not in non_retryable_paths
                     },
                 )
+            untouched = (
+                _unticked_plex_changes(comparisons, verification, fields_for_item)
+                if selective
+                else {}
+            )
+            omitted_warning = bool(untouched)
             verification = _scope_plex_comparison_fields(
                 verification,
                 allowed_fields=effective_allowed_fields,
                 allowed_fields_by_path=normalized_fields_by_path,
             )
             remaining = cast(dict[str, int], verification["counts"])
+            checked_items = verification.get("items", [])
+            processed = song_total
             tracker.complete(
                 "completed",
                 f"Verification complete · {remaining.get('different', 0):,} different · "
                 f"{remaining.get('not_in_plex', 0):,} not matched",
             )
         except (PlexIntegrationError, ValueError) as exc:
+            if _cancel_requested(is_cancelled):
+                return cancelled()
             activity.append(
                 operation_kind="plex_sync",
                 event_type="FAILED",
@@ -52770,16 +54770,29 @@ class AutomationService(ReviewAlbumArtistRules):
             )
             raise ValueError(str(exc)) from exc
         attention_items = self._plex_attention_items(verification)
+        for item in attention_items:
+            if warning := untouched.pop(item["path"], ""):
+                item["message"] = f"{warning} {item['message']}"
+        attention_items.extend(
+            {"path": path, "status": "different", "message": warning, "steps": []}
+            for path, warning in untouched.items()
+        )
         unanswered = not_compared(
             cast(list[dict[str, Any]], verification.get("items", [])),
             asked=paths,
             fields=effective_allowed_fields,
+        )
+        receipts = notes.outcome(
+            wanted, map(str, unresolved_paths), verified=verification.get("items", ())
         )
         final_differences_by_path = {
             str(item.get("source_path", "")): set(cast(dict[str, Any], item.get("differences", {})))
             for item in cast(list[dict[str, Any]], verification.get("items", []))
             if item.get("status") != "not_in_plex" and isinstance(item.get("differences"), dict)
         }
+        for receipt in receipts["sync_rows"]:
+            if receipt["state"] != "verified" and receipt["path"] in final_differences_by_path:
+                final_differences_by_path[receipt["path"]].add(receipt["field"])
         field_repaired_paths = {
             field: sorted(
                 path
@@ -52805,6 +54818,8 @@ class AutomationService(ReviewAlbumArtistRules):
         )
         # A desktop write can capture a second move while the verification runs. Leave its
         # open histories for the comparison of the latest saved paths.
+        if _cancel_requested(is_cancelled):
+            return cancelled()
         history_carries_deferred = can_carry_history is not None and not can_carry_history()
         playlist_carry = rename_user_data = None
         if not history_carries_deferred:
@@ -52814,6 +54829,8 @@ class AutomationService(ReviewAlbumArtistRules):
             if playlist_carry is not None and playlist_carry.get("status") == "deferred":
                 history_carries_deferred = True
                 playlist_carry = None
+        if _cancel_requested(is_cancelled):
+            return cancelled()
         if not history_carries_deferred:
             try:
                 rename_user_data = self._rename_user_data().apply_after_sync(verification)
@@ -52822,28 +54839,27 @@ class AutomationService(ReviewAlbumArtistRules):
                     "status": "failed",
                     "message": str(exc)[:300] or type(exc).__name__,
                 }
-        left_open = remaining.get("different", 0) + remaining.get("not_in_plex", 0)
+        if _cancel_requested(is_cancelled):
+            return cancelled()
+        update_count = max(update_count, notes.updates)
+        refresh_count = max(refresh_count, notes.covers)
+        left_open = len(attention_items)
+        notes.record_result(receipts)
         activity.append(
             operation_kind="plex_sync",
             event_type="COMPLETED",
             source_path=source_scope,
             message=(
-                f"Plex accepted {plural(scan_count, 'root scan')}, "
-                f"{plural(update_count, 'direct metadata update')}, "
-                f"{plural(library_scan_fallback_count, 'full-library fallback scan')}, and "
-                f"{plural(refresh_count, 'artwork refresh', 'artwork refreshes')}, plus "
-                + plural(
-                    artist_metadata_refresh_count,
-                    "Artist enrichment refresh",
-                    "Artist enrichment refreshes",
+                accepted_note(
+                    updates=update_count,
+                    covers=refresh_count,
+                    artists=artist_metadata_refresh_count,
+                    merges=album_container_merge_count,
+                    scans=scan_count,
+                    library_scans=library_scan_fallback_count,
+                    still=left_open,
                 )
-                + f"; {plural(album_container_merge_count, 'duplicate album container')} merged; "
-                + plural(left_open, "track")
-                + (
-                    " still differs or is missing."
-                    if left_open == 1
-                    else " still differ or are missing."
-                )
+                + albums_note(notes.albums())
                 + failed_note(len(failed_items))
                 + not_read_back_note(unanswered)
                 # 0.9.7: the row says why, for the first file that still needs you. It comes last:
@@ -52855,7 +54871,9 @@ class AutomationService(ReviewAlbumArtistRules):
         return {
             **({"history_carries_deferred": True} if history_carries_deferred else {}),
             "operation_id": operation_id,
-            "status": "attention" if failed_items else "accepted",
+            "status": "attention"
+            if failed_items or notes.albums().get("album_unconfirmed") or omitted_warning
+            else "accepted",
             "targeted_scan_count": scan_count,
             # 0.7.69: the folders the confirmed scope names, and the shared parents scanned
             # once instead of several sibling folders.
@@ -52864,7 +54882,8 @@ class AutomationService(ReviewAlbumArtistRules):
             "library_scan_fallback_count": library_scan_fallback_count,
             "item_refresh_count": refresh_count,
             # 0.7.96 part C (plex_poster_upload): covers one album's tracks shared.
-            "poster_upload_shared_count": poster_shared_count,
+            "poster_upload_shared_count": notes.shared_count(matched),
+            **receipts,
             "artist_wait_seconds": round(artist_wait_seconds, 3),
             "artist_metadata_refresh_count": artist_metadata_refresh_count,
             "artist_metadata_refresh_skipped_count": artist_metadata_refresh_skipped_count,
@@ -52878,6 +54897,9 @@ class AutomationService(ReviewAlbumArtistRules):
             "album_consolidation_skipped_items": album_consolidation_skipped_items,
             # 0.9.9: the split albums that nobody confirmed and that are in several folders.
             "held_split_albums": held_split_albums,
+            # 0.9.10: the albums that Plex split when this sync moved their songs, and the songs
+            # that did not get into the album their rows named.
+            **notes.albums(),
             # 0.7.49: the post-sync album split check (merges journaled in
             # plex_album_merge_events, splits left, containers proven this sync's own).
             **summarize_album_consolidation(album_consolidation_outcomes, album_split_report),
@@ -52896,12 +54918,16 @@ class AutomationService(ReviewAlbumArtistRules):
             "failed_count": len(failed_items),
             "failed_items": failed_items,
             "attention_items": attention_items,
-            "attention_count": remaining.get("different", 0) + remaining.get("not_in_plex", 0),
+            "attention_count": left_open,
             # 0.9.9: what the read-back has no answer about; no such track counts as a match.
             "not_compared": unanswered,
             "album_preserved_warning_count": len(album_preserved_items),
             "album_preserved_warning_items": album_preserved_items,
-            "plex_mutation_concurrency": self._plex_mutation_coordinator.snapshot(),
+            "plex_mutation_concurrency": (
+                coordinator.snapshot()
+                if (coordinator := getattr(self, "_plex_mutation_coordinator", None))
+                else {}
+            ),
             "plex_artist_agent_unmatched_count": artist_agent_unmatched_count,
             "plex_artist_mismatch_count": sum(
                 item["action"] != "unmatched" for item in artist_mismatch_items
@@ -53040,7 +55066,7 @@ class AutomationService(ReviewAlbumArtistRules):
             current_settings.plex_empty_field_policy,
         ):
             return None
-        records = self._inventory_records(paths, maximum=100_000)
+        records = self._inventory_records(paths, maximum=_PLEX_SYNC_PART_SIZE)
         identities = tuple(
             (str(record.path), int(record.size_bytes), int(record.modified_time_ns))
             for record in records
@@ -53053,19 +55079,23 @@ class AutomationService(ReviewAlbumArtistRules):
         self,
         roots: list[Path],
         *,
+        _sync_run: Any | None = None,
         confirmation_id: str,
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
+        leave_out: Mapping[Any, Collection[str]] | None = None,
     ) -> dict[str, Any]:
         records, normalized_roots = self._plex_folder_records(roots)
         result = self.execute_plex_sync(
             [record.path for record in records],
+            _sync_run=_sync_run,
             confirmation_id=confirmation_id,
             is_cancelled=is_cancelled,
             scan_roots=list(normalized_roots),
             scan_required=True,
             progress=progress,
             merges_confirmed=True,
+            leave_out=leave_out,
         )
         return self._with_plex_folder_gaps(result, normalized_roots)
 
@@ -53195,7 +55225,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 cast(str, artist_parent),
                 _plex_release_identity_text(cast(str, expected["album_artist"])),
                 _plex_release_identity_text(cast(str, expected["album"])),
-                _plex_release_identity_date(cast(str, expected["date"])),
+                full_date(cast(str, expected["date"])),
             )
             cohorts.setdefault(identity, []).append(item)
 
@@ -53234,7 +55264,8 @@ class AutomationService(ReviewAlbumArtistRules):
         repair: PlexAlbumSplitRepair,
         merge: bool = True,
         mergeable: MergeableSplits | None = None,
-        reparented: Collection[str] = (),
+        check_left_out: bool = False,
+        notes: SyncNotes | None = None,
     ) -> tuple[int, int, int, list[dict[str, Any]], list[dict[str, Any]]]:
         """Merge only duplicate album parents proven to contain the exact confirmed cohort.
 
@@ -53252,10 +55283,14 @@ class AutomationService(ReviewAlbumArtistRules):
 
         groups: list[tuple[dict[str, Any], str]] = []
         for group in self._plex_album_consolidation_groups(verification):
+            if check_left_out and repair.left_out(*rating_keys_in(group["items"])):
+                repair.leave_apart(group["items"])
+                groups.append((group, "left_out"))
+                continue
             if mergeable is None or not merge:
                 groups.append((group, ""))
                 continue
-            parts, apart = mergeable.decide(group["items"], reparented)
+            parts, apart = mergeable.decide(group["items"])
             groups += [
                 (AutomationService._plex_album_group(group["identity"], part), "") for part in parts
             ]
@@ -53285,6 +55320,10 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "other_folders": HELD_IN_FOLDERS,
         }
+        if check_left_out:
+            from beatneat.ui.messages_tools_plex import PLEX_SYNC_MERGE_LEFT_OUT
+
+            skip_messages["left_out"] = PLEX_SYNC_MERGE_LEFT_OUT()
         for group, refusal in groups:
             if _cancel_requested(is_cancelled):
                 break
@@ -53321,6 +55360,10 @@ class AutomationService(ReviewAlbumArtistRules):
                 expected_tracks={cast(str, item["rating_key"]) for item in items},
                 expected_paths={_plex_path_key(cast(str, item["plex_path"])) for item in items},
                 path_key=_plex_path_key,
+                expected_members=MergeableSplits.members(items),
+                on_dispatch=functools.partial(notes.merged, items, verified=False)
+                if notes is not None
+                else None,
             )
             if result["status"] != "merged":
                 reason = str(result.get("reason"))
@@ -53340,6 +55383,8 @@ class AutomationService(ReviewAlbumArtistRules):
             outcome = cast(dict[str, Any], result["outcome"])
             outcomes.append(outcome)
             if outcome.get("outcome") == "verified":
+                if notes is not None:
+                    notes.merged(items, verified=True)
                 merged_groups += 1
                 merged_parents += len(cast(list[str], outcome["duplicate_rating_keys"]))
                 message = (
@@ -53714,7 +55759,7 @@ class AutomationService(ReviewAlbumArtistRules):
                             return True
                     tracker.emit(
                         stage,
-                        f"Plex {operation_label} is active · elapsed "
+                        f"Waiting for Plex: its {operation_label} is running · elapsed "
                         f"{_format_eta_seconds(elapsed)}",
                         eta_unknown=True,
                     )
@@ -53799,21 +55844,27 @@ class AutomationService(ReviewAlbumArtistRules):
                 f"{'y' if len(artist_items) == 1 else 'ies'} for biography and background metadata"
             ),
         )
+
+        def refresh(key: str) -> None:
+            if not _cancel_requested(is_cancelled):
+                client.refresh_item(key)
+
         accepted = 0
         with ThreadPoolExecutor(
-            max_workers=min(4, len(artist_items)),
+            max_workers=1 if is_cancelled else min(4, len(artist_items)),
             thread_name_prefix="plex-artist-refresh",
         ) as executor:
             futures = {
                 executor.submit(
                     self._run_plex_mutation,
-                    client.refresh_item,
+                    refresh,
                     artist_rating_key,
                 ): (
                     artist_rating_key,
                     item,
                 )
                 for artist_rating_key, item in artist_items.items()
+                if not _cancel_requested(is_cancelled)
             }
             for future in as_completed(futures):
                 artist_rating_key, item = futures[future]
@@ -53855,11 +55906,38 @@ class AutomationService(ReviewAlbumArtistRules):
         allowed_fields_by_path: dict[str, set[str]] | None = None,
         verify_artwork_content: bool = True,
         allow_artist_aliases: bool = True,
+        notes: SyncNotes | None = None,
     ) -> dict[str, Any]:
-        """Poll bounded eventual-consistency windows after Plex accepts asynchronous work."""
+        """Poll bounded eventual-consistency windows after Plex accepts asynchronous work.
+
+        0.9.10: ``notes`` know what an earlier series of this sync has waited for in vain."""
+
+        def open_fields(item: dict[str, Any]) -> set[str]:
+            """The fields of a file whose new value Plex does not show yet."""
+
+            path = normalize_path(str(item.get("source_path", "")))
+            fields = set(cast(dict[str, Any], item.get("differences") or {}))
+            if retry_difference_fields is not None:
+                fields &= retry_difference_fields
+                if allowed_fields_by_path:
+                    fields &= allowed_fields_by_path.get(path, set())
+            return fields
+
+        def waits(item: dict[str, Any]) -> bool:
+            status = item.get("status")
+            if status not in pending_statuses or str(item.get("source_path", "")) in (
+                non_retryable_paths or ()
+            ):
+                return False
+            if status != "different":
+                return True
+            fields = open_fields(item)
+            if retry_difference_fields is not None and not fields:
+                return False
+            return notes is None or notes.waits_for(item, fields)
 
         context = _PLEX_LOOKUP_CONTEXT.get()
-        comparison = self.compare_plex(
+        comparison = self._compare_plex_sync_parts(
             paths,
             is_cancelled=is_cancelled,
             progress=tracker.callback if context and context.catalog_fallback_pending else None,
@@ -53869,27 +55947,10 @@ class AutomationService(ReviewAlbumArtistRules):
         for attempt, delay in enumerate(delays, start=1):
             if comparison.get("cancelled") is True or _cancel_requested(is_cancelled):
                 return comparison
-            ignored = non_retryable_paths or set()
             pending_paths = [
                 Path(str(item["source_path"]))
                 for item in cast(list[dict[str, Any]], comparison["items"])
-                if item.get("status") in pending_statuses
-                and str(item.get("source_path", "")) not in ignored
-                and (
-                    retry_difference_fields is None
-                    or item.get("status") != "different"
-                    or bool(
-                        set(cast(dict[str, Any], item.get("differences", {})))
-                        & retry_difference_fields
-                        & (
-                            allowed_fields_by_path.get(
-                                normalize_path(str(item.get("source_path", ""))), set()
-                            )
-                            if allowed_fields_by_path
-                            else retry_difference_fields
-                        )
-                    )
-                )
+                if waits(item)
             ]
             if not pending_paths:
                 return comparison
@@ -53904,13 +55965,17 @@ class AutomationService(ReviewAlbumArtistRules):
             if retry_difference_fields is not None and "artwork" in retry_difference_fields:
                 self._invalidate_remote_artwork_fingerprints(comparison)
             time.sleep(delay)
-            refreshed = self.compare_plex(
+            refreshed = self._compare_plex_sync_parts(
                 pending_paths,
                 is_cancelled=is_cancelled,
                 verify_artwork_content=verify_artwork_content,
                 allow_artist_aliases=allow_artist_aliases,
             )
             comparison = self._merge_plex_comparisons(comparison, refreshed)
+        if notes is not None and delays:
+            for item in cast(list[dict[str, Any]], comparison["items"]):
+                if item.get("status") == "different" and waits(item):
+                    notes.waited(item, open_fields(item))
         return comparison
 
     def _invalidate_remote_artwork_fingerprints(self, comparison: dict[str, Any]) -> None:
@@ -53946,6 +56011,7 @@ class AutomationService(ReviewAlbumArtistRules):
         artist_refresh_paths: set[str] | None = None,
         allowed_fields: set[str] | None = None,
         allowed_fields_by_path: dict[str, set[str]] | None = None,
+        notes: SyncNotes | None = None,
     ) -> tuple[int, int, int, list[Path]]:
         """Retry only exact metadata rows that remain different after publication polling."""
 
@@ -53971,6 +56037,9 @@ class AutomationService(ReviewAlbumArtistRules):
                 )
             )
             and str(item.get("source_path", "")) not in non_retryable_paths
+            and (
+                notes is None or notes.sends_again(item, metadata_fields & set(item["differences"]))
+            )
         ]
         orphaned = (
             [item for item in residual if _has_orphaned_plex_album_artist(item)]
@@ -54014,8 +56083,11 @@ class AutomationService(ReviewAlbumArtistRules):
                         if allowed_fields_by_path
                         else metadata_fields
                     ),
+                    notes=notes,
+                    is_cancelled=is_cancelled,
                 ): item
                 for item in residual
+                if not _cancel_requested(is_cancelled)
             }
             for future in as_completed(futures):
                 item = futures[future]
@@ -54060,6 +56132,7 @@ class AutomationService(ReviewAlbumArtistRules):
         failed_items: list[dict[str, str]],
         non_retryable_paths: set[str],
         allowed_fields_by_path: dict[str, set[str]] | None = None,
+        notes: SyncNotes | None = None,
     ) -> tuple[int, int]:
         """Retry one exact cover upload after Plex's first publication window expires."""
 
@@ -54077,6 +56150,8 @@ class AutomationService(ReviewAlbumArtistRules):
             )
             and str(item.get("source_path", "")) not in non_retryable_paths
         ]
+        if notes is not None:
+            residual = [item for item in residual if notes.cover_target(item)]
         canonical = self._album_parent_artwork_items(residual)
         if not canonical:
             return 0, 0
@@ -54096,8 +56171,11 @@ class AutomationService(ReviewAlbumArtistRules):
                     library_key,
                     item,
                     allowed_fields={"artwork"},
+                    notes=notes,
+                    is_cancelled=is_cancelled,
                 ): item
                 for item in canonical
+                if not _cancel_requested(is_cancelled)
             }
             for future in as_completed(futures):
                 item = futures[future]
@@ -54173,108 +56251,6 @@ class AutomationService(ReviewAlbumArtistRules):
         merged["progress_event_count"] = len(merged["progress_events"])
         return merged
 
-    def _sync_plex_artwork_after_metadata(
-        self,
-        client: PlexClient,
-        library_key: str,
-        paths: list[Path],
-        *,
-        matched_artwork_count: int,
-        is_cancelled: Callable[[], bool] | None,
-        tracker: _PlexProgressTracker,
-        failed_items: list[dict[str, str]],
-        non_retryable_paths: set[str],
-        allowed_fields_by_path: dict[str, set[str]] | None = None,
-    ) -> tuple[int, int]:
-        """Reload post-reparent album IDs, then upload covers to those current parents."""
-
-        tracker.emit(
-            "settling_metadata",
-            "Waiting for Plex album re-parenting before artwork synchronization",
-        )
-        settled = self._poll_plex_comparison(
-            paths,
-            pending_statuses={"different"},
-            delays=(0.5, 1.0, 2.0, 4.0),
-            is_cancelled=is_cancelled,
-            tracker=tracker,
-            stage="settling_metadata",
-            non_retryable_paths=non_retryable_paths,
-            retry_difference_fields={"title", "artist", "album_artist", "album", "date"},
-            allowed_fields_by_path=allowed_fields_by_path,
-        )
-        if _cancel_requested(is_cancelled):
-            return 0, 0
-        # Direct metadata updates are idempotent, but sending the same accepted write a
-        # second time adds latency and can start another Plex re-parenting cycle. The
-        # bounded poll above is the publication barrier; residual metadata differences
-        # remain explicit for operator retry instead of being silently re-submitted.
-        track_artwork_items = [
-            item
-            for item in cast(list[dict[str, Any]], settled["items"])
-            if item.get("status") == "different"
-            and isinstance(item.get("rating_key"), str)
-            and isinstance(item.get("differences"), dict)
-            and "artwork" in cast(dict[str, Any], item["differences"])
-            and "artwork"
-            in (
-                allowed_fields_by_path.get(normalize_path(str(item.get("source_path", ""))), set())
-                if allowed_fields_by_path
-                else {"artwork"}
-            )
-        ]
-        artwork_items = self._album_parent_artwork_items(track_artwork_items)
-        collapsed_count = len(track_artwork_items) - len(artwork_items)
-        tracker.total = max(
-            tracker.completed + 1,
-            tracker.total + len(artwork_items) - matched_artwork_count,
-        )
-        tracker.emit(
-            "updating_artwork",
-            (
-                f"Uploading {plural(len(artwork_items), 'canonical cover')} to current Plex album "
-                f"parents; collapsed {plural(collapsed_count, 'duplicate track request')}"
-            ),
-        )
-        refreshed_total = 0
-        artwork_workers = min(8, max(1, len(artwork_items)))
-        with ThreadPoolExecutor(
-            max_workers=artwork_workers, thread_name_prefix="plex-artwork-sync"
-        ) as executor:
-            artwork_futures: dict[Future[tuple[int, int]], dict[str, Any]] = {
-                executor.submit(
-                    self._update_plex_comparison,
-                    client,
-                    library_key,
-                    item,
-                    allowed_fields={"artwork"},
-                ): item
-                for item in artwork_items
-            }
-            for future in as_completed(artwork_futures):
-                item = artwork_futures[future]
-                if _cancel_requested(is_cancelled):
-                    for pending in artwork_futures:
-                        pending.cancel()
-                    break
-                source_path = str(item.get("source_path", ""))
-                try:
-                    _updated, refreshed = future.result()
-                except (PlexIntegrationError, ValueError, TypeError) as exc:
-                    failed_items.append(
-                        {
-                            "path": source_path,
-                            "message": str(exc) or type(exc).__name__,
-                        }
-                    )
-                    non_retryable_paths.add(source_path)
-                    message = f"Plex rejected artwork · {Path(source_path).name}"
-                else:
-                    refreshed_total += refreshed
-                    message = f"Updated Plex artwork · {Path(source_path).name}"
-                tracker.advance("updating_artwork", message)
-        return 0, refreshed_total
-
     @staticmethod
     def _album_parent_artwork_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Select one deterministic, highest-resolution local cover per Plex album parent."""
@@ -54282,7 +56258,7 @@ class AutomationService(ReviewAlbumArtistRules):
         groups: dict[str, list[dict[str, Any]]] = {}
         order: list[str] = []
         for item in items:
-            parent = item.get("artwork_rating_key") or item.get("rating_key")
+            parent = item.get("artwork_rating_key")
             if not isinstance(parent, str) or not parent:
                 continue
             if parent not in groups:
@@ -54330,6 +56306,8 @@ class AutomationService(ReviewAlbumArtistRules):
         allowed_fields_by_path: dict[str, set[str]] | None = None,
         artist_refresh_paths: set[str] | None = None,
         poster_upload_once: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        notes: SyncNotes | None = None,
     ) -> tuple[int, int]:
         """Apply differences for tracks that appeared only after a Plex scan.
 
@@ -54380,11 +56358,18 @@ class AutomationService(ReviewAlbumArtistRules):
                             library_key,
                             item,
                             allowed_fields=fields_for(item),
+                            notes=notes,
+                            is_cancelled=is_cancelled,
                         ): item
                         for item in phase
+                        if not _cancel_requested(is_cancelled)
                     }
                     for future in as_completed(futures):
                         item = futures[future]
+                        if _cancel_requested(is_cancelled):
+                            for pending in futures:
+                                pending.cancel()
+                            break
                         try:
                             updated, refreshed = future.result()
                         except (PlexIntegrationError, ValueError, TypeError) as exc:
@@ -54419,8 +56404,8 @@ class AutomationService(ReviewAlbumArtistRules):
     ) -> int:
         """0.7.96 part C (``plex_poster_upload`` ``once_per_album``): among the
         first-pass edits that upload a cover to their Plex album (an artwork difference, no
-        reparenting edit), only the album's canonical cover is uploaded (the highest-resolution
-        local cover, as the later artwork stage chooses it); the album's other tracks are marked
+        reparenting edit), only the album's highest-resolution local cover is uploaded.
+        The album's other tracks are marked
         ``artwork_upload_shared`` and share that upload. Returns how many were marked."""
 
         uploading = [
@@ -54541,6 +56526,8 @@ class AutomationService(ReviewAlbumArtistRules):
                     f"{artist.title!r}; removing that match to restore {expected!r}",
                 )
                 try:
+                    if _cancel_requested(is_cancelled):
+                        break
                     self._run_plex_mutation(client.unmatch_item, artist_key)
                 except PlexIntegrationError as exc:
                     blocker = f"unmatch_rejected: {str(exc) or type(exc).__name__}"
@@ -54626,15 +56613,9 @@ class AutomationService(ReviewAlbumArtistRules):
     ) -> str | None:
         """Why this artist's agent match must not be removed (``None``: it may be)."""
 
-        if (
-            _is_generic_plex_artist(expected)
-            or " ".join(expected.split()).casefold() in _PLEX_MISFILED_VARIOUS_CREDITS
-        ):
+        if self._various_artists_named(expected):
             return "various_artists_expected"
-        if (
-            _is_generic_plex_artist(artist.title)
-            or " ".join((artist.title or "").split()).casefold() in _PLEX_MISFILED_VARIOUS_CREDITS
-        ):
+        if self._various_artists_named(artist.title):
             # Various Artists holds every compilation track; it is never ours to unmatch (0.7.21).
             return "various_artists_container"
         if not artist.agent_matched:
@@ -54646,12 +56627,30 @@ class AutomationService(ReviewAlbumArtistRules):
             return "mixed_container"
         if any("album_artist" not in fields_for_item(item) for item in mismatched):
             return "album_artist_not_authorized"
+        return self._plex_artist_members_blocker(client, mapper, artist.rating_key, expected)
+
+    @staticmethod
+    def _various_artists_named(*names: str | None) -> bool:
+        """Whether one of these names stands for several or unknown artists."""
+
+        return any(
+            _is_generic_plex_artist(name)
+            or " ".join((name or "").split()).casefold() in _PLEX_MISFILED_VARIOUS_CREDITS
+            for name in names
+        )
+
+    def _plex_artist_members_blocker(
+        self, client: PlexClient, mapper: Any, artist_key: str, expected: str
+    ) -> str | None:
+        """Why this Plex artist can't be called ``expected`` as a whole (``None``: every song
+        Plex lists under it is a file of Library that says so)."""
+
         to_windows = getattr(mapper, "to_windows", None)
         list_artist_tracks = getattr(client, "list_artist_tracks", None)
         if not callable(to_windows) or not callable(list_artist_tracks):
             return "container_membership_unavailable"
         try:
-            members = cast(tuple[PlexTrack, ...], list_artist_tracks(artist.rating_key))
+            members = cast(tuple[PlexTrack, ...], list_artist_tracks(artist_key))
         except (PlexIntegrationError, ValueError):
             return "container_membership_unavailable"
         if not members:
@@ -54808,16 +56807,51 @@ class AutomationService(ReviewAlbumArtistRules):
         item: dict[str, Any],
         *,
         allowed_fields: set[str] | None = None,
+        notes: SyncNotes | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[int, int]:
-        return cast(
-            tuple[int, int],
-            self._run_plex_mutation(
-                self._apply_plex_comparison_update,
-                client,
-                library_key,
-                item,
-                allowed_fields=allowed_fields,
-            ),
+        # A cancellable send admits at most one worker to Plex. Check again inside
+        # the coordinator, which may have waited for another operation to finish.
+        with notes.sending if notes is not None and is_cancelled else contextlib.nullcontext():
+            if _cancel_requested(is_cancelled):
+                return 0, 0
+            return cast(
+                tuple[int, int],
+                self._run_plex_mutation(
+                    self._apply_plex_comparison_update,
+                    client,
+                    library_key,
+                    item,
+                    cover_target=notes.cover_target(item) if notes is not None else "",
+                    allowed_fields=allowed_fields,
+                    notes=notes,
+                    is_cancelled=is_cancelled,
+                ),
+            )
+
+    def _still_on_confirmed_album(
+        self, client: PlexClient, key: str, album: str, path: str
+    ) -> bool:
+        """The last read can veto this upload. It never supplies the destination."""
+        lookup = getattr(client, "list_tracks_by_rating_keys", None)
+        if callable(lookup):
+            tracks = lookup((key,))
+            if isinstance(tracks, (tuple, list)):
+                return (
+                    len(tracks) == 1
+                    and tracks[0].rating_key == key
+                    and tracks[0].parent_rating_key == album
+                )
+        # Clients without individual metadata reads must prove the same relationship
+        # with a fresh exact comparison of this file.
+        items = self._compare_plex_sync_parts(
+            [Path(path)], allow_catalog_fallback=False, verify_artwork_content=False
+        ).get("items", ())
+        return bool(
+            len(items) == 1
+            and items[0].get("source_path") == path
+            and items[0].get("rating_key") == key
+            and items[0].get("artwork_rating_key") == album
         )
 
     def _apply_plex_comparison_update(
@@ -54826,7 +56860,10 @@ class AutomationService(ReviewAlbumArtistRules):
         library_key: str,
         item: dict[str, Any],
         *,
+        cover_target: str = "",
         allowed_fields: set[str] | None = None,
+        notes: SyncNotes | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[int, int]:
         rating_key = item.get("rating_key")
         differences = item.get("differences")
@@ -54835,7 +56872,10 @@ class AutomationService(ReviewAlbumArtistRules):
             return 0, 0
         if not isinstance(expected, dict):
             raise ValueError("Plex comparison omitted the bound MP3 metadata values.")
-        changed = set(differences)
+        path = str(item.get("source_path", ""))
+        if notes is None:
+            notes = SyncNotes()
+        changed = notes.permitted(item, set(differences))
         if allowed_fields is not None:
             changed.intersection_update(allowed_fields)
         empty_policy = item.get("empty_field_policy", "preserve_plex")
@@ -54860,6 +56900,11 @@ class AutomationService(ReviewAlbumArtistRules):
                 values["artist"] = artist
             else:
                 raise ValueError("Plex track Artist reconciliation requires a non-empty value.")
+        # Plex can only move the song by sending both values. Neither is implicitly
+        # authorized by the other, even on a retry or after a discovery scan.
+        if allowed_fields is not None and not {"album", "album_artist"} <= allowed_fields:
+            actionable -= {"album", "album_artist"}
+            clear_fields.discard("album")
         if actionable.intersection({"album_artist", "album"}):
             album_artist = expected.get("album_artist")
             album = expected.get("album")
@@ -54902,49 +56947,49 @@ class AutomationService(ReviewAlbumArtistRules):
         updated = 0
         refreshed = 0
         if values:
-            client.update_track_metadata(library_key, rating_key, values=values)
+            if _cancel_requested(is_cancelled):
+                return updated, refreshed
+            with notes.request(path, rating_key, values):
+                client.update_track_metadata(library_key, rating_key, values=values)
             updated = 1
             if "album" in values:
                 # 0.7.49: this edit reparented the track; Plex created a new album container
                 # for it (see automation/plex_album_split_repair.py).
                 item["album_reparent_sent"] = True
         if clear_fields:
-            client.clear_track_metadata(library_key, rating_key, fields=sorted(clear_fields))
-            updated = 1
-        # Re-parenting moves the track out of the album it was compared in. That album's poster
-        # belongs to its other tracks (a track Plex filed into an unrelated album shows that
-        # album's cover), so the cover waits for _sync_plex_artwork_after_metadata, which reads
-        # the current parent after the move (0.7.17).
-        reparented = "album" in values
-        if "artwork" in actionable and expected.get("artwork") == "present" and not reparented:
-            source_path = item.get("source_path")
-            artwork = (
-                read_media_embedded_front_cover(Path(source_path))
-                if isinstance(source_path, str) and source_path
-                else None
-            )
+            if _cancel_requested(is_cancelled):
+                return updated, refreshed
+            with notes.request(path, rating_key, clear_fields):
+                client.clear_track_metadata(library_key, rating_key, fields=sorted(clear_fields))
+            updated += 1
+        if "artwork" in actionable and expected.get("artwork") == "present":
+            if _cancel_requested(is_cancelled):
+                return updated, refreshed
+            if item.get("artwork_upload_shared") and cover_target:
+                notes.share(path)
+                return updated, refreshed
+            if not cover_target or "album" in values or "album" in clear_fields:
+                notes.hold(item)
+                return updated, refreshed
+            artwork = read_media_embedded_front_cover(Path(path)) if path else None
             if artwork is None:
-                # Keep the agent refresh as a bounded fallback when persisted Inventory says a
-                # cover exists but the current container no longer exposes a readable front cover.
-                client.refresh_item(rating_key)
-            else:
-                artwork_rating_key = item.get("artwork_rating_key")
-                upload_settings = self._settings()
-                upload = _plex_safe_artwork_for_upload(
-                    artwork,
-                    max_pixels=int(upload_settings.plex_poster_upload_max_pixels),
-                    quality=int(upload_settings.plex_poster_upload_jpeg_quality),
-                )
-                target = (
-                    artwork_rating_key
-                    if isinstance(artwork_rating_key, str) and artwork_rating_key
-                    else rating_key
-                )
-                # 0.7.96 part C (plex_poster_upload once_per_album): the album's
-                # canonical cover is uploaded once (_mark_shared_poster_uploads); its other
-                # tracks share that upload.
-                if not item.get("artwork_upload_shared"):
-                    client.set_item_artwork(target, upload.data, upload.mime_type)
+                notes.hold(item)
+                return updated, refreshed
+            settings = self._settings()
+            upload = _plex_safe_artwork_for_upload(
+                artwork,
+                max_pixels=int(settings.plex_poster_upload_max_pixels),
+                quality=int(settings.plex_poster_upload_jpeg_quality),
+            )
+            if _cancel_requested(is_cancelled):
+                return updated, refreshed
+            if not self._still_on_confirmed_album(client, rating_key, cover_target, path):
+                notes.hold(item)
+                return updated, refreshed
+            if _cancel_requested(is_cancelled):
+                return updated, refreshed
+            with notes.request(path, cover_target, {"artwork"}, cover=True):
+                client.set_item_artwork(cover_target, upload.data, upload.mime_type)
             artwork_path = item.get("plex_artwork_path")
             if isinstance(artwork_path, str):
                 with self._plex_artwork_fingerprint_cache_lock:
@@ -55000,7 +57045,7 @@ class AutomationService(ReviewAlbumArtistRules):
 
     def _plex_scan_roots(
         self,
-        records: list[Any],
+        paths: list[Path],
         *,
         settings: UserSettings,
         explicit_roots: list[Path] | None,
@@ -55012,22 +57057,15 @@ class AutomationService(ReviewAlbumArtistRules):
             if explicit_roots is not None
             else tuple(root.path.absolute() for root in saved)
         )
-        selected = [
-            root
-            for root in candidates
-            if any(record.path.absolute().is_relative_to(root) for record in records)
-        ]
+        available = set(candidates)
+        matched: set[Path] = set()
+        for path in paths:
+            absolute = path.absolute()
+            matched.update(available.intersection((*absolute.parents, absolute)))
+        selected = [root for root in candidates if root in matched]
         if not selected and settings.plex_windows_root:
             selected = [Path(settings.plex_windows_root).expanduser().absolute()]
-        ordered = sorted(
-            {str(root).casefold(): root for root in selected}.values(),
-            key=lambda root: (len(root.parts), str(root).casefold()),
-        )
-        shallow: list[Path] = []
-        for root in ordered:
-            if not any(root.is_relative_to(existing) for existing in shallow):
-                shallow.append(root)
-        return tuple(shallow)
+        return _narrow_scan_roots(selected)
 
     def _plex_folder_records(self, roots: list[Path]) -> tuple[list[Any], tuple[Path, ...]]:
         if not roots or len(roots) > 100:
@@ -55054,9 +57092,9 @@ class AutomationService(ReviewAlbumArtistRules):
             repository = InventoryRepository(session)
             records: list[Any] = []
             offset = 0
-            while len(records) <= 100_000:
+            while True:
                 page = repository.list_page(
-                    limit=min(1000, 100_001 - len(records)),
+                    limit=1000,
                     offset=offset,
                     inventory_filter=inventory_filter,
                 )
@@ -55066,8 +57104,6 @@ class AutomationService(ReviewAlbumArtistRules):
                 offset += len(page)
         if not records:
             raise ValueError("The selected Plex folder contains no current inventory tracks.")
-        if len(records) > 100_000:
-            raise ValueError("One Plex folder job supports at most 100,000 inventoried tracks.")
         return records, tuple(normalized)
 
     @staticmethod
@@ -55113,9 +57149,13 @@ class AutomationService(ReviewAlbumArtistRules):
             )
         # 0.7.58: each operation's client retries the reads a busy Plex does not answer
         # (settings plex_read_retry_attempts / plex_read_retry_seconds); writes never.
-        return PlexClient(
+        client = PlexClient(
             settings.plex_server_url, token=token, read_retry=plex_read_retry(settings)
         )
+        context = _PLEX_LOOKUP_CONTEXT.get()
+        if context is not None and context.cancelled is not None:
+            return client.with_request_guard(context.cancelled)
+        return client
 
     def _configured_plex(
         self, *, validate_connection: bool = False
@@ -55407,6 +57447,8 @@ class AutomationService(ReviewAlbumArtistRules):
             self._plex_plays_scheduled = plex_plays_operations.start_schedule(
                 self, first_delay=max(60.0, self.update_check_start_delay_seconds)
             )
+        # 0.9.10: restored songs that still wait for their stars and plays in Plex.
+        self._restored_songs().start()
         return self.update_scheduler
 
     def stop_update_scheduler(self, *, timeout: float = 5.0) -> bool:
@@ -55449,6 +57491,7 @@ class AutomationService(ReviewAlbumArtistRules):
             self._plex_plays_scheduled = False
         for media_monitor in self.media_server_monitors or ():
             stopped = media_monitor.stop(timeout=timeout) and stopped
+        stopped = self._restored_songs().stop(timeout=timeout) and stopped
         scheduler = self.update_scheduler
         if scheduler is None:
             return stopped
@@ -55677,11 +57720,8 @@ class AutomationService(ReviewAlbumArtistRules):
             loaded = NamedSettingsProfiles(self.session_factory).load(name, confirmation_id)
         except SettingsProfileError as exc:
             raise ValueError(str(exc)) from exc
-        if self.update_scheduler is not None and any(
-            change.field in {"update_check_schedule", "update_check_releases"}
-            for change in loaded.changes
-        ):
-            self.update_scheduler.wake()
+        before = {change.field: change.current_value for change in loaded.changes}
+        self._follow_saved_settings(loaded.settings.model_copy(update=before), loaded.settings)
         return {
             "profile": jsonable(loaded.profile),
             "changes": jsonable(loaded.changes),
@@ -55700,7 +57740,7 @@ class AutomationService(ReviewAlbumArtistRules):
     def preview_settings_import(self, source: Path) -> dict[str, Any]:
         current = self._settings()
         preview = SettingsProfileService().preview_import(_absolute(source), current)
-        preview_id = _confirmation_digest(preview.settings.model_dump(mode="json"))
+        preview_id = _settings_import_digest(current, preview.settings)
         # 0.7.88 (part A): the warnings the import's recovery limits would give (not bound).
         warnings, recovery_limit = self._recovery_limit_warnings(current, preview.settings)
         # 0.7.95: the rule conflicts the import introduces; an unresolvable one is
@@ -55727,15 +57767,17 @@ class AutomationService(ReviewAlbumArtistRules):
             repository.lock_for_update()
             current = repository.load()
             preview = profiles.preview_document(document, current)
-            preview_id = _confirmation_digest(preview.settings.model_dump(mode="json"))
-            if confirmation_id != preview_id:
-                raise ValueError("Settings import confirmation does not match the current preview.")
+            # 0.9.10: bound to the saved settings too, so an import never undoes a choice made
+            # after its preview (which did not list it).
+            if confirmation_id != _settings_import_digest(current, preview.settings):
+                raise ValueError("The settings changed since this preview. Look at it again.")
             # 0.7.95: a profile that leaves rules without a winner is not imported
             # (rule_conflict_updates = refuse_unresolvable), as settings.update refuses it.
             conflict_check = rule_conflicts.check_update(current, preview.settings)
             if conflict_check.refused:
                 raise ValueError(conflict_check.refusal_message())
             repository.save(preview.settings)
+        self._follow_saved_settings(current, preview.settings)
         warnings, recovery_limit = self._recovery_limit_warnings(current, preview.settings)
         return {
             **preview.settings.model_dump(mode="json"),
@@ -55850,6 +57892,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 retention_days=age,
                 now=_retention_clock(),
                 scope=chosen_scope,
+                include_history=resolved == "permanent",
                 limit=page,
             )
         except ValueError as exc:
@@ -55866,6 +57909,8 @@ class AutomationService(ReviewAlbumArtistRules):
             "limit": page,
             **_backup_page_facts(plan, root, resolved),
             "kept_for_undo": plan.kept_for_undo,
+            "history_bytes": plan.history_bytes,
+            "history_bytes_kept": max(0, history_bytes(self.session_factory) - plan.history_bytes),
             "kept_for_interrupted": plan.kept_for_interrupted,
             "undo_lost": chosen_scope == "undo_copies" and plan.operation_count > 0,
             "preview_id": preview_id,
@@ -55954,6 +57999,7 @@ class AutomationService(ReviewAlbumArtistRules):
         )
         return {
             "configured": True,
+            "history_bytes": history_bytes(self.session_factory),
             "assessment": document(assessment),
             "warnings": [warning.message for warning in warnings],
         }
@@ -55966,7 +58012,7 @@ class AutomationService(ReviewAlbumArtistRules):
         page = validate_plan_limit(limit)
         root = self._backup_root()
         plan = BackupRetentionService(self.session_factory).preview_clear(
-            backup_root=root, limit=page
+            backup_root=root, limit=page, include_history=destination == "permanent"
         )
         plan_document = document(plan)
         preview_document = {"destination": destination, "plan": plan_document}
@@ -55975,6 +58021,8 @@ class AutomationService(ReviewAlbumArtistRules):
         return plan, {
             **preview_document,
             "limit": page,
+            "history_bytes": plan.history_bytes,
+            "history_bytes_kept": max(0, history_bytes(self.session_factory) - plan.history_bytes),
             "frees": facts["frees"],
             "remaining": facts["remaining"],
             "kept_for_interrupted": plan.kept_for_interrupted,
@@ -56409,7 +58457,9 @@ class AutomationService(ReviewAlbumArtistRules):
         ).start()
 
     @contextmanager
-    def _batch_settings(self, *, session: Session | None = None) -> Iterator[UserSettings]:
+    def _batch_settings(
+        self, *, session: Session | None = None, use_history: bool = False
+    ) -> Iterator[UserSettings]:
         """Read settings once per batch, using its transaction when supplied."""
 
         if session is None:
@@ -56417,27 +58467,36 @@ class AutomationService(ReviewAlbumArtistRules):
         else:
             settings = UserSettingsRepository(session).load()
             configure_shared_providers(settings)
+        if use_history:
+            settings = settings.model_copy(update={"backup_strategy": "database_history"})
         token = _BATCH_SETTINGS.set((id(self), settings))
         try:
             yield settings
         finally:
             _BATCH_SETTINGS.reset(token)
 
-    def _inventory_records(self, paths: list[Path], *, maximum: int) -> list[Any]:
-        if not 1 <= len(paths) <= maximum:
+    def _library_records(
+        self, paths: Sequence[Path], *, maximum: int | None
+    ) -> list[tuple[Path, Any | None]]:
+        """Each of these paths with its row (0.9.10); None: the file left the Library."""
+
+        if maximum is None and not paths:
+            raise ValueError("Choose at least one file.")
+        if maximum is not None and not 1 <= len(paths) <= maximum:
             raise ValueError(f"Selection must contain between 1 and {maximum} paths.")
         absolute = [_absolute(path) for path in paths]
         if len(set(map(normalize_path, absolute))) != len(absolute):
             raise ValueError("Selection paths must be distinct.")
         with self.session_factory() as session:
-            repository = InventoryRepository(session)
-            records = [repository.get_by_path(path) for path in absolute]
-        unknown = [
-            str(path) for path, record in zip(absolute, records, strict=True) if record is None
-        ]
+            records = InventoryRepository(session).get_by_paths(absolute)
+        return list(zip(absolute, records, strict=True))
+
+    def _inventory_records(self, paths: list[Path], *, maximum: int | None) -> list[Any]:
+        found = self._library_records(paths, maximum=maximum)
+        unknown = [str(path) for path, record in found if record is None]
         if unknown:
             raise ValueError(f"Unknown inventory path: {unknown[0]}")
-        return [record for record in records if record is not None]
+        return [record for _path, record in found]
 
 
 def _stale_source_health_outcome(signals: Sequence[str], *, held: bool) -> dict[str, Any]:
@@ -56634,7 +58693,7 @@ _SOURCE_RECOVERY_STEPS: Final[tuple[tuple[str, str], ...]] = (
     ("rescan_source", "Scan the files that changed since the inventory again."),
     (
         "check_again",
-        "Check the files an older version checked with Tools > Audio files > Check files again "
+        "Check the files an older version checked with Tools > Audio files > Integrity check "
         "(library.integrity_recheck.run).",
     ),
     (
@@ -56653,9 +58712,9 @@ def _source_recovery_next_step(actions: Iterable[str]) -> str:
 def _outdated_words(found: str) -> str:
     what, kept, then = _OUTDATED_FOUND[found]
     return (
-        f"Checked by an older version: check again. An older version of the integrity audit "
+        f"Checked by an older version: check again. An older version of the integrity check "
         f"found {what}, and the file could not be checked again just now, so {kept}. Check it "
-        f"again with Tools > Audio files > Check files again, then {then}."
+        f"again with Tools > Audio files > Integrity check, then {then}."
     )
 
 
@@ -57123,17 +59182,6 @@ def _plex_release_identity_text(value: str) -> str:
     return " ".join(value.split()).strip().casefold()
 
 
-def _plex_release_identity_date(value: str) -> str:
-    """Normalize Plex-supported date precision for exact album cohort identity."""
-
-    clean = value.strip()
-    if len(clean) == 4:
-        return f"{clean}-01-01"
-    if len(clean) == 7:
-        return f"{clean}-01"
-    return clean
-
-
 def _plex_rating_key_order(value: str) -> tuple[int, int | str]:
     try:
         return (0, int(value))
@@ -57141,8 +59189,7 @@ def _plex_rating_key_order(value: str) -> tuple[int, int | str]:
         return (1, value)
 
 
-def _plex_path_key(path: str) -> str:
-    return str(PurePosixPath(path.replace("\\", "/"))).casefold()
+_plex_path_key = catalog.path_key
 
 
 def _plex_miss_key(path: str) -> str:
@@ -57374,11 +59421,8 @@ def _narrow_scan_roots(roots: list[Path]) -> tuple[Path, ...]:
         }.values(),
         key=lambda root: (len(root.parts), str(root).casefold()),
     )
-    shallow: list[Path] = []
-    for root in ordered:
-        if not any(root.is_relative_to(existing) for existing in shallow):
-            shallow.append(root)
-    return tuple(shallow)
+    available = set(ordered)
+    return tuple(root for root in ordered if available.isdisjoint(root.parents))
 
 
 def _filename_rename_preview_document(preview: FilenameRenamePreview) -> dict[str, Any]:
@@ -57502,6 +59546,7 @@ def _cancelled_plex_preview() -> dict[str, Any]:
 def _cancelled_plex_execution(
     *,
     track_count: int,
+    unsent: Iterable[Path] = (),
     operation_id: str | None = None,
     scan_count: int = 0,
     refresh_count: int = 0,
@@ -57511,6 +59556,12 @@ def _cancelled_plex_execution(
         "operation_id": operation_id,
         "status": "cancelled",
         "cancelled": True,
+        "sent_paths": [],
+        "part_sent_paths": [],
+        "unsent_paths": list(map(str, unsent)),
+        "metadata_update_count": 0,
+        "poster_upload_shared_count": 0,
+        "library_scan_fallback_count": 0,
         "targeted_scan_count": scan_count,
         "item_refresh_count": refresh_count,
         "track_count": track_count,
@@ -57687,6 +59738,17 @@ def _backup_page_facts(
         "network_folder": network,
         "network_recycle_bin": network_recycle_bin(root) if network else None,
     }
+
+
+def _optional_moment(value: Any) -> datetime | None:
+    """A time as ISO text, with its zone (the run checks that); None when it is left out."""
+
+    if value is None or isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError as error:
+        raise ValueError("Give the time as ISO text, such as 2026-11-01T08:00:00Z.") from error
 
 
 def _required_string(values: dict[str, Any], name: str) -> str:
@@ -58664,6 +60726,61 @@ def _combine_plex_lane_results(
     }
 
 
+def _unticked_plex_changes(
+    comparisons: Sequence[dict[str, Any]],
+    verification: Mapping[str, Any],
+    allowed: Callable[[dict[str, Any]], set[str]],
+) -> dict[str, str]:
+    """Compare Plex with its *own* earlier value, before narrowing the result.
+
+    A vanished difference can mean that Plex imported an unticked field. It
+    must never trigger a retry, a corrective edit, or a claim of convergence.
+    """
+    from beatneat.ui import messages_tools_plex as words
+    from beatneat.ui.plex_sync_rows import sync_field_name
+
+    read = {item["source_path"]: item for item in verification.get("items", ())}
+    warnings: dict[str, str] = {}
+    for original in comparisons:
+        path = original["source_path"]
+        differences = original.get("differences") or {}
+        omitted = _PLEX_SYNC_FIELDS.intersection(differences) - allowed(original)
+        if not omitted:
+            continue
+        now = read.get(path, {})
+        gaps = now.get("not_compared") or {}
+        lines = []
+        for field in sorted(omitted):
+            was = differences[field]
+            current = (now.get("differences") or {}).get(field)
+            if (
+                now.get("status") not in {"different", "synchronized"}
+                or not original.get("rating_key")
+                or original["rating_key"] != now.get("rating_key")
+                or {"track", "tags", field}.intersection(gaps)
+                or not isinstance(was, (list, tuple))
+                or len(was) != 2
+                or (
+                    current is not None
+                    and (not isinstance(current, (list, tuple)) or len(current) != 2)
+                )
+            ):
+                word = words.PLEX_SYNC_UNTICKED_UNKNOWN
+            elif current is None or current[1] != was[1]:
+                word = words.PLEX_SYNC_UNTICKED_CHANGED
+            elif field == "artwork" and (
+                not original.get("plex_artwork_path")
+                or original["plex_artwork_path"] != now.get("plex_artwork_path")
+            ):
+                word = words.PLEX_SYNC_UNTICKED_UNKNOWN
+            else:
+                continue
+            lines.append(word(field=sync_field_name(field)))
+        if lines:
+            warnings[path] = " ".join(lines)
+    return warnings
+
+
 def _scope_plex_comparison_fields(
     comparison: dict[str, Any],
     *,
@@ -58720,8 +60837,10 @@ def _plex_sync_scan_scope(values: Mapping[str, Any]) -> dict[str, Any]:
     scope: dict[str, Any] = {}
     roots = values.get("scan_roots")
     if roots is not None:
-        if not isinstance(roots, list) or not roots or len(roots) > 100_000:
-            raise ValueError("scan_roots is a list of 1-100,000 folders.")
+        if not isinstance(roots, list) or not roots:
+            from beatneat.ui.messages_tools_plex import PLEX_SYNC_FOLDERS_REQUIRED
+
+            raise ValueError(PLEX_SYNC_FOLDERS_REQUIRED())
         scope["scan_roots"] = [_absolute(Path(_text_value(root, "scan_roots"))) for root in roots]
     if "scan_required" in values:
         flag = values["scan_required"]
@@ -58746,6 +60865,28 @@ def _plex_sync_fields(values: Mapping[str, Any]) -> set[str] | None:
             "fields names Plex fields to change: " + ", ".join(sorted(_PLEX_SYNC_FIELDS)) + "."
         )
     return set(fields)
+
+
+def _plex_sync_leave_out(values: Mapping[str, Any]) -> dict[Path, set[str]] | None:
+    """The fields of single files that a sync leaves as they are (``leave_out``, 0.9.10)."""
+
+    left_out = values.get("leave_out")
+    if left_out is None:
+        return None
+    supported = _PLEX_SYNC_FIELDS | {"album_merge"}
+    if not isinstance(left_out, Mapping) or not left_out:
+        raise ValueError("leave_out names the Plex fields to leave out for each file.")
+    result: dict[Path, set[str]] = {}
+    for path, fields in left_out.items():
+        if (
+            not isinstance(fields, list)
+            or not fields
+            or not all(isinstance(field, str) and field in supported for field in fields)
+        ):
+            raise ValueError("leave_out names the Plex fields to leave out for each file.")
+        key = _absolute(Path(_text_value(path, "leave_out")))
+        result.setdefault(key, set()).update(fields)
+    return result
 
 
 def _plex_check_fields(values: Mapping[str, Any]) -> list[str] | None:
@@ -58849,7 +60990,7 @@ def _genre_choices(value: object) -> dict[str, list[str]] | None:
 
     if value is None:
         return None
-    if not isinstance(value, Mapping) or len(value) > 100_000:
+    if not isinstance(value, Mapping):
         raise ValueError("genre_choices maps record ids to lists of genres.")
     found: dict[str, list[str]] = {}
     for key, genres in value.items():
@@ -59071,6 +61212,23 @@ def _full_auto_title_in_doubt(
         local_seconds=None if row is None else row.duration_local_seconds,
         expected_seconds=None if row is None else row.duration_expected_seconds,
     )
+
+
+def _hold_warning(item: ReviewQueueItem | None) -> None:
+    if item is None or (
+        item.review_state == "approved"
+        and item.approval_origin == "manual"
+        and not item.apply_undone
+    ):
+        return
+    reasons = approval_warnings(item)
+    if reasons or item.apply_undone:
+        raise _FullAutoExpectedOutcome(
+            outcome="manual_release_review",
+            requires_attention=True,
+            message=" ".join(reasons) or "This change was undone. Decide again in Review.",
+            classification={"approval_warnings": list(reasons)},
+        )
 
 
 def _full_auto_requires_manual_review(item: ReviewQueueItem) -> bool:
@@ -59435,6 +61593,7 @@ _ALBUM_CHOICE_REVIEW_MARKERS = (
     SOUNDTRACK_STAGE_UNVERIFIED_MARKER,
     ONLY_LATER_ALBUMS_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
     FLAGGED_RELEASE_ALTERNATIVE_MARKER,
     # 0.7.79 (part A): the accuracy engine. The earliest qualifying release it moved up and the
     # flagged proposal it routed below that release wait for Review under the default
@@ -62290,7 +64449,7 @@ def _perceptual_hash_distance(left: str, right: str) -> int:
     return (int(left, 16) ^ int(right, 16)).bit_count()
 
 
-_PLEX_BLANK_ALBUMS = frozenset({"[unknown album]", "unknown album"})
+_PLEX_BLANK_ALBUMS = UNTITLED
 
 
 def _blank_plex_release_fields(item: dict[str, Any]) -> set[str]:
@@ -62357,18 +64516,6 @@ def _paths_of(groups: Iterable[Sequence[dict[str, Any]]]) -> list[str]:
     """The files of these compared tracks."""
 
     return [str(item.get("source_path", "")) for items in groups for item in items]
-
-
-def _covered_by_scan(folder: Path, scanned: Mapping[str, bool]) -> bool:
-    """Whether a whole scan walked ``folder``. ``scanned`` says it of the saved folders, but
-    of one inside another only through the outer one, which is scanned with its folders."""
-
-    key = normalize_path(folder)
-    if key in scanned:
-        return scanned[key]
-    return any(
-        whole and key.startswith(root.rstrip("\\/") + os.sep) for root, whole in scanned.items()
-    )
 
 
 def _plex_artist_container_mismatched(
@@ -63106,8 +65253,8 @@ def _normalized_full_auto_artwork_choices(
 
     if not raw:
         return []
-    if not isinstance(raw, Mapping) or len(raw) > 256:
-        raise ValueError("artwork_choices must map at most 256 batch paths to choices.")
+    if not isinstance(raw, Mapping):
+        raise ValueError("Choose artwork for files in the preview.")
     allowed = {normalize_path(path): path for path in allowed_paths}
     choices: list[dict[str, Any]] = []
     for raw_path, raw_choice in raw.items():
@@ -64088,6 +66235,38 @@ def _plex_safe_artwork_for_upload(
     return EmbeddedArtwork(copy.data, copy.mime_type)
 
 
+def _plex_confirmation_digest(scope: Mapping[str, Any]) -> str:
+    """Hash exactly the existing canonical JSON in parts, even for a whole library."""
+    if len(scope["sources"]) <= _PLEX_SYNC_PART_SIZE:
+        return _confirmation_digest(_plex_confirmation_scope(scope))
+
+    digest = hashlib.sha256()
+
+    def encoded(value: object) -> bytes:
+        return json.dumps(jsonable(value), sort_keys=True, separators=(",", ":")).encode()
+
+    digest.update(b"{")
+    for position, key in enumerate(sorted(scope)):
+        if position:
+            digest.update(b",")
+        digest.update(encoded(key) + b":")
+        value = scope[key]
+        if not isinstance(value, list):
+            digest.update(encoded(value))
+            continue
+        digest.update(b"[")
+        for start in range(0, len(value), _PLEX_SYNC_PART_SIZE):
+            if start:
+                digest.update(b",")
+            part = value[start : start + _PLEX_SYNC_PART_SIZE]
+            if key == "comparisons":
+                part = _plex_confirmation_scope({key: part})[key]
+            digest.update(encoded(part)[1:-1])
+        digest.update(b"]")
+    digest.update(b"}")
+    return digest.hexdigest()
+
+
 def _plex_confirmation_scope(scope: Mapping[str, Any]) -> dict[str, Any]:
     """What a Plex sync's confirmation ID binds: the scope without how each item was found.
 
@@ -64111,6 +66290,14 @@ def _plex_confirmation_scope(scope: Mapping[str, Any]) -> dict[str, Any]:
             for item in comparisons
         ]
     return bound
+
+
+def _settings_import_digest(before: UserSettings, after: UserSettings) -> str:
+    """0.9.10: one confirmation is for one change: from these saved settings to these."""
+
+    return _confirmation_digest(
+        {"before": before.model_dump(mode="json"), "after": after.model_dump(mode="json")}
+    )
 
 
 def _confirmation_digest(value: object) -> str:

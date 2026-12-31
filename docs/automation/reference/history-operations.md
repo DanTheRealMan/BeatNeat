@@ -55,7 +55,8 @@ its own and marks the Apply it reversed `undone`.
   (`batch_gap_seconds`) and `media_changed: false`.
 - **Safety:** read-only; never undoes anything (the row names the Undo operation, which asks for its
   own `operation_id` confirmation).
-- **Limits:** reads at most 1,000 journal heads.
+- **Limits:** reads at most 1,000 journal heads, so a longer batch counts only what was read;
+  `history.activity` has its whole count.
 - **Effect:** read-only.
 - **Interfaces:** MCP `history_recent_changes` · HTTP `POST /v1/history/recent-changes` · terminal
   `automation call history.recent_changes`.
@@ -70,24 +71,29 @@ A transaction's events are one row, a batch's member writes are the batch's row,
 of one kind and one source (Review, Full Auto, a tool) less than ten minutes apart fold into one
 row, consecutive Review decisions of one kind are one row (approvals an Apply used within two
 minutes are that Apply's), and scans, workflow outcomes, conversions, repairs and Plex repairs are a
-row each (an Audio leveling or Format conversion run is one row, and so is a trim of several songs,
-whose `undo_operation_id` is the `run_id` for `audio.trim.undo`). Covers of several songs in one row
-have no `undo_operation`: `history.activity.detail` names each one's. A change that a tool made in
-Kodi, JRiver or a Plex playlist, and approvals given back, are a row each too: `undo_operation_id`
-is the `change_id` for `plex.playlists.recipes.undo`, `.m3u.undo` and `.repeats.undo`, the `run_id`
-for `review.rolled_back_approvals.undo` and the `operation_id` elsewhere.
+row each (an Audio leveling or Format conversion run is one row, and so are a trim of several songs
+and one Apply of Mood or BPM and key; `undo_operation_id` is then the `run_id` that its Undo takes).
+Covers of several songs in one row have no `undo_operation`: `history.activity.detail` names each
+one's. A change that a tool made in Kodi, JRiver or a Plex playlist, and approvals given back, are a
+row each too: `undo_operation_id` is the `change_id` for `plex.playlists.recipes.undo`, `.m3u.undo`
+and `.repeats.undo`, the `run_id` for `review.rolled_back_approvals.undo` and the `operation_id`
+elsewhere.
 
 - **Arguments:** *`filter`*, *`limit`*, *`query`*. `limit` (1-1000 rows, default 200), `filter`
   (`everything`, `file_changes`, `decisions`, `duplicates`, `plex`, `tools` or `scans`), `query`
   (words every row must contain: titles, artists, albums, folders).
 - **Result:** `entries` (each `key`, `kind`, `filters`, `title`, `detail`, `at` and `first_at` in
-  UTC, `outcome`, `journal`, `operation_ids`, `count`, `writes_files`, `source`, `undo_operation`
-  and `undo_operation_id` when an Undo operation reverses it, `batch_undo_operation_id` for a group
-  of Review writes or a stopped Bulk Apply (pass to `review.stopped_batch_undo.preview`),
-  `revoke_paths` (approvals `review.unapprove` can withdraw), `scan_job_id` of a resumable scan and
-  up to 50 `tracks`), `truncated`, `filters` and `media_changed: false`.
+  UTC, `outcome`, `journal`, `operation_ids`, `count`, `at_least` (the group has more files than
+  were read: `count` and its Undo cover only those), `undo_count` (how many files its Undo still
+  takes back: 0 when all are back and for a row without an Undo), `writes_files`, `source`,
+  `undo_operation` and `undo_operation_id` when an Undo operation reverses it,
+  `batch_undo_operation_id` for a group of Review writes or a stopped Bulk Apply (pass to
+  `review.stopped_batch_undo.preview`), `revoke_paths` (approvals `review.unapprove` can withdraw),
+  `scan_job_id` of a resumable scan and up to 50 `tracks`), `truncated`, `filters` and
+  `media_changed: false`.
 - **Safety:** read-only; never undoes or revokes anything.
-- **Limits:** reads at most 1,000 heads of each undoable journal and the newest 2,000 decisions.
+- **Limits:** reads at most 1,000 heads of each undoable journal and the newest 2,000 decisions. A
+  recorded run has its whole count all the same.
 - **Effect:** read-only.
 - **Interfaces:** MCP `history_activity` · HTTP `POST /v1/history/activity` · terminal `automation
   call history.activity`.
@@ -101,12 +107,13 @@ for `review.rolled_back_approvals.undo` and the `operation_id` elsewhere.
 - **Arguments:** `key`. `key` (a row's `key` from `history.activity`).
 - **Result:** `entry` (the row), `tracks` (title and what was done: the tags a write replaced, moved
   to a folder, renamed; each with `changes`: `field`, `label`, `before` and `after` of every tag the
-  write changed, from its journal), `recycled_files` (local duplicate removals with path, time and
-  batch), `verified_steps`, `steps` (each event's journal, operation, index, type and UTC time) and
-  `undo_items` (individual Review writes grouped in Activity, covers of several songs and files of
-  Audio leveling, Format conversion or trim runs). Each names an `operation_id`, `title`,
-  `undo_operation` and `undone`. Use `review.undo` for one Review write. A separate `with_repairs`
-  choice also undoes its earlier repairs.
+  write changed, from its journal), `track_count` (all of them; `tracks` holds the newest 1,000),
+  `recycled_files` (local duplicate removals with path, time and batch), `verified_steps`, `steps`
+  (each event's journal, operation, index, type and UTC time) and `undo_items` (individual Review
+  writes grouped in Activity, songs of one Apply of Mood or BPM and key, covers of several songs,
+  and files of Audio leveling, Format conversion or trim runs). Each names an `operation_id`,
+  `title`, `undo_operation` and `undone`. Use `review.undo` for one Review write. A separate
+  `with_repairs` choice also undoes its earlier repairs.
 - **Safety:** read-only; it undoes nothing.
 - **Limits:** the row must be among those `history.activity` can read; `changes` covers at most 50
   tracks and only writes whose journal kept the tags before (Tag history).
@@ -122,7 +129,8 @@ for `review.rolled_back_approvals.undo` and the `operation_id` elsewhere.
 
 Totals (`count`, `projection_blocked`, `recovery_required`) come from the complete bounded
 current-head query, not a page of recent events. A change waiting for a drive is listed with the
-stage Waiting.
+stage Waiting. A conversion or leveling that no start can settle is listed with where its files are
+and what you can do: Check and reconcile change nothing for it.
 
 - **Arguments:** *`earlier_failures`*, *`limit`*, *`offset`*. `limit` (1 to 1,000),
   `earlier_failures` (default false), `offset` (default zero, for earlier failures only). Set

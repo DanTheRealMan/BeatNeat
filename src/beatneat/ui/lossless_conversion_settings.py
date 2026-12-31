@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QLineEdit, QSpinBo
 from beatneat.application.mka_names import SETTING_LABEL as MKA_SETTING_LABEL
 from beatneat.audio.lossless_codec import FfmpegAvailability, FfmpegCodec
 from beatneat.config import UserSettings
+from beatneat.ui import messages_pages as words
 from beatneat.ui.window_text import breakable_at_separators
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -58,15 +59,7 @@ class LosslessConversionSettingsGroup:
         self.replace_originals.setAccessibleName(
             "Move converted WAV and SHN originals to the recovery folder"
         )
-        self.replace_originals.setToolTip(
-            "On by default. After a verified conversion the original WAV or SHN moves to "
-            "verified managed recovery in the backup folder (Settings > Backups and "
-            "recovery); it is "
-            "never "
-            "deleted, and Undo brings it back. When this is off, the FLAC is written next to the "
-            "original and the original stays. Sidecar files (.txt, .md5, .ffp, .cue ...) are "
-            "never touched."
-        )
+        self.replace_originals.setToolTip(words.SETTINGS_CONVERT_ORIGINALS())
         self.compression_level = QSpinBox()
         self.compression_level.setObjectName("flacCompressionLevelSpinBox")
         self.compression_level.setAccessibleName("FLAC compression level")

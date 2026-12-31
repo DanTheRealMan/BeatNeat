@@ -67,12 +67,7 @@ vorherige Zeile aus.
   Bestätigung. Auch vor einer ausdrücklich gewählten Feldentfernung fragt „Anwenden“ immer
   nach, selbst bei einer älteren Freigabe. Die Rückfrage nennt die Felder und zeigt, für wie
   viele Dateien eine geprüfte Sicherung aufbewahrt wird.
-- Auch mit der Einstellung **Nur Datenbankverlauf (Dateiänderungen nach dem Speichern nicht rückgängig zu machen)** bleibt das Original jeder Datei erhalten, bei der Sie
-  ausdrücklich ein Feld entfernen lassen. Bettet „Anwenden“ danach ein gespeichertes Cover
-  ein, bleibt auch diese Sicherung erhalten. Beim Rückgängigmachen stellt BeatNeat zuerst
-  das Cover und dann die Tags wieder her. Für die übrigen Dateien gilt Ihre Sicherungseinstellung,
-  außer wenn der Stapel alle Sicherungen benötigt, etwa bei einer gemeinsamen Änderung an
-  einer Wiedergabeliste.
+- Auch **Nur Datenbankverlauf** behält das Original jeder Datei, aus der Sie ausdrücklich ein Feld entfernen. Bettet „Anwenden“ danach ein gespeichertes Cover ein, bleibt auch diese Sicherung erhalten. „Rückgängig“ stellt zuerst das Cover, dann die Tags wieder her. Für die übrigen Dateien behält BeatNeat die alten Tags, außer wenn der Stapel alle Sicherungen benötigt, etwa bei einer gemeinsam bearbeiteten Wiedergabeliste.
 - Während BeatNeat eine Datei schreibt, können Sie das Anwenden für eine weitere freigegebene
   Einzeldatei einreihen. BeatNeat schreibt die Dateien nacheinander. Bei einer Bibliothek auf
   einer SMB-Freigabe würden gleichzeitige Zugriffe beim Einsetzen der Dateien einander stärker
@@ -100,14 +95,7 @@ vorherige Zeile aus.
   zu schreiben. Hat sich der Titel inzwischen geändert, fordert „Prüfen“ Sie zur erneuten
   Prüfung auf.
 
-Für **Sicherungsstrategie** unter **Einstellungen > Sicherungen und Wiederherstellung > Sicherungen und Rückgängig machen**
-ist **Vollständige Dateisicherung · Empfohlen** voreingestellt. Auch bei **Nur Datenbankverlauf (Dateiänderungen nach dem Speichern nicht rückgängig zu machen)** erstellt
-und prüft BeatNeat eine Wiederherstellungskopie. Normalerweise gibt BeatNeat diese Kopie frei,
-sobald sowohl das Schreiben als auch die Aktualisierung der Bibliothek erfolgreich abgeschlossen
-sind. Der Eintrag unter „Aktivität“ bleibt erhalten, die Dateiänderung lässt sich dort aber
-nicht mehr rückgängig machen. Ist eine Sicherung erforderlich, etwa zum Rückgängigmachen einer
-ausdrücklich gewählten Feldentfernung, behält BeatNeat sie. Diese Regeln gelten auch für die
-Befehlszeile, die API und MCP.
+Die **Sicherungsstrategie** unter **Einstellungen > Sicherungen und Wiederherstellung > Sicherungen und Rückgängig machen** ist standardmäßig **Vollständige Dateisicherung**. Auch mit **Nur Datenbankverlauf** erstellt und prüft BeatNeat eine Wiederherstellungskopie. Normalerweise gibt es diese nach erfolgreichem Schreiben und Aktualisieren der Bibliothek frei. Unter „Aktivität“ können Sie das Anwenden bei jeder Auswahlgröße rückgängig machen. BeatNeat stellt die Lieder aus gespeicherten Tags und unveränderten Audiodaten wieder her. Es behält die Kopien, die es zum Zurücksetzen von Covern und ausdrücklich entfernten Feldern braucht. Kann es ein Lied so nicht wiederherstellen, bleibt auch dessen Kopie erhalten. Diese Regeln gelten auch für CLI, API und MCP.
 
 **Einen früheren Vorgang fortsetzen.**
 
@@ -145,20 +133,6 @@ Albumbereinigung kann den alten Sortiernamen „Various Artists“ entfernen. Di
 steht auch im Kontextmenü Ihrer Auswahl in der Bibliothek. Er füllt nur leere Felder.
 Sie können das Schreiben pausieren und fortsetzen.
 
-Entfernt oder ersetzt Anwenden einen Sortiernamen oder CD-Titel, bleibt das Original zum
-Rückgängigmachen erhalten, auch mit **Nur Datenbankverlauf**. Für leere
-Felder gilt die übliche Sicherungseinstellung.
+Entfernt oder ersetzt „Anwenden“ einen Sortiernamen oder CD-Titel, bleibt das Original für „Rückgängig“ erhalten, auch mit **Nur Datenbankverlauf**. Wird ein leeres Feld ausgefüllt, funktioniert „Rückgängig“ mit beiden Sicherungseinstellungen.
 
-Für jedes leere Feld müssen Interpreten-ID, Name und Sortiername in der gespeicherten
-Recherche zur bestätigten MusicBrainz-Veröffentlichung eindeutig zusammenpassen.
-Das Feld bleibt leer, wenn mehrere Interpreten genannt sind oder der Name vom Hauptnamen
-abweicht. Großschreibung, Satzzeichen und Akzente dürfen abweichen. Wählen Sie einen oder
-mehrere Titel aus und starten Sie die Erkennung oder die ausführliche Recherche, um ältere
-Ergebnisse zu aktualisieren. Nur bei der Aufnahme des ersten Vorschlags werden fehlende
-Angaben zum Interpreten erneut abgefragt. Ist MusicBrainz nicht erreichbar, nutzt BeatNeat
-die gespeicherte Seite und erklärt, warum der Sortiername fehlt. Bei der automatischen
-Verarbeitung, in der Vollautomatik und beim Anwenden entfällt diese zusätzliche Abfrage.
-MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis und Opus unterstützen diese Felder. Andere Formate
-werden nicht unterstützt. Beim Prüfen fragt BeatNeat vor dem Anwenden, auch wenn Sie
-das sofortige Anwenden aktiviert haben. Behalten Sie zum Rückgängigmachen die vollständigen
-Sicherungen. Der Datenbankverlauf allein kann einen Titel nicht wiederherstellen.
+Für jedes leere Feld müssen Interpreten-ID, Name und Sortiername in der gespeicherten Recherche zur bestätigten MusicBrainz-Veröffentlichung eindeutig zusammenpassen. Das Feld bleibt leer, wenn mehrere Interpreten genannt sind oder der Name vom Hauptnamen abweicht. Großschreibung, Satzzeichen und Akzente dürfen abweichen. Wählen Sie einen oder mehrere Titel aus und starten Sie die Erkennung oder die ausführliche Recherche, um ältere Ergebnisse zu aktualisieren. Nur bei der Aufnahme des ersten Vorschlags werden fehlende Angaben zum Interpreten erneut abgefragt. Ist MusicBrainz nicht erreichbar, nutzt BeatNeat die gespeicherte Seite und erklärt, warum der Sortiername fehlt. Bei der automatischen Verarbeitung, in der Vollautomatik und beim Anwenden entfällt diese zusätzliche Abfrage. MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis und Opus unterstützen diese Felder. Andere Formate werden nicht unterstützt. Beim Prüfen fragt BeatNeat vor dem Anwenden, auch wenn Sie das sofortige Anwenden aktiviert haben. „Rückgängig“ funktioniert mit beiden Sicherungseinstellungen.

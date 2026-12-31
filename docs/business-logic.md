@@ -162,7 +162,7 @@ flowchart LR
 | Stage | What decides | Governing settings | Fixed limits |
 |---|---|---|---|
 | 1 Scan | Size + modified time decide what is re-inspected; a changed file resets later evidence. Hidden files and BeatNeat's staging copies are skipped ([hidden files and staging copies](#hidden-staging-0729)). | `scan_batch_size`, `default_recursive`, `default_library_location` | commits every `scan_batch_size` files |
-| 2 Audit | Structural and technical checks → Pass / Attention / Fail, reused only for the same size and time. | `truncated_frame_handling` (Full Auto) | batches of 64; 1–256 per manual audit |
+| 2 Audit | Structural and technical checks → Pass / Attention / Fail, reused only for the same size and time. | `truncated_frame_handling` (Full Auto) | batches of 64 for Full Auto, all selected paths for a manual audit |
 | 3 Fingerprint | Local Chromaprint; acoustic evidence only. An undecodable MP3 is fingerprinted from a temporary complete-frame copy ([audio fpcalc cannot decode](business-logic/safety-gates.md#undecodable-audio-fingerprinting)). | `fingerprint_executable`, `automatic_fingerprinting` | 3 lanes; 500-file automatic batches |
 | 4 Identify | Scored candidates behind filename and duration guards. | `online_lookup_enabled`, `acoustid_enabled`, `musicbrainz_enabled`, `acoustid_credential_ref` | 3 lanes; ≤ 10 candidates |
 | 5 Deep Research | Runs only for weak or incomplete results. | `original_album_policy`, `discogs_search_enabled`, `featured_artist_policy` | 6 lanes; 180 s active / 45 s stall / 540 s ceiling |
@@ -172,7 +172,7 @@ flowchart LR
 | 9 Plex | Exact-path comparison and selective update. | `plex_*` | ≤ 8 adaptive writes |
 | 10 History | Append-only journal and Undo. | `backup_retention_days`, `recovery_*` | never deletes automatically |
 
-Process To Approval (`library.process`, 1–100,000 paths) runs stages 2–6 for a selection; the
+Process To Approval (`library.process`, one or more paths) runs stages 2–6 for a selection; the
 desktop's *Scan & process all* rescans first (`application/library_processing.py` sets the lanes).
 Full Auto runs stages 2–9 per track. A track whose identification or Deep Research raises an
 unexpected error is released and reported, and the batch goes on with the other tracks
@@ -205,6 +205,31 @@ with "." (hidden on a QNAP NAS and to Plex). Nor does it inventory a file named 
 - Current-library listings and automatic fingerprinting skip a hidden file name, and
   `library.process` skips such a path (`skipped_hidden_or_staging`).
 - The chosen scan root itself may be any folder, hidden or not.
+
+#### What counts as your library
+
+Your library is the files in your saved folders that are there and not hidden. A folder saved
+without its subfolders counts only the files directly in it. Files in a hidden folder count only
+while **Scan hidden folders** is on. With no folder saved, it is every file BeatNeat knows that is
+there and not hidden.
+
+- Every page and every answer of the server counts this one set: Home, Library, Albums, Tools, the
+  check-up, Analytics, the statistics history and Review's **Kept**.
+- A run over the whole library takes these files and no others: converting, leveling, tempo and
+  key, mood, fingerprints, file checks, genre repair and the lookups that BeatNeat repeats. So do a
+  playlist's rule, the tracks of an album in Review and the files that share a cover.
+- Only these files decide which spelling of a genre, an artist or an album is the usual one. For
+  artists and albums the songs in your
+  [Intake folders](user-guide/scanning-and-the-library.md#intake-inbox) count too. BeatNeat also
+  makes their fingerprints and looks them up.
+- A file or a folder that you pick yourself can lie outside the library, as before. Restore, Undo
+  and repairs reach every file they changed.
+- When you take a folder off, its files leave every count and every run at once, before the next
+  scan.
+- A file whose tags could not be read counts as a track. Nothing says that it has no cover or no
+  genre.
+- Two spellings are one album or one artist when only letter case or spacing differs: "BÄR" and
+  "Bär", "STRASSE" and "Straße". Your tags stay as they are.
 
 Example: a tag Undo that never promoted its staging copy leaves
 `.Artist - Title.<operation>.undo-stage.mp3` beside the source. The next rescan of the root retires
@@ -525,7 +550,7 @@ duplicated recording is kept, how other formats are converted, and how Plex foll
 
 ## <img src="../src/beatneat/assets/icons/settings.svg" width="28" alt=""> Settings reference
 
-Settings profiles use schema v116 and carry every portable setting. The rest, including
+Settings profiles use schema v117 and carry every portable setting. The rest, including
 `conversion_workers`, are
 machine-local and stay on the computer (the tables below mark them). Every persisted `UserSettings`
 field (`src/beatneat/config.py`) is listed here by Settings group: a folded table of the
@@ -679,7 +704,7 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 | Settings group | Settings | What the group holds |
 |---|---|---|
 | [Library and scanning](business-logic/settings/library.md) | 30 | Your music folders, scanning, disk space and cache. |
-| [Identification and research](business-logic/settings/identification.md) | 117 | How songs are recognised and which online services can help. |
+| [Identification and research](business-logic/settings/identification.md) | 118 | How songs are recognised and which online services can help. |
 | [Albums and releases](business-logic/settings/albums.md), [continued](business-logic/settings/albums-compilations.md) | 134 | Which release becomes each song's album. |
 | [Tags and names](business-logic/settings/names.md) | 87 | What can change in tags, file and folder names, credits and genres. |
 | [Covers and art](business-logic/settings/covers.md) | 72 | Where covers come from and when they can be written into a file. |
@@ -690,7 +715,7 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 | [Automation](business-logic/settings/automation.md) | 60 | Full Auto, batches and runs, and access for the API, MCP and command line. |
 | [Plugins](business-logic/settings/plugins.md) | 11 | Whether reviewed plugins may run, their limits and the plugins on this computer. |
 | [Backups and recovery](business-logic/settings/safety.md) | 35 | Backups, Undo, recovery space and the checks around every write. |
-| [Appearance](business-logic/settings/appearance.md) | 28 | How the window looks, what shows on Home and which notifications appear. |
+| [Appearance](business-logic/settings/appearance.md) | 29 | How the window looks, what shows on Home and which notifications appear. |
 | [Updates and diagnostics](business-logic/settings/updates.md) | 9 | New versions, the SQLite engine and the responsiveness monitor. |
 
 <!-- settings-details:end -->

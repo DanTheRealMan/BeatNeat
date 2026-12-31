@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from PySide6.QtWidgets import QComboBox
-from tests.ui.test_v0864_settings_takeover import _committed, _flush, _read_only_desktop, _take_over
+from tests.ui.test_v0864_settings_takeover import _committed, _read_only_desktop, _take_over
 
 from beatneat.application import data_move as move
 from beatneat.application.upgrade_reservation import API_SERVER_KIND
@@ -48,11 +48,10 @@ def test_saving_leave_it_stopped_after_takeover_prevents_restart_before_the_next
     menu = window.findChild(QComboBox, "restartDrainedServerOnCloseComboBox")
     assert menu.currentText() == "Start the server again"
     menu.setCurrentText("Leave it stopped")
-    _flush(qtbot)
-    assert settings.save_button.text() == "Save"
+    # Settings compares what was entered a moment later. Only then does Save know of it.
+    qtbot.waitUntil(lambda: settings.save_button.text() == "Save 1 change")
     settings.save_button.click()
-    _flush(qtbot)
-    assert _committed(database).restart_drained_server_on_close == "leave"
+    qtbot.waitUntil(lambda: _committed(database).restart_drained_server_on_close == "leave")
 
     controller = window.writer_lease_controller
     controller.drained_server = SimpleNamespace(holder=LeaseHolder(API_SERVER_KIND, 57, "invented"))

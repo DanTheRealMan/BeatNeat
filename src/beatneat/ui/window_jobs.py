@@ -41,7 +41,7 @@ without a Stop or Restart control.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal, cast
@@ -54,6 +54,7 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.activity_jobs import job_progress
 from beatneat.ui.background_workers import ScanCancellationToken
+from beatneat.ui.notices import job_notice
 from beatneat.ui.window_controller import WindowController
 
 # "stopping" and "stopped": a Pause that ends the work at its next safe point and keeps it for
@@ -110,6 +111,7 @@ class JobControls:
     stop_note: str = ""
     continue_note: str = ""
     writes_files: bool = False
+    discard_read: bool = False
 
     @property
     def keeps_on_pause(self) -> bool:
@@ -142,7 +144,9 @@ class JobControls:
             if self.writes_files and "Undo" not in self.stop_note:
                 return msg.ACTIVITY_CONTROL_KEPT(reason=words)
             return words
-        return _job_note(self.stop_note) if self.stop_note else msg.ACTIVITY_CONTROL_WRITE()
+        if self.stop_note:
+            return _job_note(self.stop_note)
+        return msg.ACTIVITY_CONTROL_WRITE() if self.writes_files else msg.WORK_NO_STOP()
 
     # Before 0.8.61 the second control was Stop; its tooltip is now Cancel's.
     stop_tooltip = cancel_tooltip
@@ -236,6 +240,9 @@ class WindowJob[W: QObject]:
     on_cancel_missed: Callable[[], None] | None = None
     state: JobState = "idle"
     progress: ScopeProgress = field(default_factory=ScopeProgress)
+    server_line: str = ""
+    _server_read_at: float = 0.0
+    blocking_run: str = ""
     # The items a stopped run did, when this run continues it (``begin(carried=True)``).
     _offset: int = 0
     _relay: ProgressRelay | None = None
@@ -246,6 +253,14 @@ class WindowJob[W: QObject]:
         """The job's thread exists and runs."""
 
         return self.thread is not None and self.thread.isRunning()
+
+    def notify_failure(self, owner: QObject) -> None:
+        if (
+            not self.cancel_requested
+            and not self.preview_abandoned
+            and self.state not in {"stopping", "stopped", "paused"}
+        ):
+            job_notice(owner, self.thread, "failed")
 
     def active(self) -> bool:
         """The job has a thread (running, pausing, paused or stopping), or its runner is busy."""
@@ -282,6 +297,7 @@ class WindowJob[W: QObject]:
         else:
             self._offset = 0
         self._cancel_requested = False
+        self.follow_progress({})
         self.state = "running"
         self.started_at = time.monotonic()
         self.total = 0 if total is None else max(0, int(total))
@@ -305,12 +321,40 @@ class WindowJob[W: QObject]:
             self._relay = ProgressRelay(self.advance, parent)
         return self._relay
 
+    def follow_progress(self, progress: Mapping[str, Any]) -> None:
+        """Use the owning server's clock and follow only an explicitly named blocker."""
+        self.server_line = str(progress.get("line") or "") if "waiting_seconds" in progress else ""
+        self._server_read_at = self.progress.clock()
+        self.blocking_run = ""
+        waiting = progress.get("waiting_for")
+        if isinstance(waiting, Mapping):
+            for conflict in waiting.get("conflicts") or ():
+                if isinstance(conflict, Mapping) and isinstance(conflict.get("run_id"), str):
+                    self.blocking_run = conflict["run_id"]
+                    break
+
+    def server_progress(self) -> str:
+        """Do not keep promising the last finish time while a status request hangs."""
+        seconds = int(self.progress.clock() - self._server_read_at)
+        if self.state == "running" and seconds >= 3:
+            return f"{self.progress.text(self.unit, live=True)} · {msg.WORK_QUIET(n=seconds)}"
+        return self.server_line
+
     def line(self, *, now: datetime | None = None) -> str:
         """ "37 % · 54,321 of 147,907 files · about 1 h 20 min left · done around 15:40"."""
 
-        if viewing_draft():
-            return job_progress(self.progress, self.unit, self.shown_state(), now)
-        return job_line(self.progress, unit=self.unit, state=self.shown_state(), now=now)
+        if self.server_line and self.state == "running":
+            return self.server_progress()
+        state = self.shown_state()
+        line = (
+            job_progress(self.progress, self.unit, state, now)
+            if viewing_draft()
+            else job_line(self.progress, unit=self.unit, state=state, now=now)
+        )
+        if state in {"pausing", "stopping"}:
+            why = msg.PAUSE_SCAN() if self.key == "scan" else msg.PAUSE_ITEM()
+            return f"{line} · {why}"
+        return line
 
     def shown_state(self) -> JobState:
         """The state to show: "pausing" until the worker holds at its safe point."""
@@ -483,6 +527,7 @@ class WindowJob[W: QObject]:
             self.on_discard()
         self._cancel_requested = False
         self._offset = 0
+        self.follow_progress({})
         self.progress.reset()
         self._set_state("idle")
 

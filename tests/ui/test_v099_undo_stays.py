@@ -22,12 +22,17 @@ from typing import Any
 import pytest
 from PySide6.QtWidgets import QPushButton
 from tests.ui.test_tool_effects import _SEPARATE, ADAPTER_TYPES
+from tests.unit.application.batch_runs import batch_library
+from tests.unit.application.lossless_conversion_support import write_wav
 from tests.unit.application.test_album_cover_plan import saved_album
 from tests.unit.automation import (
+    audio_trim_support,
     test_album_cover_groups,
+    test_audio_leveling_operations,
     test_m3u_playlists,
     test_plex_playlist_recipes,
     test_plex_playlist_repeats,
+    test_repair_files,
     test_song_artist_other_writes,
     test_v0743_folder_art_operations,
     test_v0750_release_identity,
@@ -36,6 +41,7 @@ from tests.unit.automation import (
     test_v0762_plex_artist_repair,
     test_v0770_cover_only_writes,
     test_v0789_playlist_repair,
+    test_v08xd_audio_repairs,
     test_v0836lm_multi_value_genre_repair,
     test_v0863_rolled_back_approvals,
     test_v099_activity_journals,
@@ -90,8 +96,11 @@ class Case:
         self._request = request
 
     def keep(self, service: AutomationService) -> AutomationService:
-        self._request.addfinalizer(service.close)
+        self.at_end(service.close)
         return service
+
+    def at_end(self, close: Callable[[], None]) -> None:
+        self._request.addfinalizer(close)
 
     def fresh(self, module: Any, name: str) -> None:
         """Run the autouse fixture that the other test module has for all of its tests."""
@@ -208,6 +217,80 @@ def names_after_the_format(case: Case) -> Change:
         _files(music),
         lambda: _confirmed(service, "library.content_mismatch.rename", {"paths": paths}),
     )
+
+
+def _measured(case: Case, tool: str) -> Change:
+    """The tags of three songs, as Mood or BPM and key writes them."""
+
+    opened = batch_library(tool, case.folder)
+    library = opened.__enter__()
+    case.at_end(lambda: opened.__exit__(None, None, None))
+    return Change(library.service, _files(library.paths[0].parent), library.write)
+
+
+def moods(case: Case) -> Change:
+    return _measured(case, "mood")
+
+
+def tempos(case: Case) -> Change:
+    return _measured(case, "tempo_key")
+
+
+def leveled(case: Case) -> Change:
+    paths, song = test_audio_leveling_operations._leveling_track(case.folder)
+    song.with_name("Second.flac").write_bytes(song.read_bytes())
+    service = case.keep(AutomationService.open(paths))
+    service.scan(roots=[song.parent])
+    scope = {"paths": [str(song), str(song.with_name("Second.flac"))]}
+    run = service.invoke("library.leveling.measure", {"request": {"scope": scope}})["run_id"]
+    ready = service.invoke("library.leveling.preview", {"measurement_run_id": run})
+    return Change(
+        service,
+        _files(song.parent),
+        lambda: service.invoke(
+            "library.leveling.execute", {"confirmation_id": ready["confirmation_id"]}
+        ),
+    )
+
+
+def converted(case: Case) -> Change:
+    seeded = seed_synthetic_uat(case.folder / "mp3-cleaner-uat-converted")
+    songs = [seeded.media_directory / name for name in ("One.wav", "Two.wav")]
+    for number, song in enumerate(songs):
+        write_wav(song, sample_count=44_100 + number)
+    service = case.keep(AutomationService.open(seeded.app_paths))
+    request = {
+        "scope": {"paths": [str(song) for song in songs]},
+        "target": "flac",
+        "location": "replace",
+    }
+    return Change(
+        service,
+        _files(seeded.media_directory),
+        lambda: _confirmed(service, "library.convert_formats", {"request": request}),
+    )
+
+
+def trimmed(case: Case) -> Change:
+    case.fresh(audio_trim_support, "fingerprints")
+    music = case.folder / "Music"
+    songs = [audio_trim_support.write_song(music, name) for name in ("One.mp3", "Two.mp3")]
+    service = case.keep(audio_trim_support.open_library(case.folder))
+    asked = [audio_trim_support.request(song) for song in songs]
+    return Change(service, _files(music), lambda: audio_trim_support.execute(service, *asked))
+
+
+def repaired(case: Case) -> Change:
+    """One song that needs two repairs, and one of another format."""
+
+    music = case.folder / "Music"
+    songs = [
+        test_repair_files._both(music / "Both.mp3"),
+        test_repair_files.fx.stray_padding_flac(music / "Padding.flac"),
+    ]
+    service = case.keep(test_v08xd_audio_repairs._service(case.folder))
+    paths = {"paths": [str(song) for song in songs]}
+    return Change(service, _files(music), lambda: _confirmed(service, "audio.repair_files", paths))
 
 
 def covers_of_songs(case: Case) -> Change:
@@ -465,13 +548,31 @@ CHANGES: dict[str, tuple[Callable[[Case], Change], ...]] = {
     "plex_playlists": (plex_recipe, m3u_import, removed_copies),
     "plex_playlist_repeats": (playlist_repeats,),
     "rolled_back_approvals": (lost_approvals,),
+    # 0.9.10
+    "repair_files": (repaired,),
+    "audio_leveling": (leveled,),
+    "tempo_key": (tempos,),
+    "mood": (moods,),
+    "lossless": (converted,),
+    "audio_trim": (trimmed,),
 }
 # Pages and windows without the badge. The first two are undone by the window's own Undo.
 NO_BADGE: tuple[Callable[[Case], Change], ...] = (tempo_tags, loudness_tags, edited_tags)
-# The pages that write their badge themselves.
-OWN_PAGES = {"genres_page": "genres", "plex_sidecars_page": "plex_sidecars"} | {
-    "plex_playlists_dialog": "plex_playlists"
+# The pages that write their badge themselves, and the tools that open on them.
+OWN_PAGES = {
+    "genres_page": {"genres"},
+    "plex_sidecars_page": {"plex_sidecars"},
+    "plex_playlists_dialog": {"plex_playlists"},
+    "measuring_page": {"audio_leveling", "tempo_key", "mood"},
+    "format_conversion_page": {"lossless"},
+    "audio_trim_page": {"audio_trim"},
+    "look_alikes_page": {"look_alikes"},
+    "decode_verify_dialog": {"decode_verify"},
 }
+# test_v0910w_look_alikes_undo.py makes and presses these in Activity. A file that Full decode
+# check replaces from a backup is a repair of ``lossless_repairs``
+# (test_v099k2_replacement_results.py).
+ELSEWHERE = {"look_alikes", "decode_verify"}
 
 
 def _badges(cls: Any) -> set[str]:
@@ -493,10 +594,10 @@ def test_every_tool_that_can_be_undone_is_in_the_table() -> None:
         for key, cls in ADAPTER_TYPES.items()
         if on_new_page(cls) and _badges(cls) & {"undo", "can_undo", "some_undo"}
     }
-    # "Undo is only on this page." is true of no tool any more.
-    assert not [
+    # "Undo on this page": Compare with a backup finds its latest restore again by itself.
+    assert [
         key for key, cls in ADAPTER_TYPES.items() if on_new_page(cls) if "undo_here" in _badges(cls)
-    ]
+    ] == ["backup_compare"]
     pages = {}
     for path in Path(beatneat.ui.__file__).parent.glob("*_page.py"):
         pages[path.stem] = path.read_text(encoding="utf-8")
@@ -508,8 +609,9 @@ def test_every_tool_that_can_be_undone_is_in_the_table() -> None:
         for badges in re.findall(r"\btouches=\(([^)]*)\)", source)
         if re.search(r'"(?:undo|can_undo|undo_here|some_undo)"', badges)
     }
-    assert own == OWN_PAGES.keys() and set(OWN_PAGES.values()) <= _SEPARATE
-    assert says_so | set(OWN_PAGES.values()) == CHANGES.keys()
+    tools = set().union(*OWN_PAGES.values())
+    assert own == OWN_PAGES.keys() and tools <= _SEPARATE
+    assert says_so | tools == CHANGES.keys() | ELSEWHERE
 
 
 # An Undo that a window or a page calls, and Activity offers in another way than by its operation.
@@ -519,6 +621,8 @@ OTHER_WAYS = {
     "library.duplicates.restore": "the window's own route, for each removal",
     "library.recovery.restore": "the window's own route, for each removal",
     # These find what they can take back when they open, also after a restart.
+    "library.recovery.restore.undo": "Compare with a backup finds its latest restore",
+    "audio.repair_files.undo": "Activity takes back each repair of the song by its own operation",
     "library.lyrics.local.undo": "the lyrics window lists the exports of the song",
     "library.evidence_confidence.refit.undo": "Analytics offers it; it changes no file",
 }
@@ -585,14 +689,24 @@ def restart(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[A
         window.close()
 
 
+def _by_file(row: Any) -> bool:
+    return bool(row.entry.journal == "format_conversion")
+
+
 def _shown(window: MainWindow, older: set[str]) -> dict[str, QPushButton]:
-    return {
-        row.entry.key: button
-        for row in window.activity_workspace._rows.values()
-        if row.entry.key not in older
-        and (button := row.findChild(QPushButton, "activityUndoButton")) is not None
-        and button.isEnabled()
-    }
+    shown = {}
+    for row in window.activity_workspace._rows.values():
+        if row.entry.key in older:
+            continue
+        if _by_file(row):  # each file has its own, in the details
+            row.set_expanded(True)
+        found = [
+            *row.findChildren(QPushButton, "activityUndoButton"),
+            *(line.findChild(QPushButton, "activityUndoItemButton") for line in row._undo_lines),
+        ]
+        if buttons := [button for button in found if button is not None and button.isEnabled()]:
+            shown[f"{row.entry.title}, {len(buttons)} to undo, {row.entry.key}"] = buttons[0]
+    return shown
 
 
 def _offered(qtbot: Any, window: MainWindow, older: set[str]) -> dict[str, QPushButton]:
@@ -609,6 +723,9 @@ def _offered(qtbot: Any, window: MainWindow, older: set[str]) -> dict[str, QPush
         ),
         timeout=60_000,
     )
+    _shown(window, older)
+    rows = [row for row in page._rows.values() if _by_file(row)]
+    qtbot.waitUntil(lambda: all(row._detail is not None for row in rows), timeout=60_000)
     return _shown(window, older)
 
 
@@ -634,7 +751,7 @@ def test_activity_takes_the_change_back_after_a_restart(
     pressed = 0
     while offered := _offered(qtbot, window, older):
         pressed += 1
-        assert pressed < 5, [window.activity_workspace._rows[key].entry for key in offered]
+        assert pressed < 5, list(offered)
         key, button = next(iter(offered.items()))
         button.click()
         # The window's own Undo is work of its own, not Activity's.

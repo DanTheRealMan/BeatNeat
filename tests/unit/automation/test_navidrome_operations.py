@@ -166,7 +166,9 @@ def test_scan_now_waits_for_an_attempt_that_is_going_on(database: Any, tmp_path:
     steps: list[tuple[int, int, str]] = []
     result = operations.scan_now(progress=lambda *step: steps.append(step))
     assert result["status"] == "proven"
-    assert [step[:2] for step in steps] == [(0, 1), (1, 1)]
+    assert steps[-1][:2] == (1, 1)
+    assert all(step[:2] == (0, 1) for step in steps[:-1])
+    assert "no scan running" in steps[-2][2]
     # Nothing new since then, and the person asks all the same.
     assert operations.scan_now()["status"] == "proven"
     assert len(scanner.requests) == 2

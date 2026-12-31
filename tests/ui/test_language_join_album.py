@@ -9,6 +9,7 @@ import pytest
 
 from beatneat.application.album_name_parts import AlbumYear, KeptAlbumFolder
 from beatneat.application.filename_rename import (
+    RENAME_ROLLED_BACK,
     FilenameRenameMember,
     FilenameRenamePlan,
     FilenameRenamePreview,
@@ -167,13 +168,16 @@ def test_three_folders_and_joint_omission_match_the_current_preview(
 
 @pytest.mark.parametrize("language", ["de", "fr", "es"])
 def test_rename_error_details_translate_only_complete_messages(language: str) -> None:
+    from beatneat.ui import review_messages as words
+
     original = (
         "These 125 songs have so many long names, lyrics files or playlist lines that one "
         "Rename can't record them all. Nothing was renamed. Select fewer songs and rename "
         "them in two or more steps."
     )
-    changed = "The renamed file changed before its receipt was recorded."
-    rolled_back = "Filename update failed safely; completed moves were restored. " + changed
+    changed = "The renamed file changed before BeatNeat recorded it."
+    rolled_back = f"{RENAME_ROLLED_BACK} {changed}"
+    assert rolled_back == words.JOINALBUM_RESTORED.text
     controller = Mock()
     controller.preflight_job.preview_abandoned = False
     controller.preflight_job.thread = None

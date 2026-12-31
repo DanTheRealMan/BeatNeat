@@ -43,7 +43,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -72,7 +72,6 @@ if TYPE_CHECKING:
     )
     from beatneat.config import UserSettings
 
-PLAN_MAXIMUM = 1_000
 TIERS = ("strong", "moderate", "hidden", "none")
 _BUSY_ATTEMPTS = 4
 _WRITTEN_FIELDS = (
@@ -133,6 +132,7 @@ class _PlanContext:
     cover_only: bool
     allow_web_artwork: bool
     store_graphic_cover: str
+    keep_paths: dict[str, str] = field(default_factory=dict)
     counts: Counter[str] = field(default_factory=Counter)
     folders: FullAutoFolders = field(default_factory=FullAutoFolders)
 
@@ -221,10 +221,8 @@ class FullAutoPlanner:
             paths, service._settings()
         )
         if not other and not conversion:
-            raise ValueError(f"Selection must contain between 1 and {PLAN_MAXIMUM} paths.")
-        records = service._inventory_records(other, maximum=PLAN_MAXIMUM) if other else []
-        if len(records) + len(conversion) > PLAN_MAXIMUM:
-            raise ValueError(f"Selection must contain between 1 and {PLAN_MAXIMUM} paths.")
+            raise ValueError("Choose at least one file.")
+        records = service._inventory_records(other, maximum=None) if other else []
         settings = service._settings()
         service._require_full_auto_settings(settings)
         named = {
@@ -234,16 +232,13 @@ class FullAutoPlanner:
         decided_choices, decided_used, decided_errors = service._reviewer_decisions().cover_choices(
             records, named=named
         )
-        # Full Auto takes at most 256 choices per batch; a plan of up to 1,000 tracks checks them
-        # in batches of that size with the same normalizer.
-        merged = list({**decided_choices, **dict(artwork_choices or {})}.items())
-        allowed = [Path(record.path) for record in records]
-        choices: dict[str, dict[str, Any]] = {}
-        for start in range(0, len(merged), 256):
+        choices = {
+            normalize_path(Path(str(choice["path"]))): dict(choice)
             for choice in service_module._normalized_full_auto_artwork_choices(
-                dict(merged[start : start + 256]), allowed_paths=allowed
-            ):
-                choices[normalize_path(Path(str(choice["path"])))] = dict(choice)
+                {**decided_choices, **dict(artwork_choices or {})},
+                allowed_paths=[Path(record.path) for record in records],
+            )
+        }
         mode, template = service_module._effective_naming_configuration(
             settings, naming_template=naming_template, path_update_mode=path_update_mode
         )
@@ -264,6 +259,7 @@ class FullAutoPlanner:
             naming_template=template,
             include_disc=bool(settings.include_disc_when_single),
             preflight=preflight,
+            keep_paths=history.pop("keep_album_paths", {}),
             emby_checks=set(history.get("media_server_tag_checks", ())),
             local_grouping=set(service._full_auto_local_grouping_paths(absolute_paths, by_path)),
             research_due=self._research_due(absolute_paths, settings),
@@ -477,7 +473,13 @@ class FullAutoPlanner:
         )
         for row in history.get("media_server_review_holds", []):
             outcomes.setdefault(Path(row["path"]), move_warnings.hold(row["servers"]))
+        names = service._full_auto_album_paths(
+            list(records.values()), playlists, history, refusals, template, settings
+        )
+        history["keep_album_paths"] = names
         for hold in playlists:
+            if hold["path"] in names:
+                continue
             outcomes.setdefault(
                 Path(hold["path"]), service_module._full_auto_playlist_hold_outcome(hold["reason"])
             )
@@ -590,6 +592,8 @@ class FullAutoPlanner:
 
         service = self._service
         key = normalize_path(source)
+        if str(source) in context.keep_paths:
+            context = replace(context, path_update_mode="keep_current")
         queued, has_candidates = self._tier_inputs(source)
         item: dict[str, Any] = {
             "path": str(source),

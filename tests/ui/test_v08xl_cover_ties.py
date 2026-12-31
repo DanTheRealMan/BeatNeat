@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QCheckBox, QWidget
 from tests.unit.automation.cover_facts_support import picture, track
 
 from beatneat.application import album_index
@@ -242,6 +242,10 @@ def _confirm_with(
         seen.append(panel)
         for album, option in picks.items():
             assert panel.pick(album, option)
+            if spec.no_undo:  # nothing keeps the old pictures, so each track is the person's tick
+                assert not panel.chosen_keys()
+                for box in panel.findChildren(QCheckBox):
+                    box.setChecked(True)
         return CoverDecision(panel.chosen_keys(), panel.chosen_picks())
 
     return confirm

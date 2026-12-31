@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sqlalchemy import select
+from tests.unit.application.library_statistics_support import add_root
 from tests.unit.automation.test_v0746_artist_name_convergence import _seed
 
 from beatneat.application.credit_spelling import (
@@ -97,6 +98,7 @@ def test_a_featured_credit_converges_its_primary_act_and_an_alias_is_followed() 
 
 
 def _add_library_rows(service: object, spellings: list[str]) -> None:
+    add_root(service.engine, Path("C:/Library"))  # type: ignore[attr-defined]
     with service.session_factory.begin() as session:  # type: ignore[attr-defined]
         repository = InventoryRepository(session)
         for index in range(len(spellings)):

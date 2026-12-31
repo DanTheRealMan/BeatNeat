@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.table_widgets import (
@@ -854,7 +855,7 @@ class PluginSandboxRow:
 
     def _tell(self, title: str, text: str) -> None:
         self.last_message = text
-        QMessageBox.information(self.actions, title, text)
+        show_notice("information", self.actions, title, text)
 
     def _refused(self, reason: str) -> None:
         self.button.setEnabled(True)
@@ -866,7 +867,8 @@ class PluginSandboxRow:
             self._tell("Remove plugin sandbox", str(preview["summary"]))
             return
         names = "".join(f"\n  • {name}" for name in preview.get("profiles", []))
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self.actions,
             "Remove plugin sandbox",
             f"{preview['summary']}{names}\n\nRemove them now?",

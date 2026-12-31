@@ -27,6 +27,7 @@ from typing import Any, cast
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout
 
 from beatneat.config import UserSettings
+from beatneat.ui import messages_full_auto as auto
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
@@ -57,11 +58,8 @@ class FullAutoExecutionSettingsGroup(ScalarSettingsEditors):
             "confirmFullAutoProcessingCheckBox",
             "",
             "switch",
-            text="Confirm each Full Auto Process batch before it starts",
-            tooltip=(
-                "On by default. Clear only if pressing Full Auto Process should begin the "
-                "verified write batch immediately."
-            ),
+            text=auto.CONTINUE_ASK(),
+            tooltip=auto.CONTINUE_HELP(),
         ),
         ScalarSettingRow(
             "full_auto_media_server_history",

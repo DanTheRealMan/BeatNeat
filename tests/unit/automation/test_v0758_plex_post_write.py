@@ -305,7 +305,7 @@ def test_plex_sync_refuses_unknown_fields_and_malformed_scan_roots(tmp_path: Pat
                 "plex.sync.execute",
                 {"paths": [str(tmp_path / "a.mp3")], "confirmation_id": "c", "fields": ["genre"]},
             )
-        with pytest.raises(ValueError, match="scan_roots"):
+        with pytest.raises(ValueError, match="at least one folder"):
             service.invoke(
                 "plex.sync.preview", {"paths": [str(tmp_path / "a.mp3")], "scan_roots": []}
             )

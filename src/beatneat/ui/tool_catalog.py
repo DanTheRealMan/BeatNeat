@@ -9,9 +9,8 @@ action the desktop already had (the automation operations are the inventory).
 0.9.9: each group registers its tools in one file: ``tools_open_plex.py``, ``tools_open_tags.py``
 and ``tools_open_audio.py`` (``*_TOOLS`` are the adapters, ``*_OPENERS`` what the other keys
 open). The adapters are in ``ui/tool_adapters_tags.py``,
-``ui/tool_adapters_duplicates.py``, ``ui/tool_adapters_audio_repairs.py``,
-``ui/tool_adapters_folder_art.py`` and the files named after one tool; the helpers they share are
-in ``ui/tool_common.py``.
+``ui/tool_adapters_duplicates.py``, ``ui/tool_adapters_folder_art.py`` and the files named after
+one tool; the helpers they share are in ``ui/tool_common.py``.
 
 ``TOOL_ALIASES`` keeps an old key opening after two tools became one: a saved last check, a
 check-up result, a search action or an Activity row can still name it.
@@ -137,11 +136,12 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
             ToolEntry(
                 "plex_artists",
                 "Plex artist items",
-                "Artist items that disagree with their tracks, and duplicate artists to merge",
+                "Artists that disagree with their tracks, and duplicate artists to merge",
                 "plex",
                 "run",
                 "plex",
                 requires_plex=True,
+                search_aliases=("Plex artist names", "Artist names in Plex"),
             ),
             ToolEntry(
                 "album_duplicates",
@@ -338,27 +338,20 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
                 "page",
                 "duplicates",
             ),
+            # 0.9.10: one tool; it took in Check files again (0.8.63).
             ToolEntry(
                 "integrity",
-                "Integrity audit",
-                # 0.9.8: it records its findings (its Check asks to switch to writing).
-                "Check the tracks selected in Library for damage; saves what it finds, "
-                "changes no file",
+                words.INTEGRITY_CHECK_NAME.text,
+                words.INTEGRITY_CHECK_SUBTITLE.text,
                 "audio",
                 "run",
                 "audio-integrity",
-                writes=False,
-            ),
-            # 0.8.63: the files an older version of the integrity audit checked.
-            ToolEntry(
-                "integrity_recheck",
-                "Check files again",
-                "Audit again the files an older version of the integrity audit checked, so "
-                "their badges are current; read-only",
-                "audio",
-                "run",
-                "audio-integrity",
-                search_aliases=("Checked by an older version", "Outdated integrity verdicts"),
+                search_aliases=(
+                    "Integrity audit",
+                    "Check files again",
+                    "Checked by an older version",
+                    "Outdated integrity verdicts",
+                ),
                 writes=False,
             ),
             ToolEntry(
@@ -375,12 +368,10 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
             ToolEntry(
                 "decode_verify",
                 "Full decode check",
-                "Decode every file to find damage inside the audio (decoder errors, a FLAC's MD5, "
-                "silence runs); read-only",
+                words.TOOLS_CATALOG_DECODE_VERIFY_DESCRIPTION.text,
                 "audio",
                 "run",
                 "audio-integrity",
-                writes=False,
             ),
             ToolEntry(
                 "audio_leveling",
@@ -413,47 +404,27 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
             ToolEntry(
                 "mood",
                 mood_tool_name(),
-                "Measure mood locally, then preview and fill an empty mood tag"
-                if mood_addon_available()
-                else ADDON_REQUIRED,
+                words.TOOL_MOOD_DESCRIPTION.text if mood_addon_available() else ADDON_REQUIRED,
                 "audio",
                 "run",
                 "audio-integrity",
             ),
+            # 0.9.10: the four audio repairs in one tool (ui/repair_files_tool.py).
             ToolEntry(
-                "final_frames",
-                "Repair final frames",
-                "Trim an incomplete last MP3 frame of the selected tracks (under 26 ms)",
+                "repair_files",
+                words.REPAIR_FILES_NAME.text,
+                words.REPAIR_FILES_SUBTITLE.text,
                 "audio",
                 "run",
                 "audio-integrity",
-            ),
-            ToolEntry(
-                "duration_header",
-                "Repair MP3 duration headers",
-                "Fix duration headers for the MP3 files selected in Library",
-                "audio",
-                "run",
-                "audio-integrity",
-            ),
-            ToolEntry(
-                "flac_rebuild",
-                "Repair FLAC files",
-                "Repair a FLAC padding layout after reviewing the selected files",
-                "audio",
-                "run",
-                "audio-integrity",
-            ),
-            # 0.8.63: an M4A whose container size still counts a removed video track.
-            ToolEntry(
-                "mp4_container",
-                "Repair MP4 containers",
-                "Correct the container size of the M4A files selected in Library when audio "
-                "taken from a video still counts the removed video; every sample is kept",
-                "audio",
-                "run",
-                "audio-integrity",
-                search_aliases=("Repair M4A", "MP4 container size"),
+                search_aliases=(
+                    "Repair final frames",
+                    "Repair MP3 duration headers",
+                    "Repair FLAC files",
+                    "Repair MP4 containers",
+                    "Repair M4A",
+                    "MP4 container size",
+                ),
             ),
             ToolEntry(
                 "lossless",
@@ -507,6 +478,13 @@ TOOL_ALIASES: Final[dict[str, ToolAlias]] = {
     "kodi_album_covers": ToolAlias("media_servers", {TASK: KODI_COVERS}),
     "kodi_playlists": ToolAlias("media_servers", {TASK: KODI_PLAYLISTS}),
     "jriver_playlists": ToolAlias("media_servers", {TASK: JRIVER_PLACES}),
+    # Integrity check (0.9.10).
+    "integrity_recheck": ToolAlias("integrity", {"scope": "outdated"}),
+    # Repair files (0.9.10): the page starts with that repair alone.
+    "final_frames": ToolAlias("repair_files", {"repairs": "final_frames"}),
+    "duration_header": ToolAlias("repair_files", {"repairs": "duration_header"}),
+    "flac_rebuild": ToolAlias("repair_files", {"repairs": "flac_rebuild"}),
+    "mp4_container": ToolAlias("repair_files", {"repairs": "mp4_container"}),
 }
 
 

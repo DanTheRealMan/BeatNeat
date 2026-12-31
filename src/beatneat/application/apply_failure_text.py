@@ -417,6 +417,19 @@ def stale_confirmation_message(
     return f"Nothing was written: {said} {advice}"
 
 
+def run_ended_message(written: int, total: int, error: Exception) -> str:
+    """0.9.10: why an Apply in parts ends at a part that isn't as it was confirmed."""
+
+    said = str(error)
+    if not written:
+        return said
+    for nothing in ("Nothing was written: ", "The write was refused before it started. "):
+        said = said.removeprefix(nothing)
+    left = total - written
+    rest = "The last one waits" if left == 1 else f"The other {left:,} wait"
+    return f"{written:,} of {total:,} songs were written. {rest} in Review. Why: {said}"
+
+
 def _up_to_three(names: Sequence[str]) -> str:
     return ", ".join(names[:3]) + (f" and {len(names) - 3:,} more" if len(names) > 3 else "")
 

@@ -19,7 +19,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import text
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.duplicate_copies import (
@@ -31,7 +31,8 @@ from beatneat.application.duplicate_copies import (
 )
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.video_tracks import VideoTrackIndex
-from beatneat.db.repositories import normalize_path
+from beatneat.db.inventory_scope import library_files, normalize_path
+from beatneat.db.models import InventoryRecordModel
 from beatneat.domain import duplicate_albums as albums
 from beatneat.domain import duplicate_copies as rules
 
@@ -65,7 +66,7 @@ def read_folder_tracks(
 ) -> list[tuple[albums.AlbumTrack, str]]:
     """The files directly in the folder of ``path`` from the database, each with its status.
 
-    ``statuses``: ``current`` (not unavailable or error, the files a scan found) or ``any``.
+    ``statuses``: ``current`` (the files of your library that a scan could read) or ``any``.
     """
 
     normalized = normalize_path(Path(path))
@@ -73,25 +74,30 @@ def read_folder_tracks(
     prefix = normalized[: normalized.rfind(separator) + 1]
     if not prefix:
         return []
-    status_clause = "" if statuses == "any" else "AND status NOT IN ('unavailable', 'error') "
+    table = InventoryRecordModel
     found: list[tuple[albums.AlbumTrack, str]] = []
     with session_factory() as session:
+        current = () if statuses == "any" else (table.status != "error", *library_files(session))
         rows = session.execute(
-            text(
-                "SELECT path, album, album_artist, artist, track_number, track_total, "
-                "disc_number, disc_total, status FROM inventory_records "
-                "WHERE normalized_path > :low AND normalized_path < :high "
-                "AND instr(substr(normalized_path, :start), :separator) = 0 "
-                + status_clause  # nosec B608 # one of two fixed literals; values are bound
-                + "ORDER BY normalized_path LIMIT :limit"
-            ),
-            {
-                "low": prefix,
-                "high": prefix[:-1] + chr(ord(separator) + 1),
-                "start": len(prefix) + 1,
-                "separator": separator,
-                "limit": FOLDER_LIMIT,
-            },
+            select(
+                table.path,
+                table.album,
+                table.album_artist,
+                table.artist,
+                table.track_number,
+                table.track_total,
+                table.disc_number,
+                table.disc_total,
+                table.status,
+            )
+            .where(
+                table.normalized_path > prefix,
+                table.normalized_path < prefix[:-1] + chr(ord(separator) + 1),
+                func.instr(func.substr(table.normalized_path, len(prefix) + 1), separator) == 0,
+                *current,
+            )
+            .order_by(table.normalized_path)
+            .limit(FOLDER_LIMIT)
         )
         for (
             file_path,

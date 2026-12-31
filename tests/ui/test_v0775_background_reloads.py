@@ -86,6 +86,26 @@ def _item(
     )
 
 
+def _decision_rows(tmp_path: Path, count: int) -> list[ReviewQueueItem]:
+    """Only the queue read is controlled: decisions need real proposals and dossiers."""
+    from tests.ui.test_main_window import _seed_review_candidate
+
+    engine = create_database(tmp_path / "inventory.sqlite3")
+    factory = create_session_factory(engine)
+    rows = []
+    try:
+        for index in range(count):
+            path = tmp_path / f"track-{index:04d}.mp3"
+            _seed_review_candidate(factory, path, title=f"Track {index}", with_run=True)
+            with factory() as session:
+                row = IdentificationReviewRepository(session).get_queue_item(path)
+                assert row is not None
+                rows.append(row)
+    finally:
+        engine.dispose()
+    return rows
+
+
 class _QueueReads:
     """``list_full_queue`` replaced: the rows when asked, the thread, held while ``hold``."""
 
@@ -96,7 +116,9 @@ class _QueueReads:
         self.release.set()
         self.fail_next = False
 
-    def install(self, monkeypatch: pytest.MonkeyPatch) -> _QueueReads:
+    def install(
+        self, monkeypatch: pytest.MonkeyPatch, *, real_candidates: bool = False
+    ) -> _QueueReads:
         reads = self
 
         def list_full_queue(_repository: object, **_filters: object) -> list[ReviewQueueItem]:
@@ -109,12 +131,12 @@ class _QueueReads:
             return items
 
         monkeypatch.setattr(IdentificationReviewRepository, "list_full_queue", list_full_queue)
-        monkeypatch.setattr(
-            IdentificationReviewRepository,
-            "list_current_candidates",
-            lambda _self, _path, *, limit: (),
-            raising=False,
-        )
+        if not real_candidates:
+            monkeypatch.setattr(
+                IdentificationReviewRepository,
+                "list_current_candidates",
+                lambda _self, _path, *, limit: (),
+            )
         return self
 
 
@@ -176,7 +198,8 @@ def _select(window: MainWindow, path: str) -> None:
 def test_an_actions_refresh_is_read_off_the_gui_thread_and_holds_writes(
     qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reads = _QueueReads([_item(tmp_path, index) for index in range(4)]).install(monkeypatch)
+    rows = _decision_rows(tmp_path, 5)
+    reads = _QueueReads(rows[:4]).install(monkeypatch, real_candidates=True)
     window = _window(qtbot, tmp_path)
     _settle(qtbot, window, rows=4)
     _select(window, reads.items[1].path)
@@ -188,7 +211,7 @@ def test_an_actions_refresh_is_read_off_the_gui_thread_and_holds_writes(
     )
 
     reads.release.clear()
-    reads.items = [_item(tmp_path, index) for index in range(5)]
+    reads.items = rows
     before = len(reads.threads)
     window.reviewer_decisions_controller.on_review_decision_recorded("Decision recorded")
 
@@ -373,13 +396,13 @@ def test_open_in_review_selects_the_affected_rows_when_they_arrive(
 def test_a_multi_row_approval_is_painted_now_and_its_rows_follow(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = [_item(tmp_path, index) for index in range(4)]
-    _QueueReads(original).install(monkeypatch)
+    original = _decision_rows(tmp_path, 4)
+    _QueueReads(original).install(monkeypatch, real_candidates=True)
     window = _window(qtbot, tmp_path, review_queue_reread_seconds=600)
     controller = window.review_queue_controller
     model = window.review_page.review_model
     status = window.review_page.review_action_status
-    message = "Approved 2 proposals · current tags unchanged"
+    message = "Approved 2 proposals. They wait under Approved for Apply."
     window.navigation.setCurrentRow(Workspace.REVIEW)
     window.resize(1366, 900)
     window.show()
@@ -649,7 +672,7 @@ def test_a_visit_to_history_reads_it_off_the_gui_thread(
     release.set()
     qtbot.waitUntil(  # type: ignore[attr-defined]
         lambda: window.history_controller.recovery_attention_status.text().startswith(
-            "No current transaction"
+            "No interrupted change needs attention"
         ),
         timeout=_WAIT_MS,
     )
@@ -716,7 +739,7 @@ def test_a_failed_history_read_says_so(
     qtbot.waitUntil(  # type: ignore[attr-defined]
         lambda: (
             window.history_controller.recovery_attention_status.text()
-            == "The journal could not be read · open Activity again"
+            == "The entries could not be read · open Activity again"
         ),
         timeout=_WAIT_MS,
     )
@@ -925,7 +948,7 @@ def test_a_preview_of_a_folder_changed_meanwhile_is_not_used(
 
     assert asked == []
     assert window.settings_controls.backup_retention_status.text().startswith(
-        "The backup directory changed"
+        "The Recovery folder changed. Nothing was changed."
     )
 
 

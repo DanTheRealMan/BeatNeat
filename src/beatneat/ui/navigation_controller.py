@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -54,7 +54,6 @@ from beatneat.ui.first_run import (
     FirstRunPlan,
     FirstRunResult,
     apply_first_run_plan,
-    show_saved_values,
 )
 from beatneat.ui.first_run_assistant import (
     SERVICES,
@@ -69,7 +68,9 @@ from beatneat.ui.navigation_places import (
     read_state,
     restore_place,
 )
+from beatneat.ui.notices import show_notice
 from beatneat.ui.settings_credentials import writable_reference
+from beatneat.ui.track_context_menu import plain_text
 from beatneat.ui.window_controller import WindowController
 
 if TYPE_CHECKING:
@@ -138,7 +139,6 @@ class NavigationController(WindowController):
         elif index == Workspace.DUPLICATES:
             # The previous comparison is read off-thread without reading music files.
             self._window.duplicates_controller.load_saved()
-            self._window.look_alikes_controller.reload_look_alikes_if_shown()
         elif index == Workspace.ACTIVITY:
             # 0.8.9: Activity's journal is the former History; its banner needs the recovery
             # report, which History's read brings (off the GUI thread in the application).
@@ -178,9 +178,9 @@ class NavigationController(WindowController):
             or not self._window.settings_form.has_unsaved_settings()
         ):
             return False
-        self._window.navigation.blockSignals(True)
-        self._window.navigation.setCurrentRow(Workspace.SETTINGS)
-        self._window.navigation.blockSignals(False)
+        self._mark_settings()
+        # 0.9.10: a click marks its own row after this returns, so Settings is marked again then.
+        QTimer.singleShot(0, self, self._mark_settings)
         prompt = self._window._settings_leave_prompt
         if prompt is None or not prompt.isVisible():
             self._window._settings_leave_prompt = self._ask_to_leave_settings(
@@ -188,13 +188,25 @@ class NavigationController(WindowController):
             )
         return True
 
+    def _mark_settings(self) -> None:
+        """The rail marks Settings while its page still shows, without opening a page."""
+
+        if self._window.workspace_stack.currentIndex() != Workspace.SETTINGS:
+            return
+        navigation = self._window.navigation
+        navigation.blockSignals(True)
+        navigation.setCurrentRow(
+            Workspace.SETTINGS, QItemSelectionModel.SelectionFlag.ClearAndSelect
+        )
+        navigation.blockSignals(False)
+
     def _unsaved_settings_question(self, title: str, informative: str) -> QMessageBox:
         """A question naming the unsaved changes, with Save, Discard and Keep editing."""
 
         tracker = self._window.settings_change_tracker
         changes = tracker.pending
         count = len(changes)
-        box = QMessageBox(self._window)
+        box = show_notice("box", self._window)
         box.setObjectName("settingsUnsavedPrompt")
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(title)
@@ -431,9 +443,26 @@ class NavigationController(WindowController):
         self.go_to_workspace(Workspace.DOCUMENTATION)
         self._window.documentation_workspace.open_section(section_id)
 
+    def activate_rail(self, target: Workspace) -> None:
+        rail = self._window.navigation
+        rail.setCurrentRow(target)
+        self.rail_selected(rail.model().index(target, 0))
+
+    @Slot(QModelIndex)
+    def rail_selected(self, index: QModelIndex) -> None:
+        """A deliberate Tools click or Enter can return from a tool even on the same row."""
+        if (
+            index.row() == Workspace.TOOLS
+            and self._window.workspace_stack.currentIndex() == Workspace.TOOLS
+        ):
+            tools = self._window.tools_workspace
+            if tools.pages.currentIndex() != 0 or tools._opening_leveling is not None:
+                tools.show_list()
+
     def install_control_help(self, root: QWidget | None = None) -> None:
-        """Guarantee concise hover help for every user-operable control (below ``root``: the
-        window, or a page built later, 0.8.x)."""
+        """Keep authored help. In Tools, a spoken name alone is not hover help."""
+
+        from beatneat.ui.tool_shell import ToolShell
 
         controls = (
             QPushButton,
@@ -446,16 +475,29 @@ class NavigationController(WindowController):
             QTableView,
             QTabWidget,
         )
-        for control in (self._window if root is None else root).findChildren(QWidget):
+        top = self._window if root is None else root
+        tools = top.window().findChild(QWidget, "toolsPage")
+        for control in top.findChildren(QWidget):
             if not isinstance(control, controls) or control.toolTip().strip():
+                continue
+            parent = control.parentWidget()
+            while parent is not None and not isinstance(parent, ToolShell):
+                parent = parent.parentWidget()
+            if parent is not None:
+                # Keep the accessible name and any authored help. Do not cover the results
+                # with a hover label repeating the control name.
                 continue
             accessible = control.accessibleName().strip()
             if isinstance(control, (QPushButton, QCheckBox)) and control.text().strip():
-                description = control.text().replace("&", "").strip()
+                description = plain_text(control.text()).strip()
             elif accessible:
                 description = accessible
             else:
                 description = control.objectName().replace("_", " ").strip() or "This control"
+            if (
+                tools is not None and tools.isAncestorOf(control)
+            ) or control is self._window.navigation:
+                continue
             control.setToolTip(f"{description}. Press F1 for help.")
 
     @Slot()
@@ -657,8 +699,7 @@ class NavigationController(WindowController):
             if key
             else ("online_lookup_enabled",)
         )
-        show_saved_values(self._window.settings_workspace, candidate, fields)
-        self._window.settings_change_tracker.schedule()
+        self._window.settings_form.show_saved_setup(current, fields)
         self.refresh_environment_card()
         maintenance.refresh_acoustid_credential_status()
         return maintenance.begin_acoustid_connection(setup)
@@ -675,9 +716,10 @@ class NavigationController(WindowController):
     def apply_first_run(self, plan: FirstRunPlan) -> FirstRunResult:
         """Save the first-run choices: settings, secrets and folders; never a music file."""
 
+        previous = self._window._user_settings
         result = apply_first_run_plan(
             plan,
-            settings=self._window._user_settings,
+            settings=previous,
             persist=self._persist_setup,
             add_root=lambda path, recursive: self._window.scan_controller.add_scope_root(
                 path, recursive=recursive
@@ -686,8 +728,7 @@ class NavigationController(WindowController):
             assistant_keys=self._window.assistant.key_store,
             confirm_assistant=self._window.assistant.consent_store.save,
         )
-        show_saved_values(self._window.settings_workspace, result.settings, result.changed)
-        self._window.settings_change_tracker.schedule()
+        self._window.settings_form.show_saved_setup(previous, result.changed)
         if result.changed:
             self.refresh_environment_card()
             self._window.settings_controls.refresh_fingerprint_availability()

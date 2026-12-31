@@ -27,6 +27,7 @@ from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from beatneat.messages import display_date, display_time
+from beatneat.ui import messages_tools_plex as server_text
 from beatneat.ui import review_messages as words
 from beatneat.ui.kodi_library_tool import job_outcome, started_job
 from beatneat.ui.media_servers_page import (
@@ -38,6 +39,7 @@ from beatneat.ui.media_servers_page import (
     file_and_folder,
     was_stopped,
 )
+from beatneat.ui.path_words import path_ends
 from beatneat.ui.program_undo import jriver_question, jriver_restored
 from beatneat.ui.server_job_watch import JobEnd
 from beatneat.ui.service_task import Progress
@@ -192,12 +194,14 @@ def _runs(service: Any, status: str) -> list[Mapping[str, Any]]:
     return entries(listed(operation=EXECUTE, status=status).get("runs")) if listed else []
 
 
-def _recent_repair(service: Any) -> _Repaired | None:
+def _recent_repair(service: Any, progress: Progress | None = None) -> _Repaired | None:
     """The repair the page offers: one that stopped, else the newest that Undo can put back.
     None while a repair still runs: it isn't stopped, and Undo has to wait for its end."""
 
     try:
         journal = service.invoke(JOURNAL, {"limit": _LOOKS_BACK})
+        if progress is not None:
+            progress(2, 3, server_text.SERVERS_JRIVER_JOBS())
         running = _runs(service, "queued,running")
     except (RuntimeError, ValueError):
         return None
@@ -371,13 +375,17 @@ class JRiverPlaylistsTool(ServerTask):
         query: Mapping[str, Any] | None = None,
     ) -> AuditOutcome:
         all_removals = mapping(query).get("removals") == "all"
-        progress(0, 0, "")
-        controls = CheckControls(progress, is_cancelled)
+        progress(0, 3, server_text.SERVERS_JRIVER_PREVIEW())
+        controls = CheckControls(
+            lambda d, t, _: progress(d, t, server_text.SERVERS_JRIVER_PREVIEW()), is_cancelled
+        )
         result = service.invoke(PREVIEW, {"all_removals": all_removals}, controls=controls)
         if was_stopped(result):
             return controls.stopped()
         self._sent = None  # an equal list has an equal confirmation; it may be sent again
-        self.repair = _recent_repair(service)
+        progress(1, 3, server_text.SERVERS_JRIVER_HISTORY())
+        self.repair = _recent_repair(service, progress)
+        progress(3, 3, server_text.SERVERS_JRIVER_DONE())
         counts = mapping(result.get("counts"))
         number = {name: int(counts.get(name) or 0) for name in _COUNTS}
         items = entries(result.get("items"))
@@ -446,7 +454,8 @@ class JRiverPlaylistsTool(ServerTask):
     def _row(item: Mapping[str, Any], plan: _Plan | None, gone: str) -> ToolRow:
         removed, kept = str(item.get("removed_path") or ""), str(item.get("target_path") or "")
         action = str(item.get("action") or "")
-        now, after = _name(removed), None if action == _DROPPED else _name(kept)
+        now, end = path_ends(removed, kept)  # both copies often have the same file name
+        after = None if action == _DROPPED else end
         return ToolRow(
             f"{item.get('playlist_id')}:{item.get('position')}",
             (
@@ -457,7 +466,7 @@ class JRiverPlaylistsTool(ServerTask):
             "",
             selectable=plan is not None,
             tooltip=f"{removed} → {kept}",
-            change=Change(now, after),
+            change=Change(now, after, f"{removed} → {gone if after is None else kept}"),
             payload=_Place(action, removed, kept, plan=plan),
         )
 
@@ -518,11 +527,11 @@ class JRiverPlaylistsTool(ServerTask):
                 ChangeRow(
                     row.cells[0],
                     words.TOOL_JRIVER_PLACE(value=row.cells[1]),
-                    _name(row.payload.removed),
+                    path_ends(row.payload.removed, row.payload.kept)[0],
                     # A place that is dropped holds no copy afterwards.
                     words.TOOL_PAGE_REMOVED_VALUE()
                     if row.payload.action == _DROPPED
-                    else _name(row.payload.kept),
+                    else path_ends(row.payload.removed, row.payload.kept)[1],
                     tooltip=row.tooltip,
                 )
                 for row in rows

@@ -18,8 +18,8 @@ verifies: removed files are no longer listed by Plex (``kind`` ``removed``), res
 (``kind`` ``restored``). Best effort: the removal or restore stands whatever Plex answers; the
 report names what Plex still lists. Run by ``library.duplicates.remove.execute`` (folders the
 kept copies' sync already scanned are covered), once per run by
-``library.duplicates.remove.batches.execute`` (after its last batch), ``library.delete.execute``
-and ``library.recovery.restore.execute``.
+``library.duplicates.remove.batches.execute`` (after its last batch), ``library.delete.execute``,
+``library.recovery.restore.execute`` and its Undo (0.9.10).
 
 0.8.37 (part LA): a file a write moved to another folder (a Review Apply, a Bulk Apply, a rename)
 left its former folder too: Plex kept the old item, and its playlist entry, until another scan of
@@ -429,9 +429,8 @@ class PlexFolderRescan:
                 f"Plex {listed} {them}."
             )
         if status == "requested":
-            return (
-                f"Plex rescan of {plural(folders, 'former folder')} of {files}: {scans} requested."
-            )
+            noun = "former folder" if kind == "moved" else "folder"
+            return f"Plex rescan of {plural(folders, noun)} of {files}: {scans} requested."
         if status == "unverified":
             count = outcome.get("still_listed_count", outcome.get("not_listed_count"))
             what = "still lists" if kind == "removed" else "does not list"

@@ -17,17 +17,17 @@ import os
 import stat
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sqlalchemy import select
 
 from beatneat.application.video_tracks import INCLUDE, VideoTrackIndex
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_files
+from beatneat.db.inventory_selection import InventorySelection
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
-from beatneat.db.repositories import normalize_path
 
-_MAX_CANDIDATES = 256
 _READ_CHUNK_BYTES = 1024 * 1024
 
 
@@ -79,6 +79,10 @@ class ExactDuplicateAnalysis:
     # 0.8.62 (T0994): the candidates Duplicates leaves out (a video track, or tracks that could
     # not be read), never hashed or grouped.
     left_out_video_paths: tuple[Path, ...] = ()
+    # 0.9.10: the files that were read whole. Nothing is known of any other file.
+    hashed_paths: tuple[Path, ...] = ()
+    # 0.9.10: only the files whose fingerprint has this length, too (None: every length).
+    duration_ms: int | None = None
 
     def __post_init__(self) -> None:
         if self.named_paths:
@@ -93,7 +97,7 @@ class ExactDuplicateAnalysis:
             or isinstance(self.total_candidates, bool)
             or not isinstance(self.hashed_members, int)
             or isinstance(self.hashed_members, bool)
-            or not 0 <= self.hashed_members <= self.total_candidates <= _MAX_CANDIDATES
+            or not 0 <= self.hashed_members <= self.total_candidates
         ):
             raise ValueError("Exact-byte result counts are inconsistent.")
         if not isinstance(self.cancelled, bool):
@@ -137,12 +141,15 @@ class ExactDuplicateAnalysisService:
         self,
         fingerprint_digest: str,
         *,
+        duration_ms: int | None = None,
         is_cancelled: Callable[[], bool] | None = None,
     ) -> ExactDuplicateAnalysis:
-        """Classify current candidates by full-file SHA-256 with live identity checks."""
+        """Classify current candidates by full-file SHA-256 with live identity checks.
+        ``duration_ms`` (0.9.10): only those whose fingerprint has this length, too."""
 
         digest = _validated_digest(fingerprint_digest)
-        return self._classify(digest, self._load_candidates(digest), is_cancelled)
+        result = self._classify(digest, self._load_candidates(digest, duration_ms), is_cancelled)
+        return replace(result, duration_ms=duration_ms)
 
     def classify_paths(
         self,
@@ -150,7 +157,7 @@ class ExactDuplicateAnalysisService:
         *,
         is_cancelled: Callable[[], bool] | None = None,
     ) -> ExactDuplicateAnalysis:
-        """Classify 2-256 named current Library files by full-file SHA-256 (0.8.10)."""
+        """Classify two or more named current Library files by full-file SHA-256 (0.8.10)."""
 
         return self._classify("", self._load_path_candidates(paths), is_cancelled, named_paths=True)
 
@@ -198,6 +205,7 @@ class ExactDuplicateAnalysisService:
                 cancelled=True,
                 named_paths=named_paths,
                 left_out_video_paths=left_out,
+                hashed_paths=tuple(path for paths in hashed.values() for path in paths),
             )
 
         exact_groups = tuple(
@@ -219,39 +227,29 @@ class ExactDuplicateAnalysisService:
             cancelled=False,
             named_paths=named_paths,
             left_out_video_paths=left_out,
+            hashed_paths=tuple(path for paths in hashed.values() for path in paths),
         )
 
     def _load_path_candidates(self, paths: Sequence[Path]) -> tuple[_Candidate, ...]:
-        wanted = list(dict.fromkeys(normalize_path(path.absolute()) for path in paths))
-        if not 2 <= len(wanted) <= _MAX_CANDIDATES:
-            raise ValueError("An exact-byte check names 2-256 distinct Library files.")
+        scope = InventorySelection(paths)
+        if scope.keys is None or len(scope.keys) < 2:
+            raise ValueError("Choose at least two different files from the Library.")
         with self._session_factory() as session:
-            rows = session.execute(
-                select(
-                    InventoryRecordModel.path,
-                    InventoryRecordModel.size_bytes,
-                    InventoryRecordModel.modified_time_ns,
-                    InventoryRecordModel.audio_integrity_findings,
-                )
-                .where(
-                    InventoryRecordModel.normalized_path.in_(wanted),
-                    InventoryRecordModel.status.not_in(("unavailable", "error")),
-                )
-                .order_by(InventoryRecordModel.normalized_path, InventoryRecordModel.id)
-            ).all()
-        if len(rows) != len(wanted):
-            raise ValueError("Every file of an exact-byte check must be a current Library file.")
-        return tuple(
-            _Candidate(
-                path=Path(row.path),
-                size_bytes=row.size_bytes,
-                modified_time_ns=row.modified_time_ns,
-                integrity_findings=row.audio_integrity_findings,
+            model = InventoryRecordModel
+            query = select(
+                model.path, model.size_bytes, model.modified_time_ns, model.audio_integrity_findings
+            ).where(model.status != "error", *library_files(session))
+            candidates = tuple(
+                _Candidate(Path(path), size, mtime, findings)
+                for path, size, mtime, findings in scope.rows(session, query)
             )
-            for row in rows
-        )
+        if scope.unknown:
+            raise ValueError("Every file of an exact-byte check must be a current Library file.")
+        return candidates
 
-    def _load_candidates(self, fingerprint_digest: str) -> tuple[_Candidate, ...]:
+    def _load_candidates(
+        self, fingerprint_digest: str, duration_ms: int | None = None
+    ) -> tuple[_Candidate, ...]:
         with self._session_factory() as session:
             rows = session.execute(
                 select(
@@ -266,26 +264,31 @@ class ExactDuplicateAnalysisService:
                 )
                 .where(
                     InventoryRecordModel.fingerprint_state == "ready",
+                    *library_files(session),
                     FingerprintModel.algorithm == "chromaprint",
                     FingerprintModel.algorithm_version == "2",
                     FingerprintModel.fingerprint_digest == fingerprint_digest,
+                    *(
+                        ()
+                        if duration_ms is None
+                        else (FingerprintModel.duration_ms == duration_ms,)
+                    ),
                 )
                 .order_by(InventoryRecordModel.normalized_path, InventoryRecordModel.id)
-                .limit(_MAX_CANDIDATES + 1)
-            ).all()
-        if len(rows) > _MAX_CANDIDATES:
-            raise ValueError("Exact-byte analysis accepts at most 256 candidates per run.")
-        if len(rows) < 2:
-            raise ValueError("Exact-byte analysis requires at least two current candidates.")
-        return tuple(
-            _Candidate(
-                path=Path(row.path),
-                size_bytes=row.size_bytes,
-                modified_time_ns=row.modified_time_ns,
-                integrity_findings=row.audio_integrity_findings,
+                .execution_options(yield_per=500)
             )
-            for row in rows
-        )
+            candidates = tuple(
+                _Candidate(
+                    Path(row.path),
+                    row.size_bytes,
+                    row.modified_time_ns,
+                    row.audio_integrity_findings,
+                )
+                for row in rows
+            )
+        if len(candidates) < 2:
+            raise ValueError("Exact-byte analysis requires at least two current candidates.")
+        return candidates
 
 
 def _hash_current_candidate(

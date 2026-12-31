@@ -112,8 +112,9 @@ def test_the_detailed_model_keeps_the_clean_vbr_copy_and_says_why(
 
     service.update_settings({"duplicate_copies_quality_model": "basic"})
     basic = _audit(service)["group"]
-    assert basic["kept_path"] == str(filed) and basic["quality_model"] == "basic"
-    assert basic["members"][0]["quality"] is None
+    assert basic["kept_path"] == str(backup) and basic["quality_model"] == "basic"
+    assert basic["members"][0]["quality"]["analysed"]
+    assert "30 errors while playing" in basic["members"][1]["quality_reason"]
 
     service.update_settings({"duplicate_copies_quality_model": "detailed"})
     audit = _audit(service)
@@ -162,7 +163,7 @@ def test_the_detailed_model_keeps_the_clean_vbr_copy_and_says_why(
     assert str(details["duplicate_quality_summary"]).startswith("MP3 LAME 3.99.5 CBR 192 kbps")
 
 
-def test_a_damaged_copy_now_loses_instead_of_blocking_the_group(
+def test_a_damaged_copy_loses_and_waits_for_the_other_decode(
     library: tuple[AutomationService, Path],
 ) -> None:
     service, music = library
@@ -175,9 +176,12 @@ def test_a_damaged_copy_now_loses_instead_of_blocking_the_group(
     _integrity(service, kept, "fail", "mpeg_frame_sync_lost")
     service.update_settings({"duplicate_copies_analysis_on_preview": "off"})
     group = _audit(service)["group"]
-    assert group["kept_path"] == str(copy) and group["removable"]
+    assert group["kept_path"] == str(copy) and not group["removable"]
+    assert group["not_removable"] == ["kept_copy_unmeasured"]
     assert group["members"][1]["decided_by"] == "integrity"
     assert group["members"][0]["quality"]["status"] == "not_read"
+    _store(service, copy, _profile())
+    assert _audit(service)["group"]["removable"]
 
 
 def test_preview_modes_read_headers_or_nothing(library: tuple[AutomationService, Path]) -> None:

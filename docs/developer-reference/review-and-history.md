@@ -6,9 +6,22 @@ Review reads persisted dossiers and records immutable decisions; durable reviewe
 (`reviewer_decisions`) carry a reviewer's standing choices into later research and Full Auto.
 History is evidence, never authority.
 
+The API, CLI and MCP share `review.queue.list` and `review.queue.page`. Each row includes
+`approval_warnings`, a list of reasons to check before approving. The same list drives
+the desktop warning and excludes proposals from group and automatic approval.
+`application/review_warnings.py` reads the Why registry and adds file-specific checks.
+`undone_at` gives the verified Undo time in ISO 8601 or null. A proposal can return to
+To decide while its journal still records the original Apply and its spent approval.
+
 An `applied` candidate in the Review queue remains closed after Undo restores the file.
 The desktop reads `ReviewQueueItem.apply_undone` to label it **Applied** or **Undone** and
 points to **More > Research again**. The earlier approval stays consumed in either case.
+
+For a repeat Deep Research check, `db/proposal_continuity.py` compares the source identity,
+current fields, selected candidate and latest decision under the writer lock. Only an
+unused manual decision on the same recording, release and proposed values can keep
+its original run current. The new result stays in the research history. An execution
+snapshot prevents reuse. A different lead returns to Review with an approval warning.
 
 The desktop's Review writer stores the request ID in `operation_runs` before dispatch.
 `automation/runs.py` reserves competing confirmations for the same Apply until the first
@@ -20,6 +33,11 @@ An older run with only a queued status might already have published a file.
 
 `application/backup_policy.py` binds the backup choice to a confirmation. The full-backup
 form keeps the original ID. Database history uses a separate digest of that ID.
+Review marks matching proposals separately from unavailable rows. A cover selected for the
+current candidate makes that row pending in the desktop queue until the choice is withdrawn
+or approved. The shared `review.approve` operation accepts the same stored picture when the
+tags match. A saved cover counts as a pending write on its own.
+
 `application/saved_cover_marks.py` records the choice for a delayed picture. Older seals
 keep the backup. A stopped batch stores only the promise against the saved decision and
 committed Apply ID, leaving the next write to an explicit confirmation in Activity.

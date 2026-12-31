@@ -21,19 +21,17 @@ from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationErro
 from beatneat.automation.cover_only_runs import CoverOnlyRuns, _CoverBatch
 from beatneat.automation.isolated_writes import stop_document
 from beatneat.ui import (
-    audio_leveling_page,
-    format_conversion_page,
     genre_repair_text,
     lossless_repair_flow,
+    measuring_page,
     mixed_covers_flow,
-    tempo_key_page,
 )
 from beatneat.ui.artist_names_tool import ArtistNamesTool
 from beatneat.ui.backup_compare_tool import BackupCompareTool
 from beatneat.ui.content_mismatch_tool import ContentMismatchTool
 from beatneat.ui.earlier_writes_tools import CommentFramesTool, CreditsTool
 from beatneat.ui.release_ids_tool import ReleaseIdsTool
-from beatneat.ui.tool_adapters_audio_repairs import AudioRepairTool, _RepairPreview
+from beatneat.ui.repair_files_tool import RepairFilesTool, _Plan
 from beatneat.ui.tool_catalog import TOOL_GROUPS
 from beatneat.ui.tool_model import ApplyOutcome, PreviewOutcome
 from beatneat.ui.write_results import failed_unchanged, files_in_doubt, write_problems
@@ -121,16 +119,25 @@ def _covers() -> str:
 
     batch = _CoverBatch.__new__(_CoverBatch)
     batch.receipts, batch.problems, batch.posters = [], [], []
-    batch.synchronize_plex = False
+    batch.synchronize_plex, batch.room = False, None
     runs = CoverOnlyRuns.__new__(CoverOnlyRuns)
     runs._service = Service()  # type: ignore[assignment]
     runs._write_album(batch, SimpleNamespace(source=Path(_SONG)))  # type: ignore[arg-type]
     return "\n".join(batch.problems)
 
 
-def _measured() -> str:
-    item = {"path": _SONG, "status": "blocked", "message": _WHY, "recovery_required": True}
-    return " ".join(tempo_key_page.batch_result_row(item))
+def _measured(item: Mapping[str, Any]) -> str:
+    """What the page of a measuring tool says of a file that broke off. The journal can't be read,
+    so all it has is the answer of the run."""
+
+    run = {"result": {"items": [measuring_page._as_told({"message": _WHY, **item})]}}
+    assert measuring_page.run_items(run) == []  # neither written nor left out
+    (doubt,) = measuring_page.run_items(run, in_doubt=True)
+    return measuring_page._doubt_words({doubt["scope"]: doubt["message"]})
+
+
+def _tagged() -> str:
+    return _measured({"path": _SONG, "status": "blocked", "recovery_required": True})
 
 
 def _settled(kind: str) -> str:
@@ -141,19 +148,18 @@ def _settled(kind: str) -> str:
     return said + " ".join(lossless_repair_flow.completion(kind, {**result, "repaired_count": 1}))
 
 
-def _last_frames() -> str:
-    open_one = {"path": _SONG, "outcome": "failed", "message": _WHY, "undo_available": True}
-    answer = {"items": [open_one], "repaired_count": 0, "failed_count": 1}
-    preview = PreviewOutcome(None, 1, "", _RepairPreview((Path(_SONG),), "c", ()))
-    tool = AudioRepairTool(
-        "final_frames",
-        "Repair final frames",
+def _repaired_file() -> str:
+    """Repair files, with a repair that began and is still open."""
+
+    tool = RepairFilesTool(
         (Path(_SONG),),
         1,
-        service_factory=lambda: _Answers(answer),  # type: ignore[arg-type,return-value]
-        blocker=lambda: None,
+        service_factory=lambda: _Answers({}),  # type: ignore[arg-type,return-value]
+        blocker=lambda _fresh: None,
     )
-    return _all_of(tool.apply(_Answers(answer), preview, lambda *_: None))
+    open_one = {"path": _SONG, "state": "unfinished", "error": _WHY, "repairs": []}
+    plan = _Plan({Path(_SONG): {}}, (), ("final_frames",), "c", {})
+    return _all_of(tool._applied({"results": [open_one]}, plan))
 
 
 def _restored() -> str:
@@ -172,31 +178,26 @@ _SHARED: dict[str, Callable[[], str]] = {
     "comment_frames": lambda: _repaired_by(CommentFramesTool()),
     "content_mismatch": lambda: _repaired_by(ContentMismatchTool()),
     "genres": _genres,
-    "final_frames": _last_frames,
-    "lossless": lambda: format_conversion_page.report_text(
-        "Conversion finished", [{"state": "RECOVERY_REQUIRED"}], 0, 0
-    ),
-    "audio_leveling": lambda: audio_leveling_page.report_text(
-        "Leveling finished", [{"state": "RECOVERY_REQUIRED"}], 0, 0
-    ),
 }
 _COVER = "01 Cinder.mp3 may have changed and could not be put back. Look in Activity."
+_OPEN = f"1 in doubt: 01 Cinder.mp3. {_WHY}"
 _OWN: dict[str, tuple[Callable[[], str], str]] = {
     "folder_art": (_covers, _COVER),
     "cover_only": (_covers, _COVER),
-    "tempo_key": (_measured, "Recovery needed"),
-    "mood": (_measured, "Recovery needed"),
-    "duration_header": (lambda: _settled("duration_header"), "the reason is in Activity"),
-    "flac_rebuild": (lambda: _settled("flac_rebuild"), "the reason is in Activity"),
-    "mp4_container": (lambda: _settled("mp4_container"), "the reason is in Activity"),
+    "audio_leveling": (lambda: _measured({"scope": _SONG, "state": "RECOVERY_REQUIRED"}), _OPEN),
+    "tempo_key": (_tagged, _OPEN),
+    "mood": (_tagged, _OPEN),
+    "repair_files": (_repaired_file, "a repair that did not finish. Activity says why."),
+    # Full decode check replaces a damaged song's audio from a backup copy.
+    "decode_verify": (lambda: _settled("backup_replacement"), "the reason is in Activity"),
     "backup_compare": (_restored, _WHY),
 }
 # These say nothing of their own: the error of the writer is all they show.
 # Media servers writes cover files for Kodi.
 _THE_WRITERS_WORDS = {"plex_sidecars", "media_servers"}
-# Its result reads the journal (tests/ui/test_audio_trim_page.py), and look-alikes only moves
-# files, each with its own answer.
-_ELSEWHERE = {"audio_trim", "look_alikes"}
+# Their results read the journal (tests/ui/test_audio_trim_page.py, test_v0910v_conversion_ends.py),
+# and look-alikes only moves files, each with its own answer.
+_ELSEWHERE = {"audio_trim", "lossless", "look_alikes"}
 # They write no file of the music: Plex, Kodi, JRiver, another server, or BeatNeat's own records.
 _NO_MUSIC_FILE = {
     "plex_sync",
@@ -225,6 +226,13 @@ def test_a_tool_with_its_own_words_makes_no_claim_either(tool: str) -> None:
     says, expected = _OWN[tool]
     said = says()
     assert expected in said
+    assert _FALSE.search(said) is None, said
+
+
+@pytest.mark.parametrize("kind", ["duration_header", "flac_rebuild", "mp4_container"])
+def test_the_repairs_of_the_library_page_make_no_claim_either(kind: str) -> None:
+    said = _settled(kind)
+    assert "the reason is in Activity" in said
     assert _FALSE.search(said) is None, said
 
 

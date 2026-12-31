@@ -12,8 +12,9 @@ from typing import Any
 import pytest
 import shiboken6
 from PySide6.QtWidgets import QWidget
+from tests.ui.look_alikes_pages import answer
 from tests.ui.test_v0774_background_startup import _backup_folder, _QueueReads, _window
-from tests.ui.test_v0865_early_recovery_check import _held_disk, _removal_ready
+from tests.ui.test_v0865_early_recovery_check import _held_plan, _removal_ready
 
 from beatneat.ui.plugin_manager import BackgroundCalls
 
@@ -54,7 +55,6 @@ from PySide6.QtWidgets import QApplication
 import shiboken6
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
-from beatneat.ui import backup_controls
 from beatneat.ui.app import finish_background_threads
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
@@ -76,10 +76,9 @@ if what == "plugins":
     while calls.busy: app.processEvents()
     assert calls.start(held, answers.append, answers.append)
 else:
-    song = folder / "a.mp3"; song.write_bytes(b"audio")
-    backup_controls.recovery_disk_space = held
-    assert window.backup_controls.early_recovery_capacity_later(
-        root, (song,), lambda c, p: answers.append((c, p)))
+    plans = window.look_alikes_controller._plans
+    plans.succeeded.connect(lambda *_a: answers.append("answered"))
+    assert plans.start("plan", held)
 assert entered.wait(15)
 if how == "answer lands during close":
     gate.set()
@@ -109,7 +108,7 @@ import os; os._exit(0)
 """
 
 
-@pytest.mark.parametrize("what", ["plugins", "free space"])
+@pytest.mark.parametrize("what", ["plugins", "removal plan"])
 @pytest.mark.parametrize("how", ["deferred", "direct", "answer lands during close"])
 def test_the_window_goes_while_a_call_runs(tmp_path: Path, how: str, what: str) -> None:
     sandbox = tmp_path / "app data"
@@ -144,19 +143,17 @@ def test_a_removal_confirmed_by_nothing_after_the_window_closed(
 ) -> None:
     _QueueReads([]).install(monkeypatch)
     root = _backup_folder(tmp_path)
-    window, _factory = _window(qtbot, tmp_path, backup_directory=str(root))
-    song = tmp_path / "Lantern Song copy.mp3"
-    song.write_bytes(b"audio")
-    threads, release = _held_disk(monkeypatch)
-    previews: list[str] = []
-    controller = _removal_ready(window, song, previews)
-    controller._recycle_selected_duplicate_member()
+    window, factory = _window(qtbot, tmp_path, backup_directory=str(root))
+    threads, release = _held_plan(monkeypatch)
+    page = _removal_ready(window, qtbot, factory, tmp_path / "Copies")
+    song = page.marked_copies()[0]
+    asked = answer(monkeypatch)
+    page.bar.apply_button.click()
     qtbot.waitUntil(lambda: bool(threads), timeout=10_000)
     window.close()
     release.set()
-    qtbot.waitUntil(lambda: not window.backup_controls.early_capacity_reading, timeout=10_000)
-    qtbot.wait(50)
-    assert previews == [] and song.exists()
+    qtbot.wait(500)  # an answer that comes after the window closed asks nothing
+    assert asked == [] and song.exists()
 
 
 def test_what_changes_while_the_writer_state_is_drawn_is_drawn_at_the_next_check(

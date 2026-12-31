@@ -395,9 +395,12 @@ def _edit_state(row: Any) -> ProgramState:
 
 
 def _plex_playlists(session: Session, limit: int) -> Iterable[ProgramChange]:
+    # The orders of a long playlist are saved apart, in parts: then only the counts are here.
     facts = (
-        "json_array_length(start.payload_document, '$.details.before_order') AS before, "
-        "json_array_length(start.payload_document, '$.details.after_order') AS after, "
+        "coalesce(json_extract(start.payload_document, '$.details.before_count'), "
+        "json_array_length(start.payload_document, '$.details.before_order')) AS before, "
+        "coalesce(json_extract(start.payload_document, '$.details.after_count'), "
+        "json_array_length(start.payload_document, '$.details.after_order')) AS after, "
         "json_extract(start.payload_document, '$.details.tracks') AS tracks, "
         "json_extract(start.payload_document, '$.details.created') AS created, "
         "json_extract(start.payload_document, '$.details.source') AS origin"
@@ -405,6 +408,8 @@ def _plex_playlists(session: Session, limit: int) -> Iterable[ProgramChange]:
     for row in _edits(session, "plex_playlist_recipe_events", limit, facts):
         if row.state == "ABANDONED":
             continue  # closed before anything was written
+        if row.origin == "repair_backup":
+            continue  # the order that a duplicate repair saved: nothing changed in Plex
         imported = row.origin == "m3u"
         count = row.after if row.after is not None else row.tracks
         yield ProgramChange(
@@ -416,6 +421,8 @@ def _plex_playlists(session: Session, limit: int) -> Iterable[ProgramChange]:
             name=str(row.title or ""),
             count=count if isinstance(count, int) else 0,
             before=None if imported or row.created else int(row.before or 0),
+            # The Playlists page restored a saved list, and it has the Undo of that.
+            undoable=row.origin != "recovery",
         )
 
 

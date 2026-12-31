@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from beatneat.application.activity_feed import (
     CHANGES_IN_DETAIL,
+    CHUNK_RUN_PREFIX,
     ActivityEntry,
     ActivityTrack,
     DecisionDescription,
@@ -16,7 +17,9 @@ from beatneat.application.activity_feed import (
     WorkflowDescription,
     WriteDescription,
 )
+from beatneat.application.plex_activity import NO_UNDO
 from beatneat.application.program_activity import ProgramChange
+from beatneat.db.bulk_write_runs import MOOD_FILL, TEMPO_KEY_FILL
 from beatneat.domain.identification import (
     ARTIST_NAMES_PROVIDER,
     COMMENT_FRAMES_PROVIDER,
@@ -27,9 +30,10 @@ from beatneat.domain.identification import (
     TAG_EDITOR_WRITE_PROVIDER,
 )
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as msg
 from beatneat.ui.activity_jobs import job_name
-from beatneat.ui.home_activity import _change_title
+from beatneat.ui.home_activity import _change_title, series_words, with_older
 from beatneat.ui.program_words import program_words
 from beatneat.ui.tool_texts import tool_text
 
@@ -95,6 +99,16 @@ _TOOLS = {
         msg.ACTIVITY_TOOL_TAGS_APPLIED,
         msg.ACTIVITY_TOOL_TAGS_UNDONE,
     ),
+    MOOD_FILL: (
+        msg.TOOLS_CATALOG_MOOD_NAME,
+        msg.ACTIVITY_MOOD_APPLIED,
+        msg.ACTIVITY_MOOD_UNDONE,
+    ),
+    TEMPO_KEY_FILL: (
+        msg.AUDIO_TEMPO_TITLE,
+        msg.ACTIVITY_TEMPO_APPLIED,
+        msg.ACTIVITY_TEMPO_UNDONE,
+    ),
 }
 _FIELDS = {
     "title": msg.FIELD_TITLE,
@@ -113,14 +127,59 @@ _FIELDS = {
 }
 
 
+def said_undone(detail: str) -> str:
+    """The line with "undone later" at its end, once."""
+    later = " · " + msg.HOME_LATER_UNDONE()
+    return detail.replace(later, "") + later
+
+
 def entry_words(entry: ActivityEntry) -> tuple[str, str]:
+    title, detail = _entry_words(entry)
+    if entry.related_steps:
+        covers = sum(journal == "artwork" for journal, _ in entry.related_steps)
+        if covers and entry.journal in {"file", "bulk"} and entry.outcome != "undone":
+            detail += " · " + pages.ACTIVITY_COVERS_TOGETHER(n=covers)
+        if entry.outcome == "undone":
+            detail = said_undone(detail)
+    if entry.refreshes:
+        detail += " · " + " · ".join(track.title for track in entry.refreshes)
+    return title, detail
+
+
+def _entry_words(entry: ActivityEntry) -> tuple[str, str]:
     """Only replace captions assembled from structured facts. Preserve recorded reasons."""
     facts = entry.description
+    change = entry.change
+    # An Undo of a part of the row has no facts: its title and detail name that part.
+    if (
+        change
+        and isinstance(facts, WriteDescription)
+        and entry.song_names
+        and not change.is_undo
+        and not entry.at_least
+    ):
+        title, detail = _write(entry, facts) if viewing_draft() else (entry.title, entry.detail)
+        names = ", ".join(entry.song_names[:3])
+        if change.category == "duplicate_removal":
+            if len(entry.tracks) == entry.count and not change.undone:
+                places = {track.destination for track in entry.tracks}
+                if places == {"windows_recycle_bin"}:
+                    detail = pages.ACTIVITY_BIN()
+                elif all(place and place != "windows_recycle_bin" for place in places):
+                    detail = pages.ACTIVITY_RECOVERY()
+            if len(entry.song_names) > 3:
+                names += " " + msg.ACTIVITY_ROW_MORE(n=len(entry.song_names) - 3)
+            return pages.ACTIVITY_COPIES_NAMED(name=names, n=entry.count), detail
+        if entry.count > len(entry.song_names):
+            names += " " + msg.ACTIVITY_ROW_MORE(n=entry.count - len(entry.song_names))
+        if change.category in {"tags", "batch"} and entry.source == "review":
+            return pages.ACTIVITY_SONGS_CHANGED(n=entry.count, names=names), detail
+        return title, names + " · " + detail
     if isinstance(facts, ProgramChange):
         return program_words(facts)
+    if isinstance(facts, ScanDescription):
+        return _scan(entry, facts)
     if viewing_draft():
-        if isinstance(facts, ScanDescription):
-            return _scan(entry, facts)
         if isinstance(facts, DecisionDescription):
             return _decision(entry, facts)
         if isinstance(facts, WriteDescription) and entry.change:
@@ -172,11 +231,20 @@ def _trim_title(total: int, trim: TrimDescription) -> str:
 
 def _scan(entry: ActivityEntry, scan: ScanDescription) -> tuple[str, str]:
     title = _SCANS.get(scan.status, msg.ACTIVITY_SCAN_NAME)()
-    parts = [
-        msg.ACTIVITY_SCAN_DONE(n=entry.count)
-        if scan.status == "completed"
-        else msg.ACTIVITY_SCAN_PROGRESS(done=scan.completed, n=entry.count)
-    ]
+    if scan.status == "completed" and scan.unavailable_folders:
+        title = msg.ACTIVITY_SCAN_NAME()
+        parts = [msg.LIBRARY_SCAN_UNAVAILABLE()]
+        if entry.count:
+            parts.append(msg.ACTIVITY_SCAN_DONE(n=entry.count))
+    elif scan.status == "completed" and not entry.count:
+        title = msg.ACTIVITY_SCAN_NAME()
+        parts = [msg.LIBRARY_SCAN_EMPTY()]
+    elif scan.status == "completed":
+        parts = [msg.ACTIVITY_SCAN_DONE(n=entry.count)]
+    else:
+        parts = [msg.LIBRARY_SCAN_SEEN(n=scan.completed)]
+        if entry.count != scan.completed:
+            parts.append(msg.ACTIVITY_SCAN_FOUND(n=entry.count))
     if scan.errors:
         parts.append(msg.ACTIVITY_SCAN_ERROR(n=scan.errors))
     parts.append(msg.ACTIVITY_SCAN_NO_WRITE())
@@ -219,14 +287,17 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
         tool = _TOOLS.get(entry.source)
         if tool:
             name, applied, restored = tool
-            title = (
+            title = with_older(
+                entry,
                 msg.ACTIVITY_TOOL_UNIFIED(artist=write.unified_artist)
                 if write.unified_artist is not None
-                else (restored if undo else applied)(n=entry.count)
+                else (restored if undo else applied)(n=entry.count),
             )
             parts.append(name())
         elif entry.source == DUPLICATE_COPIES_PROVIDER:
-            title = (msg.HOME_RESTORED if undo else msg.HOME_WROTE)(n=change.count)
+            title = with_older(
+                entry, (msg.HOME_RESTORED if undo else msg.HOME_WROTE)(n=change.count)
+            )
             parts.append(msg.ACTIVITY_FILTER_DUPLICATES())
         elif entry.source == "full_auto":
             parts.append(msg.ACTIVITY_WRITE_AUTO())
@@ -252,7 +323,13 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
             "library_removal": msg.ACTIVITY_WRITE_REMOVAL,
         }
         parts.append(action[category]())
-    if change.undone and not (entry.chunks and write.already_back):
+        if write.carry_unfinished:
+            parts.append(msg.LOOK_ALIKES_CARRY_UNFINISHED())
+    if words := series_words(entry):
+        parts.append(words)
+    # A run that is partly undone says how many of its files are back.
+    run = bool(entry.chunks) or entry.key.startswith(f"{CHUNK_RUN_PREFIX}:")
+    if change.undone and not change.is_undo and not (run and write.already_back):
         parts.append(msg.HOME_LATER_UNDONE())
     if entry.chunks:
         parts.append(msg.ACTIVITY_WRITE_CHUNKS(n=len(entry.chunks)))
@@ -269,10 +346,19 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
 
 def _workflow(entry: ActivityEntry, workflow: WorkflowDescription) -> tuple[str, str]:
     # A fixed sentence of ours; a reason stays as recorded.
-    undone = entry.outcome == "undone"
-    detail = tool_text(entry.detail.removesuffix(" · undone later") if undone else entry.detail)
+    undone = entry.outcome == "undone" and entry.detail.endswith(" · undone later")
+    said = entry.detail.removesuffix(" · undone later") if undone else entry.detail
+    detail = tool_text(said.removeprefix(NO_UNDO))
+    if said.startswith(NO_UNDO):
+        detail = f"{msg.TOOL_PAGE_NO_UNDO()} · {detail}"
     if undone:
         detail += " · " + msg.HOME_LATER_UNDONE()
+    if workflow.name == "Sync to Plex":
+        from beatneat.ui import messages_tools_plex as text
+
+        if workflow.state not in _RESULTS:
+            return text.ACTIVITY_SYNC_ATTENTION(), detail
+        return _RESULTS[workflow.state](operation=text.ACTIVITY_SYNC_NAME()), detail
     if workflow.synced:
         return msg.ACTIVITY_WORKFLOW_SYNCED(), detail
     if entry.source in _WORKFLOWS:
@@ -285,12 +371,21 @@ def _workflow(entry: ActivityEntry, workflow: WorkflowDescription) -> tuple[str,
         operation = names[workflow.name]() if workflow.name in names else job_name(workflow.name)
     else:
         return entry.title, detail
-    title = _RESULTS.get(workflow.state, msg.ACTIVITY_WORKFLOW_COMPLETED)(operation=operation)
+    if workflow.state not in _RESULTS:
+        return entry.title, detail
+    title = _RESULTS[workflow.state](operation=operation)
     if workflow.already_back:
         title += " · " + msg.ACTIVITY_GROUP_BACK(n=workflow.already_back)
     if workflow.written is None:
         return title, detail
     title += " · " + msg.ACTIVITY_WORKFLOW_WROTE(n=workflow.written)
+    if entry.source == "full_auto":
+        from beatneat.ui import messages_full_auto as auto
+
+        if workflow.state in {"STARTED", "FAILED"} or entry.detail.startswith(
+            auto.SPLIT.text.partition("{albums}")[0]
+        ):
+            return title, detail
     return title, " · ".join(
         (
             msg.ACTIVITY_WRITE_AUTO(),
@@ -320,6 +415,37 @@ def field_words(change: FieldChange) -> str:
 
 
 def track_words(entry: ActivityEntry, index: int, track: ActivityTrack) -> tuple[str, str]:
+    if entry.journal == "artwork" and track.path and track.current_name:
+        return track.title, pages.ACTIVITY_KEPT_NAME(name=track.current_name)
+    if (
+        track.path
+        and entry.change
+        and entry.change.category in {"duplicate_removal", "library_removal"}
+        and track.operation
+    ):
+        lines = [pages.ACTIVITY_REMOVED_PATH(path=track.path)]
+        if track.destination:
+            if track.destination in {"managed_recovery", "windows_recycle_bin"}:
+                lines.append(
+                    pages.ACTIVITY_BIN()
+                    if track.destination == "windows_recycle_bin"
+                    else pages.ACTIVITY_RECOVERY()
+                )
+            else:
+                lines[-1] += " → " + track.destination
+        if track.kept_path:
+            lines.append("\n" + pages.ACTIVITY_KEPT_PATH(path=track.kept_path))
+            if track.kept_name and track.kept_name != track.title:
+                lines.append(track.kept_name)
+        if track.current_name:
+            lines.append(pages.ACTIVITY_KEPT_NAME(name=track.current_name))
+        if track.replacement:
+            lines.append("\n" + pages.ACTIVITY_REPLACEMENT(path=track.replacement))
+        if track.plays_to:
+            lines.append("\n" + pages.ACTIVITY_PLAYS_TO(path=track.plays_to))
+        if entry.change.is_undo:
+            lines.append(msg.ACTIVITY_WRITE_RECOVERED())
+        return track.title, " · ".join(lines).replace(" · \n", "\n")
     if not viewing_draft():
         return track.title, track.detail
     facts = entry.description

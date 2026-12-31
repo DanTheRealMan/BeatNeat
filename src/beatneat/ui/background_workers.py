@@ -43,6 +43,7 @@ from beatneat.installation_guard import check_installation_admission, installati
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.coverartarchive import CoverArtRelease
 from beatneat.providers.http import tagged_cancellation
+from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.server_full_auto import ServerFullAuto
 from beatneat.ui.window_text import safe_status_error
 
@@ -209,10 +210,12 @@ class ExactDuplicateWorker(QObject):
         service: ExactDuplicateAnalysisService,
         fingerprint_digest: str,
         cancellation_token: ScanCancellationToken,
+        duration_ms: int | None = None,
     ) -> None:
         super().__init__()
         self._service = service
         self._fingerprint_digest = fingerprint_digest
+        self._duration_ms = duration_ms
         self._cancellation_token = cancellation_token
 
     @Slot()
@@ -221,6 +224,7 @@ class ExactDuplicateWorker(QObject):
             check_installation_admission()
             result = self._service.classify(
                 self._fingerprint_digest,
+                duration_ms=self._duration_ms,
                 is_cancelled=self._cancellation_token.is_cancelled,
             )
         except Exception as exc:
@@ -361,6 +365,7 @@ class IdentificationWorker(QObject):
         self._paths = paths
         self._cancellation_token = cancellation_token
         self._maximum_parallel_tracks = maximum_parallel_tracks
+        self.stopped_because = ""
 
     @Slot()
     def run(self) -> None:
@@ -422,6 +427,9 @@ class IdentificationWorker(QObject):
                     ]
                     outcomes = [(index, path, future.result()) for index, path, future in futures]
                 for index, path, outcome in outcomes:
+                    if outcome.lookups_off:
+                        # 0.9.10: switched off on the way; the rest was not looked up.
+                        self.stopped_because = outcome.summary
                     if outcome.disposition == "cancelled":
                         self.finished.emit(
                             review_candidates,
@@ -761,6 +769,9 @@ class FullAutoWorker(QObject):
         self._cancellation_token = cancellation_token
         self._companion_decision = threading.Event()
         self._companions_confirmed = False
+        self.confirm_selection = False
+        self.raise_limits = False
+        self.change_anyway = False
         self._write_boundary = threading.Lock()
         self._entering_write = False
 
@@ -781,12 +792,69 @@ class FullAutoWorker(QObject):
     def run(self) -> None:
         try:
             check_installation_admission()
-            preview = self._service.preview_full_auto(list(self._paths))
+            from beatneat.automation.full_auto_selection import FullAutoSelection
+            from beatneat.automation.service import AutomationService
+
+            selection = (
+                FullAutoSelection(self._service, self._paths)
+                if isinstance(self._service, AutomationService)
+                else None
+            )
+            alternate_selection = None
+            preview = (
+                selection.preview(self._cancellation_token.is_cancelled)
+                if selection
+                else self._service.preview_full_auto(list(self._paths))
+            )
+            if self._cancellation_token.is_cancelled():
+                self.finished.emit({"count": 0, "cancelled": True})
+                return
             authority = cast(dict[str, Any], preview.get("preview") or {})
             cue_holds = list(authority.get("cue_sheet_holds", []))
             if nested := authority.get("full_auto"):
                 authority = nested
                 cue_holds.extend(authority.get("cue_sheet_holds", []))
+            holds = authority.get("media_server_review_holds", [])
+            held_count = authority.get("held_count", len(holds))
+            servers = authority.get("servers")
+            alternate = None
+            if (
+                holds
+                and not nested
+                and not isinstance(self._service, ServerFullAuto)
+                and hasattr(self._service, "full_auto_history_choice")
+            ):
+                with self._service.full_auto_history_choice(True):
+                    if selection:
+                        alternate_selection = FullAutoSelection(self._service, self._paths)
+                        alternate = alternate_selection.preview(
+                            self._cancellation_token.is_cancelled
+                        )
+                        if self._cancellation_token.is_cancelled():
+                            self.finished.emit({"count": 0, "cancelled": True})
+                            return
+                    else:
+                        alternate = self._service.preview_full_auto(list(self._paths))
+                # Show possible moves too, before asking about the risk. The original
+                # preview remains the authority until the user explicitly opts in.
+                # The server choice can change which song carries a folder's files.
+                # Merge display rows only. Both executable previews remain untouched.
+                safe = authority
+                authority = dict(alternate["preview"])
+                for key in (
+                    "companion_moves",
+                    "album_undo_groups",
+                    "folder_image_holds",
+                    "folder_rests",
+                    "playlist_review_holds",
+                    "cue_sheet_holds",
+                ):
+                    extra = authority.get(key, ())
+                    authority[key] = [
+                        *extra,
+                        *(row for row in safe.get(key, ()) if row not in extra),
+                    ]
+                cue_holds = authority["cue_sheet_holds"]
             companions = [
                 group
                 for group in authority.get("companion_moves", [])
@@ -808,8 +876,17 @@ class FullAutoWorker(QObject):
             staying = preview.get("staying_files", [])
             playlist_holds = authority.get("playlist_review_holds", [])
             files_move_along = any(folder["count"] for folder in folder_rests)
+            # Larger selections have one question after the whole preview and space check.
+            space = preview.get("space")
+            whole = (
+                self.confirm_selection
+                or bool(holds)
+                or len(self._paths) > 256
+                or bool(space and (space.room or space.conversions))
+            )
             if (
-                companions
+                whole
+                or companions
                 or files_move_along
                 or albums
                 or playlist_holds
@@ -820,11 +897,18 @@ class FullAutoWorker(QObject):
                     {
                         "companions": companions,
                         "albums": albums,
+                        **({"selected_tracks": self._paths} if whole else {}),
+                        "space": space,
+                        "alternate_space": alternate.get("space") if alternate else None,
                         **({"album_years": album_years} if album_years else {}),
                         **({"folder_image_notes": image_notes} if image_notes else {}),
                         **({"song_artists_note": artist_note} if artist_note else {}),
                         **({"tag_version_note": version_note} if version_note else {}),
                         "playlist_holds": playlist_holds,
+                        "media_server_review_holds": holds,
+                        "held_count": held_count,
+                        "servers": servers,
+                        "offer_history_choice": alternate is not None,
                         **({"folder_rests": folder_rests} if folder_rests else {}),
                         **({"staying_files": staying} if staying else {}),
                         **({"cue_sheet_holds": cue_holds} if cue_holds else {}),
@@ -834,7 +918,8 @@ class FullAutoWorker(QObject):
                             else {}
                         ),
                     }
-                    if albums
+                    if whole
+                    or albums
                     or album_years
                     or image_notes
                     or artist_note
@@ -884,16 +969,27 @@ class FullAutoWorker(QObject):
                     )
                 )
                 return
-            result = self._service.execute_full_auto(
-                list(self._paths),
-                confirmation_id=cast(str, preview["confirmation_id"]),
-                progress=lambda completed, total, path: self.progress.emit(
-                    completed, total, str(path)
-                ),
-                is_cancelled=self._cancellation_token.is_cancelled,
-                wait_for_permission=self._wait_for_permission,
-                event_callback=self.activity_event.emit,
-            )
+            from contextlib import nullcontext
+
+            use_alternate = alternate is not None and self.change_anyway
+            if use_alternate and alternate is not None:
+                preview = alternate
+                selection = alternate_selection
+            with self._service.full_auto_history_choice(True) if use_alternate else nullcontext():
+                callbacks: dict[str, Any] = dict(
+                    progress=lambda completed, total, path: self.progress.emit(
+                        completed, total, str(path)
+                    ),
+                    is_cancelled=self._cancellation_token.is_cancelled,
+                    wait_for_permission=self._wait_for_permission,
+                    event_callback=self.activity_event.emit,
+                )
+                if selection:
+                    result = selection.execute(raise_limits=self.raise_limits, **callbacks)
+                else:
+                    result = self._service.execute_full_auto(
+                        list(self._paths), confirmation_id=preview["confirmation_id"], **callbacks
+                    )
             self.finished.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc) or type(exc).__name__)
@@ -1014,6 +1110,7 @@ class AudioIntegrityWorker(QObject):
 class LibraryProcessingWorker(QObject):
     """Run one end-to-end proposal-preparation pipeline outside the GUI thread."""
 
+    prepared = Signal(object, int)
     progress = Signal(object)
     finished = Signal(object)
     failed = Signal(str)
@@ -1021,7 +1118,7 @@ class LibraryProcessingWorker(QObject):
     def __init__(
         self,
         service: LibraryProcessingService,
-        paths: tuple[Path, ...],
+        paths: tuple[Path, ...] | Callable[[], tuple[Path, ...]],
         cancellation_token: ScanCancellationToken,
         *,
         resume_completed_units: int = 0,
@@ -1036,9 +1133,14 @@ class LibraryProcessingWorker(QObject):
     def run(self) -> None:
         try:
             check_installation_admission()
+            paths = self._paths
+            if callable(paths):
+                with long_lived_build():
+                    paths = paths()
+                    self.prepared.emit(frozenset(paths), len(paths))
             self.finished.emit(
                 self._service.process(
-                    self._paths,
+                    paths,
                     self._cancellation_token,
                     progress=self.progress.emit,
                     resume_completed_units=self._resume_completed_units,

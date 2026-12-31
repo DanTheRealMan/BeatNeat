@@ -32,6 +32,7 @@ from tests.unit.automation.test_v0761_duplicate_copies import (
     _recording,
     _scan,
 )
+from tests.unit.automation.test_v0788b_duplicate_reaudit import _profile, _store
 
 from beatneat.application import duplicate_copies as dc
 from beatneat.application.audio_quality import clear_memo
@@ -244,6 +245,25 @@ def test_a_past_swap_sample_plays_the_then_and_now_files_from_exact_evidence(
     with pytest.raises(PlaybackError, match="no longer matches its receipt"):
         service.play_duplicate_swap_sample(key, preferred=True)
     assert len(operations) == 2 and not better.exists()
+
+
+def test_measured_errors_reopen_a_removal_even_under_prefer_no_repair(
+    library: tuple[AutomationService, Path],
+) -> None:
+    service, music = library
+    short, kept = _greenfields(service, music)
+    (group,) = _remove(service, [short, kept])["groups"]
+    (gone,) = group["removed"]
+    assert gone["path"] == str(short)
+    _store(service, kept, _profile(errors=35))
+    _store(service, gone["recovery_path"], _profile())
+    preview = service.invoke("library.duplicates.reaudit.preview", {})
+    (item,) = preview["items"]
+    assert item["verdict"] == "swap" and item["remove"] == [str(kept)]
+    assert item["repairs"][0]["path"] == str(short)
+    assert "35 errors while playing" in item["reason"]
+    assert item["pattern"] == "decoder_errors"
+    assert kept.exists() and not short.exists()
 
 
 def test_the_greenfields_swap_is_proposed_approved_and_carried_out_with_its_repair(

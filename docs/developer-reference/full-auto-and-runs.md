@@ -708,7 +708,9 @@ Tests: `tests/unit/automation/test_v0794_*.py`.
   - `library.tranche.execute` (hooks `tranche`, `items=None`, stops between items, resumes `all`);
   - `plex.check`, `plex.check.resync.preview`, `plex.check.resync.execute` (hooks `plex_sync`);
   - `library.duplicates.remove.batches.preview` / `.execute`,
-    `library.full_auto.batches.preview` / `.execute`, `library.recovery.restore.execute`;
+    `library.full_auto.batches.preview` / `.execute`, `library.recovery.restore.execute`,
+    `library.recovery.restore.undo.execute`;
+  - `library.changed_files.undo.execute` (hooks `items`, resumes `all` with the same confirmation);
   - `library.ai_research_report.run`, `library.cover_reading.run` (0.8.37 part AI; hooks
     `items`, `items=None`, stop between tracks, resume `all`: answered tracks are skipped);
   - `library.fingerprint.missing`, `library.coverage.audit` (hooks `items`),
@@ -819,6 +821,9 @@ Tests: `tests/unit/automation/test_v0794_*.py`.
 - `DuplicateCopyOperations._plan` / `preview` / `execute(held_paths=)`: held rows are left out of
   `candidate_clusters` but stay named (album completeness); the inner authority binds
   `held_paths` only when present.
+- `library.recovery.restore.preview` includes `whole_album_unit_id` on each restorable file when
+  album expansion is on. Compare with backup copies counts each album once per removal run.
+  It reads this scope on the worker and requests a fresh plan before asking for confirmation.
 - Settings `full_auto_batch_size`, `duplicates_batch_max_groups`, `duplicates_batch_max_files`,
   `recovery_restore_batch_size`, `recovery_restore_whole_albums`, `recovery_restore_plex_sync`,
   `batch_skip_standing_refusals`, `batch_refusal_memory_days`, `batch_failure_policy`; desktop

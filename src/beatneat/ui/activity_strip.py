@@ -97,14 +97,17 @@ class ActivityStripJobs(QObject):
         jobs: Callable[[], Sequence[RunningJob]],
         *,
         open_activity: Callable[[], None],
+        paused_line: Callable[[], str] | None = None,
         parent: QObject | None = None,
         clock: Callable[[], datetime] = datetime.now,
     ) -> None:
         super().__init__(parent)
         self._jobs = jobs
+        self._paused_line = paused_line
         self._clock = clock
         self.label: QLabel = _ClickableLabel(open_activity)
         self.label.setObjectName("activityStripJobs")
+        self.label.setWordWrap(True)
         self.label.setAccessibleName(msg.ACTIVITY_STRIP_LABEL())
         self.label.setProperty("typeStyle", "caption")
         self.label.setTextFormat(Qt.TextFormat.PlainText)
@@ -136,6 +139,7 @@ class ActivityStripJobs(QObject):
 
         try:
             jobs = tuple(self._jobs())
+            paused = self._paused_line() if not jobs and self._paused_line else ""
         except (AttributeError, RuntimeError):
             # Read during construction or teardown: nothing to show yet.
             return
@@ -150,10 +154,14 @@ class ActivityStripJobs(QObject):
             self._finished_labels = frozenset()
             self._show(running_line(jobs), running=True, every=jobs)
             return
+        if paused:
+            self._last_labels = ()
+            self._show(paused, running=False)
+            return
         if self._last_labels and not self._finished:
-            # It ended without a completion message (a failure has its banner): name it.
+            # Leaving the list alone proves neither completion nor success.
             names = ", ".join(map(job_name, self._last_labels))
-            self._finished = msg.ACTIVITY_STRIP_FINISHED(time=self._stamp(), title=names)
+            self._finished = msg.ACTIVITY_STRIP_LAST(time=self._stamp(), title=names)
         self._last_labels = ()
         if self._finished:
             self._show(self._finished, running=False)
@@ -185,6 +193,7 @@ class ActivityStripJobs(QObject):
         self._running = (text,) if running else ()
         self.label.setProperty("running", running)
         self.label.setText(text)
+        self.label.setAccessibleDescription(text)
         # The tooltip lists every running job with what it is doing.
         lines = [
             msg.ACTIVITY_STRIP_DETAIL(job=job_name(job.label), detail=job.detail)

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
-from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence, Set
 from contextlib import suppress
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import Select, false, func, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
+from beatneat.application import run_capacity
 from beatneat.application.companion_files import path_present
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.metadata_mutation import (
@@ -45,7 +47,7 @@ from beatneat.audio.format_conversion_codec import (
 )
 from beatneat.audio.format_conversion_tags import read_conversion_tags
 from beatneat.audio.lossless_codec import FfmpegCodec, LosslessCodecError
-from beatneat.audio.loudness import LoudnessMeasurement, combine_loudness, measure_loudness
+from beatneat.audio.loudness import LoudnessMeasurement, measure_loudness
 from beatneat.audio.loudness_tags import read_loudness_tags, replaygain_write_format
 from beatneat.audio.media import inspect_media, is_hidden_or_staging_name, is_library_media_path
 from beatneat.audio.mp3_frame_gain import (
@@ -55,16 +57,22 @@ from beatneat.audio.mp3_frame_gain import (
 )
 from beatneat.audio.quality_analysis import AnalysisCancelled
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
-from beatneat.automation.format_conversion_operations import ConversionScope
+from beatneat.automation.format_conversion_operations import (
+    ConversionScope,
+    FormatConversionOperations,
+)
 from beatneat.automation.loudness_operations import (
     _album_directory,
     _complete_album,
-    _directory_media,
+    _directory_files,
     _group_key,
     _membership,
 )
+from beatneat.automation.measure_left_out import songs_left_out
 from beatneat.config import UserSettings
 from beatneat.db.audio_leveling_repository import AudioLevelingStore
+from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.audio_leveling import (
@@ -89,7 +97,6 @@ if TYPE_CHECKING:
 
 LEVELING_MEASURE: Final = "library.leveling.measure"
 LEVELING_EXECUTE: Final = "library.leveling.execute"
-MAX_LEVELING_TRACKS: Final = 20_000
 _MAX_ALBUM_TRACKS: Final = 256
 _LOSSLESS_NOTICE: Final = (
     "Lossless gain changes MP3 and AAC-LC audio in 1.5 dB steps and proves each change by "
@@ -115,6 +122,7 @@ _TARGETS: Final = {
     "vorbis": ConversionTarget.OGG_VORBIS,
 }
 type AlbumKey = tuple[str, tuple[str, str]]
+type AlbumGain = tuple[LevelingGain, LoudnessMeasurement, str]
 
 
 class LevelingScope(ConversionScope):
@@ -184,6 +192,10 @@ class MeasuredLevel(BaseModel):
     # reason a file in its scope gets playback tags only.
     aac: AacHeadroom | None = None
     tags_only: str | None = None
+    # 0.9.10: what lets another method or target use the same measurement, and what lets a list
+    # read it without its histogram.
+    codec: str | None = None
+    integrated_lufs: float | None = None
 
 
 class LevelingItem(BaseModel):
@@ -198,6 +210,8 @@ class LevelingItem(BaseModel):
     album_gain_db: float | None = None
     applied_gain_db: float | None = None
     true_peak_dbtp: float | None = None
+    track_peak_dbtp: float | None = None
+    album_peak_dbtp: float | None = None
     track_peak: float | None = None
     album_peak: float | None = None
     album_membership: str | None = None
@@ -210,9 +224,14 @@ class LevelingItem(BaseModel):
     native_r128: bool = False
     existing_tags: tuple[str, ...] = ()
     warning: str | None = None
+    # What was measured, also for a track that is held, and whether its peak lowered the gain.
+    measured_lufs: float | None = None
+    measured_peak_dbtp: float | None = None
+    peak_limited: bool = False
 
 
 class BoundLeveling(BaseModel):
+    room: run_capacity.Allowance | None = None
     model_config = ConfigDict(frozen=True)
 
     options: LevelingOptions
@@ -244,17 +263,28 @@ class AudioLevelingOperations:
         method: LevelingMethod,
         aac_gain: AacGainChoice,
     ) -> dict[str, Any]:
-        query = self._scope(scope, settings).with_only_columns(
-            InventoryRecordModel.path, InventoryRecordModel.filename
-        )
+        # Counting needs no order. Only the name decides, and of it the ending (0.9.10).
+        query = self._scope(scope, settings).with_only_columns(InventoryRecordModel.filename)
         total = possible = 0
+        endings: dict[str, tuple[bool, bool]] = {}
         with self.sessions() as session:
-            for path, name in session.execute(query.execution_options(yield_per=4000)):
-                if is_hidden_or_staging_name(name) or not is_library_media_path(path):
+            for name in session.scalars(query.order_by(None).execution_options(yield_per=4000)):
+                if is_hidden_or_staging_name(name):
                     continue
-                total += 1
-                possible += _supports_method(Path(path), method)
-        return {"total": total, "potential_count": possible, "notice": _notice(method, aac_gain)}
+                ending = os.path.splitext(name)[1]
+                if (answer := endings.get(ending)) is None:
+                    answer = is_library_media_path(name), _supports_method(Path(name), method)
+                    endings[ending] = answer
+                if answer[0]:
+                    total += 1
+                    possible += answer[1]
+            left_out = songs_left_out(session, scope, self.roots(settings))
+        return {
+            "total": total,
+            "potential_count": possible,
+            **left_out.document(),
+            "notice": _notice(method, aac_gain),
+        }
 
     def measure(self, request: LevelingRequest, controls: Any) -> dict[str, Any]:
         settings = self.service._settings()
@@ -267,28 +297,29 @@ class AudioLevelingOperations:
         )
         count = self._count(request.scope, settings, options.method, options.aac_gain)
         total, possible = int(count["total"]), int(count["potential_count"])
-        if possible > MAX_LEVELING_TRACKS:
-            raise ValueError(
-                f"Narrow the scope to at most {MAX_LEVELING_TRACKS:,} tracks for leveling."
-            )
         ffmpeg_codec = FfmpegCodec(executable=settings.ffmpeg_executable)
         executable = ffmpeg_codec.availability().ffmpeg if possible else None
         if possible and executable is None:
             raise ValueError("Choose working FFmpeg and FFprobe executables in Settings.")
         run_id = str(controls.run_id)
-        retained = self.store.measurements(run_id)
         completed = measured = 0
         stopped = False
         keys: list[str] = []
-        if executable is not None:
-            for row in self._eligible_rows(request.scope, settings, options):
+        if total:
+            rows = self._scope_rows(request.scope, settings, controls.should_stop)
+            for row, prior in self._with_measurements(run_id, rows, options.method):
                 if controls.should_stop():
                     stopped = True
                     break
+                eligible = _supports_method(Path(row.path), options.method)
+                if len(keys) >= total or (eligible and completed >= possible):
+                    raise ValueError("The counted leveling scope grew. Count the scope again.")
                 key = row.normalized_path
-                if key in retained:
-                    result = MeasuredLevel.model_validate_json(retained[key])
+                if prior is not None:
+                    result = MeasuredLevel.model_validate_json(prior)
                 else:
+                    if executable is None or not eligible:
+                        raise ValueError("The selection changed. Count the tracks again.")
                     try:
                         result = _measure_one(
                             row, options, ffmpeg_codec, executable, settings, controls
@@ -301,14 +332,20 @@ class AudioLevelingOperations:
                         break
                     self.store.save_measurement(run_id, key, result.model_dump_json())
                 keys.append(key)
-                completed += 1
+                completed += eligible
                 measured += result.status == "measured"
-                controls.position_progress(total - possible + completed, total, row.path)
+                controls.position_progress(len(keys), total, row.path)
+        if (completed != possible or len(keys) != total) and not stopped:
+            if not controls.should_stop():
+                raise ValueError("The selection changed. Count the tracks again.")
+            stopped = True
         if not stopped:
             controls.position_progress(total, total)
         return {
             "total": total,
             "potential_count": possible,
+            "out_of_reach_count": count["out_of_reach_count"],
+            "gone_count": count["gone_count"],
             "measured": measured,
             "completed_count": completed,
             "stopped": stopped,
@@ -320,90 +357,42 @@ class AudioLevelingOperations:
         }
 
     def preview(self, measurement_run_id: str) -> dict[str, Any]:
-        run = self.service.get_operation_run(measurement_run_id, items_limit=0)
-        result = run.get("result")
-        if (
-            run.get("operation") != LEVELING_MEASURE
-            or run.get("status") != "completed"
-            or not isinstance(result, dict)
-            or result.get("stopped") is True
-        ):
-            raise ValueError("Finish measuring the leveling scope before previewing changes.")
-        options = _OPTIONS.validate_python(result["options"])
-        documents = self.store.measurements(measurement_run_id)
-        measured = [
-            MeasuredLevel.model_validate_json(documents[key])
-            for key in result["source_keys"]
-            if key in documents
-        ]
-        if len(measured) != len(result["source_keys"]):
-            raise ValueError("The measurements are unavailable. Measure the scope again.")
+        """Plan the writes of a finished measurement with the options it was made with."""
+
+        # leveling_review builds on this module.
+        from beatneat.automation.leveling_review import preview_leveling
+        from beatneat.domain.leveling_preview import LevelingPreview
+
+        return preview_leveling(self, LevelingPreview(measurement_run_id=measurement_run_id))
+
+    def retain(
+        self, options: LevelingOptions, ready: Sequence[LevelingItem], *, ffmpeg: str, fpcalc: str
+    ) -> tuple[str, run_capacity.Allowance | None]:
+        """Save exactly these changes for one confirmed run and return its confirmation."""
+
         settings = self.service._settings()
-        options = _preview_choices(options, settings, measured)
         recovery = _recovery_root(settings)
-        albums = self._album_results(measured, options) if options.uses_album_gain else {}
-        tags_only = _tags_only_reasons(measured, options, albums)
-        items = [
-            _preview_one(
-                row,
-                options,
-                albums.get(row.album_key) if row.album_key else None,
-                settings,
-                tags_only=tags_only.get(index),
-            )
-            for index, row in enumerate(measured)
-        ]
-        targets = Counter(
-            normalize_path(item.target)
-            for item in items
-            if item.target is not None and item.status == "ready"
+        if recovery is None:
+            raise ValueError("Choose a managed recovery folder before previewing audio writes.")
+        assessment = self.service._recovery_capacity(
+            recovery,
+            planned_file_count=len(ready),
+            planned_bytes=sum(item.identity.size_bytes for item in ready if item.identity),
+            reserve=False,
         )
-        items = [
-            item.model_copy(
-                update={"status": "blocked", "reason": "More than one track uses this destination."}
-            )
-            if item.target is not None and targets[normalize_path(item.target)] > 1
-            else item
-            for item in items
-        ]
-        if options.method is not LevelingMethod.TAGS and options.uses_album_gain:
-            items = _hold_incomplete_physical_albums(items)
-        ready = tuple(item for item in items if item.status == "ready")
-        confirmation = None
-        if ready:
-            if recovery is None:
-                raise ValueError("Choose a managed recovery folder before previewing audio writes.")
-            assessment = self.service._recovery_capacity(
-                recovery,
-                planned_file_count=len(ready),
-                planned_bytes=sum(item.identity.size_bytes for item in ready if item.identity),
-                reserve=False,
-            )
-            self.service._require_recovery_capacity(assessment)
-            keep_version = any(keep_artist_list_version(item.source, settings) for item in ready)
-            confirmation = self.store.retain_plan(
-                BoundLeveling(
-                    options=options,
-                    items=ready,
-                    recovery_root=recovery,
-                    ffmpeg=str(result["ffmpeg"]),
-                    fpcalc=str(result["fpcalc"]),
-                    keep_artist_list_version=keep_version,
-                ).model_dump_json(exclude=None if keep_version else {"keep_artist_list_version"})
-            )
-        return {
-            "total": int(result["total"]),
-            "ready_count": len(ready),
-            "confirmation_id": confirmation,
-            "items": [
-                item.model_dump(
-                    mode="json",
-                    exclude={"identity", "audio", "album_membership", "existing_tags"},
-                )
-                for item in items
-            ],
-            "notice": _notice(options.method, options.aac_gain),
-        }
+        room = run_capacity.proposal(recovery, assessment)
+        keep_version = any(keep_artist_list_version(item.source, settings) for item in ready)
+        return self.store.retain_plan(
+            BoundLeveling(
+                room=room,
+                options=options,
+                items=tuple(ready),
+                recovery_root=recovery,
+                ffmpeg=ffmpeg,
+                fpcalc=fpcalc,
+                keep_artist_list_version=keep_version,
+            ).model_dump_json(exclude=None if keep_version else {"keep_artist_list_version"})
+        ), room
 
     def arguments_for_measurement(self, request: LevelingRequest) -> dict[str, object]:
         options = request.options(self.service._settings())
@@ -435,9 +424,13 @@ class AudioLevelingOperations:
             return query.where(false())
         root_ranges = [_under(model, normalize_path(root)) for root in roots]
         query = query.where(or_(*root_ranges))
+        if scope.paths is None and scope.folder is None:
+            with self.sessions() as session:
+                query = query.where(*library_files(session))
         if scope.paths is not None:
             keys = {_absolute_key(path, roots) for path in scope.paths}
-            query = query.where(model.normalized_path.in_(keys))
+            chosen = func.json_each(json.dumps(sorted(keys))).table_valued("value")
+            query = query.where(model.normalized_path.in_(select(chosen.c.value)))
         elif scope.folder is not None:
             query = query.where(_under(model, _absolute_key(scope.folder, roots)))
         elif scope.album is not None:
@@ -463,76 +456,190 @@ class AudioLevelingOperations:
         with self.sessions() as session:
             return available_mutation_roots(RootRepository(session).list_roots(), settings)
 
-    def _eligible_rows(
-        self, scope: LevelingScope, settings: UserSettings, options: LevelingOptions
+    def _scope_rows(
+        self,
+        scope: LevelingScope,
+        settings: UserSettings,
+        should_stop: Callable[[], bool],
     ) -> Iterable[InventoryRecordModel]:
         query = self._scope(scope, settings)
-        if options.method is LevelingMethod.MP3:
-            filename = func.lower(InventoryRecordModel.filename)
-            query = query.where(
-                or_(*(filename.endswith(suffix) for suffix in sorted(_LOSSLESS_SUFFIXES)))
-            )
-        # Release the read snapshot before each measurement checkpoint writes to SQLite.
+        # Freeze only the ordered identities. Never hold a read transaction across a
+        # measurement checkpoint, or load every metadata field and histogram at once.
+        if should_stop():
+            return
+        model = InventoryRecordModel
+        identities = []
         with self.sessions() as session:
-            rows = [
-                row
-                for row in session.scalars(query.execution_options(yield_per=1000))
-                if not is_hidden_or_staging_name(row.filename)
-                and is_library_media_path(row.path)
-                and _supports_method(Path(row.path), options.method)
-            ]
-        if len(rows) > MAX_LEVELING_TRACKS:
-            raise ValueError("The counted leveling scope grew. Count the scope again.")
-        return rows
+            narrow = query.with_only_columns(
+                model.id,
+                model.normalized_path,
+                model.size_bytes,
+                model.modified_time_ns,
+                model.filename,
+                model.path,
+            )
+            for row in session.execute(narrow.execution_options(yield_per=500)):
+                if should_stop():
+                    return
+                if not is_hidden_or_staging_name(row.filename) and is_library_media_path(row.path):
+                    identities.append(
+                        (row.id, row.normalized_path, row.size_bytes, row.modified_time_ns)
+                    )
+        for batch in batched(identities, 256):
+            if should_stop():
+                return
+            with self.sessions() as session:
+                records = {
+                    r.id: r
+                    for r in session.scalars(
+                        select(model).where(
+                            model.id.in_([item[0] for item in batch]), model.status != "unavailable"
+                        )
+                    )
+                }
+            for item in batch:
+                record = records.get(item[0])
+                if (
+                    record is None
+                    or (record.normalized_path, record.size_bytes, record.modified_time_ns)
+                    != item[1:]
+                ):
+                    raise ValueError("The selection changed. Count the tracks again.")
+                yield record
 
-    def _album_results(
-        self, measures: Sequence[MeasuredLevel], options: LevelingOptions
-    ) -> dict[AlbumKey, tuple[LevelingGain, LoudnessMeasurement, str]]:
-        groups: dict[AlbumKey, list[MeasuredLevel]] = defaultdict(list)
-        for row in measures:
-            if row.album_key is not None:
-                groups[row.album_key].append(row)
-        results = {}
-        for key, members in groups.items():
-            measurements = [row.loudness for row in members if row.loudness is not None]
-            if len(measurements) != len(members):
-                continue
-            signature = self._verified_album(key, members)
-            if signature is None:
-                continue
-            combined = combine_loudness(measurements)
-            try:
-                gain = _gain(options, combined)
-            except ValueError:
-                continue
-            results[key] = gain, combined, signature
-        return results
+    def _with_measurements(
+        self, run_id: str, rows: Iterable[InventoryRecordModel], method: LevelingMethod
+    ) -> Iterable[tuple[InventoryRecordModel, str | None]]:
+        for batch in batched(rows, 256):
+            retained = self.store.measurements(run_id, [r.normalized_path for r in batch])
+            # Keep exclusions with the readings of this exact run, including on Continue.
+            # These files need neither a decoder nor one database transaction per file.
+            skipped = {}
+            for row in batch:
+                path = Path(row.path)
+                if row.normalized_path not in retained and not _supports_method(path, method):
+                    reason = NO_GAIN_FORMAT if method is LevelingMethod.MP3 else NO_TAG_FORMAT
+                    skipped[row.normalized_path] = MeasuredLevel(
+                        source=path, status="skipped", reason=reason, album_key=_group_key(row)
+                    ).model_dump_json()
+            if skipped:
+                self.store.save_measurements(run_id, skipped)
+                retained.update(skipped)
+            for row in batch:
+                yield row, retained.get(row.normalized_path)
 
     def _verified_album(
         self, key: AlbumKey, members: Sequence[MeasuredLevel | LevelingItem]
     ) -> str | None:
-        model = InventoryRecordModel
-        query = select(model).where(_under(model, key[0]), model.status != "unavailable")
-        with self.sessions() as session:
-            local = [
-                record
-                for record in session.scalars(query.execution_options(yield_per=256))
-                if normalize_path(_album_directory(record.path)) == key[0]
-            ]
-        group = [record for record in local if _group_key(record) == key]
-        if not 2 <= len(group) <= _MAX_ALBUM_TRACKS or not _complete_album(group):
-            return None
-        if {row.normalized_path for row in group} != {
-            normalize_path(row.source) for row in members
-        }:
-            return None
+        paths = {normalize_path(row.source) for row in members}
+        return check_album(self.sessions, key, paths, self.service._settings()).membership
+
+
+# What keeps an album from one gain. The page finds its own words for each of them.
+ALBUM_NOT_MEASURED: Final = "Select and measure every track in this album."
+ALBUM_NONE: Final = "This track has no album in its tags, so it can only be leveled by track."
+ALBUM_SIZE: Final = (
+    f"One gain for an album needs 2 to {_MAX_ALBUM_TRACKS} measured tracks. "
+    "Measure the whole album, or level by track."
+)
+ALBUM_SAME_TRACK: Final = (
+    "“{file}” and “{other}” are both track {number} of this album. Correct the track number or "
+    "remove one of the files, scan the folder and measure again. Or level by track."
+)
+ALBUM_INCOMPLETE: Final = (
+    "The Library misses a track or a track number of this album. Complete the album and measure "
+    "it again, or level by track."
+)
+ALBUM_NO_READING: Final = (
+    "One gain for the album also needs a reading of “{file}”. The row of that track says why "
+    "there is none. Or level by track."
+)
+ALBUM_FOLDER: Final = (
+    "The album folder can't be read. Check that it is there, then try again. Or level by track."
+)
+ALBUM_UNKNOWN_FILE: Final = (
+    "The Library doesn't know “{file}” in the album folder. Scan the folder and measure again, "
+    "or level by track."
+)
+ALBUM_UNKNOWN_FILES: Final = (
+    "The Library doesn't know “{file}” and {n} more in the album folder. Scan the folder and "
+    "measure again, or level by track."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AlbumCheck:
+    """The signature of a whole album, or None and what holds it."""
+
+    membership: str | None
+    reason: str | None = None
+
+
+def check_album(
+    sessions: SessionFactory,
+    key: AlbumKey,
+    members: Set[str],
+    settings: UserSettings,
+    *,
+    live: bool = True,
+) -> AlbumCheck:
+    """Whether ``members`` are exactly the files of one whole album.
+
+    ``live`` also looks for files in its folder that the Library does not know."""
+
+    model = InventoryRecordModel
+    query = select(model).where(
+        _under(model, key[0]),
+        model.status.not_in(("unavailable", "missing")),
+        ~model.filename.startswith(".", autoescape=True),
+    )
+    with sessions() as session:
+        local = [
+            record
+            for record in session.scalars(query.execution_options(yield_per=256))
+            if normalize_path(_album_directory(record.path)) == key[0]
+        ]
+    group = [record for record in local if _group_key(record) == key]
+    if not 2 <= len(group) <= _MAX_ALBUM_TRACKS:
+        return AlbumCheck(None, ALBUM_SIZE)
+    if not _complete_album(group):
+        return AlbumCheck(None, _same_track(group) or ALBUM_INCOMPLETE)
+    if {row.normalized_path for row in group} != members:
+        return AlbumCheck(None, ALBUM_NOT_MEASURED)
+    if live:
         try:
-            live = _directory_media(Path(key[0]))
-        except (OSError, ValueError):
-            return None
-        if not live <= {row.normalized_path for row in local}:
-            return None
-        return _membership(group)
+            files = _directory_files(Path(key[0]), hidden_folders=settings.scan_hidden_folders)
+        except OSError:
+            return AlbumCheck(None, ALBUM_FOLDER)
+        except ValueError as error:
+            return AlbumCheck(None, str(error))
+        known = {row.normalized_path for row in local}
+        unknown = sorted(_in_album(files[path]) for path in files.keys() - known)
+        if unknown:
+            reason = ALBUM_UNKNOWN_FILES if len(unknown) > 1 else ALBUM_UNKNOWN_FILE
+            return AlbumCheck(None, reason.format(file=unknown[0], n=len(unknown) - 1))
+    return AlbumCheck(_membership(group))
+
+
+def _in_album(path: Path | str) -> str:
+    """A file as it reads inside its album folder: "Song.mp3", or "CD 2\\Song.mp3"."""
+
+    return str(Path(path).relative_to(_album_directory(path)))
+
+
+def _same_track(group: Sequence[InventoryRecordModel]) -> str | None:
+    """The first two files of an album that claim the same track."""
+
+    seen: dict[tuple[int, int], str] = {}
+    for row in sorted(group, key=lambda row: row.normalized_path):
+        if row.track_number is None or row.track_number < 1:
+            continue
+        first = seen.setdefault((max(row.disc_number or 1, 1), row.track_number), row.path)
+        if first != row.path:
+            return ALBUM_SAME_TRACK.format(
+                file=_in_album(first), other=_in_album(row.path), number=row.track_number
+            )
+    return None
 
 
 def _notice(method: LevelingMethod, aac_gain: AacGainChoice) -> str | None:
@@ -562,6 +669,10 @@ def _under(model: type[InventoryRecordModel], key: str) -> ColumnElement[bool]:
     return (model.normalized_path >= prefix) & (model.normalized_path < limit)
 
 
+# Why a track is skipped when only tracks without loudness tags are wanted.
+HAS_TAGS: Final = "This track already has loudness tags."
+NO_GAIN_FORMAT: Final = "Lossless gain needs an MP3, M4A or MP4 file."
+NO_TAG_FORMAT: Final = "BeatNeat can't write loudness tags in this file format."
 _LOSSLESS_SUFFIXES: Final = frozenset({".mp3", *AAC_SUFFIXES})
 
 
@@ -615,23 +726,7 @@ def _measure_one(
         ):
             raise ValueError(refusal.message)
         if options.uses_album_gain:
-            scanned = inspect_media(path)
-            tags_at_measure = scanned.to_record()
-            if scanned.status == "error" or any(
-                tags_at_measure[field] != getattr(record, field)
-                for field in (
-                    "album",
-                    "album_artist",
-                    "artist",
-                    "track_number",
-                    "track_total",
-                    "disc_number",
-                    "disc_total",
-                )
-            ):
-                raise ValueError(
-                    "Album tags changed since the Library scan. Scan the folder again."
-                )
+            require_scanned_album_tags(record)
         target = audio = None
         facts = codec.probe(path, local_audio_only=True)
         tags_only = None
@@ -645,10 +740,8 @@ def _measure_one(
                 return base.model_copy(
                     update={
                         "status": "skipped",
-                        "reason": (
-                            "Lossless gain works on MP3 and AAC audio, so this "
-                            f"{facts.codec_name.upper()} file is left unchanged."
-                        ),
+                        "reason": _no_lossless_gain(facts.codec_name),
+                        "codec": facts.codec_name,
                     }
                 )
             elif options.aac_gain is AacGainChoice.TAGS_ONLY:
@@ -661,12 +754,17 @@ def _measure_one(
                 raise ValueError("Lossy re-encoding loses quality. Enable it for this run first.")
             target = _target_for_codec(path, facts.codec_name, audio)
             tags = read_conversion_tags(path, target).loudness
+            if not audio.lossless and not (options.missing_only and tags):
+                converter = FormatConversionOperations._codec(
+                    executable, settings.fingerprint_executable
+                )
+                converter.check_fingerprint(
+                    plan_gain_conversion_audio(audio, ConversionOptions(target), gain_db=0)
+                )
         else:
             tags = read_loudness_tags(path, include_r128=True)
         if options.missing_only and tags:
-            return base.model_copy(
-                update={"status": "skipped", "reason": "This track already has loudness tags."}
-            )
+            return base.model_copy(update={"status": "skipped", "reason": HAS_TAGS})
         loudness = measure_loudness(
             path, ffmpeg=executable, true_peak=True, is_cancelled=controls.should_stop
         )
@@ -688,10 +786,32 @@ def _measure_one(
                 "native_r128": facts.codec_name == "opus" and options.target_lufs == -23,
                 "aac": aac,
                 "tags_only": tags_only,
+                "codec": facts.codec_name,
+                "integrated_lufs": loudness.integrated_lufs,
             }
         )
     except (OSError, ValueError, MetadataMutationError, LosslessCodecError, MutagenError) as error:
         return base.model_copy(update={"reason": str(error)})
+
+
+def require_scanned_album_tags(record: InventoryRecordModel) -> None:
+    """An album gain needs the album that the Library knows to be the one in the file."""
+
+    scanned = inspect_media(Path(record.path))
+    found = scanned.to_record()
+    if scanned.status == "error" or any(
+        found[field] != getattr(record, field)
+        for field in (
+            "album",
+            "album_artist",
+            "artist",
+            "track_number",
+            "track_total",
+            "disc_number",
+            "disc_total",
+        )
+    ):
+        raise ValueError("Album tags changed since the Library scan. Scan the folder again.")
 
 
 def _survey_aac(
@@ -713,11 +833,34 @@ def _survey_aac(
     return headroom, None
 
 
-def _gain(options: LevelingOptions, loudness: LoudnessMeasurement) -> LevelingGain:
+def _no_lossless_gain(codec_name: str) -> str:
+    return (
+        "Lossless gain works on MP3 and AAC audio, so this "
+        f"{codec_name.upper()} file is left unchanged."
+    )
+
+
+def _gain(
+    options: LevelingOptions, loudness: LoudnessMeasurement, applied: float = 0.0
+) -> LevelingGain:
     # MP3 and AAC frame gain share one step (2^(1/4) in amplitude) and one rule: the step at or
     # below the target's gain.
     step = MP3_GAIN_STEP_DB if options.method is LevelingMethod.MP3 else None
-    return plan_leveling_gain(options, loudness.integrated_lufs, loudness.peak, step_db=step)
+    peak = loudness.peak * 10 ** (applied / 20)
+    measured = loudness.after_gain(applied)
+    seen: set[float] = set()
+    # The absolute gate can admit quiet blocks, moving the relative gate too.
+    # Work in actual tag units / frame steps and stop at a fixed point.
+    for _ in range(16):
+        plan = plan_leveling_gain(options, measured, peak, step_db=step)
+        if plan.gain_db in seen:
+            break
+        seen.add(plan.gain_db)
+        revised = loudness.after_gain(applied + plan.gain_db) - plan.gain_db
+        if abs(revised - measured) < 1e-8:
+            break
+        measured = revised
+    return plan
 
 
 _METHOD_GAIN: Final = {
@@ -763,7 +906,7 @@ def _preview_choices(
 def _tags_only_reasons(
     measured: Sequence[MeasuredLevel],
     options: LevelingOptions,
-    albums: dict[AlbumKey, tuple[LevelingGain, LoudnessMeasurement, str]],
+    albums: dict[AlbumKey, AlbumGain],
 ) -> dict[int, str]:
     """The files of a lossless gain run that get playback tags only, with the plain reason.
 
@@ -809,9 +952,11 @@ def _tags_only_reasons(
 def _preview_tags_only(
     row: MeasuredLevel,
     options: LevelingOptions,
-    album: tuple[LevelingGain, LoudnessMeasurement, str] | None,
+    album: AlbumGain | None,
     settings: UserSettings,
     reason: str,
+    *,
+    files: bool,
 ) -> LevelingItem:
     """Preview one file of a lossless gain run as the Tags only method would, with ``reason``."""
 
@@ -820,9 +965,9 @@ def _preview_tags_only(
     if album is not None:
         _physical, meter, membership = album
         with suppress(ValueError):
-            gain = plan_leveling_gain(tag_options, meter.integrated_lufs, meter.peak)
+            gain = _gain(tag_options, meter)
             tag_album = gain, meter, membership
-    item = _preview_one(row, tag_options, tag_album, settings)
+    item = _preview_one(row, tag_options, tag_album, settings, files=files)
     if item.status != "ready":
         return item
     joined = " ".join(text for text in (reason, item.reason) if text)
@@ -832,11 +977,15 @@ def _preview_tags_only(
 def _preview_one(
     row: MeasuredLevel,
     options: LevelingOptions,
-    album: tuple[LevelingGain, LoudnessMeasurement, str] | None,
+    album: AlbumGain | None,
     settings: UserSettings,
     *,
     tags_only: str | None = None,
+    files: bool = True,
 ) -> LevelingItem:
+    """Plan one track. Without ``files`` (0.9.10) its file and folder are not looked at: that is
+    what a list shows; a plan that is written checks them."""
+
     item = LevelingItem(
         source=row.source,
         status="skipped" if row.status == "skipped" else "blocked",
@@ -845,16 +994,23 @@ def _preview_one(
     )
     if row.loudness is None or row.identity is None:
         return item
+    item = item.model_copy(
+        update={
+            "measured_lufs": row.loudness.integrated_lufs,
+            "measured_peak_dbtp": (
+                20 * math.log10(row.loudness.peak) if row.loudness.peak > 0 else None
+            ),
+        }
+    )
     if tags_only is not None:
-        return _preview_tags_only(row, options, album, settings, tags_only)
+        return _preview_tags_only(row, options, album, settings, tags_only, files=files)
     if album is None and (
         options.mode is LevelingMode.ALBUM
         or (options.uses_album_gain and options.method is not LevelingMethod.TAGS)
     ):
-        return item.model_copy(update={"reason": "Select and measure every track in this album."})
+        return item.model_copy(update={"reason": ALBUM_NOT_MEASURED})
     try:
-        current = capture_file_identity(row.source)
-        if current != row.identity:
+        if files and capture_file_identity(row.source) != row.identity:
             raise ValueError("The file changed after measurement. Measure it again.")
         aac = row.aac if options.method is LevelingMethod.MP3 else None
         track = _gain(options, row.loudness)
@@ -874,7 +1030,7 @@ def _preview_one(
                 raise ValueError("The AAC scale factors have no room for this gain.")
         elif options.method is LevelingMethod.MP3 and physical is not None:
             steps = round(physical.gain_db / MP3_GAIN_STEP_DB)
-            if steps:
+            if steps and files:
                 plan = plan_mp3_frame_gain(row.source, steps)
                 if plan.source_sha256 != row.identity.sha256_hex:
                     raise ValueError("The MP3 changed after measurement. Measure it again.")
@@ -886,20 +1042,30 @@ def _preview_one(
             )
             if not row.source_audio.lossless:
                 warning = "This lossy re-encode loses audio quality."
+        unchanged = None
         if (
             physical
             and physical_db == 0
             and options.method is not LevelingMethod.TAGS
             and not options.writes_result_tags
         ):
-            return item.model_copy(update={"status": "skipped", "reason": "Already at the target."})
+            before = album_meter if options.uses_album_gain and album_meter else row.loudness
+            difference = options.target_lufs - before.integrated_lufs
+            unchanged = (
+                f"The level stays {difference:.2f} LU below the target."
+                if difference >= 0.005
+                else "Already at the target."
+            )
+            if not row.existing_tags or options.missing_only:
+                return item.model_copy(update={"status": "skipped", "reason": unchanged})
         if target != row.source:
-            _assert_no_reparse_components(target)
-            if path_present(target):
-                raise ValueError("The proposed destination is already occupied.")
-            warning = warning or "The original is kept in managed recovery for Undo."
+            if files:
+                _assert_no_reparse_components(target)
+                if path_present(target):
+                    raise ValueError("The proposed destination is already occupied.")
+            warning = warning or "The original is kept in the recovery folder for Undo."
         root = _recovery_root(settings)
-        if root is not None:
+        if root is not None and files:
             refusal = planned_path_refusal(
                 row.source, target=target, backup_root=root, max_path=settings_max_path(settings)
             )
@@ -911,17 +1077,12 @@ def _preview_one(
         )
         if options.writes_result_tags and applied is not None and album_meter is not None:
             tag_options = replace(options, method=LevelingMethod.TAGS)
-            amplitude = 10 ** (applied / 20)
-            track = plan_leveling_gain(
-                tag_options,
-                row.loudness.integrated_lufs + applied,
-                row.loudness.peak * amplitude,
-            )
-            album_gain = plan_leveling_gain(
-                tag_options, album_meter.integrated_lufs + applied, album_meter.peak * amplitude
-            )
+            track = _gain(tag_options, row.loudness, applied)
+            album_gain = _gain(tag_options, album_meter, applied)
         reason = None
-        if options.writes_result_tags:
+        if unchanged is not None:
+            reason = f"Remove the old playback tags. {unchanged}"
+        elif options.writes_result_tags:
             reason = "Apply a shared album gain and measure fresh track and album tags."
         elif options.uses_album_gain and not album:
             reason = "Album tags are held until the full album is selected."
@@ -941,6 +1102,17 @@ def _preview_one(
                 "album_gain_db": album_gain.gain_db if album_gain is not None else None,
                 "applied_gain_db": applied,
                 "true_peak_dbtp": projected_peak,
+                "track_peak_dbtp": (
+                    20 * math.log10(row.loudness.peak) + (applied or 0) + track.gain_db
+                    if options.mode in {LevelingMode.TRACK, LevelingMode.BOTH}
+                    and (applied is None or options.writes_result_tags)
+                    else None
+                ),
+                "album_peak_dbtp": (
+                    20 * math.log10(row.loudness.peak) + (applied or 0) + album_gain.gain_db
+                    if album_gain is not None and (applied is None or options.writes_result_tags)
+                    else None
+                ),
                 "track_peak": row.loudness.peak,
                 "album_peak": album_peak,
                 "album_membership": membership,
@@ -952,19 +1124,22 @@ def _preview_one(
                 "native_r128": row.native_r128,
                 "existing_tags": row.existing_tags,
                 "warning": warning,
+                "peak_limited": (physical or track).peak_limited,
             }
         )
     except (OSError, ValueError, MetadataMutationError, Mp3FrameGainError) as error:
         return item.model_copy(update={"reason": str(error)})
 
 
-def _hold_incomplete_physical_albums(items: Sequence[LevelingItem]) -> list[LevelingItem]:
+def hold_incomplete_albums(items: Sequence[LevelingItem]) -> list[LevelingItem]:
+    """An album that gets one gain is written whole, or not at all."""
+
     held = {item.album_key for item in items if item.status == "blocked"}
     return [
         item.model_copy(
             update={"status": "blocked", "reason": "Another track in this album is held."}
         )
-        if item.album_key in held and item.status == "ready"
+        if item.album_key in held and item.album_membership is not None and item.status == "ready"
         else item
         for item in items
     ]

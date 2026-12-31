@@ -1,6 +1,6 @@
 """Fingerprint every Library file not fingerprinted yet (0.7.87): ``library.fingerprint.missing``.
 
-``library.fingerprint`` takes 1-256 named files per call. Fingerprinting a large library once (about
+``library.fingerprint`` takes named files per call. Fingerprinting a large library once (about
 130,000 files never fingerprinted, Audio Books left out) took a ledger script of about 500 calls of
 256 paths (about 49 s each, 7 hours), resumed by its own chunk receipts, and its calls were refused
 ``lane_conflict`` while a tranche wrote (an unbounded write overlaps every research call), so it
@@ -62,6 +62,8 @@ from beatneat.application.home_overview import plural
 from beatneat.application.unreadable_files import scan_error_note
 from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.automation.lanes import LaneUnavailableError
+from beatneat.db.inventory_scope import library_files
+from beatneat.db.inventory_selection import InventorySelection, SelectionCancelled
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 
@@ -69,7 +71,6 @@ if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
 OPERATION: Final = "library.fingerprint.missing"
-MAX_NAMED_PATHS: Final = 200_000
 MAX_ROOTS: Final = 256
 MAX_LISTED_FAILURES: Final = 200
 LANE_WAIT_SECONDS: Final = 30.0
@@ -97,19 +98,16 @@ def skip_folder_entries(values: Sequence[str]) -> tuple[tuple[str, ...], tuple[s
 
 
 def _completion_step(files: Sequence[str]) -> dict[str, Any] | None:
-    """0.7.97 part A (P3-10): after the refresh, A1's completion pass over the rows
-    (``library.deep_research`` takes 256 paths a call; ``library.deep_research.deferred`` pages
-    the rest)."""
+    """Carry the entire refresh into the suggested completion pass."""
 
     if not files:
         return None
     return {
         "operation": "library.deep_research",
-        "arguments": {"paths": list(files[:256]), "complete_deferred": True},
+        "arguments": {"paths": list(files), "complete_deferred": True},
         "note": (
             "Run the Deep Research completion pass on the refreshed rows. The "
-            "deferred-research list shows rows still waiting. Each pass can take up to "
-            "256 selected files, and works best with the MusicBrainz mirror available."
+            "deferred-research list shows rows still waiting."
         ),
     }
 
@@ -142,6 +140,7 @@ class MissingFingerprints:
         states: frozenset[str],
         names: Sequence[str],
         prefixes: Sequence[str],
+        is_cancelled: Callable[[], bool] | None = None,
         limit: int | None,
         retry_outdated: bool = False,
     ) -> tuple[list[str], int, int, int, int]:
@@ -155,101 +154,55 @@ class MissingFingerprints:
             InventoryRecordModel.status,
             InventoryRecordModel.fingerprint_engine_version,
         )
-        rows: list[tuple[str, str, str, str | None, int | None]] = []
-        unknown = 0
-        wanted_states = states | ({"failed"} if retry_outdated else frozenset())
-        with factory() as session:
-            if paths is not None:
-                wanted = list(dict.fromkeys(normalize_path(Path(path)) for path in paths))
-                found: set[str] = set()
-                for start in range(0, len(wanted), _QUERY_CHUNK):
-                    chunk = wanted[start : start + _QUERY_CHUNK]
-                    for row in session.execute(
-                        select(*columns).where(InventoryRecordModel.normalized_path.in_(chunk))
-                    ):
-                        found.add(str(row.normalized_path))
-                        rows.append(
-                            (
-                                str(row.path),
-                                str(row.normalized_path),
-                                row.fingerprint_state,
-                                row.status,
-                                row.fingerprint_engine_version,
-                            )
-                        )
-                unknown = len(set(wanted) - found)
-            else:
-                query = select(*columns).where(
-                    InventoryRecordModel.fingerprint_state.in_(wanted_states)
-                    | (InventoryRecordModel.status == "error")
-                )
-                for row in session.execute(query):
-                    rows.append(
-                        (
-                            str(row.path),
-                            str(row.normalized_path),
-                            row.fingerprint_state,
-                            row.status,
-                            row.fingerprint_engine_version,
-                        )
-                    )
         root_prefixes = [normalize_path(Path(root)).rstrip("\\/") + os.sep for root in roots or ()]
-        selected: list[tuple[str, str]] = []
+        selected: list[str] = []
         skipped = 0
         outdated = 0
         scan_errors = 0
-        for path, normalized, state, status, engine in rows:
-            if root_prefixes and not any(normalized.startswith(root) for root in root_prefixes):
-                continue
-            if status == "error" and not skipped_by_folder(path, names, prefixes):
-                scan_errors += 1
-            if (status or "") in _UNAVAILABLE:
-                continue
-            is_outdated = (
-                retry_outdated
-                and state == "failed"
-                and (engine is None or int(engine) < FINGERPRINT_ENGINE_VERSION)
+        scope = InventorySelection(paths, is_cancelled)
+        query = select(*columns)
+        if paths is None:
+            wanted_states = states | ({"failed"} if retry_outdated else frozenset())
+            query = query.where(
+                InventoryRecordModel.fingerprint_state.in_(wanted_states)
+                | (InventoryRecordModel.status == "error")
             )
-            if state not in states and not is_outdated:
-                continue
-            if skipped_by_folder(path, names, prefixes):
-                skipped += 1
-                continue
-            selected.append((normalized, path))
-            if is_outdated and state not in states:
-                outdated += 1
-        selected.sort()
-        files = [path for _key, path in selected]
-        return (files if limit is None else files[:limit]), skipped, unknown, outdated, scan_errors
-
-    def _deferred_stale_paths(self, is_cancelled: Callable[[], bool] | None) -> list[Path]:
-        """0.7.97 part A (P3-10): the rows ``library.deep_research.deferred`` lists
-        for a stale or missing fingerprint, every page."""
-
-        from beatneat.automation.research_completion import (
-            MISSING_FINGERPRINT,
-            STALE_FINGERPRINT,
-            deferred_research_audit,
+        with factory() as session:
+            if paths is None and not roots:
+                query = query.where(*library_files(session, intake=True))
+            for path, normalized, state, status, engine in scope.rows(session, query):
+                if root_prefixes and not any(normalized.startswith(root) for root in root_prefixes):
+                    continue
+                if status == "error" and not skipped_by_folder(path, names, prefixes):
+                    scan_errors += 1
+                if (status or "") in _UNAVAILABLE:
+                    continue
+                is_outdated = (
+                    retry_outdated
+                    and state == "failed"
+                    and (engine is None or int(engine) < FINGERPRINT_ENGINE_VERSION)
+                )
+                if state not in states and not is_outdated:
+                    continue
+                if skipped_by_folder(path, names, prefixes):
+                    skipped += 1
+                    continue
+                selected.append(path)
+                if is_outdated and state not in states:
+                    outdated += 1
+        return (
+            (selected if limit is None else selected[:limit]),
+            skipped,
+            scope.unknown,
+            outdated,
+            scan_errors,
         )
 
-        found: list[Path] = []
-        offset = 0
-        while True:
-            page = deferred_research_audit(
-                self._service.session_factory,
-                limit=5_000,
-                offset=offset,
-                is_cancelled=is_cancelled,
-            )
-            items = list(page.get("items") or [])
-            found.extend(
-                Path(str(item["path"]))
-                for item in items
-                if item.get("reason") in {STALE_FINGERPRINT, MISSING_FINGERPRINT}
-            )
-            offset += len(items)
-            if not items or offset >= int(page.get("count") or 0):
-                return found
+    def _deferred_stale_paths(self, is_cancelled: Callable[[], bool] | None) -> list[Path]:
+        """The stale subset of the deferred audit, in one pass across the inventory."""
+        from beatneat.automation.research_completion import deferred_fingerprint_paths
+
+        return deferred_fingerprint_paths(self._service.session_factory, is_cancelled)
 
     def _various_first(self, files: list[str]) -> list[str]:
         """0.7.97 part A (P3-10): the Various Artists rows (album artist Various
@@ -299,6 +252,8 @@ class MissingFingerprints:
             if paths is not None:
                 raise ValueError("deferred_stale selects its own files; give no paths.")
             paths = self._deferred_stale_paths(is_cancelled) or []
+            if is_cancelled is not None and is_cancelled():
+                return {"status": "stopped", "cancelled": True, "selected": 0, "next_step": None}
             if not paths:
                 return {
                     "read_only": count_only,
@@ -306,13 +261,12 @@ class MissingFingerprints:
                     "deferred_stale": True,
                     "next_step": None,
                 }
-            paths = paths[:MAX_NAMED_PATHS]
-        if paths is not None and not 1 <= len(paths) <= MAX_NAMED_PATHS:
-            raise ValueError(f"paths names 1-{MAX_NAMED_PATHS:,} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         if roots is not None and not 1 <= len(roots) <= MAX_ROOTS:
             raise ValueError(f"roots names 1-{MAX_ROOTS} folders.")
-        if limit is not None and (isinstance(limit, bool) or not 1 <= int(limit) <= 1_000_000):
-            raise ValueError("limit is 1-1,000,000 files.")
+        if limit is not None and (isinstance(limit, bool) or int(limit) < 1):
+            raise ValueError("Choose a limit of at least one file.")
         settings = self._service._settings()
         skip = list(settings.fingerprint_skip_folders if skip_folders is None else skip_folders)
         names, prefixes = skip_folder_entries(skip)
@@ -325,15 +279,26 @@ class MissingFingerprints:
             == "automatic"
         )
         started = time.monotonic()
-        files, skipped, unknown, outdated, scan_errors = self._select(
-            paths=paths,
-            roots=roots,
-            states=states | (RETRY_STATES if deferred_stale else frozenset()),
-            names=names,
-            prefixes=prefixes,
-            limit=None if limit is None or va_first else int(limit),
-            retry_outdated=bool(outdated_wanted),
-        )
+        try:
+            files, skipped, unknown, outdated, scan_errors = self._select(
+                paths=paths,
+                is_cancelled=is_cancelled,
+                roots=roots,
+                states=states | (RETRY_STATES if deferred_stale else frozenset()),
+                names=names,
+                prefixes=prefixes,
+                limit=None if limit is None or va_first else int(limit),
+                retry_outdated=bool(outdated_wanted),
+            )
+        except SelectionCancelled:
+            return {
+                "status": "stopped",
+                "cancelled": True,
+                "stop_reason": "cancelled",
+                "selected": 0,
+                "processed": 0,
+                "next_step": None,
+            }
         if va_first:
             files = self._various_first(files)
             if limit is not None:

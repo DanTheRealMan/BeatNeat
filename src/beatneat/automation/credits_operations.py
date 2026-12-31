@@ -33,6 +33,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from beatneat.application import run_capacity
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
@@ -65,6 +66,7 @@ from beatneat.application.over_long_paths import (
     kept_write_target,
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
+from beatneat.application.playlists_left import playlists_left_in
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.application.write_readiness import (
     planned_path_refusal,
@@ -385,8 +387,8 @@ class CreditsOperations:
 
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
             raise ValueError(f"A credits audit page holds 1-{MAX_AUDIT_LIMIT} files.")
-        if paths is not None and not 1 <= len(paths) <= MAX_AUDIT_LIMIT:
-            raise ValueError(f"paths names 1-{MAX_AUDIT_LIMIT} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         wanted = _statuses(statuses)
         started = time.monotonic()
         factory = self._service.session_factory
@@ -726,8 +728,7 @@ class CreditsOperations:
         )
         fields = Counter(str(change["field"]) for plan in files for change in plan.plan.changes)
         return {
-            "confirmation_id": planned["confirmation_id"],
-            "preview_id": planned["confirmation_id"],
+            **run_capacity.repair_fields(planned, planned["confirmation_id"], capacity),
             "files": [plan.document() for plan in files],
             "file_count": len(files),
             "fields_changed": dict(sorted(fields.items())),
@@ -759,9 +760,10 @@ class CreditsOperations:
         """Re-plan, refuse on change, write the credits back, isolating a failing file."""
 
         planned = self._plan(paths=paths)
-        if planned["confirmation_id"] is None:
+        preview = self._preview_document(planned)
+        if run_capacity.repair_token(preview) is None:
             raise ValueError("Nothing to repair; no file was written.")
-        if confirmation_id != planned["confirmation_id"]:
+        if confirmation_id != run_capacity.repair_token(preview):
             raise ValueError(
                 "The files or their credits changed since the preview; nothing was written. "
                 "Preview again."
@@ -770,13 +772,14 @@ class CreditsOperations:
         settings = cast(UserSettings, planned["settings"])
         backup_root = cast(Path, planned["backup_root"])
         check_unread_moves(self._service, files)
-        self._service._require_recovery_capacity(
-            self._service._recovery_capacity(
-                backup_root,
-                planned_file_count=len(files),
-                planned_bytes=sum(plan.size_bytes for plan in files),
+        with run_capacity.allowed_for_run(preview.get("raise_limits")):
+            self._service._require_recovery_capacity(
+                self._service._recovery_capacity(
+                    backup_root,
+                    planned_file_count=len(files),
+                    planned_bytes=sum(plan.size_bytes for plan in files),
+                )
             )
-        )
         operation_id = uuid4().hex
         try:
             outcome = self._writer().write_isolating(
@@ -907,6 +910,7 @@ class CreditsOperations:
             "kind": kind,
             "restored_count": len(receipts),
             "restored": [path for path in paths if path],
+            **playlists_left_in([restored]),
             "undo": restored,
         }
 

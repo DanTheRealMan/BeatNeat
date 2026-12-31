@@ -159,6 +159,17 @@ class _Service:
             ),
         }
 
+    def _artist_names(self) -> _Service:
+        return self
+
+    def looked_up(self, text: str, **_more: Any) -> dict[str, Any]:
+        return {
+            "right": [],
+            "other": [],
+            "near": (),
+            **self.answers.get("looked_up", {}).get(text, {}),
+        }
+
     def set_artist_name_override(self, value: str, *, identity_id: str) -> dict[str, Any]:
         self.calls.append(("choose", {"value": value, "identity_id": identity_id}))
         self.overrides[identity_id] = value
@@ -229,6 +240,8 @@ class _Service:
 
 def _checked(qtbot: Any, service: Any, **more: Any) -> tuple[ToolRunPage, list[Any]]:
     page, specs = open_page(qtbot, service, ArtistNamesTool(), **more)
+    # Exercise the merge workflow with the person opting in.
+    page.findChild(QCheckBox, "toolRunOption_plex").setChecked(True)
     page.audit_button.click()
     idle(qtbot, page, lambda: page._audit_summary is not None)
     return page, specs
@@ -277,7 +290,11 @@ def test_the_check_reads_everything_once_and_the_chips_count_it(qtbot: Any) -> N
     page, _specs = open_page(qtbot, service, ArtistNamesTool())
     assert on_new_page(page.adapter) and not page.more_button.isHidden()
     assert isinstance(page.findChild(QLineEdit, "toolRunFilter_query"), QLineEdit)
-    assert page.option("include_review") and page.option("plex")
+    assert page.option("include_review") and not page.option("plex")
+    header = page._view.shell.header.touches
+    assert "plex" not in header.touches
+    page.findChild(QCheckBox, "toolRunOption_plex").setChecked(True)
+    assert "plex" in header.touches
     page.set_filter_values({"query": "ma"})
     classes = page.findChild(QComboBox, "toolRunFilter_artist_class")
     assert isinstance(classes, QComboBox) and classes.count() == 4
@@ -288,13 +305,40 @@ def test_the_check_reads_everything_once_and_the_chips_count_it(qtbot: Any) -> N
     assert page.headline_label.text() == "5 artists are spelled more than one way"
     # The page keeps this line after a write, so it does not say that nothing was written.
     assert page.note_label.text().endswith(
-        "46 files to change · Read 18,402 files and Plex · 1 artist stays as it is"
+        "At the last check, 52 files needed changes · Read 18,402 files and Plex · "
+        "1 artist stays as it is"
     )
-    assert _chips(page) == {"": 6, "ready": 2, "choice": 1, "alias": 2, "separate": 1}
+    assert _chips(page) == {"": 6, "ready": 2, "choice": 3, "alias": 2, "separate": 1}
     # Only an artist whose spelling is known and whose change can be undone is ticked.
     assert {row.key for row in page.checked_rows()} == {_STATIC["identity_id"]}
     assert page.apply_button.text() == "Unify 1 artist…"
     assert page.current_step() == PAGE_REVIEW
+
+
+def test_plex_only_rows_are_ready_only_when_merging_is_chosen(qtbot: Any) -> None:
+    item = _artist(
+        {"Linden": 4},
+        classes=(),
+        plex_artists=[{"title": "linden", "role": "duplicate"}],
+    )
+    page, _specs = _checked(qtbot, _Service([item, _SOL]))
+    merge = page.findChild(QCheckBox, "toolRunOption_plex")
+    merge.setChecked(False)
+    assert "plex" not in page._view.shell.header.touches.touches
+    assert _chips(page)["ready"] == 0
+    assert _chips(page)["choice"] == 1
+    merge.setChecked(True)
+    assert _chips(page)["ready"] == 1 and not page.checked_rows()
+
+
+def test_a_named_check_cannot_clear_an_artist_when_plex_did_not_answer(qtbot: Any) -> None:
+    sources = {"library_rows": 3, "plex": {"status": "error"}}
+    page, _ = open_page(qtbot, _Service([], sources=sources), ArtistNamesTool())
+    page.set_filter_values({"query": "Linden"})
+    page.audit_button.click()
+    idle(qtbot, page, lambda: page._audit_summary is not None)
+    assert page.headline_label.text() == "Plex could not be read"
+    assert "Plex could not be read" not in page.note_label.text()
 
 
 def test_a_row_shows_its_spellings_files_and_who_chose(qtbot: Any) -> None:
@@ -352,7 +396,7 @@ def test_a_click_picks_a_spelling_without_saving_or_reading(qtbot: Any) -> None:
     assert key in {row.key for row in page.checked_rows()}
     assert page.apply_button.text() == "Unify 2 artists…"
     # It stays where it was: the list does not jump, and its chip keeps it until the next check.
-    assert _chips(page)["choice"] == 1 and service.calls == calls
+    assert _chips(page)["choice"] == 3 and service.calls == calls
 
 
 def test_going_back_to_the_first_spelling_takes_the_pick_back(qtbot: Any) -> None:
@@ -531,6 +575,82 @@ def test_a_typed_spelling_must_be_a_spelling_of_the_artist(
     assert not service.called("choose")
 
 
+def test_an_alias_counts_with_the_files_shown_and_undo_reports_the_merge(qtbot: Any) -> None:
+    service = _Service([_BOTH])
+    service.undo_artist_name_unify = lambda _operation_id: {"restored_count": 7}
+    page, _specs = _checked(qtbot, service)
+    assert "At the last check, 7 files needed changes" in page.note_label.text()
+    page.set_checked([_BOTH["identity_id"]])
+    apply(qtbot, page)
+    page._view.list.undo_kinds.clear()
+    page._view.list.undo_kinds.add("no_undo")
+    page._view._show_undo_kind()
+    assert "some_undo" in page._view.touches
+    page.undo_button.click()
+    idle(qtbot, page, lambda: page._undo_operation is None)
+    assert "stay merged" in page.message_label.text()
+
+
+def test_a_lookup_refreshes_the_spellings_and_labels_itself(qtbot: Any) -> None:
+    class Lookup(_Service):
+        def invoke(self, _op: str, args: dict[str, Any], **kw: Any) -> dict[str, Any]:
+            if not args:
+                return {"confirmation_id": "lookup", "missing": 1, "message": "Look up one artist"}
+            self.items = [_artist({"Quiet Fox": 2})]
+            return {"looked_up": 1, "message": "Looked up one artist."}
+
+    service = Lookup([_artist({"Тихий Лис": 2}, classes=(), alphabet={"status": "needs_lookup"})])
+    page, specs = _checked(qtbot, service)
+    assert "look up" in page.headline_label.text().lower()
+    statuses = []
+    start = page._start
+
+    def record(phase: str, text: str, *args: Any, **kwargs: Any) -> None:
+        if phase == "action_apply":
+            statuses.append(text)
+        start(phase, text, *args, **kwargs)
+
+    page._start = record
+    page.run_action("alphabet_lookup")
+    idle(qtbot, page, lambda: len(service.called("audit")) == 2)
+    assert specs[0].eyebrow == "Reads only"
+    assert statuses == ["Look up 1 artist"]
+    assert page.rows[0].cells[0] == "Quiet Fox"
+
+
+def test_a_spelling_chip_fits_the_entire_name_and_lists_the_plex_title(qtbot: Any) -> None:
+    from PySide6.QtGui import QFontMetrics
+
+    from beatneat.ui import artist_names_panel as panel
+    from beatneat.ui.fonts import register_bundled_fonts
+
+    # As in the program. The letters of the tests' own font are twice as wide, and in a column
+    # that is too narrow for the name a chip ends where the column does.
+    register_bundled_fonts()
+    item = _artist(
+        {"Soren Halvik": 3}, plex_artists=[{"title": "Soren HALVIK", "role": "duplicate"}]
+    )
+    page, _specs = _checked(qtbot, _Service([item]))
+    artist = panel.artist_of(page.rows[0])
+    spellings = artist.spellings()
+    assert {s.name for s in spellings} == {"Soren Halvik", "Soren HALVIK"}
+    font = page.table.font()
+    boxes, _, _ = chip_boxes(font, page.table.visualRect(page.table.model().index(0, 1)), spellings)
+    for box, s in boxes:
+        width = (
+            box.width()
+            - 1
+            - 2 * panel._PAD
+            - panel._GAP
+            - panel._dot_width(s)
+            - panel._text_width(font, str(s.files))
+        )
+        assert (
+            width
+            >= QFontMetrics(panel._bold(font) if s.used else font).horizontalAdvance(s.name) + 2
+        )
+
+
 def test_a_long_list_of_spellings_shows_four_and_the_rest_in_the_pane(qtbot: Any) -> None:
     names = ["Ada Vale", "ADA VALE", "ada vale", "Ada vale", "ada Vale", "ADA Vale", "aDA VALE"]
     page, _specs = _checked(
@@ -649,6 +769,26 @@ def _merging(name: str) -> dict[str, Any]:
     return _one_file(name, plex_artists=listed)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_empty_artist_list_does_not_promise_another_write(qtbot: Any, reverse: bool) -> None:
+    artists = [_one_file("Bay"), _one_file("Pier")]
+    if reverse:
+        artists.reverse()
+    service = _Service(artists)
+    service.undo_artist_name_unify = lambda _operation_id: {"restored_count": 2}
+    page, _ = _checked(qtbot, service)
+    keys = [artist["identity_id"] for artist in artists]
+    for _ in range(2):
+        apply(qtbot, page, keys)
+        assert not page.rows and page.headline_label.text() == "Every artist has one spelling"
+        assert "files to change" not in page.note_label.text()
+        assert page.note_label.text().count("At the last check, 2 files needed changes") == 1
+        page.undo_button.click()
+        idle(qtbot, page, lambda: page._undo_operation is None)
+        assert {row.key for row in page.rows} == set(keys)
+        assert page.note_label.text().count("At the last check, 2 files needed changes") == 1
+
+
 def test_after_a_write_and_its_undo_only_the_written_artists_change(qtbot: Any) -> None:
     ada, bix, kit = _one_file("Ada Fern"), _merging("Bix Moss"), _one_file("Kit Vale")
     service = _Service([ada, bix, kit, _STATIC])
@@ -661,7 +801,7 @@ def test_after_a_write_and_its_undo_only_the_written_artists_change(qtbot: Any) 
     # Two artists are finished and leave the list. The plan held 1 of the 31 files of the third
     # one, so that waits; the fourth can be written at once.
     rows = {row.key: row for row in page.rows}
-    assert set(rows) == {keys["k"], keys["s"]} and _chips(page)["ready"] == 2
+    assert set(rows) == {keys["k"], keys["s"]} and _chips(page)["ready"] == 1
     assert rows[keys["k"]].selectable and not rows[keys["k"]].left_out
     held = rows[keys["s"]]
     assert held.left_out == _LEFT and not held.selectable
@@ -1090,9 +1230,11 @@ def test_a_unification_renames_merges_in_plex_and_can_be_undone(
 
         key = next(row.key for row in page.rows if row.cells[0] == "AC/DC")
         page.select_key(key)
-        # The look-alike of an older tagger is shown, and can't be picked.
-        stand_in = next(b for b in _panel(page).spellings.buttons if not b.isEnabled())
-        assert stand_in.spelling.name == "AC\u2044DC" and "stand-in" in stand_in.toolTip()
+        # A listed spelling is the person's choice, even an old tagger's punctuation.
+        stand_in = next(
+            b for b in _panel(page).spellings.buttons if b.spelling.name == "AC\u2044DC"
+        )
+        assert stand_in.isEnabled()
         apply(qtbot, page, [key])
         assert specs[0].title == "Unify 2 files"
         assert "Then Plex merges 1 duplicate artist with 2 songs." in specs[0].summary
@@ -1219,7 +1361,7 @@ def _as_shown(service: Any, **options: Any) -> dict[str, list[str]]:
     return tried
 
 
-@pytest.mark.parametrize("options", [{}, {"include_review": False}, {"plex": False}])
+@pytest.mark.parametrize("options", [{}, {"include_review": False}, {"plex": True}])
 def test_an_unchanged_library_is_planned_exactly_as_the_rows_say(
     tmp_path: Path, options: dict[str, bool]
 ) -> None:

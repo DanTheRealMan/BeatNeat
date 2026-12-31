@@ -213,7 +213,11 @@ years differ and a folder name that leaves out both year and genre.
 5. Run `uv run python scripts/reading_lists.py --write` to refresh the volunteer
    lists in [German](../../translations/reading/de.md),
    [French](../../translations/reading/fr.md) and [Spanish](../../translations/reading/es.md).
-   Commit all three with the catalog changes.
+   Commit all of them with the catalog changes.
+   - GitHub shows no page above 500,000 bytes, so a long list has more parts, such as `de-2.md`.
+     The script divides it by program pages, alike in all languages, and removes a part that is
+     no longer needed.
+   - The first part has a table of the numbers in each part. A number never changes.
 6. Run `uv run python scripts/message_catalog.py --check` and
    `uv run python scripts/reading_lists.py --check`. Run the tests in
    `tests/unit/test_message_catalog.py`, `tests/unit/test_message_checks.py`,
@@ -241,7 +245,8 @@ does. Translate the texts before a release. `--template` lists the waiting texts
 
 For each new message, check where it appears. Include warnings and confirmations
 before a write, removal or restore, and messages about refusing a change, keeping
-a copy or losing Undo. Omit labels and headings. In
+a copy or losing Undo. Omit labels and headings. A tool text can get its number
+before its translation; the lists show it once all three drafts have it. In
 [reading_contexts.txt](../../scripts/reading_contexts.txt), give each selected
 context the next unused number. Use `risk` for possible data loss and the decisions
 that prevent it, and `other` for the remaining warnings and confirmations.

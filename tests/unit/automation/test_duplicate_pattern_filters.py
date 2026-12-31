@@ -94,3 +94,43 @@ def test_filters_remain_available_on_legacy_comparisons(tmp_path: Path) -> None:
     assert first["comparison_id"] and first["comparison_id"] == second["comparison_id"]
     assert first["matching"] == second["matching"] == 1
     assert snapshot.read_bytes() == before
+
+
+def test_nothing_to_remove_filter_applies_before_paging(tmp_path: Path) -> None:
+    snapshot = tmp_path / "comparison.jsonl"
+    with snapshot.open("w+b") as stream:
+        index = ComparisonIndex(stream, "generation")
+        for n in range(5):
+            item = {
+                "kind": "group",
+                "group_id": str(n),
+                "pattern": "bitrate",
+                "members": [{"title": "Glow"}],
+                "removable": n % 2 == 1,
+            }
+            index.add("bitrate", item)
+            write_line(stream, item)
+        index.finish(summary={}, clusters=5, inventory=10, compared_at="2026-11-26T04:00:00")
+    for subset, total, expected in (("removable", 2, "3"), ("kept", 3, "2")):
+        page = pattern_page(
+            snapshot,
+            generation="generation",
+            pattern=None,
+            limit=1,
+            offset=1,
+            search="glow",
+            subsets=(subset,),
+        )
+        assert page["matching"] == total
+        assert page["items"][0]["group_id"] == expected
+
+
+def test_http_accepts_the_entire_saved_filter_set() -> None:
+    from beatneat.automation.api import DuplicateCopiesAuditRequest
+
+    for mode in ("kept", "removable"):
+        subsets = ["lossless", "many_copies", "skipped", "plex", mode]
+        request = DuplicateCopiesAuditRequest.model_validate(
+            {"patterns": "saved", "subsets": subsets}
+        )
+        assert request.subsets == subsets

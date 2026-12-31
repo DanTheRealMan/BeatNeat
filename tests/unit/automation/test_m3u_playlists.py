@@ -90,6 +90,12 @@ class FakePlex:
             )
             self.created = replace(self.created, count=len(self.items), digest=str(len(self.items)))
 
+    def remove_playlist_item(self, key, item):
+        assert key == "77" and self.created
+        self.writes.append(("remove", item))
+        self.items[:] = [row for row in self.items if row.playlist_item_id != item]
+        self.created = replace(self.created, count=len(self.items), digest=str(len(self.items)))
+
     def delete_static_audio_playlist(self, key):
         assert key == "77" and self.created
         self.writes.append("delete")
@@ -214,6 +220,11 @@ def test_even_partial_undo_refuses_external_edits(case, change):
         client.items.reverse()
     elif change == "entry":
         client.items[0] = replace(client.items[0], playlist_item_id=58)
+        assert case.ops.undo(applied["change_id"])["kept_other_entries"]
+        assert [row.playlist_item_id for row in client.items] == [
+            58
+        ] and "delete" not in client.writes
+        return
     elif change == "smart":
         client.created = replace(client.created, static_audio=False)
     else:
@@ -276,18 +287,14 @@ def test_unsupported_long_line_round_trips_through_bounded_journal_events(case):
     assert case.ops.undo(result["change_id"])["status"] == "undone"
 
 
-def test_interrupt_inside_a_page_can_be_undone_only_while_unchanged(case):
+def test_partial_page_never_supplies_ids_for_undo(case):
     preview = case.ops.preview(path=str(case.source))
     case.client.stop_after = 1
     result = case.ops.execute(preview["confirmation_id"])
-    assert result["status"] == "interrupted" and result["tracks"] == 1
-    original = case.client.items[0]
-    case.client.items[0] = replace(original, playlist_item_id=22)
-    with pytest.raises(ValueError):
-        case.ops.undo(result["change_id"])
-    assert "delete" not in case.client.writes
-    case.client.items[0] = original
-    assert case.ops.undo(result["change_id"])["status"] == "undone"
+    assert result["status"] == "interrupted" and result["tracks"] == 0
+    original = case.client.items.copy()
+    assert case.ops.undo(result["change_id"])["kept_other_entries"]
+    assert "delete" not in case.client.writes and case.client.items == original
 
 
 def test_cancel_before_write_does_not_consume_the_preview(case):
@@ -367,10 +374,11 @@ def test_scale_large_numeric_ids_are_never_cut_and_a_half_write_can_be_undone(ca
         )
         count = 5000 if interrupted else 10000
         assert any("BeatNeat's other playlist work waits until then" in m for m in messages)
-        assert case.client.nonempty_reads == ([] if interrupted else [10000])
-        assert case.client.windows == [
-            (i, 250) for i in range(0, count + (250 if interrupted else 0), 250)
+        assert case.client.nonempty_reads == [
+            *range(250, count + 1, 250),
+            *([] if interrupted else [10000]),
         ]
+        assert case.client.windows == []
         assert observed[0] == (0, 10000)
         assert observed[-1] == (count, 10000)
         assert observed == sorted(observed)
@@ -448,11 +456,10 @@ def test_tail_checks_cannot_authorize_undo_after_earlier_entries_change(case, mo
     monkeypatch.setattr(client, "add_playlist_items", changed)
     result = case.ops.execute(case.ops.preview(path=str(case.source))["confirmation_id"])
     assert result["status"] == "interrupted"
-    assert client.windows == [(0, 250), (250, 49)]
-    assert client.nonempty_reads == [299]
-    with pytest.raises(ValueError):
-        case.ops.undo(result["change_id"])
-    assert client.writes == ["create", 250, 49]
+    assert client.nonempty_reads == [250, 299]
+    assert case.ops.undo(result["change_id"])["kept_other_entries"]
+    assert [i.playlist_item_id for i in client.items] == list(range(251, 300))
+    assert "delete" not in client.writes
 
 
 def test_rechecks_each_page_before_sending_to_a_changed_list(case):
@@ -593,8 +600,6 @@ def test_keep_an_interrupted_playlist_is_one_use_and_never_deletes(case):
     change = result["change_id"]
     client.items[0] = replace(client.items[0], rating_key="999")
     before = tuple(client.items)
-    with pytest.raises(ValueError):
-        case.ops.undo(change)
     assert PlexPlaylistRecipes(case.service).listing()["changes"][0]["recovery"] == ["undo", "keep"]
     approval = case.ops.undo(change, mode="preview_keep")
     assert approval["message"] == (
@@ -664,7 +669,7 @@ def _import_again(case):
 
 
 @pytest.mark.parametrize("landed", [0, 1, 2])
-def test_lost_append_and_readback_recovers_only_an_exact_page_prefix(case, monkeypatch, landed):
+def test_lost_append_and_readback_never_earns_ids_on_retry(case, monkeypatch, landed):
     client = case.client
     send = client.add_playlist_items
 
@@ -684,29 +689,16 @@ def test_lost_append_and_readback_recovers_only_an_exact_page_prefix(case, monke
     assert len(client.items) == landed
     change = result["change_id"]
     assert case.ops.journal.entry(change).outcome["adding"] == ["46", "45"]
-    original = list(client.items)
-    header = client.created
     client.items.append(PlexPlaylistItem(500, "999", "other", "Other", None, ()))
-    client.created = replace(header, count=len(client.items))
-    with pytest.raises(ValueError):
-        case.ops.undo(change)
-    client.created = header
-    client.items[:] = original
+    client.created = replace(client.created, count=len(client.items))
+    original = list(client.items)
     client.machine = "other"
     with pytest.raises(ValueError):
         case.ops.undo(change)
     client.machine = "synthetic"
-    if landed == 2:
-        client.items.reverse()
-        with pytest.raises(ValueError):
-            case.ops.undo(change)
-        client.items.reverse()
-        client.items[1] = replace(client.items[1], playlist_item_id=1)
-        with pytest.raises(ValueError):
-            case.ops.undo(change)
-        client.items[:] = original
-    assert "delete" not in client.writes
-    assert case.ops.undo(change)["status"] == "undone"
+    assert case.ops.undo(change)["kept_other_entries"]
+    assert client.items == original and "delete" not in client.writes
+    client.created, client.items = None, []
     _import_again(case)
 
 

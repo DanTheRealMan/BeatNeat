@@ -15,9 +15,7 @@ from beatneat.db.required_triggers import required_trigger_names
 
 _STEPS = [
     (step.down_revision, step.revision)
-    for step in migration_scripts().iterate_revisions(
-        "0186_album_cover_groups", "0176_review_release_projection"
-    )
+    for step in migration_scripts().iterate_revisions("heads", "0176_review_release_projection")
 ]
 
 

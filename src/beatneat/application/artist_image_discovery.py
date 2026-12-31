@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from beatneat.application.lookup_consent import saved_consent
 from beatneat.application.provider_runtime import (
     _ARTWORK_IMAGE_MEMORY_CACHE,
     _ARTWORK_IMAGE_REQUESTS_PER_SECOND,
@@ -38,8 +39,8 @@ from beatneat.providers.http import (
     RateLimiter,
     RedirectPolicy,
     RetryPolicy,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import open_transport
 from beatneat.providers.representative_sources import (
     MusicBrainzArtistGateway,
     MusicBrainzArtworkArtist,
@@ -178,10 +179,11 @@ def build_artist_image_discovery(
         raise ValueError("Enable online lookups and MusicBrainz to find artist images.")
     configure_shared_providers(settings)
     cache = TransactionalProviderCache(session_factory)
+    consent = saved_consent(session_factory, settings)
 
-    def json_client(provider: str, limit: float = 1.0) -> JsonHttpClient:
+    def json_client(service: str, provider: str, limit: float = 1.0) -> JsonHttpClient:
         return JsonHttpClient(
-            transport=UrllibTransport(),
+            transport=open_transport(service, consent),
             rate_limiter=_shared_rate_limiter(
                 provider, min(settings.provider_requests_per_second, limit)
             ),
@@ -190,9 +192,11 @@ def build_artist_image_discovery(
             retry_policy=RetryPolicy(max_attempts=1),
         )
 
-    def image_client(policy: RedirectPolicy) -> ArtworkImageClient:
+    def image_client(service: str, policy: RedirectPolicy) -> ArtworkImageClient:
         return ArtworkImageClient(
-            transport=UrllibTransport(
+            transport=open_transport(
+                service,
+                consent,
                 maximum_body_bytes=MAX_ARTIST_IMAGE_BYTES,
                 redirect_policy=policy if policy is WIKIMEDIA_IMAGE_POLICY else None,
             ),
@@ -216,39 +220,39 @@ def build_artist_image_discovery(
     clients: dict[str, ArtworkImageClient] = {}
     if settings.fanarttv_enabled and settings.fanarttv_credential_ref:
         catalogs["fanarttv"] = FanartTvArtworkGateway(
-            http_client=json_client("Fanart.tv"),
+            http_client=json_client("fanarttv", "Fanart.tv"),
             credentials=resolver,
             credential_reference=settings.fanarttv_credential_ref,
             cache=cache,
             now=_utc_now,
             cache_days=settings.cache_ttl_days,
         )
-        clients["fanarttv"] = image_client(FANART_TV_ARTIST_IMAGE_POLICY)
+        clients["fanarttv"] = image_client("fanarttv", FANART_TV_ARTIST_IMAGE_POLICY)
     if settings.theaudiodb_enabled and settings.theaudiodb_credential_ref:
         catalogs["theaudiodb"] = TheAudioDbArtworkGateway(
-            http_client=json_client("TheAudioDB"),
+            http_client=json_client("theaudiodb", "TheAudioDB"),
             credentials=resolver,
             credential_reference=settings.theaudiodb_credential_ref,
             cache=cache,
             now=_utc_now,
             cache_days=settings.cache_ttl_days,
         )
-        clients["theaudiodb"] = image_client(THEAUDIODB_ARTIST_IMAGE_POLICY)
+        clients["theaudiodb"] = image_client("theaudiodb", THEAUDIODB_ARTIST_IMAGE_POLICY)
     if not include_wikimedia:
         return ArtistImageDiscovery(musicbrainz, catalogs=catalogs, clients=clients)
-    clients["wikimedia"] = image_client(WIKIMEDIA_IMAGE_POLICY)
+    clients["wikimedia"] = image_client("wikimedia", WIKIMEDIA_IMAGE_POLICY)
     return ArtistImageDiscovery(
         musicbrainz,
         catalogs=catalogs,
         clients=clients,
         wikidata=WikidataGateway(
-            http_client=json_client("Wikidata"),
+            http_client=json_client("wikidata", "Wikidata"),
             cache=cache,
             now=_utc_now,
             cache_days=settings.cache_ttl_days,
         ),
         commons=WikimediaCommonsGateway(
-            http_client=json_client("Wikimedia Commons"),
+            http_client=json_client("wikimedia", "Wikimedia Commons"),
             cache=cache,
             now=_utc_now,
             cache_days=settings.cache_ttl_days,

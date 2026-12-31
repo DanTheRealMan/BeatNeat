@@ -69,7 +69,7 @@ def test_secondary_read_action_renders_for_viewer_but_logs_supplied_evidence(qtb
 
         def run_action(self, service, key, rows, query):
             self.calls.append(key)
-            return ActionOutcome(words.COVERS_CREDIT_LOST(), lines=("Credits lost {user}",))
+            return ActionOutcome(words.FOLDER_ART_WAIT_READ(), lines=("Credits lost {user}",))
 
     page = ToolRunPage(object)
     qtbot.addWidget(page)
@@ -80,4 +80,4 @@ def test_secondary_read_action_renders_for_viewer_but_logs_supplied_evidence(qtb
         _wait_idle(qtbot, page)
         assert tool.calls == ["read"]
         assert page.log.toPlainText() == "Credits lost {user}"
-        assert page.message_label.text() == words.COVERS_CREDIT_LOST()
+        assert page.message_label.text() == words.FOLDER_ART_WAIT_READ()

@@ -145,8 +145,8 @@ def test_three_albums_share_one_playlist_any_undo_order(tmp_path: Path, case: st
 
 
 @pytest.mark.parametrize("line", ["song", "comment", "other album"])
-def test_an_outside_edit_of_another_line_refuses_the_undo(tmp_path: Path, line: str) -> None:
-    """Only the lines of the other albums of the same Rename may differ."""
+def test_the_undo_keeps_an_outside_edit_of_the_playlist(tmp_path: Path, line: str) -> None:
+    """0.9.10: each album puts back its own lines, whatever else something changed there."""
     with named_library(tmp_path, playlist_files_follow_changes=True) as library:
         playlist, _, calm = _build(
             library, suffix=".m3u8", bom=BOM_UTF8, encoding="utf-8", ending="\r\n"
@@ -177,15 +177,20 @@ def test_an_outside_edit_of_another_line_refuses_the_undo(tmp_path: Path, line: 
         edited = playlist.bom + "".join(a + b for a, b in records).encode(playlist.encoding)
         assert edited != data
         playlist.path.write_bytes(edited)
-        operation = str(groups[0][0]["operation_id"])
-        with pytest.raises(FilenameRenameError, match="playlist"):
-            service.undo_filename_rename(operation)
-        assert playlist.path.read_bytes() == edited
-        assert not any(Path(row["source"]).exists() for row in groups[0])
-        # With the line as the Rename left it, the album's Undo goes through.
-        playlist.path.write_bytes(data)
-        service.undo_filename_rename(operation)
-        assert all(Path(row["source"]).exists() for row in groups[0])
+        for group in reversed(groups):
+            undone = service.undo_filename_rename(str(group[0]["operation_id"]))
+            if line != "other album" or group is not groups[-1]:
+                (left,) = undone["playlists_left"]
+                assert (left["path"], left["code"]) == (str(playlist.path), "playlist_own_lines")
+            assert all(Path(row["source"]).exists() for row in group)
+        theirs = playlist.text(edited)
+        expected = [
+            mine if ours == theirs[index] else theirs[index]
+            for index, (mine, ours) in enumerate(
+                zip(playlist.text(playlist.original), playlist.text(data), strict=True)
+            )
+        ]
+        assert playlist.text(playlist.path.read_bytes()) == expected
         assert not service.recovery_attention()["items"]
 
 
@@ -199,7 +204,7 @@ def _undo(service, operation: str) -> str:
 
 @pytest.mark.parametrize("latest_first", [False, True])
 def test_a_later_selected_rename_of_the_same_playlist(tmp_path: Path, latest_first: bool) -> None:
-    """An album's Undo never takes over another Rename's line: undo that Rename first."""
+    """An album's Undo never takes over another Rename's line. 0.9.10: so the order is free."""
     with named_library(tmp_path, playlist_files_follow_changes=True) as library:
         (a,) = library.album("Rip/A", 1, album="Wood")
         (b,) = library.album("Rip/B", 1, album="Pier")
@@ -223,10 +228,10 @@ def test_a_later_selected_rename_of_the_same_playlist(tmp_path: Path, latest_fir
         if latest_first:
             assert [_undo(service, op) for op in (selected, second, first)] == ["done"] * 3
         else:
-            # The first album's Undo refuses while the selected Rename's line is new ...
-            assert _undo(service, first) == "refused"
-            # ... so that Rename's Undo still works, and then every other.
-            assert [_undo(service, op) for op in (selected, second, first)] == ["done"] * 3
+            assert _undo(service, first) == "done"
+            # The selected Rename's line stays, so its Undo still works, and then every other.
+            assert library.below(x).encode() not in playlist.read_bytes()
+            assert [_undo(service, op) for op in (selected, second)] == ["done"] * 2
         assert playlist.read_bytes() == original
         assert x.exists() and a.exists() and b.exists()
         assert not service.recovery_attention()["items"]

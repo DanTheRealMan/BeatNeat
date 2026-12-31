@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -51,14 +52,17 @@ from beatneat.application.mutation_plan import (
 )
 from beatneat.application.playlist_file_transactions import (
     PLAYLIST_SWAP_EVIDENCE,
-    PlaylistSwap,
+    PlaylistSwaps,
     discard_prepared_playlist_swaps,
     discard_unrecorded_stages,
+    leave_changed_playlists,
+    manifest_songs,
     playlist_backup,
     playlist_before_is_intact,
     playlist_stage,
     playlist_swaps_from_evidence,
     playlist_was_never_published,
+    require_own_lines_stage,
     require_playlist_backup,
     require_playlist_publication,
     require_shared_undo_stage,
@@ -66,6 +70,7 @@ from beatneat.application.playlist_file_transactions import (
     unrecorded_playlist_stages,
 )
 from beatneat.application.playlist_file_updates import require_playlist_roots
+from beatneat.application.playlists_left import PLAYLISTS_LEFT
 from beatneat.application.plex_nfo_planning import NfoFileSnapshot
 from beatneat.application.recovery_availability import check_read
 from beatneat.application.recovery_memo import RecoveryMemo
@@ -404,6 +409,7 @@ def _recover_incomplete(
     if stored_outcome == "FILESYSTEM_COMMITTED":
         stored_payload["filesystem_committed_at"] = datetime.now(UTC).isoformat()
         stored_payload.pop(FAILURE_KEY, None)
+        stored_payload.update(undo_playlists_left(recovery_source))
     disposal = disposal or prior_disposal
     if disposal is not None:
         stored_payload[INTERRUPTED_STAGE_KEY] = disposal.document()
@@ -543,6 +549,7 @@ def _recheck_prepared_undo(
     payload = dict(checkpoint.payload)
     if outcome == "FILESYSTEM_COMMITTED":
         payload["filesystem_committed_at"] = datetime.now(UTC).isoformat()
+        payload.update(undo_playlists_left(checkpoint))
     with store.session_factory.begin() as session:
         intent = store.append_in_session(
             session,
@@ -590,7 +597,7 @@ def _undo_evidence(
             return "RECOVERED_NOT_PROMOTED"
         return None
     require_playlist_roots(manifest.playlist_edits, store.session_factory)
-    swaps = _playlist_checkpoint(event, manifest)
+    swaps = leave_changed_playlists(_playlist_checkpoint(event, manifest))
     for swap in swaps:
         require_playlist_backup(swap.edit, playlist_backup(backup.parent, swap.edit))
     if event.event_type == "SOURCE_REMOVAL_INTENT" and not path_present(target):
@@ -1218,6 +1225,7 @@ def retry_required_file_transaction(
     if stored_outcome == "FILESYSTEM_COMMITTED":
         payload["filesystem_committed_at"] = datetime.now(UTC).isoformat()
         payload.pop(FAILURE_KEY, None)
+        payload.update(undo_playlists_left(recovery_source))
     if disposal is not None:
         # 0.7.51: the Apply's own incomplete staged copy was set aside on this recheck.
         payload[INTERRUPTED_STAGE_KEY] = disposal.document()
@@ -1242,7 +1250,7 @@ def _classify_with_stage(
 
     if event.event_type == "INTENT_RECORDED":
         try:
-            return _classify_intent(event)
+            return _classify_intent(event, event_store)
         except (OSError, TypeError, ValueError, MetadataMutationError) as error:
             check_read(error)
             return "RECOVERY_REQUIRED", None
@@ -1252,7 +1260,7 @@ def _classify_with_stage(
 def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStore) -> FileEventType:
     try:
         if event.event_type == "INTENT_RECORDED":
-            return _classify_intent(event)[0]
+            return _classify_intent(event, event_store)[0]
         source, target, backup, staged, before, after, manifest = _validated_payload(event)
         expected_backup = before if event.transaction_kind == "file_apply" else after
         applying = event.transaction_kind == "file_apply"
@@ -1285,9 +1293,20 @@ def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStor
                 manifest, at_target=applying, allow_restored_predecessors=not applying
             )
             if not applying:
+                # 0.9.10: what something else saved since stays as it is.
+                playlist_swaps = leave_changed_playlists(playlist_swaps)
                 # 0.9.9: an Undo that puts back only its own lines checks its staged bytes first.
                 for swap in playlist_swaps:
                     require_shared_undo_stage(swap)
+                    require_own_lines_stage(
+                        swap,
+                        manifest_songs(manifest),
+                        backup.parent,
+                        partial(
+                            event_store.shared_playlist_lines,
+                            event.parent_operation_id or event.operation_id,
+                        ),
+                    )
             if not settle_review_playlist_swaps(playlist_swaps, event.operation_id, commit=True):
                 return "RECOVERY_REQUIRED"
             return _committed(event, source, before)
@@ -1301,6 +1320,8 @@ def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStor
             )
         ):
             if event.event_type == "SOURCE_REMOVAL_INTENT":
+                if not applying:
+                    playlist_swaps = leave_changed_playlists(playlist_swaps, commit=False)
                 if not settle_review_playlist_swaps(
                     playlist_swaps, event.operation_id, commit=False
                 ):
@@ -1384,6 +1405,7 @@ class _IntentAssessment:
 
 def _classify_intent(
     event: FileTransactionEvent,
+    event_store: FileTransactionEventStore,
 ) -> tuple[FileEventType, InterruptedStageDisposal | None]:
     """Classify an intent-only checkpoint, setting aside a proven incomplete staged copy.
 
@@ -1399,7 +1421,7 @@ def _classify_intent(
     file it was copying). One such copy per operation; any other evidence stays for attention.
     """
 
-    assessment = _assess_intent(event)
+    assessment = _assess_intent(event, event_store)
     if not assessment.not_promoted or assessment.manifest is None:
         return "RECOVERY_REQUIRED", None
     manifest = assessment.manifest
@@ -1425,6 +1447,8 @@ def _classify_intent(
         base, expected = _intent_base(event, manifest)
         if not _matches_identity(_optional_identity(base), expected):
             return "RECOVERY_REQUIRED", disposal
+        if event.transaction_kind == "file_undo":  # its first name, when it got its own by a link
+            _remove_begun_undo_copy(event, manifest)
         return "RECOVERED_NOT_PROMOTED", disposal
     if event.transaction_kind == "file_undo":
         _remove_begun_undo_copy(event, manifest)
@@ -1517,7 +1541,9 @@ def recorded_copies(event: FileTransactionEvent) -> list[tuple[Path, str]]:
     return copies
 
 
-def _assess_intent(event: FileTransactionEvent) -> _IntentAssessment:
+def _assess_intent(
+    event: FileTransactionEvent, event_store: FileTransactionEventStore | None = None
+) -> _IntentAssessment:
     """Read-only evidence of an intent-only checkpoint (``_IntentAssessment``).
 
     0.9.9: also the playlist copies the operation had prepared. Before, any such copy left the
@@ -1543,6 +1569,9 @@ def _assess_intent(event: FileTransactionEvent) -> _IntentAssessment:
                 playlist_backup(recovery, edit),
                 changes,
                 undo=event.transaction_kind == "file_undo",
+                others=partial(event_store.shared_playlist_lines, event.parent_operation_id, edit)
+                if event_store is not None and event.parent_operation_id
+                else lambda **_: (),
             )
         ]
     except (CompanionFileError, MetadataMutationError, OSError, ValueError) as error:
@@ -1927,11 +1956,20 @@ def _source_identity(value: object) -> SourceIdentity:
     )
 
 
-def _playlist_checkpoint(
-    event: FileTransactionEvent, manifest: MutationManifest
-) -> tuple[PlaylistSwap, ...]:
+def undo_playlists_left(event: FileTransactionEvent) -> dict[str, object]:
+    """0.9.10: for the last entry of an Undo that is finished: the playlists that something else
+    saved, before it or while it stood still. They stay as they are."""
+
+    if event.transaction_kind != "file_undo":
+        return {}
+    manifest = deserialize_mutation_manifest(str(event.payload["manifest_document"]))
+    left = leave_changed_playlists(_playlist_checkpoint(event, manifest)).named
+    return {PLAYLISTS_LEFT: [each.record() for each in left]} if left else {}
+
+
+def _playlist_checkpoint(event: FileTransactionEvent, manifest: MutationManifest) -> PlaylistSwaps:
     if not manifest.playlist_edits:
-        return ()
+        return PlaylistSwaps()
     after = event.payload.get("after")
     if not isinstance(after, dict):
         raise ValueError("A prepared playlist operation requires its exact after proof.")
@@ -1940,6 +1978,7 @@ def _playlist_checkpoint(
         after.get(PLAYLIST_SWAP_EVIDENCE),
         undo=event.transaction_kind == "file_undo",
         operation_id=event.operation_id,
+        own_lines=True,
     )
 
 

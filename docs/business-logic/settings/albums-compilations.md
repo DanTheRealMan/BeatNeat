@@ -23,7 +23,7 @@ Which release becomes each song's album. This page continues [Albums and release
 | `album_choice_debut_singles_collection` | [Albums and releases → Compilations and collections → Advanced → Debut LP of collected singles](#setting-album-choice-debut-singles-collection) | The act's album | `artist_album` · `collection` | Choose whether a debut LP of earlier singles counts as the artist's album. | yes |
 | `album_choice_themes_collection` | [Albums and releases → Compilations and collections → Advanced → Album of the act's earlier themes](#setting-album-choice-themes-collection) | The act's album | `album` · `compilation` | Choose whether an act's collection of its own themes counts as its album. | yes |
 | `album_choice_charity_ensemble` | [Albums and releases → Compilations and collections → Advanced → Charity ensembles](#setting-album-choice-charity-ensemble) | Various Artists | `various_artists` · `ensemble` | Choose the charity ensemble or Various Artists as the album artist. | yes |
-| `album_choice_charity_ensemble_names` | [Albums and releases → Compilations and collections → Advanced → Charity ensembles, more names](#setting-album-choice-charity-ensemble-names) | Empty | Empty · Names | List additional artist names to treat as charity ensembles. | yes |
+| `album_choice_charity_ensemble_names` | [Albums and releases → Compilations and collections → Advanced → Charity ensembles, more names](#setting-album-choice-charity-ensemble-names) | Empty | Empty · One name per line | List additional artist names to treat as charity ensembles. | yes |
 | `album_choice_classical_va_copy` | [Albums and releases → Compilations and collections → Advanced → Classical excerpt on a VA copy](#setting-album-choice-classical-va-copy) | Hold until the original is matched | `hold_until_original` · `keep_with_copy` | Choose whether a compilation copy can settle a classical recording's album. | yes |
 | `album_choice_va_library_copy_evidence` | [Albums and releases → Compilations and collections → Advanced → Approved copy on a VA compilation](#setting-album-choice-va-library-copy-evidence) | Research the artist's original | `research_artist_original` · `keep_with_copy` | Choose whether an approved compilation copy can supply the proposed album. | yes |
 | `full_auto_verify_va_originals` | [Albums and releases → Compilations and collections → Advanced → Various Artists originals](#setting-full-auto-verify-va-originals) | On | On · Off | Let Full Auto settle a correctly tagged Various Artists original without writing. | yes |
@@ -420,7 +420,7 @@ A value other than the default adds an album-choice segment to the research stam
 **Choices and their effect**
 
 - **Empty**: Only the built-in list (the default).
-- **Names**: Comma- or semicolon-separated names, 1-120 characters each, each named once, at most 64.
+- **One name per line**: 1-120 characters each, each named once, at most 64.
 
 **Default.** Empty: only the built-in list of charity ensembles.
 

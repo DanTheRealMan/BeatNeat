@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 from sqlalchemy import bindparam, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.db.models import InventoryRecordModel, ReviewDecisionModel
@@ -112,6 +113,12 @@ class AuthorityEntry:
     @property
     def is_override(self) -> bool:
         return self.source == "user_override"
+
+    @property
+    def own_pick(self) -> str | None:
+        """0.9.10: the spelling you picked for this identity, or None."""
+
+        return self.canonical_name if self.is_override else None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -262,6 +269,16 @@ class ArtistNameAuthorityStore:
         if not spelling_key or len(spelling_key) > MAX_NAME_LENGTH:
             return None
         return self.entry(spelling_key)
+
+    def own_pick(self, spelling_key: str) -> str | None:
+        """0.9.10: the spelling you picked for one identity; None when you picked none or the
+        authority can't be read."""
+
+        try:
+            entry = self.canonical_for_key(spelling_key)
+        except (SQLAlchemyError, OSError, ValueError):
+            return None
+        return None if entry is None else entry.own_pick
 
     def set_override(
         self, spelling_key: str, canonical_name: str, *, note: str | None = None

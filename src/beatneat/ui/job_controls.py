@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLayout,
@@ -166,8 +167,9 @@ class JobControlBar(QFrame):
         self.cancel_button.setAccessibleName(msg.ACTIVITY_CONTROL_CANCEL(name=name))
         # Each place shows only the controls its jobs have at all: a job that can neither pause
         # nor be cancelled part-way shows Pause disabled, with its tooltip saying why.
-        self.pause_button.setVisible(controls.can_pause or not controls.cancel)
-        self.continue_button.setVisible(controls.can_pause)
+        resume = target.can_continue()
+        self.pause_button.setVisible(not resume and (controls.can_pause or not controls.cancel))
+        self.continue_button.setVisible(resume)
         self.cancel_button.setVisible(True)
         self.show()
 
@@ -238,6 +240,7 @@ class OperationRunJob(WindowJob[QObject]):
         self._run: Mapping[str, Any] = {}
 
     def update(self, run: Mapping[str, Any]) -> None:
+        new_run = run.get("run_id") != self._run.get("run_id")
         self._run = run
         state = run.get("status")
         if state in {"queued", "running", "pausing", "cancelling"}:
@@ -253,9 +256,20 @@ class OperationRunJob(WindowJob[QObject]):
         else:
             self.state = "finished" if state else "idle"
         progress = run.get("progress") or {}
-        self.progress.done = int(progress.get("done") or 0)
-        self.progress.total = progress.get("total")
-        self.progress.started = bool(run)
+        self.follow_progress(progress)
+        done, total = int(progress.get("done") or 0), progress.get("total")
+        if not run:
+            self.progress.reset()
+            return
+        if new_run or not self.progress.started:
+            self.progress.start(total, done=done)
+        else:
+            self.progress.set_total(total)
+            self.progress.advance(done, total)
+        if self.state in {"paused", "finished"}:
+            self.progress.pause()
+        else:
+            self.progress.resume()
 
     def show_buttons(
         self, *, pause: bool, continue_: bool, cancel: bool, continue_reason: str = ""
@@ -266,7 +280,7 @@ class OperationRunJob(WindowJob[QObject]):
         for what, in its tooltip, which a screen reader reads too."""
 
         asked = self.state in {"pausing", "cancelling"}
-        wait = msg.HOME_WAITING_SAFE() if asked else msg.AUDIO_RUN_WAIT()
+        wait = self._what_it_waits_for()
         for button, enabled, used, reason in (
             (self._pause_button, pause, asked or self.state == "running", wait),
             (self._continue_button, continue_, self.state == "paused", continue_reason or wait),
@@ -274,6 +288,18 @@ class OperationRunJob(WindowJob[QObject]):
         ):
             set_action_blocker(button, "" if enabled else reason)
             button.setVisible(enabled or used)
+
+    def say_why_off(self, *others: QPushButton) -> None:
+        """0.9.10: for a page that shows its buttons itself: each that is off now says for what it
+        waits. ``others``: buttons beside them that wait for the same, such as Undo."""
+
+        wait = self._what_it_waits_for()
+        for button in (self._pause_button, self._continue_button, self._cancel_button, *others):
+            set_action_blocker(button, "" if button.isEnabled() else wait)
+
+    def _what_it_waits_for(self) -> str:
+        asked = self.state in {"pausing", "cancelling"}
+        return msg.HOME_WAITING_SAFE() if asked else msg.AUDIO_RUN_WAIT()
 
     def active(self) -> bool:
         return self.state in {"running", "pausing", "stopping", "paused", "cancelling"}
@@ -313,12 +339,19 @@ class OperationRunJob(WindowJob[QObject]):
 
     def line(self, *, now: datetime | None = None) -> str:
         progress = self._run.get("progress") or {}
+        if self.server_line or self._run:
+            line = self.server_progress()
+            if line:
+                return line
+        live = self.state != "finished"
         percent = progress.get("percent")
+        if live and percent is not None:
+            percent = min(99, percent)
         if viewing_draft():
             from beatneat.ui.home_running import _progress, eta_words
 
             count = (
-                _progress(self.progress.done, self.progress.total, self.unit)
+                _progress(self.progress.done, self.progress.total, self.unit, live=live)
                 if self.progress.total is not None or percent is None
                 else msg.ACTIVITY_STRIP_PERCENT(percent=round(percent))
             )
@@ -332,7 +365,7 @@ class OperationRunJob(WindowJob[QObject]):
                 eta = eta_words(progress.get("eta_seconds"), now) or msg.HOME_ESTIMATING()
             return " · ".join(part for part in (state, count, eta) if part)
         if self.progress.total is not None or percent is None:
-            count = progress_text(self.progress.done, self.progress.total, self.unit)
+            count = progress_text(self.progress.done, self.progress.total, self.unit, live=live)
         else:
             count = f"{round(percent)}%"
         state = STATE_WORDS.get(self.state, "")
@@ -410,15 +443,27 @@ def tool_job(
         key, label=label, unit=unit, controls=controls, busy=busy, on_stop=on_stop
     )
     bar = JobControlBar(f"{_camel(key)}Job", lambda: [job], parent=owner)
-    job.bar = bar
     placed = anchor is not None and place_after(anchor, bar)
     layout = owner.layout()
     if not placed and isinstance(layout, QBoxLayout):
         layout.addWidget(bar)
+        placed = True
+    elif not placed and isinstance(layout, QGridLayout):
+        layout.addWidget(bar, layout.rowCount(), 0, 1, -1)
+        placed = True
+    elif not placed and isinstance(layout, QFormLayout):
+        layout.addRow(bar)
+        placed = True
+    if placed:
+        job.bar = bar
+    else:
+        # An unmanaged child would float over the page at (0, 0).
+        # The main strip still offers this job's controls.
+        bar.deleteLater()
     target = window if window is not None else _main_window_of(owner)
     register = getattr(target, "register_tool_job", None)
     if callable(register):
-        register(job, bar)
+        register(job, bar if placed else None)
     return job
 
 

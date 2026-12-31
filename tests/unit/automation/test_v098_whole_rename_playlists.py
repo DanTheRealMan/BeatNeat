@@ -18,7 +18,6 @@ import pytest
 from tests.naming_fixtures import NamedLibrary, named_library
 from tests.unit.automation.test_whole_rename import EXECUTE, ITEMS, _preview
 
-from beatneat.application.filename_rename import FilenameRenameError
 from beatneat.application.transaction_recovery import recover_media_transactions
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
@@ -108,9 +107,10 @@ def test_albums_sharing_a_playlist_move_and_undo_one_by_one(tmp_path: Path) -> N
         assert not service.recovery_attention()["items"]
 
 
-def test_an_undo_refuses_a_playlist_changed_outside_its_albums(tmp_path: Path) -> None:
+def test_an_undo_changes_only_its_lines_in_a_playlist_changed_outside(tmp_path: Path) -> None:
     with named_library(tmp_path, playlist_files_follow_changes=True) as library:
         songs, playlist, _ = _library(library)
+        before = playlist.read_bytes()
         service = library.service
         plan = _preview(service)
         run = service.invoke(EXECUTE, {"confirmation_id": plan["confirmation_id"]})
@@ -120,11 +120,11 @@ def test_an_undo_refuses_a_playlist_changed_outside_its_albums(tmp_path: Path) -
         service.undo_filename_rename(str(second[0]["operation_id"]))
         changed = playlist.read_bytes().replace(b"#EXTINF:12,", b"#EXTINF:13,")
         playlist.write_bytes(changed)
-        with pytest.raises(FilenameRenameError, match="playlist"):
-            service.undo_filename_rename(str(first[0]["operation_id"]))
-        assert playlist.read_bytes() == changed
-        assert {song.exists() for song in songs} == {True, False}
-        assert not any(song.exists() for song in songs if song.resolve() in _moves(first))
+        undone = service.undo_filename_rename(str(first[0]["operation_id"]))
+        (left,) = undone["playlists_left"]
+        assert (left["path"], left["code"]) == (str(playlist), "playlist_own_lines")
+        assert playlist.read_bytes() == before.replace(b"#EXTINF:12,", b"#EXTINF:13,") != before
+        assert all(song.exists() for song in songs)
         assert not service.recovery_attention()["items"]
 
 
@@ -225,6 +225,7 @@ from tests.platform_path_isolation import AppDataIsolation
 
 isolation = AppDataIsolation()
 from beatneat.application import filename_playlist_recovery as recovery
+from beatneat.application import playlist_file_transactions
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
 
@@ -235,6 +236,8 @@ name = {
     "swap": "publish_playlist_swap",
     "commit": "commit_filename_playlists",
 }[step]
+if (mode, step) == ("undo", "swap"):  # 0.9.10: an Undo first looks which playlists it leaves
+    recovery = playlist_file_transactions
 actual = getattr(recovery, name)
 calls = []
 

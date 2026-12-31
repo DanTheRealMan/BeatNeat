@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import pytest
 
-from beatneat.application.plex_integration import PlexIntegrationError, PlexPlaylistItem
+from beatneat.application.plex_integration import PlexClient, PlexIntegrationError, PlexPlaylistItem
 from beatneat.application.static_plex_playlist import PlaylistEdit, edit_static_playlist
 
 
@@ -17,8 +17,19 @@ def entry(item_id: int, key: str) -> PlexPlaylistItem:
 class MemoryPlaylist:
     def __init__(self, *tracks: PlexPlaylistItem) -> None:
         self.tracks = list(tracks)
-        self.commands: list[tuple[str, str | int]] = []
         self.after_command: Callable[[], None] = lambda: None
+        self.commands: list[tuple[str, str | int]] = []
+        self.receipts = []
+        self.append_page: Callable[[tuple[str, ...]], None] = lambda _: pytest.fail(
+            "unexpected page"
+        )
+
+    def observed(self, edit, rows):
+        self.receipts.extend(row.playlist_item_id for row in rows[len(edit.before) :])
+
+    def add_playlist_items(self, _key, page, *, machine_identifier):
+        assert machine_identifier == "server-1"
+        self.append_page(page)
 
     def list_playlist_items(self, _key: str) -> tuple[PlexPlaylistItem, ...]:
         return tuple(self.tracks)
@@ -58,22 +69,29 @@ def test_edit_and_undo_preserve_retained_entry_ids_and_exact_order() -> None:
         assert edit.before == tuple(plex.tracks)
         intents.append(edit)
 
-    after = edit_static_playlist(plex, "88", "server-1", before, ("45", "44", "46"), persist)
+    after = edit_static_playlist(
+        plex, "88", "server-1", before, ("45", "44", "46"), persist, observed=plex.observed
+    )
     assert [item.rating_key for item in after] == ["45", "44", "46"]
     assert [item.playlist_item_id for item in after[:2]] == [12, 10]
     assert plex.commands == [("remove", 11), ("move", 12), ("add", "46")]
 
-    restored = edit_static_playlist(plex, "88", "server-1", after, ("44", "47", "45"), persist)
+    restored = edit_static_playlist(
+        plex, "88", "server-1", after, ("44", "47", "45"), persist, observed=plex.observed
+    )
     assert [item.rating_key for item in restored] == ["44", "47", "45"]
     assert restored[0].playlist_item_id == 10
     assert restored[2].playlist_item_id == 12
+    assert plex.receipts == [after[-1].playlist_item_id, restored[1].playlist_item_id]
 
 
 def test_edit_refuses_same_tracks_with_changed_entry_identity() -> None:
     before = (entry(10, "44"),)
     plex = MemoryPlaylist(entry(11, "44"))
     with pytest.raises(PlexIntegrationError, match="changed"):
-        edit_static_playlist(plex, "88", "server-1", before, ("45",), lambda _: None)
+        edit_static_playlist(
+            plex, "88", "server-1", before, ("45",), lambda _: None, observed=plex.observed
+        )
     assert plex.commands == []
 
 
@@ -87,7 +105,9 @@ def test_repeated_tracks_cannot_be_guaranteed_restorable(
     before = tuple(entry(index + 1, key) for index, key in enumerate(keys))
     plex = MemoryPlaylist(*before)
     with pytest.raises(ValueError, match="repeated"):
-        edit_static_playlist(plex, "88", "server-1", before, requested, lambda _: None)
+        edit_static_playlist(
+            plex, "88", "server-1", before, requested, lambda _: None, observed=plex.observed
+        )
     assert plex.commands == []
 
 
@@ -96,22 +116,32 @@ def test_concurrent_remote_edit_stops_before_the_next_change() -> None:
     plex = MemoryPlaylist(*before)
     plex.after_command = lambda: plex.tracks.append(entry(200, "96"))
     with pytest.raises(PlexIntegrationError, match="different"):
-        edit_static_playlist(plex, "88", "server-1", before, ("45", "46"), lambda _: None)
+        edit_static_playlist(
+            plex, "88", "server-1", before, ("45", "46"), lambda _: None, observed=plex.observed
+        )
     assert plex.commands == [("remove", 10)]
     assert [item.rating_key for item in plex.tracks] == ["45", "96"]
 
 
-def test_readback_recovers_acknowledgement_lost_after_write() -> None:
+def test_lost_acknowledgement_never_supplies_an_entry_id() -> None:
     plex = MemoryPlaylist(entry(10, "44"))
 
     def lose_reply() -> None:
         raise PlexIntegrationError("Disconnected after the command.")
 
     plex.after_command = lose_reply
-    result = edit_static_playlist(
-        plex, "88", "server-1", tuple(plex.tracks), ("44", "46"), lambda _: None
-    )
-    assert [item.rating_key for item in result] == ["44", "46"]
+    with pytest.raises(PlexIntegrationError, match="Disconnected"):
+        edit_static_playlist(
+            plex,
+            "88",
+            "server-1",
+            tuple(plex.tracks),
+            ("44", "46"),
+            lambda _: None,
+            observed=plex.observed,
+        )
+    assert [item.rating_key for item in plex.tracks] == ["44", "46"]
+    assert not plex.receipts
 
 
 def test_plex_playlist_creation_and_removal_use_static_audio_playlist_api() -> None:
@@ -240,7 +270,20 @@ def test_verify_music_paths_counts_pages_and_refuses_unproven_rows(fault: str) -
 
 
 def test_append_ten_thousand_to_a_new_list_in_verified_pages() -> None:
-    plex = MemoryPlaylist()
+    class CountingClient(PlexClient):
+        def __init__(self):
+            self.tracks = []
+            self.requests = 0
+
+        def _playlist_window(self, key, offset, limit):
+            self.requests += 1
+            return tuple(self.tracks[offset : offset + limit]), len(self.tracks)
+
+        def add_playlist_items(self, key, page, *, machine_identifier):
+            self.requests += 1
+            append(page)
+
+    plex = CountingClient()
     target = tuple(str(i) for i in range(1, 10_001))
     pending: list[PlaylistEdit] = []
     written = 0
@@ -258,20 +301,20 @@ def test_append_ten_thousand_to_a_new_list_in_verified_pages() -> None:
         for key in page:
             written += 1
             plex.tracks.append(entry(written, key))
-        if written == len(target):
-            raise PlexIntegrationError("Lost reply")
 
     def observed(edit: PlaylistEdit, rows: tuple[PlexPlaylistItem, ...]) -> None:
         assert pending.pop() == edit
         assert rows == tuple(plex.tracks)
-        assert edit.matches_after(rows)
+        assert tuple(row.rating_key for row in rows[len(edit.before) :]) == edit.page
 
     result = edit_static_playlist(
-        plex, "88", "server-1", (), target, remember, append_page=append, observed=observed
+        plex, "88", "server-1", (), target, remember, pages=True, observed=observed
     )
     assert not pending
     assert tuple(row.rating_key for row in result) == target
-    assert not plex.commands
+    # Previously one empty read, forty PUTs and tail reads, then twenty final windows.
+    assert plex.requests == 121
+    assert plex.requests <= 1.3 * (1 + 40 + 40 + 20)
 
 
 def test_append_refuses_too_many_or_existing_entries_before_writing() -> None:
@@ -288,7 +331,8 @@ def test_append_refuses_too_many_or_existing_entries_before_writing() -> None:
                 before,
                 target,
                 lambda _: pytest.fail("intent"),
-                append_page=lambda _: pytest.fail("write"),
+                pages=True,
+                observed=plex.observed,
             )
     assert not plex.commands
 
@@ -311,6 +355,7 @@ def test_append_stops_after_the_first_unverified_page(failure: str) -> None:
         else:
             plex.tracks.append(entry(1001, "75555"))
 
+    plex.append_page = append
     with pytest.raises(PlexIntegrationError):
         edit_static_playlist(
             plex,
@@ -319,9 +364,10 @@ def test_append_stops_after_the_first_unverified_page(failure: str) -> None:
             (),
             tuple(str(i) for i in range(1, 1501)),
             lambda _: None,
-            append_page=append,
+            pages=True,
+            observed=plex.observed,
         )
-    assert pages == 1
+    assert pages == 1 and not plex.receipts
 
 
 def test_static_page_transport_and_complete_name_check() -> None:

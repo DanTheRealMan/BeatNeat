@@ -148,7 +148,7 @@ def test_other_issues_narrow_the_proven_songs_and_counts_too():
         4,
         {"issue:damaged": 0b0011, "issue:copy": 0, "writes": 0, "attention": 0},
         bytes(4),
-        {"decide": 15},
+        {"decide": 15, "applied": 0},
     )
     query = ReviewQuery(facets=frozenset({"issue:letters", "issue:damaged"}))
     dynamic = ReviewDynamic(letters=0b0101)

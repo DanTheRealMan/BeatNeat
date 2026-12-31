@@ -45,7 +45,7 @@ from uuid import uuid4
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from beatneat.application import genre_repair
+from beatneat.application import genre_repair, run_capacity
 from beatneat.application.album_name_parts import album_namer
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
@@ -94,6 +94,7 @@ from beatneat.application.path_readiness import (
     settings_backup_root,
     settings_max_path,
 )
+from beatneat.application.playlists_left import playlists_left_in
 from beatneat.application.provider_runtime import (
     create_discogs_release_gateway,
     create_lastfm_top_tags_gateway,
@@ -125,7 +126,8 @@ from beatneat.db.genre_repair_repository import (
     genre_repair_decision_ids,
     record_genre_repair_decision,
 )
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import library_filter, normalize_path
+from beatneat.db.left_out_files import left_out_files
 from beatneat.db.repositories import RootRepository
 from beatneat.domain.genre_hierarchy import HIERARCHY_REASON, HIERARCHY_SOURCE
 from beatneat.domain.genre_policy import GenrePolicy, compact_genre, genre_key
@@ -133,13 +135,13 @@ from beatneat.domain.genre_restore import REASON_LABELS, SOURCE_LABELS
 from beatneat.domain.genre_values import MAX_GENRE_NAME_LENGTH
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.naming import NamingError, with_visible_filename
-from beatneat.domain.scope import ScanRoot
 from beatneat.providers import lastfm_credit
 from beatneat.providers.discogs_release import DISCOGS_RELEASE_LOOKUP_ERRORS
 from beatneat.providers.lastfm_top_tags import (
     LASTFM_TAGS_ATTRIBUTION_HOLD,
     lastfm_tags_attribution_ready,
 )
+from beatneat.providers.outgoing import LOOKUPS_OFF
 
 from .serialization import jsonable
 
@@ -366,6 +368,8 @@ class GenreRepairOperations:
             )
         if not settings.discogs_search_enabled:
             raise ValueError("Enable Discogs search in Settings to look up styles.")
+        if not settings.online_lookup_enabled:
+            raise ValueError(LOOKUPS_OFF)
         scope = self._genre_scope()
         with self._service.session_factory() as session:
             track = style_track(session, path, scope)
@@ -392,7 +396,9 @@ class GenreRepairOperations:
                 release_url=release_url,
             )
         try:
-            gateway = create_discogs_release_gateway(self._service.session_factory, settings)
+            gateway = create_discogs_release_gateway(
+                self._service.session_factory, settings, service="discogs_styles"
+            )
             release = gateway.release_with_styles(release_id, is_cancelled=is_cancelled)
         except DISCOGS_RELEASE_LOOKUP_ERRORS:
             release = None
@@ -591,9 +597,9 @@ class GenreRepairOperations:
             raise ValueError("Enable the genre order setting before running this audit.")
         with service.session_factory() as session:
             policy = genre_policy(session, settings)
-            files_unread = genre_repair.unread_files(
-                session, None if paths is None else [str(_absolute(path)) for path in paths]
-            )
+            named = None if paths is None else [str(_absolute(path)) for path in paths]
+            files_unread = genre_repair.unread_files(session, named)
+            left_out = left_out_files(session, tracks=named)
         audit = audit_genre_hierarchy(
             service.session_factory,
             policy,
@@ -633,6 +639,7 @@ class GenreRepairOperations:
                 "read_required": audit.unread,
                 "unwritable": audit.unwritable,
                 "files_unread": files_unread,
+                **left_out.document(),
                 "taxonomy_snapshot": audit.snapshot,
                 "taxonomy_sha256": audit.taxonomy_sha256,
             },
@@ -660,11 +667,7 @@ class GenreRepairOperations:
 
     def _genre_scope(self) -> InventoryFilter:
         with self._service.session_factory() as session:
-            roots = tuple(
-                ScanRoot(root.path, recursive=root.recursive)
-                for root in RootRepository(session).list_roots()
-            )
-        return InventoryFilter(scope_required=True, scope_roots=roots, include_unavailable=False)
+            return library_filter(session)
 
     def _new_discogs_style_plan(
         self,
@@ -880,6 +883,10 @@ class GenreRepairOperations:
             if backup_root is not None and bound
             else None
         )
+        room = run_capacity.proposal(backup_root, capacity) if backup_root and capacity else None
+        if room:
+            body["room"] = room
+            confirmation_id = _digest(body)
         if confirmation_id is not None:
             self._store(
                 "preview",
@@ -905,7 +912,7 @@ class GenreRepairOperations:
             ),
             **({"kind": "discogs_style"} if discogs_style is not None else {}),
             "recovery": self._recovery(bound),
-            "confirmation_id": confirmation_id,
+            **run_capacity.confirmation_fields(confirmation_id, room),
             "preview_id": confirmation_id,
             "plan_id": document["plan_id"],
             "file_count": len(bound),
@@ -1253,6 +1260,8 @@ class GenreRepairOperations:
             body.update({key: document[key] for key in _REVIEWED_GENRE_CONFIRM_FIELDS})
         if style_addition:
             body["style_edition"] = document["style_edition"]
+        if "room" in document:
+            body["room"] = document["room"]
         if _digest(body) != str(confirmation_id).strip().lower():
             raise ValueError("The kept preview does not match its confirmation id; preview again.")
         settings = service._settings()
@@ -1312,6 +1321,11 @@ class GenreRepairOperations:
         plex_sync = synchronize_plex and settings.plex_enabled
         gate = FolderSyncGate(str(row["path"]) for row in rows)
         synced: list[Path] = []
+
+        def updating_plex() -> None:
+            if progress is not None:
+                progress(done, total, "updating Plex")
+
         for index, chunk in enumerate(
             folder_batches(rows, batch_size, lambda row: str(row["path"])), start=1
         ):
@@ -1339,14 +1353,16 @@ class GenreRepairOperations:
                 self._remember_left_out(str(confirmation_id), left_out, skipped)
                 ready = gate.done(processed, ())
                 if plex_sync and ready:
+                    updating_plex()
                     self._plex_step(ready)
                     synced.extend(ready)
                 continue
-            capacity = service._recovery_capacity(
-                backup_root,
-                planned_file_count=len(plans),
-                planned_bytes=sum(plan.size_bytes for plan in plans),
-            )
+            with run_capacity.allowed_for_run(body.get("room")):
+                capacity = service._recovery_capacity(
+                    backup_root,
+                    planned_file_count=len(plans),
+                    planned_bytes=sum(plan.size_bytes for plan in plans),
+                )
             if not capacity.allowed:
                 stop_reason = "recovery_capacity"
                 message = (
@@ -1383,9 +1399,13 @@ class GenreRepairOperations:
             forget_spellings()
             bulk_id = written.get("bulk_operation_id")
             file_ids = list(written["file_operation_ids"])
+            receipts = cast(list[dict[str, Any]], written["files"])
             batch: dict[str, Any] = {
                 "index": index,
                 "files": len(written["files"]),
+                "written_at": datetime.now(UTC).isoformat(),
+                "songs": [PureWindowsPath(item["target"]).name for item in receipts[:3]],
+                "written_genres": {str(item["record_id"]): item["genres"] for item in receipts},
                 "bulk_operation_id": bulk_id,
                 "file_operation_ids": file_ids,
                 "undo_operation_id": (
@@ -1395,6 +1415,7 @@ class GenreRepairOperations:
             }
             ready = gate.done(processed, [str(item["target"]) for item in written["files"]])
             if plex_sync and ready:
+                updating_plex()
                 batch["plex"] = self._plex_step(ready)
                 synced.extend(ready)
             if plex_sync and gate.deferred:
@@ -1415,9 +1436,11 @@ class GenreRepairOperations:
         if plex_sync:
             held = gate.flush()
             if held:
+                updating_plex()
                 plex_after = {"held": self._plex_step(held)}
                 synced.extend(held)
             if synced:
+                updating_plex()
                 plex_after = {
                     **(plex_after or {}),
                     "split_albums": merge_split_albums_after_writes(
@@ -1825,6 +1848,7 @@ class GenreRepairOperations:
             "kind": kind,
             "restored_count": len(receipts),
             "restored": [path for path in paths if path],
+            **playlists_left_in([restored]),
             "undo": restored,
         }
 

@@ -22,10 +22,12 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec
 @dataclass(frozen=True, slots=True)
 class Change:
     """0.9.9: a value now and after the change, for a cell or the detail pane. "" is an empty
-    value; ``after`` None means that the value is removed."""
+    value; ``after`` None means that the value is removed. ``whole``: the hover text, where the
+    two are only the ends of paths (0.9.10)."""
 
     now: str
     after: str | None
+    whole: str = ""
 
     def text(self) -> str:
         """The change in one line, as the cell sorts, copies and explains it."""
@@ -50,7 +52,8 @@ class Why:
 
     ``title`` and ``path`` name it, ``changes`` are its values now and after, ``text`` says why,
     ``facts`` are (name, value) pairs, ``note`` is a hint about what comes next, and
-    ``technical`` holds the (name, value) pairs that stay folded: IDs, raw tag names."""
+    ``technical`` holds the (name, value) pairs that stay folded: IDs, raw tag names. ``steps``
+    (0.9.10) are buttons that lead on: check another name, open another tool."""
 
     title: str
     path: str = ""
@@ -59,22 +62,33 @@ class Why:
     facts: tuple[tuple[str, str], ...] = ()
     note: str = ""
     technical: tuple[tuple[str, str], ...] = ()
+    steps: tuple[NextStep, ...] = ()
+    comparison_name: str = ""
+    comparison: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class NextStep:
     """0.9.9: where a finished write leads: a button that opens another tool (its key) or, with
-    ``place``, a view of the window (``review_place("approved")``)."""
+    ``place``, a view of the window (``review_place("approved")``).
+
+    0.9.10: ``files`` opens ``tool`` for these files, and ``check`` fills the filters of this page
+    and checks again."""
 
     text: str
     tool: str = ""
     place: Place | None = None
+    files: tuple[str, ...] = field(default=(), repr=False)
+    check: Mapping[str, Any] | None = None
+    filters: Mapping[str, Any] | None = None
 
 
-def review_place(state: Literal["decide", "approved", "applied", "skipped"]) -> Place:
+def review_place(
+    state: Literal["decide", "approved", "applied", "skipped"], *, paths: tuple[str, ...] = ()
+) -> Place:
     """Review's proposals with that state chosen, as its own state buttons show them."""
 
-    return Place(int(Workspace.REVIEW), "0", (("state", state),))
+    return Place(int(Workspace.REVIEW), "0", (("state", state), ("paths", paths)))
 
 
 # Presentation only. Filtering, selection, support output and commands use the original row.
@@ -111,6 +125,11 @@ class ToolRow:
     # ``left_out``. The page counts such rows and can list only them.
     unread: bool = False
     unsolved: bool = False
+    # 0.9.10: the answer about something the person named that has nothing to change: it is
+    # "right" (its change cell gets a green check mark, with the cell's own words), there is no
+    # such thing ("absent"), or its cells say what else is true of it ("other"). Such a row has no
+    # tick box. Set ``selectable`` False too.
+    answer: Literal["", "right", "absent", "other"] = ""
 
     def text_for_display(self) -> RowText:
         if self.display_text is not None and viewing_draft():
@@ -164,6 +183,13 @@ class AuditOutcome:
     # own (``reason_words``). Each number above is at least the sum of its reasons.
     unread_reasons: Mapping[str, int] = field(default_factory=dict, compare=False)
     unsolved_reasons: Mapping[str, int] = field(default_factory=dict, compare=False)
+    # 0.9.10: the person named what was checked (typed names, chosen files), and ``rows`` holds an
+    # answer for each. The page then starts with all of them (``ToolFilter.named``) and says how
+    # they came out (the adapter's ``answers_text``). ``names``: how many names were typed.
+    named: bool = False
+    names: int = 0
+    # A link to one result selects its row without ticking it for a write.
+    focus_key: str = ""
 
     def __post_init__(self) -> None:
         if (named := sum(self.unread_reasons.values())) > self.unread:
@@ -213,6 +239,13 @@ class ApplyOutcome:
     # 0.9.9: the rows a cancelled or paused write never got to. Only they may keep their tick,
     # and only while their whole proposal is the same (``tool_recheck.same_proposal``).
     not_reached: tuple[str, ...] = ()
+    # File paths in the receipt, independent of the table's row keys.
+    result_files: tuple[str, ...] = ()
+    cancelled: bool = False
+    # A lookup changed the evidence for the whole list.
+    reaudit: bool = False
+    # Exact destinations of moves confirmed by receipts, keyed by original path.
+    destinations: Mapping[str, str] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,7 +258,12 @@ class ToolFilter:
 
     0.9.9, on a redesigned page: ``chips`` are live and stand above the results with the number
     in each; ``cards`` choose what is checked and start with none chosen, their ``notes`` say
-    what each covers. Everything that is not live stands in the Scope part."""
+    what each covers. Everything that is not live stands in the Scope part.
+
+    0.9.10: ``named`` is the value of the chip that holds every answer. It is there, and chosen,
+    when the person named what was checked (``AuditOutcome.named``); ``match`` never sees it.
+    ``skips_empty``: a check that leaves the chosen chip empty ends on the first one that holds
+    something, for a tool that is always asked about one name."""
 
     key: str
     label: str
@@ -242,6 +280,10 @@ class ToolFilter:
     browse: Literal["", "folder"] = ""
     # 0.9.9: what each choice means, in the order of ``choices`` (a card's note, a chip's tip).
     notes: tuple[str, ...] = ()
+    named: str = ""
+    skips_empty: bool = False
+    # A chip for choices still waiting. Ticking a row settles it without hiding the tick.
+    waiting: str = ""
 
     def __post_init__(self) -> None:
         if self.kind == "chips":
@@ -289,6 +331,8 @@ class ToolAction:
     # decision is saved): it runs on the page's read service, also in a read-only window. Any
     # other action needs writing, and in a read-only window its click asks to switch to writing.
     reads_only: bool = False
+    # A secondary action can count something different from the primary write.
+    progress_unit: str = ""
 
     def __post_init__(self) -> None:
         if self.reads_only and self.writes:
@@ -308,6 +352,7 @@ class ActionOutcome:
     # 0.9.9: only the rows the action was given changed: with the adapter's ``recheck`` they are
     # read again, without it everything is.
     recheck: bool = False
+    result_files: tuple[str, ...] = ()
 
 
 class ToolAdapter(Protocol):

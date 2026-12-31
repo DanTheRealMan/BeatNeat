@@ -23,6 +23,7 @@ from beatneat.application.credit_model import CreditModelPolicy
 from beatneat.application.deep_research_service import DeepResearchService
 from beatneat.application.discogs_proof import DiscogsProofPolicy
 from beatneat.application.identification_service import IdentificationService
+from beatneat.application.lookup_consent import lookups_off, saved_consent
 from beatneat.application.plex_artwork import PlexArtworkGateway, PlexArtworkImageClient
 from beatneat.application.plex_integration import PlexClient, PlexPathMapper
 from beatneat.application.plugin_evidence import plugin_evidence_step
@@ -88,13 +89,13 @@ from beatneat.providers.http import (
     RedirectPolicy,
     RedirectRule,
     RetryPolicy,
-    UrllibTransport,
     set_research_share,
 )
 from beatneat.providers.itunes import ItunesArtworkGateway, ItunesOriginalAlbumGateway
 from beatneat.providers.lastfm_top_tags import (
     LASTFM_MAX_REQUESTS_PER_SECOND,
     LastFmApiTransport,
+    LastFmPause,
     LastFmTopTagsCache,
     LastFmTopTagsGateway,
 )
@@ -112,6 +113,8 @@ from beatneat.providers.original_album import (
     CombinedOriginalAlbumGateway,
     OriginalAlbumGateway,
 )
+from beatneat.providers.outgoing import LOOKUPS_OFF, Consent, GatedTransport, open_transport
+from beatneat.providers.presence import ProviderPresence, ProviderSilence, deezer_refuses
 from beatneat.providers.research_fields import ResearchFields
 from beatneat.providers.reviewer_artwork import ReviewerImageFileClient
 from beatneat.providers.wikidata import WikidataGateway
@@ -124,11 +127,13 @@ if TYPE_CHECKING:
 _ARTWORK_IMAGE_REQUESTS_PER_SECOND = 2.0
 _ARTWORK_IMAGE_MEMORY_CACHE = ArtworkImageMemoryCache(maximum_bytes=48_000_000)
 _LASTFM_TOP_TAGS_CACHE = LastFmTopTagsCache()
-_LASTFM_API_TRANSPORT = LastFmApiTransport(UrllibTransport(), now=lambda: datetime.now(UTC))
+_LASTFM_PAUSE = LastFmPause()
 _SHARED_LIMITERS: dict[tuple[str, float], RateLimiter] = {}
 _SHARED_LIMITERS_LOCK = Lock()
 _SHARED_CIRCUIT_BREAKERS: dict[tuple[str, int], ProviderCircuitBreaker] = {}
 _SHARED_CIRCUIT_BREAKERS_LOCK = Lock()
+_DEEZER_PRESENCE: dict[int, ProviderPresence] = {}
+_DEEZER_PRESENCE_LOCK = Lock()
 _SHARED_REQUEST_COALESCERS: dict[str, ProviderRequestCoalescer] = {}
 _SHARED_REQUEST_COALESCERS_LOCK = Lock()
 # 0.7.94 part B (A1): the shared breakers' threshold and longest cooldown follow
@@ -377,14 +382,25 @@ def musicbrainz_web_service(settings: UserSettings) -> MusicBrainzWebService:
     )
 
 
+def _open(
+    service: str, session_factory: SessionFactory, settings: UserSettings, **options: Any
+) -> GatedTransport:
+    """The way out to ``service`` (0.9.10, ``providers/outgoing``): each request asks the saved
+    settings first. ``settings`` answer while nothing is saved."""
+
+    return open_transport(service, saved_consent(session_factory, settings), **options)
+
+
 def _web_service_client(
     service: MusicBrainzWebService,
     settings: UserSettings,
     session_factory: SessionFactory,
     retry_policy: RetryPolicy | None,
+    *,
+    outgoing: str = "musicbrainz",
 ) -> JsonHttpClient:
     return JsonHttpClient(
-        transport=UrllibTransport(mirror=service.mirror),
+        transport=_open(outgoing, session_factory, settings, mirror=service.mirror),
         rate_limiter=_shared_rate_limiter(service.name.casefold(), service.requests_per_second),
         circuit_breaker=_shared_circuit_breaker(service.name, session_factory),
         request_coalescer=_shared_request_coalescer(service.name),
@@ -425,7 +441,11 @@ def musicbrainz_mirror_client(
         return None
     configure_shared_providers(settings)
     return _web_service_client(
-        musicbrainz_web_service(settings), settings, session_factory, retry_policy
+        musicbrainz_web_service(settings),
+        settings,
+        session_factory,
+        retry_policy,
+        outgoing="mirror_health",
     )
 
 
@@ -505,6 +525,8 @@ def shared_breaker_policy(settings: UserSettings) -> CircuitBreakerPolicy:
 # musicbrainz_mirror_fallback = public_rate_limited), the mirror's open breaker does not hold up
 # the research completion pass. Set by configure_shared_providers.
 _MIRROR_FALLS_BACK = False
+# 0.9.10: Ask Deezer (deezer_enabled).
+_DEEZER_ASKED = True
 
 
 def configure_shared_providers(settings: UserSettings) -> None:
@@ -516,7 +538,8 @@ def configure_shared_providers(settings: UserSettings) -> None:
     with the current settings and whenever the automation service loads them.
     """
 
-    global _SHARED_BREAKER_POLICY, _MIRROR_FALLS_BACK
+    global _SHARED_BREAKER_POLICY, _MIRROR_FALLS_BACK, _DEEZER_ASKED
+    _DEEZER_ASKED = bool(getattr(settings, "deezer_enabled", True))
     set_research_share(settings.provider_rate_research_share / 100)
     _MIRROR_FALLS_BACK = bool(
         getattr(settings, "musicbrainz_mirror_url", None)
@@ -581,6 +604,22 @@ def shared_limiter_statistics() -> list[dict[str, object]]:
     return [
         {"provider": provider, **limiter.statistics()} for (provider, _rate), limiter in limiters
     ]
+
+
+def _apple_song_limiter(settings: UserSettings, longest: float) -> RateLimiter:
+    """0.9.10: song searches at ``longest`` a second at most, within Apple's one pace, which the
+    cover and album searches share."""
+
+    whole = _shared_rate_limiter("itunes", itunes_rate(settings))
+    if whole.requests_per_second <= longest:
+        return whole
+    key = ("itunes-songs", longest)
+    with _SHARED_LIMITERS_LOCK:
+        limiter = _SHARED_LIMITERS.get(key)
+        if limiter is None or limiter.within is not whole:  # Apple's pace was changed
+            limiter = RateLimiter(requests_per_second=longest, within=whole)
+            _SHARED_LIMITERS[key] = limiter
+        return limiter
 
 
 def _shared_rate_limiter(provider: str, requests_per_second: float) -> RateLimiter:
@@ -671,6 +710,57 @@ def _shared_circuit_breaker(
         return breaker
 
 
+def _deezer_presence(session_factory: SessionFactory) -> ProviderPresence:
+    """The process's one view of whether Deezer still answers (``providers.presence``)."""
+
+    with _DEEZER_PRESENCE_LOCK:
+        presence = _DEEZER_PRESENCE.get(id(session_factory))
+        if presence is None:
+            presence = ProviderPresence(
+                "Deezer",
+                cache=TransactionalProviderCache(session_factory),
+                refuses=deezer_refuses,
+            )
+            _DEEZER_PRESENCE[id(session_factory)] = presence
+        return presence
+
+
+def deezer_silence(session_factory: SessionFactory) -> ProviderSilence | None:
+    """Since when Deezer has answered nothing, or None while it counts as reachable."""
+
+    return _deezer_presence(session_factory).silence(now=_utc_now())
+
+
+def deezer_http_client(
+    session_factory: SessionFactory, settings: UserSettings, *, now: Callable[[], datetime]
+) -> JsonHttpClient:
+    """The client of everything that asks Deezer: one rate, one breaker and one presence."""
+
+    return JsonHttpClient(
+        transport=_open("deezer", session_factory, settings),
+        rate_limiter=_shared_rate_limiter("deezer", deezer_rate(settings)),
+        circuit_breaker=_shared_circuit_breaker("Deezer", session_factory),
+        request_coalescer=_shared_request_coalescer("Deezer"),
+        retry_policy=RetryPolicy(max_attempts=1),
+        ask_through=partial(_deezer_presence(session_factory).ask, now=now),
+    )
+
+
+def deezer_image_transport(
+    session_factory: SessionFactory, settings: UserSettings
+) -> GatedTransport:
+    """How Deezer's pictures are fetched: not at all while Ask Deezer is off. One already in
+    memory still shows."""
+
+    return _open(
+        "deezer",
+        session_factory,
+        settings,
+        maximum_body_bytes=25_000_000,
+        redirect_policy=DEEZER_IMAGE_POLICY,
+    )
+
+
 def _cooldown_remaining(breaker: ProviderCircuitBreaker) -> float:
     """Seconds left in a shared provider cooldown (0 when the circuit is closed)."""
 
@@ -680,13 +770,25 @@ def _cooldown_remaining(breaker: ProviderCircuitBreaker) -> float:
 
 def _research_provider_breakers() -> list[ProviderCircuitBreaker]:
     with _SHARED_CIRCUIT_BREAKERS_LOCK:
-        return [
-            breaker
-            for (name, _factory), breaker in _SHARED_CIRCUIT_BREAKERS.items()
+        found = [
+            (name, factory, breaker)
+            for (name, factory), breaker in _SHARED_CIRCUIT_BREAKERS.items()
             if name in RESEARCH_PROVIDER_BREAKERS
             # 0.7.99: musicbrainz.org answers for the mirror meanwhile.
             and not (_MIRROR_FALLS_BACK and name == "musicbrainz mirror")
         ]
+    return [
+        breaker
+        for name, factory, breaker in found
+        if name != "deezer" or _research_waits_for_deezer(factory)
+    ]
+
+
+def _research_waits_for_deezer(factory: int) -> bool:
+    """0.9.10: nothing waits for Deezer while it is off or has stopped answering."""
+
+    presence = _DEEZER_PRESENCE.get(factory)
+    return _DEEZER_ASKED and (presence is None or presence.silence(now=_utc_now()) is None)
 
 
 def research_provider_cooldown_remaining() -> float:
@@ -859,7 +961,9 @@ def create_lrclib_gateway(
     configure_shared_providers(settings)
     return LrclibGateway(
         http_client=JsonHttpClient(
-            transport=LrclibCooldownTransport(UrllibTransport(), cache=cache, now=timestamp),
+            transport=LrclibCooldownTransport(
+                _open("lrclib", session_factory, settings), cache=cache, now=timestamp
+            ),
             rate_limiter=_shared_rate_limiter("lrclib", 0.75),
             circuit_breaker=_shared_circuit_breaker("LRCLIB", session_factory),
             request_coalescer=_shared_request_coalescer("LRCLIB"),
@@ -872,17 +976,18 @@ def create_lrclib_gateway(
 
 
 def create_discogs_release_gateway(
-    session_factory: SessionFactory, settings: UserSettings
+    session_factory: SessionFactory, settings: UserSettings, *, service: str = "discogs"
 ) -> DiscogsReleaseGateway:
     """One Discogs release or master per request, cached for a year, through Discogs' limiter
     (0.7.96 part A: the edition check of a cover pinned to a self-titled album). The stored
-    token is used when there is one; Discogs answers release lookups without one too."""
+    token is used when there is one; Discogs answers release lookups without one too.
+    0.9.10: with online lookups off only the cache answers, and the token isn't even read."""
 
-    discogs_token = _discogs_token(settings)
+    discogs_token = _discogs_token(settings) if settings.online_lookup_enabled else None
     return DiscogsReleaseGateway(
         token=discogs_token,
         http_client=JsonHttpClient(
-            transport=UrllibTransport(),
+            transport=_open(service, session_factory, settings),
             rate_limiter=_shared_rate_limiter(
                 "discogs", min(settings.provider_requests_per_second, 1.0)
             ),
@@ -905,7 +1010,7 @@ def create_cover_art_archive_gateway(
     """Build an explicit metadata-only CAA gateway with transactional caching."""
 
     if not settings.online_lookup_enabled:
-        raise ValueError("Online provider lookups are disabled in Settings.")
+        raise ValueError(LOOKUPS_OFF)
     configure_shared_providers(settings)  # 0.7.94 part B: the breakers' settings
     timestamp = _utc_now if now is None else now
     redirect_policy = RedirectPolicy(
@@ -929,7 +1034,9 @@ def create_cover_art_archive_gateway(
     )
     return CoverArtArchiveGateway(
         http_client=JsonHttpClient(
-            transport=UrllibTransport(redirect_policy=redirect_policy),
+            transport=_open(
+                "coverartarchive", session_factory, settings, redirect_policy=redirect_policy
+            ),
             rate_limiter=_shared_rate_limiter(
                 "coverartarchive", min(settings.provider_requests_per_second, 1.0)
             ),
@@ -944,9 +1051,13 @@ def create_cover_art_archive_gateway(
     )
 
 
-def _lastfm_client(settings: UserSettings, session_factory: SessionFactory) -> JsonHttpClient:
+def _lastfm_client(
+    settings: UserSettings, session_factory: SessionFactory, service: str = "lastfm"
+) -> JsonHttpClient:
     return JsonHttpClient(
-        transport=_LASTFM_API_TRANSPORT,
+        transport=LastFmApiTransport(
+            _open(service, session_factory, settings), now=_utc_now, pause=_LASTFM_PAUSE
+        ),
         rate_limiter=_shared_rate_limiter(
             "Last.fm", min(settings.provider_requests_per_second, LASTFM_MAX_REQUESTS_PER_SECOND)
         ),
@@ -963,7 +1074,7 @@ def create_lastfm_top_tags_gateway(
     if not settings.lastfm_credential_ref:
         raise ValueError("Add a Last.fm API key in Settings before looking up genres.")
     return LastFmTopTagsGateway(
-        http_client=_lastfm_client(settings, session_factory),
+        http_client=_lastfm_client(settings, session_factory, "lastfm_tags"),
         credentials=SecureCredentialResolver(),
         credential_reference=settings.lastfm_credential_ref,
         cache=_LASTFM_TOP_TAGS_CACHE,
@@ -991,7 +1102,7 @@ def create_artwork_discovery_service(
     timestamp = _utc_now if now is None else now
     itunes = ItunesArtworkGateway(
         http_client=JsonHttpClient(
-            transport=UrllibTransport(),
+            transport=_open("itunes", session_factory, settings),
             rate_limiter=_shared_rate_limiter("itunes", itunes_rate(settings)),
             circuit_breaker=_shared_circuit_breaker("Apple iTunes", session_factory),
             request_coalescer=_shared_request_coalescer("Apple iTunes"),
@@ -1002,18 +1113,16 @@ def create_artwork_discovery_service(
         cache_days=settings.cache_ttl_days,
         storefront_country=settings.artwork_storefront_country,
     )
-    deezer = DeezerArtworkGateway(
-        http_client=JsonHttpClient(
-            transport=UrllibTransport(),
-            rate_limiter=_shared_rate_limiter("deezer", deezer_rate(settings)),
-            circuit_breaker=_shared_circuit_breaker("Deezer", session_factory),
-            request_coalescer=_shared_request_coalescer("Deezer"),
-            retry_policy=RetryPolicy(max_attempts=1),
-        ),
-        cache=TransactionalProviderCache(session_factory),
-        now=timestamp,
-        cache_days=settings.cache_ttl_days,
-    )
+    store_catalogs: list[ArtworkCatalogGateway] = [itunes]
+    if settings.deezer_enabled:
+        store_catalogs.append(
+            DeezerArtworkGateway(
+                http_client=deezer_http_client(session_factory, settings, now=timestamp),
+                cache=TransactionalProviderCache(session_factory),
+                now=timestamp,
+                cache_days=settings.cache_ttl_days,
+            )
+        )
     musicbrainz = (
         MusicBrainzGateway(
             http_client=musicbrainz_http_client(
@@ -1034,7 +1143,7 @@ def create_artwork_discovery_service(
         (
             DiscogsLinkedArtworkGateway(
                 http_client=JsonHttpClient(
-                    transport=UrllibTransport(),
+                    transport=_open("discogs", session_factory, settings),
                     # Discogs allows 60 authenticated or 25 anonymous requests per minute (0.7.11).
                     rate_limiter=_shared_rate_limiter(
                         "discogs",
@@ -1069,7 +1178,7 @@ def create_artwork_discovery_service(
         (
             DiscogsMasterArtworkGateway(
                 http_client=JsonHttpClient(
-                    transport=UrllibTransport(),
+                    transport=_open("discogs_search", session_factory, settings),
                     rate_limiter=_shared_rate_limiter(
                         "discogs", min(settings.provider_requests_per_second, 1.0)
                     ),
@@ -1095,7 +1204,7 @@ def create_artwork_discovery_service(
         (
             DiscogsSingleArtworkGateway(
                 http_client=JsonHttpClient(
-                    transport=UrllibTransport(),
+                    transport=_open("discogs_search", session_factory, settings),
                     rate_limiter=_shared_rate_limiter(
                         "discogs", min(settings.provider_requests_per_second, 1.0)
                     ),
@@ -1119,7 +1228,10 @@ def create_artwork_discovery_service(
         else ()
     )
     cover_art_image_client = ArtworkImageClient(
-        transport=UrllibTransport(
+        transport=_open(
+            "coverartarchive",
+            session_factory,
+            settings,
             maximum_body_bytes=25_000_000,
             redirect_policy=COVER_ART_ARCHIVE_IMAGE_POLICY,
         ),
@@ -1131,7 +1243,10 @@ def create_artwork_discovery_service(
         memory_cache=_ARTWORK_IMAGE_MEMORY_CACHE,
     )
     apple_image_client = ArtworkImageClient(
-        transport=UrllibTransport(
+        transport=_open(
+            "itunes",
+            session_factory,
+            settings,
             maximum_body_bytes=25_000_000,
             redirect_policy=ITUNES_IMAGE_POLICY,
         ),
@@ -1141,17 +1256,17 @@ def create_artwork_discovery_service(
         memory_cache=_ARTWORK_IMAGE_MEMORY_CACHE,
     )
     deezer_image_client = ArtworkImageClient(
-        transport=UrllibTransport(
-            maximum_body_bytes=25_000_000,
-            redirect_policy=DEEZER_IMAGE_POLICY,
-        ),
+        transport=deezer_image_transport(session_factory, settings),
         rate_limiter=RateLimiter(requests_per_second=_ARTWORK_IMAGE_REQUESTS_PER_SECOND),
         url_policy=DEEZER_IMAGE_POLICY,
         request_timeout_seconds=10,
         memory_cache=_ARTWORK_IMAGE_MEMORY_CACHE,
     )
     discogs_image_client = ArtworkImageClient(
-        transport=UrllibTransport(
+        transport=_open(
+            "discogs",
+            session_factory,
+            settings,
             maximum_body_bytes=25_000_000,
             redirect_policy=DISCOGS_IMAGE_POLICY,
         ),
@@ -1172,9 +1287,11 @@ def create_artwork_discovery_service(
         contextual_gateways.append(LocalArtworkGateway())
         optional_image_clients["local"] = LocalArtworkImageClient()
 
-    def json_client(provider: str, *, requests_per_second: float = 1.0) -> JsonHttpClient:
+    def json_client(
+        service: str, provider: str, *, requests_per_second: float = 1.0
+    ) -> JsonHttpClient:
         return JsonHttpClient(
-            transport=UrllibTransport(),
+            transport=_open(service, session_factory, settings),
             rate_limiter=_shared_rate_limiter(
                 provider,
                 min(settings.provider_requests_per_second, requests_per_second),
@@ -1184,9 +1301,15 @@ def create_artwork_discovery_service(
             retry_policy=RetryPolicy(max_attempts=1),
         )
 
-    def image_client(policy: RedirectPolicy) -> ArtworkImageClient:
+    def image_client(service: str, policy: RedirectPolicy) -> ArtworkImageClient:
         return ArtworkImageClient(
-            transport=UrllibTransport(maximum_body_bytes=25_000_000, redirect_policy=policy),
+            transport=_open(
+                service,
+                session_factory,
+                settings,
+                maximum_body_bytes=25_000_000,
+                redirect_policy=policy,
+            ),
             rate_limiter=RateLimiter(requests_per_second=_ARTWORK_IMAGE_REQUESTS_PER_SECOND),
             url_policy=policy,
             request_timeout_seconds=10,
@@ -1201,7 +1324,7 @@ def create_artwork_discovery_service(
     ):
         optional_group_covers.append(
             FanartTvArtworkGateway(
-                http_client=json_client("Fanart.tv"),
+                http_client=json_client("fanarttv", "Fanart.tv"),
                 # 0.7.78: its MusicBrainz lookup on MusicBrainz's client (rate, breaker, mirror).
                 musicbrainz_http_client=musicbrainz_http_client(
                     settings, session_factory, retry_policy=RetryPolicy(max_attempts=1)
@@ -1214,11 +1337,11 @@ def create_artwork_discovery_service(
                 cache_days=settings.cache_ttl_days,
             )
         )
-        optional_image_clients["fanarttv"] = image_client(FANART_TV_IMAGE_POLICY)
+        optional_image_clients["fanarttv"] = image_client("fanarttv", FANART_TV_IMAGE_POLICY)
     if settings.theaudiodb_enabled and settings.theaudiodb_credential_ref:
         optional_catalogs.append(
             TheAudioDbArtworkGateway(
-                http_client=json_client("TheAudioDB"),
+                http_client=json_client("theaudiodb", "TheAudioDB"),
                 cache=cache,
                 credentials=resolver,
                 credential_reference=settings.theaudiodb_credential_ref,
@@ -1226,7 +1349,7 @@ def create_artwork_discovery_service(
                 cache_days=settings.cache_ttl_days,
             )
         )
-        optional_image_clients["theaudiodb"] = image_client(THEAUDIODB_IMAGE_POLICY)
+        optional_image_clients["theaudiodb"] = image_client("theaudiodb", THEAUDIODB_IMAGE_POLICY)
     if settings.lastfm_enabled and settings.lastfm_credential_ref:
         optional_catalogs.append(
             LastFmArtworkGateway(
@@ -1238,11 +1361,11 @@ def create_artwork_discovery_service(
                 cache_days=settings.cache_ttl_days,
             )
         )
-        optional_image_clients["lastfm"] = image_client(LASTFM_IMAGE_POLICY)
+        optional_image_clients["lastfm"] = image_client("lastfm", LASTFM_IMAGE_POLICY)
     if settings.brave_image_search_enabled and settings.brave_search_credential_ref:
         fallback_catalogs.append(
             BraveArtworkGateway(
-                http_client=json_client("Brave Search", requests_per_second=2.0),
+                http_client=json_client("brave", "Brave Search", requests_per_second=2.0),
                 cache=cache,
                 credentials=resolver,
                 credential_reference=settings.brave_search_credential_ref,
@@ -1250,7 +1373,7 @@ def create_artwork_discovery_service(
                 cache_days=settings.cache_ttl_days,
             )
         )
-        optional_image_clients["brave"] = image_client(BRAVE_IMAGE_POLICY)
+        optional_image_clients["brave"] = image_client("brave", BRAVE_IMAGE_POLICY)
     if (
         settings.artwork_plex_source_enabled
         and settings.plex_enabled
@@ -1273,7 +1396,8 @@ def create_artwork_discovery_service(
     return ArtworkDiscoveryService(
         gateway,
         None,
-        catalog_gateways=(itunes, deezer, *optional_catalogs),
+        lookups_off=lookups_off(session_factory, settings),
+        catalog_gateways=(*store_catalogs, *optional_catalogs),
         itunes_collection_gateway=itunes,
         fallback_catalog_gateways=tuple(fallback_catalogs),
         contextual_gateways=tuple(contextual_gateways),
@@ -1311,7 +1435,7 @@ def create_artwork_discovery_service(
                 DiscogsReleaseGateway(
                     token=discogs_artwork_token,
                     http_client=JsonHttpClient(
-                        transport=UrllibTransport(),
+                        transport=_open("discogs_search", session_factory, settings),
                         rate_limiter=_shared_rate_limiter(
                             "discogs", min(settings.provider_requests_per_second, 1.0)
                         ),
@@ -1341,7 +1465,7 @@ def create_artwork_discovery_service(
             REVIEWER_FILE_PROVIDER: ReviewerImageFileClient(),
             # 0.7.86: representative covers (artwork.discover_representative), embedded only
             # through a reviewed pin: a Wikimedia Commons image and a generated text cover.
-            **representative_image_clients(),
+            **representative_image_clients(saved_consent(session_factory, settings)),
             **optional_image_clients,
         },
     )
@@ -1411,10 +1535,14 @@ def acoustid_lookup_ready(
     return ready
 
 
-def create_acoustid_contribution_gateway(settings: UserSettings) -> AcoustIdContributionGateway:
+def create_acoustid_contribution_gateway(
+    session_factory: SessionFactory, settings: UserSettings
+) -> AcoustIdContributionGateway:
     """Use the lookup quota, but never retry or coalesce a submission."""
     http = JsonHttpClient(
-        transport=UrllibTransport(maximum_body_bytes=4096),
+        transport=_open(
+            "acoustid_contribution", session_factory, settings, maximum_body_bytes=4096
+        ),
         rate_limiter=_shared_rate_limiter("acoustid", acoustid_rate(settings)),
         retry_policy=RetryPolicy(max_attempts=1),
         error_reason=acoustid_error_reason,
@@ -1422,11 +1550,13 @@ def create_acoustid_contribution_gateway(settings: UserSettings) -> AcoustIdCont
     return AcoustIdContributionGateway(http, SecureCredentialResolver())
 
 
-def create_acoustid_link_gateway(settings: UserSettings) -> AcoustIdLinkGateway:
+def create_acoustid_link_gateway(
+    settings: UserSettings, consent: Consent | None
+) -> AcoustIdLinkGateway:
     """Share the lookup quota and send each link request once."""
     return AcoustIdLinkGateway(
         JsonHttpClient(
-            transport=UrllibTransport(maximum_body_bytes=4096),
+            transport=open_transport("acoustid", consent, maximum_body_bytes=4096),
             rate_limiter=_shared_rate_limiter("acoustid", acoustid_rate(settings)),
             retry_policy=RetryPolicy(max_attempts=1),
             error_reason=acoustid_error_reason,
@@ -1454,7 +1584,7 @@ def create_identification_service(
     timestamp = _utc_now if now is None else now
     cache = TransactionalProviderCache(session_factory)
     acoustid_http = JsonHttpClient(
-        transport=UrllibTransport(),
+        transport=_open("acoustid", session_factory, settings),
         rate_limiter=_shared_rate_limiter("acoustid", acoustid_rate(settings)),
         circuit_breaker=_shared_circuit_breaker("AcoustID", session_factory),
         request_coalescer=_shared_request_coalescer("AcoustID"),
@@ -1491,6 +1621,7 @@ def create_identification_service(
         written_twin_checks=settings.written_twin_checks,
         album_title_source=settings.album_title_source,
         plain_punctuation=settings.research_punctuation == "plain",
+        lookups_off=lookups_off(session_factory, settings, musicbrainz=True, acoustid=True),
     )
 
 
@@ -1499,11 +1630,12 @@ def create_wikidata_gateway(
     settings: UserSettings,
     *,
     now: Callable[[], datetime] | None = None,
+    service: str = "wikidata",
 ) -> WikidataGateway:
     """Share the Deep Research request budget with the separate Review lookup."""
     return WikidataGateway(
         http_client=JsonHttpClient(
-            transport=UrllibTransport(),
+            transport=_open(service, session_factory, settings),
             rate_limiter=_shared_rate_limiter(
                 "wikidata", min(settings.provider_requests_per_second, 1.0)
             ),
@@ -1526,7 +1658,7 @@ def create_deep_research_service(
     """Build cue-driven research without requiring an AcoustID credential."""
 
     if not settings.online_lookup_enabled:
-        raise ValueError("Online provider lookups are disabled in Settings.")
+        raise ValueError(LOOKUPS_OFF)
     if not settings.musicbrainz_enabled:
         raise ValueError("MusicBrainz must be enabled for Deep Research.")
     timestamp = _utc_now if now is None else now
@@ -1548,7 +1680,7 @@ def create_deep_research_service(
     wikidata = create_wikidata_gateway(session_factory, settings, now=timestamp)
     apple_catalog = ItunesOriginalAlbumGateway(
         http_client=JsonHttpClient(
-            transport=UrllibTransport(),
+            transport=_open("itunes", session_factory, settings),
             rate_limiter=_shared_rate_limiter("itunes", itunes_rate(settings)),
             circuit_breaker=_shared_circuit_breaker("Apple iTunes", session_factory),
             request_coalescer=_shared_request_coalescer("Apple iTunes"),
@@ -1559,22 +1691,16 @@ def create_deep_research_service(
         cache_days=settings.cache_ttl_days,
     )
     # Deezer shares the artwork search's rate budget; Discogs is opt-in and needs a token.
-    catalogs: list[OriginalAlbumGateway] = [
-        wikidata,
-        apple_catalog,
-        DeezerOriginalAlbumGateway(
-            http_client=JsonHttpClient(
-                transport=UrllibTransport(),
-                rate_limiter=_shared_rate_limiter("deezer", deezer_rate(settings)),
-                circuit_breaker=_shared_circuit_breaker("Deezer", session_factory),
-                request_coalescer=_shared_request_coalescer("Deezer"),
-                retry_policy=RetryPolicy(max_attempts=1),
-            ),
-            cache=cache,
-            now=timestamp,
-            cache_days=settings.cache_ttl_days,
-        ),
-    ]
+    catalogs: list[OriginalAlbumGateway] = [wikidata, apple_catalog]
+    if settings.deezer_enabled:
+        catalogs.append(
+            DeezerOriginalAlbumGateway(
+                http_client=deezer_http_client(session_factory, settings, now=timestamp),
+                cache=cache,
+                now=timestamp,
+                cache_days=settings.cache_ttl_days,
+            )
+        )
     # Discogs is asked after the other catalogs, and only when its master search or tracklist
     # can still add proof (P7): see deep_research_service._discogs_may_add_proof.
     discogs_catalog: DiscogsOriginalAlbumGateway | None = None
@@ -1583,7 +1709,7 @@ def create_deep_research_service(
         discogs_catalog = DiscogsOriginalAlbumGateway(
             token=discogs_token,
             http_client=JsonHttpClient(
-                transport=UrllibTransport(),
+                transport=_open("discogs_search", session_factory, settings),
                 rate_limiter=_shared_rate_limiter(
                     "discogs", min(settings.provider_requests_per_second, 1.0)
                 ),
@@ -1603,7 +1729,7 @@ def create_deep_research_service(
         else DiscogsReleaseGateway(
             token=discogs_token,
             http_client=JsonHttpClient(
-                transport=UrllibTransport(),
+                transport=_open("discogs_search", session_factory, settings),
                 rate_limiter=_shared_rate_limiter(
                     "discogs", min(settings.provider_requests_per_second, 1.0)
                 ),
@@ -1707,6 +1833,7 @@ def create_deep_research_service(
         musicbrainz_bands=musicbrainz_bands,
         musicbrainz_release_credits=musicbrainz_release_credits,
         now=timestamp,
+        lookups_off=lookups_off(session_factory, settings, musicbrainz=True),
         provider_cooldown_remaining=lambda: _cooldown_remaining(musicbrainz_breaker),
         # 0.7.94 (part B, A1): how long one track waits out provider outages in all.
         outage_wait_seconds=float(settings.deep_research_outage_wait_seconds),
@@ -1769,10 +1896,8 @@ def _hard_track_evidence(
 
         apple = AppleSongSearch(
             http_client=JsonHttpClient(
-                transport=UrllibTransport(),
-                rate_limiter=_shared_rate_limiter(
-                    "itunes-songs", min(itunes_rate(settings), APPLE_MAX_REQUESTS_PER_SECOND)
-                ),
+                transport=_open("itunes", session_factory, settings),
+                rate_limiter=_apple_song_limiter(settings, APPLE_MAX_REQUESTS_PER_SECOND),
                 circuit_breaker=_shared_circuit_breaker("Apple iTunes", session_factory),
                 retry_policy=RetryPolicy(max_attempts=1),
             ),
@@ -1797,7 +1922,9 @@ def _hard_track_evidence(
 
         live_music_archive = LiveMusicArchiveGateway(
             http_client=JsonHttpClient(
-                transport=UrllibTransport(maximum_body_bytes=8_000_000),
+                transport=_open(
+                    "internet_archive", session_factory, settings, maximum_body_bytes=8_000_000
+                ),
                 rate_limiter=_shared_rate_limiter("internet-archive", 1.0),
                 circuit_breaker=_shared_circuit_breaker("Internet Archive", session_factory),
                 retry_policy=RetryPolicy(max_attempts=1),
@@ -1907,7 +2034,9 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def representative_image_clients() -> dict[str, ArtworkImageGateway]:
+def representative_image_clients(
+    consent: Consent | None = None,
+) -> dict[str, ArtworkImageGateway]:
     """0.7.86: the image clients of representative covers' own providers.
 
     ``wikimedia``: Commons renditions on upload/thumb.wikimedia.org (one request per second, the
@@ -1919,8 +2048,11 @@ def representative_image_clients() -> dict[str, ArtworkImageGateway]:
 
     return {
         WIKIMEDIA_PROVIDER: ArtworkImageClient(
-            transport=UrllibTransport(
-                maximum_body_bytes=25_000_000, redirect_policy=WIKIMEDIA_IMAGE_POLICY
+            transport=open_transport(
+                "wikimedia",
+                consent,
+                maximum_body_bytes=25_000_000,
+                redirect_policy=WIKIMEDIA_IMAGE_POLICY,
             ),
             rate_limiter=_shared_rate_limiter("wikimedia-images", 1.0),
             url_policy=WIKIMEDIA_IMAGE_POLICY,

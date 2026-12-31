@@ -388,8 +388,11 @@ def test_activity_labels_the_real_repair_and_undo(two_songs, chosen):
     assert row["title"] == "Garbled letters repaired"
     assert row["undo_operation"] == "library.tags.undo"
     service.invoke(row["undo_operation"], {"operation_id": row["undo_operation_id"]})
+    # The Undo stands in the row of the repair, not in one of its own.
     rows = service.invoke("history.activity", {})["entries"]
-    assert any(r["title"] == "Garbled letter repair undone" for r in rows)
+    (row,) = [r for r in rows if "arbled letter" in r["title"]]
+    assert (row["title"], row["outcome"]) == ("Garbled letters repaired", "undone")
+    assert row["detail"].endswith("undone later") and row["undo_operation"] is None
 
 
 def test_a_rolled_back_repair_never_promises_an_approval(two_songs, monkeypatch):
@@ -626,7 +629,10 @@ def test_verified_repair_and_undo_keep_the_open_proposal_through_recovery(resear
 
 
 @pytest.mark.parametrize("changed", ["editor", "run", "inventory", "fingerprint"])
-def test_no_research_rebound_for_editor_or_another_snapshot(researched, monkeypatch, changed):
+def test_only_the_research_of_this_very_file_follows_a_tag_write(researched, monkeypatch, changed):
+    """0.9.10: a proposal survives a write of the tag editor. One of another snapshot does not
+    become the research of the file as it is now."""
+
     from beatneat.application.file_projection import FileProjectionService
 
     service, path, args = researched
@@ -661,8 +667,14 @@ def test_no_research_rebound_for_editor_or_another_snapshot(researched, monkeypa
         )
     with service.session_factory() as session:
         song = session.get(InventoryRecordModel, args["inventory_id"])
-        assert song.current_identification_run_id is None
-        assert song.current_fingerprint_id is None
+        run = session.get(IdentificationRunModel, plan.run_id)
+        assert run is not None
+        now = (song.size_bytes, song.modified_time_ns)
+        assert now == (path.stat().st_size, path.stat().st_mtime_ns)
+        fits = (run.source_size_bytes, run.source_modified_time_ns) == now
+        assert song.current_identification_run_id == (None if changed == "run" else plan.run_id)
+        assert fits == (changed in {"editor", "fingerprint"})
+        assert (song.current_fingerprint_id is None) == (changed == "fingerprint")
 
 
 def test_excluding_a_song_spends_entire_preview_and_keeps_other_song_untouched(two_songs):

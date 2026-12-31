@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import Select, select
 
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.plugin_runs import (
@@ -61,6 +61,7 @@ from beatneat.application.plugin_trust import TrustAuthority
 from beatneat.automation.plugin_operations import plugin_service
 from beatneat.automation.tempo_key_batch import TempoKeyScope, _scope_query
 from beatneat.automation.writer_permit import WriterPermit
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.plugin_repository import PluginRepository
 from beatneat.db.repositories import RootRepository
@@ -146,7 +147,7 @@ class PluginRunOperations:
             raise ValueError(WRITER_REQUIRED)
         request = _request(arguments)
         self._contribution(request)
-        _scope_query(request.scope, self._roots())
+        self._query(request.scope)
         return {
             "plugin_id": request.plugin_id,
             "contribution": request.contribution,
@@ -181,8 +182,13 @@ class PluginRunOperations:
         with self.sessions() as session:
             return available_mutation_roots(RootRepository(session).list_roots(), settings)
 
+    def _query(self, scope: PluginRunScope, *, check_selection: bool = True) -> Select[int]:
+        with self.sessions() as session:
+            library = library_files(session)
+        return _scope_query(scope, self._roots(), library, check_selection=check_selection)
+
     def _scope_paths(self, scope: PluginRunScope) -> list[Path]:
-        query = _scope_query(scope, self._roots(), check_selection=False)
+        query = self._query(scope, check_selection=False)
         with self.sessions() as session:
             rows = session.execute(
                 select(InventoryRecordModel.path)

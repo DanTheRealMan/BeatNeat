@@ -64,20 +64,16 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
             "choice",
             (
                 ("Full file backup · Recommended", "full_file"),
-                ("Database history only (no file Undo after commit)", "database_history"),
+                (words.SETTINGS_CHOICE_BACKUP_STRATEGY_DATABASE_HISTORY.text, "database_history"),
             ),
-            tooltip=(
-                "Full file backup keeps the original for Undo. Database history only normally "
-                "releases the verified backup after the write and library update. Some changes, "
-                "such as removing a field, always keep it."
-            ),
+            tooltip=words.SETTINGS_UNDO_CHOICE.text,
         ),
         # 0.8.61: what Review's Apply does with an approved file whose audit found damage.
         ScalarSettingRow(
             "approved_damage_handling",
             "When an approved file is damaged",
             "approvedDamageHandlingComboBox",
-            "What Apply does with an approved file the integrity audit found damaged",
+            "What Apply does with an approved file the integrity check found damaged",
             "choice",
             (
                 ("Repair it first, then apply · Recommended", "repair_first"),
@@ -107,7 +103,7 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
                 "Leave it out: Apply leaves the file out and names the MPEG Layer II conversion, "
                 "which you run yourself. Convert it first: Apply shows the conversion as its own "
                 "step, converts the file to a real MP3 (a lossy re-encode, the original kept in "
-                "managed recovery, with its own Undo), checks it again and writes the tags. It "
+                "the recovery folder, with its own Undo), checks it again and writes the tags. It "
                 "converts only while MPEG Layer II under .mp3 is set to Convert to a real MP3 "
                 "and ffmpeg has the MP3 encoder; otherwise Apply leaves the file out and says why."
             ),
@@ -120,7 +116,7 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
             "choice",
             _WRITE_REPAIR_CHOICES,
             tooltip=(
-                "Files whose last MP3 frame was cut short fail the integrity audit. Repair trims "
+                "Files whose last MP3 frame was cut short fail the integrity check. Repair trims "
                 "only that partial frame (at most ~26 ms that cannot be decoded) immediately "
                 "before Full Auto writes the file, and only then: a track Full Auto does not write "
                 "keeps its exact bytes. Undo follows the backup strategy above."
@@ -135,9 +131,9 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
             _WRITE_REPAIR_CHOICES,
             tooltip=(
                 "Files whose header gives players a wrong playing time (while every audio frame "
-                "is there) fail the integrity audit as repairable. Repair rewrites only the "
+                "is there) fail the integrity check as repairable. Repair rewrites only the "
                 "header, immediately before Full Auto writes the file, and checks that the "
-                "decoded audio is identical; the original goes to managed recovery."
+                "decoded audio is identical; the original goes to the recovery folder."
             ),
         ),
         ScalarSettingRow(

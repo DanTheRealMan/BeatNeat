@@ -230,11 +230,17 @@ def test_the_documents_name_rules_and_settings_never_codes() -> None:
         "a foreign edition)"
     )
     spelling = report["precedence"]["artist_spelling"]
-    assert spelling[1] == {
+    # 0.9.10: your own pick, the band's preferred spelling, then the name in your alphabet.
+    assert [tier["name"] for tier in spelling[:3]] == [
+        "user override",
+        "preferred spelling",
+        "your alphabet",
+    ]
+    assert spelling[0] == {
         "name": "user override",
         "rules": ["override"],
-        "reason": "a spelling the user recorded",
+        "reason": "your own pick in Artist names",
     }
-    assert spelling[3]["rules"] == ["Artist name spelling"]
+    assert spelling[4]["rules"] == ["Artist name spelling"]
     assert all("rulings" not in tier for tiers in report["precedence"].values() for tier in tiers)
     assert all("ruling" not in rule for item in report["conflicts"] for rule in item["rules"])

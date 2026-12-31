@@ -22,12 +22,12 @@ from typing import Any
 
 import pytest
 
+from beatneat.application.look_alikes import ChosenFile, ChosenGroup
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.background_workers import FullAutoWorker, ScanCancellationToken
 from beatneat.ui.job_choices import answer_with
-from beatneat.ui.look_alikes_controller import AutoDeduplicateGroupPlan, AutoDeduplicateResult
+from beatneat.ui.look_alikes_controller import Removed
 from beatneat.ui.main_window import MainWindow
-from beatneat.ui.navigation_map import Workspace
 
 
 @pytest.fixture
@@ -72,6 +72,9 @@ def test_a_paused_scan_keeps_its_place_and_a_cancelled_one_forgets_it(
     scan.job.busy = None
     scan.job.release()
     assert scan.job.state == "stopped" and scan.job.can_continue() and scan.job.can_cancel()
+    strip = window.job_surface_controller.strip_jobs
+    strip.refresh()
+    assert "Paused" in strip.text() and "Finished" not in strip.text()
 
     # Cancel of the paused scan forgets it at once: the next scan starts over.
     assert scan.job.cancel()
@@ -169,6 +172,27 @@ def test_fingerprinting_continues_with_exactly_the_files_a_pause_left(
     assert not controller.job.can_continue()
 
 
+@pytest.mark.parametrize("reason", ["unresolved_count", "manual_release_review_count", None])
+def test_full_auto_with_no_writes_does_not_announce_verified_writes(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch, reason: str | None
+) -> None:
+    messages = []
+    monkeypatch.setattr(window.shell, "announce", lambda *args, **_: messages.append(args))
+    result = {"count": 1, "applied_count": 0, reason or "no_change_count": 1}
+    window.full_auto_controller._on_full_auto_finished(result)
+    title, detail = messages[-1]
+    assert "No changes applied" in title
+    assert "verified" not in detail
+    panel = window.library_page.full_auto_decision_panel
+    assert panel.summary_label.wordWrap()
+    if reason:
+        assert "Review" in detail
+        assert "0 need attention" not in window.status_label.text()
+        assert panel.state_badge.text() == "Attention"
+    else:
+        assert panel.state_badge.text() == "Completed"
+
+
 def test_full_auto_keeps_the_tracks_a_pause_left_and_a_cancel_forgets_them(
     window: MainWindow, tmp_path: Path
 ) -> None:
@@ -226,14 +250,13 @@ def test_the_full_auto_worker_pauses_the_servers_run_and_cancels_it_only_for_a_c
 def test_auto_deduplicate_keeps_the_groups_a_pause_left_and_a_cancel_forgets_them(
     window: MainWindow, tmp_path: Path
 ) -> None:
-    window.lazy_pages.ensure(Workspace.DUPLICATES)
     controller = window.look_alikes_controller
-    plan = AutoDeduplicateGroupPlan(
-        fingerprint_digest="f" * 64,
-        keep_path=tmp_path / "keep.mp3",
-        keep_score=1,
-        remove_paths=(tmp_path / "copy.mp3",),
-        tied_choice=False,
+    controller.open_tool()
+    group = ChosenGroup(
+        "f" * 64,
+        180_000,
+        (ChosenFile(tmp_path / "keep.mp3", 1, 1),),
+        (ChosenFile(tmp_path / "copy.mp3", 1, 1),),
     )
     job = controller.dedupe_job
     assert job.controls.writes_files and job.controls.keeps_on_pause
@@ -241,20 +264,16 @@ def test_auto_deduplicate_keeps_the_groups_a_pause_left_and_a_cancel_forgets_the
     job.busy = lambda: True
     assert job.pause()
     job.busy = None
-    controller._on_auto_deduplicate_finished(
-        AutoDeduplicateResult(receipts=(), groups_left=(plan,))
-    )
-    assert controller._dedupe_groups_left == (plan,)
+    controller._on_auto_deduplicate_finished(Removed({}, left=(group,)))
+    assert controller.dedupe_durable.ready()
     assert job.state == "stopped" and job.can_continue()
 
     job.begin(2)
     job.busy = lambda: True
     assert job.cancel()
     job.busy = None
-    controller._on_auto_deduplicate_finished(
-        AutoDeduplicateResult(receipts=(), groups_left=(plan,))
-    )
-    assert controller._dedupe_groups_left == ()
+    controller._on_auto_deduplicate_finished(Removed({}, left=(group,)))
+    assert not controller.dedupe_durable.ready()
     assert not job.can_continue() and job.state == "idle"
 
 
@@ -275,7 +294,6 @@ def test_the_library_jobs_name_no_stop(window: MainWindow) -> None:
         window.plex_sync_controller.sync_job,
         window.plex_sync_controller.removal_rescan_job,
         window.look_alikes_controller.exact_job,
-        window.look_alikes_controller.recycle_job,
         window.look_alikes_controller.dedupe_job,
     ]
     for job in jobs:

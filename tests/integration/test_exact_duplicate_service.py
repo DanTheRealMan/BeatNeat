@@ -88,13 +88,14 @@ def test_exact_duplicate_analysis_is_cancellable(tmp_path: Path) -> None:
     assert outcome.exact_groups == ()
 
 
-def test_exact_duplicate_analysis_rejects_oversized_candidate_group(tmp_path: Path) -> None:
-    session_factory, _paths, digest = _same_fingerprint_inventory(
-        tmp_path, tuple(f"same-{index}".encode() for index in range(257))
-    )
-
-    with pytest.raises(ValueError, match="at most 256"):
-        ExactDuplicateAnalysisService(session_factory).classify(digest)
+def test_exact_duplicate_analysis_includes_every_candidate_and_named_file(tmp_path: Path) -> None:
+    session_factory, paths, digest = _same_fingerprint_inventory(tmp_path, (b"same",) * 257)
+    service = ExactDuplicateAnalysisService(session_factory)
+    for result in (service.classify(digest), service.classify_paths(paths)):
+        assert result.hashed_members == result.total_candidates == 257
+        (group,) = result.exact_groups
+        assert set(group.members) == set(paths)
+        assert not group.source_removal_authorized
 
 
 def test_exact_duplicate_analysis_rejects_symbolic_link_members(tmp_path: Path) -> None:

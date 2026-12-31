@@ -123,7 +123,7 @@ def test_with_nothing_selected_compare_waits_for_a_selection(
     form.set_scope(0, roots)
 
     assert form.scope_cards.value() == ""
-    assert not form.scope_cards.cards["tracks"].isEnabled()
+    assert form.scope_cards.cards["tracks"].isEnabled(), "it leads to Library"
     assert not form.compare_button.isEnabled()
     form.scope_cards.cards["folders"].button.click()  # a choice of its own
     assert form.compare_button.isEnabled() and form.chosen_roots() == roots
@@ -180,11 +180,11 @@ def test_synchronize_is_off_when_plex_already_matches(qtbot: Any, tmp_path: Path
     assert form.apply_button.isEnabled()
 
 
-def test_a_split_album_or_another_plex_artist_keeps_synchronize_on(
+def test_a_split_album_can_be_sent_and_another_plex_artist_is_listed(
     qtbot: Any, tmp_path: Path
 ) -> None:
-    """Review fix: the tags all match, but the sync would merge an album Plex splits and check
-    an artist Plex lists the tracks under. Both are listed and Synchronize stays on."""
+    """Review fix: the tags all match, but the sync would merge an album Plex splits: it can
+    be ticked. 0.9.10: an artist that Plex names itself is on a list of its own."""
 
     result: dict[str, object] = {
         "preview": {"comparisons": [{"source_path": "C:/Music/A.mp3", "status": "synchronized"}]},
@@ -209,10 +209,12 @@ def test_a_split_album_or_another_plex_artist_keeps_synchronize_on(
     model = form.table.model()
     assert [model.index(row, 1).data() for row in range(model.rowCount())] == [
         "Example Album",
-        "Example Band - One.mp3",
     ]
+    form.chips.buttons["plex_artist"].click()
+    assert [model.index(row, 1).data() for row in range(model.rowCount())] == ["Example Band"]
+    form.table.rows.tick_all(True)  # a merge has no Undo, so it never starts ticked
     assert form.apply_button.isEnabled()
-    assert form.summary.headline_label.text() == "3 tracks would change in Plex"
+    assert form.summary.headline_label.text() == "2 tracks would change in Plex"
     assert sync_review({"preview": {"comparisons": []}}).rows == ()
 
 
@@ -221,16 +223,13 @@ def test_the_confirmation_has_no_made_up_row_and_the_verified_line_no_zeros() ->
     assert sync_confirmation(sync_review({"preview": scope})).rows == ()
 
     verified = plex_sync.counts_line(2, 1, 0, 0)
-    assert verified == (
-        "Plex Sync verified · 2 direct updates · 1 root scan · 0 artwork refreshes · "
-        "0 library fallback scans"
-    )
+    assert verified == ("Plex Sync verified · 2 songs updated · 1 folder scanned")
     assert plex_sync.counts_line(1, 0, 1, 0, still=1, failed=2) == (
-        "Plex Sync finished, but 1 track still needs you · 1 direct update · 0 root scans · "
-        "1 artwork refresh · 0 library fallback scans · 2 request failures"
+        "Plex Sync finished, but 1 track still needs you · 1 song updated · "
+        "1 cover refreshed · 2 request failures"
     )
     assert plex_sync.counts_line(0, 0, 0, 0, failed=1).startswith(
-        "Plex Sync finished · 0 direct updates"
+        "Plex Sync finished · 0 songs updated"
     )
 
 
@@ -292,8 +291,9 @@ def test_the_plex_merges_declare_no_undo() -> None:
     assert albums.spec is not None and albums.spec.no_undo
 
 
-def test_a_restore_and_the_various_artists_repair_say_no_undo_in_view() -> None:
-    """Review fix: the page shows no Undo step for them, so their confirmations say why."""
+def test_a_restore_names_its_undo_and_the_various_artists_repair_says_it_has_none() -> None:
+    """Review fix: the page shows no Undo step for the repair, so its confirmation says why.
+    0.9.10: a restore has an Undo, and its confirmation says what that does."""
 
     from beatneat.ui.album_duplicates_tool import split_preview
     from beatneat.ui.backup_compare_tool import BackupCompareTool
@@ -306,17 +306,20 @@ def test_a_restore_and_the_various_artists_repair_say_no_undo_in_view() -> None:
     assert repair.spec.reversibility == msg.TOOL_PLEXPLAN_NO_UNDO()
 
     class Recovery:
-        def preview_recovery_restore(self, operation_ids: list[str]) -> dict[str, Any]:
+        def preview_recovery_restore(
+            self, operation_ids: list[str], retry_refused: bool
+        ) -> dict[str, Any]:
+            assert retry_refused  # the person asks for the file now
             return {
                 "confirmation_id": "c",
-                "restorable": [{"path": "C:/Music/Example Song.mp3"}],
+                "restorable": [{"path": "C:/Music/Example Song.mp3", "operation_id": "op-1"}],
                 "refused": [],
             }
 
     row = ToolRow("k", ("A",) * 4, "why", payload={"restore_operation_id": "op-1"})
     restore = BackupCompareTool().preview(Recovery(), [row])
-    assert restore.spec is not None and restore.spec.no_undo
-    assert restore.spec.reversibility == msg.TOOL_META_RESTORE_NO_UNDO()
+    assert restore.spec is not None and not restore.spec.no_undo
+    assert restore.spec.reversibility == msg.TOOL_META_RESTORE_UNDO_NOTE()
 
 
 # -- media servers and sidecars -----------------------------------------------------------------
@@ -360,7 +363,7 @@ def test_plex_music_sidecars_opens_and_says_that_its_setting_is_off(
 # -- Plex playlists ------------------------------------------------------------------------------
 
 
-def test_plex_playlists_says_when_the_selection_is_too_large(
+def test_plex_playlists_takes_more_than_500_selected_songs(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = MainWindow(_factory(tmp_path))
@@ -369,19 +372,13 @@ def test_plex_playlists_says_when_the_selection_is_too_large(
     monkeypatch.setattr(selection, "inventory_selection_count", lambda: 501)
     monkeypatch.setattr(window.track_menu_controller, "server_change_blocker", lambda _kind: None)
 
-    monkeypatch.setattr(selection, "selected_inventory_paths", _not_called)
-
+    paths = tuple(tmp_path / f"song-{n}.mp3" for n in range(501))
+    monkeypatch.setattr(selection, "selected_inventory_paths", lambda: paths)
     window.tools_wiring.open_plex_playlists()
-
-    # Review fix: the page opens on rules and says why there (it refused to open).
     page = window.tools_wiring._playlists_dialog
     assert page is not None
     page._first_read.stop()
-    assert page._paths == () and not page._from_selection and page.source.value() == "rules"
-    assert page.outcome.message_label.text() == msg.TOOL_PLAYLISTS_TOO_MANY(n=501)
-    # The first read keeps the line.
-    page._fill_lists({"recipes": [], "targets": [], "changes": []})
-    assert page.outcome.message_label.text() == msg.TOOL_PLAYLISTS_TOO_MANY(n=501)
+    assert page._paths == paths
 
 
 def _not_called() -> tuple[Path, ...]:

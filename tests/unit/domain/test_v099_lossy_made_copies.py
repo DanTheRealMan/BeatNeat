@@ -185,10 +185,16 @@ def test_between_a_file_and_its_own_source_the_source_wins(
     )
     for copies in permutations([source, made]):
         ranked = rules.rank_copies(copies, quality=quality, per_format_class=classes)
+        if integrity == "fail":  # 0.9.10: a source that no longer plays loses, and it waits
+            assert _kept(ranked) == {made.path}
+            assert ranked[1].deciding_stage == "integrity.playback"
+            held = rules.unproven_replacement(made, source, quality=quality)
+            assert held == "kept_copy_unmeasured"
+            continue
         assert _kept(ranked) == {source.path}
         assert ranked[1].decided_by == "origin"
-    if quality.detailed:
-        assert ranked[1].quality_reason == "this copy was made from the kept copy"
+        if quality.detailed:
+            assert ranked[1].quality_reason == "this copy was made from the kept copy"
 
 
 @pytest.mark.parametrize(("quality", "classes"), MODES, ids=MODE_IDS)

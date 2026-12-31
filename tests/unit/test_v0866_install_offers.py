@@ -20,6 +20,8 @@ def _desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace
     runner = Mock(busy=False)
     monkeypatch.setitem(sys.modules, "beatneat.ui.service_task", Mock(TaskRunner=lambda _: runner))
     box = Mock()
+    # The shared notice helper binds the box at import time.
+    monkeypatch.setattr("beatneat.ui.notices.QMessageBox", box)
     dialog = box.return_value
     apply, later = Mock(), Mock()
     dialog.addButton.side_effect = lambda _text, role: (

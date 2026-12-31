@@ -119,6 +119,7 @@ def test_the_catalog_names_exactly_the_dispatched_operations() -> None:
         "saved_cover_decisions",
         "selections",
         "source_removal_confirmation_id",
+        "use_history",
         # 0.8.65 verification: the preview's saved covers Keep this cover withdrew.
         "withdraw_saved_cover_decisions",
     )

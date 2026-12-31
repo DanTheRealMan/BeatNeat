@@ -36,7 +36,8 @@ from ipaddress import ip_address
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from sqlalchemy import text
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application.jriver_follow_up import (
     LABEL,
@@ -51,7 +52,9 @@ from beatneat.application.media_server_settings import (
     map_network_path,
     relative_media_server_parts,
 )
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.media_server_follow_up import HistoryRow
+from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.listener_history import stars_to_points
 from beatneat.providers.media_server_http import MediaServerRequestError
 from beatneat.providers.media_server_jriver import (
@@ -113,6 +116,20 @@ def inventory_folders(
                 continue
             folders.setdefault(str(Path(value).parent), set()).add(value)
     return dict(sorted(folders.items()))
+
+
+def discovery_samples(session: Session) -> list[str]:
+    """0.9.10: the files whose names may be asked for to find a server's folders: the library's
+    own, never a removed or a hidden file or one outside its folders."""
+
+    return list(
+        session.scalars(
+            select(InventoryRecordModel.path)
+            .where(*library_files(session))
+            .order_by(InventoryRecordModel.id)
+            .limit(200)
+        )
+    )
 
 
 def _mapping(local: str, mappings: Sequence[NetworkPathMapping]) -> NetworkPathMapping | None:
@@ -422,24 +439,31 @@ class JRiverLibrary:
         result["notes"] = notes
         return result
 
+    def _still_on(self, view: JRiverSettings) -> bool:
+        """0.9.10: whether Settings still name this address, and nobody switched the server off
+        since the Test began (one that isn't on yet can be tested)."""
+
+        try:
+            now = self._follow_up.view().connection
+        except (SQLAlchemyError, OSError, ValueError):
+            return False
+        return now.url == view.connection.url and (now.enabled or not view.connection.enabled)
+
     def _discover(self, client: JRiverClient, view: JRiverSettings) -> dict[str, Any] | None:
         pairs: list[tuple[str, str]] = []
         with self._factory() as session:
-            rows = session.execute(
-                text(
-                    "SELECT path FROM inventory_records WHERE status != 'unavailable' "
-                    "ORDER BY id LIMIT 200"
-                )
-            ).all()
+            paths = discovery_samples(session)
         seen: set[str] = set()
-        for (path,) in rows:
-            local_path = absolute_media_server_path(str(path))
+        for path in paths:
+            local_path = absolute_media_server_path(path)
             if local_path is None:
                 continue
             name = local_path.name
             if name.casefold() in seen or '"' in name:
                 continue
             seen.add(name.casefold())
+            if not self._still_on(view):
+                break
             try:
                 found = client.search(f"[Filename]={search_value(name)}")
             except (MediaServerRequestError, ValueError):
@@ -456,7 +480,7 @@ class JRiverLibrary:
                 if actual == expected:
                     matches.append(entry)
             if len(matches) == 1:
-                pairs.append((str(path), matches[0].filename))
+                pairs.append((path, matches[0].filename))
             if len(pairs) >= _DISCOVERY_SAMPLES or len(seen) >= 3 * _DISCOVERY_SAMPLES:
                 break
         with self._factory() as session:

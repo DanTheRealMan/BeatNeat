@@ -121,7 +121,12 @@ def test_batch_records_only_local_evidence_and_results_are_operation_bound(libra
     original = path.read_bytes()
     _enable(service, seeded)
     scope = {"scope": {"paths": [str(path)]}}
-    assert service.invoke("library.mood.batch.plan", scope) == {"total": 1, "potential_count": 1}
+    assert service.invoke("library.mood.batch.plan", scope) == {
+        "total": 1,
+        "potential_count": 1,
+        "out_of_reach_count": 0,
+        "gone_count": 0,
+    }
     run_id = service.invoke("library.mood.batch.measure", scope)["run_id"]
     service.operation_runs.wait(run_id, 15)
     run = service.get_operation_run(run_id)
@@ -369,7 +374,8 @@ def test_preview_stores_axes_at_the_current_source_and_preserves_existing_tags(l
     result = service.execute_mood(path, preview["confirmation_id"])
     carried = service.invoke("review.mood.get", {"track_id": preview["track_id"]})
     assert carried["source_sha256"] != choice["source_sha256"]
-    assert carried["review_id"] != choice["review_id"]
+    # The measurement moved along with BeatNeat's own tag write, so it keeps its review.
+    assert carried["review_id"] == choice["review_id"]
     assert carried["confirmed_energy"] == "Low"
     applied = path.read_bytes()
     assert applied != original
@@ -393,7 +399,7 @@ def test_mood_review_is_opt_in_for_low_confidence_and_corrections_are_exact(libr
     original = source.read_bytes()
     preview = service.preview_mood(source)
 
-    with pytest.raises(ValueError, match="low-confidence mood queue in Settings"):
+    with pytest.raises(ValueError, match="List unsure tracks under To confirm"):
         service.invoke("review.mood.list", {"low_confidence": True})
     service.update_settings({"mood_review_low_confidence": True})
     listing = service.invoke("review.mood.list", {"low_confidence": True})

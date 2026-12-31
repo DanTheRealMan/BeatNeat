@@ -7,7 +7,7 @@ ainsi sous Windows et sur les volumes SMB.
 « Appliquer » et « Application par lot » affichent les changements de chemin exacts. Les images
 du dossier peuvent suivre le seul morceau d’un dossier d’album reconnu ou un album entier qui
 rejoint un même dossier dans un seul aperçu d’application par lot. Si certains morceaux restent,
-le réglage **Paramètres > Tags et noms > File and folder names (Noms de fichiers et de dossiers) > Copy shared album images (Copier les images communes de l’album)**
+le réglage **Paramètres > Tags et noms > File and folder names (Noms de fichiers et de dossiers) > Copier les images d’album partagées**
 (activé par défaut) copie les images reconnues du recto, du verso et du disque à côté des morceaux
 déplacés s’ils vont dans le même dossier pour le même album. Un identifiant de parution identique
 ou la concordance de l’album et de l’artiste de l’album établit qu’il s’agit du même album.
@@ -95,7 +95,7 @@ Un dossier de bibliothèque que la recherche n’a pas pu parcourir ne bloque ja
 - Quand la recherche dans tous les dossiers (sans index des listes de lecture) atteint la
   limite d’entrées de répertoire, la ligne indique que la recherche s’est arrêtée prématurément
   et que les listes des dossiers non parcourus n’ont pas été vérifiées.
-- Si **Apply approved changes immediately (no confirmation window) (Appliquer immédiatement les modifications approuvées sans fenêtre de confirmation)**
+- Si **Appliquer immédiatement les modifications approuvées (sans fenêtre de confirmation)**
   est activé, la présence d’un tel dossier ne suffit pas à ouvrir la fenêtre de confirmation.
   La ligne de progression de Vérification et celle de l’application dans Activité le signalent.
 - Si un tel dossier apparaît ou disparaît entre la confirmation et l’écriture, par exemple

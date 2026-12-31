@@ -4,13 +4,16 @@
 
 **Tools** (`Ctrl+5`) is one list of every maintenance tool, with what needs you first. Every tool
 checks first and writes nothing until you apply. Most tools have [the new tool
-page](#the-new-tool-page), some use [five steps](#the-five-steps), and a few that only read use
-[three](#the-three-steps-of-tools-that-only-read).
+page](#the-new-tool-page). A few have a page of their own:
+[which page each tool has](#which-steps-each-tool-uses).
 
 When a running job holds an action, its tooltip or status message names the job. A read-only
 window names the process that holds writing. If the local server has not answered, choose
 **Check the server**. When it answers, you can choose
 [Take over writing…](automation-server.md#taking-over-writing-from-the-server).
+Integrity check, Audio leveling, BPM and key, Mood, Trim and Format conversion save their
+readings or plans. In a read-only window their start buttons stay off. If offered, use
+**Switch this window to writing** before starting.
 
 ## Library check-up
 
@@ -29,6 +32,8 @@ when. **Review** opens that tool, and Back there returns to the check-up.
 - **out of date**: files changed after that check, or the tool did its work since. **Check this
   again** opens the tool and checks again. A tool that waits for you before it checks has **Open**
   instead.
+- **Check again** as a tool's result: its saved number counted other files, for example because you
+  added or removed a folder or changed the junk genres. It is not shown any more.
 - **Files changed since this check**: the number of files added, changed or removed since the
   last whole check-up.
 - **Suggestion**: the newest accuracy report says the confidence model fell behind. **Preview
@@ -81,7 +86,7 @@ It saves what it finds and changes neither music nor Plex. **Deep check…** ask
 says:
 
 - how many tracks it reads from start to end and how many covers;
-- how many backup folders it compares;
+- how many recovery folders it compares;
 - where it runs: in this window, or on the background server;
 - how long the reading takes at the speed of the last deep check, when that is known.
 
@@ -109,7 +114,7 @@ something to do is open when you arrive. **Collapse all groups** folds them all.
 | **Plex** | [Plex playlists](plex.md#rule-based-plex-playlists), [Plex music sidecars](plex.md#plex-music-sidecars). After Plex setup, this group also shows [Sync to Plex](plex.md#connect-to-plex), [Plex artist items](plex.md#plex-artist-items), [Duplicate albums](plex.md#duplicate-albums-under-one-artist) and [Plex playlist repeats](plex.md#repeated-tracks-in-plex-playlists). |
 | **Other media servers** | [Media servers](media-servers.md#the-media-servers-tool) (Jellyfin, Emby, Navidrome, Lidarr, Kodi and JRiver). |
 | **Tags and names** | Artist names, Release IDs, Credits, Copied comments, Genres, Research, Missing albums, Give back lost approvals, Check matched tracks against MusicBrainz, Folder artwork, Write a cover, Read cover facts. |
-| **Audio files** | Duplicates, Fingerprint look-alikes, Integrity audit, Check files again, Files that changed by themselves, Full decode check, Audio leveling, Trim song starts and ends, BPM and key, Mood, Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers, Format conversion, Files named as another format, Compare with backup copies. |
+| **Audio files** | Duplicates, Fingerprint look-alikes, [Integrity check](#integrity-check), Files that changed by themselves, Full decode check, Audio leveling, Trim song starts and ends, BPM and key, Mood, [Repair files](#repair-files), Format conversion, Files named as another format, Compare with backup copies. |
 
 Each row shows a tool's name, one line of what it does, and:
 
@@ -120,8 +125,13 @@ Each row shows a tool's name, one line of what it does, and:
 
 Click a row to open the tool. The up and down arrow keys go through the list and Enter opens.
 
-**Give back lost approvals** is in the list only while an approval waits there. The
-search always finds it.
+**Give back lost approvals** stays in the list after Undo. Its badge shows how many
+approvals are waiting. In **Release IDs**, **Credits** and **Copied comments**, check
+the folder name and drive if BeatNeat cannot open the folder you chose.
+BeatNeat first checks its earlier writes to find which files to compare. If none of the
+selected files has an earlier write, the tool lists up to 200 names without offering a repair.
+You can cancel while it reads those records. The **Release IDs** question shows which album the IDs
+belong to now and after the repair. Open the details to compare the IDs and other fields.
 
 ### Filter the list
 
@@ -134,16 +144,23 @@ The buttons above the groups show a part of the list, each with its number of to
 
 ### Find a tool
 
-Press **Ctrl+K** and type a name or a task, such as *bpm* or *loudness tags*. Enter opens the first
-result, the arrow keys choose another and Esc shows the whole list again. When nothing matches,
-the page suggests the closest tools and searches Help for your words. Enter opens the closest tool
-when there is only one.
+Press **Ctrl+K** on any page and type a name or a task, such as *bpm* or *loudness tags*. Enter
+opens the first result, the arrow keys choose another and Esc shows the whole list again. When
+nothing matches, the page suggests the closest tools and searches Help for your words. Enter opens
+the closest tool when there is only one. While a tool is open, choose **Tools** again in
+the side menu to return to the list.
 
 ### While a tool runs
 
 A line above the list names the tool that runs and how far it is. Its button goes back to the
 tool. One tool runs at a time. A tool you open meanwhile opens when the running one finishes; choose
 **Don't wait** to stop waiting.
+
+For a change that must cover a whole list, use **Choose the whole list** or **Clear the
+choice**. You still see the proposed changes before you confirm. If the tool starts a
+server job, wait for the result on the page or look in Activity. The tool checks the
+whole list again after the server reports completion. A cancelled update can leave changes
+behind. Check again to see what went through.
 
 ### What a badge says
 
@@ -175,11 +192,19 @@ other tools appear after that.
 
 ### Notes on some tools
 
+When you choose **Selected in Library**, the Scope step in Genres, Read cover facts and
+Check matched tracks against MusicBrainz shows how many tracks you selected. The cover
+tool reads those tracks again, even if they already have cover facts. MusicBrainz checks
+only selected tracks that have a match and meet the age you chose.
+
 **Read cover facts** and **Full decode check** show the scope, read progress and results on
-the Tools page. The Integrity audit also has three steps and checks up to 256 selected tracks.
-A running cover read or decode continues when you return to Library or Home. Pause, Continue
+the Tools page. A running cover read or decode continues when you return to Library or Home. Pause, Continue
 and Cancel remain available when you reopen the tool. In the Full decode check results, **Replace
 from backup…** opens its own exact preview and confirmation for the selected damaged files.
+
+An old name still finds its tool. **Integrity check** and **Check files again** are now
+[Integrity check](#integrity-check). **Repair final frames**, **Repair MP3 duration headers**,
+**Repair FLAC files** and **Repair MP4 containers** are now [Repair files](#repair-files).
 
 Search for **Loudness tags** to open **Audio leveling** with **Tags only** selected. Search for
 **Sync a folder to Plex** to find [**Sync to Plex**](#sync-to-plex). The earlier Library shortcuts
@@ -201,7 +226,7 @@ and cleans the library. **JRiver** repairs the playlist places of removed copies
 nothing, and music files stay as they are. See [The Media servers
 tool](media-servers.md#the-media-servers-tool).
 
-**Duplicates > More > Fingerprint look-alikes** opens the Tools page with **Back to Duplicates**.
+**Duplicates > More > Fingerprint look-alikes** opens the tool's page with **Back to Duplicates**.
 Click **Duplicates** in Tools, or use the Library's **More** menu, to see the groups and patterns.
 
 Right-click a result whose row is a file (Release IDs, Credits, Copied comments) to play it, open
@@ -234,8 +259,8 @@ one way, following the genre settings (Settings > Tags and names > Genres).
 - **Read every genre** appears when an older version read only the first genre of some tracks. Do
   it first: the check finds more.
 - **What the check left out** is counted below the result: tracks that could not be read at the last
-  scan, tracks without a genre when your settings leave them out, and questions that MusicBrainz did
-  not answer. "Every genre already follows the rules" appears only when nothing was left out.
+  scan or were not there, tracks without a genre when your settings leave them out, and questions that
+  MusicBrainz did not answer. "Every genre already follows the rules" appears only when nothing was left out.
 
 ### Decide by group
 
@@ -261,13 +286,20 @@ and where the genres come from. Only kinds that hold a track get a card:
   backup** (the tags of the file's first backup) or a **mirror copy** (Genre repair: mirror
   folders), in the order of **Genre repair: sources**.
 - **Genres from** shows and repairs the tracks of one source only. Ticks of the groups it hides stay.
-- The bar says how many tracks are ticked, how much space their backups need and how much is free.
-- **Genre rules in Settings** opens the settings below.
+- The bar shows how much space backups need and how much room the drive or the recovery
+  folder limit allows, whichever is smaller.
+- **Genre rules in Settings** opens **Junk genres** or the rule for ordering genres,
+  depending on which check you chose.
 
 ### Look at a group
 
 **Look at** lists the tracks of a group in pages. The pane beside them shows the genres now and
 after, the source and its evidence.
+
+In a ticked group, clear a track's tick to leave it out of the repair. Check the number
+of tracks and the names in the question. After the repair, **Written** marks the songs
+that changed and **Current genres** shows what was saved. The Undo question identifies
+the batch by time, number of files and the first few songs.
 
 - **Genres this track gets** holds the genres in order. The first is the main genre. The arrows
   move a genre, and the cross leaves it out.
@@ -296,7 +328,8 @@ after, the source and its evidence.
 - **The next group** needs no new check. Only the groups you repaired wait for one; the others keep
   their ticks and your choices. A repair reads every track again before it asks. After its Undo a
   group is ready again, without a tick.
-- **Plex** follows the repairs when it is set up.
+- **Plex** updates after each batch when enabled. During that wait the page and Activity
+  show how long Plex has taken. Once the last group is done, check again to see what remains.
 - **Back to Tools** leaves a running repair in the activity strip. Closing BeatNeat pauses it after
   its batch.
 - **A window that only reads** can look at the groups and their tracks. **Check** and **Repair**
@@ -376,89 +409,9 @@ track tagged Rock and Blues that was written for its title came out with Rock al
 - They are repaired like every other group: one confirmation, a verified backup and
   **Undo**. The automation operation `library.genres.loss_audit` lists them on their own.
 
-## The five steps
-
-Compare with backup copies, Audio leveling, Format conversion, BPM and key and the file repairs open
-in Tools as five steps, with a step indicator that shows where you are. Most other tools have the
-[new page](#the-new-tool-page) instead.
-
-1. **Audit.** Only reads; nothing is written. A check that keeps what it finds in BeatNeat's
-   database (the audio repairs) says so instead; it still changes no file. The line beside it
-   says when it ran and what it read. **Cancel…** ends it. On a paused audit, **Audit** asks
-   **Continue from N of M** or **Start over**.
-   A paused or stopped audit keeps what it found and says so, and
-   **Continue** goes on where it ended; **Audit again** starts over (it asks first).
-
-   The job bar and activity strip show the tool's name, its progress against the counted
-   scope and its estimated time left. Choose **Pause**, **Continue** or **Cancel…** in either
-   place when the tool supports that control. A verified write finishes at its next safe boundary.
-2. **Review results.** A table of what the audit found, with **Why this** for each row. Check the
-   rows to change. A row that needs your choice (an unverified release) stays unchecked until you
-   decide. Where a row has other values, **Use another value…** saves which one it uses at once,
-   which writes no file, and audits again.
-3. **Preview.** Plans exactly the checked rows and writes nothing. A file that changed since the
-   audit, or that the write would refuse, is listed as left out. This step remains highlighted
-   while you check the preview. The bottom bar puts the next action next to the selection count.
-   A tool's preview can have a limit: **Preview** then counts only the first ones, and the bottom
-   bar says how many wait for the next preview.
-4. **Apply…** becomes available after an exact preview. If the checked rows, filters or options
-   change, **Apply…** stays in view, off, and its tooltip says to preview again. Typing in a box
-   that only narrows the listed rows changes nothing unless it hides a checked row. The Review
-   confirmation shows problems first, then each change
-   before and after, how it is done, and the amber button named for the action. The write uses
-   the tool's own transaction: a verified backup, a staged and
-   verified copy, the journal and Undo.
-5. **Undo if needed.** **Undo…** restores the files from their verified backups after the same
-   confirmation. It stays in view while you make a new preview. The change and its Undo also
-   appear in [Activity](activity-undo-and-recovery.md#activity).
-
-   Compare with backup copies shows no Undo step: a restore has no Undo of its own, and its
-   confirmation says so in view, above **How this is done**. Kodi's Clean in **Media servers**
-   can't be undone either: its page says so in red, and its confirmation asks you to tick that you
-   know. **Refresh servers** there has no confirmation: it sends refresh requests, which change no
-   file.
-
-In a read-only window, where another program writes, the steps that write (**Preview**,
-**Apply…**, **Undo…**, **Use another value…** and the **More** actions that save or change
-something) say who writes now and ask **Switch this window to writing?**. When the automation
-server writes, they run on it without asking. The actions that only read (**Show the merge
-journal**, Missing albums' **Use this artist** and
-**Export as CSV…**) run in a read-only window too.
-
-A tool can also have, on the same page:
-
-- **filters** above the results. The audit reads them, so they apply when you audit (Enter in a
-  text box audits);
-- page controls for results already read. A column heading sorts all loaded results across
-  pages. When **Next** reaches the end of the loaded rows, choose **Read more results** if
-  another batch is available. When a tool reaches its audit limit, **Last** explains why
-  there is no reachable last page;
-- **options** above the results. An option changed after a preview turns **Apply…** off until you
-  preview again;
-- **More** in the footer: the tool's other actions. An action
-  that writes is drawn in amber after a line and plans first, then asks with the same
-  confirmation before anything changes;
-- the selected row in full beside the results (every spelling and Plex item of an artist,
-  or a file's values), and the **Results** tab, what
-  each step read or wrote (every renamed file, merged Plex artist or failed file).
-
-Before the first audit, the empty results table explains what **Audit** in the bottom bar does.
-It names only what that tool reads: Plex only for a tool that reads Plex. A repair opened without
-files says how to choose them instead.
-After an audit, it describes what the audit found and read. If a filter hides all results, use
-**Clear the filter** to see them again: a text box is emptied and a list goes back to its first
-choice. A list filter has its name beside it.
-
-**More about this tool** opens the tool's Help topic. No tool on the page keeps a window of its
-own any more: every option of the retired windows is on the page.
-
-One tool runs at a time. While a tool audits, previews, writes or stops, **Open** on another tool
-keeps the running tool on the page with a line that says the other one opens when it is done (and
-that **Pause** or **Cancel…** ends an audit sooner; a write is never cut off); the other tool then
-opens by itself. **Back to Tools** cancels that wait.
-
 ## The new tool page
 
+Each tool on it says what it checks, shows what it found, and asks once before it changes anything.
 These tools have it:
 
 - **Plex:** all six, [Sync to Plex](#sync-to-plex), Plex playlists, Plex music sidecars, [Plex artist
@@ -467,13 +420,17 @@ These tools have it:
 - **Other media servers:** [Media servers](media-servers.md#the-media-servers-tool).
 - **Tags and names:** all twelve, such as [Artist names](plex.md#one-spelling-per-artist),
   [Genres](#genres), [Folder artwork](#folder-artwork), Release IDs, Research and Write a cover.
-- **Audio files:** Full decode check and Files named as another format.
+- **Audio files:** [Audio leveling](#audio-leveling), [BPM and
+  key](#tempo-and-initial-key-estimates), [Mood](#mood), [Repair files](#repair-files),
+  [Fingerprint look-alikes](duplicates.md#fingerprint-look-alikes), [Compare with backup
+  copies](#compare-with-backup-copies), Full decode check and Files named as another format.
 
-The page has one step fewer to click: there is no separate **Preview**.
+There is no separate **Preview**: **Apply…** shows every change before it asks.
 
 1. **Scope.** Choose what to look at, for example a folder.
 2. **Check.** Reads and lists what it finds. The line above the results says when it ran and what
-   it read. **Pause**, **Continue** and **Cancel…** work as in the five steps.
+   it read. **Pause**, **Continue** and **Cancel…** stand beside it, on the job bar and on the
+   activity strip, where the tool can do that. A paused check keeps what it found.
 3. **Review.** The buttons above the table (**To repair 9**, **Already right 200**) show one kind
    of result at a time, each with its count. The table shows what changes. Select a row to see
    why, beside the table. Tick the rows you want.
@@ -485,19 +442,43 @@ The page has one step fewer to click: there is no separate **Preview**.
    Its question says so, and you confirm that you know. The question before an **Undo…** lists
    what goes back, when the page knows all of it.
 
+For file changes such as repairs, trimming and filling mood or BPM and key tags, the question
+names the first five files. Choose **Show all files** to see a longer list with the folders.
+Afterwards the names on the result card are the files that changed. A file left out of a
+change or an Undo is separate. If the list changes while you are deciding whether to undo
+a batch of tags, choose Undo again to check the new list.
+
 - **Amber** marks everything that changes something outside BeatNeat's own records: your files,
   Plex or a media server. Everything else is indigo. The labels beside the tool's name say what it
   changes.
-- Up to 256 files, artists or albums change in one go. Apply says how many wait for the next one.
-  Artist names takes 64 artists. Genres repairs every ticked group in batches.
+- Repairs to credits, copied comments, release IDs and files named as another format take
+  all the files you ticked. For more than 256 files, choose **Full file backup**. Check the
+  complete list and confirm once. If a part stops, check the remaining files again.
+  **Undo** on the tool page restores the completed parts together. In Activity, undo each
+  part separately, starting with the newest.
+- Artist names takes 64 artists. Genres repairs every ticked group in batches.
 - After **Apply…** or **Undo…** only what it changed is read again, so the next ones are ready at
   once. The line above the results says how many changed since the check.
 - A row that **Apply…** did not change comes back without its tick. Select it to see why. Tick it
   again if you still want it.
 - When you stop a check, **Review** says **Not finished**. The rows listed so far stay.
+- **What you name is listed.** In the tools that compare names, tags or files, type a name, select
+  tracks, or choose a folder with up to 200 songs. The list then starts at **All**, with a line for
+  each:
+  - what needs something, as usual;
+  - what is right, with a green check mark;
+  - what BeatNeat can't find, with the reason. The pane beside it offers names that look like the
+    one you typed.
+- **A folder that isn't there** is named, for example "`D:\Music\Old` isn't there". Check its name,
+  and whether its drive is connected.
 - **2 not checked** means that BeatNeat got no answer for two of them: a drive was away, or a file
   could not be read. **3 can't be put right here** were checked and are not right, but this tool
   can't repair them. **Show only what is left open** lists them with the reason.
+- When a drive or a shared folder was away at the last scan, the page says how many of its songs the
+  check can't see, before you start and in the result. No tool calls everything right then. Connect
+  the drive, scan, and check again.
+- **1 file is no longer there** counts files that you deleted or moved. There is nothing to do for
+  them.
 - When you choose another folder or option after a check, the results are out of date and
   **Apply…** is off. Choose **Check again**, or go back to what you had checked.
 - A ticked row that another button or a filter hides is not applied. Artist names applies it too:
@@ -505,115 +486,199 @@ The page has one step fewer to click: there is no separate **Preview**.
 - In a read-only window a line says who writes now. **Apply…** asks to switch before it plans.
 - **With the keyboard:** Tab goes down the page from part to part, through the results to
   **Apply…**. The arrow keys move inside the results, the buttons above them and the scope cards.
-  Space ticks a row.
+  Space ticks a row. After a check the focus is on the results, after Apply and Undo on the
+  sentence that says how it ended. When you went elsewhere meanwhile, it stays where you are and a
+  screen reader says the result.
 
 **A tool whose results wait in Review** (Research, Check matched tracks against MusicBrainz) has
 three of these steps: Scope, Check and Review.
 
 - A card says how many proposals wait in Review and what they change: how many titles, artist
   credits, albums and release dates, each with an example.
-- **Open 9 in Review** shows exactly those proposals. Nothing is written until you approve them
-  there.
+- **Open 9 in Review** shows those proposals under **To decide**. Research lists results
+  from previous runs separately under **From earlier runs**. You can make missing fingerprints
+  before starting. During the cancellation question the next lookup waits for your answer.
 
-## The three steps of tools that only read
+### More on every tool page
 
-A tool that writes nothing has no preview to check, no change to confirm and nothing to undo.
-It uses three steps on the same step indicator, in the same colours and words:
+- **More** beside the buttons holds the tool's other actions. One that writes stands in amber after a
+  line. It shows what it will do and asks first.
+- **More about this tool** opens its page in Help.
+- **In a read-only window** you can still check, and run the actions that only read, such as **Show
+  earlier merges**, Missing albums' **Use this artist** and **Export as CSV…**. When the background
+  server writes, the changes go through it and nothing asks you to switch.
+- **One tool runs at a time.** When you open another one, a line says that it opens as soon as the
+  first is done. **Pause** or **Cancel…** ends a check sooner; a write is never cut off. **Back to
+  Tools** ends the wait.
+- **When nothing is listed,** the page says what it looked at. If a filter hides the rows, **Clear the
+  filter** shows them again.
+- **No Undo.** Kodi's Clean in **Media servers** can't be undone. Its page says so in red, and its
+  confirmation asks you to tick that you know. **Refresh servers** there asks nothing, because it
+  changes no file.
 
-1. **Choose what to check.** Pick the tracks, files or options to read.
-2. **Run.** The tool reads. **Pause**, **Continue** and **Cancel…** work as in the five steps,
-   and the job bar shows the progress and the time left.
-3. **Results.** What the tool found, with the selected row in full. **Run again** reads again.
+### Tools that measure first
 
-The **Integrity audit** shows these three steps. It
-reads the tracks selected in Library and records the findings, so its page says that it keeps
-what it finds (it changes no file). **Pause** keeps the completed
-results, and **Continue** checks the rest. With a verified automation writer, progress
-and controls update between groups of up to 16 tracks.
+If BeatNeat cannot start FFmpeg, choose it under **Settings > Audio and formats > Formats
+and conversion**. Keep FFprobe in the same folder as FFmpeg. For a paused measurement,
+choose **Continue** after correcting the setting.
+
+[Audio leveling](#audio-leveling) and [BPM and key](#tempo-and-initial-key-estimates) listen to
+your songs before they can suggest anything:
+
+- The settings stand on the left, the readings on the right. **Measure** starts, and the list
+  fills while it runs. Measuring changes no file.
+- The readings are kept. Another choice, for example another target, sorts them anew at once.
+  When a choice does need a new measurement, the page says so and **Apply…** waits.
+- After measuring, the settings fold into one line. **Change…** opens them again.
+- The line above the list says when the songs were measured, and names what was not: "2 could not
+  be read · 1 changed since the last scan". **Nothing found** stands there only when every chosen
+  song was measured and nothing is left to do.
+- **Could not be reached** counts the songs whose drive or folder did not answer at the last scan.
+  The page names them before you measure and after. Connect the drive, scan and measure again. Files
+  that are no longer there stand in the same line, and there is nothing to do for them.
+- Choose other tracks and **Apply…** waits until you measure them, or go back to the tracks in the
+  list.
+- **Show the last readings** brings back the last finished measurement, also after a restart.
+- When Apply ends early, the page asks BeatNeat's record of the write. It shows what was written,
+  with **Undo…**, and **View in Activity**. A song that was left out loses its tick and says why.
+- A song whose change stopped in the middle is **in doubt**: it counts neither as written nor as
+  left out. The page says why, and where its original is when BeatNeat knows it. In Audio leveling
+  **Undo…** takes such a song too. For BPM and key, and Mood, look in Activity.
+- **Play** in the pane plays the selected track in BeatNeat's own player.
+- What was written stands under **Written**. **Undo…** restores all of it or, in the pane, one
+  track. Activity can undo it later.
 
 ## Which steps each tool uses
 
-| Tool | In Tools |
+| Tool | Its page |
 |---|---|
 | Release IDs, Artist names, Genres, Plex artist items, Duplicate albums, Plex playlist repeats | [The new tool page](#the-new-tool-page). |
+| Fingerprint look-alikes | [The new tool page](#the-new-tool-page), with the copies of a group [side by side](duplicates.md#fingerprint-look-alikes). |
 | Credits, Copied comments | [The new tool page](#the-new-tool-page), for [what earlier writes changed](review-and-apply.md#credits-and-comment-frames-that-earlier-writes-changed). |
 | Files named as another format | [The new tool page](#the-new-tool-page): [a new extension for each file](#files-named-as-another-format). |
 | Give back lost approvals | [The new tool page](#the-new-tool-page): [the files a failed Apply put back](#give-back-lost-approvals). Only BeatNeat's records change. |
-| Compare with backup copies | The five steps above. |
+| Compare with backup copies | [The new tool page](#the-new-tool-page), with [the answer first](#compare-with-backup-copies): what is missing, by album. |
 | Folder artwork | [The new tool page](#the-new-tool-page): [compares current and proposed covers](#folder-artwork), previews approved changes and repairs shared Plex posters. |
 | Write a cover | [The new tool page](#the-new-tool-page): [reviews each album's cover](review-and-apply.md#cover-only-0771), previews the selected tracks and writes the confirmed batch. |
 | Research | [The new tool page](#the-new-tool-page): which tracks, the research, then [what it found](identification-and-research.md#research-selected-tracks) with the way to Review. |
-| Missing albums | [The new tool page](#the-new-tool-page), without Apply: the artist and filters, the discography read from MusicBrainz, then [what your Library lacks](#missing-albums), with **Export as CSV…**. |
-| Audio leveling | A [five-step workflow](#audio-leveling) with separate measurement and Apply runs. |
-| Trim song starts and ends | One page: [look, listen, trim](#trim-song-starts-and-ends), with a preview, a confirmation and Undo. |
-| Format conversion | A [five-step workflow](review-and-apply.md#format-conversion) that includes the WAV and Shorten preset. |
+| Missing albums | [The new tool page](#the-new-tool-page), without Apply: the artist and filters, the discography read from MusicBrainz, then [what your library lacks](#missing-albums), with **Export as CSV…**. |
+| Audio leveling, BPM and key | [The new tool page](#the-new-tool-page), with the [settings beside the readings](#tools-that-measure-first). |
+| Mood | [The new tool page](#the-new-tool-page), as a [list or a map](#list-or-map). |
+| Trim song starts and ends | One page: [look, listen to one song after the other, trim](#trim-song-starts-and-ends), with a confirmation and Undo. |
+| Format conversion | One page: [a recipe, its plan, the conversion](review-and-apply.md#format-conversion), with ready-made recipes, a confirmation and Undo. |
 | Plex playlists, Plex music sidecars | [The new tool page](#the-new-tool-page), for one [playlist](plex.md#rule-based-plex-playlists) or the selected track's [folder](plex.md#plex-music-sidecars). |
 | Media servers | [The new tool page](#the-new-tool-page) with [a tab per server](media-servers.md#the-media-servers-tool). |
-| BPM and key | A [five-step workflow](#tempo-and-initial-key-estimates) that measures, then previews and writes the tags. |
-| Sync to Plex | [The new tool page](#the-new-tool-page): [compare, tick the tracks, update Plex](#sync-to-plex). |
-| Integrity audit | **Open** shows the captured Library selection, the audit and the results. |
-| Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers | **Open** shows the selected Library tracks. Audit, review the results, preview and confirm the repair. Undo restores the verified original. See [Repair MP4 containers](#repair-mp4-containers). |
-| Check files again | **Open** shows [Check files again](#check-files-again) in the three-step read-only workflow. |
-| Files that changed by themselves | **Open** shows [earlier records and differences](#files-that-changed-by-themselves). A comparison starts only when you ask. |
+| Sync to Plex | [The new tool page](#the-new-tool-page): [compare, tick the changes, update Plex](#sync-to-plex). |
+| Integrity check | One page: [choose the files, check them, see what needs a look](#integrity-check). No file changes. |
+| Repair files | [The new tool page](#the-new-tool-page): [four repairs in one check](#repair-files). |
+| Files that changed by themselves | [One page](#files-that-changed-by-themselves) with three steps: Scope, Check and Review. A check starts only when you ask. |
 | Read cover facts | [The new tool page](#the-new-tool-page), without Apply: how many tracks have [cover facts](#read-cover-facts), one button that reads the rest, then the albums they flag. |
 | Check matched tracks against MusicBrainz | [The new tool page](#the-new-tool-page): how old a match must be, [the check](#check-matched-tracks-against-musicbrainz), then the way to Review. |
-| Full decode check | [The new tool page](#the-new-tool-page), without Apply: [which files](#full-decode-check), the check, then what it found, with **Replace from backup…** for a damaged file and its Undo. |
+| Full decode check | Choose [which files](#full-decode-check) to check and review the results. The check reads only. **Replace from backup…** changes files after you confirm and has Undo. |
 | Loudness tags | **Open** uses the Library selection in the [ReplayGain audit and tag window](scanning-and-the-library.md#playback-loudness-tags). |
 
-When the desktop is read-only and connected to a verified automation writer, the three repair
-tools use that writer for the preview, confirmed Apply and receipt Undo. If the writer changes,
-reopen the tool to prepare a fresh repair preview. Saved repair receipts remain in Activity.
+When the desktop is read-only and connected to a verified automation writer, Repair files uses
+that writer for its plan, the repairs and Undo. Each is a job on the server, however long it
+takes. If the writer changes, choose **Repair** again.
+
 Use Tab to move through the controls, Enter to activate a focused workflow button, and Escape
 to return to the tool list or the workspace you opened the tool from.
 
 **Duplicates > More** opens Broken albums, Repair playlists and the shortcut to **Tools > Audio
 files > Fingerprint look-alikes**. **Back to Duplicates** returns to the copy comparison.
+If tracks have no fingerprints yet, select them in Library and choose **Fingerprint selected
+files**. Then check again. A check that compared no tracks cannot rule out copies.
 
 ## Sync to Plex
 
 Shows in Plex what your files say. Only Plex changes, and a sync has no Undo.
 
-1. **Scope.** Choose **Selected tracks**, **Folders in Scan Scope** or **Whole library**. Each says
-   how many tracks it holds; one comparison takes up to 100,000.
-   - The page opens on the tracks selected in Library. With none selected, nothing is chosen and
-     **Compare** waits for you.
-   - **Whole library** is there when Scan Scope has only some of your folders selected.
+1. **Scope.** Choose **Selected tracks** or **All scanned folders**. The card names the folders and
+   says how many tracks they hold; there is no limit.
+   - The tracks are listed at once, each with its file and "Not compared yet".
+   - The page opens on the tracks selected in Library. With none selected, **Selected tracks** leads
+     you to Library with **Choose tracks in Library**.
+   - **Folders chosen in Library** is there too when you chose only some of your folders there.
+   - What you chose last stays chosen until you close BeatNeat.
 2. **Check.** **Compare** reads your files and Plex. It changes nothing, so it also runs in a
    read-only window. **Pause**, **Continue** and **Cancel…** work as in the other tools.
+   - Up to 2,000 tracks are compared as soon as you choose them. For more, choose **Compare**. The
+     page says how long it takes once it has measured a comparison.
+   - BeatNeat compares large selections in parts. What a part finds is listed at once. When you
+     cancel, the list keeps it: update Plex with it, or choose **Compare the other 12,000 tracks**.
 3. **Review.** Every change has a row: the field, the value in your file, in Plex now, and after
-   the sync. The buttons above the list show one kind at a time; **All changes** leaves out what
-   Plex keeps and what was not compared.
-4. **Apply.** **Update Plex for 12 tracks…** updates the ticked tracks, after one confirmation
-   that lists every change. **Pause** ends after the current request; **Continue** compares again.
-5. **Done.** Reads Plex back and says how many tracks it shows as your files say. The list then
-   holds only the files that need you, each with its reason and the next step.
+   the sync. The buttons above the list show one kind at a time, with its number:
+   - **Would change**: what the sync can change.
+   - **Matches**: the tracks that Plex already shows as your files say.
+   - **Not compared yet** and **Not in Plex yet**, and one button for each field.
+4. **Apply.** Every change starts ticked except merging a split album. Untick any change
+   you want to skip.
+   **Update Plex for 12 tracks…** asks once. A track counts once even if you chose several fields.
+   **Pause** stops after the current request. **Continue** compares again.
+   - A completed comparison can scan whole folders. If you stopped a
+     comparison early, or the background server sends the changes in parts, BeatNeat checks
+     each part again before sending it. When Plex scans a folder to find a new song,
+     BeatNeat may also check nearby songs. It sends only the changes chosen for this part.
+     If the list keeps changing, BeatNeat tries twice more, then skips the changes it
+     could not confirm. Compare again to review them.
+5. **Done.** The result counts each chosen track once, even with several changes. If Plex
+   confirms only some tracks, you see how many out of the number you chose.
+   BeatNeat lists which changes it checked in Plex, which it sent but could not
+   confirm and which it did not send. **Skipped** marks differences left out of the update,
+   even on a song Plex read while scanning the folder. Choose **Compare again** to see the
+   current values.
 
 In the list:
 
-- A tick stands for a whole track. An update always sends all of its changes together.
+- Each tick chooses one change. You can send a title and leave the date in Plex alone.
+  BeatNeat checks the unticked differences on those tracks too. If Plex changed one or
+  BeatNeat could not check it, the result names the field. Compare again to see the latest values.
 - **Cover**: Plex has one cover for an album. The tracks with a cover change for the same album are
-  ticked together, and the update changes the cover of the whole album.
+  ticked together. Before sending the cover, BeatNeat checks that the song is still on the
+  album you chose. If the song moved or Plex cannot confirm the album, compare again.
+- **Has another cover**: the files of an album carry several covers. One of them is the album's:
+  the one in the folder's cover file (`cover.jpg`), else the one that most files carry, else the
+  one that Plex shows. A file with another cover is named here and never sent, so the next
+  comparison finds nothing. **Write a cover** and **Open Folder artwork** give the album one cover.
 - **Album** and **Album artist**: Plex moves the track to another album. When Plex already shows that
   album, the row says "joins the album Paper Moons already in Plex".
+  - Plex makes a new album for each song that moves. BeatNeat then puts the album back together,
+    and the result says so. The songs join an album that was already in Plex only when their rows
+    say it. If Plex has several albums of that name, the rows name none and the songs stay apart.
+  - A song that Plex lists only after you compared is updated, but joins no album. The result says
+    when Plex keeps it in an album of its own. Compare again to put it with its album.
+  - BeatNeat merges only songs of one date. When the dates differ or are missing, the result says
+    so. Give the songs of the album one date, then compare again.
+  - Plex needs both values for a move. If Album Artist has to wait, the preview shows that Album
+    stays in Plex too. You can still send the other changes on that track.
   - When only some tracks of an album get another album or album artist, Plex shows the album apart.
     The bar and the confirmation warn you.
 - **Not in Plex yet**: Plex scans the folder first, then the track is updated.
+  Plex may read other songs in that folder again. The question names unticked fields at risk.
+  BeatNeat never asks Plex to refresh the whole artist during a reviewed sync.
   - For folders or the whole library, Plex scans every folder only when every change is ticked.
     Otherwise it scans only the folders of new tracks. The confirmation says how many.
 - **Split album**: Plex shows one album as several, and the sync merges them (unless
   **Settings > Plex and media servers > Sync > Album containers a sync split** is off).
   - Plex has no Undo for a merge, so these rows never start ticked.
-  - The album's tracks are ticked together: an update of them also merges the album.
+  - You can update the songs and leave the album split. Select the split row to see its tracks.
   - An album also counts as split when only its dates in Plex differ. The sync corrects the dates
     first and can merge the album then.
-- **Plex artist**: Plex lists the track under another artist. The sync checks it after the update
-  and repairs it when it safely can.
+- **Needs Plex artist items**: Plex shows this artist under a name of its own. A sync can't change
+  that, so it is listed once, has no tick and is not waited for. **Open Plex artist items** opens
+  the tool that can.
+  - For another changed album artist, Plex's online match can still pick a wrong name after the
+    update. BeatNeat then takes that match off; the confirmation says so.
 - **Kept in Plex**: what the sync leaves alone, for example a value your file does not have. These
   rows have no tick.
-- **Not compared**: what the comparison got no answer about, each with its reason. These rows have
+- **Not compared yet**: what the comparison got no answer about, each with its reason. These rows have
   no tick either. The headline counts them.
-  - The last scan could not read the file, or did not find it, or it was not scanned yet.
-  - The cover in the file or the one in Plex could not be read.
+  - The last scan could not read the file, or it was not scanned yet.
+  - **File out of reach**: the last scan could not reach it, for example because its drive was away.
+    It has a number of its own and never counts as a match.
+  - A file of your folders that you deleted or moved has no row. The line under the headline counts it.
+  - The cover in the file or the one in Plex could not be read. A cover also waits if Plex
+    could not list the other songs needed to choose the album cover.
   - Plex gave no answer about the artist that it lists the track under.
   - The folder needs a scan first, so songs can be missing.
 
@@ -621,34 +686,41 @@ Good to know:
 
 - BeatNeat compares once more before it asks, because Plex may have split an album since and a merge
   has no Undo. **Cancel**, or leaving the page, ends that; nothing is sent and your ticks stay.
-  (With merges off and every change ticked, it asks at once.)
+  For a small comparison with merges off and every change ticked, it can ask at once.
 - What changed since the comparison is left out, in your files or in Plex. The confirmation and
   the result say how many tracks and albums, and why.
 - When Plex matches the ticked tracks by now, the page says so and keeps the rows that you did not
   tick.
-- The confirmation lists the merges first, each with the album's name. An album that Plex splits
-  during the update is not merged; the result lists it as **Still split**.
-- When you change the selection in Library, the page shows the new count first and compares when
+- The confirmation lists the merges first, each with the album's name. BeatNeat puts an album back
+  together that the update itself split. It leaves any other album that Plex splits in the meantime;
+  the result lists it as **Still split**.
+- When you change the selection in Library, the page lists the new tracks first and compares when
   you click **Compare** again.
-- When you choose another scope, the comparison goes. Choose **Compare** for the new one.
+- When you choose another scope, the comparison goes, and the tracks of the new one are listed.
 - **Plex already matches** appears only when a sync would do nothing at all, every track was
   compared in full and Plex keeps no value of its own.
 - After an update, the result counts only the tracks that were read back from Plex. The others are
   listed. **Nothing needs you** waits while a change has no tick, a track was not compared or a
   folder needs a scan first; the result says how many. A file that is gone is only named.
+- After **Cancel**, the page lists tracks that already matched separately from the changes
+  BeatNeat sent. **Continue** keeps the record of changes sent before a pause.
+- A paused or cancelled update can leave an album in pieces. When you continue, BeatNeat checks
+  every song in the album, including songs Plex found during the update. If Plex cannot confirm
+  a song's album, the result names the song. Choose **Compare again** and tick the split album
+  if it appears.
 - When an update stops early, Plex may have only some of the changes. Compare again to see what is
   left. When the connection to the server was lost, the server may have gone on: look in Activity
   first.
 - A comparison from an earlier day shows its date.
 - For folders and the whole library, Plex also scans the folders, but only when every change is
-  ticked. With one row not ticked, the update sends only the ticked tracks, and the bar says so. To
+  ticked. When you leave a row unticked, the update sends only the changes you chose. To
   scan the folders while a split album is listed, tick that too, or turn the merges off in Settings.
 - When nothing else changes, the button says **Scan 3 folders in Plex…**.
 - In **Library > More**, **Sync with Plex** and **Sync Plex folder** open this page and compare at
   once. So does **Sync with Plex** for the albums that you chose in Albums.
 - In a read-only window, **Update Plex…** asks whether to switch the window to writing.
 - While an automatic update is paused, the page asks whether to continue it or only to compare.
-- **Show each step** opens the log of the last run. Activity keeps every run.
+- **Show every step** opens the log of the last run. Activity keeps every run.
 
 ## Folder artwork
 
@@ -672,7 +744,8 @@ the ones it could not, and **Show only what is left open** lists them with the r
 Click a card to compare both covers and to see what BeatNeat would write:
 
 - **Use it** (**A**), **Keep** (**N**) and **Skip** (**S**) decide about the folder, and the next
-  one opens. **Decide again** (**U**) takes a decision back.
+  one opens. **Chosen** keeps the folders you picked. After the last choice, the picture stays
+  in view. **Decide again** (**U**) takes a decision back.
 - **J** and **K** go to the next and the previous folder. A click on a picture shows it in full size.
 - **Other covers** looks up album covers online, finds a stand-in, takes your own image, or offers
   the other pictures found in the folder. **Stop** ends a search at any time.
@@ -685,9 +758,11 @@ Your decisions stay while BeatNeat runs, for folders whose pictures did not chan
 cover was written or undone starts over, so an Undo never leaves it chosen for the next write.
 
 **Write covers to … tracks…** asks once for all the folders you chose. The boxes below the cards say
-what else is written: the full-size image in the folder, and the Plex poster. The Plex box starts
-ticked only when Settings update Plex after every Apply. One Apply takes up to 500 tracks; the
-folders that do not fit stay chosen for the next one.
+whether to save the full-size image in the folder and update the Plex poster. In both Folder
+artwork and Write a cover, tick the Plex box to update posters, even with automatic sync on.
+Undo cannot restore posters in Plex. BeatNeat writes up to 500 tracks at a time, keeping
+each folder together. If it needs to load a picture again, it checks that the files, picture
+and backup choice still match your preview. A change stops the write.
 
 **Undo** brings the former covers back and removes the images it created. It is on the page and in
 [Activity](activity-undo-and-recovery.md#undo-covers-names-and-plex-artist-items), for as long as
@@ -717,7 +792,8 @@ Open **Tools > Audio files > BPM and key**. For selected tracks, start from **Li
 BPM and key** or the track context menu. The tool estimates tempo and musical key locally for
 playlists and DJ use. Tracks 45 seconds or longer use three 15-second windows at the start and
 near the one-third and two-thirds points. Tracks from 30 seconds use two non-overlapping windows.
-Shorter tracks use one, as do tracks whose duration is unknown.
+Shorter tracks use one, as do tracks whose duration is unknown. With less than ten seconds
+from one place, the key says **Too short to tell**. You can still use a tempo estimate.
 
 The results show how many measured windows agree. Tempo estimates within 3 percent support
 each other after accounting for half and double time. The estimate uses the octave chosen by
@@ -736,22 +812,22 @@ that retry. This leaves the file untouched.
 An earlier BPM or key stays visible as **unconfirmed** if the new vote cannot confirm it.
 Filters and smart playlists can use it. The app never suggests writing that earlier value.
 A new estimate replaces it. A change to the file's size or date removes it.
-Count one track to see its last saved measurement and vote. A source install needs
+With one track chosen, the page names its last measurement and vote. A source install needs
 `uv sync --frozen --extra audio-analysis` and a working FFmpeg in **Settings > Audio and formats > Formats and conversion**.
-If the verified local automation server holds the writer lease, it runs measurement,
-Preview, Apply and Undo for **BPM and key**. Install the audio-analysis add-on in the server
-environment to enable measurement. Without the add-on, **Count tracks** and **Measure tracks**
-are unavailable and say which add-on they need.
+If the verified local automation server holds the writer lease, it runs the measurement, Apply
+and Undo for **BPM and key**. Install the audio-analysis add-on in the server environment to
+enable measurement. Without the add-on, **Measure** is off and says which add-on it needs. Saved
+readings can still be reviewed and written.
 
-1. Choose the Library selection, an album, a folder tree, or the entire Library. Select
-   **Count tracks** to see how many tracks are in scope and how many have a supported tag format
-   and a policy that permits a suggestion. The Library shortcut counts the selection as soon
-   as the tool opens. For an exact selection of more than 10,000 tracks, choose a narrower
-   selection or use an album, a folder tree or the entire Library.
-2. Select **Measure tracks**. The run reports progress and estimated time. **Pause** keeps
-   completed results, and **Continue** uses the saved scope. **Cancel…** discards the run's
-   progress. Use **Open latest run** to return to the saved run later. These controls and
-   progress also appear in the activity strip.
+1. **Which tracks**: the Library selection, an album, a folder and its subfolders, or the whole
+   Library. The page counts them and says how many can be measured.
+2. **Tags to fill**: BPM, Initial key, or both. **When a tag already has a value**: leave it and
+   fill empty tags only, or suggest the measured value too. Both start as the field rules in
+   Settings say. A tag that Settings protects stays off. These choices never need a new
+   measurement.
+3. **Measure**. The list fills while it runs, with progress and the time left. **Pause** keeps
+   completed results, and **Continue** uses the saved scope. **Cancel…** ends the run. The
+   activity strip has the same controls.
 
    Tempo, key and mood retry a failed read once unless the decoder found no audio or already
    tried the explicit MP3 reader. The measurement results and Activity give the outcome.
@@ -771,26 +847,32 @@ are unavailable and say which add-on they need.
    again to see them in the Library. If a song changes during a batch, the tool discards
    the affected reading when it detects the change.
 
-   Choosing **Measure tracks** on a failed run that can continue asks whether to continue
+   Choosing **Measure** on a failed run that can continue asks whether to continue
    or start over. If FFmpeg could not start, choose a working executable in Settings before
    choosing **Continue**. Changed mood model settings or an incomplete checkpoint offer **Start over**
    with the reason.
-3. Open **Review results**. The Track column shows the file name first and shortens long folders
-   in the middle. Select a row to see its full path and details beside the results.
-   You can limit the table to tracks with suggested changes. The BPM
-   and initial key field policies default to filling empty tags. The strong-evidence policy
-   holds changes until the estimator can grade the strength of a result.
-4. Check the tracks to change, then preview them together. **Check visible suggestions** checks
-   the eligible rows on this page, and your selections carry across pages. To work on one track,
-   select it and choose **Preview selected track**.
-5. Check the before and after tags. **Apply tags** asks for one confirmation and writes the
-   previewed changes. Each file gets a verified backup and staged tag check. A track you select
-   in the results can be restored with **Undo tag changes**.
+4. **Review**. The buttons above the table show one kind of result at a time:
+   - **Suggested**: at least one tag would be written. The table shows the tag now and after, and
+     how many places of the song agree.
+   - **Already tagged**: the chosen tags have values, and they stay. A value that only looks
+     different counts as the same: "120.00" and 120, or "Dbm" and "C#m".
+   - **Left blank**: the places gave no clear answer.
+   - **Couldn't measure**: the file could not be read, or it changed after it was measured.
+   - **Written** and **Restored**: what this page wrote, and what **Undo** put back.
 
-For more than 1,000 checked tracks, **Write the first 50 tracks as a pilot** is offered in
-Review. **Write a pilot first** in Settings preselects that choice. The pilot preview covers
-the first 50 checked tracks. Once it finishes, **Review remaining tracks** takes you back to
-preview and confirm the rest separately.
+   Select a row to see each value with its votes. **Play at 1:34** plays a measured place of the
+   song, so you can count along.
+5. **Apply tags…** Nothing starts ticked. Tick songs, or **Tick all**. The question lists every
+   tag with its old and new value, and says how many values are replaced. When you change the
+   choices so that a ticked song would get another value, its tick goes. Each file gets a
+   verified backup first. A song that changed meanwhile is left out, with the reason.
+6. **Undo…** restores everything that one **Apply** wrote, however many songs. It stays there after
+   another Apply and after a restart. With several, **Choose what to undo…** lists them by date,
+   first song and number. **Activity** has the same Undo.
+
+With more than 1,000 ticked songs, **Write the first 50 tracks first** is offered.
+**Write a pilot first** in Settings preselects it. Look at the result, then apply the rest: they
+stay ticked. A song restored with **Undo** must be measured again before you can write it.
 
 Batch measurement and writes support MP3, FLAC, Ogg Vorbis, Ogg Opus and M4A/MP4. To use
 automation with one track, call `library.tempo_key.measure` with its exact Library path.
@@ -800,38 +882,46 @@ For a scope, use `library.tempo_key.batch.plan`, `.measure` and `.results`.
 Use `library.tempo_key.preview` to prepare one exact write. Pass `expected_sha256` to require
 the same bytes as an earlier measurement. Call `library.tempo_key.execute` with the latest
 confirmation ID within 20 minutes. `review.undo` takes the operation ID from Apply.
+`library.tempo_key.batch.writes` lists the last batches, and `library.tempo_key.batch.undo` takes
+one of them back by its `run_id`.
 For a batch, call `library.tempo_key.batch.preview` with the measurement run ID and the exact
-measured paths to change. Confirm the returned ID with `library.tempo_key.batch.execute`.
+measured paths to change. Optional `tags` and `existing` make the same two choices as the page.
+Confirm the returned ID with `library.tempo_key.batch.execute`.
 Pause and Cancel take effect between tracks. Continue uses the original plan and keeps earlier
-receipts. The result shows what was written or left out and gives an Undo operation ID for
+receipts. A track undone in between stays undone. If the recovery folder can't be reached, the
+write pauses and says why. The result shows what was written or left out and gives an Undo operation ID for
 each written file.
 [Automation reference](../automation/reference/processing-and-research-operations.md)
 
 ### Fill the BPM and key tags for one track
 
-1. Select the track in **Library** and open **More > BPM and key**. Once the tool counts the
-   selection, choose **Measure tracks**.
-2. Select **Review results** when measurement finishes. Pick your track and select
-   **Preview selected track**. In this example, the reading of 123.8 BPM becomes a tag of
-   124 BPM, and the initial key is stored as `Cm` for C minor.
-3. Check the current and proposed tags. Select **Apply tags…** and confirm if the result
-   looks right. **Undo tag changes…** restores the original tags from the verified copy.
+1. Select the track in **Library**, open **More > BPM and key** and choose **Measure**.
+2. The track is listed with its suggestion. In this example, the reading of 123.8 BPM becomes a
+   tag of 124 BPM, and the initial key is stored as `Cm` for C minor.
+3. Tick the track, choose **Apply tags to 1 track…** and confirm. **Undo 1 change…** restores the
+   original tags from the verified copy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/bpm-key-preview-midnight.png">
-  <img src="../images/bpm-key-preview-daylight.png" alt="BPM and key preview for Soundings, with blank current tags and proposed tags of 124 BPM and Cm." width="900">
+  <img src="../images/bpm-key-preview-daylight.png" alt="BPM and key with one suggestion for Soundings: 124 BPM and Cm, and the measured places to play beside the table." width="900">
 </picture>
 
 ## Mood
 
-Open **Tools > Audio files > Mood**. BeatNeat measures the middle ten seconds locally.
-A song needs a known length of at least ten seconds. Where possible the decoder asks for an
-extra half second and uses the first ten seconds it receives. If it gets nine to ten seconds,
-it fills only the missing tail with silence. Less than nine seconds or more than one error
-line leaves the mood unmeasured.
-Energy and Valence each have a confidence score. Energy uses Low or High and Valence uses
-Negative or Positive. An axis shows **Unknown** below 80% confidence. The separate mood
-suggestion uses Upbeat, Tense, Calm or Melancholy, with the same confidence bar.
+Open **Tools > Audio files > Mood**. BeatNeat measures how each track feels, on your computer. You
+can then:
+
+- fill the empty mood tags of many tracks at once, with one question and one Undo;
+- confirm energy and feel for playlists, which changes no file.
+
+Every measured track has two readings and a confidence for each:
+
+- **Energy** is **Low** or **High**.
+- **Feel** is **Negative** or **Positive**.
+- A reading below 80% confidence shows **Unknown**.
+
+A mood tag is **Upbeat**, **Tense**, **Calm** or **Melancholy**. Its suggestion comes from a separate
+check with the same 80% bar, so it can differ from what energy and feel say.
 
 ### Set up local mood analysis
 
@@ -851,34 +941,127 @@ names BY-NC-ND 4.0). Downloaded unmodified from upstream; not redistributed by B
 
 ### Measure and review mood
 
-Choose selected tracks, an album, a folder tree or the Library. Select **Count tracks**, then
-**Measure tracks**. **Pause** and **Continue** use the saved scope and results. **Open
-latest run** returns to an interrupted or completed measurement. The track's Energy and Valence
-can be measured when its current mood tag already has a value. Audio stays on your computer.
+1. Choose the tracks: the Library selection, an album, a folder or the whole Library.
+2. Click **Measure**. **Pause** and **Continue** keep what was measured.
+3. Look at the results as a list or as a map.
+4. Click **Fill … mood tags…**, read the question and confirm it.
 
-In **Review**, select **Mood measurements**. Sort the current page by its column headings.
-Choose a track and select **Play** to listen. The Proposal shows its measured bands and confidence alongside your
-confirmed band. Select a band to confirm that axis for playlist recipes. Select **Unknown** to
-clear a confirmed band. The measured values remain available and the Why pane identifies the
-model and calibrated confidence for each axis.
-Turn on **Show the low-confidence mood queue** in **Settings > Audio and formats > Formats and conversion** to show the
-**Mood to confirm** filter. It finds tracks that still need a decision on an axis below
-the bar.
+**Show every measured track** lists all saved readings, so nothing is measured twice. It works without
+the add-on. **Mood measurements** in Review opens the same list, and **Back** returns to Review.
 
-**Preview mood tag** opens the exact tag preview; its **Back** returns to Review. You can also
-choose **Preview selected track** from the measurement results. **Apply tags** fills that exact empty mood field in MP3, FLAC, Ogg
-Vorbis, Opus or M4A/MP4. A verified recovery copy backs each write. **Undo tag changes** or the
-corresponding History entry restores the original bytes.
+BeatNeat listens to ten seconds from the middle of a track. A track needs a known length of at least
+ten seconds. When less than nine seconds can be read, the track stays unmeasured and says why.
 
-**Help** and **Preview** show the held-out results. Mood matched 49 of 59 suggestions on the
-201-track test set (83.1% accuracy, 29.4% coverage), Energy matched 134 of 142 suggestions on
-that set, and Valence matched 26 of 26 on a smaller set of 87 tracks screened for training
-overlap.
+#### List or map
 
-Use `library.mood.help` for the evaluation, `library.mood.batch.plan`, `.measure` and `.results` to
-measure a scope, and `library.mood.preview` and `.execute` to write one tag. Use `review.mood.list`
-and `.get` for observations and `.confirm` to record the chosen playlist bands. Pass the returned
-operation ID to `review.undo` after a tag write.
+**List** and **Energy and feel** show the same readings. Under **Energy and feel**, choose
+**Map** or **Table**. BeatNeat remembers which view you used last. Once you pick tracks, the
+tracks eligible for filling stay selected when you switch views. For example, picking **Calm**
+and switching to **List** keeps just the suggestions you picked. Clearing a pick clears the ticks.
+
+**The list** has a chip for each group:
+
+| Chip | Tracks |
+|---|---|
+| **Suggested** | The mood tag is empty and a mood is suggested. All start ticked. |
+| **To confirm** | Energy or feel is sure, and you have not confirmed it. |
+| **Confirmed** | You confirmed energy or feel. |
+| **Unknown** | The reading is unsure, or the file could not be read. |
+| **Has a tag** | The file has a mood tag. It stays as it is. |
+
+**The map** groups tracks by mood. Each corner counts the same suggestions for empty tags as
+the list. A song with a suggestion goes in that corner. For the others, feel runs left to right
+and energy runs bottom to top. Pick a corner to see how many songs already have a tag or lack
+a sure suggestion. These songs are still available for playlists.
+
+- Filled dots have a sure energy and feel. Hollow dots in the hatched middle are unsure.
+- Click a corner to pick its tracks, or drag a box around dots.
+- Hold Ctrl and click a dot to add it or take it away.
+- With more than 4,000 tracks the map shades small fields and draws a line around those that hold
+  any. A stronger shade means more tracks. A dot marks each field that you picked.
+
+**Map | Table** above the map shows the same tracks as a table. It does everything the map does:
+
+- Space picks the selected rows, and Ctrl+A selects all of them.
+- Enter plays a track.
+- The four mood buttons beside it pick a corner.
+
+On the map itself:
+
+- The arrow keys move from field to field.
+- Space starts a box and ends it. Esc drops a box that is started.
+- Without a started box Esc leaves the tool, as on every page. **Clear the pick** drops the pick.
+
+Tracks without a reading can't be drawn. The line above the map says how many there are and why. The
+table lists them.
+
+The line under the heading says the same for the list and the map: how many tracks were measured, how
+many were not and why, and how many got no clear mood. **Nothing found** stands there only when every
+track has its answer. A track **could not be reached** when its drive or folder did not answer at the
+last scan: connect it, scan and measure again.
+
+#### Fill empty mood tags
+
+- Only an empty mood tag is filled, in MP3, FLAC, Ogg Vorbis, Opus and M4A/MP4 files.
+- In the list, every ticked track gets its suggested mood.
+- From a corner, only the tracks whose own suggestion is that mood are filled. The others are counted
+  and stay as they are.
+- From a box, each picked track gets its own suggested mood.
+- The preview includes every track you picked unless you chose a smaller trial.
+- A track that changed since it was listed is left out. The question names it with the reason.
+- BeatNeat keeps a verified backup of each file and writes one file after the other. A fill of 10,000
+  tracks takes about half an hour on a local disk, and longer on a network share.
+
+#### Undo a fill
+
+- **Undo** on this page restores a whole fill, however many tracks it has. It takes about as long as
+  the fill.
+- It stays there after another fill and after a restart. With several fills, **Choose what to
+  undo…** lists them by date, first track and number.
+- BeatNeat keeps it as long as finished jobs are kept: 30 days, unless you change that in Settings.
+- **Cancel** keeps what is restored so far. Undo goes on with the rest.
+- A file that changed since stays as it is and is named with the reason. So does a file that can't be
+  reached now. **Undo** it again later.
+- **Activity** shows a fill as one row with the full count. Its **Undo** takes back the whole fill,
+  and its details have an Undo for each track.
+
+#### Confirm energy and feel for playlists
+
+[Playlist rules](plex.md#rule-based-plex-playlists) use the bands you confirm. Confirming changes no file.
+
+- For one track, choose it, click **Play** to listen, choose the bands and click **Confirm for
+  playlists**. **Unknown** clears a band.
+- For many tracks, pick them on the map. Confirm them as measured, or as one of the four moods.
+- **As measured** confirms only what is sure. Unsure tracks stay open until you choose a mood.
+- **Undo** beside the result brings the earlier bands back.
+
+**List unsure tracks under To confirm** in **Settings > Audio and formats > Formats and conversion**
+adds the tracks the model found uncertain.
+
+#### How often it is right
+
+In a test of 201 tracks that people had rated:
+
+- 59 tracks got a mood, and 49 of them (83%) matched what listeners said.
+- Energy matched 134 of 142 suggestions.
+- Feel matched 26 of 26 on a smaller set of 87 tracks.
+
+Play a few tracks before you fill many.
+
+#### Use it from scripts
+
+- `library.mood.batch.plan`, `.measure` and `.results` measure a scope.
+- `library.mood.readings` reads the saved readings of the whole Library or of one measurement.
+- `library.mood.batch.preview` plans the mood tags of exact paths. Confirm the returned ID with
+  `library.mood.batch.execute`.
+- `library.mood.batch.writes` lists the last writes with what can still be undone.
+  `library.mood.batch.undo` takes one of them back by its `run_id`.
+- `library.mood.preview` and `.execute` write one tag, and `review.undo` takes it back.
+- `review.mood.confirm` saves the bands for playlists. `review.mood.list` and `.get` read them.
+- `library.mood.help` returns the test results.
+
+The operations and the tag names call Feel `valence`.
+
 [Automation reference](../automation/reference/processing-and-research-operations.md#op-library-mood-help)
 [Review operations](../automation/reference/review-and-apply-operations.md#op-review-mood-list)
 
@@ -961,8 +1144,8 @@ BPM or key tags, Home's **Your decisions** says how many are ready to review.
 
 1. Select **Review…** beside "BPM and key suggestions ready to review". **BPM and key** opens
    with that night's suggestions.
-2. Check the tracks to change and preview them.
-3. Select **Apply tags** and confirm, as in
+2. Tick the tracks to change.
+3. Choose **Apply tags…** and confirm, as in
    [Tempo and initial key estimates](#tempo-and-initial-key-estimates).
 
 The measured values are used without writing any tag:
@@ -1000,40 +1183,62 @@ usually in minutes.
 
 ## Audio leveling
 
+Writing playback tags, BPM, key, mood or a cover keeps the song’s fingerprint, identification
+and sound measurements. Undo keeps them too. Songs waiting in Review stay there. If an edit
+changes a value you approved, Review explains why it needs your approval again.
+
+When choosing an album, type part of its title and pick a match. If you change the tracks or
+choose a method that needs different measurements, measure again to see the new choices.
+After applying changes, open **Written** to check the songs that changed.
+
+Audio leveling, BPM and key, and Mood keep the count on screen while getting the tracks
+ready. As tracks are read, the page shows progress and estimates how long the rest will take.
+
 Open **Tools > Audio files > Audio leveling** to measure tracks and choose how their playback
 loudness changes. To start with selected tracks, use **Library > More > Audio leveling…** or
 choose **Audio leveling…** from the selection's context menu.
-The tool measures audio locally with FFmpeg. Plex manages its own sonic analysis. Set a managed
-recovery folder in **Settings > Backups and recovery** before previewing changes. When the verified
+The tool measures audio locally with FFmpeg. Plex manages its own sonic analysis. Set a recovery
+folder in **Settings > Backups and recovery** before previewing changes. When the verified
 local automation server holds the writer lease, **Audio leveling** runs there from measurement
 through Undo. Search for **Loudness tags** in Tools to open the same workflow with **Tags only**
 selected.
 
-1. **Scope.** Use the selected Library tracks, an album, an indexed folder and its subfolders,
-   or the entire Library. A selection can hold up to 10,000 tracks. Keep **Only tracks without
-   loudness tags** checked to skip tracks that already carry loudness tags. If the count
-   finds more than 20,000 eligible tracks, choose a smaller scope for the measurement run.
-2. **Method.** Pick a method from the table below. Choose **Track** to level each song,
-   **Album** to use one gain and keep the volume differences within the album, or **Both**
-   for track and album playback tags. Choose **-18 LUFS** (the default, ReplayGain 2.0),
-   **-14**, **-16** or **-23 LUFS**. Select **Count tracks**. The Library shortcut counts
-   selected tracks with the saved settings. Use **Back** to choose a different method.
-3. **Measure.** Select **Measure tracks**. This reads audio and records progress without
-   changing the files. Measurement and Apply show a percentage and an estimate in the
-   tool and the activity strip. **Pause** and **Continue** use the saved run. Apply reaches a
-   safe point between tracks or verified album batches. Select
-   **Preview changes** when measurement finishes. **Back** keeps the measurement: counting the
-   same scope and method again goes on with it, and a different choice starts a new one.
-4. **Preview.** Review ready, skipped and blocked files. Select a row to see its details
-   beside the table, including the proposed track and album gains, any gain applied to the
-   audio itself and the projected true peak. The gain can be lower than
-   the amount needed to hit the loudness target because true peaks are limited to **-1 dBTP**.
-   Rescan and measure again if the file changed. Check any new destination before confirming.
-5. **Apply.** Select **Apply leveling** and confirm the preview. The tool backs up, stages and verifies each
-   change before publishing it. It decodes physical outputs again and
-   holds any output that exceeds the true-peak limit. For a committed result, select the
-   track and use **Undo selected change** to restore the original file and its tags from
-   the verified backup. Undo checks that the result and backup still match the transaction.
+1. **Which tracks**: the selected Library tracks, an album, an indexed folder and its subfolders,
+   or the entire Library. Keep **Only tracks without
+   loudness tags** checked to skip tracks that already carry loudness tags. It also works after
+   measuring: the list and Apply follow. You can measure the whole Library, and choose any number
+   of tracks for Apply. Use **Show more** to see further results. Keep albums together when using
+   album gain.
+2. **Method**: one from the table below. **Level by Track** levels each song. **Album** uses one
+   gain and keeps the volume differences within the album. **Both** writes track and album
+   playback tags. **Target loudness**: **-18 LUFS** (the default, ReplayGain 2.0), **-14**,
+   **-16** or **-23 LUFS**. All of them start as Settings says.
+3. **Measure** reads the audio and changes no file. **Loudness now** shows how many tracks are in
+   each band of 1 LUFS, with a line at the target. **Show as table** gives the same numbers as
+   text. **Pause** and **Continue** use the saved run.
+4. **Review**. **Ready** lists each track with its loudness, its gain and the true peak after it.
+   **Tags instead** are those of them that get tags because their audio can't take the gain.
+   **Held** and **Skipped** say why a track is left as it is. **Skipped** names files the chosen
+   method cannot use, even if that means every file in your list. Select a row for its details. The
+   gain can be lower than the target needs, because true peaks are limited to **-1 dBTP**.
+   BeatNeat checks the original samples and the peaks between them through the end of the song.
+   It checks which quiet parts count again at the proposed volume. **Both** shows the peaks for
+   track and album playback separately. After an audio change the list shows the new file's
+   measured peak.
+
+   Another level or target, and a change between **Tags only** and **Lossless gain**, use the same
+   readings: the list follows at once. **Re-encode** needs its own measurement. After a
+   measurement for **Lossless gain**, which reads only MP3, M4A and MP4 files, switch to
+   **Tags only** to see which tracks need a reading. Choose **Measure again** to include them.
+5. **Apply leveling…** All ready tracks start ticked. The question says how many tracks get tags
+   only, how many a lossless gain and how many are encoded again, then lists every gain. Loudness
+   tags that are replaced or removed, new files and lost quality stand first. The tool backs up, stages and verifies each change before publishing
+   it. It decodes physical outputs again and holds any output that exceeds the true-peak limit. A
+   track whose file or gain changed since it was listed is left out, with the reason.
+6. **Undo…** restores the original files and their tags from the verified backups. It checks that
+   the result and the backup still match. It covers every Apply on this page, also after another
+   measurement. After a restart, undo them in Activity: each Apply is one row there with its full
+   count, and its details have an **Undo** for each file.
 
 | Method | What Apply changes |
 |---|---|
@@ -1046,13 +1251,18 @@ verified backup retains the original. Lossy re-encoding starts off, even for a f
 format would stay the same.
 
 Album mode needs all tracks in the album's folder and disc subfolders, with complete track and disc
-positions. If the tag-only **Both** scope lacks a complete album, the tool can still prepare track
+positions. When an album gets no gain, the list names the file that holds it: one that the Library
+doesn't know, one without a reading, or two files with the same track number. Scan or correct it
+and measure again, or level by track. Linked files and other things that a scan leaves out don't
+count. If the tag-only **Both** scope lacks a complete album, the tool can still prepare track
 tags and hold the album tags. If a physical album change cannot be verified for every track, the
 tool holds the album. If an interruption leaves part of a batch published, recovery verifies
 the affected files and restores their originals. After an unexpected interruption of Apply,
 review its recovered results and make a fresh measurement and preview.
 
 Physical **Track** and **Album** changes clear old loudness tags that described the original audio.
+If the next whole step would overshoot, the list shows how far below the target the song stays.
+When you include tracks with old tags, you can clear those tags even at zero steps.
 With **Both**, the default behavior for physical gain is to apply one album gain and then measure
 the adjusted audio for new track and album playback tags. For example, a quiet interlude keeps its
 place within the physical album, while a compatible player can use the new track tag on shuffle.
@@ -1069,54 +1279,57 @@ the lossy re-encoding choice are in **Settings > Audio and formats > Playback lo
 - **Checked first.** Measurement checks every AAC frame, which adds about 1.3 seconds to a
   4-minute track. Apply decodes the stage to prove each sample is the original times the gain.
 - **Tags only.** HE-AAC, AAC that declares a program reference level, files over 256 MiB and AAC
-  the tool can't check frame by frame get playback tags instead. The preview row starts with
-  **Tags only** and the reason, for example *Tags only: HE-AAC (spectral band replication) can't
+  the tool can't check frame by frame get playback tags instead. **Tags instead** lists them, and
+  the pane gives the reason, for example *Tags only: HE-AAC (spectral band replication) can't
   take lossless gain.* Other audio in an M4A, such as ALAC, is left unchanged.
 - **Albums.** The tracks of an album share one gain. In **Album** and **Both** modes, an album
   with any track that gets tags only gets tags only as a whole, its MP3 tracks too, so it keeps its
   balance.
 - **The setting.** Set **AAC files with lossless gain** to **Tags only** to give every AAC file
-  playback tags. It applies in every leveling mode, and to the next preview. Changing it back to
+  playback tags. It applies in every leveling mode, and to the next list. Changing it back to
   **Lossless gain** needs a new measurement.
 - **Sound Check.** iTunes Sound Check values (iTunNORM) are not changed, so an Apple player that
   uses Sound Check still applies its old value.
 
-The preview and the results name each file's method, for example **Lossless AAC gain**.
+The pane names each file's method, for example **Lossless AAC gain**.
 
 [Playback loudness settings](settings.md#audio-and-formats) · [Automation recipe](../automation.md#level-audios-playback-loudness)
 
 ### Level two tracks with playback tags
 
-Set a managed recovery folder in **Settings > Backups and recovery** first.
+Set a recovery folder in **Settings > Backups and recovery** first.
 
-1. Select two tracks without loudness tags in **Library**. Open **Audio leveling…** from
-   **More**, keep **Selected tracks** and select **Next**.
-2. Choose **Tags only**, **Track** and **-18 LUFS**. Select **Count tracks**, then
-   **Measure tracks**. The tool reads the audio to work out each track's gain.
-3. Select **Preview changes**. Check the track gains and projected true peaks. The
-   **Applied gain** column is blank because this method writes playback tags.
-4. Choose **Apply leveling…** and confirm. A player that reads ReplayGain can use the new
-   tags during playback. Select a written track and choose **Undo selected change…** if
-   you want its original tags back.
+1. Select two tracks without loudness tags in **Library** and open **Audio leveling…** from
+   **More**.
+2. Choose **Tags only**, **Track** and **-18 LUFS**, then **Measure**.
+3. Check the gains and the true peaks after them.
+4. Choose **Apply leveling to 2 tracks…** and confirm. A player that reads ReplayGain can use the
+   new tags during playback. **Undo 2 changes…** brings your original tags back.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/audio-leveling-preview-midnight.png">
-  <img src="../images/audio-leveling-preview-daylight.png" alt="Audio leveling preview with two track gains and their projected true peaks. Both Applied gain cells are blank." width="900">
+  <img src="../images/audio-leveling-preview-daylight.png" alt="Audio leveling with two measured tracks: loudness now, gain and true peak after it, and the details of the selected track." width="900">
 </picture>
 
 ## Full decode check
 
-The Full decode check decodes every file from its first frame to its last, as a player does, to
-find damage inside the audio the integrity audit cannot see. Files are only read.
+Full decode check reads the sound from start to finish. It finds damage inside the song that
+Integrity check can miss. The check only reads. The **Changes files** badge refers to
+**Replace from backup**, which asks you first and has Undo.
 
-**Choose what to check** with one of four cards:
+**Choose what to check.** Select songs in Library before opening the tool to see the first card.
+The number on **Check** is for the selection. The coverage line still counts the whole Library.
+Choose **Back** to return to the same place in Library with your filters and songs still selected.
+Open the tool again to use a different selection. If none of the selected songs can be checked,
+the button stays off. Look for **Not checked** beside each file to see why.
 
 | Card | What a check takes |
 |---|---|
-| **Not verified yet** | New and changed files, plus MP3s an older check should look at again. This is the default. |
+| **Selected in Library** | Check just those songs from start to finish, including songs already verified. |
+| **Not verified yet** | New and changed files, plus MP3s an older check should look at again. This is the default without a selection. |
 | **Not verified since a date** | Also the files whose last check is older than the date you choose. |
-| **Every file again** | The whole Library, with its number of files. This can take days. |
-| **Quick glitch check for MP3s** | No decode: it reads frames only, and can only add **Plays with glitches**. |
+| **Every file again** | The whole Library. A warning appears when the file count and playing time suggest the check could take days. |
+| **Quick glitch check for MP3s** | For MP3s with a previous full decode that still need this check. Reads frames only and can only add **Plays with glitches**. |
 
 The line above the cards says how far the Library is verified, and when the last check was. It also
 counts the files no check opens: those the last scan did not find because their drive or folder did
@@ -1125,6 +1338,8 @@ longer there**. They leave nothing to check.
 
 **Run the check:**
 
+- During a check, progress counts files in this run. The Library line shows what was known
+  before the check started.
 - **Check** starts. **Pause** holds before the next file and keeps every result so far;
   **Continue** goes on. **Cancel…** asks first, then ends the check.
 - The line under the bar says how many of the counted files are done and the time left.
@@ -1144,17 +1359,21 @@ longer there**. They leave nothing to check.
 
 **Look at what it found:**
 
-- The list shows each damaged, undecodable or worth-a-look file with what the decode found: decoder
+- For selected songs, look for each song's result or the reason it could not be checked.
+  BeatNeat disables **Check** if none can be checked.
+- For the Library, the list shows each damaged, undecodable or worth-a-look file with what the decode found: decoder
   errors, a FLAC whose audio does not match its MD5 signature, runs of digital silence, audio cut
   short. A button above the list for each verdict counts its files and shows only those.
 - Select a file to see its full path and every finding beside the list, with **Play** and **Show in
   Library**.
-- A list of more than 1,000 files is shown in part, with every damaged file first (up to 1,000).
+- A Library list of more than 1,000 files is shown in part, with every damaged file first (up to 1,000).
 - When the audio stops more than a second early, the finding says how many seconds
   are missing. This works even when ffmpeg plays part of a cut-short WavPack, Matroska or
   WebM file and its header still gives the playing time.
 
-**Repair a damaged file.** Select damaged MP3 or FLAC files and choose **Replace from backup…**:
+**Repair a damaged file.** When an MP3 ends early because its recorded playing time is wrong,
+choose **Repair files** to review that correction and any other repair together.
+For other damaged MP3 or FLAC files, select the files and choose **Replace from backup…**.
 
 - BeatNeat looks for cleaner copies in your mirror folders, lists every change and asks before it
   writes. The audio comes from the copy; the file keeps its own tags. One step takes up to 256 files.
@@ -1198,7 +1417,7 @@ longer there**. They leave nothing to check.
 - Verified files are decoded to their end and checked whole. The line above the cards counts those
   that were decoded but not fully checked for glitches by themselves, and says for how many MP3
   files the glitch check is complete.
-- **A wrong length in the header:** when today's integrity audit found that an MP3's header gives
+- **A wrong length in the header:** when today's integrity check found that an MP3's header gives
   players a wrong playing time, audio that decodes shorter than the header says is only worth a
   look, not damage. A result saved by an older version of the audit does not count for this; the
   decode is judged as for any other file.
@@ -1216,65 +1435,125 @@ settings profile:
 The same check is `library.decode_verify.audit` in the [automation
 guide](../automation.md).
 
-## Check files again
+<a id="check-files-again"></a>
 
-Older versions of the integrity audit judged some files differently from today's audit. Two
-examples: MPEG Layer II audio under an .mp3 name had "no MPEG audio header", and an M4A whose
-container still counted a removed video track was "truncated". Such a saved result reads
-**Checked by an older version: check again** in Library and Review, and it never counts as
-damage.
+## Integrity check
 
-**Check files again** audits those files again with today's audit:
+Open **Tools > Audio files > Integrity check** to find files whose structure is damaged. It reads
+parts of each file and saves a verdict. Nothing in your files changes. Damage inside the sound
+needs the [Full decode check](#full-decode-check).
 
-- **Where to start it:** **Check again** under Home's **Also waiting for you** ("N files were
-  checked by an older version"), or Tools > Audio files > Check files again.
-- **What changes:** only the saved results. Each file is read with bounded reads, and nothing in
-  it changes. A file that changed since the last scan waits for the next scan.
-- **The [three steps](#the-three-steps-of-tools-that-only-read):** the count of files to check,
-  the check, then the result.
-- **Pause, Continue and Cancel…:** Pause keeps every result so far, also after a restart, and
-  Continue checks the rest. Cancel… ends it; the results saved so far stay. The start button is
-  unavailable while a check is paused (Continue goes on) and when no file needs checking. The line under the
-  bar says how many files are done and the time left.
+The first line says how much of your library was checked, and how many by an older version. In the
+list of tools it says **OK** only when every file was checked. Otherwise you see how many are **not
+checked**.
 
-Repairs never wait for this job:
+1. **Files to check.** Choose one:
 
-- Full Auto's repairs (a cut-short last MP3 frame, a wrong duration header) and Write a cover's
-  trim check such a file again first and decide on today's result. A file they cannot check
-  again is left as it is, with the reason.
+   | Card | What it checks |
+   |---|---|
+   | **Selected in Library** | The tracks you selected before you opened the tool. |
+   | **Checked by an older version** | The files whose verdict is no longer trusted. |
+   | **Never checked** | Tracks without a verdict, such as new ones. |
+   | **An album or a folder** | A folder with its subfolders. An empty box is the whole library. |
+
+2. **Check.** The button says how many files it reads. **Pause** keeps every verdict so far, also
+   after a restart, and **Continue** checks the rest. **Cancel…** asks first. The verdicts it saved
+   stay.
+3. **Review.** The files that need a look come first, with the verdict before this check beside
+   today's. The buttons above the list show one kind at a time: **Needs a look**, **Passes**,
+   **Damaged** or **Couldn't check**. Select a file to read what was found.
+
+- **No damage found** appears only when every file of your choice was read. Otherwise the page
+  says how many were checked, such as **No damage in the 4 files checked**, and names the rest
+  under **Couldn't check**.
+- Files that the last scan could not read belong to the check, too. They are often the most
+  damaged ones.
+- Files whose drive was away at the last scan can't be checked. The page counts them: **3 could not
+  be reached**. Connect the drive, scan, then check again. Files you deleted don't count.
+- **Repair these files** opens [Repair files](#repair-files) for the songs with a matching
+  repair in this result. In the details of one file it opens just that song. Check the plan
+  there before you decide. If the check for a repair failed, try again before replacing a song.
+- A file that changed since the last scan is not checked, and neither is one that does not answer
+  or that left the library. The list says why. Scan its folder first, then check again.
+- An answer belongs to the files you checked. When you choose another card, it steps aside; back at
+  the first card you see it again.
+- The list holds up to 10,000 files, the worst first. The counts cover all of them.
+- With a verified automation writer the check runs on the server. It goes on when you close the
+  window.
+- When the server stops answering, the page says so and looks for the check again. **Activity**
+  shows it, too.
+- After a restart the list may not know the earlier verdict. It then says **Not known**.
+
+### Files checked by an older version
+
+Older versions judged some files differently from today's check. Two examples: MPEG Layer II audio
+under an .mp3 name had "no MPEG audio header", and an M4A whose container still counted a removed
+video track was "truncated". Such a verdict reads **Checked by an older version: check again** in
+Library and Review, and it never counts as damage.
+
+- **Check again** under Home's **Also waiting for you** opens the tool and starts with these files.
+- Full Auto's repairs and Write a cover's trim check such a file again first and decide on today's
+  result. A file they cannot check again is left as it is, with the reason.
 - Review's Apply also checks such a file again before it plans a repair. One it cannot check
   again is left out as **Check again first**.
 
-The same job is `library.integrity_recheck.run` in the [automation guide](../automation.md).
+The same job is `library.integrity_recheck.run` in the [automation guide](../automation.md). Its
+`which` chooses the outdated files (the default), those never checked, or all.
 
 ## Files that changed by themselves
 
-Open **Tools > Audio files > Files that changed by themselves** to check whether a file’s contents
+Open **Tools > Audio files > Files that changed by themselves** to check whether a file's contents
 changed even though its size and date stayed the same. Opening the page only reads saved records.
 Your music stays untouched.
 
-If your library is empty, choose **Add folder** to pick your music folder in Library.
-Scan it, then come back here to see how many files you can check.
+If your library is empty, choose **Add folder** to pick your music folder. Scan it, then come back.
 
-1. Choose **Library** or a saved folder. Check the number of files, total size, likely time and how
-   many files BeatNeat can already compare. An ordinary scan records size and time. A fingerprint
-   can identify a recording but cannot tell you whether every byte is the same.
-2. Choose **Remember these files** to record each file’s contents for next time. BeatNeat saves a
-   small SHA-256 value, size and date for each file that has no earlier record. It also remembers
-   the sound separately where the format allows. When only the whole file could be recorded, the
-   details say so. It compares files
-   with existing records. When you want to look for changes later, choose **Compare files**.
-   That reads the files again and leaves files with no earlier record listed separately.
-   **Compare files** becomes available when the page has a reference for at least one file.
-3. Start with **Needs a look**. Select a row for the full path, what was compared and when.
-   **Show in folder** opens the album folder and **Copy path** copies the full path.
-   **Save the list…** saves the current filter, including every page, to a new CSV file.
-   The list includes full paths. Choose a new name if a file is already there. While a check
-   runs you can browse saved results. When every file matched, select **Everything** to see the
-   full list.
+### Check your files
 
-**Compare with a backup copy of this file before you replace anything.** A difference alone
-cannot tell you what caused it. This page cannot repair or replace files.
+1. **Scope.** The card says how many files have a record and when the latest one was made. Then
+   choose:
+   - **Which files**: the entire Library or one saved folder.
+   - **Reading speed** and **Pause after**: see [Speed and pauses](#speed-and-pauses).
+2. **Check 2,410 files.** One check does both:
+   - It compares a file that has a record with that record.
+   - It records a file that has none, for next time: a small SHA-256 value, the size and the date.
+     It also remembers the sound separately where the format allows. When only the whole file could
+     be recorded, the file's details say so. Earlier records stay in place.
+3. **Review.** The line above the list says what the check found and when. The buttons show one
+   group at a time, each with its number:
+
+| Button | What it shows |
+|---|---|
+| **Needs a look** | The file is missing, or its contents or sound differ and no save explains it. |
+| **Sound not compared** | The file was saved after its record was made, and the record has no sound to compare with. Damage would not be noticed. |
+| **Saved since then** | The file was saved after its record was made and its sound still matches, BeatNeat saved it, or you use it from now on. |
+| **Unchanged** | The whole file, or its sound, matches the record. |
+| **First record** | The file had no record before. The next check compares it. |
+| **Couldn't read** | The file could not be read, changed during the check or could not be compared by sound. Try again when it is available and no one is changing it. |
+| **All** | Every checked file, also those an earlier version listed without a record. |
+
+- **The answer is for the folders you chose.** For one folder, the line below it starts with
+  **Only** and the folder. Files that were not checked on one day show the first and the last day.
+- **No file changed by itself** needs a check of all these folders that ran to its end, and an
+  answer for every file. Otherwise the line says what is left, for example
+  **2 could not be read** or **The latest check did not end**.
+- **3 could not be reached** are files that the last scan could not reach, because their drive or
+  folder didn't answer. No check reads them. Connect the drive, scan the Library and check again.
+  Files that you deleted or moved are only named: **2 files are no longer there**.
+- Select a file to see what was found, what was compared, and when and by what it was recorded.
+- **Show in folder** opens the album folder. **Copy path** copies the full path.
+- **Save the list…** saves the group you see, every page of it, to a new CSV file. The list
+  includes full paths. Choose a new name if a file is already there.
+- While a check runs you can still browse the saved results.
+
+An ordinary scan records size and time only. A fingerprint can identify a recording, but it can't
+tell you whether every byte is the same.
+
+### Before you decide
+
+**Compare a changed file with a backup copy first.** A difference alone can't tell what caused it.
+**Open Compare with backup copies** beside the file opens [that tool](#compare-with-backup-copies).
+This page can't repair or replace files.
 
 | Result | What it means |
 |---|---|
@@ -1285,10 +1564,9 @@ cannot tell you what caused it. This page cannot repair or replace files.
 | Sound unreadable | The sound could be read before and can't be read now. Check your backup. |
 | Smaller file | The file is smaller. BeatNeat can't separate the sound from the tags. The file might have been cut short. |
 | Tags or cover changed | Only the tags or the cover changed. That is normal after a save. BeatNeat can't tell a damaged tag from a changed one. |
-| Saved since then | The file and its size or date changed. Without a separate sound record, BeatNeat cannot tell which part changed. |
-| Unchanged | The file, or only its sound when that is all the earlier record covers, matches. If the whole file matches, BeatNeat updates a changed date. |
-| Could not be read | The file is missing, could not be read, changed during the check or could not be compared by sound. Try again when the file is available and no one is changing it. |
-| Everything | Includes first records and files with no earlier record, as well as all other results. |
+| Saved, sound not compared | The file changed with a save, and its record has no sound to compare with. BeatNeat can't tell a normal save from damage. |
+| Missing | The file is not at its place. **Open Compare with backup copies** says whether it can come back. |
+| The file matches, The sound matches | The file, or only its sound when that is all the earlier record covers, matches. If the whole file matches, BeatNeat updates a changed date. |
 
 A locked file keeps its earlier finding. A later tag save or outside move also keeps that
 finding for the same Library entry until you compare the song again. If the sound now matches
@@ -1300,20 +1578,51 @@ the song while BeatNeat reads it, BeatNeat starts that song over. After three su
 reports **Changed while this check ran** and keeps the earlier record. Removed songs count as
 **No longer in the Library**. Continue keeps the original folders even if you add others.
 
-For one trusted save, choose **Remember this save…**. To use all ordinary saves in the filter,
-choose **Use the present files from now on…** and confirm the number. These choices replace the
-earlier record and have no Undo, which the question says; your music stays untouched. This includes all pages.
-Pause and Continue work during this check too. Each file is read again. If another check
-saves a new result while you pause, BeatNeat skips that song even when the two checks show
-the same time. If you approved a filter before updating to 0.9.6, preview it again and confirm
-the count. Songs already accepted stay accepted. A changed or unreadable sound,
-a smaller file whose sound cannot be checked separately and any other finding need a separate
-decision.
+### Use the present files from now on
 
-If you have checked a finding against your backup and trust the present file, select its row.
-Select more rows on this page with Ctrl or Shift if needed. Choose **Use selected files from
-now on…**. **The earlier record is given up. BeatNeat can't tell any more whether this file
-was damaged before.** A file must still match the version you reviewed.
+You trust the file as it is now? Then BeatNeat can compare with that version from now on. This
+replaces BeatNeat's earlier record, never the music file, and it has an
+[Undo](#undo-a-decision-to-use-present-files).
+
+- **One saved file.** Select it and choose **Use this file from now on…**.
+- **Every saved file.** Under **Saved since then** or **All**, the bar below the list offers
+  **Use 41 saved files from now on…**. It covers all pages of the list, not only the one you see.
+- **A file whose sound was not compared.** Listen to it, or compare it with a backup copy first.
+  You can accept these one at a time only. The question names what was not compared, and the size
+  before and now.
+- **A file that needs a look.** Check it against your backup first. Then select it, or several
+  with Ctrl or Shift, and choose **Use these files from now on…**. **The earlier record is given
+  up. BeatNeat can't tell any more whether this file was damaged before.**
+
+BeatNeat reads each file again first. A file that no longer is the version you saw keeps its
+earlier record, and the page says how many did. Files that need a look, and those whose sound was
+not compared, are never part of **Use 41 saved files from now on…**.
+
+Pause and Continue work here too. If another check saves a new result while you pause, BeatNeat
+skips that song even when the two checks show the same time. If you approved a list before updating
+to 0.9.6, confirm the number again. Songs already accepted stay accepted.
+
+<a id="undo-a-decision-to-use-present-files"></a>
+**Changed your mind?** BeatNeat keeps the earlier record of each file you accepted:
+
+- **Undo the latest decision…** below the list brings back the earlier records of all its files.
+  The line beside it says how many files and when.
+- **Undo…** beside an accepted file does the same for the files you select.
+
+Each file then shows the result it had before, and the next check compares it with the earlier
+record. Your music stays untouched. A question names the number of files first, and **Pause** and
+**Continue** work. You can make the same decision again later.
+
+Some files keep their record. The page names them with the reason:
+
+- the file was saved again since. If you saved it outside BeatNeat, scan it before its Undo;
+- a later check or decision has a newer result;
+- the file can't be read or left the Library.
+
+If you cancel the Undo, the page says how many files are left. Decisions made before version 0.9.10
+have no Undo, because the earlier record was not kept. The details of such a file say so.
+
+### Where the records come from
 
 A Rename in BeatNeat retains the record, including after an Apply. A move outside BeatNeat
 may need a new record. BeatNeat recognizes its own Apply, lyrics, cover, leveling, trim, repair,
@@ -1321,18 +1630,21 @@ conversion or Undo only where the
 completed change record proves the earlier and present bytes. A conversion to another name needs
 a retained record of the original.
 
-**Earlier record** shows where BeatNeat got the comparison and **Recorded on** shows the date.
-**This page** means an earlier **Remember these files**. **Duplicates** can supply a whole-file
-or audio-only record. A completed **Manifest check** can supply a whole-file record. Manifest
-checks can reuse an earlier value for an unchanged file, so the manifest date can be later than
-the original read. The page looks for those manifests when you start the check.
+**Recorded** shows when a record was made and by what. **This page** means an earlier check here.
+**Duplicates** can supply a whole-file or audio-only record. A completed **Manifest check** can
+supply a whole-file record. Manifest checks can reuse an earlier value for an unchanged file, so
+the manifest date can be later than the original read. The page looks for those manifests when you
+start the check.
+
+### Speed and pauses
 
 **Gentle** reads at about 30 MB/s by default, **Normal** at about 100 MB/s, and **As fast as
 possible** has no speed limit. Actual speeds depend on the drive. The estimate updates as the
-files are read. **Pause after** has no limit unless you set hours for this session. **Pause** keeps
-the completed files. After a restart, a time limit or a drive that stops responding, choose
-**Continue** to start another session. An unfinished file starts again from the beginning.
-If the Library database is busy, BeatNeat tries again before pausing for **Continue**.
+files are read. **Pause after** has no limit unless you set hours for this session. You can leave
+the page while a check runs. **Pause** keeps the completed files. After a restart, a time limit or
+a drive that stops responding, choose **Continue** to start another session. An unfinished file
+starts again from the beginning. If the Library database is busy, BeatNeat tries again before
+pausing for **Continue**.
 **Cancel…** ends the run and keeps results saved so far.
 
 Looking at progress, lists or search results can continue during the check. For playback in
@@ -1352,24 +1664,57 @@ check, filters, agreement and run controls.
 - a long silence before the music starts or after it ends;
 - a piece of the previous or next song, on a recording made from the radio.
 
-You see and hear each place, then trim the songs you choose. Nothing looks or trims by itself, and
+You see and hear each place, then trim the songs you mark. Nothing looks or trims by itself, and
 Full Auto never trims.
+The first pass reads both ends of each song. The finished count waits for any closer
+measurements, so it can stay still while the file names change. **This check** counts just that
+attempt, including when you retry unreadable files. **Library** counts files read across checks.
+The songs to decide include those from earlier checks.
+If a check ends without reading any files, the page says so. This leaves open
+whether any songs need trimming.
 
-1. **Look.** Choose **Entire Library** or **Selected tracks** (what is selected in Library), then
-   **Look for songs to trim**. This reads files and changes none. The list fills while it runs. You
-   can pause it and go on later. A file that has not changed is not read again.
-2. **Listen.** Select a song. The picture shows the sound around the cut; what goes is shaded.
+1. **Look.** Choose **Entire Library** or **Selected in Library**, then **Look for songs to trim**.
+   This reads files and changes none. You can listen to what it found while it goes on, pause it and
+   go on later. A file that has not changed is not read again.
+2. **Listen.** **Start listening** shows one song at a time. The picture shows the sound around the
+   cut; what goes is shaded. The table below has the keys.
    - **Play what is removed**, **Play the new start** and **Play the new end** play that part.
-   - Drag the line to move the cut. With the keyboard, Left and Right move it a hundredth of a
-     second, with Shift a tenth, and Page Up and Page Down a second.
+   - Drag the line to move the cut, or use the arrow keys on it: Left and Right move it a hundredth
+     of a second, with Shift a tenth, and Page Up and Page Down a second.
    - **Put back** returns the line to where it was proposed.
-3. **Trim.** **Trim selected…** lists every cut, the tags that go with it and the songs that can't be
-   trimmed, and asks before anything is written.
+3. **Trim.** **Trim N songs…** lists every cut of the songs you marked, the tags that go with it and
+   the songs that can't be trimmed, and asks before anything is written.
    [What a trim changes in a song](#what-a-trim-changes-in-a-song)
-4. **Undo.** **Undo this trim…** lists the songs it puts back and asks first; **Undo** in Activity
+4. **Undo.** **Undo N trims…** lists the songs it puts back and asks first; **Undo** in Activity
    does the same. There, **Cancel** ends it after the current song, and **Undo** then takes the
    rest. Trimming them once more shows a new preview first. **Esc** goes back, as
    **Back** does.
+
+**Where to look** leads from a song, or from the results of a trim, back to the first page.
+
+| Button | Key | What it does |
+|---|---|---|
+| **Mark to trim** | T | Adds the song to the ones to trim and shows the next. Nothing is cut yet. |
+| **Keep as is** | N | Takes the song off the list. The next look does not bring it back. |
+| **Skip for now** | S | Decides nothing and shows the next song. |
+| **Take the mark off** | U | Takes the song out of the ones to trim. |
+| **Next** | J | Shows the next song. |
+| **Previous** | K | Shows the song before. |
+| **Play what is removed** | Space | Plays the part that goes, and stops it again. |
+
+The keys do nothing while you type in a field.
+
+**Mark every Sure song** marks the songs that only lose exact silence. Songs with another copy to
+compare are left out. The songs you marked stay marked until you trim them or close BeatNeat, also
+when you go to another tool. The preview covers every marked song.
+
+**What you decide while the songs are checked counts.** A song whose mark you took off, or whose cut
+you moved, is left out of this trim. The question names it. A moved cut stays marked for the next trim.
+
+**A song that can't be trimmed loses its mark,** so that the ones after it get their turn. The page
+names it with the reason, and the table of the trim lists all of them.
+
+**The sound stops when you leave the page.** A song that you started in Library goes on.
 
 **When a trim can't start,** because a song or a setting changed while you were asked, nothing is
 trimmed. The page names the song and what changed.
@@ -1379,9 +1724,12 @@ trimmed. The page names the song and what changed.
 - A look goes on from the last folder it finished. It loses at most 30 seconds of reading.
 - The page says how many songs were trimmed before a trim stopped, and the error if there was one. **Open
   Activity** shows the trim as one row, with one Undo for all its songs and one for each.
+- If **Continue** can't go on yet, the page says why: the songs' folder is away, or no recovery folder is
+  set. The trim stays paused and its songs stay marked. Put that right and choose **Continue** again,
+  or choose **Cancel**.
 - The next start finishes the song that was being trimmed, or puts its original back. While that could
   not be done, such as while its drive is not connected, the page and Activity name the song with the
-  same words: the reason, and where its original is in your backup folder.
+  same words: the reason, and where its original is in your recovery folder.
 - When only the Library could not be updated, such as while another program kept it locked, the page asks
   you to scan the song's folder. The song itself is right.
 
@@ -1393,8 +1741,8 @@ trimmed. The page names the song and what changed.
 | **Likely** | Near silence, with faint noise in it. Listen before you trim. |
 | **Check it yourself** | Something points to a cut, and only you can tell. |
 
-**Another song at an end is always Check it yourself,** whatever speaks for it. So the songs under **How
-sure: Sure** only lose silence, also when you select them all.
+**Another song at an end is always Check it yourself,** whatever speaks for it. So the songs under
+**Sure** only lose silence, also when you mark them all.
 
 **A longer start or ending than another copy has proves nothing:** it can be an album version, or the
 other copy can be the damaged one. Often it is not listed at all. That other songs of the folder differ
@@ -1411,8 +1759,8 @@ its own.
 - A recording that starts with another song often stops before its own ending. The page says so.
   Trimming can't bring that part back; only the other copy has it.
 - **Show both in Library** shows the two files. **Open Duplicates** has the duplicate tools.
-- **Trim selected…** leaves such a file out. To trim it all the same, select it and tick **Trim this
-  file anyway**. The tick holds until you close BeatNeat or the file changes.
+- Such a file can't be marked. To trim it all the same, tick **Trim this file anyway** first. The
+  tick holds until you close BeatNeat or the file changes.
 
 **Where two songs overlap,** the cut goes where the other one can no longer be heard. When that is not
 certain, a little of the other song stays rather than a note of this one going. An amber line under the
@@ -1436,16 +1784,23 @@ measured.
 A click or a faint tone in the silence, such as mains hum or a held note, makes it **Check it
 yourself**.
 
-**Dismiss** takes a song off the list. The next look does not bring it back, also when the file has
-another name or other tags since. **Show: Dismissed** lists those songs, with **Bring back**.
+**Keep as is** takes a song off the list, also when the file has another name or other tags since.
+**Take back** undoes it at once, and the list **Kept as is** has **Bring back** for each of those songs.
+
+**"Nothing to trim" means that every file was checked.** Otherwise the page counts what is open, such
+as "48 could not be reached · 2 could not be read", and the steps **Check** and **Review** get no
+green mark. A look at some songs only does not take these numbers away. A look at the entire Library
+counts anew. Songs left alone on purpose are not counted here.
 
 **To read files again,** for example after a network drive was away:
 
 - When files could not be reached during a look, the page says how many. **Look for songs to trim** reads
   them once they are there again.
-- **Look again** reads the songs selected in the list, and their other copies.
-- **Look in: Files that could not be read** takes all of those. It is there only when there are some.
-- **Read them again**, beside **Selected tracks**, also reads tracks that were read before.
+- "3 were not there at the last scan", under the cards that choose where to look, counts songs that no
+  look can open yet. Connect their drive and scan first.
+- **More > Look at this song again** reads the song you see, and its other copies.
+- **Couldn't be read last time** takes all of those. It is there only when there are some.
+- **Read them again**, below **Selected in Library**, also reads tracks that were read before.
 
 | Setting (**Settings > Audio and formats > Song starts and ends**) | Standard value |
 |---|---|
@@ -1461,31 +1816,70 @@ without it only silence is found, and the page says so.
 A file that the last scan could not read is counted and named, and nothing is said about its sound. Repair
 it, then scan its folder.
 
-## Repair MP4 containers
+<a id="repair-mp4-containers"></a>
+<a id="all-audio-repairs-in-one-step"></a>
 
-Audio taken out of a video download can keep a container size that still counts the video
-track the downloader removed. Every audio sample is in the file, but the MP4 writer refuses it,
-so its tags cannot be written.
+## Repair files
 
-Select the M4A or MP4 files in Library, then open **Repair MP4 containers** from either place:
+Open **Tools > Audio files > Repair files** to fix damage that stops players or tag writes. One
+check looks for four repairs:
 
-- Library > More, or the track's right-click menu > **Repair MP4 containers…** (Back returns to
-  Library);
-- Tools > Audio files > **Repair MP4 containers**.
+| Repair | What was wrong | What changes |
+|---|---|---|
+| **Broken MP3 endings** | The last piece is incomplete. Some programs refuse to write tags. | Only the broken piece goes. Missing music cannot be restored this way. |
+| **Wrong MP3 lengths** | Players show the wrong length. | The playing time is corrected. The [details](scanning-and-the-library.md#repairing-damaged-audio-losslessly) list the rarer cases. |
+| **FLAC files** | A forgotten padding block, or frames that fail their check. | The padding joins the tags, or the file is encoded again without loss. |
+| **Wrong MP4 sizes** | The file still counts a video that was taken out. | Only that size. |
 
-Both open the same page. It uses the [five steps](#the-five-steps):
+It works on [the new tool page](#the-new-tool-page):
 
-1. **Audit** reads each selected file and keeps what it finds; no file changes.
-2. **Review results** checks the files the repair can correct and says why the others are left
-   out. A copy cut short, whose audio is lost, is never "repaired".
-3. **Preview** shows the size each file declares and the size it really holds.
-4. **Apply…** asks once, then corrects only that size field. Every sample, tag and cover stays,
-   both files must decode to identical audio, and the original goes to managed recovery.
-5. **Undo…** puts the original back.
+1. **Scope.** Choose the tracks selected in Library, the files flagged by the
+   [integrity check](#integrity-check), or an album or a folder. An empty folder box is the whole
+   library. Untick a repair to leave it out. The page says how many files no chosen repair fits,
+   and how many could not be reached because their drive was away at the last scan.
+2. **Check** only reads. It lists each file once, with every repair it needs.
+   If files share a name, the list and the confirmation include enough of the folder to
+   tell them apart. Ticking a repair takes it out of the count waiting for your choice.
+3. **Review.** **All repairs** is the first of the buttons above the table. **Can't repair** says
+   why, for example a copy whose audio is lost. **Not checked** lists the files that could not be
+   read. **Nothing to repair here** appears only when every file was checked.
+4. **Repair 9 files…** plans all the ticked files, shows every change and asks once. A file that
+   changed since the check is left out, and the question names it. If one changes while the
+   question is open, only that one is left out, and the result names it.
+5. **Undo…** puts the originals back.
 
-Apply does the same repair first for an approved file under **When an approved file is damaged:
-Repair it first**. The repair is `audio.repair_mp4_container.preview` and `.execute` in the
-[automation guide](../automation.md).
+**Listen before you tick.** Three kinds of file never start ticked, and **Tick all** leaves them
+out:
+
+- a song that may be cut short, including an MP3 whose end needs repair. Look for a complete
+  copy first. Repair cannot bring back missing sound.
+- an MP3 with two formats in it, such as a short mono piece before a stereo song. After the repair
+  players may show only the length of the first part and stop there;
+- a FLAC whose audio doesn't match its own checksum, or that has none. Some of it may already be
+  damaged, and after the repair nothing shows that any more. Compare it with a backup if you can.
+
+**Needs your choice** counts the files still waiting for your decision. Open it to see
+those files. A file you tick there stays visible so you can change your mind. The question
+before the repair marks each of these files again.
+
+- Every repair keeps the tags, covers and ratings. The new file is checked before it takes the old
+  one's place, and the original is kept in the recovery folder.
+- A file with two repairs gets both, one after the other. If you cancel in between, the first one
+  stays, the result says so, and **Undo** still puts the original back.
+- If the background server stops answering during a repair, the page looks at the record of repairs.
+  What was repaired has its **Undo…**. For a file whose result is not known, look in **Activity**.
+- When another program has a song open at the wrong moment, the song can keep a hidden name for a
+  while. The message names it. Don't delete it: **Undo**, or the next start of BeatNeat, gives the
+  song its own name back.
+- **Library > More > Repair MP4 containers…** and the track menu open the same page for the
+  selected files, with that repair ticked.
+- An approved file is repaired at Apply under **When an approved file is damaged: Repair it first**.
+
+Automation does the same with `audio.repair_files.preview`, `.execute` and `.undo`. You accept each
+file that may lose audio by itself. The operations for one kind of repair, such as
+`audio.repair_mp4_container.preview`, still work.
+
+[Automation reference](../automation/reference/audio-repair-and-conversion-operations.md)
 
 ## What a trim changes in a song
 
@@ -1526,7 +1920,7 @@ M4A, Ogg, Opus, WMA and the other formats are not supported yet.
 
 **Afterwards**
 
-- The original is in your backup folder, byte for byte. **Undo** in Activity puts it back.
+- The original is in your recovery folder, byte for byte. **Undo** in Activity puts it back.
   - If BeatNeat has renamed or moved the song since, the original takes its present name.
   - If the song's tags were changed since, undo that change first.
   - If you moved the song yourself, put it back first. Undo says so, and where the original is.
@@ -1541,7 +1935,7 @@ M4A, Ogg, Opus, WMA and the other formats are not supported yet.
 - Plex keeps its ratings, plays and playlist entries, because the file stays at the same place.
 - If BeatNeat stops in the middle, the next start finishes the trim or puts the original back.
   - When it cannot, because the drive is not connected for example, Activity says so and names the
-    original's copy in your backup folder. Each start looks again.
+    original's copy in your recovery folder. Each start looks again.
   - A song you renamed, moved or deleted meanwhile stays as you left it.
 - A write-protected song is not trimmed. Remove the protection first.
 
@@ -1558,18 +1952,23 @@ extension of what it holds.
 2. **Check** reads what every file really holds. **Pause** keeps the place and **Continue** goes
    on with the next file.
 3. **Review.** A row shows only what changes, for example **.mp3 → .m4a**, and what the file
-   holds. The pane shows the whole name.
+   holds. The pane shows the whole name. WAV files ending in .wav or .wave already have the
+   right name. **Same new name** means two files would get the same name.
 4. **Rename 29 files…** checks each file again, shows the new names and asks once. A file that
    would now get another name than the list shows is left out. The bytes, the tags and the folder
-   stay. Plex playlists, stars and plays follow the file, and so do playlist
-   files that name it.
+   stay. For matching names, check the folder in the list and the confirmation.
+   Plex playlists, stars and plays follow the file when you have set up Plex to carry
+   them over. Local playlist files follow the change when their updates are on.
 5. **Undo…** gives the files their old names back. It is in Activity too.
 
 **Keep their name** lists the files the tool does not rename. The pane says why:
 
 | Shown | Why the name stays |
 |---|---|
-| **Name taken** | Another file has the new name, or would take it too. Nothing is renamed over a file. |
+| **Name taken** | A file or folder already has the new name. |
+| **Same new name** | Two files would get the same name. |
+| **Already in Library** | The Library already lists this name. Check that entry. |
+| **Name not checked** | BeatNeat could not check the destination folder. |
 | **Not only audio** | The file also holds video, subtitles or another track. |
 | **Can't be read** | BeatNeat cannot read which tracks the file holds. |
 | **Needs converting** | A new name would not help: older MPEG audio ([Layer II](review-and-apply.md#damaged-files-at-apply)) or a format the Library does not read. |
@@ -1588,37 +1987,173 @@ moved are not among them.
 
 ## Compare with backup copies
 
-**Compare with backup copies** (Tools > Audio files) answers one question: is any music missing
-from the Library? A backup copy (a mirror folder: another drive or a share with the same folder
-layout) holds each file at the same path below its Library root, as it was when the copy was
-made. Nothing is written by the audit.
+**Compare with backup copies** (Tools > Audio files) answers one question: **is any music missing
+since a backup copy was made?** A backup copy is another drive or a share with the same folders as
+your library. In Settings, search for **mirror folders**. Under **Compare with backup copies**,
+enter the full paths in pairs, one `Library folder=backup folder` per line. The check only
+reads your music and the backup copies. Check the recovery folders shown before starting.
+Only files with a matching recovery copy that BeatNeat kept can be restored here. When a
+restore includes other songs from the same album, the Restore button counts them before you
+confirm. The results update for all of them. The album totals include differences from before
+BeatNeat first saw the files.
 
-- **Audit** lists every audio file of each mirror folder and looks for it in the Library. Each
-  file that is missing, changed or empty (0 bytes) gets a class:
-  - **Unexpected**: no move, removal or write the app made explains it, or a duplicate's kept
-    copy is gone too. An empty file is always unexpected.
-  - **Removed by the app**: Library Delete, or an unreadable file sent to recovery.
-  - **A poorer duplicate**: removed as a duplicate, and the copy it kept is in the Library.
-  - **Gone before the first scan**: the app never saw the file, or it changed before the app's
-    first scan.
-  - **Left out**: a folder, file or link that could not be read. Nothing is known about it.
-- Unchanged files and the app's own renames, moves and writes are only counted (the Results tab). A
-  song the app wrote or moved is listed when it changed again later or is much smaller than its copy.
-- **Nothing is missing** appears only after every backup file was compared. When something was left
-  out, the page says **Some files could not be compared.**
-- **Restore.** A removed file whose managed-recovery copy is still there can come back. Unexpected
-  files are ticked; removals the app made on purpose wait for your choice. **Preview** plans the
-  restore through the recovery's own restore, and **Apply…** asks once before anything moves.
-  There is no Undo step: a restore has no Undo of its own, and the restored files are Library
-  files again.
-- **Pause** keeps what was found; **Continue** goes on from the first file not yet compared. A
-  mirror or Library folder that does not answer is left out and named, so a sleeping share never
-  makes every file look missing.
-- **The scheduled Library manifest check.** The API server checks the Library against its
-  previous manifest weekly (Sunday at 03:00 by default). It reports files that became empty and
-  audio files gone or changed without a recorded move, removal or write, before the next backup
-  copies a loss. Its findings join this list; tick **Run a Library manifest check first** to run
-  one now. A scheduled check is an operation run with **Pause**, **Continue** and **Cancel**.
+### The answer
+
+Choose **Compare now**. The page then answers first:
+
+- **Nothing is missing.** Every audio file of your backup copies was compared, and its song is in
+  the Library: as the file itself, or as the copy that BeatNeat kept of a duplicate.
+- **Nothing else is missing.** Some songs of the backup were removed in BeatNeat. They are not in the
+  Library any more, so the page says how many there are. **Show the 3** lists them:
+  - when each one was deleted, or removed as a file that can't be read;
+  - whether it can still come back from the recovery folder, or is only in the backup.
+- **Files are missing.** You see them by album, the album with the most missing files first.
+  - **Restore** beside an album brings back the files whose copy is still in the recovery folder.
+  - **Only in the backup** means BeatNeat cannot restore that file here.
+    **Show in folder** opens the backup copy.
+- **Gone or different before BeatNeat first saw them.** BeatNeat has no record of what happened to
+  these files. Look at them yourself.
+- **Something was not compared**, for example **1 folder doesn't answer** or
+  **2 could not be read**. The page names each folder, file or link with the reason. A sleeping
+  share never makes every file look missing.
+- **1 Library folder has no backup copy.** You chose no backup folder for it, so nobody can say
+  whether music is missing there. Add one in Settings.
+- **Is this the right backup folder?** Almost no file has a place in the Library. A backup folder
+  needs the same folders inside as the Library folder it belongs to.
+
+**Nothing is missing** never shows beside one of the others, or after a check that you stopped.
+**Show only what is left open** beside the heading lists what was not compared and what was gone
+before BeatNeat.
+
+These files count as missing too:
+
+- an empty (0 byte) file;
+- a file that changed since BeatNeat last read or wrote it;
+- a file whose sound is not the backup copy's when no write by BeatNeat explains that, for example
+  a song that lost its end, also when BeatNeat renamed, repaired or converted it later. Its details
+  say how much smaller it was than the backup copy;
+- a song that is gone while another song has its name now;
+- a file that BeatNeat moved, converted or kept instead of a duplicate, when the copy that should
+  be there is gone or no longer has its size.
+
+**Repaired and converted songs.** Their sound is no longer the backup copy's, so BeatNeat compares
+the original in the recovery folder. When that original is gone and another program changed the song
+too, nobody can tell. The song then stands under **Not compared**: listen to it to the end.
+
+**Removed songs.** A removal explains only the song that was removed. When a song was lost first,
+and BeatNeat then removed another file of its name, the lost one still counts as missing. The same
+goes for a song that you deleted, copied back and lost later.
+
+**Removed duplicates.** The song is there when the copy that was kept is there, and is still what it
+was. BeatNeat needs one of two proofs:
+
+- Its records: the file has the size and the date of its last scan or write.
+- Its sound: when the records don't fit, BeatNeat listens to the file and to the backup copy. The
+  page counts the files meanwhile, and you can stop.
+
+A kept copy without a proof stands under **Not compared**: listen to it to the end. A copy with
+another song, or without its end, counts as missing.
+
+**Songs that another program changed.** They can be named although they are there, most of all by
+SHA-256: their bytes are not the backup copy's, and BeatNeat has no record of the change.
+
+**By size only.** By default BeatNeat compares sizes, not the contents. A damaged song that kept
+its size is not noticed. To read both copies completely, set
+**Compare with backup copies: matching** to **By size and SHA-256**. That takes much longer.
+
+**Every kind of audio.** Formats that BeatNeat doesn't read (such as `.m4r` or `.spx`) are compared
+too. Recycle bins and other system folders at the top of a drive are not looked into. The page
+names them.
+
+**Two backup copies.** A song that is missing from both shows once. Its details name every copy.
+
+### The files
+
+**Show the files** lists each file. The buttons above the list show one kind at a time:
+
+| Button | What it shows |
+|---|---|
+| **Missing, empty or changed** | No move, removal or change by BeatNeat explains these files. |
+| **Not compared** | BeatNeat could not read or check these folders or files, so it can't say whether music is missing. |
+| **Removed by BeatNeat** | You deleted them in Library, or BeatNeat moved an unreadable file to the recovery folder. They are not in the Library. |
+| **Replaced by a better copy** | Removed as a duplicate. The copy that was kept is in the Library and still has the song. |
+| **Gone before BeatNeat saw them** | They were gone or different before BeatNeat first scanned their folder. |
+
+- Unchanged files, and those BeatNeat renamed, moved or wrote, are only counted.
+- Select a file to see what happened to it and whether it can come back.
+- Tick files and choose **Restore…**. Missing files that can come back are ticked. What BeatNeat
+  removed on purpose waits for your choice. One question names every change first.
+- The question also names the playlist files that change, and what the kept copy gives back.
+- After a restore only the restored files are compared again.
+- **A ticked file that is not restored** is named with its reason. It comes back without its tick.
+- A file that fails doesn't stop the others of its batch (256 files). BeatNeat then stops before the
+  next batch, unless **Failed batch** in Settings says to go on. The files that were not tried stay
+  ticked: choose **Restore…** to go on. You can stop a restore between two files.
+- **A restore that broke off** after its file was back is finished at once. When that isn't
+  possible, for example because the drive is full, it waits in
+  [Activity](activity-undo-and-recovery.md#activity): choose **Try again now** there. BeatNeat also
+  tries at the next start.
+- **Pause** keeps what was found. **Continue** goes on from the first file that is not compared
+  yet. When files came or went in the backup copy meanwhile, the comparison starts over.
+- **Undo…** after a restore, or **More** > **Undo the latest restore…** later, puts things back as
+  they were before it. See [Undo a restore](#undo-a-restore).
+
+### The scheduled Library manifest check
+
+The API server checks the Library against its previous manifest weekly (Sunday at 03:00 by
+default). It reports files that became empty and audio files gone or changed without a recorded
+move, removal or write, before the next backup copies a loss. Its findings join this list, and the
+page says when the last check ran and when the next one is due. Tick **Run a Library manifest check
+first** to run one now. A scheduled check is an operation run with **Pause**, **Continue** and
+**Cancel**.
+
+### Undo a restore
+
+The Undo of a restore gives back what the restore changed:
+
+- Each restored song goes back to the recovery folder. You can restore it again later.
+- Its playlist lines point to the kept copy again.
+- The kept copy gets back the rating, plays, tags and Plex details that the restore took from it.
+
+A review comes first: it names the songs that go back, the ones that stay and the playlist
+changes. Then one confirmation moves the files. The Undo shows in
+[Activity](activity-undo-and-recovery.md#activity).
+
+A song stays in the Library, with the reason, when BeatNeat can't be sure:
+
+- it changed since the restore, even by one byte, or can't be read;
+- its restore broke off and still waits in Activity;
+- it was removed or restored again later;
+- the copy that stayed in the Library is gone, or BeatNeat can't prove that it is the same
+  recording from start to end: another version, mono instead of stereo, or a damaged end;
+- Plex doesn't answer, so its rating and plays can't be given back;
+- another song that shares its rating or tags has to stay.
+
+**Ratings and plays since the restore.** What you gave the restored song in Plex goes to the kept
+copy too. A rating you gave the kept copy itself stays, unless
+**Duplicate copies: ratings** says otherwise; the review names what is left behind. If it can't go
+to the kept copy, the song stays. To undo without it, choose **Carry what can be carried**
+in **Duplicate copies: user data**.
+
+**Stop.** The Undo stops between songs, and also while it reads the files. The songs that are left
+can be undone later. **Undo the latest restore** runs as a job: follow it or stop it in Activity.
+
+**If BeatNeat can't finish a move**, for example because a playlist is open in another program, the
+page names the file and the reason:
+
+- The kept copy keeps its rating and tags, and the songs after that one wait in the Library. The
+  page says how many.
+- Restart BeatNeat to finish the move. If the background server does the writing, restart the server.
+- Then undo the restore again for the songs that waited.
+- If your player saved the playlist first, BeatNeat finishes the move and leaves that playlist as it
+  is. The review names it, so you can change the song's line yourself.
+- If a restart doesn't help, the review says where the song is in the recovery folder.
+
+**No Undo for some restores.** These can't be undone:
+
+- restores made before version 0.9.10, because BeatNeat didn't record which songs belong together;
+- a restore made while Plex couldn't be reached, for the songs with a rating, plays or tags in
+  Plex. The restore couldn't take them back from the kept copy, so nothing can be given back.
 
 | Setting (Settings > Audio and formats > Damaged and unsupported files) | Key | Default |
 |---|---|---|
@@ -1633,13 +2168,13 @@ made. Nothing is written by the audit.
 ## Missing albums
 
 **Missing albums** (Tools > Tags and names) lists the albums MusicBrainz knows for an artist that
-your Library lacks. It only reads: it never downloads music and never changes a file, a tag or a
+your library lacks. It only reads: it never downloads music and never changes a file, a tag or a
 Library record.
 
-- **Start it from an artist.** Right-click a track or an album in Library and choose **Missing
+- **Start it from an artist.** Right-click a track and open **More**, or right-click an album. Choose **Missing
   albums of this artist…**: the tool opens with the album artist filled in and runs. On a
   compilation's track it uses the track's artist; a Various Artists album has no such item.
-  From Tools, type the artist as your Library names it and press Enter.
+  From Tools, type the artist as your library names it and press Enter.
 - **What you get.** The heading counts the missing albums ("5 missing of 14"). The line under it
   names the MusicBrainz artist, how it was found, the filters used, and what each release type lacks.
 - **When nothing is missing.** The heading names what was compared: "Nothing missing for Mara Quill
@@ -1647,16 +2182,22 @@ Library record.
   - When some release groups could not be compared, it counts the others: "Nothing missing for Mara
     Quill in the 12 release groups compared". The line under it says what was left out: release
     groups without a date while you chose years, or those past the 5,000 one check reads.
+  - The list then shows the albums you have, each with a check mark.
   - It also says so when MusicBrainz lists nothing for the artist, or nothing fits the filters.
-- **The buttons above the table.** **Missing**, **In your Library** and **Missing and owned** list
+- **When MusicBrainz doesn't know the name**, the list says so beside it. The pane shows up to three
+  artists of your library with a similar name. **Check Mara Quill** checks that one.
+- **When a drive was away.** "2 files could not be reached at the last scan" counts files of this
+  artist.
+  Their albums can be yours and still be listed as missing. Connect the drive, scan, and check again.
+- **The buttons above the table.** **Missing**, **In your library** and **Missing and owned** list
   one kind each, with its count. They read nothing again.
-- **The selected album.** The pane beside the table says why it is missing, or how your Library
+- **The selected album.** The pane beside the table says why it is missing, or how your library
   has it. **More > Open on MusicBrainz** opens its page in your browser.
 - **Which MusicBrainz artist.** The one your matched files name, else the one MusicBrainz
   artist search whose name is the artist's. When several artists share the name, the results
-  list them: select the right one and choose **More > Use this artist**. **More > Choose another
+  list them. Select the right one and choose **Use this artist** beside the result. **More > Choose another
   artist…** lists them again.
-- **What "in your Library" means.**
+- **What "in your library" means.**
   - Your matched files belong to the release group: their applied MusicBrainz match, or the
     approved choice of their current research, names it.
   - Or, for an album of the artist whose files are not matched yet, the release group has the
@@ -1683,7 +2224,7 @@ Library record.
   another filter do not download them again. If the discography changed on MusicBrainz since,
   every page is read again, so no album is missed or listed twice.
 - **Export.** **More > Export as CSV…** saves the albums listed now as a CSV file: artist, type,
-  title, first release date, release group ID and link, whether your Library has it and how. It
+  title, first release date, release group ID and link, whether your library has it and how. It
   reads nothing again.
   - Only a check that read the whole discography is exported. Until one has, Export says so, and a
     stopped check never leaves part of an export.
@@ -1711,7 +2252,7 @@ tool was named Approvals put back by a failed Apply; the search in Tools still f
    file 6 of 23**. Select it for the whole story.
 3. **Give back 12 approvals…** asks once. Each file's proposal is selected again, and the file is
    approved and ready to write in Review. No file is written. **Open Approved in Review** on the
-   result shows them.
+   result shows just the restored approvals and brings the list into view.
 4. **Undo…** marks the approvals as used again. The give-back is one row in
    [Activity](activity-undo-and-recovery.md#changes-in-other-programs) too, with the same Undo.
 
@@ -1787,8 +2328,11 @@ from MusicBrainz as it is today.
 - If the background server stops during a check, the page says so. **Try again** looks how far
   the check is and offers **Continue**.
 
-**The result.** The card says how many proposals still wait in Review and what they change.
-**Open 21 in Review** shows exactly those: not the ones you decided already. Nothing changes until you approve and apply a proposal
+**The result.** The Review step counts new proposals from this check. The card says how
+many proposals still wait in Review and what they change.
+**Open 21 in Review** shows exactly those, including proposals that were already waiting
+when the check reached their tracks. Proposals you decided or replaced drop out.
+Nothing changes until you approve and apply a proposal
 there, with its preview and backup. Undo needs the backup, which BeatNeat keeps by default.
 
 - **MusicBrainz has nothing new** means that every track that was due was compared and none
@@ -1817,7 +2361,7 @@ knows what each track's picture is: its size, its type and a fingerprint of the 
 **cover facts**). **Read cover facts** reads them. Open it from **Tools > Tags and names > Read
 cover facts**, or from the offer Albums shows while the facts are missing.
 
-- The card at the top says how far your Library is covered: **81% of your tracks have cover
+- The card at the top says how far your library is covered: **81% of your tracks have cover
   facts**, with how many tracks are read, how many are still to read, how many changed since they
   were read, how many could not be read, and when the last read was.
 - **Read 27,562 tracks** reads every track that has no facts for its current file. Only the
@@ -1839,7 +2383,8 @@ cover facts**, or from the offer Albums shows while the facts are missing.
   so the next start reads only the rest.
 - Leaving the page does not stop the read; closing BeatNeat pauses it.
 - When the read ends, the page says how many tracks were read. **Show 41 albums with a small
-  cover** and **Show 63 albums with mixed covers** open Albums with that filter. **Every track was
+  cover** and **Show 63 albums with mixed covers** clear the previous album search and show only
+  the matching albums. **Every track was
   read** and "No album has a small cover or mixed covers" appear only when the cover of every track
   is known.
 - **Cover facts in Settings** opens the setting for scans.

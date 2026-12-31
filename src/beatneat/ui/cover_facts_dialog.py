@@ -44,6 +44,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
@@ -61,6 +62,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.operation_run_job import OperationRunJob, ServerFactory
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.tool_scope import SongScope
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import Tone
 from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
@@ -191,9 +193,15 @@ def _read_note(job: OperationRunJob) -> str:
     """What the read says beside its numbers: that it waits for a write, or a text of its own.
     The numbers ("Read 5 of 12 tracks.") stand in the running line already."""
 
+    if job.run.get("control") == "pause":
+        return words.COVERS_FACTS_PAUSING()
+    if job.run.get("control") == "cancel":
+        return words.COVERS_FACTS_STOPPING()
     progress = job.run.get("progress") or {}
     detail = str(progress.get("message") or "")
     done, total = progress.get("done"), progress.get("total")
+    if not detail and not total:
+        return words.COVERS_FACTS_CHOOSING()
     if detail == words.COVERS_FACTS_WRITING.text:
         return words.COVERS_FACTS_WRITING()
     if type(total) is int and detail in {
@@ -464,6 +472,7 @@ class CoverFactsPage(ToolShell):
         self._coverage: Mapping[str, Any] | None = None
         self._uncounted = False  # the count failed: a read can still start
         self._finished = False
+        self._selected_read = 0
         self._all_read = False  # the finished read left no track of the Library unread
         self._coverage_runner = TaskRunner(self)
         self._coverage_runner.succeeded.connect(self._on_coverage)
@@ -475,7 +484,9 @@ class CoverFactsPage(ToolShell):
         self.outcome.message_label.setMinimumWidth(RESULT_WIDTH)
         self.card = CoverageCard()
         self.card.settings_button.clicked.connect(self.settings_requested)
-        self.add_scope(self.card)
+        self.songs = SongScope()
+        self.songs.changed.connect(self._scope_changed)
+        self.add_scope(self.songs, self.card)
         self.start_button = self.summary.check_button
         self.start_button.setToolTip(words.COVERS_FACTS_START_TIP())
         self.start_button.clicked.connect(self.start)
@@ -521,6 +532,16 @@ class CoverFactsPage(ToolShell):
             return None
         return int(self._coverage.get("tracks_without_facts") or 0)
 
+    def open_selection(self, paths: tuple[Path, ...]) -> None:
+        if not self.running and not self.paused:
+            self.songs.offer(paths)
+
+    def _scope_changed(self) -> None:
+        self._finished = self._all_read = False
+        self.card.setVisible(not self.songs.paths)
+        self.outcome.show_outcome("")
+        self._update()
+
     def _controls(self) -> Mapping[str, Any]:
         controls = self._job.run.get("controls")
         return controls if isinstance(controls, Mapping) else {}
@@ -529,13 +550,25 @@ class CoverFactsPage(ToolShell):
         running, paused, left = self.running, self.paused, self.left
         total = int((self._coverage or {}).get("tracks_in_scope") or 0)
         under_way = running or paused
+        self.songs.setEnabled(not under_way)
+        if self.songs.paths:
+            left = len(self.songs.paths)
         coverage = self._coverage or {}
         done = self._finished or (left == 0 and total > 0)
         self.steps.set_facts(self._facts(left, total))
+        complete = (
+            self._finished and self._selected_read == len(self.songs.paths)
+            if self.songs.paths
+            else every_cover_known(coverage)
+        )
         self.steps.set_current(
-            PAGE_REVIEW if done and not under_way else PAGE_CHECK,
+            PAGE_REVIEW
+            if done and not under_way
+            else PAGE_SCOPE
+            if self.songs.paths and not under_way
+            else PAGE_CHECK,
             # 0.9.9: no green check while the cover of a track is not known.
-            partial=() if every_cover_known(coverage) else (PAGE_CHECK, PAGE_REVIEW),
+            partial=() if complete else (PAGE_CHECK, PAGE_REVIEW),
         )
         controls, pending = self._controls(), self._job.command_pending
         self.pause_button.setVisible(not paused)
@@ -562,7 +595,7 @@ class CoverFactsPage(ToolShell):
             headline = words.COVER_FACTS_SCOPE()
         else:
             headline = blocker if total else words.COVER_FACTS_EMPTY()
-        summary.headline_label.setText(headline)
+        summary.headline_label.setText(self.songs.describe(headline))
         server = self._on_server is not None and self._on_server()
         summary.note_label.setText(
             words.COVER_FACTS_ON_SERVER() if server else words.COVER_FACTS_HERE()
@@ -576,6 +609,8 @@ class CoverFactsPage(ToolShell):
             check = words.TOOL_PAGE_FACT_CHECKING()
         elif self.paused:
             check = words.TOOL_PAGE_FACT_PAUSED()
+        elif self.songs.paths and self._finished:
+            check = words.TOOL_PAGE_FACT_READ(n=self._selected_read)
         elif left is None:
             check = ""
         elif left:
@@ -583,7 +618,7 @@ class CoverFactsPage(ToolShell):
         else:
             check = self._nothing_left_fact() if total else words.COVER_FACTS_EMPTY()
         return {
-            PAGE_SCOPE: words.COVER_FACTS_SCOPE(),
+            PAGE_SCOPE: self.songs.describe(words.COVER_FACTS_SCOPE()),
             PAGE_CHECK: check,
             PAGE_REVIEW: words.COVER_FACTS_FOR(),
         }
@@ -672,7 +707,10 @@ class CoverFactsPage(ToolShell):
             return False
         self._finished = False
         self.outcome.show_outcome("")
-        started = self._job.start_or_continue(self, {})
+        args: dict[str, Any] = {}
+        if paths := self.songs.paths:
+            args.update(paths=[str(p) for p in paths], reread=True)
+        started = self._job.start_or_continue(self, args)
         if started:
             self.progress_bar.setRange(0, 0)
             self._say(words.COVERS_FACTS_CHOOSING())
@@ -766,6 +804,10 @@ class CoverFactsPage(ToolShell):
             self._show_run()
         elif status in {"completed", "cancelled"}:
             ended = dict(result)
+            if self.songs.paths:
+                # Keep the card and the window announcement scoped to this read.
+                ended.pop("coverage", None)
+                ended["selected"] = len(self.songs.paths)
             if status == "cancelled":
                 ended["status"] = "stopped"
                 total = progress.get("total")
@@ -777,10 +819,14 @@ class CoverFactsPage(ToolShell):
                 self.outcome.show_outcome(words.COVERS_FACTS_CANCELLED(n=done, scope=of))
             else:
                 self._finished = True
-                self._all_read = read_everything(ended)
+                if self.songs.paths:
+                    counts = ended.get("by_outcome") or {}
+                    self._selected_read = sum(int(counts.get(key) or 0) for key in _KNOWN)
+                self._all_read = not self.songs.paths and read_everything(ended)
                 tone: Tone = "ok" if self._all_read else "neutral"
                 self.outcome.show_outcome(result_text(ended), tone)
-                self._read_albums()
+                if not self.songs.paths:
+                    self._read_albums()
             self.finished_reading.emit(ended)
         self._update()
         if (coverage := _library_counts(result)) is not None:
@@ -834,7 +880,8 @@ def result_text(result: Mapping[str, Any]) -> str:
     bad = sum(int(counts.get(key) or 0) for key in _UNREADABLE)
     # Whatever else a track met (its file was gone, or the read of it failed), it has no facts,
     # so the next read takes it.
-    left = sum(int(count or 0) for count in counts.values()) - read - since_scan - bad
+    reached = sum(int(count or 0) for count in counts.values())
+    left = max(reached, int(result.get("selected") or 0)) - read - since_scan - bad
     coverage = _library_counts(result) or {"tracks_unreadable": bad}
     more = _not_read(coverage)
     if result.get("status") == "stopped":

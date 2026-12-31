@@ -70,7 +70,7 @@ def test_lossy_requires_both_decoded_duration_and_diverse_matching_fingerprints(
     )
     assert result.method == "duration_and_fingerprint"
     assert result.fingerprint_bit_error_rate == 0.0312
-    with pytest.raises(ConversionVerificationError, match="whole decoded duration"):
+    with pytest.raises(ConversionVerificationError, match="too short or too steady"):
         verify_converted_audio(
             plan,
             MP3,
@@ -93,7 +93,7 @@ def test_lossy_requires_both_decoded_duration_and_diverse_matching_fingerprints(
             plan, MP3, _pcm(), _pcm(), source_fingerprint=source, output_fingerprint=unrelated
         )
     quiet = compress_fingerprint((0,) * 65)
-    with pytest.raises(ConversionVerificationError, match="fingerprint"):
+    with pytest.raises(ConversionVerificationError, match="too short or too steady"):
         verify_converted_audio(
             plan, MP3, _pcm(), _pcm(), source_fingerprint=quiet, output_fingerprint=quiet
         )

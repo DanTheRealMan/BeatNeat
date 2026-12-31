@@ -223,6 +223,8 @@ def playlist_answer(result: Mapping[str, Any], *, new: bool, m3u: bool) -> UndoA
         return UndoAnswer(text, "said")
     if result.get("check_new_playlist_in_plex") or (m3u and status == "abandoned"):
         return UndoAnswer(msg.RECIPE_EDITOR_CHECK_NAME(), "said")
+    if result.get("kept_other_entries"):
+        return UndoAnswer(msg.PLAYLIST_KEPT_OTHER_ENTRIES())
     if status == "gone":
         return UndoAnswer(msg.M3U_GONE(), "said")
     if status == "kept":

@@ -18,7 +18,7 @@ from tests.unit.automation.test_v092_review_recording import (
     _touch,
 )
 from tests.unit.automation.test_v092_review_recording import approved as approved
-from tests.unit.automation.test_v092_writer_recording import _cover
+from tests.unit.automation.test_v092_writer_recording import _legacy_cover
 
 from beatneat.application.assistant_tools import AssistantToolbox
 from beatneat.automation.api import create_api_app
@@ -72,7 +72,7 @@ def test_assistant_track_and_queue_keep_the_flag_without_disclosing_paths(
     source = seed.source_path
     service.unapprove(source)
     _touch(source)
-    _cover(service, source, tmp_path, "blue")
+    _legacy_cover(service, source, tmp_path, "blue")
     toolbox = AssistantToolbox(service.invoke)
     reference = toolbox.track_reference(str(source))
     for pending in (True, False):
@@ -152,7 +152,7 @@ def test_matching_check_does_not_invalidate_the_album_confirmation(
     approved = service.invoke("review.album.approve", {**path, "review_id": view["review_id"]})
     assert approved["approved"] == 2
     _touch(first)
-    _cover(service, first, tmp_path, "blue")
+    _legacy_cover(service, first, tmp_path, "blue")
     before = {p: p.read_bytes() for p in (first, second, outlier, other)}
     reads = _sound(monkeypatch, _PRINT)
     marked = service.invoke("review.album.inspect", path)

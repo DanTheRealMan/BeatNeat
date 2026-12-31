@@ -22,7 +22,7 @@ leur terme. Pour annuler la modification, il faut avoir conservé la sauvegarde.
 |---|---|
 | **Intégrer la pochette choisie** (volet des indices, Pochettes) | Disponible dès que vous sélectionnez une pochette candidate. Seule la pochette est écrite. Cette action n’approuve et n’applique aucune proposition de titre, d’artiste, d’album ou de chemin. |
 | **Annuler la dernière modification de tags ou de chemin** (Plus) | Si la sauvegarde a été conservée, BeatNeat reconstitue la dernière écriture terminée à partir de son enregistrement, vérifie le fichier actuel et restaure la sauvegarde à l’identique, pochette comprise. Si le fichier a changé ou si son état est incertain, la commande explique pourquoi elle s’est arrêtée. Après un redémarrage, utilisez **Annuler la modification…** dans Activité si l’application des modifications a écrit une pochette. |
-| **Undo the last bulk apply (Annuler la dernière application par lot)** (Plus) | Si toutes les sauvegardes ont été conservées, la fenêtre qui détient l’accès en écriture restaure les fichiers, en commençant par le dernier modifié. Activité conserve la progression du lot après un redémarrage. Si le lot a écrit des pochettes, utilisez le bouton d’annulation sur la ligne du lot dans Activité pour restaurer aussi les pochettes. S’il y a plusieurs modifications, le bouton **Annuler les N modifications…** en indique le nombre. |
+| **Undo the last bulk apply (Annuler la dernière application par lot)** (Plus) | La fenêtre qui détient l’accès en écriture restaure les fichiers, en commençant par le dernier modifié. Activité conserve la progression du lot après un redémarrage. Si le lot a écrit des pochettes, utilisez le bouton d’annulation sur la ligne du lot dans Activité pour restaurer aussi les pochettes. S’il y a plusieurs modifications, le bouton **Annuler les N modifications…** en indique le nombre. |
 | **Ouvrir la source** (volet des indices) | Disponible uniquement pour une URL HTTPS de fournisseur figurant sur la liste des adresses autorisées. La page ne s’ouvre que si vous cliquez sur la commande. |
 | **Chercher sur MusicBrainz**, **Chercher sur Discogs** (volet des indices) | Préparent des recherches encodées de portée limitée à partir de la proposition sélectionnée. Elles ne s’ouvrent que si vous cliquez sur la commande. |
 
@@ -37,7 +37,7 @@ Sélectionnez un seul morceau et choisissez **Plus > Discogs styles… (Styles D
 parution exacte. Si un style correspond à un genre MusicBrainz, le bouton **Add (Ajouter)**
 affiche le nom du genre. Cette commande présente les genres actuels et proposés du morceau avant
 une confirmation d’écriture distincte. Le résultat contient un lien vers le compte rendu de
-l’écriture dans **Activity & Undo (Activité et annulation)**.
+l’écriture dans **Activité et annulation**.
 
 Pour gérer cette recherche, utilisez **Offer genres from Discogs styles (Proposer des genres à
 partir des styles Discogs)** dans **Paramètres > Tags et noms > Genres**.

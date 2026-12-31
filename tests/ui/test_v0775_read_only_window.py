@@ -539,7 +539,7 @@ def test_a_change_that_takes_the_lease_later_recovers_before_writes_are_accepted
     window.activity_controller.update_undo_state()
     assert drawn[-1] is not None and "startup recovery is running" in drawn[-1]
     assert window.top_bar.writer_chip.text() == "Recovering"
-    assert window.status_label.text().startswith("Took the database writer lease")
+    assert "Checking interrupted work" in window.status_label.text()
     assert recovery.calls == 0 and len(threads.targets) == 1
 
     threads.targets[0]()  # the recovery thread runs and ends
@@ -550,7 +550,7 @@ def test_a_change_that_takes_the_lease_later_recovers_before_writes_are_accepted
     lease.admit()  # accepted now
     assert not window.top_bar.writer_chip.isVisible()
     assert window.windowTitle() == APP_NAME
-    assert window.status_label.text().startswith("Startup recovery finished")
+    assert window.status_label.text() == "This window can make changes."
     assert inspected == ([] if released else [True])
     assert resumed == ([released] if released else [])
 

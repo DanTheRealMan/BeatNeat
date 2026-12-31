@@ -47,7 +47,10 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.genre_policy import cached_genre_counts, genre_policy
+from beatneat.application.write_history_progress import history_row
 from beatneat.db.compressed_text import journal_document_sql, sql_text
+from beatneat.db.inventory_scope import library_sql
+from beatneat.db.left_out_files import left_out_files
 from beatneat.domain.genre import select_preferred_genre
 from beatneat.domain.genre_policy import (
     GenreClassification,
@@ -269,10 +272,15 @@ def unread_files(session: Session, paths: Sequence[str] | None = None) -> int:
 
     statement = "SELECT count(*) FROM inventory_records WHERE status IN ('error', 'pending')"
     if paths is None:
-        return int(session.execute(text(statement)).scalar_one())
+        library, values = library_sql(session)
+        return int(session.execute(text(f"{statement} AND {library}"), values).scalar_one())
     statement += " AND normalized_path IN (SELECT value FROM json_each(:keys))"
     keys = sorted({os.path.normcase(os.path.abspath(path)) for path in paths})
     return int(session.execute(text(statement), {"keys": json.dumps(keys)}).scalar_one())
+
+
+class _ScanStopped(Exception):
+    """The library check stopped before it could choose any sources."""
 
 
 def select_targets(
@@ -282,20 +290,32 @@ def select_targets(
     *,
     paths: Sequence[str] | None = None,
     stats: Counter[str] | None = None,
+    progress: Callable[[int, int, str], None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> list[RepairTarget]:
-    """The current files the rules change (``GenrePolicy.classify``), by record id. ``stats``
+    """The library's files the rules change (``GenrePolicy.classify``), by record id. ``stats``
     counts what was looked at and what was not (0.9.9), so a page says "nothing to repair" only
     when that is known."""
 
     include_missing = settings.genre_repair_scope == "junk_and_missing"
-    rows: list[Any] = []
+    rows: Iterable[Any]
     if paths is None:
-        rows = list(session.execute(text(_TARGETS_SQL + " ORDER BY id")))
+        library, values = library_sql(session)
+        total = int(
+            session.execute(
+                text(
+                    f"SELECT count(*) FROM inventory_records WHERE status = 'ok' AND {library}"  # nosec B608
+                ),
+                values,
+            ).scalar_one()
+        )
+        rows = session.execute(text(f"{_TARGETS_SQL} AND {library} ORDER BY id"), values)
     else:
+        selected: list[Any] = []
         keys = sorted({os.path.normcase(os.path.abspath(path)) for path in paths})
         for start in range(0, len(keys), _BATCH):
             batch = keys[start : start + _BATCH]
-            rows.extend(
+            selected.extend(
                 session.execute(
                     text(_TARGETS_SQL + " AND normalized_path IN :ids ORDER BY id").bindparams(
                         bindparam("ids", expanding=True)
@@ -303,12 +323,25 @@ def select_targets(
                     {"ids": list(batch)},
                 )
             )
+        rows, total = selected, len(selected)
     targets: list[RepairTarget] = []
     seen: Counter[str] = Counter() if stats is None else stats
-    seen["examined"] = len(rows)
+    seen["examined"] = 0
+    if progress is not None and total:
+        progress(0, total, "checking genres")
+    if is_cancelled is not None and is_cancelled():
+        raise _ScanStopped
     seen["files_unread"] = unread_files(session, paths)
+    seen.update(left_out_files(session, tracks=paths).document())
     seen["read_required"] = seen["missing_left_out"] = 0
     for record_id, path, size, mtime, genre, album, title, artist, document in rows:
+        done = seen["examined"]
+        if done and done % _BATCH == 0:
+            if progress is not None:
+                progress(done, total, "checking genres")
+            if is_cancelled is not None and is_cancelled():
+                raise _ScanStopped
+        seen["examined"] += 1
         seen["read_required"] += document is None  # only its first genre is known
         value = None if genre is None else str(genre)
         genres = genres_from_document(document, value)
@@ -341,6 +374,8 @@ def select_targets(
                 genres,
             )
         )
+    if progress is not None and total:
+        progress(seen["examined"], total, "checking genres")
     return targets
 
 
@@ -349,11 +384,14 @@ def artist_genre_counts(session: Session, policy: GenrePolicy) -> dict[str, dict
     applicable" evidence when MusicBrainz says nothing."""
 
     found: dict[str, dict[str, int]] = {}
+    library, values = library_sql(session)
     for artist, genre, count in session.execute(
         text(
-            "SELECT lower(artist), genre, count(*) FROM inventory_records WHERE status = 'ok' "
-            "AND artist IS NOT NULL AND genre IS NOT NULL GROUP BY lower(artist), genre"
-        )
+            "SELECT lower(artist), genre, count(*) FROM inventory_records WHERE status = 'ok' "  # nosec B608
+            f"AND artist IS NOT NULL AND genre IS NOT NULL AND {library} "
+            "GROUP BY lower(artist), genre"
+        ),
+        values,
     ):
         for value in policy.parts(str(genre)):
             bucket = found.setdefault(str(artist), {})
@@ -744,6 +782,7 @@ class JournalIndex:
             )
         ):
             index.events += 1
+            history_row()
             if index.events % 5000 == 0:
                 if is_cancelled is not None and is_cancelled():
                     index.stopped = True
@@ -903,7 +942,18 @@ def plan_genre_repair(
     with session_factory() as session:
         policy = genre_policy(session, settings)
         snapshot = settings_snapshot(settings, policy)
-        targets = select_targets(session, policy, settings, paths=paths, stats=stats)
+        try:
+            targets = select_targets(
+                session,
+                policy,
+                settings,
+                paths=paths,
+                stats=stats,
+                progress=progress,
+                is_cancelled=is_cancelled,
+            )
+        except _ScanStopped:
+            return GenreRepairPlan([], snapshot, stats=dict(stats), stopped=True)
         timings["targets"] = round(time.perf_counter() - started, 3)
         restoring = [
             target for target in targets if target.reason in {"junk", "missing", "descriptor"}

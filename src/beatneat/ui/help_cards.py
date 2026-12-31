@@ -80,7 +80,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
     "audio-integrity": _card(
         "The audit checks each file's structure, parser facts and duration without changing it.",
         (
-            "Select up to 256 Library rows and choose Audit selected.",
+            "Tools > Integrity check takes a selection, a folder or the whole library.",
             "Pass, Attention and Fail hold only until the file changes.",
             "Findings never authorize a repair or a deletion by themselves.",
         ),
@@ -99,9 +99,9 @@ TOPIC_CARDS: dict[str, TopicCard] = {
     "lossless-conversion": _card(
         "WAV and SHN files can become FLAC files whose decoded audio is proven identical.",
         (
-            "WAV and SHN files are never tagged or inventoried.",
+            "WAV files can be tagged in place instead. SHN files need the conversion.",
             "The FLAC is kept only when it decodes to exactly the same samples.",
-            "The original moves to managed recovery, never deleted, and Undo restores it.",
+            "The original moves to the recovery folder, never deleted, and Undo restores it.",
         ),
         "WAV and SHN to FLAC, proven identical.",
     ),
@@ -212,7 +212,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "Duplicates shows the copies of one recording side by side, the kept copy first.",
         (
             "Copies are grouped only with proof that they hold one recording.",
-            "Remove asks once; copies go to the Recycle Bin or managed recovery, never deleted.",
+            "Remove asks once; copies go to the Recycle Bin or the recovery folder, never deleted.",
             "Plex ratings, plays and playlist entries go to the kept copy.",
         ),
         "Copies of one recording, side by side.",
@@ -275,9 +275,10 @@ TOPIC_CARDS: dict[str, TopicCard] = {
     "tool-backup-compare": _card(
         "Compare with backup copies shows whether any music is missing from the Library.",
         (
-            "It looks for every file of each backup copy in the Library; nothing is written.",
-            "Each missing or changed file gets a class, such as Unexpected.",
-            "A removed file can be restored from managed recovery after one confirmation.",
+            "It looks in the Library for every file of each backup copy; the check only reads.",
+            "Missing files show by album, with what can come back.",
+            "Restore brings files back from the recovery folder after one confirmation. "
+            "It has an Undo.",
         ),
         "Is any music missing from the Library?",
     ),
@@ -367,13 +368,13 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "Every setting in full.",
     ),
     "settings": _card(
-        "Settings come in eight groups, essentials first and the rest under Advanced.",
+        words.HELP_SETTINGS_OVERVIEW.text,
         (
             "F1 explains the setting you are on; the round i button opens more.",
             "Nothing is saved until you press Save.",
             "The profile card counts the settings changed from your starting profile.",
         ),
-        "Eight groups; nothing is saved until Save.",
+        words.HELP_SETTINGS_SHORT.text,
     ),
     "settings-profiles": _card(
         "A portable settings profile moves your preferences to another installation.",
@@ -439,7 +440,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "Every state word, from Read to Applied.",
     ),
     "tool-missing-albums": _card(
-        "Missing albums lists the albums MusicBrainz knows for an artist that your Library lacks.",
+        "Missing albums lists the albums MusicBrainz knows for an artist that your library lacks.",
         (
             "Start it from an artist in Library, or type the artist in Tools.",
             "Filters choose release types, years and official releases only.",
@@ -489,6 +490,12 @@ def topic_card(topic_id: str, intro: str, *, display: bool = False) -> TopicCard
     first sentence answers and the next ones are the things to know."""
 
     # Never cache a viewer's draft translation in the shared English search index.
+    if display and topic_id == "settings":
+        return TopicCard(
+            words.HELP_SETTINGS_OVERVIEW(),
+            TOPIC_CARDS[topic_id].points,
+            words.HELP_SETTINGS_SHORT(),
+        )
     if display and topic_id == "review":
         return TopicCard(
             words.HELP_ANSWER(),

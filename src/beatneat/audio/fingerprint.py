@@ -44,7 +44,7 @@ class FingerprintGenerationError(RuntimeError):
 
 
 class FingerprintToolMissing(FingerprintGenerationError):
-    """The configured fpcalc program could not be found."""
+    """The configured fpcalc program could not be found or started."""
 
 
 class FingerprintDecodeError(FingerprintGenerationError):
@@ -341,6 +341,15 @@ class ChromaprintAdapter:
             reason="Chromaprint executable is available.",
         )
 
+    def require_program(self) -> None:
+        """Raise :class:`FingerprintToolMissing` when fpcalc is missing or can't start."""
+
+        availability = self.availability()
+        if not availability.available or availability.executable is None:
+            raise FingerprintToolMissing(availability.reason)
+        with suppress(FingerprintDecodeError):  # it ran: whatever it says, it can start
+            self._output([availability.executable, "-version"])
+
     def fingerprint(self, path: Path, *, full_track: bool = False) -> FingerprintResult:
         """Generate a bounded fingerprint, optionally covering the entire track."""
         availability = self.availability()
@@ -411,7 +420,7 @@ class ChromaprintAdapter:
                 f"Chromaprint timed out after {self._timeout_seconds:g} seconds."
             ) from exc
         except OSError as exc:
-            raise FingerprintGenerationError(f"Chromaprint could not start: {exc}") from exc
+            raise FingerprintToolMissing(f"Chromaprint could not start: {exc}") from exc
         if completed.returncode != 0:
             detail = (completed.stderr or "fpcalc returned a non-zero exit code").strip()[:500]
             raise FingerprintDecodeError(detail)

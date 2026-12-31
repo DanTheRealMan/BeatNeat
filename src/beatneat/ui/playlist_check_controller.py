@@ -170,6 +170,8 @@ class PlaylistCheckController(JobController):
         self._tick.timeout.connect(self.tick)
         # 0.8.64 (review fix): Preview… reads the playlists and Apply writes them on a worker;
         # only the confirmation is on the window's thread.
+        self._summary = TaskRunner(window, asked=False)
+        self._summary.succeeded.connect(self._show_summary)
         self._catch_up = TaskRunner(window)
         self._catch_up.succeeded.connect(self._on_catch_up_done)
         self._catch_up.failed.connect(self._on_catch_up_failed)
@@ -184,13 +186,13 @@ class PlaylistCheckController(JobController):
         """The window is closing: a catch-up still running finishes, its outcome arrives
         nowhere."""
 
+        self._summary.leave_read()
         self._catch_up.discard()
         super().shutdown()
 
     @Slot()
     def _first_look(self) -> None:
         self.refresh_status()
-        self.refresh_catch_up()
 
     # -- when ---------------------------------------------------------------------------------
     def window_busy(self) -> bool:
@@ -213,23 +215,18 @@ class PlaylistCheckController(JobController):
     def tick(self) -> None:
         """The schedule's look (every 30 s in the desktop application)."""
 
-        self.refresh_status()
-        if not self.job.active():
-            self.refresh_catch_up()
-        settings = self._window._user_settings
-        if self.job.active() or self.job.state == "stopped" or not checks_enabled(settings):
-            return
-        if self.window_busy():
-            return
-        from beatneat.application.playlist_index import playlist_index_for
+        self._read_summary(schedule=True)
 
-        index = playlist_index_for(self._window._session_factory)
-        if index.checking():
+    def _consider_check(self, checked: int | None, checking: bool) -> None:
+        settings = self._window._user_settings
+        if checking or self.job.active() or self.job.state == "stopped":
+            return
+        if not checks_enabled(settings) or self.window_busy():
             return
         reason = self.schedule.due(
             check_mode(settings),
             now=time.monotonic(),
-            whole_check_ns=index.whole_check_ns(),
+            whole_check_ns=checked,
             now_ns=time.time_ns(),
         )
         if reason is not None:
@@ -274,6 +271,7 @@ class PlaylistCheckController(JobController):
     def start(self, *, reason: str, carried: bool = False) -> bool:
         if self.job.active():
             return False
+        self._summary.discard()
         self._again.stop()
         self._reason = reason
         self._stepped_aside = False
@@ -358,10 +356,13 @@ class PlaylistCheckController(JobController):
             self._again_reason = self._reason
             self._again.start()
         self.refresh_status()
-        self.refresh_catch_up()
         surface = getattr(self._window, "job_surface_controller", None)
         if surface is not None:
             surface.refresh_job_bars()
+        if self._window._close_after_scan:
+            # 0.9.10: closing waited for this check. The window stayed open after it.
+            self._window._close_after_scan = False
+            self._window.close()
 
     # -- Settings' line -------------------------------------------------------------------------
     def _group(self) -> Any:
@@ -383,7 +384,7 @@ class PlaylistCheckController(JobController):
         if self._connected_button is not button:
             button.clicked.connect(self.check_now)
             self._connected_button = button
-        self._status_of(group)
+        self.refresh_catch_up()
 
     def _status(self, text: str) -> None:
         group = self._group()
@@ -414,32 +415,47 @@ class PlaylistCheckController(JobController):
         group = self._group()
         if group is not None:
             self.attach_settings(group)
+        else:
+            self.refresh_catch_up()
 
-    def _status_of(self, group: Any) -> None:
-        if self.job.active():
+    def refresh_catch_up(self) -> None:
+        self._read_summary(schedule=False)
+
+    def _read_summary(self, *, schedule: bool) -> None:
+        if self.job.active() or getattr(self._window, "_components_shut_down", False):
             return
-        from beatneat.application.playlist_index import playlist_index_for
+        factory = self._window._session_factory
+        schedule = schedule or self._summary.phase == "schedule"
 
-        index = playlist_index_for(self._window._session_factory)
-        words = age_words(index.whole_check_ns())
-        waiting = len(index.catch_up())
+        def read(_progress: object) -> tuple[int | None, bool, tuple[tuple[str, Any], ...]]:
+            from beatneat.application.playlist_index import playlist_index_for
+
+            index = playlist_index_for(factory)
+            return index.whole_check_ns(), index.checking(), index.catch_up()
+
+        def start() -> None:
+            self._summary.start("schedule" if schedule else "summary", read)
+
+        self._summary.replace_when_idle(start)
+
+    @Slot(str, object)
+    def _show_summary(self, phase: str, result: Any) -> None:
+        if self.job.active() or getattr(self._window, "_components_shut_down", False):
+            return
+        checked, checking, items = result
+        words = age_words(checked)
+        waiting = len(items)
         if waiting:
             words += (
                 f" · {waiting:,} playlist{'' if waiting == 1 else 's'} to catch up (Home lists "
                 f"{'it' if waiting == 1 else 'them'})"
             )
-        group.playlist_check_status.setText(words)
-
-    # -- Playlists to catch up ----------------------------------------------------------------
-    def refresh_catch_up(self) -> None:
-        """The notice follows the index's list of playlists to catch up."""
-
+        self._status(words)
+        if phase == "schedule":
+            self._consider_check(checked, checking)
         banners = getattr(self._window, "banners", None)
         if banners is None:
             return
-        from beatneat.application.playlist_index import playlist_index_for
-
-        items = playlist_index_for(self._window._session_factory).catch_up()
         if not items:
             banners.area.remove(CATCH_UP_KEY)
             return
@@ -542,7 +558,6 @@ class PlaylistCheckController(JobController):
             window.banners.problem("Catching up playlists stopped", result.result.message)
         else:
             window.banners.success("Playlists caught up", str(getattr(result, "message", "")))
-        self.refresh_catch_up()
         self.refresh_status()
 
     @Slot(str, str)
@@ -553,7 +568,6 @@ class PlaylistCheckController(JobController):
             else "Playlists were not caught up"
         )
         self._window.banners.problem(title, message)
-        self.refresh_catch_up()
         self.refresh_status()
 
     @Slot()
@@ -563,7 +577,6 @@ class PlaylistCheckController(JobController):
         from beatneat.application.playlist_catch_up import leave_catch_up
 
         leave_catch_up(self._window._session_factory)
-        self.refresh_catch_up()
         self.refresh_status()
 
 
@@ -629,7 +642,7 @@ def catch_up_confirmation(preview: dict[str, Any]) -> WriteConfirmationSpec:
         title=f"Catch up {count:,} playlist{'' if count == 1 else 's'}",
         summary=(
             "Each playlist's entries are changed to the songs' current places. A verified copy "
-            "of each playlist is kept in the recovery folder first, and History records the "
+            "of each playlist is kept in the recovery folder first, and Activity records the "
             "change."
         ),
         rows=rows,
@@ -637,11 +650,11 @@ def catch_up_confirmation(preview: dict[str, Any]) -> WriteConfirmationSpec:
             "Read each playlist again; stop if it changed since this preview.",
             "Keep a verified copy of each playlist in the recovery folder.",
             "Replace each playlist with its new version, without overwriting.",
-            "Record one line in History.",
+            "Record one line in Activity.",
         ),
         problems=problems,
         reversibility=(
-            "Undo in History puts each playlist back from its copy, as long as nobody changed "
+            "Undo in Activity puts each playlist back from its copy, as long as nobody changed "
             "the playlist after this catch-up."
         ),
         unchanged=("The songs themselves", "Every other playlist"),

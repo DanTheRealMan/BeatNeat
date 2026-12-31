@@ -25,12 +25,14 @@ from sqlalchemy.dialects.sqlite import dialect
 
 from beatneat.application.genre_history.cube import original_statement
 from beatneat.db import sqlite_library
+from beatneat.db.compressed_text import register_sql_function
 from beatneat.db.engine import create_database
 from beatneat.db.review_repository import _queue_range_statement
 
 
 def _plan(path: Path, statement: Any, parameters: tuple[Any, ...] = ()) -> str:
     with closing(sqlite_library.connect(path)) as connection:
+        register_sql_function(connection)
         rows = connection.execute("EXPLAIN QUERY PLAN " + statement, parameters).fetchall()
     return " | ".join(str(row[-1]) for row in rows)
 

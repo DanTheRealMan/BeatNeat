@@ -159,7 +159,7 @@ DETAILS: dict[str, SettingDetails] = {
             "The order never groups files or outranks better audio. The audit only reads; "
             "a removal needs its preview and confirmation, moves the other copies through "
             "the library's recoverable removal to the Windows Recycle Bin (locally) or "
-            "verified managed recovery (on a network share), never deleting them "
+            "the recovery folder (on a network share), never deleting them "
             "permanently, and Undo duplicate removal brings a run's managed-recovery "
             "copies back."
         ),
@@ -222,7 +222,7 @@ DETAILS: dict[str, SettingDetails] = {
             "The folder fit only orders copies already proven to be one recording, after their "
             "audio and location; it never groups files, never makes a better-sounding copy lose "
             "and never moves or renames a file. A removal still needs its preview and "
-            "confirmation and sends copies to the Recycle Bin or verified managed recovery, "
+            "confirmation and sends copies to the Recycle Bin or the recovery folder, "
             "never deleting them permanently."
         ),
         example=(
@@ -279,7 +279,7 @@ DETAILS: dict[str, SettingDetails] = {
             "It only orders copies already proven to be one recording and never touches the "
             "sync tool's folders: nothing is moved or cleaned there by the ranking. A removal "
             "still needs its preview and confirmation and sends copies to the Recycle Bin or "
-            "verified managed recovery, never deleting them permanently."
+            "the recovery folder, never deleting them permanently."
         ),
         example=(
             "If two otherwise equal copies sit in Albums and in a sync snapshot, the regular "
@@ -344,7 +344,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "With either value the audit only reads, every removal needs its preview and "
             "confirmation, and removed copies go to the Windows Recycle Bin locally or "
-            "verified managed recovery on a network share, never deleted permanently; "
+            "the recovery folder on a network share, never deleted permanently; "
             "Undo duplicate removal restores a run's managed-recovery copies."
         ),
         example=(
@@ -417,8 +417,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "With either value the audit only reads, every removal needs its preview and "
-            "confirmation, removed copies go to the Windows Recycle Bin or verified "
-            "managed recovery, never deleted permanently, and Undo duplicate removal "
+            "confirmation, removed copies go to the Windows Recycle Bin or the recovery "
+            "folder, never deleted permanently, and Undo duplicate removal "
             "restores a run's copies."
         ),
     ),
@@ -546,7 +546,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "The number only decides what counts as an album: copies are still grouped by proof "
             "alone, a whole album is still kept or removed whole, and removals still need their "
-            "preview and confirmation and go to the Recycle Bin or verified managed recovery, "
+            "preview and confirmation and go to the Recycle Bin or the recovery folder, "
             "never deleted permanently. Broken Albums only reads."
         ),
         example=(
@@ -600,13 +600,13 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         when_to_change=(
             "Choose integrity first when you would rather keep a clean lower-rate copy than a "
-            "higher-rate copy the integrity audit flags, or when damaged high-rate copies keep "
+            "higher-rate copy the integrity check flags, or when damaged high-rate copies keep "
             "groups from being removed."
         ),
         safety=(
             "Either order only chooses among copies already proven to be one recording; a "
             "damaged kept copy always refuses its group, and removals still need their preview "
-            "and confirmation and go to the Recycle Bin or verified managed recovery, never "
+            "and confirmation and go to the Recycle Bin or the recovery folder, never "
             "deleted permanently."
         ),
         example=(
@@ -731,7 +731,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "No value removes an unproven or kept-separate group, and a weaker proof is "
             "never counted as a stronger one. Removals still need their preview and "
-            "confirmation and go to the Recycle Bin or verified managed recovery, never "
+            "confirmation and go to the Recycle Bin or the recovery folder, never "
             "deleted permanently; Undo duplicate removal brings a run back."
         ),
         example=(
@@ -760,12 +760,12 @@ DETAILS: dict[str, SettingDetails] = {
                 "verification and Undo per the backup strategy; the kept copy keeps its path. A "
                 "carried title naming another version than the kept copy's refuses the group "
                 "(`carry_version_differs`), a kept copy that cannot receive the carry refuses it "
-                "(`carry_refused`), a carry needs a backup folder, "
+                "(`carry_refused`), a carry needs a recovery folder, "
                 "and a group whose carry fails at execute removes nothing."
             ),
             off(
                 "Nothing is carried: the kept copy keeps its own unreviewed tags, the removed "
-                "copy goes to the Recycle Bin or managed recovery with its reviewed tags, and a "
+                "copy goes to the Recycle Bin or the recovery folder with its reviewed tags, and a "
                 "version difference in the reviewed title no longer refuses the group."
             ),
         ),
@@ -848,7 +848,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Holding back writes nothing to the kept copy. The removal still needs its preview "
             "and confirmation (which name the held carries), and the removed copy, with its "
-            "reviewed tags, goes to the Recycle Bin or verified managed recovery, never deleted "
+            "reviewed tags, goes to the Recycle Bin or the recovery folder, never deleted "
             "permanently."
         ),
         example=(
@@ -963,7 +963,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Either value removes only proven copies of one recording; the audit only reads, "
             "and removals need their preview and confirmation and go to the Recycle Bin or "
-            "verified managed recovery, never deleted permanently, with their Plex playlist "
+            "the recovery folder, never deleted permanently, with their Plex playlist "
             "entries following the kept copy."
         ),
         example=(
@@ -1083,7 +1083,7 @@ DETAILS: dict[str, SettingDetails] = {
             "removal to the newly preferred folders."
         ),
         safety=(
-            "Off or on, the re-audit only restores through verified managed recovery and "
+            "Off or on, the re-audit only restores through the recovery folder and "
             "removes through the duplicates removal (preview, confirmation, recovery, "
             "Plex sync); Undo duplicate removal with run ID reverses the swap."
         ),
@@ -1134,7 +1134,7 @@ DETAILS: dict[str, SettingDetails] = {
             "an export that copies files without writing them."
         ),
         safety=(
-            "Off or on, the re-audit only restores through verified managed recovery and "
+            "Off or on, the re-audit only restores through the recovery folder and "
             "removes through the duplicates removal; Undo duplicate removal with the "
             "re-audit's run id undoes a swap. A restored copy that came back with its raw "
             "tags is listed under copies that need research in the execute's result."
@@ -1189,7 +1189,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "The proof only decides which files are grouped; a removal still needs its "
-            "preview and confirmation and goes to managed recovery, and Undo duplicate "
+            "preview and confirmation and goes to the recovery folder, and Undo duplicate "
             "removal brings a run back."
         ),
     ),
@@ -1225,7 +1225,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "Only decides whether files are grouped; nothing is removed without a preview, a "
-            "confirmation and managed recovery."
+            "confirmation and the recovery folder."
         ),
         example=(
             "A stereo mix and a mono mix can be the same recorded take. Choose Another "
@@ -1288,7 +1288,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "Only decides which files are compared. Nothing is removed without a preview and "
-            "your confirmation, removed files go to managed recovery, and past removals are "
+            "your confirmation, removed files go to the recovery folder, and past removals are "
             "never changed by this setting; restoring one is up to you."
         ),
     ),
@@ -1339,7 +1339,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         when_to_change="Choose Carry out a confirmed preview page for a scripted run you checked.",
         safety=(
-            "Either way the execute restores through verified managed recovery and "
+            "Either way the execute restores through the recovery folder and "
             "removes through the duplicates removal; Undo duplicate removal with its run "
             "id undoes it."
         ),

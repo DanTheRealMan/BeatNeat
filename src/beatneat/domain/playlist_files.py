@@ -12,8 +12,9 @@ import locale
 import os
 import re
 from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import Protocol
 from unicodedata import category
@@ -21,6 +22,7 @@ from urllib.parse import unquote, urlsplit
 
 PLAYLIST_SUFFIXES = frozenset({".m3u", ".m3u8"})
 _RECORD = re.compile(r"([^\r\n]*)(\r\n|\r|\n|$)")
+_ENDING = re.compile(r"\r\n|\r|\n")
 _SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
 _TRACK_DIRECTIVES = ("#EXTINF:", "#EXTVLCOPT:", "#EXTGRP:")
 
@@ -137,6 +139,62 @@ def _entry_path(playlist: Path, line: str, form: EntryForm | None) -> Path | Non
     return _local_path(playlist.parent, line) if form is None else form.local_path(line)
 
 
+def names_a_song(line: str) -> bool:
+    """0.9.11: a line without text names no song, nor does one that begins with ``#``, also after
+    spaces: other programs drop those."""
+
+    clean = line.lstrip()
+    return bool(clean) and not clean.startswith("#")
+
+
+def require_playlist_songs(playlist: Path, data: bytes, songs: Sequence[str]) -> None:
+    """0.9.11: ``data`` is about to become ``playlist``. Read as BeatNeat reads any playlist, it
+    must hold exactly ``songs``, the lines that were meant.
+
+    An M3U file does not say in which letters it is written: bytes that name ``Ã©.mp3`` in the
+    letters of Windows name ``é.mp3`` in UTF-8. Such a file is never written."""
+
+    _require_lines(playlist, data, songs)
+
+
+def _require_lines(playlist: Path, data: bytes, lines: Sequence[str]) -> None:
+    """The songs among ``lines``, whatever else ``lines`` holds."""
+
+    decoded = _decode(playlist, data)
+    if decoded is not None:
+        found = _ENDING.split(decoded[2])
+        # Most often every line is the same, and none has to be looked at alone.
+        if found == lines or [*filter(names_a_song, found)] == [*filter(names_a_song, lines)]:
+            return
+    if playlist.suffix.casefold() == ".m3u8":
+        raise PlaylistFormatError("The playlist would name other files when it is read again.")
+    raise PlaylistFormatError(
+        "Written as M3U, this playlist would name other files when it is read again. "
+        "Save it as M3U8 first."
+    )
+
+
+def require_changed_playlist(
+    playlist: Path,
+    original: bytes,
+    data: bytes,
+    entries: Iterable[PlaylistEntryChange],
+    *,
+    encoding: str | None = None,
+) -> None:
+    """0.9.11: :func:`require_playlist_songs` for ``data`` that changes ``entries`` of
+    ``original``: every other song must still be there, at its place. ``encoding``: the one
+    ``original`` was read in before (:func:`unmarked_encoding`)."""
+
+    decoded = _decode(playlist, original, encoding)
+    lines = [] if decoded is None else _ENDING.split(decoded[2])
+    for entry in entries:
+        if not 1 <= entry.line <= len(lines) or lines[entry.line - 1] != entry.before:
+            raise PlaylistFormatError("A playlist entry is no longer as BeatNeat read it.")
+        lines[entry.line - 1] = entry.after or ""
+    _require_lines(playlist, data, lines)
+
+
 def rewrite_playlist(
     playlist: Path,
     data: bytes,
@@ -186,16 +244,20 @@ def rewrite_playlist(
     rewritten = [line + ending for line, ending in records]
     entries: list[PlaylistEntryChange] = []
     track_directives: list[int] = []
+    folder = playlist.parent
     for index, (line, ending) in enumerate(records):
-        if not line or line.startswith("#"):
-            if line.upper().startswith(_TRACK_DIRECTIVES):
+        if not names_a_song(line) and not _hidden_entry(prepared, folder, line, form):
+            if line.lstrip().upper().startswith(_TRACK_DIRECTIVES):
                 track_directives.append(index)
             continue
-        if form is None and not prepared.may_name_one(line):
-            track_directives.clear()
-            continue
-        path = _entry_path(playlist, line, form)
-        key = None if path is None else _path_key(path)
+        if form is None:
+            if not prepared.may_name_one(line):
+                track_directives.clear()
+                continue
+            key = _line_key(folder, line)
+        else:
+            path = form.local_path(line)
+            key = None if path is None else _path_key(path)
         if key is not None and key in replacements:
             if hls:
                 raise PlaylistFormatError("HLS playlist entries need manual review.")
@@ -240,11 +302,29 @@ def rewrite_playlist(
         updated = updated_text.encode(encoding)
         if updated.decode(encoding) != updated_text:
             raise PlaylistFormatError("The new path cannot use the existing playlist encoding.")
-        return PlaylistRewrite(bom + updated, tuple(entries))
     except UnicodeEncodeError as exc:
         raise PlaylistFormatError(
             "The new path cannot use the existing playlist encoding."
         ) from exc
+    if report_unsupported:
+        # Only what is proposed. The proof of an earlier change needs its exact bytes, whatever
+        # they were, and the writer reads them again before it replaces the playlist.
+        _require_lines(playlist, bom + updated, _ENDING.split(updated_text))
+    return PlaylistRewrite(bom + updated, tuple(entries))
+
+
+def _hidden_entry(
+    changes: PlaylistChanges, folder: Path, line: str, form: EntryForm | None
+) -> bool:
+    """0.9.11: a line that reads as a comment, but is the way to a changed file whose name begins
+    with spaces and ``#``. Earlier versions wrote such lines. The change makes them readable."""
+
+    return (
+        form is None
+        and line[:1].isspace()
+        and changes.may_name_one(line)
+        and _line_key(folder, line) in changes.replacements
+    )
 
 
 def replace_playlist_lines(
@@ -266,6 +346,116 @@ def replace_playlist_lines(
             raise PlaylistFormatError("A playlist entry is no longer as BeatNeat read it.")
         rewritten[number - 1] = text + records[number - 1][1]
     return _encoded(bom, encoding, "".join(rewritten))
+
+
+@dataclass(frozen=True, slots=True)
+class _Song:
+    """A song line of a playlist: the key of the file it names (the line itself for an address
+    that is no file), and the records it reaches over, from the first ``#EXTINF`` of the song."""
+
+    key: str
+    first: int
+    line: int
+
+
+def _songs_of(
+    playlist: Path, records: Sequence[tuple[str, str]], form: EntryForm | None
+) -> list[_Song]:
+    songs, first = [], None
+    for index, (line, _ending) in enumerate(records):
+        if names_a_song(line):
+            path = _entry_path(playlist, line, form)
+            key = f"\n{line}" if path is None else _path_key(path)
+            songs.append(_Song(key, index if first is None else first, index))
+            first = None
+        elif line.lstrip().upper().startswith(_TRACK_DIRECTIVES) and first is None:
+            first = index
+    return songs
+
+
+def put_song_back(
+    playlist: Path,
+    data: bytes,
+    saved: bytes,
+    song: Path,
+    place_now: Callable[[str], str | None],
+    *,
+    form: EntryForm | None = None,
+) -> tuple[bytes, bool] | None:
+    """0.9.10: ``data`` with the lines that ``song`` had in ``saved``, an earlier version of the
+    playlist, and whether each is surely at its place: between the same two songs. Otherwise it
+    goes beside the nearest of its former neighbors that is still there. None: none of them is.
+
+    ``place_now``: the key (:func:`playlist_path_key`) of the file that a line of ``saved`` names
+    today, from its key then. None: BeatNeat took that line out since."""
+
+    bom, encoding, records = _records(playlist, data)
+    _bom, _encoding, old_records = _records(playlist, saved)
+    now, own = _songs_of(playlist, records, form), _path_key(song)
+    here: dict[str, list[int]] = {}
+    for position, each in enumerate(now):
+        here.setdefault(each.key, []).append(position)
+    # Those that BeatNeat took out since are no neighbors.
+    former = [
+        (each, key)
+        for each in _songs_of(playlist, old_records, form)
+        if (key := own if each.key == own else place_now(each.key)) is not None
+    ]
+    seen: dict[str, int] = {}
+    places: list[int | None] = []
+    for _each, key in former:
+        found = here.get(key, []) if key != own else []
+        number = seen.get(key, 0)
+        seen[key] = number + 1
+        places.append(found[min(number, len(found) - 1)] if found else None)
+    sure, slots = True, dict[int, list[str]]()
+    others = [index for index, (_each, key) in enumerate(former) if key != own]
+    ending = next((ending for _line, ending in records if ending), "\n")
+    for index, (each, key) in enumerate(former):
+        if key != own:
+            continue
+        before = [other for other in others if other < index]
+        after = [other for other in others if other > index]
+        left = places[before[-1]] if before else -1
+        right = places[after[0]] if after else len(now)
+        slot = None if left is None else left + 1
+        if slot is None or slot != right:
+            sure = False
+            near = sorted(others, key=lambda other: (abs(other - index), other > index))
+            beside = next((other for other in near if places[other] is not None), None)
+            if beside is None:
+                if others:
+                    return None
+                slot = len(now)
+            else:
+                slot = (places[beside] or 0) + (beside < index)
+        # A last line without an ending can have nothing after it.
+        if slot and not records[now[slot - 1].line][1]:
+            slot, sure = slot - 1, False
+        directives = [
+            line
+            for line, _ending in old_records[each.first : each.line]
+            if line.lstrip().upper().startswith(_TRACK_DIRECTIVES)
+        ]
+        slots.setdefault(slot, []).extend([*directives, old_records[each.line][0]])
+    if not slots:
+        return None
+    texts = [line + ending for line, ending in records]
+    for slot in sorted(slots, reverse=True):
+        block = "".join(line + ending for line in slots[slot])
+        if slot:
+            at = now[slot - 1].line + 1
+        elif now:
+            at = now[0].first
+        else:
+            at = len(texts)
+            if texts and not records[-1][1]:
+                return None
+        texts.insert(at, block)
+    text = "".join(texts)
+    placed = _encoded(bom, encoding, text)
+    _require_lines(playlist, placed, _ENDING.split(text))
+    return placed, sure
 
 
 def split_playlist_lines(
@@ -322,9 +512,9 @@ def _encoded(bom: bytes, encoding: str, text: str) -> bytes:
 def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path) -> bytes:
     """0.9.2: ``data`` as it reads once ``playlist`` is ``target``, with what is left of ``folder``.
 
-    What the playlist names inside ``folder`` moves with it, so a relative entry stays as written.
-    A relative entry that names a file elsewhere gets the way there from the new place, and a full
-    path into ``folder`` its new one. Every other byte is the same."""
+    What the playlist names inside ``folder`` moves with it, so a relative entry stays as written
+    when it finds its song from the new place. Every other relative entry gets the way there from
+    the new place, and a full path into ``folder`` its new one. Every other byte is the same."""
 
     decoded = _decode(playlist, data)
     if decoded is None or "\x00" in decoded[2]:
@@ -337,15 +527,17 @@ def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path
         moved = moved.parent
     rewritten: list[str] = []
     for line, ending in _RECORD.findall(text):
-        path = None if not line or line.startswith("#") else _local_path(playlist.parent, line)
-        if line.upper().startswith("#EXT-X-"):
+        path = _local_path(playlist.parent, line) if names_a_song(line) else None
+        if line.lstrip().upper().startswith("#EXT-X-"):
             raise PlaylistFormatError("HLS playlist entries need manual review.")
         if path is not None:
-            named = Path(os.path.normpath(path))
-            inside = _path_key(named).startswith(_path_key(folder) + os.sep)
+            place = Path(os.path.normpath(path))
+            inside = _path_key(place).startswith(_path_key(folder) + os.sep)
             relative = not Path(line.replace("\\", os.sep)).is_absolute()
-            if inside != relative:
-                place = moved / os.path.relpath(named, folder) if inside else named
+            if inside:
+                place = moved / os.path.relpath(place, folder)
+            # A way through the old folder's name leads back there.
+            if inside != relative or _line_key(target.parent, line) != _path_key(place):
                 line = _spell_destination(line, place, parent=target.parent)
         rewritten.append(line + ending)
     try:
@@ -358,6 +550,7 @@ def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path
         ) from exc
     if updated.decode(encoding) != "".join(rewritten):
         raise PlaylistFormatError("The new path cannot use the existing playlist encoding.")
+    _require_lines(target, bom + updated, _ENDING.split("".join(rewritten)))
     return bom + updated
 
 
@@ -571,6 +764,14 @@ def _path_key(path: Path) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
+@lru_cache(maxsize=1 << 14)
+def _line_key(folder: Path, line: str) -> str | None:
+    """0.9.10: the file that a line names. The Undo of many songs reads one playlist many times."""
+
+    path = _local_path(folder, line)
+    return None if path is None else _path_key(path)
+
+
 def _unsupported_path(
     parent: Path,
     line: str,
@@ -627,8 +828,14 @@ def _spell_destination(line: str, target: Path, *, parent: Path) -> str:
         raise PlaylistFormatError("The new path cannot stay relative to this playlist.") from exc
     separator = "\\" if line.rfind("\\") > line.rfind("/") else "/" if "/" in line else os.sep
     result = result.replace(os.sep, separator)
-    if relative and (line.startswith(("./", ".\\")) or result.startswith("#")):
+    if relative and (line.startswith(("./", ".\\")) or result.lstrip().startswith("#")):
         result = "." + separator + result
-    if any(character in result for character in "\r\n\x00"):
+    named = _local_path(parent, result) if names_a_song(result) else None
+    if (
+        any(character in result for character in "\r\n\x00")
+        or named is None
+        # As Windows opens them: it drops a dot or a space at the end of a name.
+        or _path_key(Path(os.path.abspath(named))) != _path_key(Path(os.path.abspath(target)))
+    ):
         raise PlaylistFormatError("The new path cannot be represented on one playlist line.")
     return result

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Session
 
-from beatneat.application import move_warnings, recovery_availability
+from beatneat.application import move_warnings, recovery_availability, run_capacity
 from beatneat.application import move_without_copy as core
 from beatneat.application.filename_playlist_recovery import recover_interrupted_filename_playlists
 from beatneat.application.filename_rename import FilenameRenameError
@@ -217,8 +217,13 @@ class WholeRename:
                 self.factory,
                 naming_template=scope["settings"]["naming_template"],
                 progress=progress,
+                **(
+                    {"selected": tuple(map(Path, request.selected_paths))}
+                    if request.selected_paths is not None
+                    else {}
+                ),
             )
-            return self.seal(albums, controls, scope)
+            return self.seal(albums, controls, scope, selected=request.selected_paths is not None)
         except _Stop:
             return {"stopped": True, "message": "The preview stopped before confirmation."}
 
@@ -230,16 +235,35 @@ class WholeRename:
             return dict(
                 files=files, bytes=size, allowed=not files, headline="No song copies needed."
             )
+        directory = self.service._settings().backup_directory
+        if not directory:
+            raise ValueError("Choose a recovery folder in Backups and Undo first.")
+        root = Path(directory).expanduser().absolute()
+        check = self.service._recovery_capacity(
+            root, planned_file_count=files, planned_bytes=size, reserve=False
+        )
+        room = run_capacity.offer(root, check)
         return dict(
             files=files,
             bytes=size,
-            allowed=report["status"] in {"fits", "not_limited"},
+            raise_limits=room,
+            allowed=bool(room)
+            or (
+                report["status"] in {"fits", "not_limited"}
+                and check.allowed
+                and size <= check.disk_free_bytes
+            ),
             headline=report["headline"],
             first_exceeding=report.get("first_exceeding"),
         )
 
     def seal(
-        self, albums: Sequence[LibraryAlbum], controls: BatchControls, scope: Document
+        self,
+        albums: Sequence[LibraryAlbum],
+        controls: BatchControls,
+        scope: Document,
+        *,
+        selected: bool = False,
     ) -> Document:
         settings = self.service._settings()
         pages = []
@@ -261,6 +285,7 @@ class WholeRename:
         size = sum(page["read_bytes"] for page in pages)
         speed = store.last_speed(self.factory, store.digest(store.encode(scope["roots"])))
         summary = dict(
+            **({"selected_albums": True} if selected else {}),
             read_bytes=size,
             estimate_seconds=ceil(size / speed) if speed and size else None,
             albums=_counts(Counter(album.status for album in albums)),
@@ -413,18 +438,23 @@ class WholeRename:
                 try:
                     started = time.monotonic()
                     if prior is None:
-                        prior = self._attempt(
-                            page,
-                            key,
-                            index,
-                            paths,
-                            request.keep_copies,
-                            scope,
-                            succeeded,
-                            epoch,
-                            shared=shared,
-                            earlier={item.path: earlier.get(item.path, []) for item in shared},
-                        )
+                        with run_capacity.allowed_for_run(
+                            header["summary"][
+                                "copy_recovery" if request.keep_copies else "recovery"
+                            ].get("raise_limits")
+                        ):
+                            prior = self._attempt(
+                                page,
+                                key,
+                                index,
+                                paths,
+                                request.keep_copies,
+                                scope,
+                                succeeded,
+                                epoch,
+                                shared=shared,
+                                earlier={item.path: earlier.get(item.path, []) for item in shared},
+                            )
                         attempted += 1
                     op, route, reason = prior
                     if op is not None:

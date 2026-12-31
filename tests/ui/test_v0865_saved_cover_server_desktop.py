@@ -179,10 +179,16 @@ def test_write_them_now_asks_the_server_when_it_holds_writing(
         assert "Could not confirm which covers were written" in (
             window.activity_workspace.status_label.text()
         )
-    # 0.8.65: the row of the server's write offers Undo at once, not after the next start.
+    # 0.8.65: the server's write is known at once, not after the next start. 0.9.10: the cover is
+    # a step of its song's Apply, and the Undo of that row takes both back.
     receipt = window._last_artwork_receipt
     assert receipt is not None
     controller.refresh()  # Activity is not the page shown here
-    changes = [entry.change for entry in controller.workspace._entries if entry.change is not None]
-    (written,) = [change for change in changes if change.operation_id == receipt.operation_id]
-    assert window.shell.undo_route(written) is not None
+    # (This test's Apply went to the server past the window, so it reads the receipt first.)
+    window._restore_restart_safe_undo_in_background()
+    qtbot.waitUntil(lambda: not window._undo_restore_runner.busy)
+    (row,) = controller.workspace._entries
+    assert row.related_steps == (("artwork", receipt.operation_id),)
+    assert row.undo_operation_id == applied["operation_id"] and controller.can_undo(row)
+    service.undo_review_apply(applied["operation_id"])
+    assert song.exists() and not target.exists() and _embedded(song) != _ONE_PIXEL_PNG

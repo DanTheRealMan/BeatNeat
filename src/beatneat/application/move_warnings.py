@@ -321,9 +321,9 @@ def summary_counts(count: int, names: Iterable[str]) -> dict[str, Any]:
         return {}
     servers = sorted(set(names), reverse=True)
     label = " and ".join(servers)
-    subject = "1 song waits" if count == 1 else f"{count:,} songs wait"
+    subject = "1 song" if count == 1 else f"{count:,} songs"
     return {
         "media_server_review_count": count,
         "media_server_review_servers": servers,
-        "media_server_summary": f"{subject} in Review to protect history in {label}.",
+        "media_server_summary": f"{subject} left out to protect history in {label}.",
     }

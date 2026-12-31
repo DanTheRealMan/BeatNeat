@@ -42,6 +42,10 @@ _PAGE_STEPS: Final = dict(
         strict=True,
     )
 )
+_MARK_TIPS: Final = {
+    "partial": labels.TOOL_PAGE_STEP_PARTIAL_TIP,
+    "stopped": labels.TOOL_PAGE_STEP_STOPPED_TIP,
+}
 
 
 def page_step_names(*, writes: bool) -> tuple[str, ...]:
@@ -297,6 +301,8 @@ class StepRail(QFrame):
                 set_action_icon(mark, "")  # forget the check, or a new theme draws it again
                 mark.setText("!" if state in {"stopped", "partial"} else str(index + 1))
             label.setText(_PAGE_STEPS[name]())
+            # 0.9.10: what the "!" means.
+            card.setToolTip(tip() if (tip := _MARK_TIPS.get(state)) is not None else "")
             for widget in (card, mark, label, self.facts[index]):
                 widget.setProperty("step", state)
                 widget.setProperty("writes", look[1])

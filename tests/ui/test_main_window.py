@@ -94,7 +94,6 @@ from beatneat.application.backup_retention import (
     BackupTransactionState,
 )
 from beatneat.application.crash_reporting import SessionRecoveryNotice
-from beatneat.application.exact_duplicate_service import ExactDuplicateAnalysis
 from beatneat.application.home_overview import plural
 from beatneat.application.library_processing import (
     LibraryProcessingProgress,
@@ -127,7 +126,6 @@ from beatneat.db.artwork_execution_repository import (
 )
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
-from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.filename_rename_repository import FilenameRenameEventStore
@@ -178,7 +176,6 @@ from beatneat.providers.http import HttpRequest, HttpResponse, RateLimiter, Redi
 from beatneat.ui import (
     artwork_apply_controller,
     library_processing_controller,
-    look_alikes_controller,
     maintenance_controller,
     review_apply_controller,
     review_queue_controller,
@@ -201,6 +198,7 @@ from beatneat.ui.library_workspace import (
 )
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.main_window import MainWindow, RowSelectionCheckBox
+from beatneat.ui.messages_tools_plex import PLEX_SYNC_TESTED
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.research_page import happened_text
 from beatneat.ui.review_fields_controller import ReviewFieldsController
@@ -222,7 +220,6 @@ from beatneat.ui.table_widgets import (
 )
 from beatneat.ui.theme import app_stylesheet, stylesheet_for_theme
 from beatneat.ui.tool_steps import PAGE_REVIEW
-from beatneat.ui.window_text import batch_eta_label, deep_stage_eta_label
 from beatneat.ui.window_widgets import (
     FitPixmapLabel,
     InteractiveArtworkLabel,
@@ -334,6 +331,7 @@ def test_every_table_column_is_manually_resizable(qtbot: object, tmp_path: Path)
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
     build_everything(window)  # 0.8.x: the pages built on first open hold tables too
+    window.look_alikes_controller.open_tool()
 
     tables = window.findChildren(QTableView)
 
@@ -344,8 +342,7 @@ def test_every_table_column_is_manually_resizable(qtbot: object, tmp_path: Path)
         "reviewQueueTable",
         "cohortEvidenceTable",
         "evidenceTable",
-        "duplicateGroupsTable",
-        "exactDuplicateGroupsTable",
+        "lookAlikesTable",
         "artworkTransactionHistoryTable",
         "fileTransactionHistoryTable",
         "reviewHistoryTable",
@@ -354,7 +351,9 @@ def test_every_table_column_is_manually_resizable(qtbot: object, tmp_path: Path)
         model = table.model()
         assert model is not None, table.objectName()
         assert table.horizontalHeader().sectionsClickable(), table.objectName()
-        assert table.horizontalHeader().isSortIndicatorShown(), table.objectName()
+        assert table.horizontalHeader().isSortIndicatorShown(), (
+            table.objectName() or table.accessibleName()
+        )
         for column in range(model.columnCount()):
             assert (
                 table.horizontalHeader().sectionResizeMode(column)
@@ -502,6 +501,7 @@ def _seed_review_candidate(  # type: ignore[no-untyped-def]
     producer: str | None = None,
     publisher: str | None = None,
     current_album: str | None = None,
+    with_run: bool = False,
 ) -> tuple[str, str]:
     with session_factory() as session:
         inventory_repository = InventoryRepository(session)
@@ -568,6 +568,7 @@ def _seed_review_candidate(  # type: ignore[no-untyped-def]
             edition=None,
             source_url=source_url,
             confidence_score=confidence_score,
+            release_confidence_score=0.9 if with_run else None,
             rank=1,
             query_summary="synthetic",
             retrieved_at=datetime(2026, 7, 25, tzinfo=UTC),
@@ -601,7 +602,25 @@ def _seed_review_candidate(  # type: ignore[no-untyped-def]
                     evidence=(),
                 ),
             )
-        candidate = IdentificationReviewRepository(session).replace_candidates(path, proposals)[0]
+        review = IdentificationReviewRepository(session)
+        if with_run:
+            work = IdentificationWorkRepository(session)
+            run = work.begin_identification_run(
+                inventory_record_id=inventory.id,
+                resolver_version="1",
+                scoring_policy_version="1",
+                now=top.retrieved_at,
+            )
+            candidate = review.replace_candidates(path, proposals, identification_run_id=run.id)[0]
+            work.finish_identification_run(
+                run.id,
+                status="completed",
+                final_disposition="review_required",
+                summary="Synthetic proposal",
+                now=top.retrieved_at,
+            )
+        else:
+            candidate = review.replace_candidates(path, proposals)[0]
         session.commit()
         return inventory.id, candidate.id
 
@@ -646,12 +665,34 @@ def _bind_execution_snapshot(
         )
 
 
+def _wait_for_the_undo(qtbot: object, window: MainWindow, session_factory: Any) -> None:
+    """Undo reads the latest change off the window's thread before it writes, so its end is its own
+    record and not a window without a write."""
+
+    def undone() -> bool:
+        if window._file_preflight_thread or window._file_mutation_thread:
+            return False
+        latest = FileTransactionEventStore(session_factory).list_recent(limit=1)
+        return bool(latest) and (latest[0].transaction_kind, latest[0].event_type) == (
+            "file_undo",
+            "COMMITTED",
+        )
+
+    qtbot.waitUntil(undone, timeout=30_000)  # type: ignore[attr-defined]
+
+
 def _approve_current_review_for_apply(window: MainWindow) -> QPushButton:
     """Persist approval and retain its restart-safe actionable queue row."""
 
     approve = window.findChild(QPushButton, "approveProposalButton")
     assert approve is not None and approve.isEnabled()
+    before = window.review_selection.review_path
     approve.click()
+    if window.review_workspace.state_segment.current() == "decide":
+        assert window.review_page.review_model.rowCount() == 0
+        window.review_workspace.state_segment.buttons["approved"].click()
+        window.review_page.review_table.selectRow(0)
+    assert window.review_selection.review_path == before
     queue = window.findChild(QTableView, "reviewQueueTable")
     assert queue is not None and queue.model().rowCount() == 1
     assert [index.row() for index in queue.selectionModel().selectedRows()] == [0]
@@ -731,7 +772,7 @@ def test_applied_pipeline_stage_filters_review_to_applied_rows(
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     applied_song = tmp_path / "applied.mp3"
-    _, applied_candidate_id = _seed_review_candidate(session_factory, applied_song)
+    _, applied_candidate_id = _seed_review_candidate(session_factory, applied_song, with_run=True)
     _seed_review_candidate(session_factory, tmp_path / "pending.mp3", title="Pending")
     with session_factory() as session:
         review = IdentificationReviewRepository(session)
@@ -739,8 +780,10 @@ def test_applied_pipeline_stage_filters_review_to_applied_rows(
         decision = review.get_approved_decision(applied_song, applied_candidate_id)
         assert decision is not None
         review.mark_decision_applied(applied_song, decision_id=decision.id)
-        InventoryRepository(session).upsert_discovered_file(
-            path=applied_song,
+        InventoryRepository(session).project_committed_file(
+            source_path=applied_song,
+            target_path=applied_song,
+            verified_previous=(100, 1),
             size_bytes=101,
             modified_time_ns=2,
             status="ok",
@@ -783,6 +826,7 @@ def test_applied_review_inspector_uses_written_snapshot_without_stale_difference
         title="Provider title",
         artist="Provider artist",
         album="Provider compilation",
+        with_run=True,
     )
     with session_factory.begin() as session:
         inventory = InventoryRepository(session)
@@ -805,8 +849,10 @@ def test_applied_review_inspector_uses_written_snapshot_without_stale_difference
         decision = review.get_approved_decision(song, candidate_id)
         assert decision is not None
         review.mark_decision_applied(song, decision_id=decision.id)
-        inventory.upsert_discovered_file(
-            path=song,
+        inventory.project_committed_file(
+            source_path=song,
+            target_path=song,
+            verified_previous=(100, 1),
             size_bytes=101,
             modified_time_ns=2,
             status="ok",
@@ -1231,33 +1277,6 @@ def test_row_checkbox_filename_label_selects_on_the_first_click(
 
 
 @pytest.mark.skip(reason="Retired checkbox selection interaction")
-def test_duplicates_checkbox_selects_on_first_click_and_stays_selected(
-    qtbot: object, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "duplicates.sqlite3"))
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    row = [
-        QStandardItem("2"),
-        QStandardItem("a.mp3\nb.mp3"),
-        QStandardItem("Chromaprint 2 · abc"),
-        QStandardItem("180.0 s"),
-        QStandardItem("Not verified"),
-    ]
-    window.look_alikes_controller.duplicate_groups_model.appendRow(row)
-    table = window.look_alikes_controller.duplicate_groups_table
-    checkbox = table.indexWidget(table.model().index(0, 0))
-    assert isinstance(checkbox, RowSelectionCheckBox)
-
-    qtbot.mouseClick(checkbox, Qt.MouseButton.LeftButton, pos=checkbox.rect().center())
-    qtbot.wait(30)
-
-    assert checkbox.isChecked()
-    assert [index.row() for index in table.selectionModel().selectedRows()] == [0]
-    assert window.look_alikes_controller.verify_exact_duplicates_button.isEnabled()
-
-
-@pytest.mark.skip(reason="Retired checkbox selection interaction")
 def test_shift_click_checkbox_selects_the_inclusive_row_range(
     qtbot: object, tmp_path: Path
 ) -> None:
@@ -1466,8 +1485,6 @@ def test_every_track_list_uses_the_shared_native_selection_model(
     for table in (
         window.library_page.inventory_table,
         window.review_page.review_table,
-        window.look_alikes_controller.duplicate_groups_table,
-        window.look_alikes_controller.duplicate_member_table,
     ):
         assert isinstance(table, SelectionCheckBoxTableView)
         assert table.selectionMode() is QAbstractItemView.SelectionMode.ExtendedSelection
@@ -2395,7 +2412,7 @@ def test_library_audio_integrity_audit_persists_selected_read_only_result(
         int(Qt.ItemDataRole.ToolTipRole),
     )
     assert integrity_header_help is not None
-    assert "not proven by Scan" in integrity_header_help
+    assert "A scan doesn't look for damage." in integrity_header_help
     assert window.inventory_model.data(window.inventory_model.index(0, 3)) == "Not checked"
 
     audit_button = window.findChild(QPushButton, "auditSelectedButton")
@@ -2414,7 +2431,7 @@ def test_library_audio_integrity_audit_persists_selected_read_only_result(
             window.inventory_model.index(0, 3), int(Qt.ItemDataRole.ToolTipRole)
         )
     )
-    assert "Integrity audit complete" in window.findChild(QLabel, "audioIntegrityStatus").text()
+    assert "Integrity check complete" in window.findChild(QLabel, "audioIntegrityStatus").text()
     assert source.read_bytes() == b"not-an-mp3"
 
 
@@ -2458,7 +2475,7 @@ def test_library_selection_explains_persisted_integrity_attention_inline(
     status = window.findChild(QLabel, "audioIntegrityStatus").text()
     assert "Attention" in status
     assert "Duration differs materially" in status
-    assert "Audit selected" in status
+    assert "Check audio integrity" in status
 
 
 def test_scan_all_is_named_rescan_when_inventory_already_exists(
@@ -2549,7 +2566,7 @@ def test_settings_search_updates_live_and_opens_the_matching_section(
 
     assert results.count() > 0
     assert not results.isHidden()
-    assert "match" in status.text()
+    assert "settings are called so" in status.text() and "mention it" in status.text()
     labels = [results.item(row).text() for row in range(results.count())]
     assert any(label.startswith("Plex") and "Plex integration" in label for label in labels)
     root_result = next(
@@ -2608,23 +2625,17 @@ def test_plex_sync_requires_secure_token_and_current_verified_setup(
     assert not window.library_page.sync_plex_folder_button.isEnabled()
     assert "Store a Plex token securely" in window.library_page.sync_plex_button.toolTip()
     assert not window.library_page.plex_setup_button.isHidden()
+    window.library_page.plex_setup_button.click()
+    assert window.navigation.currentRow() == Workspace.SETTINGS
+    assert window.settings_workspace.current_group() == "plex"
 
+    # 0.9.10: a complete setup is enough: the first comparison tests it.
     window._user_settings = window._user_settings.model_copy(
         update={"plex_credential_ref": "keyring:beatneat/plex"}
     )
     window.library_actions_controller.update_library_actions()
 
-    assert not window.library_page.sync_plex_button.isEnabled()
-    assert "Test the saved Plex configuration" in window.library_page.sync_plex_button.toolTip()
-    window.library_page.plex_setup_button.click()
-    assert window.navigation.currentRow() == Workspace.SETTINGS
-    assert window.settings_workspace.current_group() == "plex"
-
-    window._plex_verified_configuration = window._plex_configuration_signature(
-        window._user_settings
-    )
-    window.library_actions_controller.update_library_actions()
-
+    assert window.plex_sync_controller.connection_untested()
     assert window.library_page.sync_plex_button.isEnabled()
     assert window.library_page.sync_plex_folder_button.isEnabled()
     assert window.library_page.plex_setup_button.isHidden()
@@ -2676,10 +2687,13 @@ def test_persisted_live_plex_verification_enables_and_dispatches_both_sync_contr
 
     assert window.library_page.sync_plex_button.isEnabled()
     assert window.library_page.sync_plex_folder_button.isEnabled()
-    assert window.settings_controls.plex_connection_status.text().startswith("Previously verified")
+    assert window.settings_controls.plex_connection_status.text() == PLEX_SYNC_TESTED()
 
+    # Each scope lists its songs in the background before it starts the preview.
     window.library_page.sync_plex_button.click()
+    qtbot.waitUntil(lambda: len(dispatched) == 1)
     window.library_page.sync_plex_folder_button.click()
+    qtbot.waitUntil(lambda: len(dispatched) == 2)
 
     assert dispatched == [
         ("preview", (song,), (), False),
@@ -2722,7 +2736,7 @@ def test_saving_verified_plex_setup_persists_restart_readiness_and_edits_revoke_
     )
 
     assert window._plex_verified_configuration is None
-    assert "Test the saved Plex configuration" in window.library_page.sync_plex_button.toolTip()
+    assert window.plex_sync_controller.connection_untested()
     with session_factory() as session:
         assert PlexVerificationRepository(session).load_digest() is None
 
@@ -2761,7 +2775,7 @@ def test_replacing_plex_token_immediately_revokes_persisted_sync_readiness(
 
     assert stored == [("keyring:beatneat/plex", "replacement-token")]
     assert window._plex_verified_configuration is None
-    assert not window.library_page.sync_plex_button.isEnabled()
+    assert window.plex_sync_controller.connection_untested()
     with session_factory() as session:
         assert PlexVerificationRepository(session).load_digest() is None
 
@@ -2797,8 +2811,10 @@ def test_plex_progress_renders_verbose_eta_and_automatic_queue_has_no_256_limit(
     assert window.plex_sync_controller._pending_automatic_plex_scan_required is True
     assert window.progress_bar.maximum() == 1000
     assert window.progress_bar.value() == 125
-    assert "ETA 2m 10s" in window.status_label.text()
-    assert window.status_label.toolTip() == window.status_label.text()
+    assert window.status_label.text() == "Updating · Direct Plex metadata"
+    assert (
+        window.status_label.toolTip() == "Updating · Direct Plex metadata · 125/1,000 · ETA 2m 10s"
+    )
 
 
 def test_active_plex_sync_exposes_cooperative_cancel_control(
@@ -2948,809 +2964,13 @@ def test_shell_uses_global_job_drawer_and_three_keyboard_workspaces(
     assert pages.currentWidget().objectName() == "homeWorkspace"
 
 
-def test_duplicates_workspace_lists_bounded_groups_with_expandable_safe_file_actions(
-    qtbot: object, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 7, 26, tzinfo=UTC)
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for index, name in enumerate(("copy-a.mp3", "copy-b.mp3")):
-            record = inventory.upsert_discovered_file(
-                path=tmp_path / name,
-                size_bytes=100 + index,
-                modified_time_ns=10 + index,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window.findChild(QListWidget, "navigationRail").setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    table = window.findChild(QTableView, "duplicateGroupsTable")
-
-    assert table.model().rowCount() == 1
-    assert table.model().data(table.model().index(0, 0)) == 2
-    # 0.8.64: no cap: the groups take the height under the actions, the member table beside them.
-    assert table.maximumHeight() > 10_000
-    assert window.look_alikes_controller.exact_duplicate_table.isHidden()
-    assert "1 candidate group" in window.findChild(QLabel, "duplicateStatusLabel").text()
-    # 0.8.58: the note follows Where removed local files go (the recovery folder by default).
-    safety = window.findChild(QLabel, "duplicateSafetyLabel").text()
-    assert "BeatNeat recovery folder" in safety and "Recycle Bin" not in safety
-    assert table.selectionMode() is QAbstractItemView.SelectionMode.ExtendedSelection
-    qtbot.waitUntil(lambda: len(table.selectionModel().selectedRows()) == 1)
-    assert not window.findChild(QTableView, "duplicateMemberTable").isHidden()
-    assert window.findChild(QPushButton, "autoDeduplicateAllButton").isEnabled()
-    assert window.findChild(QPushButton, "autoDeduplicateButton").isEnabled()
-    members = window.findChild(QTableView, "duplicateMemberTable")
-    evidence = window.findChild(QSplitter, "lookAlikesEvidenceSplitter")
-    assert evidence is not None and evidence.widget(0) is table
-    assert evidence.widget(1).isAncestorOf(members)
-    assert members.model().rowCount() == 2
-    assert not members.isHidden()
-    assert "Showing 2 files" in window.findChild(QLabel, "duplicateMemberHelp").text()
-    assert members.model().headerData(1, Qt.Orientation.Horizontal) == "Path"
-    assert members.model().headerData(2, Qt.Orientation.Horizontal) == "Identified title"
-    assert members.model().headerData(3, Qt.Orientation.Horizontal) == "Identified artist"
-    assert members.model().headerData(4, Qt.Orientation.Horizontal) == "Identified album"
-    assert members.model().headerData(12, Qt.Orientation.Horizontal) == "Keep guidance"
-    assert members.model().headerData(13, Qt.Orientation.Horizontal) == "Why"
-    assert (
-        "never authorize removal" in window.findChild(QLabel, "duplicateKeepExplanation").toolTip()
-    )
-    members.selectRow(0)
-    explanation = window.findChild(QLabel, "duplicateKeepExplanation").text()
-    assert "Advisory only" in explanation
-    assert members.model().item(0, 1).text() in explanation
-    assert window.findChild(QPushButton, "playDuplicateMemberButton") is not None
-    assert window.findChild(QPushButton, "recycleDuplicateMemberButton") is not None
-
-
-def test_lookalikes_have_one_selected_group_removal_action(qtbot: object, tmp_path: Path) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 7, 26, tzinfo=UTC)
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for group_index in range(2):
-            for copy_index in range(2):
-                source = tmp_path / f"group-{group_index}-copy-{copy_index}.mp3"
-                source.write_bytes(b"audio")
-                identity = source.stat()
-                record = inventory.upsert_discovered_file(
-                    path=source,
-                    size_bytes=identity.st_size,
-                    modified_time_ns=identity.st_mtime_ns,
-                    status="ok",
-                )
-                work.attach_fingerprint(
-                    inventory_record_id=record.id,
-                    fingerprint_payload=f"shared-fingerprint-{group_index}",
-                    duration_seconds=180.0 + group_index,
-                    generated_at=now,
-                    algorithm_version="2",
-                )
-        session.commit()
-
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window.navigation.setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    assert window.findChild(QPushButton, "recycleLowerScoredGroupsButton") is None
-    action = window.findChild(QPushButton, "autoDeduplicateButton")
-    window.look_alikes_controller.duplicate_groups_table.clearSelection()
-    assert action is not None and not action.isEnabled()
-    window.look_alikes_controller.duplicate_groups_table.selectRow(0)
-    assert action.isEnabled()
-    second = window.look_alikes_controller.duplicate_groups_model.index(1, 0)
-    window.look_alikes_controller.duplicate_groups_table.selectionModel().select(
-        second,
-        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
-    )
-
-    assert action.isEnabled()
-    assert window.look_alikes_controller.duplicate_member_table.isHidden()
-    assert "2 groups selected" in window.look_alikes_controller.duplicate_member_help.text()
-
-
-def test_duplicates_workspace_verifies_selected_group_bytes_without_mutation(
-    qtbot: object, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 7, 26, tzinfo=UTC)
-    sources = (tmp_path / "copy-a.mp3", tmp_path / "copy-b.mp3")
-    original = b"identical source bytes"
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for source in sources:
-            source.write_bytes(original)
-            identity = source.stat()
-            record = inventory.upsert_discovered_file(
-                path=source,
-                size_bytes=identity.st_size,
-                modified_time_ns=identity.st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window.findChild(QListWidget, "navigationRail").setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    table = window.findChild(QTableView, "duplicateGroupsTable")
-    table.selectRow(0)
-    verify = window.findChild(QPushButton, "verifyExactDuplicatesButton")
-
-    assert verify.isEnabled()
-    verify.click()
-    qtbot.waitUntil(  # type: ignore[attr-defined]
-        lambda: "exact-byte" in window.findChild(QLabel, "exactDuplicateStatus").text().lower(),
-        timeout=30_000,
-    )
-
-    assert "1 exact-byte group" in window.findChild(QLabel, "exactDuplicateStatus").text()
-    assert all(source.read_bytes() == original for source in sources)
-    assert (
-        window.findChild(QTableView, "duplicateMemberTable")
-        .model()
-        .data(window.findChild(QTableView, "duplicateMemberTable").model().index(0, 14))
-        .startswith("Exact byte match")
-    )
-
-
-@pytest.mark.parametrize("job", ["scan", "duplicate_removal"])
-def test_selected_duplicate_removal_names_the_job_waiting_ahead(
-    qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job: str
-) -> None:
-    from beatneat.ui.home_workspace import RunningJob
-
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for name in ("first.mp3", "second.mp3"):
-            path = tmp_path / name
-            path.write_bytes(b"synthetic audio")
-            record = inventory.upsert_discovered_file(
-                path=path,
-                size_bytes=path.stat().st_size,
-                modified_time_ns=path.stat().st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-test-fingerprint",
-                duration_seconds=180.0,
-                generated_at=datetime(2026, 7, 26, tzinfo=UTC),
-                algorithm_version="2",
-            )
-        session.commit()
-
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window.findChild(QListWidget, "navigationRail").setCurrentRow(Workspace.DUPLICATES)
-    window.duplicates_workspace.show_look_alikes(True)
-    controller = window.look_alikes_controller
-    window.findChild(QTableView, "duplicateGroupsTable").selectRow(0)
-    button = controller.auto_deduplicate_button
-    assert button.isEnabled()
-
-    held = True
-    label = "Scanning folders" if job == "scan" else "Removing duplicate copies"
-    if job == "duplicate_removal":
-        monkeypatch.setattr(window.duplicates_controller, "write_running", lambda: held)
-    monkeypatch.setattr(window, "_has_active_job", lambda **_options: held)
-    monkeypatch.setattr(
-        window.shell,
-        "running_jobs",
-        lambda: (RunningJob(label, key="scan" if job == "scan" else ""),) if held else (),
-    )
-    previews = []
-    monkeypatch.setattr(
-        controller, "_preview_auto_deduplicate", lambda groups, **_options: previews.append(groups)
-    )
-    timer = window.job_surface_controller.strip_jobs.timer
-    timer.timeout.emit()
-    assert not button.isEnabled()
-    reason = window.findChild(QLabel, "selectedDuplicateRemovalBlocked")
-    assert reason is not None and reason.text() == f"Available when {label} finishes."
-    controller._auto_deduplicate_selected_groups()
-    assert label in window.status_label.text()
-    assert not previews
-
-    held = False
-    timer.timeout.emit()
-    assert reason.isHidden() and button.isEnabled()
-    button.click()
-    assert len(previews) == 1
-
-
-def test_auto_deduplicate_keeps_highest_score_and_records_recoverable_move(
-    qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 7, 26, tzinfo=UTC)
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for index, name in enumerate(("lower.mp3", "higher.mp3")):
-            source = tmp_path / name
-            source.write_bytes(b"x" * (100 + index))
-            identity = source.stat()
-            record = inventory.upsert_discovered_file(
-                path=source,
-                size_bytes=identity.st_size,
-                modified_time_ns=identity.st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-
-    removed: list[Path] = []
-
-    def recycle(_service: object, *, fingerprint_digest: str, path: Path, **_kw: object) -> object:
-        assert len(fingerprint_digest) == 64
-        journal = _kw["journal"]
-        assert isinstance(journal, look_alikes_controller.RemovalJournal)
-        journal.start()
-        removed.append(path)
-        return look_alikes_controller.DuplicateRecycleReceipt(
-            path=path,
-            size_bytes=path.stat().st_size,
-            remaining_group_members=1,
-            destination="windows_recycle_bin",
-        )
-
-    monkeypatch.setattr(look_alikes_controller.DuplicateRecycleService, "recycle", recycle)
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
-    )
-    monkeypatch.setattr(QMessageBox, "information", lambda *_args, **_kwargs: None)
-    window = MainWindow(
-        session_factory, user_settings=UserSettings(local_removal_destination="windows_recycle_bin")
-    )
-    qtbot.addWidget(window)
-    window.findChild(QListWidget, "navigationRail").setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    table = window.findChild(QTableView, "duplicateGroupsTable")
-    table.selectRow(0)
-    group = window.look_alikes_controller._duplicate_groups[0]
-    highest = max(assessment.score for assessment in group.keep_assessments)
-    expected_keeper_ids = {
-        assessment.inventory_record_id
-        for assessment in group.keep_assessments
-        if assessment.score == highest
-    }
-
-    window.findChild(QPushButton, "autoDeduplicateButton").click()
-    look_alikes = window.duplicates_workspace.look_alikes
-    assert look_alikes.steps.names[look_alikes.steps.current] == "Preview"
-    assert look_alikes.apply_button.parentWidget() is look_alikes.preview_footer
-    assert look_alikes.apply_button.isEnabled()
-    assert "KEEP" in look_alikes.preview_text.toPlainText()
-    assert "MOVE" in look_alikes.preview_text.toPlainText()
-    assert window._auto_deduplicate_thread is None
-    assert not removed
-    look_alikes.audit_button.click()
-    assert look_alikes.preview_panel.isHidden()
-    assert not look_alikes.apply_button.isEnabled()
-    look_alikes.apply_button.click()
-    assert not removed
-    table.selectRow(0)
-    window.findChild(QPushButton, "autoDeduplicateButton").click()
-    window._user_settings = window._user_settings.model_copy(
-        update={"backup_directory": str(tmp_path / "recovery")}
-    )
-    look_alikes.apply_button.click()
-    assert (
-        "Preview the removal again" in window.look_alikes_controller.duplicate_status_label.text()
-    )
-    assert look_alikes.preview_panel.isHidden()
-    assert not removed
-    window.findChild(QPushButton, "autoDeduplicateButton").click()
-    look_alikes.apply_button.click()
-    qtbot.waitUntil(lambda: window._auto_deduplicate_thread is None, timeout=30_000)
-
-    assert len(removed) == 1
-    removed_id = next(
-        member.inventory_record_id for member in group.members if member.path == removed[0]
-    )
-    assert removed_id not in expected_keeper_ids
-    completion = DuplicateRecoveryEventStore(session_factory).list_recent(limit=2)[0]
-    assert completion.event_type == "COMPLETED"
-    details = completion.payload["details"]
-    assert isinstance(details, dict)
-    assert details["path"] == str(removed[0])
-    assert details["destination"] == "windows_recycle_bin"
-    assert len(details["batch_operation_id"]) == 32
-
-
-@pytest.mark.parametrize(
-    ("payloads", "identical"),
-    [((b"first", b"second"), False), ((b"same", b"same"), True)],
-)
-def test_duplicate_byte_verification_shows_only_exact_matches_in_the_results_table(
-    qtbot: object, tmp_path: Path, payloads: tuple[bytes, bytes], identical: bool
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 7, 26, tzinfo=UTC)
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for index, payload in enumerate(payloads):
-            source = tmp_path / f"copy-{index}.mp3"
-            source.write_bytes(payload)
-            identity = source.stat()
-            record = inventory.upsert_discovered_file(
-                path=source,
-                size_bytes=identity.st_size,
-                modified_time_ns=identity.st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window.navigation.setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    window.look_alikes_controller.duplicate_groups_table.selectRow(0)
-    window.look_alikes_controller.verify_exact_duplicates_button.click()
-    qtbot.waitUntil(lambda: window._exact_duplicate_thread is None, timeout=30_000)
-
-    summary = window.look_alikes_controller.exact_duplicate_status.text()
-    assert window.look_alikes_controller.exact_duplicate_table.isHidden() is not identical
-    if identical:
-        assert "1 exact-byte group" in summary
-        assert window.look_alikes_controller.exact_duplicate_model.rowCount() == 1
-        return
-    assert "No byte-identical files found" in summary
-    assert "acoustic duplicate candidate" in summary
-    assert all(
-        "not byte-identical"
-        in window.look_alikes_controller.duplicate_member_model.item(row, 14).text()
-        for row in range(window.look_alikes_controller.duplicate_member_model.rowCount())
-    )
-
-
-def test_duplicate_member_playback_opens_only_the_explicit_selected_file(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 7, 26, tzinfo=UTC)
-    paths = (tmp_path / "copy-a.mp3", tmp_path / "copy-b.mp3")
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for path in paths:
-            path.write_bytes(b"audio")
-            identity = path.stat()
-            record = inventory.upsert_discovered_file(
-                path=path,
-                size_bytes=identity.st_size,
-                modified_time_ns=identity.st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-    opened: list[str] = []
-    monkeypatch.setattr(
-        "PySide6.QtGui.QDesktopServices.openUrl",
-        lambda url: opened.append(url.toLocalFile()) or True,
-    )
-    played: list[tuple[Path, str]] = []
-
-    class Engine:
-        state = "idle"
-
-        def status(self) -> dict[str, object]:
-            return {"state": self.state, "path": str(paths[1]), "position_seconds": 1.0}
-
-        def close(self) -> None:
-            return None
-
-    class Operations:
-        engine_object = Engine()
-
-        def engine(self) -> Engine:
-            return self.engine_object
-
-        def play(self, *, path: str, player: str) -> dict[str, object]:
-            played.append((Path(path), player))
-            self.engine_object.state = "playing"
-            return {}
-
-    operations = Operations()
-    monkeypatch.setattr(MainWindow, "_playback_operations", lambda self: operations)
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window.navigation.setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    window.look_alikes_controller.duplicate_groups_table.selectRow(0)
-    window.look_alikes_controller.duplicate_member_table.selectRow(1)
-
-    # 0.7.47: Play uses the built-in player (one copy at a time); double-click still opens the
-    # registered player.
-    window.look_alikes_controller.play_duplicate_member_button.click()
-    qtbot.waitUntil(lambda: played == [(paths[1], "builtin")], timeout=30_000)
-    qtbot.waitUntil(
-        lambda: window.look_alikes_controller.exact_duplicate_status.text().startswith(
-            "Playing copy-b.mp3"
-        ),
-        timeout=30_000,
-    )
-    assert opened == []
-    assert window.look_alikes_controller.stop_duplicate_playback_button.isEnabled()
-
-    file_index = window.look_alikes_controller.duplicate_member_model.index(1, 0)
-    qtbot.mouseDClick(
-        window.look_alikes_controller.duplicate_member_table.viewport(),
-        Qt.MouseButton.LeftButton,
-        pos=window.look_alikes_controller.duplicate_member_table.visualRect(file_index).center(),
-    )
-
-    assert len(opened) == 1 and Path(opened[0]) == paths[1]
-
-
-def test_duplicate_recycle_runs_in_background_and_removes_collapsed_group(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 8, 4, tzinfo=UTC)
-    paths = (tmp_path / "copy-a.mp3", tmp_path / "copy-b.mp3")
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for path in paths:
-            path.write_bytes(b"identical audio")
-            identity = path.stat()
-            record = inventory.upsert_discovered_file(
-                path=path,
-                size_bytes=identity.st_size,
-                modified_time_ns=identity.st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args, **_kwargs: int(QMessageBox.StandardButton.Yes),
-    )
-    notices: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        QMessageBox,
-        "information",
-        lambda _parent, title, message: notices.append((title, message)),
-    )
-    recycle_started = Event()
-    release_recycle = Event()
-
-    def delayed_recycle(value: str) -> None:
-        recycle_started.set()
-        # Released by the test only after the click returned: a click that ran the recycle on
-        # the GUI thread would wait here in vain and the recycle would fail.
-        assert release_recycle.wait(10)
-        Path(value).unlink()
-
-    monkeypatch.setattr("beatneat.application.duplicate_recycle.send2trash", delayed_recycle)
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window._user_settings = window._user_settings.model_copy(
-        update={"local_removal_destination": "windows_recycle_bin"}
-    )
-    window.navigation.setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    window.look_alikes_controller.duplicate_groups_table.selectRow(0)
-    window.look_alikes_controller.duplicate_member_table.selectRow(0)
-    selected_path = window.look_alikes_controller._selected_duplicate_member_path()
-    assert selected_path is not None
-
-    window.look_alikes_controller.recycle_duplicate_member_button.click()
-    window.duplicates_workspace.look_alikes.apply_button.click()
-    # The click returned while the recycle is still held by the worker: the UI shows the
-    # in-progress state and the file is still there (0.7.62: deterministic, where a wall-clock
-    # bound of 0.2 s failed under coverage tracing on a loaded machine).
-    assert (
-        window.look_alikes_controller.recycle_duplicate_member_button.text()
-        == "Moving to recoverable storage…"
-    )
-    assert (
-        window.look_alikes_controller.duplicate_status_label.text()
-        == window.look_alikes_controller.exact_duplicate_status.text()
-    )
-    qtbot.waitUntil(recycle_started.is_set, timeout=30_000)
-    assert getattr(window, "_duplicate_recycle_thread", None) is not None
-    assert selected_path.exists()
-    release_recycle.set()
-    qtbot.waitUntil(
-        lambda: getattr(window, "_duplicate_recycle_thread", None) is None,
-        timeout=30_000,
-    )
-
-    assert recycle_started.is_set()
-    assert not selected_path.exists()
-    assert window.look_alikes_controller.duplicate_groups_model.rowCount() == 0
-    assert window.look_alikes_controller.duplicate_member_model.rowCount() == 0
-    assert "group removed" in window.look_alikes_controller.exact_duplicate_status.text().casefold()
-    # 0.8.4 (part B): a completion message reports it instead of a dialog.
-    assert not [title for title, _message in notices if title == "Duplicate operation completed"]
-    assert window.toast_host.toasts[-1].message.title == "Removed 1 duplicate copy."
-    assert "Windows Recycle Bin" in window.toast_host.toasts[-1].message.detail
-    assert DuplicateRecoveryEventStore(session_factory).list_recent()[0].event_type == "COMPLETED"
-    assert any(
-        window.job_surface_controller.job_model.item(row, 0)
-        .text()
-        .startswith("Duplicate recovery ·")
-        and window.job_surface_controller.job_model.item(row, 1).text() == "Completed"
-        for row in range(window.job_surface_controller.job_model.rowCount())
-    )
-
-
-def test_network_duplicate_recovery_is_visible_and_session_undoable(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 8, 4, tzinfo=UTC)
-    paths = (tmp_path / "network-a.mp3", tmp_path / "network-b.mp3")
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for path in paths:
-            path.write_bytes(b"identical network audio")
-            identity = path.stat()
-            record = inventory.upsert_discovered_file(
-                path=path,
-                size_bytes=identity.st_size,
-                modified_time_ns=identity.st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-network-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
-    )
-    notices: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        QMessageBox,
-        "information",
-        lambda _parent, title, message: notices.append((title, message)),
-    )
-    monkeypatch.setattr(
-        "beatneat.application.duplicate_recycle.is_network_path", lambda _path: True
-    )
-    window = MainWindow(
-        session_factory,
-        user_settings=UserSettings(
-            backup_directory=str(tmp_path / "backups"),
-            local_removal_destination="windows_recycle_bin",
-        ),
-    )
-    qtbot.addWidget(window)
-    window.navigation.setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    window.look_alikes_controller.duplicate_groups_table.selectRow(0)
-    window.look_alikes_controller.duplicate_member_table.selectRow(0)
-    selected_path = window.look_alikes_controller._selected_duplicate_member_path()
-    assert selected_path is not None
-
-    window.look_alikes_controller.recycle_duplicate_member_button.click()
-    window.duplicates_workspace.look_alikes.apply_button.click()
-    qtbot.waitUntil(  # type: ignore[attr-defined]
-        lambda: window._duplicate_recycle_thread is None,
-        timeout=30_000,
-    )
-
-    assert not selected_path.exists()
-    assert window.look_alikes_controller.duplicate_groups_model.rowCount() == 0
-    assert "the recovery folder" in window.look_alikes_controller.duplicate_status_label.text()
-    assert window.look_alikes_controller.undo_duplicate_recovery_button.isEnabled()
-
-    window.look_alikes_controller.undo_duplicate_recovery_button.click()
-    qtbot.waitUntil(  # type: ignore[attr-defined]
-        lambda: window._duplicate_recycle_thread is None,
-        timeout=30_000,
-    )
-
-    assert selected_path.read_bytes() == b"identical network audio"
-    assert window.look_alikes_controller.duplicate_groups_model.rowCount() == 1
-    assert "Restored" in window.look_alikes_controller.duplicate_status_label.text()
-    assert not window.look_alikes_controller.undo_duplicate_recovery_button.isEnabled()
-    assert [
-        event.event_type for event in DuplicateRecoveryEventStore(session_factory).list_recent()
-    ][:2] == ["COMPLETED", "STARTED"]
-    # 0.8.4 (part B): completion messages report both instead of dialogs; the removal's
-    # offered Undo, the restore's none.
-    assert notices == []
-    assert [toast.message.title for toast in window.toast_host.toasts] == [
-        "Removed 1 duplicate copy.",
-        "Restored 1 duplicate copy.",
-    ]
-    assert window.toast_host.toasts[0].undo_button is not None
-    assert window.toast_host.toasts[1].undo_button is None
-
-
-def test_duplicate_removal_cancellation_pops_up_and_appears_in_recent_activity(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 8, 4, tzinfo=UTC)
-    paths = (tmp_path / "copy-a.mp3", tmp_path / "copy-b.mp3")
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for path in paths:
-            path.write_bytes(b"identical")
-            identity = path.stat()
-            record = inventory.upsert_discovered_file(
-                path=path,
-                size_bytes=identity.st_size,
-                modified_time_ns=identity.st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="cancelled-shared-fingerprint",
-                duration_seconds=180.0,
-                generated_at=now,
-                algorithm_version="2",
-            )
-        session.commit()
-    notices: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args, **_kwargs: QMessageBox.StandardButton.No,
-    )
-    monkeypatch.setattr(
-        QMessageBox,
-        "information",
-        lambda _parent, title, message: notices.append((title, message)),
-    )
-    window = MainWindow(
-        session_factory, user_settings=UserSettings(local_removal_destination="windows_recycle_bin")
-    )
-    qtbot.addWidget(window)
-    window.navigation.setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    window.look_alikes_controller.duplicate_groups_table.selectRow(0)
-    window.look_alikes_controller.duplicate_member_table.selectRow(0)
-
-    window.look_alikes_controller.recycle_duplicate_member_button.click()
-    window.duplicates_workspace.look_alikes.apply_button.click()
-
-    assert all(path.exists() for path in paths)
-    assert notices == [
-        ("Recoverable removal cancelled", "Recoverable removal cancelled · file unchanged")
-    ]
-    event = DuplicateRecoveryEventStore(session_factory).list_recent()[0]
-    assert event.event_type == "CANCELLED"
-    assert window.job_surface_controller.job_model.item(0, 1).text() == "Cancelled"
-
-
-def test_exact_duplicate_result_is_discarded_after_group_selection_changes(
-    qtbot: object, tmp_path: Path
-) -> None:
-    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    now = datetime(2026, 7, 26, tzinfo=UTC)
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for group_name in ("first", "second"):
-            for member in range(2):
-                source = tmp_path / f"{group_name}-{member}.mp3"
-                source.write_bytes(group_name.encode())
-                identity = source.stat()
-                record = inventory.upsert_discovered_file(
-                    path=source,
-                    size_bytes=identity.st_size,
-                    modified_time_ns=identity.st_mtime_ns,
-                    status="ok",
-                )
-                work.attach_fingerprint(
-                    inventory_record_id=record.id,
-                    fingerprint_payload=f"{group_name}-fingerprint",
-                    duration_seconds=180.0,
-                    generated_at=now,
-                    algorithm_version="2",
-                )
-        session.commit()
-
-    window = MainWindow(session_factory)
-    qtbot.addWidget(window)
-    window.findChild(QListWidget, "navigationRail").setCurrentRow(Workspace.DUPLICATES)
-    # 0.8.10: the look-alikes are read when their view opens.
-    window.duplicates_workspace.show_look_alikes(True)
-    table = window.findChild(QTableView, "duplicateGroupsTable")
-    table.selectRow(0)
-    first_digest = table.model().index(0, 0).data(Qt.ItemDataRole.UserRole)
-    assert isinstance(first_digest, str)
-    window.look_alikes_controller._exact_duplicate_request_digest = first_digest
-    table.selectRow(1)
-
-    window.look_alikes_controller._on_exact_duplicate_finished(
-        ExactDuplicateAnalysis(
-            fingerprint_digest=first_digest,
-            total_candidates=2,
-            hashed_members=2,
-            exact_groups=(),
-            stale_paths=(),
-            unavailable_paths=(),
-            cancelled=False,
-        )
-    )
-
-    assert window.findChild(QTableView, "exactDuplicateGroupsTable").model().rowCount() == 0
-    assert "selection changed" in window.findChild(QLabel, "exactDuplicateStatus").text().lower()
-
-
 def test_review_bulk_approval_uses_explicit_multi_selection_and_changes_no_files(
     qtbot: object, tmp_path: Path
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     songs = (tmp_path / "one.mp3", tmp_path / "two.mp3")
-    for song in songs:
+    next_song = tmp_path / "waiting.mp3"
+    for song in (*songs, next_song):
         _seed_review_candidate(session_factory, song)
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
@@ -3775,22 +2995,30 @@ def test_review_bulk_approval_uses_explicit_multi_selection_and_changes_no_files
     assert keep_unresolved.text() == "Set aside selected proposals (2)"
     approve.click()
 
-    assert table.model().rowCount() == 2
+    assert table.model().rowCount() == 1
+    assert window.review_selection.review_path == next_song
+    assert [index.row() for index in selection.selectedRows()] == [0]
     assert window.findChild(QLabel, "reviewActionStatus").text() == (
-        "Approved 2 proposals · current tags unchanged"
+        "Approved 2 proposals. They wait under Approved for Apply."
     )
-    assert all(not song.exists() for song in songs)
+    window.review_workspace.state_segment.buttons["approved"].click()
+    assert table.model().rowCount() == 2
+    assert {
+        Path(window.review_queue_controller.review_item_at_row(i).path) for i in range(2)
+    } == set(songs)
+    assert all(not song.exists() for song in (*songs, next_song))
 
 
 def test_review_approval_refreshes_existing_file_cell_without_blanking_it(
     qtbot: object, tmp_path: Path
 ) -> None:
-    """A state-only Review refresh keeps the visible filename cell stable in place (0.8.33:
-    the queue model's row keeps its place and its file name)."""
+    """The filename follows its proposal to Approved and the next song takes its place."""
 
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     song = tmp_path / "stable-name.mp3"
     _seed_review_candidate(session_factory, song)
+    next_song = tmp_path / "waiting.mp3"
+    _seed_review_candidate(session_factory, next_song)
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
     table = window.findChild(QTableView, "reviewQueueTable")
@@ -3802,6 +3030,14 @@ def test_review_approval_refreshes_existing_file_cell_without_blanking_it(
     table.selectRow(0)
     window.findChild(QPushButton, "approveProposalButton").click()
 
+    assert model.rowCount() == 1
+    assert table.currentIndex().row() == 0
+    assert window.review_selection.review_path == next_song
+    assert model.item(0, 0).text() == next_song.name
+    assert window.review_page.review_action_status.text() == (
+        "Approved. It waits under Approved for Apply."
+    )
+    window.review_workspace.state_segment.buttons["approved"].click()
     assert model.rowCount() == 1
     assert model.item(0, 0) is not None and model.item(0, 0).text() == song.name
     assert window.review_queue_controller.review_item_at_row(0).path == str(song)
@@ -4028,6 +3264,10 @@ def test_candidate_picker_exposes_release_differences_and_alternate_recording_id
         album="Later Album",
         release_date="2001-01-01",
     )
+    (single,) = candidate_choice_presentations(
+        (replace(base, original_release_date=None, release_date="2021-03-01"),)
+    )
+    assert "2021" in single[0] and "Rank" not in single[0] and "recording:" not in single[0]
     labels = candidate_choice_presentations((base, release_alternative))
 
     assert "Original Album" in labels[0][0]
@@ -4142,8 +3382,9 @@ def test_automatic_library_processing_worker_reports_progress_and_opens_review(
     window.library_processing_controller.start_automatic_processing_from_inventory()
     qtbot.waitUntil(lambda: window._library_processing_thread is None, timeout=30_000)
 
-    assert "Processing complete" in window.status_label.text()
-    assert "1 artwork search retained with 3 candidates" in window.status_label.text()
+    assert window.status_label.text() == (
+        "One proposal waits for you. 0 songs weren't recognized. 0 could not be checked."
+    )
     assert window.navigation.currentRow() == Workspace.REVIEW
     assert window.library_processing_controller._library_processing_operation_id is None
     activity = WorkflowActivityEventStore(session_factory).list_recent(limit=10)
@@ -4177,8 +3418,8 @@ def test_selected_library_processing_displays_elapsed_time_and_eta(
     )
 
     assert "0:30 elapsed" in window.status_label.text()
-    assert "ETA calculating" in window.status_label.text()
-    assert "ETA calculating" in window.library_page.identification_activity_status.text()
+    assert "Working out the time" in window.status_label.text()
+    assert "Working out the time" in window.library_page.identification_activity_status.text()
 
     now[0] = 136.0
     window.library_processing_controller._on_library_processing_progress(
@@ -4188,38 +3429,26 @@ def test_selected_library_processing_displays_elapsed_time_and_eta(
     )
 
     assert "0:36 elapsed" in window.status_label.text()
-    assert "ETA ~0:18" in window.status_label.text()
-    assert "ETA ~0:18" in window.library_page.identification_activity_status.text()
-    assert "ETA ~0:18" in window.progress_bar.format()
+    assert "Working out the time" in window.status_label.text()
+    assert "Working out the time" in window.library_page.identification_activity_status.text()
+    assert "Working out the time" in window.progress_bar.format()
 
 
-def test_batch_eta_starts_from_history_and_blends_current_progress() -> None:
-    initial = batch_eta_label(
-        started_at=100.0,
-        completed=0,
-        total=5,
-        now=100.0,
-        historical_seconds_per_unit=12.0,
-    )
-    recalibrated = batch_eta_label(
-        started_at=100.0,
-        completed=1,
-        total=5,
-        now=160.0,
-        historical_seconds_per_unit=12.0,
-    )
-    counting_down = batch_eta_label(
-        started_at=100.0,
-        completed=1,
-        total=5,
-        now=172.0,
-        historical_seconds_per_unit=12.0,
-        completed_elapsed_seconds=60.0,
-    )
+def test_batch_waits_for_completed_work_and_suppresses_stale_estimates():
+    from beatneat.application.job_progress import ScopeProgress
+    from beatneat.ui.window_text import measured_time_left
 
-    assert initial == "ETA ~1:00"
-    assert recalibrated == "ETA ~1:00"
-    assert counting_down == "ETA ~0:48"
+    now = [0.0]
+    progress = ScopeProgress(clock=lambda: now[0])
+    progress.start(149)
+    assert measured_time_left(progress) == "Working out the time"
+    for i in range(1, 21):
+        now[0] += 65 / 149
+        progress.advance(i)
+    assert measured_time_left(progress) == "less than a minute left"
+    now[0] += 11
+    progress.report("Still looking up a song")
+    assert measured_time_left(progress) == "Working out the time"
 
 
 def test_review_and_apply_continue_beside_library_processing_with_active_path_guard(
@@ -4472,7 +3701,7 @@ def test_disjoint_process_and_full_auto_batches_remain_available_in_parallel(
     window.library_actions_controller.update_library_actions()
 
     assert window.library_page.full_auto_process_button.isEnabled()
-    assert "disjoint" in window.library_page.full_auto_process_button.toolTip().casefold()
+    assert "other songs" in window.library_page.full_auto_process_button.toolTip().casefold()
     assert window.library_page.process_library_button.isEnabled()
     assert window.library_page.process_library_button.text() == "Queue process to approval (1)"
     window.library_page.process_library_button.click()
@@ -4493,7 +3722,7 @@ def test_disjoint_process_and_full_auto_batches_remain_available_in_parallel(
     window.library_actions_controller.update_library_actions()
 
     assert window.library_page.process_library_button.isEnabled()
-    assert "disjoint" in window.library_page.process_library_button.toolTip().casefold()
+    assert "other tracks" in window.library_page.process_library_button.toolTip().casefold()
     window.full_auto_controller.job.thread = None
     window.full_auto_controller._full_auto_paths = frozenset()
     window._pending_library_processing_batches.clear()
@@ -4680,14 +3909,14 @@ def test_a_review_row_with_nothing_to_change_offers_approve_as_is(
         )
     window = MainWindow(
         session_factory,
-        user_settings=UserSettings(path_update_mode="keep_current"),
+        user_settings=UserSettings(review_start_state="all", path_update_mode="keep_current"),
     )
     qtbot.addWidget(window)
     window.review_page.review_table.selectRow(0)
 
     assert window.review_page.approve_button.isEnabled()
     assert window.review_page.approve_button.text() == "Approve as is"
-    assert window.review_page.review_model.item(0, 6).text() == "Artwork Needed"
+    assert window.review_page.review_model.item(0, 6).text() == "Already so"
     assert "approve as is" in window.review_page.review_operator_guidance.text().lower()
 
 
@@ -4742,12 +3971,12 @@ def test_existing_researched_credits_do_not_create_a_false_ready_state(
 
     window = MainWindow(
         session_factory,
-        user_settings=UserSettings(path_update_mode="keep_current"),
+        user_settings=UserSettings(review_start_state="all", path_update_mode="keep_current"),
     )
     qtbot.addWidget(window)
     window.review_page.review_table.selectRow(0)
 
-    assert window.review_page.review_model.item(0, 6).text() == "No Changes"
+    assert window.review_page.review_model.item(0, 6).text() == "Already so"
     assert window.review_page.approve_button.isEnabled()
     # 0.8.65: nothing would be written, so Approve only confirms the file as it is (before, it
     # was disabled and the row could only wait).
@@ -4762,7 +3991,7 @@ def test_approved_metadata_changes_switch_from_pending_to_approved_color_state(
     song = tmp_path / "approval-color.mp3"
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     _seed_review_candidate(session_factory, song, title="New title", artist="New artist")
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.review_page.review_table.selectRow(0)
     proposed = window.review_page.proposed_title_value
@@ -4891,12 +4120,7 @@ def test_review_apply_keep_current_updates_tags_and_supports_restart_safe_undo(
     assert undo is not None and undo.isEnabled()
     assert restarted.history_controller.undo_file_transaction_button.isEnabled()
     undo.click()
-    qtbot.waitUntil(
-        lambda: (
-            restarted._file_preflight_thread is None and restarted._file_mutation_thread is None
-        ),
-        timeout=30_000,
-    )
+    _wait_for_the_undo(qtbot, restarted, session_factory)
 
     assert song.read_bytes() == original
     assert FileTransactionEventStore(session_factory).list_recent(limit=1)[0].transaction_kind == (
@@ -5049,6 +4273,8 @@ def test_review_bulk_apply_and_restart_safe_bulk_undo_cover_every_selected_file(
         combined.click()
     else:
         window.findChild(QPushButton, "approveProposalButton").click()
+        window.review_workspace.state_segment.buttons["approved"].click()
+        assert queue.model().rowCount() == 2
         for row in range(2):
             queue.selectionModel().select(
                 queue.model().index(row, 0),
@@ -5428,10 +4654,7 @@ def test_review_apply_standardized_presets_move_or_respect_declined_removal(
         assert inventory.get_by_path(target) is not None
 
     window.findChild(QPushButton, "undoFileChangesButton").click()
-    qtbot.waitUntil(
-        lambda: window._file_preflight_thread is None and window._file_mutation_thread is None,
-        timeout=30_000,
-    )
+    _wait_for_the_undo(qtbot, window, session_factory)
 
     assert source.read_bytes() == original
     assert not target.exists()
@@ -5522,7 +4745,11 @@ def test_review_cohort_analysis_uses_only_explicit_selected_rows(
     analyze = window.findChild(QAction, "analyzeCohortAction")
     assert group_tools.isEnabled()
     assert analyze.isEnabled()
+    assert "500" not in analyze.toolTip()
     analyze.trigger()
+    qtbot.waitUntil(
+        lambda: window.findChild(QTableView, "cohortEvidenceTable").model().rowCount() == 1
+    )
 
     status = window.findChild(QLabel, "cohortAnalysisStatus").text()
     cohort_table = window.findChild(QTableView, "cohortEvidenceTable")
@@ -6032,7 +5259,7 @@ def test_legacy_compilation_proposal_keeps_primary_approval_actions_and_offers_r
         artist="Touch",
         album="The Complete Works",
     )
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.navigation.setCurrentRow(Workspace.REVIEW)
     window.review_page.review_table.selectRow(0)
@@ -6566,7 +5793,7 @@ def test_missing_embedded_art_automatically_starts_ranked_artwork_discovery(
         )
     window = MainWindow(
         session_factory,
-        user_settings=UserSettings(online_lookup_enabled=True),
+        user_settings=UserSettings(review_start_state="all", online_lookup_enabled=True),
     )
     qtbot.addWidget(window)
     started: list[tuple[Path | None, str | None]] = []
@@ -6657,7 +5884,15 @@ def test_selected_artwork_is_shown_as_pending_then_approved_beside_current_cover
 
     window.approve_selected_candidate()
 
-    assert proposed.property("approvalState") == "approved"
+    # The song left To decide, and its cover with it. Under Approved it still has that cover.
+    assert window.review_page.review_model.rowCount() == 0
+    assert proposed.property("approvalState") == "none"
+    window.review_workspace.state_segment.buttons["approved"].click()
+    window.review_page.review_table.selectRow(0)
+    qtbot.waitUntil(  # type: ignore[attr-defined]
+        lambda: proposed.property("approvalState") == "approved"
+    )
+    assert not proposed.pixmap().isNull()
     assert window.review_page.artwork_thumbnail_list.property("proposalState") == "approved"
 
 
@@ -6730,7 +5965,7 @@ def test_approve_and_apply_directly_applies_an_already_approved_selection(
     song = tmp_path / "already-approved.mp3"
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     _seed_review_candidate(session_factory, song)
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.navigation.setCurrentRow(Workspace.REVIEW)
     window.review_page.review_table.selectRow(0)
@@ -6929,6 +6164,7 @@ def test_real_apply_completion_keeps_the_pre_captured_next_track_selected(
     window = MainWindow(
         session_factory,
         user_settings=UserSettings(
+            review_start_state="all",
             path_update_mode="standardized",
             naming_template="{artist} - {title}.mp3",
             backup_directory=str(tmp_path / "backups"),
@@ -7028,8 +6264,6 @@ def test_immediate_queued_apply_keeps_the_selected_row_when_it_finishes(
     qtbot: object, tmp_path: Path
 ) -> None:
     """A queued write leaves the selection in place even if that row is still selected."""
-    from beatneat.db.models import InventoryRecordModel
-
     songs = tuple(tmp_path / name for name in ("first.mp3", "second.mp3", "third.mp3"))
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     candidate_ids: dict[Path, str] = {}
@@ -7038,6 +6272,7 @@ def test_immediate_queued_apply_keeps_the_selected_row_when_it_finishes(
             session_factory,
             song,
             title=f"Title {index}",
+            with_run=True,
         )
     window = MainWindow(
         session_factory,
@@ -7064,9 +6299,14 @@ def test_immediate_queued_apply_keeps_the_selected_row_when_it_finishes(
         decision = review.get_approved_decision(songs[1], candidate_ids[songs[1]])
         assert decision is not None
         review.mark_decision_applied(songs[1], decision_id=decision.id)
-        inventory = session.get(InventoryRecordModel, decision.inventory_record_id)
-        assert inventory is not None
-        inventory.review_state = ReviewState.NOT_READY.value
+        InventoryRepository(session).project_committed_file(
+            source_path=songs[1],
+            target_path=songs[1],
+            verified_previous=(100, 1),
+            size_bytes=101,
+            modified_time_ns=2,
+            status="ok",
+        )
     window.review_apply_controller._file_mutation_action = "queued_apply"
     window.review_apply_controller._on_file_mutation_finished(
         QueuedReviewApplyResult(
@@ -7474,8 +6714,9 @@ def test_embed_fetches_full_artwork_automatically_without_opening_preview(
     )
 
 
+@pytest.mark.parametrize("with_run", [False, True])
 def test_apply_keeps_the_exact_persisted_inventory_path_through_authorization(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, with_run: bool
 ) -> None:
     """A filesystem alias must leave the Review source and backup spelling intact."""
 
@@ -7495,6 +6736,7 @@ def test_apply_keeps_the_exact_persisted_inventory_path_through_authorization(
         title="Applied title",
         artist="Applied artist",
         album="Applied album",
+        with_run=with_run,
     )
     before = song.read_bytes()
     backup = tmp_path / "backups"
@@ -7502,6 +6744,7 @@ def test_apply_keeps_the_exact_persisted_inventory_path_through_authorization(
     window = MainWindow(
         session_factory,
         user_settings=UserSettings(
+            review_start_state="all",
             path_update_mode="keep_current",
             backup_directory=str(entered),
         ),
@@ -7593,7 +6836,7 @@ def test_history_recovery_attention_explains_and_highlights_exact_current_operat
 
     assert not window.history_controller.recovery_attention_banner.isHidden()
     assert (
-        "2 current transactions need attention"
+        "2 interrupted changes need attention"
         in window.history_controller.recovery_attention_banner_text.text()
     )
     assert window.history_controller.recovery_attention_model.rowCount() == 2
@@ -7638,7 +6881,9 @@ def test_history_recovery_attention_explains_and_highlights_exact_current_operat
     )
     assert window.history_controller.open_recovery_items_in_review_button.isEnabled()
     assert window.history_controller.reconcile_recovery_inventory_button.isEnabled()
-    assert "without writing media" in window.history_controller.recovery_resolution_guidance.text()
+    assert (
+        "No music file is changed." in window.history_controller.recovery_resolution_guidance.text()
+    )
 
 
 def test_startup_recovery_notice_opens_exact_recovery_attention_tab(
@@ -7667,7 +6912,7 @@ def test_startup_recovery_notice_opens_exact_recovery_attention_tab(
     # 0.8.15: a banner with Open in Activity (no box).
     banner = window.banners.banner("transaction-recovery")
     assert banner is not None and not window._operation_message_boxes
-    assert banner.title() == "Transaction recovery needs attention"
+    assert banner.title() == "Interrupted changes need attention"
     open_button = next(
         button for button in banner.action_buttons() if button.text() == "Open in Activity"
     )
@@ -8622,8 +7867,9 @@ def test_artwork_confirmation_cancellation_preserves_existing_file(
     assert song.read_bytes() == original
 
 
+@pytest.mark.parametrize("with_run", [False, True])
 def test_approved_metadata_preserves_selected_artwork_and_applies_both(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, with_run: bool
 ) -> None:
     library = tmp_path / "library"
     song = library / "song.mp3"
@@ -8642,10 +7888,12 @@ def test_approved_metadata_preserves_selected_artwork_and_applies_both(
         title="Reviewed title",
         artist="Reviewed artist",
         album="Reviewed album",
+        with_run=with_run,
     )
     window = MainWindow(
         session_factory,
         user_settings=UserSettings(
+            review_start_state="all",
             path_update_mode="keep_current",
             embed_artwork=True,
             backup_directory=str(tmp_path / "backups"),
@@ -9036,7 +8284,7 @@ def test_history_workspace_shows_read_only_review_decision_snapshot(
     assert table.model().data(table.model().index(0, 2)) == str(song)
     assert "Candidate — Artist" in table.model().data(table.model().index(0, 3))
     assert "1 decision" in window.findChild(QLabel, "reviewHistoryStatus").text()
-    assert "immutable" in window.findChild(QLabel, "reviewHistorySafety").text().lower()
+    assert "nothing here writes a file" in window.findChild(QLabel, "reviewHistorySafety").text()
     assert all(
         button.text() not in {"Delete", "Apply", "Undo Decision"}
         for button in window.history_controller.history_workspace.findChildren(QPushButton)
@@ -9206,7 +8454,7 @@ def test_history_workspace_shows_file_transaction_events(qtbot: object, tmp_path
     assert table.model().index(0, 0).data() == "RECOVERY REQUIRED"
     assert table.model().index(0, 2).data() == str(source)
     assert table.model().index(0, 3).data() == str(target)
-    assert "1 requires attention" in window.findChild(QLabel, "fileTransactionHistoryStatus").text()
+    assert "1 needs attention" in window.findChild(QLabel, "fileTransactionHistoryStatus").text()
 
 
 def test_history_workspace_pages_through_all_immutable_decisions(
@@ -9252,6 +8500,10 @@ def test_history_workspace_pages_through_all_immutable_decisions(
 
         def decision_history_snapshot(self) -> ReviewHistorySnapshot:
             return ReviewHistorySnapshot(total=len(records), max_sequence=len(records))
+
+        def changed_since_approval(self, decisions: list[ReviewDecisionRecord]) -> frozenset[str]:
+            assert len(decisions) <= 100
+            return frozenset()
 
         def list_decision_history(
             self,
@@ -9512,7 +8764,7 @@ def test_naming_preset_saves_and_updates_review_target_preview(
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     song = tmp_path / "song.mp3"
     _seed_review_candidate(session_factory, song)
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     preset = window.findChild(QComboBox, "namingPresetComboBox")
 
@@ -9987,6 +9239,7 @@ def test_review_field_locks_drive_preview_and_exact_apply_manifest(
     window = MainWindow(
         session_factory,
         user_settings=UserSettings(
+            review_start_state="all",
             naming_template="{artist}/{album}/{title}.mp3",
             backup_directory=str(tmp_path / "backups"),
         ),
@@ -10164,7 +9417,7 @@ def test_every_proposed_tag_can_be_kept_current_in_the_approval_snapshot(
             sample_rate=None,
             channels=None,
         )
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.review_page.review_table.selectRow(0)
     lock_names = (
@@ -10368,6 +9621,8 @@ def test_keep_current_metadata_retains_pending_filename_change(
     )
 
     window.review_page.approve_button.click()
+    window.review_workspace.state_segment.buttons["approved"].click()
+    window.review_page.review_table.selectRow(0)
     assert window.review_page.review_model.item(0, 6).text() == "Approved"
     assert not window.review_page.approve_button.isEnabled()
     window.close()
@@ -10381,6 +9636,7 @@ def test_keep_current_metadata_retains_pending_filename_change(
         ),
     )
     qtbot.addWidget(restarted)
+    restarted.review_workspace.state_segment.buttons["approved"].click()
     assert restarted.review_page.review_model.item(0, 6).text() == "Approved"
 
 
@@ -10599,7 +9855,7 @@ def test_keep_current_on_approved_row_renews_exact_apply_values(
             sample_rate=None,
             channels=None,
         )
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.review_page.review_table.selectRow(0)
     window.review_page.approve_button.click()
@@ -10636,7 +9892,7 @@ def test_plain_apply_on_approved_row_records_fresh_execution_authority(
         artist="Approved artist",
         album="Approved album",
     )
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.review_page.review_table.selectRow(0)
     window.review_page.approve_button.click()
@@ -10768,7 +10024,7 @@ def test_bulk_apply_records_fresh_authority_for_every_approved_row(
         )
         for name in ("bulk-one.mp3", "bulk-two.mp3")
     )
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.review_page.review_table.selectAll()
     window.approve_selected_candidate()
@@ -10846,7 +10102,7 @@ def test_approved_proposal_can_be_reapproved_when_information_is_actionable(
         artist="Researched artist",
         album="Original album",
     )
-    window = MainWindow(session_factory)
+    window = MainWindow(session_factory, user_settings=UserSettings(review_start_state="all"))
     qtbot.addWidget(window)
     window.review_page.review_table.selectRow(0)
     window.review_page.approve_button.click()
@@ -11229,7 +10485,16 @@ def test_writable_artwork_settings_are_enabled_and_safety_labeled(
     assert window.findChild(QSpinBox, "recoveryMaxFileCountSpinBox").value() == 3_000
     assert window.findChild(QSpinBox, "recoveryMaxGiBSpinBox").value() == 5
     assert window.findChild(QSpinBox, "recoveryMinFreePercentSpinBox").value() == 5
-    assert "Choose a backup directory" in window.findChild(QLabel, "backupUsageStatus").text()
+    assert "Choose a Recovery folder" in window.findChild(QLabel, "backupUsageStatus").text()
+    strategy = window.findChild(QComboBox, "backupStrategyComboBox")
+    assert "no file Undo" not in strategy.itemText(strategy.findData("database_history"))
+    assert "Recovery folder" in window.findChild(QLabel, "artworkAvailabilityLabel").text()
+    for control in (
+        "losslessReplaceOriginalsCheckBox",
+        "fullAutoQuarantineSleeveFolderArtCheckBox",
+        "clearInterruptedStageButton",
+    ):
+        assert "Recovery folder" in window.findChild(QWidget, control).toolTip()
     assert not window.findChild(QPushButton, "clearAllBackupsButton").isEnabled()
 
     reduced_motion = window.findChild(QWidget, "reducedMotionCheckBox")
@@ -11816,7 +11081,10 @@ def test_review_workspace_shows_before_after_evidence_and_records_approval(
     assert decision.proposed_composer == "Canonical Composer"
     assert decision.proposed_producer == "Canonical Producer"
     assert decision.proposed_publisher == "Canonical Records"
+    assert review_table.model().rowCount() == 0
+    window.review_workspace.state_segment.buttons["approved"].click()
     assert review_table.model().rowCount() == 1
+    review_table.selectRow(0)
     assert not window.findChild(QPushButton, "approveProposalButton").isEnabled()
 
 
@@ -12704,18 +11972,29 @@ def test_library_filter_controls_apply_and_clear_global_sql_filters(
     )
 
 
-def test_deep_research_eta_reports_remaining_time_from_expensive_stage_history() -> None:
-    label = deep_stage_eta_label(
-        started_at=100.0,
-        completed=2,
-        total=10,
-        historical_seconds_per_item=90.0,
-        completed_elapsed_seconds=180.0,
-        active=True,
-        now=300.0,
-    )
-
-    assert label == "Deep Research ETA ~11:40"
+def test_deep_research_eta_uses_only_completed_steps_of_this_stage(qtbot, tmp_path):
+    factory = create_session_factory(create_database(tmp_path / "songs.sqlite3"))
+    window = MainWindow(factory)
+    qtbot.addWidget(window)
+    controller = window.library_processing_controller
+    controller._library_processing_path_count = 161
+    now = [0.0]
+    controller.job.progress.clock = lambda: now[0]
+    controller.job.begin(805)
+    now[0] = 55
+    for i in range(150):
+        controller._on_library_processing_progress(
+            LibraryProcessingProgress(
+                "Deep Research", 483 + i, 805, None, "Checking", stage_completed=i, stage_total=149
+            )
+        )
+        if i < 3:
+            assert "Working out the time" in window.status_label.text()
+        if 20 <= i < 149:
+            left = (149 - i) * 65 / 149
+            eta = controller.stage_progress.eta_seconds()
+            assert eta is not None and left / 2 <= eta <= left * 2
+        now[0] += 65 / 149
 
 
 def test_choose_folder_uses_dialog_selection(
@@ -12773,8 +12052,8 @@ def test_scan_progress_and_finish_refresh_ui(
         type("Progress", (), {"files_seen": 3, "message": "Scanned"})()
     )
     assert "Scanning Library" in window.status_label.text()
-    assert "3 / ~4 files" in window.status_label.text()
-    assert "ETA" in window.status_label.text()
+    assert "3 files" in window.status_label.text()
+    assert window.progress_bar.maximum() == 0
     window.scan_controller._on_scan_finished(object())
 
     assert window.library_page.scan_button.isEnabled()
@@ -12782,7 +12061,7 @@ def test_scan_progress_and_finish_refresh_ui(
     assert review_refreshes == [None]
 
 
-def test_scan_shows_history_seeded_time_remaining_before_first_file(
+def test_scan_waits_for_live_measurements_before_first_file(
     qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
@@ -12797,7 +12076,7 @@ def test_scan_shows_history_seeded_time_remaining_before_first_file(
 
     assert "Scanning 5 selected files" in window.status_label.text()
     assert "0 / 5 files" in window.status_label.text()
-    assert "ETA ~0:10" in window.status_label.text()
+    assert "Working out the time" in window.status_label.text()
     assert "approximate" in window.status_label.toolTip()
     window.scan_controller._scan_eta_timer.stop()
 
@@ -13046,8 +12325,8 @@ def test_progress_slot_accepts_worker_payload_shape(qtbot: object, tmp_path: Pat
 
     window.scan_controller._on_scan_progress(SimpleNamespace(files_seen=42))
 
-    assert "42 / ~43 files" in window.status_label.text()
-    assert "ETA" in window.status_label.text()
+    assert "42 files" in window.status_label.text()
+    assert window.scan_controller.job.progress.total is None
 
 
 def test_close_during_scan_requests_cancel_and_defers_window_close(
@@ -13079,7 +12358,8 @@ def test_close_during_scan_requests_cancel_and_defers_window_close(
     assert event.ignored
     assert token.is_cancelled()
     assert window._close_after_scan
-    assert window.status_label.text() == "Cancelling before exit..."
+    assert token.should_stop_after_current()
+    assert "Pause" in window.status_label.text()
 
 
 def test_close_waits_for_active_artwork_transaction(
@@ -13109,7 +12389,7 @@ def test_close_waits_for_active_artwork_transaction(
 
     assert event.ignored
     assert window._close_after_scan
-    assert "artwork transaction" in window.status_label.text().lower()
+    assert "waiting for the cover write" in window.status_label.text().lower()
     window.artwork_apply_controller._on_artwork_mutation_thread_finished()
     assert closed == [True]
 

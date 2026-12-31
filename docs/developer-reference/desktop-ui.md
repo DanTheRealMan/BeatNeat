@@ -212,12 +212,10 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
 - **Make widgets in place.** Under an application style sheet, giving a built part a new parent
   tells every widget in it that its style changed (Qt's `inheritStyle` walks the part), so a part
   built on its own and then placed through three levels pays three times. Create the parent first
-  and pass it to the children (`QStackedWidget(self)`, `QScrollArea(stack)`,
-  `LookAlikesView(..., parent=scroll.viewport())`); the lazy pages are made children of the
+  and pass it to the children (`QStackedWidget(self)`, `QScrollArea(stack)`); the lazy pages are
+  made children of the
   workspace stack by their builders, so `LazyPages.ensure` moves nothing (Duplicates' build: 185 ms
-  to 76 ms on the synthetic library). Duplicates reads the look-alikes tables' saved sorting and
-  widths when the tool first opens (`install_table_behaviors(when_opened=True)`). Tools hosts
-  its scroll area from that point. The same view keeps its tables, playback and job controls.
+  to 76 ms on the synthetic library). Fingerprint look-alikes is built when it first opens.
 - **Disabled layouts were tried and dropped:** Qt lays out the parent of a widget it shows and
   every ancestor up to the first one without a layout. Disabling the layouts on that chain while
   a batch showed widgets, then laying each out once (outermost first), made a Show/Hide group's
@@ -676,6 +674,13 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
     `needs_choice`, `change`, the cells and the payload are equal, or what an adapter's
     `proposal(row)` answers instead of the payload. Without anything to compare the tick goes. A
     row whose value the person just chose stays ticked.
+  - **A list can hold every song** (`ui/tool_list_facts.py`, 0.9.10). The check's worker counts what
+    each chip lists and which rows start ticked, and hands that over with the rows.
+    - A filter's `match` and an adapter's `undo_kind` and `proposal` look only at the row they get:
+      a worker calls them, and the answers are kept as long as the page holds these rows. A changed
+      row is a new row in a new tuple (`update_review_rows`).
+    - `Ticks` holds what the person ticked; `Listed.ticked` is the one answer to "which are ticked"
+      for the table, the bar and Apply.
   - **No tick stays on a row that a write did not do.** What Apply left out, refused, failed or
     could not confirm comes back without its tick. Only an unchanged row that a cancelled or
     paused write never reached keeps it (`ApplyOutcome.not_reached`).
@@ -698,7 +703,8 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
       `ui/tool_left_open.py`, or the adapter's own with their messages in `reason_words`.
     - With either, the heading, Review and the empty list name the numbers instead of "Nothing
       found". Check and Review get no green mark, and the card after Apply is not green.
-    - `open_text(found, checked, words)` lets a tool say it in its own sentence.
+    - `open_text(found, checked, words)` lets a tool say it in its own sentence, and
+      `review_left(left)` the short line under the step Review.
     - Rows with `unread=True` or `unsolved=True` are counted, and a button lists only them. A row
       that a write left in doubt counts as `unread`.
     - Pause and Continue add the numbers up; `counts_whole` and `continue_replaces` replace them.
@@ -736,6 +742,15 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
       while it has something to scroll, and it needs a name (`stop_while_it_scrolls`).
     - The test walks every registered tool and every page of its own, with `tab_stops` of
       `tests/ui/tool_pages.py`. A new page in the frame fails it until a test walks that page.
+      It also asks that each control has a name, that Tab reaches each once, that no arrow key
+      changes a tick or a decision, and that the focus is on something of use after each step.
+    - `ToolFocus` (`ui/tool_focus.py`, 0.9.10) gives the focus to the result of a step that the
+      person started, and says the result when the person is elsewhere. A page of its own names
+      its part of the work with `reading_results()` and calls `focus_later()` when its state
+      changed; `keyboard.say(words)` announces words that already stand on the page.
+    - `show_in_view(widget)` scrolls every pane around a control. The arrow keys pass a button by
+      with `leave_arrows_to_page`, on a page that reads them itself.
+    - Test: `tests/ui/test_v0910k_keyboard_focus.py`.
   - **Leaving while a change is planned** (Back, another tool, another workspace) gives the plan
     up: no confirmation opens elsewhere and nothing is written (`ToolRunPage._leave_plan`; a
     writing More action and a checked Undo too). While a confirmation is open, another tool waits
@@ -793,6 +808,8 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
       sets `no_undo` and `reversibility` from its plan, which may leave that part out (Artist
       names, when Plex can't merge).
     - `apply_blocker(rows, total)` keeps Apply off with the tool's own reason.
+    - `right_column` names the column in which a row with `answer = "right"` has its green check
+      mark (0.9.10); without it that is `change_column`.
     - `audit_key`: the key under which the last check is saved, for a tool with several tasks
       (`tool_run.audit_key`).
     - `tick_all = False` hides **Tick all** in a tool that changes one item at a time.
@@ -818,6 +835,19 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
     the result. `ApplyOutcome.next_step` (`NextStep(text, tool)`) offers the next tool on the
     result card. `NextStep(text, place=review_place("approved"))` shows a view of the window
     instead (a `navigation_history.Place`). It only shows it, as **Back** does.
+  - **An answer for everything the person named** (0.9.10). `ToolRow.answer` is `"right"`,
+    `"absent"` (not found) or `"other"` (the tool has nothing to do with it). Such a row has no box.
+    - `AuditOutcome(named=True)` makes the list start at the chip `ToolFilter.named`, which holds
+      all rows. `answers_text(rows, counts)` gives the heading, `Why.steps` the ways on
+      (`NextStep(check={...})` fills the filters and checks again).
+    - Typed names: `domain/near_names.NearNames` finds similar ones, `ui/absent_names.py` words
+      a name that Plex doesn't have, `application/library_artist_tracks.py` looks in the Library.
+    - Chosen files and folders: `ui/named_files.py`. `with_all` adds the chip, `folder_answers`
+      a line for each file of a folder that the check did not list, `all_listed` marks a list that
+      holds them all already, and `folder_is_gone` (it asks the drive) tells a folder that isn't
+      there from an empty one. More than `MOST_LISTED` files are listed as the whole Library is.
+    - `ToolFilter.skips_empty` is for a tool that is always asked about one name: a check that
+      leaves the chosen chip empty ends on the first one with rows.
   - Texts: an adapter gives `words.X.text` of its group's `messages_tools_*` file;
     `ui/tool_texts.py` finds the message by its English words and the page shows its translation.
     A text that is not declared there fails `tests/ui/test_v099a_tool_seams.py`.
@@ -880,8 +910,9 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   - `plex_sync_rows.sync_review(result)` turns a comparison into rows (no Qt): what changes, what
     stays and why, and `folders`. `SyncReview.changes_plex` decides the button. `needs_review` lists
     what an update left.
-  - "Plex already matches" needs `SyncReview.proven`: nothing `unread`, `gone` or `unscanned` (the
-    service's `not_compared`) and nothing `kept`. `left_open` gives both numbers as a `LeftOpen`, so
+  - "Plex already matches" needs `SyncReview.proven`: nothing `unread`, `away` or `unscanned` (the
+    service's `not_compared`) and nothing `kept`. `gone` only counts the folders' files that are no
+    longer there: a quiet line (0.9.10). `left_open` gives both numbers as a `LeftOpen`, so
     Check and Review are not marked as done. After an update, `read_back` counts what was not read
     back, and `left_of_comparison` names what the update did not send or ask: "Nothing needs you."
     waits for both.
@@ -911,7 +942,93 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
     the writer and the comparison again before the execute.
   - Every ending of a run comes back through `PlexSyncForm.show_result`, `show_comparison` or
     `keep_comparison`. Library's Plex menu opens this page with its scope (`compare_scope`).
-  - Tests: `tests/ui/test_v099d_plex_sync.py`, `tests/ui/test_v099_honest_d.py`.
+  - What the page can't work without stands in its card with `OutcomeCard.show_need` (0.9.10): it
+    has no Close, and comes back whenever other words go, so choosing a card never wipes it off.
+    `setup_reason` is an incomplete setup: only that turns Compare off.
+  - A complete setup that nobody tested (`connection_untested`) is tested by the comparison's own
+    worker: `plex_connection_check.check_saved_connection`, two requests that only read. A failed
+    comparison makes the same test to say why (`connection_problem`). An update still needs a tested
+    connection (`_tool_writer_current`).
+  - Tests: `tests/ui/test_v099d_plex_sync.py`, `tests/ui/test_v099_honest_d.py`,
+    `tests/ui/test_v0910_sync_connection.py`.
+- 0.9.10: **Repair files** (`ui/repair_files_tool.py`) replaced the four audio repairs.
+  - One adapter on the redesigned page over `audio.repair_files.*`. `SCOPED_AUDIO_TOOLS` in
+    `ui/tools_open_audio.py` gives it Library's selection. The old keys are aliases with the
+    filter `repairs`, which ticks that one repair.
+  - The check reads in the window (`application/repair_candidates.py` lists the files). The plan,
+    the repairs and Undo pass `progress`, so a background server does each as a run.
+  - `Look` is what the check found of one file. Before the question, `preview` compares it with a
+    fresh look and leaves out what changed. `_without_changed` does the same when the engine
+    refuses the confirmation because a file changed while the question was open.
+  - What was not looked at is `AuditOutcome.unread` with its reasons, and "Can't repair" is
+    `unsolved`. Files that no chosen repair fits are named before the start (`count_by_fit`)
+    and join `unread` when the check ends, so "Nothing to repair here" needs all of them. So do the
+    files the last scan could not reach (`count_out_of_reach`; Integrity check has the same count).
+  - `_calm` passes on at most one progress report every 0.05 seconds: thousands of quick files
+    would keep the window busy with reports.
+  - The page names its run before it sends it (`operation_run_id`), as Review does. The journals
+    keep that name. So two windows that confirm the same repairs never mix up their results.
+  - When an answer is lost, `ToolServerService` looks for the run with that name for a minute. Then
+    `automation/repair_files.journaled_repairs` says what that run wrote.
+  - The operations that go this way are `desktop_versions.DESKTOP_TOOL_REQUESTS`. A page passes
+    `progress` with each. Without it, or with a name for another operation, `ToolServerService`
+    raises an error instead of sending a request without the name.
+  - Undo tells three things apart: the originals it put back, those that were back already, and
+    files that another window repaired again since (`repaired_since`).
+  - Tests: `tests/ui/test_v0910p_repair_files.py`, `tests/ui/test_v0910p_repair_honest_end.py`,
+    `tests/ui/test_v0910p_own_repairs.py`, `tests/ui/test_v0910p_tool_links.py`.
+- 0.9.10: **Integrity check** (`ui/integrity_check_page.py`) replaced the audit of a selection and
+  Check files again.
+  - It is a `ToolShell` that follows one `library.integrity_recheck.run`. The window keeps the run
+    (`ui/integrity_recheck.IntegrityRecheck`), so a check outlives the page and a paused one is
+    found after a restart.
+  - `automation/integrity_check_results.py` reads the counts, the verdicts before the check and
+    the list after it, all off the interface thread.
+  - `checked_before` is the start time. Continue skips what was checked since, and the list shows
+    what was checked since. The run's `already_checked`, `checked` and `not_checked` add up to the
+    files of the scope, and its progress counts the whole check.
+  - A file that could not be read gets no saved verdict, so it stays outdated or never checked.
+  - `tool_states._integrity_state` says "OK" only when no file of the Library is unchecked.
+  - `cover_facts.library_files` is the scope of the tools that look for damage: also the files
+    whose inspection failed at the scan.
+  - Tests: `tests/ui/test_v0910p_integrity_check.py`, `tests/ui/test_v0910p_honest_end.py`,
+    `tests/unit/automation/test_v0910p_integrity_check_run.py`. Both pages with the keyboard alone
+    and in a read-only window: `tests/ui/test_v0910p_keyboard_and_read_only.py`.
+- 0.9.10: **the measuring workbench** (`ui/measuring_page.MeasuringPage`) is the page of the tools
+  that listen to songs: settings left, readings right. Its docstring lists what a tool supplies.
+  - `ui/measuring_parts.py` has its parts: which tracks, the table and its rows.
+  - Counting, reading, planning, writing and Undo run beside the window's thread. Measuring, a long
+    plan and the write are operation runs, so Pause, Continue, Cancel and the activity strip work.
+  - `readings_changed` is for a choice that only sorts the readings anew. `settings_changed` counts
+    the tracks again. While `needs_measuring` returns a reason, **Apply** waits and shows it.
+  - A plan covers the ticked rows as they were shown. `plan` returns what changed since in
+    `left_out`, and the page shows the count and the reason in the question.
+  - After Apply and Undo the page calls `readings_outdated` and reads its lists again.
+  - `automation/measured_writes.py` reads from the file journal what a confirmed write did. A run
+    that failed, was cancelled or lost its server has no list of it: `settled` adds the files to the
+    run before `written` sees it, and `writing_run` finds a write whose start got no answer.
+  - The journal also decides about a file that the run did not write. When its change stopped in the
+    middle, the item is `in_doubt`: `run_items` leaves it out of what `written` counts, and the page
+    names it with its message. A leveling write keeps its Undo in `doubts`. An outcome with
+    `new_version_stays` is written: the song is at its place and was changed since.
+  - `reached` says how many of the chosen tracks were measured and what was not
+    (`tool_left_open.LeftOpen`, own reasons in `reason_words`). Only a whole one says "Nothing
+    found". A tool says in `how_far` what became of the tracks it took. One that sorts its readings
+    in `read_rows` hands the numbers over in `MeasureRows.extra`.
+  - `reached` adds the tracks that the last scan could not reach, from `out_of_reach_count` of the
+    run. A run without that number (before 0.9.10) never says "Nothing found". `gone_count` is only
+    a quiet line. Before the start both are in `MeasureCount` (`away`, `gone`).
+  - `proposal(row)` is what a tick agrees to. When another choice lists something else for the row,
+    its tick goes.
+  - A measurement finds no fault, so it saves no result and needs no `whole_scope`. The list of
+    tools reads its last finished run (`application/tool_states.py`) and says only when that was.
+  - `tests/ui/measuring_pages.walk` goes through a page with Tab and names what a screen reader
+    can't.
+  - `long_lived_build` (`ui/gui_thread_priority.py`) stands around long lists, so that Python's
+    garbage collection does not hold the window.
+  - `ui/leveling_choices.LevelingChoices` has the method, level and target for any page that levels.
+  - `ui/leveling_workbench.py` and `ui/tempo_key_workbench.py` are the first two. Tests use
+    `tests/ui/measuring_pages.FakeRuns`.
 - 0.9.9: **pages whose results wait in Review**. `ui/review_handoff_card.ReviewHandoffCard` is
   their shared result card (`show_result`, `change_rows`, `open_requested`):
   - `ui/musicbrainz_recheck_page.MusicBrainzRecheckPage`: the check is an `OperationRunJob`, which
@@ -984,7 +1101,9 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
       `unsolved` and `never` count what is open. `whole` is False for a record that an earlier
       version saved: it says "Check again" when it found nothing.
     - The quick check-up counts saved facts, so `application/unchecked_files.py` counts the files
-      without one: `unread` (the scan or the check failed) and `never` (no check looked yet).
+      without one: `unread` (the scan or the check failed) and `never` (no check looked yet). The
+      checks of the sound also open what the scan could not read, so for them such a file is `never`
+      until a check looked at it.
     - An update of Sync to Plex is no check of the Library. Only one that failed, and is the newest,
       gives the check-up a finding (`library_checkup_sources._last_plex_sync`).
     - The deep check saves what the tool's page would save: `application/page_check_counts.py` has
@@ -1186,7 +1305,7 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
 <summary><strong>Lossless conversion settings</strong></summary>
 
 Settings > Audio and formats > Formats and conversion hosts `ui/lossless_conversion_settings.py`. The Library's **Format
-conversion…** button opens Format conversion, whose WAV and SHN preset is an operation run
+conversion…** button opens Format conversion, whose recipe **WAV and SHN to FLAC** follows these settings and is an operation run
 (Pause, Continue after a restart, Cancel). The old Convert to FLAC window, which no menu opened
 since 0.8.44, was removed in 0.8.62. Startup recovery in `ui/app.py` includes interrupted
 conversions.
@@ -1410,12 +1529,8 @@ the engine from a GUI timer.
   of decisions is a background read of that table; `_HistoryLoad.requests` drops the rows of a read
   that a newer request of the same table superseded, and `stamps` are taken when a table is asked
   for, so a render on the GUI thread since keeps its rows), the recent jobs table
-  (`JobSurfaceController.refresh_job_drawer` waits for `_when_constructed`) and Duplicates'
-  fingerprint look-alikes (`LookAlikesController._sort_duplicate_groups` reads only while the view
-  is open; `_reload_duplicate_groups` runs `read_look_alikes` on `_look_alikes_runner`, a request
-  during a read is read after it and the older groups are dropped, and an operation's status
-  message shown meanwhile stays over the groups' status). Tests and embedders keep the synchronous
-  reads.
+  (`JobSurfaceController.refresh_job_drawer` waits for `_when_constructed`). Tests and embedders
+  keep the synchronous reads.
 - The rejected-key banner's check (`WindowBanners.check_provider_credentials`) reads on a
   `TaskRunner` and shows its banners on the GUI thread.
 - The restart-safe Undo and History's filename Undo state read each journal newest first, a page at
@@ -2051,8 +2166,15 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   current writer to its separate Undo confirmation. Full decode check and Unreadable files
   use `ToolWriteRoute` to keep backup replacement Preview and Apply on the same verified writer.
   If the holder changes during confirmation, they ask for a fresh preview.
+- `TrackMenuController` builds Open in Tool from `TOOL_GROUPS` and the supported keys in
+  `ui/selection_tools.py`. Each catalog entry needs a route in `ToolsWiring.open_for_files`
+  or an explanation in `EXCEPTIONS`. Freeze the paths when the menu opens. For Albums, resolve
+  the captured albums in the worker and refuse a partial set. A selected check never replaces
+  the record of a whole Library check.
 - `ui/decode_verify_dialog.DecodeVerifyPage` is Full decode check on the redesigned page
   (`ToolShell`, 0.9.9). `ShellWiring.open_decode_verify` builds it once.
+  - For selected songs, count first and run with the same paths in `all` mode. The page
+    reads across result pages for these paths and keeps Library coverage separate.
   - It touches `("reads",)` with `check_writes` set: the check stores results and changes no file.
     Check, Replace from backup and Undo go through `on_write`, so a read-only window asks first.
   - `checked_all` decides alone whether a check may be green or say "Nothing found": it ended by
@@ -2067,6 +2189,9 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
     names Activity, and reads its list again. After every write `ToolsWiring.after_tool_write`
     refreshes Library, Review, Home and Activity.
   - `_read_findings` reads the damaged files by themselves when the first 1,000 rows are not all.
+    For short MP3 decodes the worker checks `IntegrityRecheck.fitting_repairs` before offering a
+    repair. The summary includes `duration_seconds` for files in scope. The warning estimates
+    20 ms per file plus 1% of playing time. Progress uses measured throughput instead.
   - With each read `_with_undone` reads the journal of its last replacement, so what Activity undid
     is neither offered nor counted again. An Undo result names a repair; its receipt has the path.
 - `ui/cover_facts_dialog.every_cover_known` is the same test for Read cover facts, from the
@@ -2085,11 +2210,9 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
 - Tools, Library and Review share the Write a cover file-only entry when the verified local API
   holds the writer. Its existing file digest and bound preview protect the confirmed cover and
   receipt Undo.
-- The standalone Mood workflow uses the same routed service factory as BPM and key.
-  The page retains the verified client from the first task through measurement, run controls,
-  the digest-bound track preview, confirmed Apply and receipt Undo. The server checks its local
-  mood add-on and saved analyzer settings. The read-only desktop uses the existing run results
-  and individual tag confirmation.
+- The Mood tool uses the same routed service factory as BPM and key. The page keeps the verified
+  client from the first task through measurement, run controls, the plan, Apply and Undo. The
+  server checks its own mood add-on and analyzer settings.
 - Tests: `tests/unit/test_v0775_desktop_writer_lease.py`, `tests/ui/test_v0775_read_only_window.py`;
   `tests/unit/test_app_bootstrap.py` fakes the writer where it fakes the database.
 
@@ -2240,7 +2363,8 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   A function that shows words saying an action needs the writing role (a literal, or a
   `review_messages` message whose text says so, such as Plex's Keep artist refusal) also asks.
 - The five tools that used to refuse to open (`_UNROUTED_TOOLS`, removed) open read-only: the
-  look-alikes removal asks in `LookAlikesController._removal_preview_current(asked=True)`;
+  look-alikes page asks at Remove and Undo (`ToolShell.on_write`) and once more after the
+  confirmation (`LookAlikesController._duplicate_write_refusal`);
   `LoudnessDialog(write_blocked=...)` and `CoverFactsPage(start_blocked=...)` ask before a
   write; the MusicBrainz check and Research (0.9.9) are pages with `check_writes = True`, whose
   start buttons ask through `ToolShell.on_write`.
@@ -2659,6 +2783,28 @@ Read + propose, in five layers:
 - `library.albums.list` (`application/library_albums.py`) and the `text` argument of
   `library.inventory.list` are the reads the Assistant added to the catalogue; the chat itself is
   the desktop-only interaction `assistant.chat`.
+
+## Runs that lose an answer
+
+While the background server holds writing, a page starts, continues and stops its runs there. An
+answer can get lost while the run goes on and changes files. This window reads the same database, so
+it looks there before the page says anything (0.9.10). `ui/tool_server_service.py` is the one place
+for it:
+
+| Call | Refused or without an answer |
+|---|---|
+| `start_run(service, operation, arguments)` | Without an answer only: the newest run since then with the same `confirmation_id`, or with exactly the same arguments when it has none. |
+| `continue_run(service, run_id)` | The run, unless it still waits for Continue. For an interrupted run, the run that continues it. |
+| `stop_run(service, run_id, "pause")`, `"cancel"` | The run, when it has ended or has already been paused or cancelled. |
+
+- When there is no such run, the error stays and so does what the person chose. Nothing is started a
+  second time. A reason never shows the number of a run.
+- `service` is this window's `AutomationService`, or `ServerRuns` (and its subclass
+  `ToolServerService`) for the server. `ServerRuns.get_operation_run` reads the database while the
+  server is away, so the page sees the end.
+- `CheckupJob`, `OperationRunJob` and the audio pages use the three calls. So does each new page:
+  `tests/ui/test_v0910an_answers.py` reads the source and refuses a call around them. The older pages
+  that it lists get the same look from `ToolServerService`.
 
 ## Home reads
 

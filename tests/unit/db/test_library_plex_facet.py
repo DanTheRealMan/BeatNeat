@@ -140,13 +140,15 @@ def test_a_track_shows_its_plex_match_rating_and_everyones_plays(tmp_path: Path)
         factory, TrackEvidenceRequest(_record(factory, gone), 0, 30, source)
     )
     fields = {label: (value, tip) for label, value, tip in dropped.plex}
-    assert fields["Plex match"][0] == "Not in Plex" and "Plex rating" not in fields
+    assert fields["Plex match"][0] == "Not in Plex yet" and "Plex rating" not in fields
     assert fields["Plex plays"][0] == "1"
 
     never = read_track_evidence(
         factory, TrackEvidenceRequest(_record(factory, unknown), 0, 30, source)
     )
-    assert [(label, value) for label, value, _tip in never.plex] == [("Plex match", "Not in Plex")]
+    assert [(label, value) for label, value, _tip in never.plex] == [
+        ("Plex match", "Not in Plex yet")
+    ]
     assert (
         read_track_evidence(
             factory, TrackEvidenceRequest(_record(factory, rated), 0, 30, None)

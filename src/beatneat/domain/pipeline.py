@@ -80,6 +80,7 @@ RECORDING_UNKNOWN = (
 )
 RECORDING_DIFFERENT = "This file sounds different from the one you approved. " + _LISTEN
 # A cover or Rename may also follow an outside edit before the first approval.
+LOOKING_UP = "Being looked up again"
 PROPOSAL_CHECK_PENDING = (
     "The file changed outside BeatNeat after this proposal. Check the recording."
 )
@@ -105,12 +106,14 @@ RECORDING_RETAINED = (
     *(s + _SAME_LENGTH for s in RECORDING_HOLDS),
 )
 RECORDING_CHECK_REASONS = (
+    LOOKING_UP,
     RECORDING_CHECK_PENDING,
     PROPOSAL_CHECK_PENDING,
     *RECORDING_RETAINED,
     *RECORDING_HOLDS,
 )
 PROPOSAL_CHECK_REASONS = (
+    LOOKING_UP,
     PROPOSAL_CHECK_PENDING,
     PROPOSAL_LENGTH_RETAINED,
     *_PROPOSAL_HOLDS,

@@ -69,6 +69,8 @@ def _dialog(window: MainWindow) -> CoverFactsPage:
     window.open_cover_facts_dialog()
     dialog = window._cover_facts_page
     assert isinstance(dialog, CoverFactsPage)
+    dialog.songs.set_value("all")
+    assert not dialog.songs.paths
     return dialog
 
 
@@ -249,6 +251,8 @@ def test_tools_lists_the_tool_with_its_badge(qtbot: Any, window: Any) -> None:
     main.tools_wiring.open_tool_window("cover_facts")
     dialog = main._cover_facts_page
     assert isinstance(dialog, CoverFactsPage) and dialog.isVisible()
+    dialog.songs.set_value("all")
+    assert not dialog.songs.paths
     assert dialog.start()
     qtbot.waitUntil(lambda: not dialog.running, timeout=20_000)
     state = read_tool_states(factory)["cover_facts"]

@@ -30,7 +30,10 @@ from typing import TYPE_CHECKING, Any, Final
 from beatneat.application.jriver_follow_up import FollowUpRefused
 from beatneat.application.kodi_follow_up import KodiFollowUp, kodi_enabled
 from beatneat.application.kodi_library import KodiLibrary
-from beatneat.application.media_server_health import save_media_server_health
+from beatneat.application.media_server_health import (
+    read_media_server_health,
+    save_media_server_health,
+)
 from beatneat.providers.media_server_http import MediaServerRequestError
 
 if TYPE_CHECKING:
@@ -107,6 +110,24 @@ class KodiOperations:
             },
         )
 
+    def _saved_state(self, device: str) -> str:
+        """The last answer of this device ("": the first)."""
+
+        if self._health_data_directory is None:
+            return ""
+        saved = read_media_server_health(
+            self._settings(), self._health_data_directory, each_device=True
+        )
+        return next(
+            (
+                server.state
+                for server in saved
+                if server.label == "Kodi"
+                and (not device or server.device.casefold() in {"", device.strip().casefold()})
+            ),
+            "",
+        )
+
     # ---- after each write --------------------------------------------------------------------
     def follow_receipts(self, receipts: Receipts, *, automatic: bool) -> dict[str, Any]:
         """Queue the receipts' Kodi lines; send them at once under With each Apply."""
@@ -139,6 +160,8 @@ class KodiOperations:
             "credential_rejected": "credential_rejected",
             "certificate_changed": "certificate_changed",
         }.get(str(result.get("status")))
+        if state == "clear" and self._saved_state(device or "") == "startup_scan":
+            state = "startup_scan"  # only the Check looks at it
         if state is not None:
             self.save_health(state, detail=_version_of(result), device=device or "")
         return result

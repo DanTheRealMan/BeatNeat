@@ -26,6 +26,7 @@ from collections.abc import Callable
 from functools import partial
 from itertools import islice
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
@@ -33,6 +34,7 @@ from PySide6.QtCore import QThread, QTimer, Slot
 
 from beatneat.application.content_classes import personal_recording_reasons
 from beatneat.application.home_overview import plural
+from beatneat.application.lookup_consent import LOOKUPS_OFF_NOW
 from beatneat.application.research_outcomes import (
     CHUNK,
     LEFT_OUT,
@@ -51,23 +53,34 @@ from beatneat.ui.background_workers import IdentificationWorker, ScanCancellatio
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.job_choices import (
+    cancel_after_asking,
     confirm_cancel,
-    confirm_job_cancel,
     guard_start,
     paused_with_work,
 )
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.research_page import CHOSEN, FOLDER, MAX_TRACKS, NEW, SELECTED
+from beatneat.ui.research_page import CHOSEN, FOLDER, NEW, SELECTED
 from beatneat.ui.research_results import ResearchResults, Waiting, error_sentence
-from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, JobState, WindowJob
-from beatneat.ui.window_text import batch_eta_label, safe_status_error
+from beatneat.ui.window_text import measured_time_left, safe_status_error
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.research_page import ResearchPage
 
 _SCOPE = "research_scope"
+
+
+def research_outcome(proposals: int, current: int, missing: int, skipped: int, failed: int) -> str:
+    parts = (
+        (proposals, words.RESEARCH_FACT_PROPOSALS),
+        (current, words.RESEARCH_ALREADY),
+        (missing, words.RESEARCH_NOT_FOUND),
+        (skipped, words.RESEARCH_SKIPPED),
+        (failed, words.RESEARCH_ERRORS),
+    )
+    return ", ".join(label(n=n) for n, label in parts if n) or words.RESEARCH_FACT_PROPOSALS(n=0)
 
 
 class IdentificationController(JobController):
@@ -96,14 +109,14 @@ class IdentificationController(JobController):
         self._identification_current_stage = "Preparing provider lookup"
         self._identification_mode: Literal["identification", "deep_research"] = "identification"
         self._identification_started_at = 0.0
-        self._identification_historical_seconds_per_item: float | None = None
-        self._identification_completed_elapsed = 0.0
         self._identification_elapsed_timer = QTimer(self._window)
         self._identification_elapsed_timer.setInterval(1_000)
         self._identification_elapsed_timer.timeout.connect(self._update_identification_elapsed)
         self.results = ResearchResults(self._window, self._waiting_tracks)
         self.results.settled.connect(self._go_on_with_deep_research)
+        self._count_stop = Event()
         self._scope_runner = TaskRunner(self._window)
+        self._scope_runner.progress.connect(self._count_progress)
         self._scope_runner.succeeded.connect(self._research_scope_ready)
         self._scope_runner.failed.connect(self._research_scope_failed)
         # 0.9.9: which tracks the Research page would research (its drop-down), and whether
@@ -257,6 +270,7 @@ class IdentificationController(JobController):
 
         self._identification_elapsed_timer.stop()
         self.results.shutdown()
+        self._count_stop.set()
         self._scope_runner.discard()
 
     # The Research page (0.9.9: ``ui/research_page.py``) --------------------------------------
@@ -265,6 +279,7 @@ class IdentificationController(JobController):
         """What the page asks for."""
 
         page.scope_requested.connect(self._scope_chosen)
+        page.count_cancelled.connect(self._stop_count)
         page.research_requested.connect(self.start_research_workspace)
         page.deep_research_requested.connect(self.start_deep_research)
         page.fingerprint_requested.connect(self.fingerprint_and_research)
@@ -331,6 +346,17 @@ class IdentificationController(JobController):
         self._start_when_read = False
         self._read_research_scope()
 
+    @Slot(str, int, int, str)
+    def _count_progress(self, _phase: str, done: int, _total: int, _text: str) -> None:
+        self._window.research_workspace.count_progress(done)
+
+    @Slot()
+    def _stop_count(self) -> None:
+        self._count_stop.set()
+        self._start_when_read = False
+        self._scope_runner.discard()
+        self._window.research_workspace.count_stopped()
+
     def _read_research_scope(self, counted: ResearchScope | None = None) -> None:
         """Count the choice's tracks. ``counted``: the selected tracks as they were counted
         before, not the Library's selection now."""
@@ -339,7 +365,9 @@ class IdentificationController(JobController):
         kind, folder = self._scope_kind or SELECTED, self._scope_folder
         window.research_workspace.set_scope(kind, None, folder=folder)
         factory = window._session_factory
-        read: Callable[[], ResearchScope]
+        self._count_stop.set()
+        stop = self._count_stop = Event()
+        read: Callable[..., ResearchScope]
         if kind in {CHOSEN, SELECTED}:
             paths = (
                 self._chosen_paths
@@ -361,9 +389,14 @@ class IdentificationController(JobController):
             self._research_scope_ready(_SCOPE, (kind, read()))
             return
 
-        def count(_report: object) -> tuple[str, ResearchScope]:
+        def count(report: Progress) -> tuple[str, ResearchScope]:
+            def progress(done: int) -> None:
+                if stop.is_set():
+                    raise InterruptedError
+                report(done, 0, "")
+
             with long_lived_build():
-                return kind, read()
+                return kind, read(progress=progress)
 
         def start() -> None:
             self._scope_runner.start(_SCOPE, count)
@@ -399,16 +432,11 @@ class IdentificationController(JobController):
             scope,
             folder=self._scope_folder,
             seconds_each=window._historical_eta_seconds_per_item("identify"),
-            limit=self._run_limit(),
+            print_seconds=window._historical_eta_seconds_per_item("fingerprint"),
         )
         start, self._start_when_read = self._start_when_read, False
         if start:
             self._start_research(scope)
-
-    def _run_limit(self) -> int | None:
-        """How many tracks one run takes: the background server's limit while it writes."""
-
-        return None if self._window.database_writer_state == "ready" else MAX_TRACKS
 
     @Slot(str, str)
     def _research_scope_failed(self, _phase: str, message: str) -> None:
@@ -468,13 +496,6 @@ class IdentificationController(JobController):
             self._show_scope_results(scope)
             return
         paths = scope.ready
-        limit = self._run_limit()
-        if limit is not None and len(paths) > limit:
-            # Never researched first, so a second click goes on with the rest; answered ones last.
-            again, unsettled = scope.again, scope.unsettled
-            paths = tuple(
-                sorted(paths, key=lambda path: (path in again, path not in unsettled))[:limit]
-            )
         self._list_scope(scope, self._listed_paths(scope, paths))
         window._resumable_identification_paths = ()
         self._deep_afterwards = page.deep_afterwards
@@ -512,7 +533,7 @@ class IdentificationController(JobController):
 
     @Slot(object)
     def start_deep_research(self, paths: tuple[Path, ...]) -> None:
-        """Deep research on ``paths`` (at most :data:`MAX_TRACKS`): their names, tags, lengths
+        """Deep research on ``paths``: their names, tags, lengths
         and release dates."""
 
         window, page = self._window, self._window.research_workspace
@@ -528,9 +549,9 @@ class IdentificationController(JobController):
             self._list_scope(self._scope or ResearchScope(), paths)
         # A track without a fingerprint has no length to compare: it is left out and listed.
         # One whose audio could not be fingerprinted has its length on record.
-        scope = read_scope(window._session_factory, paths[:MAX_TRACKS])
+        scope = read_scope(window._session_factory, paths)
         ready = scope.ready + scope.tags_only
-        page.deep_tried.update(set(paths[:MAX_TRACKS]).difference(ready))
+        page.deep_tried.update(set(paths).difference(ready))
         if not ready:
             self.refresh_research_results()
             return
@@ -568,7 +589,9 @@ class IdentificationController(JobController):
         if job.active():
             self._followed, self._followed_paths = job, paths
             self._followed_operation = operation
-            self._window.research_workspace.set_finished(0, 0.0)
+            self._window.research_workspace.begin_run(
+                paths, subset=paths is not self._window._research_paths
+            )
             job.bar = self._window.research_workspace.run_line
         self.refresh_research_results()
         self._window.research_workspace.refresh_job()
@@ -696,7 +719,7 @@ class IdentificationController(JobController):
 
     @Slot(object)
     def _show_in_review(self, paths: tuple[Path, ...]) -> None:
-        self._window.library_page.show_paths_in_review(paths, proposals_wait=True)
+        self._window.library_page.show_paths_in_review(paths, proposals_wait=True, research=True)
 
     @Slot()
     def open_research_selected(self) -> None:
@@ -705,12 +728,17 @@ class IdentificationController(JobController):
             return
         self.open_research_for_paths(selected)
 
-    def open_research_for_paths(self, paths: tuple[Path, ...]) -> None:
+    def open_research_for_paths(self, paths: tuple[Path, ...], *, start: bool = True) -> None:
         """The research flow for exact tracks (the Library selection, an album's tracks)."""
 
         if not paths:
             return
         self._open_with(tuple(paths))
+        if not start:
+            self._window.tools_wiring.show_research_page(
+                Workspace(self._window.navigation.currentRow())
+            )
+            return
         self._start_when_read = True  # the start below counts the tracks
         self._window.tools_wiring.show_research_page(self._research_origin())
         QTimer.singleShot(0, self.start_research_workspace)
@@ -723,11 +751,11 @@ class IdentificationController(JobController):
         self.open_deep_research_for_paths(selected)
 
     def open_deep_research_for_paths(self, paths: tuple[Path, ...]) -> None:
-        """Deep Research for exact tracks (at most 256)."""
+        """Deep Research for exact tracks."""
 
         if not paths:
             return
-        self._open_with(tuple(paths[:MAX_TRACKS]))
+        self._open_with(tuple(paths))
         self._window.tools_wiring.show_research_page(self._research_origin())
         QTimer.singleShot(0, self.start_deep_research_workspace)
 
@@ -846,7 +874,9 @@ class IdentificationController(JobController):
             self.job.bar = self._window.research_workspace.run_line if from_research_page else None
             self._from_page = from_research_page
             self.results.left_out = {}
-            self._window.research_workspace.set_finished(0, 0.0)
+            self._window.research_workspace.begin_run(
+                paths, subset=mode == "deep_research" and paths is not self._run_paths
+            )
         self._identification_mode = mode
         activity_name = "Deep Research" if mode == "deep_research" else "Identification"
         self._identification_paths = paths
@@ -864,12 +894,6 @@ class IdentificationController(JobController):
         self._identification_current_index = 0
         self._identification_total = len(paths)
         self._identification_started_at = time.monotonic()
-        self._identification_completed_elapsed = 0.0
-        self._identification_historical_seconds_per_item = (
-            self._window._historical_eta_seconds_per_item(
-                "deep_research" if mode == "deep_research" else "identify"
-            )
-        )
         self.job.cancellation = ScanCancellationToken()
         self.job.label = "Deep research" if mode == "deep_research" else "Researching"
         self.job.unit = "tracks"
@@ -906,12 +930,7 @@ class IdentificationController(JobController):
         self._window.progress_bar.setRange(0, len(paths))
         self._window.progress_bar.setValue(0)
         self._window.progress_bar.show()
-        initial_eta = batch_eta_label(
-            started_at=self._identification_started_at,
-            completed=0,
-            total=len(paths),
-            historical_seconds_per_unit=self._identification_historical_seconds_per_item,
-        )
+        initial_eta = measured_time_left(self.job.progress)
         self._window.status_label.setText(
             f"{activity_name} 0 of {len(paths)} selected files · {initial_eta}"
         )
@@ -928,6 +947,7 @@ class IdentificationController(JobController):
         self._identification_current_index = index
         self._identification_total = total
         self._identification_current_path = Path(path_text)
+        self._window.research_workspace.current_song = self._identification_current_path.name
         self._window._identification_active_paths.add(self._identification_current_path.absolute())
         self._identification_current_stage = "Preparing provider lookup"
         self._window.inventory_model.set_live_stage(
@@ -967,17 +987,8 @@ class IdentificationController(JobController):
         self.results.finished((path,))
         if self._identification_mode == "deep_research":
             self._window.research_workspace.deep_tried.add(path)
-        self._identification_completed_elapsed = max(
-            0.0, time.monotonic() - self._identification_started_at
-        )
         self._window._queue_live_list_refresh(path, review=True, research=True)
-        eta = batch_eta_label(
-            started_at=self._identification_started_at,
-            completed=completed,
-            total=total,
-            historical_seconds_per_unit=self._identification_historical_seconds_per_item,
-            completed_elapsed_seconds=self._identification_completed_elapsed,
-        )
+        eta = measured_time_left(self.job.progress)
         activity_name = (
             "Deep Research" if self._identification_mode == "deep_research" else "Identifying"
         )
@@ -1007,18 +1018,22 @@ class IdentificationController(JobController):
             "cancelled": f"{activity_name} cancelled" if cancelled else f"{activity_name} paused",
             "stopped": f"{activity_name} cancelled" if cancelled else f"{activity_name} paused",
         }.get(termination, f"{activity_name} complete")
-        message = (
-            f"{prefix}: {plural(review_candidates, 'review candidate')}, "
-            f"{current_matches} already current, {unresolved} unresolved, "
-            f"{blocked} blocked, {failed} failed"
-        )
+        outcome = research_outcome(review_candidates, current_matches, unresolved, blocked, failed)
+        message = f"{prefix} · {outcome}"
+        # 0.9.10: the lookups were switched off while the run was on its way.
+        switched_off = getattr(self.job.worker, "stopped_because", "").partition(". ")[0]
+        if switched_off:
+            message = f"{message}. {switched_off}."
         review_research_completed = self._window._review_research_purpose is not None
         self._window._review_research_purpose = None
         self._window.status_label.setText(message)
         self._window.status_label.setToolTip("")
         self._identification_elapsed_timer.stop()
         self._tell_research_end(
-            cancelled=cancelled, failed=failed + blocked, termination=termination
+            cancelled=cancelled,
+            failed=failed + blocked,
+            termination=termination,
+            switched_off=switched_off,
         )
         # 0.8.61: a Cancel leaves nothing to continue; a Pause keeps the files left.
         self._window._resumable_identification_paths = (
@@ -1065,7 +1080,9 @@ class IdentificationController(JobController):
             resumable=bool(self._window._resumable_identification_paths),
         )
 
-    def _tell_research_end(self, *, cancelled: bool, failed: int, termination: str) -> None:
+    def _tell_research_end(
+        self, *, cancelled: bool, failed: int, termination: str, switched_off: str = ""
+    ) -> None:
         """What the Research page says about its run that ended or paused."""
 
         if not self._from_page:
@@ -1082,6 +1099,13 @@ class IdentificationController(JobController):
         if cancelled:
             self._deep_afterwards = False
             page.tell(words.RESEARCH_CANCELLED())
+        elif switched_off:
+            off = (
+                str(words.FOLDER_ART_LOOK_UP_OFF())
+                if LOOKUPS_OFF_NOW.startswith(switched_off)
+                else f"{switched_off}."
+            )
+            page.tell_settings(words.RESEARCH_FAILED(error=off), stopped=True)
         elif failed and failed == done:
             # Not one track got an answer: the source is off or unreachable. A track that lost its
             # fingerprint or its file meanwhile says nothing about the sources; the list has it.
@@ -1102,6 +1126,7 @@ class IdentificationController(JobController):
         )
         review_research_failed = self._window._review_research_purpose is not None
         self._window._review_research_purpose = None
+        self.job.notify_failure(self._window)
         self._window.status_label.setText(f"{activity_name} job failed")
         self._window.status_label.setToolTip(detail)
         self._deep_afterwards = False
@@ -1199,8 +1224,7 @@ class IdentificationController(JobController):
         if job is None:
             return
         if job.can_cancel():
-            if confirm_job_cancel(self._window, job):
-                job.cancel()
+            cancel_after_asking(self._window, job)
             return
         # Paused before this window's job knew of it (a checkpoint restored at start-up).
         processing = self._window.library_processing_controller
@@ -1267,13 +1291,7 @@ class IdentificationController(JobController):
             return
         elapsed = max(0, round(time.monotonic() - self._identification_started_at))
         minutes, seconds = divmod(elapsed, 60)
-        eta = batch_eta_label(
-            started_at=self._identification_started_at,
-            completed=len(self._identification_completed_paths),
-            total=self._identification_total,
-            historical_seconds_per_unit=self._identification_historical_seconds_per_item,
-            completed_elapsed_seconds=self._identification_completed_elapsed,
-        )
+        eta = measured_time_left(self.job.progress)
         activity_name = (
             "Deep Research" if self._identification_mode == "deep_research" else "Identifying"
         )
@@ -1307,8 +1325,6 @@ class IdentificationController(JobController):
         self._window._identification_pause_requested = False
         self._identification_current_path = None
         self._window._identification_active_paths.clear()
-        self._identification_historical_seconds_per_item = None
-        self._identification_completed_elapsed = 0.0
         self._window._close_after_scan = False
         if close_after_job:
             self._window.close()

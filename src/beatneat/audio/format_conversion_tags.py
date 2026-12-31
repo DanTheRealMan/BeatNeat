@@ -29,7 +29,7 @@ from beatneat.audio.release_identity import (
 )
 from beatneat.audio.user_frames import id3_frames, mp4_frames, vorbis_frames
 from beatneat.domain.format_conversion import ConversionTarget
-from beatneat.domain.loudness import TAG_NAMES
+from beatneat.domain.loudness import managed_name
 from beatneat.domain.metadata import normalize_position
 from beatneat.domain.release_identity import MusicBrainzTags
 from beatneat.domain.tag_editor import validate_tag_date
@@ -348,10 +348,10 @@ def _read_tag_fields(
             if name in {"trkn", "disk"} and value:
                 number, total = value[0]
                 texts = (_position_text(number, total or None),) if number else ()
-        normalized = label.upper()
-        if normalized in TAG_NAMES or normalized in {"R128_TRACK_GAIN", "R128_ALBUM_GAIN"}:
-            if texts:
-                loudness[normalized] = texts
+        gain = managed_name(label)
+        if gain is not None:
+            if texts and (gain not in loudness or label.upper() == gain):
+                loudness[gain] = texts
             continue
         if label.casefold() in _IGNORED_KEYS:
             continue

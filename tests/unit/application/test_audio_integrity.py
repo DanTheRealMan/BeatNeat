@@ -156,7 +156,7 @@ def test_audit_selection_bounds_cancellation_and_stale_persistence(
     session_factory, record = _record(tmp_path, _frame() * 4)
     service = AudioIntegrityAuditService(session_factory, inspector=_inspection)
 
-    with pytest.raises(ValueError, match="1-256"):
+    with pytest.raises(ValueError, match="at least one file"):
         service.audit((), NeverCancelled())
     with pytest.raises(ValueError, match="distinct"):
         service.audit((record, record), NeverCancelled())

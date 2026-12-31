@@ -512,7 +512,9 @@ class ChangeList(QWidget):
         header = self.table.horizontalHeader()
         header.setSortIndicator(self._sort_column, self._sort_order)
         self.table.setVisible(bool(rows))
-        self.empty_label.setVisible(not rows)
+        # 0.9.10: only a search or a filter can leave no match; a question without a list has
+        # nothing to say here.
+        self.empty_label.setVisible(not rows and bool(self._all))
         # The page's changes for assistive technology (the panel's own description stays
         # short at a large batch).
         self.table.setAccessibleDescription(

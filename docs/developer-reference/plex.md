@@ -29,19 +29,39 @@ Energy in the same statement as membership. Energy requires at least 80% model c
 tempo and Energy for each Camelot key. At each step it compares the closest ranks for compatible
 keys when available, then uses the largest of the relative tempo jump and absolute model score
 jump to choose the next track. Original position breaks ties. Missing inputs retain the original
-tail order. The write preview returns the first 500 proposed tracks and the omission count. The
+tail order. The Plex preview includes all proposed tracks and a separate skipped list. The
 existing confirmation and journal bind the resulting proposal and restore the prior Plex order.
 
 ## Confirming a Review playlist
 
 Execute reads the Review selection in one SQLite snapshot outside the shared Plex lock. It takes
-the lock for the exact plan and rereads the chosen inventory and candidate facts, up to 500 tracks,
+the lock for the exact plan and rereads the chosen inventory and candidate facts in batches
 by ID. It also compares the entire saved settings document and available roots. A change to those
 inputs requires a new preview. A lease heartbeat or a newly matching track outside the chosen list
 leaves this plan valid. The preview still binds the exact target and order, and can be consumed once.
 
 Recently fixed membership and ordering stay on the selection snapshot and are bound by the
 confirmation digest. The recheck includes each chosen file's indexed size and modification time.
+
+## Large Plex playlist changes
+
+Large fixed selections can store consecutive inventory IDs as ordered pairs of first ID
+and length in the existing recipe document. Reads bound expansion to a million IDs,
+reject duplicates and validate the normal recipe. Sparse selections still have to fit
+the 32,768-character document. A rule stores its conditions independently of match count.
+
+The desktop compares the orders on a worker and displays 250 songs per page.
+For more than 500 uncached paths, `iter_track_plays(verify_paths=True)` checks the full Plex
+listing. A confirmation covers both the single matches and each omitted path and reason.
+`review_existing` records an explicit destination choice. Older requests without that choice
+still consult `plex_playlist_refresh_existing` for playlists outside BeatNeat.
+
+When either order has over 500 entries, the writer saves the old keys in the same transaction
+as STARTED and checks the stored digest before changing Plex. It keeps the common prefix,
+removes reviewed IDs from the tail and appends at most 250 songs per request. EDIT_STEP or
+UNDO_STEP records the exact permitted prefixes before each part. Checked pages bind the new
+entry IDs. A full read verifies the final list. Undo after a stop requires a matching prefix
+and the original backup. It refuses unrelated edits.
 
 ## Saved playlist recipe deletion
 
@@ -215,8 +235,10 @@ Tests: `tests/unit/domain/test_v0744_plex_album_duplicate_rules.py`,
   neither chip.
 - A row keeps the counts and at most 12 repeated tracks, not the full order.
 - The service's reasons for "not available" become the page's own words (`_blocked`).
-- `recent_undo` comes from `.history`. Its playlist stays under **With repeats**, because
-  `undo_row` offers the Undo only while that row is selected.
+- `recent_undo` comes from `.history`. The current repeat count alone decides the filter.
+  Select the clean row under **No repeats** to restore. The first removal question includes
+  the temporary playlist test. After the test, compare the server, playlist, entries and
+  keep choice again before preparing the single-use removal.
 - The bar has one Undo. Every other playlist with an open receipt (`_open_receipts`: the newest of
   each playlist) has the More action `restore`.
 - `recheck` reads the changed playlist and the journal, never the other playlists. A changed
@@ -691,13 +713,53 @@ folders as operation runs, and gives their plans and the Undo of repairs fifteen
 <details>
 <summary><strong>Sync reconciliation and album-split merges</strong></summary>
 
-- `_execute_plex_sync`: `_sync_plex_artwork_after_metadata` and `_retry_residual_plex_artwork` run
-  only with `plex_refresh_metadata`.
+- The Sync page groups local display reads with `plex_sync_comparison()` and requests a fresh
+  catalog on the first part. These internal display reads issue no confirmation. For a complete
+  scope, one fresh preview binds the selected paths or whole folders. Unticked fields travel
+  by exact path in `leave_out`, including `album_merge`. A partial comparison or a remote
+  writer can still use the checked per-part send path.
+- `SyncNotes` binds each cover to the album key in the confirmed comparison. With
+  `plex_refresh_metadata` on, the writer reads the track just before each upload, including the
+  single bounded retry. A missing or changed parent leaves the cover for a new comparison.
+  An edit that moves the song also leaves its cover for a new comparison.
 - `preview_plex_sync` binds `merge_album_splits: false` when `plex_merge_sync_album_splits`
   (default on) is off, and `_execute_plex_sync` passes `merge=` to
   `_consolidate_plex_album_parents` and `_repair_plex_album_splits` (`same_folder_splits(merge=)`).
 - 0.9.9: `MergeableSplits` (`plex_album_split_repair.py`) says which containers a sync may merge.
-  `confirmed` holds the split albums of the confirmed comparison.
+  `confirmed` holds the exact track and album keys for each split in the comparison.
+  A confirmed update leaves any new split for the next comparison, except its own pieces.
+- 0.9.10: `plex_moved_albums.py` puts the albums together that a confirmed sync took apart.
+  `read_before` writes down every album key and the album of each song before the first request
+  (`MovedAlbums`). `PlexAlbumSplitRepair.put_together` merges a piece only if its key is not in
+  that list and it holds exactly the songs that this sync moved out of one album. It reads the
+  members again in `on_dispatch`, right before the request (cause `own_pieces`).
+  - `application/plex_album_joins.py` finds the album already in Plex that a song joins. The page
+    writes it in the row and the service allows only that key. With several albums of the name
+    there is no sentence and no join.
+  - `SyncNotes` writes a "Compare again" line for each moved song at once, so Activity has it after
+    a crash. `split_albums` reads the result for the page, also from several parts or runs.
+  - `MovedAlbums.count` asks Plex once, after the last request, where the moved songs are now, and
+    `report` says it. A stopped sync asks too, for 15 seconds at most. Nothing is reported from
+    what BeatNeat did. `needs_one_date` marks what a new comparison would not list as a split
+    album: "Compare again" alone doesn't help there.
+  - `Sending.first` keeps the first Plex song and album keys across attempts, including songs
+    first listed during the scan. Before dispatch, `SyncNotes.record_albums` saves the listings
+    as private Activity receipts. A resumed operation reads only its own run and predecessors.
+    This evidence is for counting only. Merge checks always use the newly confirmed preview.
+  - `over_a_stop` groups the confirmed songs by their original album and intended release.
+    It uses the final parents in `album_locations`. The page checks earlier parts again after
+    the last part. A missing or conflicting parent puts that file in `album_unconfirmed` and
+    prevents a report that the album is together.
+  - `SyncReview.joined` brings all songs of a named album along, also those with a change of their
+    own. That change isn't sent with this part, and `_without` keeps it out of the part's result.
+  - `SyncReview._aside`: a song of the joined album can change between the two comparisons. Nothing
+    is sent for it, and the other songs still join.
+  - `SyncReview.unjoined`: files whose own rows did not name the album that a newer comparison
+    finds. Plex listed the song later, or after a pause the album is the first run's piece. They
+    are sent with `album_merge` left out, so they join nothing. `MovedAlbums.listed_since` does the
+    same for a song that Plex lists while the sync runs.
+  - `Sending.sent_with`: songs that get one album are sent by one part, the first that compared one
+    of them. Only so can one request put together what Plex splits.
   - `execute_plex_sync(merges_confirmed=True)` fills it. Pass it only where somebody confirmed that
     comparison: `plex.sync.execute`, `plex.folder_sync.execute` and the page Sync to Plex. A job
     that previews and executes on its own leaves it out.
@@ -708,9 +770,22 @@ folders as operation runs, and gives their plans and the Undo of repairs fifteen
   - `_plex_album_split_merge_plan(dates_sent=)` also lists the albums that are apart only while Plex
     has another date for some of their tracks.
   Desktop `ui/logic_settings.PlexSplitMergeSettingsGroup`.
+- A sync preview shares one `SyncMembers` listing between large album and artist checks. It indexes
+  paths by album and artist. The cover vote only looks up other current Library files. A failed
+  membership read leaves artwork in `not_compared`. Artist name comparisons use the same folding
+  as the client, with inventory and applied markers read in groups of 500. Verification after a
+  write uses fresh membership.
+- A cancellable sync checks before submission, in the worker and at the client request. The
+  two fields needed to move a track must both be allowed. Activity records the field names and
+  destination before the request and the outcome after it. Merges retain their own journal.
+  `sync_rows` reports each field or merge as `unsent`, `unconfirmed` or `verified`.
+  The three path lists summarize those requests. Continue keeps the receipts when a later
+  comparison finds that the song matches.
 - 0.9.9: `plex_sync_coverage.py` names what had no answer. `compare_plex` sets `not_compared` on an
   item, `_plex_artist_container_plan` and `_verify_plex_artist_containers` add the artists,
-  `_plex_folder_gaps` the folders and the files that are gone. No file is read for it.
+  `_plex_folder_gaps` the folders and their files that no comparison sees (`folders_left_out`,
+  0.9.10: gone and out of reach apart, by the rule in `db/left_out_files.py`). No file is read for
+  it.
 - `_delayed_plex_rechecks(second_poster_recheck=)` adds a second delayed poster check after a
   sync (`plex_second_poster_recheck`, default on; desktop
   `ui/cover_followup_settings.PlexPosterRecheckSettingsGroup`).

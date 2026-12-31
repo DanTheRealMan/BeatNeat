@@ -22,7 +22,9 @@ DETAILS: dict[str, SettingDetails] = {
             "look, Strict counts a single corrupt frame as damage, and a FLAC MD5 mismatch is "
             "damage under every choice. The check, under Tools > Full decode check, also judges "
             "errors a minute, runs of digital silence inside the music, dropouts and audio that "
-            "decodes shorter than its header says. A file is Verified, Worth a look, Damaged or "
+            "decodes shorter than its header says. A FLAC whose own checksum and full length prove "
+            "that every sample is whole is never Damaged. A file is Verified, Worth a look, "
+            "Damaged or "
             "Can't be decoded. A changed choice judges the stored measurements again without "
             "decoding anything."
         ),
@@ -31,7 +33,8 @@ DETAILS: dict[str, SettingDetails] = {
                 "strict",
                 "Strict",
                 "Any decoder error, any run of digital silence or a decode one second short is "
-                "damage. Example: an MP3 with a single corrupt frame (1 error) is Damaged.",
+                "damage, except in a FLAC whose own checksum and length are right. Example: an "
+                "MP3 with a single corrupt frame (1 error) is Damaged.",
             ),
             choice(
                 "standard",
@@ -62,7 +65,7 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Full decode check: damaged files decides whether a damaged file is held from "
             "automatic writes. A decode shorter than the header is only Worth a look when the "
-            "integrity audit found the header's length wrong (Repair duration header fixes "
+            "integrity check found the header's length wrong (Repair duration header fixes "
             "it)."
         ),
         when_to_change=(

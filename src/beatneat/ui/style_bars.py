@@ -8,8 +8,9 @@ the Genre explorer so the Apply window, which nearly every page imports, does no
 from __future__ import annotations
 
 from collections.abc import Sequence
+from math import ceil
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPaintEvent
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -29,8 +30,7 @@ class StyleBars(QWidget):
 
     def set_rows(self, rows: Sequence[tuple[str, int, QColor]]) -> None:
         self._rows = list(rows)
-        line = QFontMetricsF(self.font()).height()
-        self.setFixedHeight(round(len(self._rows) * (line + 12)))
+        self._fit_height()
         self.setAccessibleDescription(
             ", ".join(f"{name}: {count:,} tracks" for name, count, _colour in self._rows)
         )
@@ -39,6 +39,15 @@ class StyleBars(QWidget):
 
     def rows(self) -> list[tuple[str, int, QColor]]:
         return list(self._rows)
+
+    def _fit_height(self) -> None:
+        self.setFixedHeight(ceil(len(self._rows) * (QFontMetricsF(self.font()).height() + 12)))
+
+    def changeEvent(self, event: QEvent) -> None:
+        # 0.9.10: the style sets the font after the rows came, so the last row was cut in half.
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._fit_height()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = tokens_of(self)

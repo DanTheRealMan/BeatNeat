@@ -288,14 +288,16 @@ def test_the_library_list_fits_until_its_columns_reach_their_minimums(
         fitter = fitter_for(table)
         assert fitter is not None
         plan = {column.logical: column for column in fitter.plan()}
-        # The short columns keep their content width; the long ones share the rest.
-        for column in (
+        # The short columns keep their content width; the long ones share the rest. Some of the
+        # short ones give their room to the names in a narrow window (0.9.10).
+        short = (
             INVENTORY_YEAR_COLUMN,
             INVENTORY_LENGTH_COLUMN,
             INVENTORY_FORMAT_COLUMN,
             INVENTORY_STATE_COLUMN,
             INVENTORY_NEEDS_COLUMN,
-        ):
+        )
+        for column in (column for column in short if column in plan):
             assert plan[column].role == "compact"
             assert table.columnWidth(column) == plan[column].width
         for column in ELASTIC:
@@ -758,3 +760,13 @@ def test_titles_stay_whole_while_there_is_room() -> None:
     widths = fit_widths(280, columns)
     assert widths[1] >= 80 and widths[2] >= 110 and widths[3] >= 60
     assert sum(widths.values()) == 280
+
+
+def test_adding_a_column_does_not_displace_a_visible_neighbour(qtbot: Any) -> None:
+    table, fitter, _host = _give_way_table(qtbot, 1200)
+    width = 4 * (12 * max(1, table.fontMetrics().averageCharWidth()) + 18) + 30
+    fitter.apply(available=width)
+    assert fitter.given_way == {4}
+    fitter.show_column(4, True)
+    fitter.apply(available=width)
+    assert not any(table.isColumnHidden(i) for i in range(5))

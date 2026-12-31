@@ -21,8 +21,10 @@ from tests.ui.test_v099i_artist_names import (
     _Service,
 )
 from tests.ui.tool_pages import apply, idle, open_page
+from tests.unit.automation.test_v099_files_gone import _Library, library  # noqa: F401
 
 from beatneat.automation.artist_name_operations import invalidate_artist_name_model_cache
+from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON
 from beatneat.ui.artist_names_tool import ArtistNamesTool
 from beatneat.ui.genres_page import FIX_ORDER, FIX_RULES, GenresPage
 from beatneat.ui.tool_run import ToolRunPage, audit_key
@@ -52,6 +54,13 @@ UNCHECKED: dict[str, tuple[dict[str, Any], list[dict[str, Any]], str, str, int]]
         [],
         "2 files could not be read at the last scan",
         "2 not checked",
+        100,
+    ),
+    "away": (
+        {"out_of_reach_count": 4},
+        [],
+        "4 were not there at the last scan",
+        "4 not checked",
         100,
     ),
     "intake": (
@@ -111,15 +120,30 @@ def test_no_artist_check_with_something_left_out_says_that_all_is_fine(
     more, items, named, review, read = UNCHECKED[way]
     page, saved = _artists(qtbot, _Service(items, sources={**READ, **more}), SCOPES[scope])
     heading = page.headline_label.text()
+    # A check of named artists that Plex didn't answer has no other news: the heading says it.
+    silent = way == "plex" and scope != "all"
+    # The name can be in a file that was left out, so the library is never said not to have it.
+    absent = scope == "name" and way not in {"plex", "stays"}
     assert heading == (
         f"No spelling to change in the {read} files checked"
         if scope == "all"
+        else named
+        if silent
+        else "No artist called “Mara” in the files checked."
+        if absent
         else "No spelling to change among the artists you looked for"
     )
+    if absent:
+        (row,) = page.rows
+        assert row.cells[2] == "Not in the files checked"
+        assert page.adapter.why(row).text == heading  # type: ignore[union-attr]
+    if scope == "name" and way != "stays":
+        review += " · 1 not found"
     assert _review(page) == review and _checked_steps(page) == {PAGE_CHECK, PAGE_REVIEW}
     assert page._view is not None
-    assert page._view.shell.steps.facts[PAGE_CHECK].text() == f"{read} read"
-    assert named in page.note_label.text()
+    looked = "1 name looked up" if scope == "name" else f"{read} read"
+    assert page._view.shell.steps.facts[PAGE_CHECK].text() == looked
+    assert (named in page.note_label.text()) is not silent
     ((key, found, text),) = saved
     # The two numbers go with it, so the Tools page never says "OK" for it.
     assert (found, text) == (0, heading) and page.left_open
@@ -143,7 +167,7 @@ def test_an_alias_that_the_check_box_leaves_out_is_still_found(qtbot: Any) -> No
     ("scope", "heading"),
     [
         ("all", ONE_SPELLING),
-        ("name", "No spelling to change among the artists you looked for"),
+        ("name", "Your library has no artist called “Mara”."),
         ("kind", "No spelling to change among the artists you looked for"),
     ],
 )
@@ -151,7 +175,8 @@ def test_an_artist_check_that_left_nothing_out_answers_for_its_scope(
     qtbot: Any, scope: str, heading: str
 ) -> None:
     page, _saved = _artists(qtbot, _Service([], sources=READ), SCOPES[scope])
-    assert page.headline_label.text() == heading and _review(page) == NOTHING
+    assert page.headline_label.text() == heading
+    assert _review(page) == ("1 not found" if scope == "name" else NOTHING)
     assert not page.left_open and not _checked_steps(page)
     # The Tools page takes only a check of the whole library.
     assert page.checked_whole is (scope == "all")
@@ -168,6 +193,28 @@ def test_a_library_without_files_is_not_a_checked_one(qtbot: Any) -> None:
     page, _saved = _artists(qtbot, _Service([], sources={**READ, "library_rows": 0}), {})
     assert page.headline_label.text() == "No file was checked"
     assert not page.checked_whole
+
+
+def test_an_artist_file_that_is_no_longer_there_is_only_a_quiet_line(qtbot: Any) -> None:
+    """0.9.10: a person deleted or moved it, so nobody has to do anything about it."""
+
+    page, _saved = _artists(qtbot, _Service([], sources={**READ, "gone_count": 2}), {})
+    assert page.headline_label.text() == ONE_SPELLING
+    assert _review(page) == NOTHING and not _checked_steps(page)
+    assert "2 files are no longer there." in page.note_label.text()
+
+
+def test_the_artist_page_counts_the_files_out_of_reach_before_the_check(
+    qtbot: Any,
+    library: _Library,  # noqa: F811
+) -> None:
+    library.write(library.song(library.here), status="unavailable", error_message=None)
+    gone = library.song(library.there)
+    library.write(gone, status="unavailable", error_message=MISSING_FROM_SCAN_REASON)
+    page, _specs = open_page(qtbot, library.service, ArtistNamesTool())
+    said = "1 was not there at the last scan. 1 file is no longer there."
+    qtbot.waitUntil(lambda: page._view is not None and page._view.coverage.text() == said)
+    assert page._audit_summary is None
 
 
 def test_the_page_opens_with_the_saved_check_that_the_list_shows() -> None:
@@ -291,7 +338,10 @@ def test_a_tick_stays_only_on_what_it_confirmed() -> None:
 def test_a_merge_in_plex_has_no_undo_and_the_header_says_so(qtbot: Any) -> None:
     page, _saved = _artists(qtbot, _Service([_MARA, _artist({"Bix": 1, "BIX": 1})]), {})
     assert page._view is not None
-    assert page._view.shell.header.touches.touches[-1] == "some_undo"
+    header = page._view.shell.header
+    assert header.touches.touches == ("files", "undo")  # nothing in Plex until it is chosen
+    page.findChild(QCheckBox, "toolRunOption_plex").setChecked(True)
+    assert header.touches.touches == ("files", "plex", "some_undo")
 
 
 # Genres -----------------------------------------------------------------------------------------
@@ -308,6 +358,7 @@ HELD = genres.row(
 # What is left open, the line under the heading, and the step Review.
 RULES: dict[str, tuple[dict[str, Any], str, str]] = {
     "unread": ({"files_unread": 2}, "2 tracks could not be read at the last scan.", _unread(2)),
+    "away": ({"out_of_reach_count": 3}, "3 were not there at the last scan.", _unread(3)),
     "first genre": (
         {"read_required": 4},
         "Only the first genre of 4 tracks was checked.",
@@ -333,6 +384,7 @@ RULES: dict[str, tuple[dict[str, Any], str, str]] = {
 }
 ORDER: dict[str, tuple[dict[str, Any], str, str]] = {
     "unread": ({"files_unread": 2}, "2 tracks could not be read at the last scan.", _unread(2)),
+    "away": ({"out_of_reach_count": 1}, "1 was not there at the last scan.", _unread(1)),
     "first genre": ({"read_required": 4}, "4 need Read every genre.", _unread(4)),
     "unwritable": (
         {"unwritable": 1},
@@ -382,14 +434,30 @@ def test_a_genre_check_of_everything_says_that_all_is_fine(qtbot: Any, order: bo
     page = _genres(qtbot, order, "", {})
     assert page.summary.headline_label.text() == (IN_ORDER if order else CLEAN)
     assert _review(page) == NOTHING and not _checked_steps(page)
-    # The answer is about what was looked for, not about the other choice.
-    page.fix_choice.setCurrentIndex(1 - page.fix_choice.currentIndex())
-    assert _review(page) == "Out of date" and not page.summary.note_label.isVisible()
-    assert page.summary.stale_label.text() == (
-        "The scope changed after this check. Check again to go on."
-    )
-    page.fix_choice.setCurrentIndex(1 - page.fix_choice.currentIndex())
-    assert _review(page) == NOTHING and not page.summary.stale_label.isVisible()
+    # The answer is about what was looked for, not about the other choice: it goes with it, and
+    # only a new check brings one back.
+    for _there_and_back in range(2):
+        page.fix_choice.setCurrentIndex(1 - page.fix_choice.currentIndex())
+        assert page.summary.headline_label.text() == "Not checked yet" and _review(page) == ""
+        assert "Checked" not in page.summary.note_label.text()
+
+
+@pytest.mark.parametrize("order", [False, True])
+def test_a_track_that_is_no_longer_there_is_only_a_quiet_line(qtbot: Any, order: bool) -> None:
+    page = _genres(qtbot, order, "", {"gone_count": 1})
+    assert page.summary.headline_label.text() == (IN_ORDER if order else CLEAN)
+    assert _review(page) == NOTHING and not _checked_steps(page)
+    assert "1 file is no longer there." in page.summary.note_label.text()
+
+
+def test_the_genres_page_counts_the_tracks_out_of_reach_before_the_check(qtbot: Any) -> None:
+    service = genres.Service()
+    service.left_out = {"out_of_reach_count": 4, "gone_count": 1}
+    page = genres.make(qtbot, service)
+    page.count_unread()
+    said = "4 were not there at the last scan. 1 file is no longer there."
+    qtbot.waitUntil(lambda: said in page.summary.note_label.text())
+    assert page.summary.note_label.text().startswith("Check compares the genres of every track")
 
 
 def test_a_repair_waits_while_the_choice_above_it_is_another_one(qtbot: Any) -> None:
@@ -398,6 +466,9 @@ def test_a_repair_waits_while_the_choice_above_it_is_another_one(qtbot: Any) -> 
     page.fix_choice.setCurrentIndex(page.fix_choice.findData(FIX_ORDER))
     assert not page.repair_button.isEnabled()
     page.fix_choice.setCurrentIndex(page.fix_choice.findData(FIX_RULES))
+    assert not page.repair_button.isEnabled()  # the other choice took the list away
+    page.check_button.click()
+    genres.idle(qtbot, page)
     assert page.repair_button.isEnabled()
 
 

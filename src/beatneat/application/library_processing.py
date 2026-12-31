@@ -7,9 +7,10 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from threading import Lock
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Literal, Protocol, cast
 
 from sqlalchemy import select
 
@@ -92,7 +93,7 @@ from beatneat.domain.pipeline import FingerprintState, IdentificationState, Revi
 from beatneat.providers.http import tagged_cancellation
 
 _AUDIT_BATCH_SIZE = 64
-_MAX_PROCESSING_PATHS = 100_000
+_WORK_PAGE = 500
 _MAX_PARALLEL_FINGERPRINT_TRACKS = 3
 _MAX_PARALLEL_IDENTIFICATION_TRACKS = 3
 _MAX_PARALLEL_DEEP_RESEARCH_TRACKS = 6
@@ -309,6 +310,19 @@ class LibraryProcessingResult:
     # folder, the private grouping's own tags, a voice-recorder file name without readable
     # tags, personal words in the name) are kept out of research and provider lookups.
     skipped_personal_recordings: int = 0
+    # 0.9.10: the lookups were switched off on the way: why the rest was not looked up.
+    lookups_off: str | None = field(default=None, metadata={"omit_if_none": True})
+
+
+@dataclass(frozen=True, slots=True)
+class _FailureSource:
+    """Only the original fields used by research failure memory, across all phases."""
+
+    path: Path
+    size_bytes: int
+    modified_time_ns: int
+    current_fingerprint_id: int | None
+    identification_state: IdentificationState
 
 
 class LibraryProcessingService:
@@ -406,14 +420,15 @@ class LibraryProcessingService:
         # rate limiters (its lanes pass this cancellation along, into their own threads).
         cancellation = _ResearchCancellation(cancellation)
         normalized = tuple(dict.fromkeys(path.absolute() for path in paths))
-        if not normalized or len(normalized) > _MAX_PROCESSING_PATHS:
-            raise ValueError(
-                f"Automated Library processing requires 1-{_MAX_PROCESSING_PATHS:,} paths."
-            )
+        if not normalized:
+            raise ValueError("Automated Library processing requires at least one file.")
+        if not _permission_granted(cancellation):
+            return replace(self._result((), 0, 0, 0, 0, cancelled=True), requested=len(normalized))
         # 0.7.29: a hidden file or a BeatNeat staging copy is never processed as a track
         # (inventory 164943, ".Michael Schenker Group - Into the Arena.<operation>.undo-stage.mp3").
         skipped = tuple(path for path in normalized if is_hidden_or_staging_name(path.name))
-        selected = tuple(path for path in normalized if path not in skipped)
+        hidden = set(skipped)
+        selected = tuple(path for path in normalized if path not in hidden)
         for path in skipped:
             _report(
                 progress,
@@ -425,34 +440,50 @@ class LibraryProcessingService:
             )
         # 0.8.37 part AC2 (ID-2 b): the album-choice rules version this run works under.
         self._observe_album_rules()
-        records = self._records(selected) if selected else ()
-        refresh = self._refresh_stale_inventory(records, progress=progress)
-        if refresh.rescanned:
-            records = self._records(selected)
-        personal: tuple[Path, ...] = ()
-        if self._personal_recordings is not None and records:
-            # 0.7.96 part B, ruling ct: a personal recording is never researched.
-            check = self._personal_recordings
-            personal = tuple(record.path for record in records if check(record))
-            if personal:
-                excluded = set(personal)
-                selected = tuple(path for path in selected if path not in excluded)
-                records = tuple(record for record in records if record.path not in excluded)
-                for path in personal:
-                    _report(
-                        progress,
-                        "Audit",
-                        0,
-                        len(selected) * 5,
-                        path,
-                        "Skipped a personal recording: kept out of research and provider "
-                        "lookups under your Personal recordings setting.",
+        # Keep the five original phase boundaries: a saved unit still identifies
+        # the same stage and file. Only the live records and jobs are paged.
+        rescanned = held = 0
+        personal: set[Path] = set()
+        sources: dict[Path, _FailureSource] = {}
+        for part in batched(selected, _WORK_PAGE):
+            if cancellation.is_cancelled():
+                return replace(
+                    self._result((), 0, 0, 0, 0, cancelled=True), requested=len(selected)
+                )
+            records = self._records(part)
+            refresh = self._refresh_stale_inventory(records, progress=progress, total=len(selected))
+            rescanned += len(refresh.rescanned)
+            held += len(refresh.held_for_recovery)
+            if refresh.rescanned:
+                records = self._records(part)
+            for record in records:
+                if self._personal_recordings is not None and self._personal_recordings(record):
+                    personal.add(record.path)
+                elif self._failure_memory is not None:
+                    sources[record.path] = _FailureSource(
+                        record.path,
+                        record.size_bytes,
+                        record.modified_time_ns,
+                        record.current_fingerprint_id,
+                        record.identification_state,
                     )
+        if personal:
+            selected = tuple(path for path in selected if path not in personal)
+            for path in personal:
+                _report(
+                    progress,
+                    "Audit",
+                    0,
+                    len(selected) * 5,
+                    path,
+                    "Skipped a personal recording: kept out of research and provider "
+                    "lookups under your Personal recordings setting.",
+                )
         result = (
             self._process_selected(
                 selected,
                 cancellation,
-                records=records,
+                records_by_path=sources,
                 progress=progress,
                 resume_completed_units=resume_completed_units,
                 research_artwork=research_artwork,
@@ -467,11 +498,11 @@ class LibraryProcessingService:
             result = replace(result, skipped_hidden_or_staging=len(skipped))
         if personal:
             result = replace(result, skipped_personal_recordings=len(personal))
-        if refresh.rescanned or refresh.held_for_recovery:
+        if rescanned or held:
             result = replace(
                 result,
-                stale_inventory_rescanned=len(refresh.rescanned),
-                stale_inventory_held_for_recovery=len(refresh.held_for_recovery),
+                stale_inventory_rescanned=rescanned,
+                stale_inventory_held_for_recovery=held,
             )
         return result
 
@@ -480,6 +511,7 @@ class LibraryProcessingService:
         records: tuple[InventoryRecord, ...],
         *,
         progress: Callable[[LibraryProcessingProgress], None] | None,
+        total: int,
     ) -> StaleInventoryRefresh:
         """Rescan the rows whose file changed since inventory before research (0.7.38).
 
@@ -491,7 +523,7 @@ class LibraryProcessingService:
             # Lightweight unit-test doubles implement only the callable session contract.
             return StaleInventoryRefresh()
         refresh = refresh_stale_inventory(self._session_factory, records)
-        total_units = len(records) * 5
+        total_units = total * 5
         for path in refresh.rescanned:
             _report(
                 progress,
@@ -527,15 +559,13 @@ class LibraryProcessingService:
         wait_for_provider_recovery: bool,
         provider_recovery_budget: ProviderRecoveryBudget | None,
         retry_due_provider_work: bool,
-        records: tuple[InventoryRecord, ...] | None = None,
+        records_by_path: dict[Path, _FailureSource],
     ) -> LibraryProcessingResult:
-        if records is None:
-            records = self._records(normalized)
         provider_recovery_lock = Lock()
         recovery_budget = provider_recovery_budget or ProviderRecoveryBudget()
         if self._provider_circuit_status is not None:
             recovery_budget.observe_provider_status(self._provider_circuit_status())
-        total_units = len(records) * 5
+        total_units = len(normalized) * 5
         if (
             isinstance(resume_completed_units, bool)
             or not isinstance(resume_completed_units, int)
@@ -557,6 +587,7 @@ class LibraryProcessingService:
         deep_limiter_wait_seconds = 0.0
         deep_timeouts = 0
         track_failures: list[LibraryTrackFailure] = []
+        lookups_off: str | None = None
 
         def isolated_provider_job(
             processor: IdentificationProcessor, path: Path, *, stage: str
@@ -581,8 +612,6 @@ class LibraryProcessingService:
                     stage=stage,
                     reason=failed_research_outcome(stage, error).summary,
                 )
-
-        records_by_path = {record.path: record for record in records}
 
         def record_track_failure(failure: LibraryTrackFailure) -> None:
             track_failures.append(failure)
@@ -695,8 +724,8 @@ class LibraryProcessingService:
             )
             return outcome
 
-        audit_offset = min(resume_completed_units, len(records))
-        for start in range(audit_offset, len(records), _AUDIT_BATCH_SIZE):
+        audit_offset = min(resume_completed_units, len(normalized))
+        for start in range(audit_offset, len(normalized), _AUDIT_BATCH_SIZE):
             if not _permission_granted(cancellation):
                 return self._result(
                     normalized,
@@ -708,7 +737,7 @@ class LibraryProcessingService:
                     audit_reused=audit_reused,
                     provider_deferred=len(provider_deferred_paths),
                 )
-            audit_batch = records[start : start + _AUDIT_BATCH_SIZE]
+            audit_batch = self._records(normalized[start : start + _AUDIT_BATCH_SIZE])
             pending_audit = tuple(record for record in audit_batch if not _audit_is_current(record))
             pending_indexes = {
                 record.path: start + offset + 1
@@ -727,7 +756,7 @@ class LibraryProcessingService:
                     record.path,
                     (
                         f"Reused source-bound integrity audit {start + offset + 1:,} "
-                        f"of {len(records):,}."
+                        f"of {len(normalized):,}."
                     ),
                 )
 
@@ -747,7 +776,7 @@ class LibraryProcessingService:
                     source_index - 1,
                     total_units,
                     path,
-                    f"Auditing file {source_index:,} of {len(records):,}.",
+                    f"Auditing file {source_index:,} of {len(normalized):,}.",
                     active=True,
                 )
 
@@ -767,7 +796,9 @@ class LibraryProcessingService:
                     source_index,
                     total_units,
                     path,
-                    f"Audited file {source_index:,} of {len(records):,}.",
+                    f"Audited file {source_index:,} of {len(normalized):,}.",
+                    stage_completed=completed,
+                    stage_total=_total,
                 )
 
             audit = (
@@ -794,246 +825,242 @@ class LibraryProcessingService:
                     provider_deferred=len(provider_deferred_paths),
                 )
 
-        fingerprint_offset = min(max(0, resume_completed_units - len(records)), len(records))
-        fingerprint_entries: tuple[tuple[int, Path], ...] = tuple(
-            enumerate(normalized[fingerprint_offset:], start=fingerprint_offset + 1)
-        )
-        fingerprint_jobs: list[tuple[int, Path]] = []
-        for index, path in fingerprint_entries:
-            if not _permission_granted(cancellation):
-                return self._result(
-                    normalized,
-                    audited,
-                    fingerprinted,
-                    identified,
-                    deep_researched,
-                    cancelled=True,
-                    audit_reused=audit_reused,
-                    provider_deferred=len(provider_deferred_paths),
+        fingerprint_offset = min(max(0, resume_completed_units - len(normalized)), len(normalized))
+        for start in range(fingerprint_offset, len(normalized), _WORK_PAGE):
+            fingerprint_entries: tuple[tuple[int, Path], ...] = tuple(
+                enumerate(normalized[start : start + _WORK_PAGE], start=start + 1)
+            )
+            fingerprint_jobs: list[tuple[int, Path]] = []
+            for index, path in fingerprint_entries:
+                if not _permission_granted(cancellation):
+                    return self._result(
+                        normalized,
+                        audited,
+                        fingerprinted,
+                        identified,
+                        deep_researched,
+                        cancelled=True,
+                        audit_reused=audit_reused,
+                        provider_deferred=len(provider_deferred_paths),
+                    )
+                _report(
+                    progress,
+                    "Fingerprint",
+                    completed_units,
+                    total_units,
+                    path,
+                    f"Fingerprinting file {index:,} of {len(normalized):,}.",
+                    active=True,
                 )
-            _report(
-                progress,
-                "Fingerprint",
-                completed_units,
-                total_units,
-                path,
-                f"Fingerprinting file {index:,} of {len(normalized):,}.",
-                active=True,
-            )
-            record = self._record(path)
-            # 0.7.18: an unavailable anchor records that fpcalc cannot decode this exact source
-            # (the repaired temporary copy failed too); retrying it on every pass would only
-            # discard the text research that the anchor made possible.
-            # 0.7.55: nor is an unchanged track fingerprinted whose manual decision closes its
-            # research (``review.approve_values`` on a track never identified records a minimal
-            # manual run without a fingerprint): attaching a fingerprint resets the current
-            # identification run, which would drop the reviewer's approval before Apply.
-            if self._fingerprint_due(record):
-                fingerprint_jobs.append((index, path))
-        fingerprint_futures = _run_bounded_rolling_futures(
-            fingerprint_jobs,
-            maximum_workers=_MAX_PARALLEL_FINGERPRINT_TRACKS,
-            thread_name_prefix="fingerprint-track",
-            worker=lambda job: self._fingerprint.fingerprint_file(job[1]),
-        )
-        ready_paths = {
-            path
-            for (_index, path), fingerprint_future in fingerprint_futures
-            if getattr(fingerprint_future.result(), "fingerprint_state", None)
-            is FingerprintState.READY
-        }
-        fingerprinted += len(ready_paths)
-        for index, path in fingerprint_entries:
-            completed_units += 1
-            _report(
-                progress,
-                "Fingerprint",
-                completed_units,
-                total_units,
-                path,
-                f"Fingerprint stage {index:,} of {len(normalized):,}.",
-            )
+                record = self._record(path)
+                # 0.7.18: an unavailable anchor records that fpcalc cannot decode this exact source
+                # (the repaired temporary copy failed too); retrying it on every pass would only
+                # discard the text research that the anchor made possible.
+                # 0.7.55: nor is an unchanged track fingerprinted whose manual decision closes its
+                # research (``review.approve_values`` on a track never identified records a minimal
+                # manual run without a fingerprint): attaching a fingerprint resets the current
+                # identification run, which would drop the reviewer's approval before Apply.
+                if self._fingerprint_due(record):
+                    fingerprint_jobs.append((index, path))
 
-        identification_offset = min(max(0, resume_completed_units - len(records) * 2), len(records))
-        identification_entries: tuple[tuple[int, Path], ...] = tuple(
-            enumerate(normalized[identification_offset:], start=identification_offset + 1)
-        )
-        identification_jobs: list[tuple[int, Path, IdentificationProcessor, Lock]] = []
-        identification_fingerprint_locks: dict[int, Lock] = {}
-        for index, path in identification_entries:
-            if not _permission_granted(cancellation):
-                return self._result(
-                    normalized,
-                    audited,
-                    fingerprinted,
-                    identified,
-                    deep_researched,
-                    cancelled=True,
-                    audit_reused=audit_reused,
-                    provider_deferred=len(provider_deferred_paths),
+            def fingerprint_finished(
+                finished: int, total: int, units: int = completed_units
+            ) -> None:
+                # A queued path is not a finished fingerprint. Only the ordered
+                # pass below advances the durable checkpoint.
+                _report(
+                    progress,
+                    "Fingerprint",
+                    units,
+                    total_units,
+                    None,
+                    f"Fingerprint stage {finished:,} of {total:,}.",
+                    active=True,
+                    stage_completed=finished,
+                    stage_total=total,
                 )
-            record = self._record(path)
-            needs_identification = bool(
-                record.fingerprint_state is FingerprintState.READY
-                and self._needs_identification(record)
+
+            fingerprint_futures = _run_bounded_rolling_futures(
+                fingerprint_jobs,
+                maximum_workers=_MAX_PARALLEL_FINGERPRINT_TRACKS,
+                thread_name_prefix="fingerprint-track",
+                worker=lambda job: self._fingerprint.fingerprint_file(job[1]),
+                completion_progress=fingerprint_finished,
             )
-            if not needs_identification:
-                continue
-            if not wait_for_provider_recovery and self._provider_is_in_cooldown("MusicBrainz"):
-                provider_deferred_paths.add(path)
+            ready_paths = {
+                path
+                for (_index, path), fingerprint_future in fingerprint_futures
+                if getattr(fingerprint_future.result(), "fingerprint_state", None)
+                is FingerprintState.READY
+            }
+            fingerprinted += len(ready_paths)
+            for index, path in fingerprint_entries:
+                completed_units += 1
+                _report(
+                    progress,
+                    "Fingerprint",
+                    completed_units,
+                    total_units,
+                    path,
+                    f"Fingerprint stage {index:,} of {len(normalized):,}.",
+                )
+
+        identification_offset = min(
+            max(0, resume_completed_units - len(normalized) * 2), len(normalized)
+        )
+        for start in range(identification_offset, len(normalized), _WORK_PAGE):
+            identification_entries: tuple[tuple[int, Path], ...] = tuple(
+                enumerate(normalized[start : start + _WORK_PAGE], start=start + 1)
+            )
+            identification_jobs: list[tuple[int, Path, IdentificationProcessor, Lock]] = []
+            identification_fingerprint_locks: dict[int, Lock] = {}
+            for index, path in identification_entries:
+                if not _permission_granted(cancellation):
+                    return self._result(
+                        normalized,
+                        audited,
+                        fingerprinted,
+                        identified,
+                        deep_researched,
+                        cancelled=True,
+                        audit_reused=audit_reused,
+                        provider_deferred=len(provider_deferred_paths),
+                    )
+                record = self._record(path)
+                needs_identification = bool(
+                    record.fingerprint_state is FingerprintState.READY
+                    and self._needs_identification(record)
+                )
+                if not needs_identification:
+                    continue
+                if not wait_for_provider_recovery and self._provider_is_in_cooldown("MusicBrainz"):
+                    provider_deferred_paths.add(path)
+                    _report(
+                        progress,
+                        "Identify & research",
+                        completed_units,
+                        total_units,
+                        path,
+                        (
+                            "Deferred provider lookup because MusicBrainz is in the shared "
+                            "outage cooldown; durable retry evidence was retained."
+                        ),
+                        active=True,
+                    )
+                    continue
+                processor = self._identification_factory()
+                progress_setter = getattr(processor, "set_progress_callback", None)
+                if callable(progress_setter):
+
+                    def forward_identification_progress(
+                        stage: str,
+                        current_path: Path = path,
+                        outer_completed: int = completed_units,
+                    ) -> None:
+                        _report(
+                            progress,
+                            "Identify & research",
+                            outer_completed,
+                            total_units,
+                            current_path,
+                            str(stage),
+                            active=True,
+                        )
+
+                    progress_setter(forward_identification_progress)
                 _report(
                     progress,
                     "Identify & research",
                     completed_units,
                     total_units,
                     path,
-                    (
-                        "Deferred provider lookup because MusicBrainz is in the shared "
-                        "outage cooldown; durable retry evidence was retained."
-                    ),
+                    f"Queued research for file {index:,} of {len(normalized):,}.",
                     active=True,
                 )
-                continue
-            processor = self._identification_factory()
-            progress_setter = getattr(processor, "set_progress_callback", None)
-            if callable(progress_setter):
+                fingerprint_lock = (
+                    Lock()
+                    if record.current_fingerprint_id is None
+                    else identification_fingerprint_locks.setdefault(
+                        record.current_fingerprint_id,
+                        Lock(),
+                    )
+                )
+                identification_jobs.append((index, path, processor, fingerprint_lock))
 
-                def forward_identification_progress(
-                    stage: str,
-                    current_path: Path = path,
-                    outer_completed: int = completed_units,
-                ) -> None:
-                    _report(
-                        progress,
-                        "Identify & research",
-                        outer_completed,
-                        total_units,
-                        current_path,
-                        str(stage),
-                        active=True,
+            def execute_identification_provider_job(
+                job: tuple[int, Path, IdentificationProcessor, Lock],
+            ) -> IdentificationOutcome | LibraryTrackFailure:
+                # Provider jobs are globally deduplicated by fingerprint. Two files with identical
+                # audio share a narrow lock so the second can reuse the retained evidence.
+                with job[3]:
+                    return isolated_provider_job(
+                        job[2],
+                        job[1],
+                        stage="Identify & research",
                     )
 
-                progress_setter(forward_identification_progress)
-            _report(
-                progress,
-                "Identify & research",
-                completed_units,
-                total_units,
-                path,
-                f"Queued research for file {index:,} of {len(normalized):,}.",
-                active=True,
-            )
-            fingerprint_lock = (
-                Lock()
-                if record.current_fingerprint_id is None
-                else identification_fingerprint_locks.setdefault(
-                    record.current_fingerprint_id,
-                    Lock(),
-                )
-            )
-            identification_jobs.append((index, path, processor, fingerprint_lock))
-
-        def execute_identification_provider_job(
-            job: tuple[int, Path, IdentificationProcessor, Lock],
-        ) -> IdentificationOutcome | LibraryTrackFailure:
-            # Provider jobs are globally deduplicated by fingerprint. Two files with identical
-            # audio must not race the same job from separate resolver runs; the second member can
-            # immediately reuse the first member's retained evidence after this narrow lock.
-            with job[3]:
-                return isolated_provider_job(
-                    job[2],
-                    job[1],
-                    stage="Identify & research",
+            def identification_heartbeat(
+                units: int = completed_units,
+                paths: tuple[Path, ...] = tuple(job[1] for job in identification_jobs),
+            ) -> None:
+                _report(
+                    progress,
+                    "Identify & research",
+                    units,
+                    total_units,
+                    paths[0],
+                    (
+                        "Provider work remains active; the next queued track starts as soon as "
+                        "a lane frees."
+                    ),
+                    active=True,
+                    kind=LANE_QUEUE,
                 )
 
-        identification_futures = _run_bounded_rolling_futures(
-            identification_jobs,
-            maximum_workers=_MAX_PARALLEL_IDENTIFICATION_TRACKS,
-            thread_name_prefix="identification-track",
-            worker=execute_identification_provider_job,
-            heartbeat=lambda: _report(
-                progress,
-                "Identify & research",
-                completed_units,
-                total_units,
-                identification_jobs[0][1],
-                (
-                    "Provider work remains active; the next queued track starts as soon as "
-                    "a lane frees."
-                ),
-                active=True,
-                kind=LANE_QUEUE,
-            ),
-            completion_progress=lambda finished, total: _report(
-                progress,
-                "Identify & research",
-                completed_units,
-                total_units,
-                identification_jobs[min(finished, total - 1)][1],
-                (
-                    f"Identification active · {finished:,} of {total:,} provider track "
-                    "lookups completed."
-                ),
-                active=True,
-                stage_completed=finished,
-                stage_total=total,
-            ),
-        )
-        try:
-            for _job, identification_future in identification_futures:
-                identification_result = identification_future.result()
-                if isinstance(identification_result, LibraryTrackFailure):
-                    record_track_failure(identification_result)
-                else:
-                    self._settle_failure(records_by_path.get(_job[1]), identification_result)
-                    if _carried_written_twin(identification_result):
-                        written_twin_carried += 1
-        except _ProviderRecoveryCancelled:
-            return self._result(
-                normalized,
-                audited,
-                fingerprinted,
-                identified,
-                deep_researched,
-                cancelled=True,
-                audit_reused=audit_reused,
-                provider_deferred=len(provider_deferred_paths),
-                track_failures=track_failures,
-            )
-        identified += len(identification_futures)
-        for index, path in identification_entries:
-            completed_units += 1
-            _report(
-                progress,
-                "Identify & research",
-                completed_units,
-                total_units,
-                path,
-                f"Research stage {index:,} of {len(normalized):,}.",
-            )
+            def identification_completion_progress(
+                finished: int,
+                total: int,
+                units: int = completed_units,
+                paths: tuple[Path, ...] = tuple(job[1] for job in identification_jobs),
+            ) -> None:
+                _report(
+                    progress,
+                    "Identify & research",
+                    units,
+                    total_units,
+                    paths[min(finished, total - 1)],
+                    (
+                        f"Identification active · {finished:,} of {total:,} provider track "
+                        "lookups completed."
+                    ),
+                    active=True,
+                    stage_completed=finished,
+                    stage_total=total,
+                )
 
-        deep_research_offset = min(max(0, resume_completed_units - len(records) * 3), len(records))
-        deep_entries: tuple[tuple[int, Path, InventoryRecord], ...] = tuple(
-            (index, path, self._record(path))
-            for index, path in enumerate(
-                normalized[deep_research_offset:], start=deep_research_offset + 1
+            identification_futures = _run_bounded_rolling_futures(
+                identification_jobs,
+                maximum_workers=_MAX_PARALLEL_IDENTIFICATION_TRACKS,
+                thread_name_prefix="identification-track",
+                worker=execute_identification_provider_job,
+                heartbeat=identification_heartbeat,
+                completion_progress=identification_completion_progress,
             )
-        )
-
-        def needs_deep_research_now(record: InventoryRecord) -> bool:
-            return _research_evidence_ready(record) and (
-                self._needs_deep_research(record)
-                or (retry_due_provider_work and self._needs_due_retry_research(record))
-            )
-
-        deep_work_total = sum(
-            needs_deep_research_now(record) for _index, _path, record in deep_entries
-        )
-        deep_work_completed = 0
-        deep_jobs: list[tuple[int, Path, IdentificationProcessor, Lock]] = []
-        deep_fingerprint_locks: dict[int, Lock] = {}
-        for index, path, record in deep_entries:
-            if not _permission_granted(cancellation):
+            not_identified = 0
+            try:
+                for _job, identification_future in identification_futures:
+                    identification_result = identification_future.result()
+                    if isinstance(identification_result, LibraryTrackFailure):
+                        record_track_failure(identification_result)
+                    else:
+                        if getattr(identification_result, "lookups_off", None):
+                            lookups_off = identification_result.summary
+                            not_identified += 1
+                            continue
+                        self._settle_failure(records_by_path.get(_job[1]), identification_result)
+                        if _carried_written_twin(identification_result):
+                            written_twin_carried += 1
+            except _ProviderRecoveryCancelled:
                 return self._result(
                     normalized,
                     audited,
@@ -1045,153 +1072,223 @@ class LibraryProcessingService:
                     provider_deferred=len(provider_deferred_paths),
                     track_failures=track_failures,
                 )
-            needs_deep_research = needs_deep_research_now(record)
-            if not needs_deep_research:
-                continue
-            if not wait_for_provider_recovery and self._provider_is_in_cooldown("MusicBrainz"):
-                provider_deferred_paths.add(path)
+            identified += len(identification_futures) - not_identified
+            for index, path in identification_entries:
+                completed_units += 1
+                _report(
+                    progress,
+                    "Identify & research",
+                    completed_units,
+                    total_units,
+                    path,
+                    f"Research stage {index:,} of {len(normalized):,}.",
+                )
+
+        deep_research_offset = min(
+            max(0, resume_completed_units - len(normalized) * 3), len(normalized)
+        )
+        for start in range(deep_research_offset, len(normalized), _WORK_PAGE):
+            deep_entries: tuple[tuple[int, Path, InventoryRecord], ...] = tuple(
+                (index, record.path, record)
+                for index, record in enumerate(
+                    self._records(normalized[start : start + _WORK_PAGE]), start=start + 1
+                )
+            )
+
+            def needs_deep_research_now(record: InventoryRecord) -> bool:
+                return _research_evidence_ready(record) and (
+                    self._needs_deep_research(record)
+                    or (retry_due_provider_work and self._needs_due_retry_research(record))
+                )
+
+            deep_work_total = sum(
+                needs_deep_research_now(record) for _index, _path, record in deep_entries
+            )
+            deep_work_completed = 0
+            deep_jobs: list[tuple[int, Path, IdentificationProcessor, Lock]] = []
+            deep_fingerprint_locks: dict[int, Lock] = {}
+            for index, path, record in deep_entries:
+                if not _permission_granted(cancellation):
+                    return self._result(
+                        normalized,
+                        audited,
+                        fingerprinted,
+                        identified,
+                        deep_researched,
+                        cancelled=True,
+                        audit_reused=audit_reused,
+                        provider_deferred=len(provider_deferred_paths),
+                        track_failures=track_failures,
+                    )
+                needs_deep_research = needs_deep_research_now(record)
+                if not needs_deep_research:
+                    continue
+                if not wait_for_provider_recovery and self._provider_is_in_cooldown("MusicBrainz"):
+                    provider_deferred_paths.add(path)
+                    _report(
+                        progress,
+                        "Deep Research",
+                        completed_units,
+                        total_units,
+                        path,
+                        (
+                            "Deferred Deep Research because MusicBrainz is in the shared "
+                            "outage cooldown; the Identify and Deep Research stages share one "
+                            "failure budget."
+                        ),
+                        active=True,
+                        stage_completed=deep_work_completed,
+                        stage_total=deep_work_total,
+                    )
+                    continue
+                processor = self._deep_research_factory()
+                progress_setter = getattr(processor, "set_progress_callback", None)
+                if callable(progress_setter):
+
+                    def forward_deep_progress(
+                        stage: str,
+                        current_path: Path = path,
+                        outer_completed: int = completed_units,
+                        stage_completed_snapshot: int = deep_work_completed,
+                        stage_total_snapshot: int = deep_work_total,
+                    ) -> None:
+                        _report(
+                            progress,
+                            "Deep Research",
+                            outer_completed,
+                            total_units,
+                            current_path,
+                            str(stage),
+                            active=True,
+                            stage_completed=stage_completed_snapshot,
+                            stage_total=stage_total_snapshot,
+                        )
+
+                    progress_setter(forward_deep_progress)
                 _report(
                     progress,
                     "Deep Research",
                     completed_units,
                     total_units,
                     path,
-                    (
-                        "Deferred Deep Research because MusicBrainz is in the shared "
-                        "outage cooldown; the Identify and Deep Research stages share one "
-                        "failure budget."
-                    ),
+                    f"Queued Deep Research for file {index:,} of {len(normalized):,}.",
                     active=True,
                     stage_completed=deep_work_completed,
                     stage_total=deep_work_total,
                 )
-                continue
-            processor = self._deep_research_factory()
-            progress_setter = getattr(processor, "set_progress_callback", None)
-            if callable(progress_setter):
-
-                def forward_deep_progress(
-                    stage: str,
-                    current_path: Path = path,
-                    outer_completed: int = completed_units,
-                    stage_completed_snapshot: int = deep_work_completed,
-                ) -> None:
-                    _report(
-                        progress,
-                        "Deep Research",
-                        outer_completed,
-                        total_units,
-                        current_path,
-                        str(stage),
-                        active=True,
-                        stage_completed=stage_completed_snapshot,
-                        stage_total=deep_work_total,
+                fingerprint_lock = (
+                    Lock()
+                    if record.current_fingerprint_id is None
+                    else deep_fingerprint_locks.setdefault(
+                        record.current_fingerprint_id,
+                        Lock(),
                     )
-
-                progress_setter(forward_deep_progress)
-            _report(
-                progress,
-                "Deep Research",
-                completed_units,
-                total_units,
-                path,
-                f"Queued Deep Research for file {index:,} of {len(normalized):,}.",
-                active=True,
-                stage_completed=deep_work_completed,
-                stage_total=deep_work_total,
-            )
-            fingerprint_lock = (
-                Lock()
-                if record.current_fingerprint_id is None
-                else deep_fingerprint_locks.setdefault(
-                    record.current_fingerprint_id,
-                    Lock(),
                 )
-            )
-            deep_jobs.append((index, path, processor, fingerprint_lock))
+                deep_jobs.append((index, path, processor, fingerprint_lock))
 
-        def execute_deep_provider_job(
-            job: tuple[int, Path, IdentificationProcessor, Lock],
-        ) -> IdentificationOutcome | LibraryTrackFailure:
-            # Exact duplicate audio shares a deduplicated fingerprint row. Serialize only members
-            # of that cohort so the first result becomes reusable evidence for its siblings while
-            # unrelated fingerprints continue through the rolling provider lanes in parallel.
-            with job[3]:
-                return isolated_provider_job(job[2], job[1], stage="Deep Research")
+            def execute_deep_provider_job(
+                job: tuple[int, Path, IdentificationProcessor, Lock],
+            ) -> IdentificationOutcome | LibraryTrackFailure:
+                # Serialize exact duplicates so they can share retained evidence.
+                with job[3]:
+                    return isolated_provider_job(job[2], job[1], stage="Deep Research")
 
-        deep_futures = _run_bounded_rolling_futures(
-            deep_jobs,
-            maximum_workers=self._deep_research_lanes,
-            thread_name_prefix="deep-research-track",
-            worker=execute_deep_provider_job,
-            heartbeat=lambda: _report(
-                progress,
-                "Deep Research",
-                completed_units,
-                total_units,
-                deep_jobs[0][1],
-                "Deep Research remains active; a queued track starts whenever a lane frees.",
-                active=True,
-                stage_completed=deep_work_completed,
-                stage_total=deep_work_total,
-                kind=LANE_QUEUE,
-            ),
-            completion_progress=lambda finished, total: _report(
-                progress,
-                "Deep Research",
-                completed_units,
-                total_units,
-                deep_jobs[min(finished, total - 1)][1],
-                (
-                    f"Deep Research active · {finished:,} of {total:,} provider track "
-                    "lookups completed."
-                ),
-                active=True,
-                stage_completed=finished,
-                stage_total=total,
-            ),
-        )
-        try:
-            for _deep_job, deep_future in deep_futures:
-                deep_outcome = deep_future.result()
-                if isinstance(deep_outcome, LibraryTrackFailure):
-                    record_track_failure(deep_outcome)
-                elif isinstance(deep_outcome, IdentificationOutcome):
-                    self._settle_failure(records_by_path.get(_deep_job[1]), deep_outcome)
-                    deep_limiter_wait_seconds += deep_outcome.limiter_wait_seconds
-                    deep_timeouts += int(deep_outcome.timed_out)
-                    written_twin_carried += int(_carried_written_twin(deep_outcome))
-        except _ProviderRecoveryCancelled:
-            return self._result(
-                normalized,
-                audited,
-                fingerprinted,
-                identified,
-                deep_researched,
-                cancelled=True,
-                audit_reused=audit_reused,
-                provider_deferred=len(provider_deferred_paths),
-                deep_research_limiter_wait_seconds=deep_limiter_wait_seconds,
-                deep_research_timeouts=deep_timeouts,
-                track_failures=track_failures,
-            )
+            def deep_heartbeat(
+                units: int = completed_units,
+                paths: tuple[Path, ...] = tuple(job[1] for job in deep_jobs),
+                deep_done: int = deep_work_completed,
+                deep_total: int = deep_work_total,
+            ) -> None:
+                _report(
+                    progress,
+                    "Deep Research",
+                    units,
+                    total_units,
+                    paths[0],
+                    "Deep Research remains active; a queued track starts whenever a lane frees.",
+                    active=True,
+                    stage_completed=deep_done,
+                    stage_total=deep_total,
+                    kind=LANE_QUEUE,
+                )
 
-        deep_job_paths = {path for (_index, path, _processor, _lock), _future in deep_futures}
-        for index, path, _record in deep_entries:
-            if path in deep_job_paths:
-                deep_researched += 1
-                deep_work_completed += 1
-            completed_units += 1
-            _report(
-                progress,
-                "Deep Research",
-                completed_units,
-                total_units,
-                path,
-                f"Deep Research check {index:,} of {len(normalized):,}.",
-                stage_completed=deep_work_completed,
-                stage_total=deep_work_total,
+            def deep_completion_progress(
+                finished: int,
+                total: int,
+                units: int = completed_units,
+                paths: tuple[Path, ...] = tuple(job[1] for job in deep_jobs),
+            ) -> None:
+                _report(
+                    progress,
+                    "Deep Research",
+                    units,
+                    total_units,
+                    paths[min(finished, total - 1)],
+                    (
+                        f"Deep Research active · {finished:,} of {total:,} provider track "
+                        "lookups completed."
+                    ),
+                    active=True,
+                    stage_completed=finished,
+                    stage_total=total,
+                )
+
+            deep_futures = _run_bounded_rolling_futures(
+                deep_jobs,
+                maximum_workers=self._deep_research_lanes,
+                thread_name_prefix="deep-research-track",
+                worker=execute_deep_provider_job,
+                heartbeat=deep_heartbeat,
+                completion_progress=deep_completion_progress,
             )
+            not_researched: set[Path] = set()
+            try:
+                for _deep_job, deep_future in deep_futures:
+                    deep_outcome = deep_future.result()
+                    if getattr(deep_outcome, "lookups_off", None):
+                        lookups_off = cast(IdentificationOutcome, deep_outcome).summary
+                        not_researched.add(_deep_job[1])
+                        continue
+                    if isinstance(deep_outcome, LibraryTrackFailure):
+                        record_track_failure(deep_outcome)
+                    elif isinstance(deep_outcome, IdentificationOutcome):
+                        self._settle_failure(records_by_path.get(_deep_job[1]), deep_outcome)
+                        deep_limiter_wait_seconds += deep_outcome.limiter_wait_seconds
+                        deep_timeouts += int(deep_outcome.timed_out)
+                        written_twin_carried += int(_carried_written_twin(deep_outcome))
+            except _ProviderRecoveryCancelled:
+                return self._result(
+                    normalized,
+                    audited,
+                    fingerprinted,
+                    identified,
+                    deep_researched,
+                    cancelled=True,
+                    audit_reused=audit_reused,
+                    provider_deferred=len(provider_deferred_paths),
+                    deep_research_limiter_wait_seconds=deep_limiter_wait_seconds,
+                    deep_research_timeouts=deep_timeouts,
+                    track_failures=track_failures,
+                )
+
+            deep_job_paths = {
+                path for (_index, path, _processor, _lock), _future in deep_futures
+            } - not_researched
+            for index, path, _record in deep_entries:
+                if path in deep_job_paths:
+                    deep_researched += 1
+                    deep_work_completed += 1
+                completed_units += 1
+                _report(
+                    progress,
+                    "Deep Research",
+                    completed_units,
+                    total_units,
+                    path,
+                    f"Deep Research check {index:,} of {len(normalized):,}.",
+                    stage_completed=deep_work_completed,
+                    stage_total=deep_work_total,
+                )
 
         reconciled_review_candidates = self._reconcile_stale_review_states(normalized)
         if reconciled_review_candidates:
@@ -1212,133 +1309,61 @@ class LibraryProcessingService:
             if research_artwork and self._artwork_factory is not None
             else None
         )
-        artwork_jobs: list[tuple[int, Path, CandidateRecord, tuple[str, ...]]] = []
-        artwork_offset = min(max(0, resume_completed_units - len(records) * 4), len(records))
-        for index, path in enumerate(normalized[artwork_offset:], start=artwork_offset + 1):
-            if not _permission_granted(cancellation):
-                return self._result(
-                    normalized,
-                    audited,
-                    fingerprinted,
-                    identified,
-                    deep_researched,
-                    cancelled=True,
-                    artwork_researched=artwork_researched,
-                    artwork_candidates=artwork_candidates,
-                    audit_reused=audit_reused,
-                    reconciled_review_candidates=reconciled_review_candidates,
-                    provider_deferred=len(provider_deferred_paths),
-                    deep_research_limiter_wait_seconds=deep_limiter_wait_seconds,
-                    deep_research_timeouts=deep_timeouts,
-                    track_failures=track_failures,
+        artwork_offset = min(max(0, resume_completed_units - len(normalized) * 4), len(normalized))
+        for start in range(artwork_offset, len(normalized), _WORK_PAGE):
+            artwork_jobs: list[tuple[int, Path, CandidateRecord, tuple[str, ...]]] = []
+            for index, path in enumerate(normalized[start : start + _WORK_PAGE], start=start + 1):
+                if not _permission_granted(cancellation):
+                    return self._result(
+                        normalized,
+                        audited,
+                        fingerprinted,
+                        identified,
+                        deep_researched,
+                        cancelled=True,
+                        artwork_researched=artwork_researched,
+                        artwork_candidates=artwork_candidates,
+                        audit_reused=audit_reused,
+                        reconciled_review_candidates=reconciled_review_candidates,
+                        provider_deferred=len(provider_deferred_paths),
+                        deep_research_limiter_wait_seconds=deep_limiter_wait_seconds,
+                        deep_research_timeouts=deep_timeouts,
+                        track_failures=track_failures,
+                    )
+                _report(
+                    progress,
+                    "Artwork",
+                    completed_units,
+                    total_units,
+                    path,
+                    f"Retaining artwork research for file {index:,} of {len(normalized):,}.",
+                    active=True,
                 )
-            _report(
-                progress,
-                "Artwork",
-                completed_units,
-                total_units,
-                path,
-                f"Retaining artwork research for file {index:,} of {len(normalized):,}.",
-                active=True,
-            )
-            record = self._record(path)
-            candidate, alternate_release_ids = self._artwork_context(record)
-            should_research = bool(
-                artwork is not None
-                and candidate is not None
-                and candidate.artist
-                and (candidate.album or candidate.title)
-                and (record.artwork_count == 0 or _text_differs(record.album, candidate.album))
-                # 0.7.36: a written twin's proposal carries the twin's own cover, if any.
-                and getattr(candidate, "provider", None) != WRITTEN_TWIN_PROVIDER
-            )
-            if should_research and artwork is not None and candidate is not None:
-                artwork_researched += 1
-                artwork_jobs.append((index, path, candidate, alternate_release_ids))
-                continue
-            completed_units += 1
-            _report(
-                progress,
-                "Artwork",
-                completed_units,
-                total_units,
-                path,
-                f"Artwork check {index:,} of {len(normalized):,} needed no provider lookup.",
-            )
-
-        if artwork is not None and artwork_jobs:
-            _report(
-                progress,
-                "Artwork",
-                completed_units,
-                total_units,
-                artwork_jobs[0][1],
-                f"Researching {len(artwork_jobs):,} album cover(s) through rolling lanes.",
-                active=True,
-            )
-            artwork_futures = _run_bounded_rolling_futures(
-                artwork_jobs,
-                maximum_workers=_MAX_PARALLEL_ARTWORK_TRACKS,
-                thread_name_prefix="artwork-track",
-                worker=lambda job: artwork.discover(
-                    job[2].provider_release_id,
-                    artist=job[2].artist,
-                    album=job[2].album,
-                    title=job[2].title,
-                    context_id=job[2].id,
-                    release_group_id=job[2].release_group_id,
-                    source_path=job[1],
-                    alternate_release_ids=job[3],
-                    is_cancelled=cancellation.is_cancelled,
-                    load_previews=False,
-                ),
-                heartbeat=lambda: _report(
-                    progress,
-                    "Artwork",
-                    completed_units,
-                    total_units,
-                    artwork_jobs[0][1],
-                    "Artwork lookup remains active; a queued album starts whenever a lane frees.",
-                    active=True,
-                ),
-                completion_progress=lambda finished, total: _report(
-                    progress,
-                    "Artwork",
-                    completed_units,
-                    total_units,
-                    artwork_jobs[min(finished, total - 1)][1],
-                    (
-                        f"Artwork lookup active · {finished:,} of {total:,} album "
-                        "searches completed."
-                    ),
-                    active=True,
-                    stage_completed=finished,
-                    stage_total=total,
-                ),
-            )
-            for (index, path, _candidate, _alternate_ids), artwork_future in artwork_futures:
-                try:
-                    discovery = artwork_future.result()
-                except (OSError, RuntimeError, ValueError):
-                    if cancellation.is_cancelled():
-                        return self._result(
-                            normalized,
-                            audited,
-                            fingerprinted,
-                            identified,
-                            deep_researched,
-                            cancelled=True,
-                            artwork_researched=artwork_researched,
-                            artwork_candidates=artwork_candidates,
-                            audit_reused=audit_reused,
-                            reconciled_review_candidates=reconciled_review_candidates,
-                            provider_deferred=len(provider_deferred_paths),
-                            deep_research_limiter_wait_seconds=deep_limiter_wait_seconds,
-                            deep_research_timeouts=deep_timeouts,
-                            track_failures=track_failures,
-                        )
-                else:
-                    artwork_candidates += len(discovery.candidates)
+                record = self._record(path)
+                candidate, alternate_release_ids = (
+                    self._artwork_context(record) if artwork is not None else (None, ())
+                )
+                should_research = bool(
+                    artwork is not None
+                    and candidate is not None
+                    and candidate.artist
+                    and (candidate.album or candidate.title)
+                    and (record.artwork_count == 0 or _text_differs(record.album, candidate.album))
+                    # 0.7.36: a written twin's proposal carries the twin's own cover, if any.
+                    and getattr(candidate, "provider", None) != WRITTEN_TWIN_PROVIDER
+                )
+                if (
+                    should_research
+                    and artwork is not None
+                    and (switched_off := getattr(artwork, "lookups_off", lambda: None)())
+                    is not None
+                ):
+                    lookups_off = switched_off
+                    should_research = False
+                if should_research and artwork is not None and candidate is not None:
+                    artwork_researched += 1
+                    artwork_jobs.append((index, path, candidate, alternate_release_ids))
+                    continue
                 completed_units += 1
                 _report(
                     progress,
@@ -1346,8 +1371,107 @@ class LibraryProcessingService:
                     completed_units,
                     total_units,
                     path,
-                    f"Artwork research retained {index:,} of {len(normalized):,}.",
+                    f"Artwork check {index:,} of {len(normalized):,} needed no provider lookup.",
                 )
+
+            if artwork is not None and artwork_jobs:
+                _report(
+                    progress,
+                    "Artwork",
+                    completed_units,
+                    total_units,
+                    artwork_jobs[0][1],
+                    f"Researching {len(artwork_jobs):,} album cover(s) through rolling lanes.",
+                    active=True,
+                )
+
+                def artwork_heartbeat(
+                    units: int = completed_units,
+                    paths: tuple[Path, ...] = tuple(job[1] for job in artwork_jobs),
+                ) -> None:
+                    _report(
+                        progress,
+                        "Artwork",
+                        units,
+                        total_units,
+                        paths[0],
+                        "Artwork lookup remains active; a queued album starts whenever "
+                        "a lane frees.",
+                        active=True,
+                    )
+
+                def artwork_completion_progress(
+                    finished: int,
+                    total: int,
+                    units: int = completed_units,
+                    paths: tuple[Path, ...] = tuple(job[1] for job in artwork_jobs),
+                ) -> None:
+                    _report(
+                        progress,
+                        "Artwork",
+                        units,
+                        total_units,
+                        paths[min(finished, total - 1)],
+                        (
+                            f"Artwork lookup active · {finished:,} of {total:,} album "
+                            "searches completed."
+                        ),
+                        active=True,
+                        stage_completed=finished,
+                        stage_total=total,
+                    )
+
+                artwork_futures = _run_bounded_rolling_futures(
+                    artwork_jobs,
+                    maximum_workers=_MAX_PARALLEL_ARTWORK_TRACKS,
+                    thread_name_prefix="artwork-track",
+                    worker=lambda job: artwork.discover(
+                        job[2].provider_release_id,
+                        artist=job[2].artist,
+                        album=job[2].album,
+                        title=job[2].title,
+                        context_id=job[2].id,
+                        release_group_id=job[2].release_group_id,
+                        source_path=job[1],
+                        alternate_release_ids=job[3],
+                        is_cancelled=cancellation.is_cancelled,
+                        load_previews=False,
+                    ),
+                    heartbeat=artwork_heartbeat,
+                    completion_progress=artwork_completion_progress,
+                )
+                for (index, path, _candidate, _alternate_ids), artwork_future in artwork_futures:
+                    try:
+                        discovery = artwork_future.result()
+                    except (OSError, RuntimeError, ValueError):
+                        if cancellation.is_cancelled():
+                            return self._result(
+                                normalized,
+                                audited,
+                                fingerprinted,
+                                identified,
+                                deep_researched,
+                                cancelled=True,
+                                artwork_researched=artwork_researched,
+                                artwork_candidates=artwork_candidates,
+                                audit_reused=audit_reused,
+                                reconciled_review_candidates=reconciled_review_candidates,
+                                provider_deferred=len(provider_deferred_paths),
+                                deep_research_limiter_wait_seconds=deep_limiter_wait_seconds,
+                                deep_research_timeouts=deep_timeouts,
+                                track_failures=track_failures,
+                            )
+                    else:
+                        artwork_candidates += len(discovery.candidates)
+                    completed_units += 1
+                    _report(
+                        progress,
+                        "Artwork",
+                        completed_units,
+                        total_units,
+                        path,
+                        f"Artwork research retained {index:,} of {len(normalized):,}.",
+                    )
 
         return self._result(
             normalized,
@@ -1365,6 +1489,7 @@ class LibraryProcessingService:
             deep_research_timeouts=deep_timeouts,
             track_failures=track_failures,
             written_twin_carried=written_twin_carried,
+            lookups_off=lookups_off,
         )
 
     def _provider_is_in_cooldown(self, provider: str) -> bool:
@@ -1441,7 +1566,7 @@ class LibraryProcessingService:
         """
 
         due: dict[Path, str | None] = {}
-        for record in self._records(paths):
+        for record in (row for part in batched(paths, _WORK_PAGE) for row in self._records(part)):
             reason: str | None = None
             if self._fingerprint_due(record):
                 reason = "fingerprint"
@@ -1974,7 +2099,7 @@ class LibraryProcessingService:
         created = latest if latest.tzinfo is not None else latest.replace(tzinfo=UTC)
         return created < self._album_rules_first_seen
 
-    def _remember_failure(self, record: InventoryRecord | None, reason: str) -> None:
+    def _remember_failure(self, record: _FailureSource | None, reason: str) -> None:
         """Remember a failed research (0.8.37, limitation FA-9); a memory that cannot be
         written never stops the batch."""
 
@@ -1985,7 +2110,7 @@ class LibraryProcessingService:
         except Exception:  # the memory is advice; the failure itself is already recorded
             return
 
-    def _settle_failure(self, record: InventoryRecord | None, outcome: object) -> None:
+    def _settle_failure(self, record: _FailureSource | None, outcome: object) -> None:
         """A research outcome of a track that had failed before: a failure is remembered, any
         other outcome forgets the earlier failures (0.8.37, limitation FA-9)."""
 
@@ -2105,10 +2230,27 @@ class LibraryProcessingService:
         deep_research_timeouts: int = 0,
         track_failures: Sequence[LibraryTrackFailure] = (),
         written_twin_carried: int = 0,
+        lookups_off: str | None = None,
     ) -> LibraryProcessingResult:
-        records = self._records(paths)
+        required = unresolved = blocked = 0
+        for part in batched(paths, _WORK_PAGE):
+            if cancelled:
+                break
+            for record in self._records(part):
+                required += record.review_state is ReviewState.REQUIRED
+                unresolved += record.identification_state in {
+                    IdentificationState.AMBIGUOUS,
+                    IdentificationState.UNRESOLVED,
+                }
+                blocked += record.fingerprint_state in {
+                    FingerprintState.BLOCKED,
+                    FingerprintState.FAILED,
+                } or record.identification_state in {
+                    IdentificationState.BLOCKED,
+                    IdentificationState.FAILED,
+                }
         return LibraryProcessingResult(
-            requested=len(records),
+            requested=len(paths),
             audited=audited,
             fingerprinted=fingerprinted,
             identified=identified,
@@ -2123,20 +2265,10 @@ class LibraryProcessingService:
             failed_tracks=len(track_failures),
             track_failures=tuple(track_failures),
             written_twin_carried=written_twin_carried,
-            review_candidates=sum(
-                record.review_state is ReviewState.REQUIRED for record in records
-            ),
-            unresolved=sum(
-                record.identification_state
-                in {IdentificationState.AMBIGUOUS, IdentificationState.UNRESOLVED}
-                for record in records
-            ),
-            blocked_or_failed=sum(
-                record.fingerprint_state in {FingerprintState.BLOCKED, FingerprintState.FAILED}
-                or record.identification_state
-                in {IdentificationState.BLOCKED, IdentificationState.FAILED}
-                for record in records
-            ),
+            lookups_off=lookups_off,
+            review_candidates=required,
+            unresolved=unresolved,
+            blocked_or_failed=blocked,
             cancelled=cancelled,
         )
 

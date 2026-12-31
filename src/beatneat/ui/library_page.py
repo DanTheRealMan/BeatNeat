@@ -17,7 +17,6 @@ The Cancel button every job shares stays on the window. Nothing here writes a me
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from contextvars import copy_context
@@ -116,6 +115,7 @@ from beatneat.messages import (
     inline_field,
     viewing_draft,
 )
+from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import ask_at_click, set_action_blocker
 from beatneat.ui.albums_controller import AlbumsController, AlbumsHost, AlbumThumbnails
@@ -152,6 +152,7 @@ from beatneat.ui.library_workspace import (
 )
 from beatneat.ui.mixed_covers_flow import window_host as mixed_covers_host  # 0.8.17
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.notices import show_notice
 from beatneat.ui.recognition_evidence import AUDD_EVIDENCE_LABEL, recognition_evidence_text
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import (
@@ -434,6 +435,9 @@ class LibraryPage(WindowController):
         # 0.8.64: the last opening's sequence per chart (an older one never lands after it).
         self._drill_sequences: dict[str, int] = {}
         self._custom_details_runner = TaskRunner(self)
+        self._tag_undo_reader = TaskRunner(self)
+        self._tag_undo_reader.succeeded.connect(self._undo_tag_entry)
+        self._tag_undo_reader.failed.connect(self._tag_undo_failed)
         self._custom_details_runner.succeeded.connect(self._show_custom_details)
         self._custom_details_runner.failed.connect(self._custom_details_failed)
         self._custom_details: _CustomDetailsRead | None = None
@@ -598,6 +602,7 @@ class LibraryPage(WindowController):
         self.inventory_filter_count = workspace.inventory_filter_count
         self.background_queue_status: QLabel = workspace.background_queue_status
         self.full_auto_decision_panel: FullAutoDecisionPanel = workspace.full_auto_panel
+        workspace.show_auto.clicked.connect(self._window.full_auto_controller.show_previous)
         remember_table_layout(
             self.full_auto_decision_panel.queue_table,
             self._window._session_factory,
@@ -731,8 +736,15 @@ class LibraryPage(WindowController):
         # selected, arming Move to the Recycle Bin on a track nobody picked). No reload selects
         # the first row by itself any more.
         self.inventory_table.set_auto_initial_selection(False)
-        self._kept_inventory_selection: tuple[frozenset[str], str | None] = (frozenset(), None)
-        self._keep_selection_on_reset = False
+        self._kept_inventory_selection: dict[Path, int] = {}
+        self._kept_current: Path | None = None
+        self._keep_selection_on_reset: Literal["filter", "tool"] | None = None
+        model.rowsInserted.connect(self._restore_inventory_rows)
+        self.inventory_table.selectionModel().selectionChanged.connect(
+            self._forget_inventory_selection
+        )
+        workspace.selection_cleared.connect(self._forget_inventory_selection)
+        self.inventory_header.toggled_all.connect(self._forget_inventory_selection)
         self._window.inventory_model.modelAboutToBeReset.connect(self._remember_inventory_selection)
         self._window.inventory_model.modelReset.connect(self._restore_inventory_selection)
         self.inventory_search_box.textChanged.connect(self._inventory_search_typed)
@@ -780,6 +792,9 @@ class LibraryPage(WindowController):
         ):
             signal.connect(self.refresh_library_roots)
         self.refresh_library_roots()
+        self.full_auto_decision_panel.run_undo_button.clicked.connect(
+            self._window.full_auto_controller.undo_run
+        )
         self.full_auto_decision_panel.pause_requested.connect(
             self._window.full_auto_controller.pause_full_auto_processing
         )
@@ -797,6 +812,9 @@ class LibraryPage(WindowController):
         )
         self.full_auto_decision_panel.setup_requested.connect(
             self._window.full_auto_controller.open_full_auto_setup
+        )
+        self.full_auto_decision_panel.preview_button.clicked.connect(
+            self._window.full_auto_controller.start_full_auto_processing
         )
         self.refresh_inventory_filter_count()
         self._window.library_actions_controller.update_scope_actions()
@@ -840,6 +858,7 @@ class LibraryPage(WindowController):
         if self._recognition_evidence_runner is not None:
             self._recognition_evidence_runner.discard()
         self._custom_details_runner.discard()
+        self._tag_undo_reader.leave_read()
         if self._custom_tag_job is not None:
             self._custom_tag_job.shutdown()
         if self._whole_rename is not None:
@@ -896,7 +915,7 @@ class LibraryPage(WindowController):
         self._window.library_workspace.show_library_view("albums")
         self._window.albums_controller.remember_view("albums")
         if album_filter is not None:
-            self._window.albums_controller.set_filter(album_filter)
+            self._window.albums_controller.set_filter(album_filter, from_result=True)
         self._window.albums_controller.on_shown()
         self._window.albums_view.current_view().setFocus()
 
@@ -927,7 +946,7 @@ class LibraryPage(WindowController):
         all of them selected: the right-click menus' Show in Library (0.8.21), where every
         Library action is one right-click away. Clear filters shows every track again."""
 
-        chosen = tuple(str(path) for path in paths[:500])
+        chosen = tuple(str(path) for path in paths)
         if not chosen:
             return
         self._window.assistant_hooks.show_assistant_tracks_in_library(chosen, label)
@@ -1034,7 +1053,8 @@ class LibraryPage(WindowController):
         selection = self.inventory_table.selectionModel()
         before = selection.selection()
         generation = window.inventory_model.generation
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             window,
             "Edit tags",
             "The tag editor is off. Turn it on?\n\n"
@@ -1074,7 +1094,9 @@ class LibraryPage(WindowController):
     def open_whole_rename(self) -> None:
         self.show_whole_rename()
 
-    def show_whole_rename(self, resume: RunCard | None = None) -> bool:
+    def show_whole_rename(
+        self, resume: RunCard | None = None, *, selected: tuple[Path, ...] | None = None
+    ) -> bool:
         from beatneat.ui.whole_rename_dialog import WholeRenameDialog
 
         window = self._window
@@ -1090,8 +1112,10 @@ class LibraryPage(WindowController):
                 dialog.changed.connect(self._after_whole_rename)
             if resume is not None:
                 started = dialog.continue_saved(resume)
+            elif selected is not None:
+                dialog.begin_selection(selected)
             elif not dialog.isVisible() and not dialog.unseen:
-                dialog.begin()
+                dialog.begin_selection(None)
         dialog.unseen = False
         dialog.show()
         dialog.raise_()
@@ -1107,8 +1131,12 @@ class LibraryPage(WindowController):
 
     @Slot()
     def open_tag_editor(self) -> None:
+        from threading import Event
+
         from beatneat.automation.tag_editor import MAX_TAG_BATCH
+        from beatneat.ui.service_task import Progress
         from beatneat.ui.tag_editor_dialog import NAME_MATCH_SAMPLE, TagEditorDialog
+        from beatneat.ui.tag_form import Common, read_selection
 
         window = self._window
         settings = window._user_settings
@@ -1145,9 +1173,33 @@ class LibraryPage(WindowController):
             if len(tracks) != count:
                 window.status_label.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
                 return
+        sessions = window._session_factory
+
+        def records(ids: Sequence[int]) -> dict[int, InventoryRecord]:
+            with sessions() as session:
+                return InventoryRepository(session).get_by_ids(ids)
+
+        def read(progress: Progress, cancel: Event) -> Common:
+            listed = tracks if tracks is not None else source()
+            if len(listed) != count:
+                raise ValueError(msg.LIBRARY_EDIT_SELECTION())
+            return read_selection(listed, records, progress, cancel)
+
+        setup = None
+        if not settings.backup_directory:
+            setup = (
+                msg.LIBRARY_EDIT_RECOVERY(),
+                msg.LIBRARY_EDIT_SETTINGS(),
+                lambda: window._open_documented_setting("safety", "backupDirectoryEdit"),
+            )
         dialog = TagEditorDialog(
             tracks if tracks is not None else (),
             window.tools_wiring._tool_workflow_service,
+            read_form=read,
+            rescan=window.scan_controller.start_scan,
+            setup=setup,
+            open_recovery=lambda control: window._open_documented_setting("safety", control),
+            completed=self.tag_edit_finished,
             track_source=None if tracks is not None else source,
             track_count=count,
             custom_fields=settings.tag_editor_custom_fields,
@@ -1167,6 +1219,59 @@ class LibraryPage(WindowController):
         dialog.changed.connect(self._after_tag_write)
         dialog.exec()
         dialog.deleteLater()
+
+    def tag_edit_finished(self, result: dict[str, Any]) -> None:
+        count = int(result["written"])
+        if not count:
+            return
+        window = self._window
+        title = msg.LIBRARY_EDIT_DONE_ONE() if count == 1 else msg.LIBRARY_EDIT_DONE(n=count)
+        operation = str(result.get("operation_id") or "")
+        left = int(result.get("left_out_count") or 0)
+        window.status_label.setText(title)
+        window.shell.announce(
+            title,
+            detail=msg.LIBRARY_EDIT_LEFT(n=left) if left else "",
+            undo=partial(self._lookup_tag_undo, operation) if operation else None,
+            view=partial(window.activity_controller.focus_operation, operation)
+            if operation
+            else None,
+        )
+
+    def _lookup_tag_undo(self, operation: str) -> None:
+        """Use Activity's actual entry, including its group Undo. Never target the last write."""
+        from beatneat.application.activity_feed import ActivityEntry, read_activity
+
+        sessions = self._window._session_factory
+
+        def match(entry: ActivityEntry) -> bool:
+            return operation in entry.operation_ids and entry.undo_operation == "library.tags.undo"
+
+        def lookup(_progress: object) -> ActivityEntry | None:
+            feed = read_activity(sessions, offset=0, focus=match)
+            return next((entry for entry in feed.entries if match(entry)), None)
+
+        self._window.status_label.setText(msg.LIBRARY_EDIT_UNDO_WAIT())
+
+        def start() -> None:
+            self._tag_undo_reader.start(operation, lookup)
+
+        self._tag_undo_reader.replace_when_idle(start)
+
+    def _undo_tag_entry(self, operation: str, result: object) -> None:
+        from beatneat.application.activity_feed import ActivityEntry
+
+        entry = cast("ActivityEntry | None", result)
+        activity = self._window.activity_controller
+        if entry is not None and activity.can_undo(entry):
+            self._window.status_label.clear()
+            activity.undo(entry)
+        else:
+            self._tag_undo_failed(operation, "")
+
+    def _tag_undo_failed(self, operation: str, _message: str) -> None:
+        self._window.status_label.setText(msg.LIBRARY_EDIT_UNDO_MISSING())
+        self._window.activity_controller.focus_operation(operation)
 
     def _album_text_records(self, action: str, retry: Callable[[], None]) -> list[Any] | None:
         """The selected songs' records for Paste a track list or Copy album details (0.9.8),
@@ -1471,6 +1576,7 @@ class LibraryPage(WindowController):
 
         if self._window._defer_startup_work:
             self._filter_typing.start()
+            self.refresh_inventory_filter_count()
             return
         self.apply_inventory_filters()
 
@@ -1517,8 +1623,10 @@ class LibraryPage(WindowController):
             formats=self._inventory_formats(),
             browse=self._track_browse(),
         )
-        self._keep_selection_on_reset = True
+        self._keep_selection_on_reset = "filter"
         self._window.inventory_model.set_filter(inventory_filter)
+        if not (self._window.inventory_model.reloading or self.inventory_table.isEnabled()):
+            self.refresh_inventory_filter_count()  # the rows are here, and it still says Reading
         # 0.8.34: in the desktop application the rows arrive from a worker; the rows on screen
         # stay until then, and these steps run on the newest filter's rows.
         self._window.inventory_model.when_reloaded(self._after_filter_reload)
@@ -1571,6 +1679,14 @@ class LibraryPage(WindowController):
         ):
             self.apply_inventory_filters()
 
+    def reload_after_tool_write(self) -> None:
+        """Keep checked source paths that survive a tool's write or its Undo."""
+        actions = self._window.library_actions_controller
+        actions.prepare_tool_reload()
+        self._keep_selection_on_reset = "tool"
+        self._window.inventory_model.reload()
+        self._window.inventory_model.when_reloaded(actions.check_tool_reload)
+
     def _after_filter_reload(self) -> None:
         # 0.8.36 (U-15): the selection was kept or cleared when the rows arrived
         # (``_restore_inventory_selection``); the first match is no longer selected.
@@ -1578,59 +1694,63 @@ class LibraryPage(WindowController):
         self._window.library_actions_controller.update_library_actions()
 
     @Slot()
-    def _remember_inventory_selection(self) -> None:
-        """The selected tracks' paths (and the current one's) before a filter's rows replace
-        the rows shown."""
+    def _forget_inventory_selection(self) -> None:
+        self._kept_inventory_selection = {}
+        self._kept_current = None
 
+    @Slot()
+    def _remember_inventory_selection(self) -> None:
+        """Remember the ticks just before a filter or a tool replaces the rows."""
+        if self._keep_selection_on_reset != "tool":
+            self._forget_inventory_selection()
         if not self._keep_selection_on_reset:
-            self._kept_inventory_selection = (frozenset(), None)
             return
-        self._keep_selection_on_reset = False
         model = self._window.inventory_model
         selection = self.inventory_table.selectionModel()
-        keys: set[str] = set()
         for index in selection.selectedRows():
             with suppress(IndexError):
-                keys.add(os.path.normcase(model.record_at(index.row()).path))
-        current: str | None = None
-        current_index = selection.currentIndex()
-        if keys and current_index.isValid():
+                record = model.record_at(index.row())
+                self._kept_inventory_selection[record.path] = record.id
+        current = selection.currentIndex()
+        if current.isValid() and self._kept_inventory_selection:
             with suppress(IndexError):
-                current = os.path.normcase(model.record_at(current_index.row()).path)
-        self._kept_inventory_selection = (frozenset(keys), current)
+                self._kept_current = model.record_at(current.row()).path
 
     @Slot()
     def _restore_inventory_selection(self) -> None:
-        """Select again the remembered tracks that are among the new rows (none otherwise)."""
+        self._restore_inventory_rows(None, 0, self._window.inventory_model.rowCount() - 1)
+        if self._keep_selection_on_reset != "tool":
+            self._forget_inventory_selection()
+        self._keep_selection_on_reset = None
 
-        keys, current = self._kept_inventory_selection
-        self._kept_inventory_selection = (frozenset(), None)
+    def _restore_inventory_rows(self, _parent: object, first: int, last: int) -> None:
+        """Match only songs still present. Later pages follow a tool refresh until a new choice."""
+        keys, current = self._kept_inventory_selection, self._kept_current
         if not keys or self._window._inventory_select_all_pending:
             return
         model = self._window.inventory_model
-        rows = [
-            row
-            for row in range(model.rowCount())
-            if os.path.normcase(model.record_at(row).path) in keys
-        ]
-        if not rows:
-            return
-        selection_model = self.inventory_table.selectionModel()
         chosen = QItemSelection()
-        for row in rows:
-            chosen.select(model.index(row, 0), model.index(row, model.columnCount() - 1))
-        selection_model.select(
-            chosen,
-            QItemSelectionModel.SelectionFlag.ClearAndSelect
-            | QItemSelectionModel.SelectionFlag.Rows,
-        )
-        current_row = next(
-            (row for row in rows if os.path.normcase(model.record_at(row).path) == current),
-            rows[0],
-        )
-        selection_model.setCurrentIndex(
-            model.index(current_row, 0), QItemSelectionModel.SelectionFlag.NoUpdate
-        )
+        focus = None
+        for row in range(first, last + 1):
+            record = model.record_at(row)
+            if keys.pop(record.path, None) == record.id:
+                chosen.select(model.index(row, 0), model.index(row, model.columnCount() - 1))
+                if focus is None or record.path == current:
+                    focus = model.index(row, 0)
+        if focus is not None:
+            selection = self.inventory_table.selectionModel()
+            flags = QItemSelectionModel.SelectionFlag
+            selection.select(chosen, flags.Select | flags.Rows)
+            if (
+                not selection.currentIndex().isValid()
+                or current == model.record_at(focus.row()).path
+            ):
+                selection.setCurrentIndex(focus, flags.NoUpdate)
+        # Our own selectionChanged also cleared the saved ticks. Keep only those yet to load.
+        if keys and model.canFetchMore():
+            self._kept_inventory_selection, self._kept_current = keys, current
+        else:
+            self._forget_inventory_selection()
 
     def _restore_active_inventory_stages(self) -> None:
         """Reapply live worker state immediately after a filter-driven model reset."""
@@ -1639,7 +1759,7 @@ class LibraryPage(WindowController):
             self._window.library_processing_controller._library_processing_current_stage.casefold()
         )
         column, label = (
-            (3, "Auditing…")
+            (3, "Checking…")
             if stage == "audit"
             else (4, "Fingerprinting…")
             if stage == "fingerprint"
@@ -1870,8 +1990,15 @@ class LibraryPage(WindowController):
             ),
         )
         model = self._window.inventory_model
-        if model.reloading and model.rowCount() == 0:
-            self.inventory_filter_count.setText(words.LIBRARY_LOADING())
+        typing = getattr(self, "_filter_typing", None)
+        reading = model.reloading or (typing is not None and typing.isActive())
+        self.inventory_table.setEnabled(not reading)
+        self.inventory_filter_count.setEnabled(not reading)
+        if reading:
+            text = msg.LIBRARY_READING() if model.rowCount() else words.LIBRARY_LOADING()
+            self.inventory_filter_count.setText(text)
+            self.inventory_filter_count.setAccessibleDescription(text)
+            self._window.library_workspace.set_track_view_counts(None)
             self._window.library_workspace.inventory_paging_hint.clear()
             return
         counted = self._complete_total(unfiltered_scope)
@@ -2154,7 +2281,7 @@ class LibraryPage(WindowController):
         )
 
     def show_paths_in_review(
-        self, selected: tuple[Path, ...], *, proposals_wait: bool = False
+        self, selected: tuple[Path, ...], *, proposals_wait: bool = False, research: bool = False
     ) -> None:
         """Open Review with these tracks' proposals selected (the Library, an album, a tool).
         ``proposals_wait``: the caller knows that each of them has one."""
@@ -2162,10 +2289,10 @@ class LibraryPage(WindowController):
         paths = tuple(Path(path).absolute() for path in selected)
         if not paths:
             return
-        if getattr(self._window, "_review_state_filter", "all") != "all":
-            self._window._review_state_filter = "all"
-            self._window.review_workspace.filter_chips.set_current("all")
-            self._window.review_queue_controller.show_review_filter_change()
+        if research:
+            self._window.review_queue_controller.show_research(paths)
+        elif getattr(self._window, "_review_state_filter", "all") != "all":
+            self._window.review_queue_controller.set_review_state_filter("all")
         self._window.navigation.setCurrentRow(Workspace.REVIEW)
         self._select_in_review(paths, proposals_wait, reads=_REVIEW_READS)
         self._window.review_page.review_table.setFocus()
@@ -2190,14 +2317,19 @@ class LibraryPage(WindowController):
             return
         found = frozenset(wanted)
         absent = tuple(path for path in paths if path not in found)
-        if reads and (proposals_wait or self._waits_in_review(absent)):
+        # Above the incremental refresh size, do one full background refresh.
+        # A synchronous database probe here would block the window.
+        full_read = len(absent) > MAX_ROWS
+        if reads and (full_read or proposals_wait or self._waits_in_review(absent)):
             status.setText(words.HANDOFF_READING())
             queue.reload_review_queue(
                 # The first read of the queue still runs: it brings these rows too.
                 after_write=bool(self._window._review_items),
                 changed_paths=absent,
                 follow_saved_covers=False,
-                then=partial(self._select_in_review, paths, proposals_wait, reads - 1),
+                then=partial(
+                    self._select_in_review, paths, proposals_wait, 0 if full_read else reads - 1
+                ),
             )
             return
         status.setText(
@@ -2208,8 +2340,6 @@ class LibraryPage(WindowController):
         """Whether Review would show a proposal of one of these tracks, as stored now. A whole
         library is not asked about."""
 
-        if len(paths) > MAX_ROWS:
-            return False
         with self._window._session_factory() as session:
             return review_shows_any(session, paths)
 
@@ -3076,7 +3206,10 @@ class LibraryPage(WindowController):
         # 0.8.58: Review's Identify more… names the tracks ready for provider lookup.
         self._window.review_workspace.set_identify_count(counts.ready_to_identify)
         # 0.8.4 (part B): Home's next step and the rail's Review count share these counts.
-        self._window.home_workspace.set_pipeline_counts(counts)
+        self._window.home_workspace.set_lookup_ready(self._window._provider_settings_ready())
+        self._window.home_workspace.set_pipeline_counts(
+            replace(counts, approved=self._window.review_queue_controller.apply_count)
+        )
         # 0.8.5: a proposal waits until it is decided and, once approved, until it is written.
         self._window.review_queue_controller.show_review_rail_count_for_scope(
             scope_roots, scope_files

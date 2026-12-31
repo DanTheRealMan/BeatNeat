@@ -18,6 +18,7 @@ from beatneat.application.write_readiness import (
 from beatneat.db.filename_evidence import UNREADABLE
 from beatneat.domain.pipeline import PROPOSAL_CHECK_PENDING, PROPOSAL_CHECK_REASONS
 from beatneat.messages import display_number, load_catalog, using_catalog
+from beatneat.ui.cover_only_run import refusal_words
 from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
 from beatneat.ui.inventory_table_model import InventoryTableModel
 from beatneat.ui.review_album_dialog import ReviewAlbumDialog
@@ -92,6 +93,9 @@ def test_album_and_reviewer_refusals_keep_the_path_and_the_source(
     qtbot.addWidget(status)
     panel = SimpleNamespace(status=status, refresh=Mock(), decisions_changed=Mock())
     with using_catalog(load_catalog(language)):
+        reason = "The file changed since the last scan. Scan it, then check again."
+        shown = refusal_words(ValueError(f"{_FILE}: {reason}"))
+        assert _FILE in shown and reason not in shown
         for reason in (
             "The song moved. Review it again.",
             "The proposal changed. Review the song again.",

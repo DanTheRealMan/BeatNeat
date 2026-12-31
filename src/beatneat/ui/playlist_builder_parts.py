@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from beatneat.domain.playlist_recipe_fields import PLAYLIST_FIELD_LABELS
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
+from beatneat.ui.notices import show_notice
 from beatneat.ui.playlist_rule_rows import field_label
 from beatneat.ui.setting_info import INFO_BUTTON_SIZE
 
@@ -263,11 +264,16 @@ class PlaylistDestination(QWidget):
             self.buttons[value] = button
         column.addWidget(self.buttons[TO_NEW])
         column.addWidget(self.buttons[TO_EXISTING])
+        self._smart: set[str] = set()
+        self.existing_note = note()
+        column.addWidget(self.existing_note)
         self.playlist = shrinking(QComboBox())
         self.playlist.setAccessibleName(words.RECIPE_EDITOR_DESTINATION())
         self.playlist.setPlaceholderText(words.PLEX_PLAYLISTS_CHOOSE_PLAYLIST())
         column.addWidget(self.playlist)
         column.addWidget(self.buttons[TO_FILE])
+        self.file_settings = QPushButton(words.PLEX_PLAYLISTS_TO_FILE_WHY())
+        column.addWidget(self.file_settings)
         self.file_row = QWidget()
         line = QHBoxLayout(self.file_row)
         line.setContentsMargins(0, 0, 0, 0)
@@ -284,6 +290,8 @@ class PlaylistDestination(QWidget):
         self.name_label = note()
         column.addWidget(self.name_label)
         self.name = QLineEdit()
+        self._follow_destination = True
+        self.name.textEdited.connect(self._name_edited)
         self.name.setMaxLength(120)
         self.name_label.setBuddy(self.name)
         column.addWidget(self.name)
@@ -310,8 +318,18 @@ class PlaylistDestination(QWidget):
         self._titles = {str(row["rating_key"]): str(row["title"]) for row in targets}
         self.playlist.blockSignals(True)
         self.playlist.clear()
+        self._smart = {str(row["rating_key"]) for row in targets if row.get("smart")}
         for key in self._titles:
             self.playlist.addItem("", key)
+            if key in self._smart:
+                model = self.playlist.model()
+                if isinstance(model, QStandardItemModel):
+                    model.item(self.playlist.count() - 1).setEnabled(False)
+        self.file_settings.setVisible(not file_available)
+        self.existing_note.setVisible(not targets or len(self._smart) == len(targets))
+        self.existing_note.setText(
+            words.PLAYLIST_SMART_ONLY() if self._smart else words.PLEX_PLAYLISTS_TO_EXISTING_WHY()
+        )
         self.playlist.setCurrentIndex(self.playlist.findData(kept) if kept else -1)
         self.playlist.blockSignals(False)
         self._name_playlists()
@@ -321,6 +339,10 @@ class PlaylistDestination(QWidget):
         ):
             button = self.buttons[value]
             button.setEnabled(available or button.isChecked())
+            if not available:
+                button.setStyleSheet("QRadioButton:disabled {color: palette(placeholder-text);}")
+            else:
+                button.setStyleSheet("")
             button.setToolTip("" if available else why)
             button.setAccessibleDescription("" if available else why)
         self._show()
@@ -340,7 +362,9 @@ class PlaylistDestination(QWidget):
             key = str(self.playlist.itemData(index))
             title = self._titles.get(key)
             text = words.RECIPE_PREVIEW_MISSING(id=key) if title is None else self.named(title, key)
-            if key == self._own:
+            if key in self._smart:
+                text = words.PLAYLIST_SMART(name=text)
+            elif key == self._own:
                 text = words.PLEX_PLAYLISTS_MADE_BY(name=text)
             self.playlist.setItemText(index, text)
 
@@ -357,6 +381,7 @@ class PlaylistDestination(QWidget):
         self.buttons[kind].setEnabled(True)
         self.buttons[kind].setChecked(True)
         self.name.setText(name)
+        self._follow_destination = not name
         self._show()
 
     @property
@@ -402,6 +427,8 @@ class PlaylistDestination(QWidget):
     def missing(self) -> str:
         """What still has to be entered before the playlist can be written, in words."""
 
+        if self.kind == TO_EXISTING and self.playlist_key in self._smart:
+            return words.PLAYLIST_SMART_ONLY()
         if self.kind == TO_EXISTING and self.playlist_key is None:
             return words.PLEX_PLAYLISTS_CHOOSE_PLAYLIST()
         if self.file_missing:
@@ -425,8 +452,13 @@ class PlaylistDestination(QWidget):
             self._changed()
 
     def _changed(self) -> None:
+        if self._follow_destination and self.playlist_key:
+            self.name.setText(self._titles.get(self.playlist_key, ""))
         self._show()
         self.changed.emit()
+
+    def _name_edited(self, _text: str) -> None:
+        self._follow_destination = False
 
     def _renamed(self) -> None:
         self._show()
@@ -452,7 +484,7 @@ def ask_to_leave(parent: QWidget, name: str, why_not_saved: str) -> str:
     """Edits of a recipe (``name``; none for a new one) are not saved: "save", "drop" or "stay".
     With a reason why they can't be saved, only the other two are offered."""
 
-    box = QMessageBox(parent.window())
+    box = show_notice("box", parent.window())
     box.setObjectName("playlistLeavePrompt")
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(words.PLEX_PLAYLISTS_UNSAVED())

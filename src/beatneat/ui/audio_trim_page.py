@@ -1,104 +1,133 @@
-"""Tools > Trim song starts and ends: what was found, heard and seen before anything is cut (0.9.1).
+"""Tools > Trim song starts and ends: hear and see each song, then trim the marked ones (0.9.1).
 
-From top to bottom: where to look and the job that looks, the songs found with their filters, and
-the selected song with the sound of its two ends (``ui/audio_trim_detail.py``). Looking reads
-files and changes none. **Trim selected** asks the trim tool for a preview, shows it, asks, and
-starts the trim as an operation run. A song with another copy in the Library is left out of it
-until a person ticks **Trim this file anyway**. The page cuts nothing itself and knows only
-:class:`~beatneat.ui.audio_trim_work.SongTrimmer`.
+0.9.10: the page stands on the shared tool frame (``ToolShell``) and has three views:
 
-Reading the list, reading the sound and everything else have a worker each: choosing the next
-song never waits for the sound of the last one. The list follows while a look runs, and a new
-reading of it changes neither the songs selected nor the place it is scrolled to.
+* **where to look**: the Library, the tracks selected there or the files that could not be read,
+  the job that looks, and how many songs it found (``ui/audio_trim_overview.py``);
+* **one song after the other** (``ui/audio_trim_detail.py``): the sound of its two ends with the
+  line where it is cut. T marks it to trim, N keeps it as it is, S skips it, J and K go on and
+  back, U takes the mark off and Space plays what goes. The keys act only while a song is shown
+  and never while a person types in a field;
+* **the trim**: its songs and what became of each, with Undo.
+
+Looking reads files and changes none. **Trim** asks the trim tool for a preview of the marked
+songs, shows it, asks, and starts the trim as an operation run. A song with another copy in the
+Library can't be marked until a person ticks **Trim this file anyway**. The page cuts nothing
+itself and knows only :class:`~beatneat.ui.audio_trim_work.SongTrimmer`.
+
+Reading the list, reading the sound, the decisions and everything else have a worker each:
+choosing the next song never waits for the sound of the last one. The list follows while a look
+runs, and a new reading of it changes neither the song shown nor the marks.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
+from datetime import datetime
+from os.path import normcase
 from pathlib import Path
 from threading import Event
-from typing import Any, Final
+from typing import Any, Final, Literal
 
-from PySide6.QtCore import (
-    QElapsedTimer,
-    QItemSelection,
-    QItemSelectionModel,
-    QModelIndex,
-    QPersistentModelIndex,
-    Qt,
-    QTimer,
-    Signal,
-    Slot,
-)
-from PySide6.QtGui import QShowEvent
+from PySide6.QtCore import QElapsedTimer, QPoint, QSignalBlocker, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QHideEvent, QKeyEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
-    QSplitter,
-    QStackedWidget,
-    QTableView,
     QVBoxLayout,
     QWidget,
 )
 
 from beatneat.audio.quality_analysis import resolve_ffmpeg
-from beatneat.automation.format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
-from beatneat.messages import Message, display_locale, display_number, viewing_draft
+from beatneat.db.left_out_files import left_out_files
+from beatneat.messages import display_number
 from beatneat.ui import review_messages as words
 from beatneat.ui.audio_progress import run_line
+from beatneat.ui.audio_tool_page import AudioToolPage, StepStop, inside
 from beatneat.ui.audio_trim_detail import (
     CONFIDENCE_NAMES,
-    CONFIDENCE_STATES,
+    KEYS,
     TrimDetail,
-    confidence_name,
-    length_words,
-    removed_words,
-    seconds_text,
     song_name,
+)
+from beatneat.ui.audio_trim_overview import TrimOverview, TrimResults, TrimRow, trim_row
+from beatneat.ui.audio_trim_words import (
+    about_settings,
+    can_wait,
+    change_rows,
+    left_open,
+    left_out,
+    looked,
+    named,
+    notice,
+    plain,
+    players,
+    problems_of,
+    refusal,
+    so_far,
+    to_hear,
+    to_scan,
+    undo_title,
+    why_not,
 )
 from beatneat.ui.audio_trim_work import (
     DISMISS,
     EXECUTE,
     FIND,
     FINDINGS,
-    MAXIMUM_TRIMMED,
     CutBook,
     Document,
     Finding,
     ServiceTrimmer,
     SongTrimmer,
+    TrimMarks,
+    last_unread,
+    left_unread,
     read_levels,
-    resume_run,
-    submit_run,
+    sure_songs,
     trimmed_parts,
     trims_now,
     unfinished_trims,
+    unread_of,
+    when,
 )
-from beatneat.ui.design_system import STATE_KEY_ROLE, StateBadgeDelegate
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.job_controls import OperationRunJob
-from beatneat.ui.page_controls import PageControls
+from beatneat.ui.messages_tools_audio import SOUND_TRIM_BACK
 from beatneat.ui.repair_undo_words import undo_result
+from beatneat.ui.review_keys import text_input_has_focus
 from beatneat.ui.service_task import Progress, TaskRunner
-from beatneat.ui.table_fit import TableFit, fit_table
-from beatneat.ui.table_paint import TextTableModel
-from beatneat.ui.table_widgets import remember_table_layout
-from beatneat.ui.tool_run import bind_tool_keys
-from beatneat.ui.tool_server_service import ToolServerService, ToolService
-from beatneat.ui.trim_waveform import Side
+from beatneat.ui.toast import announce
+from beatneat.ui.tool_chips import CountChip, CountChips
+from beatneat.ui.tool_left_open import UNREACHABLE, LeftOpen
+from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
+from beatneat.ui.tool_server_service import (
+    FROM_DATABASE,
+    ToolServerService,
+    ToolService,
+    continue_run,
+    look_at_run,
+    start_run,
+    stop_run,
+)
+from beatneat.ui.tool_status_line import Tone, ago
+from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
+from beatneat.ui.trim_waveform import Side, TrimWaveform
+from beatneat.ui.whole_check_tool import away_text
 from beatneat.ui.window_jobs import JobControls
-from beatneat.ui.write_access_question import SameClick, WriteBlocked
+from beatneat.ui.wrapping_row import WrappingRowLayout
+from beatneat.ui.write_access_question import WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
+# The findings read at once.
 _PAGE: Final = 100
 _ACTIVE: Final = frozenset({"queued", "running", "pausing", "cancelling"})
 _RESUMABLE: Final = frozenset({"paused", "interrupted"})
@@ -107,19 +136,6 @@ _QUIET: Final = frozenset({"poll", "last", "open", "reopen"})
 _SIDES: Final[tuple[Side, ...]] = ("start", "end")
 _LOOKING: Final = words.AUDIO_TRIM_LOOKING
 _TRIMMING: Final = words.AUDIO_TRIM_TRIMMING
-_HEADINGS: Final = (
-    words.AUDIO_TRIM_SONG,
-    words.AUDIO_EDGE_START,
-    words.AUDIO_EDGE_END,
-    words.AUDIO_TRIM_LENGTH,
-    words.AUDIO_TRIM_SURE,
-    words.AUDIO_TRIM_COPY,
-)
-_WIDTHS: Final = (300, 208, 208, 126, 138, 118)
-_SURE_COLUMN: Final = 4
-# In a narrow window the last column gives its room to the song's name; the chosen song's other
-# copy is named below the list as well.
-_SONGS_FIT: Final = TableFit(elastic={0: 14}, give_way=(5,), comfort=32)
 _REASON_CHOICES: Final = (
     (words.AUDIO_TRIM_ANY_REASON, ""),
     (words.AUDIO_TRIM_SILENCE, "silence"),
@@ -127,15 +143,16 @@ _REASON_CHOICES: Final = (
     (words.AUDIO_TRIM_NEXT, "next_song"),
     (words.AUDIO_TRIM_COMPARE, "compare"),
 )
-_SHOWN: Final = (
-    (words.AUDIO_TRIM_DECIDE, "new"),
-    (words.AUDIO_TRIM_DISMISSED, "dismissed"),
-    (words.AUDIO_TRIM_TRIMMED, "trimmed"),
+# The chips above a song: the songs to decide, all or by how sure a cut is, and the decided ones.
+_CHIPS: Final = (
+    ("new", words.AUDIO_TRIM_DECIDE),
+    *CONFIDENCE_NAMES.items(),
+    ("dismissed", words.TRIM_KEPT),
+    ("trimmed", words.AUDIO_TRIM_TRIMMED),
 )
+_DECIDED: Final = frozenset({"dismissed", "trimmed"})
 # A song whose trim is still open: the row below says why, in Activity's words.
 _UNFINISHED: Final = frozenset({"ORIGINAL_RECOVERED", "STAGED", "STARTED"})
-# A refusal that is about the settings, and not about a song.
-_SETTINGS: Final = frozenset({"no_backup_directory", "ffmpeg_unavailable"})
 # How many songs with an open trim are named at once.
 _NAMED: Final = 3
 _STOPPED: Final = words.AUDIO_TRIM_STOPPED
@@ -153,103 +170,12 @@ _NOT_LOOKED: Final = words.AUDIO_TRIM_NOT_READ
 _NOTHING_YET: Final = words.AUDIO_TRIM_STARTING
 
 type _LevelReader = Callable[[Path, str | None, Callable[[], bool]], Sequence[float]]
+type _View = Literal["overview", "listen", "results"]
 
 
-def _label(name: str, *, caption: bool = False) -> QLabel:
-    label = QLabel()
-    label.setAccessibleName(name)
-    label.setWordWrap(True)
-    label.setTextFormat(Qt.TextFormat.PlainText)
-    if caption:
-        label.setProperty("typeStyle", "caption")
-    return label
+class AudioTrimPage(AudioToolPage):
+    """Look for songs to trim, listen to them one by one, and trim the marked ones."""
 
-
-_NOTICES = {
-    item.text: item
-    for item in (
-        words.AUDIO_TRIM_WRITER,
-        words.AUDIO_TRIM_FFMPEG,
-        words.AUDIO_TRIM_MISSING,
-        words.AUDIO_TRIM_CANNOT_READ,
-    )
-}
-
-
-def _display(value: str) -> str:
-    """Only localize exact built-in notices. Keep any service details intact."""
-    label = _NOTICES.get(value)
-    return label() if label else value
-
-
-class _Songs(TextTableModel):
-    """The findings of one page."""
-
-    def __init__(self, cuts: CutBook, parent: QWidget) -> None:
-        super().__init__(parent)
-        self._cuts = cuts
-        self.items: list[Document] = []
-
-    def replace(self, items: Sequence[Document]) -> None:
-        self.beginResetModel()
-        self.items = list(items)
-        self.endResetModel()
-
-    def refresh(self, row: int) -> None:
-        self.dataChanged.emit(self.index(row, 0), self.index(row, len(_HEADINGS) - 1))
-
-    def rowCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
-        return 0 if parent is not None and parent.isValid() else len(self.items)
-
-    def columnCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
-        return 0 if parent is not None and parent.isValid() else len(_HEADINGS)
-
-    def text_for_paint(self, row: int, column: int) -> str:
-        item = self.items[row]
-        match column:
-            case 0:
-                return song_name(item)
-            case 1 | 2:
-                side: Side = "start" if column == 1 else "end"
-                return removed_words(item, side, self._cuts.removed_seconds(item, side))
-            case 3:
-                return length_words(item, self._cuts.kept_seconds(item))
-            case 4:
-                return confidence_name(item)
-        if item["offer"] == "trim":
-            return ""
-        return (
-            words.AUDIO_TRIM_COMPARE_FIRST()
-            if self._cuts.waits(item)
-            else words.AUDIO_TRIM_ANYWAY()
-        )
-
-    def data(
-        self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole
-    ) -> str | None:
-        if not index.isValid():
-            return None
-        if role == Qt.ItemDataRole.DisplayRole:
-            return self.text_for_paint(index.row(), index.column())
-        item = self.items[index.row()]
-        if role == Qt.ItemDataRole.ToolTipRole:
-            return "\n".join((str(item["path"]), *item["reasons"]))
-        if role == STATE_KEY_ROLE and index.column() == _SURE_COLUMN:
-            return CONFIDENCE_STATES.get(item["confidence"], "unresolved")
-        return None
-
-    def headerData(
-        self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
-    ) -> str | None:
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            return _HEADINGS[section]()
-        return None
-
-
-class AudioTrimPage(QWidget):
-    """Look for songs to trim, listen, and trim the chosen ones after a preview."""
-
-    back_requested = Signal()
     wrote = Signal()
     play_requested = Signal(object, float, float)
     stop_requested = Signal()
@@ -267,13 +193,20 @@ class AudioTrimPage(QWidget):
         levels: _LevelReader = read_levels,
         write_blocked: WriteBlocked | None = None,
     ) -> None:
-        super().__init__()
-        self.setObjectName("audioTrimPage")
-        self.setAccessibleName(words.AUDIO_TRIM_TITLE())
+        super().__init__(
+            words.AUDIO_TRIM_TITLE(),
+            "trim-songs",
+            description=words.TRIM_SUBTITLE(),
+            touches=("files", "undo"),
+            writing=self._writes_now,
+            running=self._runs_now,
+            write_blocked=write_blocked,
+        )
+        # The look keeps what it finds, so it needs writing too (owner ruling of 0.9.8: the page
+        # opens in a window that only reads, and each click that writes asks).
+        self.check_writes = True
         self._factory = service_factory
-        # 0.9.8 (owner ruling): the page opens in a read-only window (its list and last runs are
-        # read); a click that writes asks whether to switch this window to writing first.
-        self._write_blocked = write_blocked
+        self._session_factory = session_factory
         self._confirm = confirm
         self._trimmer = trimmer
         self._levels = levels
@@ -282,13 +215,41 @@ class AudioTrimPage(QWidget):
         self._selection_count = 0
         self._ffmpeg: str | None = None
         self._cuts = CutBook()
+        self._marks = TrimMarks(self._cuts)
+        # The list: the findings of one page of it, and which of them is shown.
+        self._items: list[Document] = []
+        self._offset = self._total = self._row = 0
+        self._goto: int | None = None
+        # For a screen reader: what was decided, and whether another song shows since then.
+        self._said: list[str] = []
+        self._moved_on = False
+        self._state = "new"
         self._current: Document | None = None
-        self._result: Document = {}
-        self._offset = 0
-        self._page_size = _PAGE
+        # The songs to decide by how sure a cut is, and what else the last reading said.
+        self._found: dict[str, int] = {}
+        # What the last read of the list said, or why it could not be read.
+        self._listed: Document = {}
+        self._empty_text = ""
+        self._measured = self._unreadable = 0
+        self._looked_at: datetime | None = None
+        # The files that the looks got no answer for, by reason. The earlier looks are asked each
+        # time the page opens.
+        self._unread: dict[str, int] = {}
+        self._ask_unread = True
+        self._view: _View = "overview"
         self._run: Document = {}
         self._trimming = False
-        self._left_out = 0
+        # The songs (by path) that this trim leaves out, each with its reason.
+        self._left: dict[str, str] = {}
+        # 0.9.10: the same for the songs of a paused trim that may be trimmed later, its table
+        # before the last Continue, and what an interrupted trim before it did.
+        self._later: dict[str, str] = {}
+        self._shown_before: tuple[TrimRow, ...] = ()
+        self._earlier: list[Document] = []
+        # The step a person waits for, in words, whether it writes, and its Cancel.
+        self._doing = ""
+        self._doing_writes = False
+        self._step = StepStop()
         # What the person agreed to, and the stopped trims that were spoken of.
         self._agreed: list[Document] = []
         self._told: set[str] = set()
@@ -296,138 +257,205 @@ class AudioTrimPage(QWidget):
         self._undo_runs: list[str] = []
         # 0.9.8: the songs the Undo puts back (its confirmation lists them).
         self._undo_paths: list[str] = []
+        self._trim_paths: dict[str, str] = {}
+        self._undo_count = 0
         # How many songs of these were undone when it was last said, and whether the page was just
         # opened, so that showing it reads nothing twice.
         self._back = 0
-        self._opening = False
+        self._opening = self._answered = False
+        # The decisions that are still to be written down, and the last one, to take it back.
+        self._decisions: list[tuple[int, bool]] = []
+        self._last_kept: Document | None = None
+        # The songs kept as they are that a reading from before the decision may still offer.
+        self._kept: set[int] = set()
+        self._lost_focus = False
+        # The song whose sound is shown.
+        self._heard: object = None
         self._reading_sound = Event()
         self._closed = False
 
         self._work = TaskRunner(self)
         self._work.succeeded.connect(self._finished)
         self._work.failed.connect(self._failed)
+        self._work.progress.connect(self._step_progress)
         self._work.busy_changed.connect(self._update)
         self._reader = TaskRunner(self)
         self._reader.succeeded.connect(self._show_page)
         self._reader.failed.connect(self._list_failed)
+        self._counter = TaskRunner(self)
+        self._counter.succeeded.connect(self._show_away)
+        self._decider = TaskRunner(self)
+        self._decider.succeeded.connect(self._decided)
+        self._decider.failed.connect(self._not_decided)
         self._sound = TaskRunner(self)
         self._sound.succeeded.connect(self._show_sound)
         self._sound.failed.connect(self._sound_failed)
         self._list_read = QElapsedTimer()
+        self._to_song = QTimer(self, singleShot=True, interval=0)
+        self._to_song.timeout.connect(self._scroll_to_song)
+        self._song_at = -1  # where the page was scrolled to for the song
+        self.page_scroll.verticalScrollBar().rangeChanged.connect(self._page_grew)
         self._timer = QTimer(self, interval=500)
         self._timer.timeout.connect(self._poll)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 16)
-        layout.setSpacing(10)
-        title = QLabel(words.AUDIO_TRIM_TITLE())
-        title.setObjectName("toolRunTitle")
-        title.setProperty("typeStyle", "heading")
-        layout.addWidget(title)
-        layout.addLayout(self._build_scope())
-        self._build_run_controls(layout)
-        layout.addLayout(self._build_filters())
-        self._build_list(session_factory, layout)
-        self._build_footer(layout)
+        self._build_scope()
+        self._build_filters()
+        self._build_body(session_factory)
+        self._build_problems()
+        self._connect_steps()
         self._update()
 
     # -- building ----------------------------------------------------------------------------
 
-    def _button(
-        self, text: str, name: str, action: Callable[[], None], tip: str = "", *, kind: str = ""
-    ) -> QPushButton:
-        button = QPushButton(text)
-        button.setObjectName(name)
-        button.setAccessibleName(text)
-        button.setMinimumHeight(24)
-        if tip:
-            button.setToolTip(tip)
-        if kind:
-            button.setProperty("kind", kind)
-        button.clicked.connect(action)
-        return button
-
-    def _combo(
-        self, name: str, object_name: str, choices: Sequence[tuple[str | Message, str]]
-    ) -> tuple[QLabel, QComboBox]:
-        box = QComboBox()
-        box.setObjectName(object_name)
-        box.setAccessibleName(name)
-        box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        for text, value in choices:
-            box.addItem(text() if isinstance(text, Message) else text, value)
-        label = QLabel(name)
-        label.setBuddy(box)
-        return label, box
-
-    def _build_scope(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        label, self.scope = self._combo(
-            words.AUDIO_TRIM_WHERE(),
-            "audioTrimScope",
-            (
-                (words.AUDIO_LEVEL_LIBRARY(), "library"),
-                (words.AUDIO_LEVEL_SELECTED_TRACKS(), "paths"),
-            ),
-        )
-        self.find_button = self._button(
-            words.AUDIO_TRIM_FIND(),
-            "audioTrimFind",
-            self._find,
-            words.AUDIO_TRIM_FIND_HELP(),
-            kind="primary",
-        )
+    def _build_scope(self) -> None:
+        self.scope_cards = ScopeCards()
         self.read_again = QCheckBox(words.AUDIO_TRIM_AGAIN())
         self.read_again.setObjectName("audioTrimReadAgain")
         self.read_again.setMinimumHeight(24)
         self.read_again.setToolTip(words.AUDIO_TRIM_AGAIN_HELP())
-        self.scope.currentIndexChanged.connect(self._update)
-        row.addWidget(label)
-        row.addWidget(self.scope)
-        row.addWidget(self.read_again)
-        row.addWidget(self.find_button)
-        row.addSpacing(8)
-        self.status = _label(words.AUDIO_TRIM_STATUS())
-        self.status.setObjectName("audioTrimStatus")
-        row.addWidget(self.status, 1)
-        return row
+        self.coverage = CoverageLine()
+        self.coverage.show_text(words.TRIM_COVERAGE())
+        self.add_scope(self.scope_cards, self.read_again, self.coverage)
+        self._show_scopes()
+        self.scope_cards.set_value("library")
 
-    def _build_run_controls(self, parent: QVBoxLayout) -> None:
-        self.run_controls = QWidget()
-        row = QHBoxLayout(self.run_controls)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
-        self.progress = QProgressBar()
-        self.progress.setAccessibleName(words.AUDIO_TRIM_PROGRESS())
-        row.addWidget(self.progress, 1)
-        self.pause_button = self._button(words.AUDIO_GAIN_PAUSE(), "audioTrimPause", self._pause)
-        self.continue_button = self._button(
-            words.AUDIO_GAIN_RESUME(), "audioTrimContinue", self._continue
-        )
-        self.cancel_button = self._button(
-            words.AUDIO_GAIN_CANCEL(), "audioTrimCancel", self._cancel
-        )
-        self.cancel_button.setAccessibleName(words.AUDIO_TRIM_CANCEL())
-        for button in (self.pause_button, self.continue_button, self.cancel_button):
-            row.addWidget(button)
-        parent.addWidget(self.run_controls)
-        self.stopped = QWidget()
-        row = QHBoxLayout(self.stopped)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
-        self.stopped_text = _label(words.AUDIO_TRIM_LAST())
-        self.stopped_text.setObjectName("audioTrimStopped")
-        self.activity_button = self._button(
-            words.AUDIO_TRIM_ACTIVITY(),
-            "audioTrimActivity",
-            self.activity_requested.emit,
-            words.AUDIO_TRIM_ACTIVITY_HELP(),
-        )
-        row.addWidget(self.stopped_text, 1)
-        row.addWidget(self.activity_button)
+    def _show_scopes(self) -> None:
+        """The cards of where to look; the unreadable files only while there are any."""
+
+        choices = [
+            ScopeChoice("library", words.TOOL_MEASURE_LIBRARY(), words.TRIM_LIBRARY_NOTE()),
+            ScopeChoice("paths", words.TRIM_SELECTED(), words.TRIM_SELECTED_NOTE()),
+        ]
+        chosen = self.scope_cards.value()
+        if self._unreadable or chosen == "unreadable":
+            choices.append(
+                ScopeChoice("unreadable", words.TRIM_UNREADABLE(), words.TRIM_UNREADABLE_NOTE())
+            )
+        if [choice.value for choice in choices] != list(self.scope_cards.cards):
+            self.scope_cards.set_choices(choices)
+            self.scope_cards.set_value(chosen)
+        counts = {"paths": self._selection_count, "unreadable": self._unreadable}
+        self.scope_cards.set_counts({key: count for key, count in counts.items() if count})
+
+    def _build_filters(self) -> None:
+        self.chips = CountChips([CountChip(value, text()) for value, text in _CHIPS])
+        self.chips.chosen.connect(lambda _value: self.refresh(at=0))
+        self.reason = QComboBox()
+        self.reason.setObjectName("audioTrimReason")
+        self.reason.setAccessibleName(words.TRIM_SHOW_ONLY())
+        self.reason.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        for text, value in _REASON_CHOICES:
+            self.reason.addItem(text(), value)
+        self.reason.currentIndexChanged.connect(lambda _index: self.refresh(at=0))
+        choice = QWidget()
+        pair = QHBoxLayout(choice)
+        pair.setContentsMargins(0, 0, 0, 0)
+        pair.setSpacing(8)
+        label = QLabel(words.TRIM_SHOW_ONLY())
+        label.setBuddy(self.reason)
+        pair.addWidget(label)
+        pair.addWidget(self.reason)
+        row = QWidget()
+        line = WrappingRowLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        line.addWidget(self.chips)
+        line.addWidget(choice)
+        self.add_filters(row)
+
+    def _build_body(self, session_factory: SessionFactory | None) -> None:
+        body = QWidget()
+        body.setObjectName("audioTrimViews")
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(12)
+        self.stopped = QFrame()
+        self.stopped.setObjectName("toolPageSummary")
+        row = QVBoxLayout(self.stopped)
+        row.setContentsMargins(12, 8, 12, 8)
+        self.stopped_text = QLabel()
+        self.stopped_text.setObjectName("toolPageMessage")
+        self.stopped_text.setAccessibleName(words.AUDIO_TRIM_LAST())
+        self.stopped_text.setWordWrap(True)
+        self.stopped_text.setTextFormat(Qt.TextFormat.PlainText)
+        self.activity_button = QPushButton(words.AUDIO_TRIM_ACTIVITY())
+        self.activity_button.setObjectName("audioTrimActivity")
+        self.activity_button.setProperty("actionIcon", "none")
+        self.activity_button.setToolTip(words.AUDIO_TRIM_ACTIVITY_HELP())
+        self.activity_button.clicked.connect(self.activity_requested)
+        row.addWidget(self.stopped_text)
+        row.addWidget(self.activity_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.stopped.hide()
-        parent.addWidget(self.stopped)
+        self.overview = TrimOverview()
+        self.overview.listen_requested.connect(self.listen)
+        self.detail = TrimDetail()
+        self.results = TrimResults(session_factory)
+        for part in (self.stopped, self.overview, self.detail, self.results):
+            column.addWidget(part)
+        self.detail.cut_changed.connect(self._cut_moved)
+        self.detail.cut_reset.connect(self._cut_reset)
+        self.detail.anyway_chosen.connect(self._trim_anyway)
+        self.detail.play_requested.connect(self._play)
+        self.detail.stop_requested.connect(self.stop_requested)
+        self.detail.copies_requested.connect(self._show_copies)
+        self.detail.duplicates_requested.connect(self.duplicates_requested)
+        self.detail.step_requested.connect(self.step)
+        self.detail.overview_button.clicked.connect(self.show_overview)
+        self.results.overview_requested.connect(self.show_overview)
+        self.detail.mark_button.clicked.connect(self.mark)
+        self.detail.unmark_button.clicked.connect(self.unmark)
+        self.detail.keep_button.clicked.connect(self.keep)
+        self.detail.skip_button.clicked.connect(lambda: self.step(1))
+        self.detail.take_back.clicked.connect(self._take_back)
+        self.set_body(body)
+
+    def _build_problems(self) -> None:
+        """The files a look could not read, each with its reason, shown when asked."""
+
+        self.problems = QLabel()
+        self.problems.setObjectName("audioTrimProblems")
+        self.problems.setTextFormat(Qt.TextFormat.PlainText)
+        self.problems.setWordWrap(True)
+        self.problems.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.problems.hide()
+        self.add_below(self.problems)
+        self.outcome.log_toggled.connect(self.problems.setVisible)
+
+    def _connect_steps(self) -> None:
+        self.find_button = self.summary.check_button
+        self.find_button.setText(words.AUDIO_TRIM_FIND())
+        self.find_button.setAccessibleName(words.AUDIO_TRIM_FIND())
+        self.find_button.setToolTip(words.AUDIO_TRIM_FIND_HELP())
+        self.on_write(
+            self.find_button,
+            "trim songs",
+            self._find,
+            lambda: (self.scope_cards.value(), self._selected),
+        )
+        self.trim_button = self.bar.apply_button
+        self.on_write(self.trim_button, "trim songs", self._preview, self._marked_paths)
+        self.undo_button = self.bar.undo_button
+        self.undo_button.setToolTip(words.AUDIO_TRIM_UNDO_HELP())
+        self.on_write(
+            self.undo_button, "undo this trim", self._undo, lambda: tuple(self._undo_runs)
+        )
+        self.bar.all_button.setToolTip(words.TRIM_MARK_SURE_TIP())
+        self.bar.all_button.clicked.connect(self._mark_sure)
+        menu = self.bar.more_menu
+        self.again_action = menu.addAction(words.TRIM_AGAIN())
+        self.again_action.setToolTip(words.AUDIO_TRIM_LOOK_HELP())
+        self.again_action.triggered.connect(self._look_again)
+        self.clear_action = menu.addAction(words.TRIM_CLEAR())
+        self.clear_action.triggered.connect(self._clear_marks)
+        self.pause_button = self.run_line.pause_button
+        self.continue_button = self.run_line.continue_button
+        self.cancel_button = self.run_line.cancel_button
+        self.cancel_button.setAccessibleName(words.AUDIO_TRIM_CANCEL())
+        self.scope_cards.changed.connect(self._update)
+        self.scope_cards.changed.connect(self._count_away)
+        self.pause_button.clicked.connect(self._pause)
+        self.continue_button.clicked.connect(self._continue)
+        self.cancel_button.clicked.connect(self._cancel)
         self.job = OperationRunJob(
             "audio_trim",
             words.AUDIO_TRIM_TITLE(),
@@ -438,134 +466,6 @@ class AudioTrimPage(QWidget):
             unit="files",
         )
 
-    def _build_filters(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        shown, self.shown = self._combo(words.AUDIO_TRIM_SHOW(), "audioTrimShown", _SHOWN)
-        reason, self.reason = self._combo(
-            words.AUDIO_TRIM_REASON(), "audioTrimReason", _REASON_CHOICES
-        )
-        sure, self.sure = self._combo(
-            words.AUDIO_TRIM_SURE(),
-            "audioTrimSure",
-            (
-                (words.AUDIO_TRIM_ANY(), ""),
-                *((label, key) for key, label in CONFIDENCE_NAMES.items()),
-            ),
-        )
-        for label, box in ((shown, self.shown), (reason, self.reason), (sure, self.sure)):
-            box.currentIndexChanged.connect(lambda _index: self.refresh())
-            row.addWidget(label)
-            row.addWidget(box)
-            row.addSpacing(8)
-        row.addStretch(1)
-        self.list_text = _label(words.AUDIO_TRIM_SHOWN(), caption=True)
-        self.list_text.setObjectName("audioTrimListText")
-        self.list_text.setWordWrap(False)
-        row.addWidget(self.list_text)
-        return row
-
-    def _build_list(self, session_factory: SessionFactory | None, parent: QVBoxLayout) -> None:
-        self.songs = QTableView()
-        self.songs.setObjectName("audioTrimSongs")
-        self.songs.setAccessibleName(words.AUDIO_TRIM_LIST())
-        self.songs.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.songs.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.songs.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        # Tab goes on to the sound and the buttons below; the arrow keys move in the list.
-        self.songs.setTabKeyNavigation(False)
-        self._rows = _Songs(self._cuts, self.songs)
-        self.songs.setModel(self._rows)
-        self.songs.setItemDelegateForColumn(_SURE_COLUMN, StateBadgeDelegate(self.songs))
-        self.songs.verticalHeader().hide()
-        for column, width in enumerate(_WIDTHS):
-            self.songs.setColumnWidth(column, width)
-        fit_table(self.songs, _SONGS_FIT, default_widths=_WIDTHS)
-        remember_table_layout(
-            self.songs,
-            session_factory,
-            "audio-trim-songs",
-            column_ids=tuple(header.text for header in _HEADINGS),
-        )
-        selection = self.songs.selectionModel()
-        selection.currentRowChanged.connect(self._song_chosen)
-        selection.selectionChanged.connect(self._update)
-        self.empty = _label(words.AUDIO_TRIM_NONE())
-        self.empty.setObjectName("audioTrimEmpty")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.list_pages = QStackedWidget()
-        self.list_pages.addWidget(self.songs)
-        self.list_pages.addWidget(self.empty)
-        self.empty.setText(words.AUDIO_TRIM_READING())
-        self.list_pages.setCurrentWidget(self.empty)
-        upper = QWidget()
-        layout = QVBoxLayout(upper)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.list_pages, 1)
-        self.pager = PageControls()
-        self.pager.page_requested.connect(lambda page: self.refresh(page * self._page_size))
-        self.pager.page_size_changed.connect(self._change_page_size)
-        layout.addWidget(self.pager)
-        self.detail = TrimDetail()
-        self.detail.cut_changed.connect(self._cut_moved)
-        self.detail.cut_reset.connect(self._cut_reset)
-        self.detail.anyway_chosen.connect(self._trim_anyway)
-        self.detail.play_requested.connect(self._play)
-        self.detail.stop_requested.connect(self.stop_requested)
-        self.detail.copies_requested.connect(self._show_copies)
-        self.detail.duplicates_requested.connect(self.duplicates_requested)
-        self.splitter = QSplitter(Qt.Orientation.Vertical)
-        self.splitter.setChildrenCollapsible(False)
-        self.splitter.addWidget(upper)
-        self.splitter.addWidget(self.detail)
-        self.splitter.setStretchFactor(0, 2)
-        self.splitter.setStretchFactor(1, 3)
-        self.splitter.setSizes([225, 375])
-        parent.addWidget(self.splitter, 1)
-
-    def _build_footer(self, parent: QVBoxLayout) -> None:
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.back_button = self._button(
-            words.AUDIO_LEVEL_BACK(), "audioTrimBack", self.back_requested.emit
-        )
-        self.back_button.setProperty("kind", "quiet")
-        self.dismiss_button = self._button(
-            words.AUDIO_TRIM_DISMISS(),
-            "audioTrimDismiss",
-            self._dismiss,
-            words.AUDIO_TRIM_DISMISS_HELP(),
-        )
-        self.again_button = self._button(
-            words.AUDIO_TRIM_LOOK_AGAIN(),
-            "audioTrimLookAgain",
-            self._look_again,
-            words.AUDIO_TRIM_LOOK_HELP(),
-        )
-        self.undo_button = self._button(
-            words.AUDIO_TRIM_UNDO(),
-            "audioTrimUndo",
-            self._undo,
-            words.AUDIO_TRIM_UNDO_HELP(),
-        )
-        self.trim_button = self._button(
-            words.AUDIO_TRIM_TRIM(),
-            "audioTrimTrim",
-            self._preview,
-            words.AUDIO_TRIM_TRIM_HELP(),
-        )
-        for button in (self.undo_button, self.trim_button):
-            button.setProperty("writeAction", True)
-        row.addWidget(self.back_button)
-        row.addStretch(1)
-        row.addWidget(self.undo_button)
-        row.addWidget(self.again_button)
-        row.addWidget(self.dismiss_button)
-        row.addWidget(self.trim_button)
-        parent.addLayout(row)
-        # 0.9.8: Esc goes back, as on the other Tools pages.
-        bind_tool_keys(self, self.back_button)
-
     # -- opening -----------------------------------------------------------------------------
 
     def open_selection(
@@ -574,6 +474,7 @@ class AudioTrimPage(QWidget):
         settings: UserSettings,
         *,
         selection_count: int | None = None,
+        explicit: bool = False,
     ) -> None:
         """Show the page. It offers the Library's selection first when that is more than the one
         track Library always marks; what a running job reads stays."""
@@ -584,16 +485,17 @@ class AudioTrimPage(QWidget):
         self._selected = tuple(selected)
         count = len(self._selected) if selection_count is None else selection_count
         self._selection_count = count
-        index = self.scope.findData("paths")
-        self.scope.setItemText(
-            index,
-            words.AUDIO_TRIM_SELECTED(n=count) if count else words.AUDIO_LEVEL_SELECTED_TRACKS(),
-        )
+        self._show_scopes()
         if not self._working():
-            self.scope.setCurrentIndex(index if count > 1 else 0)
-            self._service = None
+            self.scope_cards.set_value("paths" if count > 1 or (explicit and count) else "library")
+            self._service, self._answered = None, False
+            if not self._asked():
+                # The results of the last trim, or one song, would hide where to look.
+                self.show_overview()
         self._opening = not self.isVisible()
         self.refresh()
+        self._count_away()
+        self._ask_unread = True
         if not self._run:
             self._ask_last()
         self._update()
@@ -604,15 +506,33 @@ class AudioTrimPage(QWidget):
         super().showEvent(event)
         if event.spontaneous() or self._closed:
             return
+        self.fit_body.start()
         opening, self._opening = self._opening, False
         asked = self._work.busy and self._work.phase not in _QUIET
-        if self._service is not None and not (opening or asked or self._working()):
-            self.refresh(self._offset)
+        if self._answered and not (opening or asked or self._working()):
+            self.refresh()
             self._ask_last()
 
+    def hideEvent(self, event: QHideEvent) -> None:
+        """What this page plays ends with it: Back, or another page. A window that is only
+        minimized goes on, and so does a song that was started in another place."""
+
+        super().hideEvent(event)
+        if not (event.spontaneous() or self._closed):
+            self._stop_playing()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.fit_body.start()
+
     def _ask_last(self) -> None:
-        last, runs = self._last_runs, tuple(self._undo_runs)
-        self._task("last", lambda service: {**last(service), "now": trims_now(service, runs)})
+        last, runs, ask = self._last_runs, tuple(self._undo_runs), self._ask_unread
+
+        def look(service: ToolService) -> Document:
+            told = {**last(service), "now": trims_now(service, runs)}
+            return {**told, "unread": last_unread(service)} if ask else told
+
+        self._task("last", look)
 
     def _follow_undo_paths(self, now: Mapping[str, Any]) -> None:
         """0.9.8: the Undo's list follows the songs still trimmed (an Undo here that left some,
@@ -620,6 +540,7 @@ class AudioTrimPage(QWidget):
 
         if self._undo_runs and now["runs"] == tuple(self._undo_runs) and now.get("paths"):
             self._undo_paths = list(now["paths"])
+            self._undo_count = len(self._undo_paths)
 
     def _tell_undone(self, now: Mapping[str, Any]) -> None:
         """Count the songs of this page's trim again when some were undone elsewhere."""
@@ -632,9 +553,11 @@ class AudioTrimPage(QWidget):
         parts = [undo_result({"results": [{"state": "UNDONE"}] * back}).words]
         if trimmed:
             parts.append(words.AUDIO_TRIM_STILL(n=trimmed))
+            self._undo_count = trimmed + int(now["open"])
         elif not now["open"]:
             self._undo_runs = []
-        self.status.setText(" ".join(part for part in parts if part))
+        self._tell_results_back(now)
+        self.say(" ".join(part for part in parts if part), "ok")
 
     @staticmethod
     def _last_runs(service: ToolService) -> Document:
@@ -649,6 +572,7 @@ class AudioTrimPage(QWidget):
         state = trim.get("status")
         return {
             "look": look if look.get("status") in _ACTIVE | _RESUMABLE else {},
+            "looked_at": look.get("finished_at"),
             # While a trim runs, its song is between two steps on purpose.
             "told": {}
             if state in _ACTIVE
@@ -670,7 +594,7 @@ class AudioTrimPage(QWidget):
         self.activity_button.setVisible(bool(still_open) or (new and trimmed > 0))
         more = len(still_open) - _NAMED
         lines = (
-            f"{lead} {_so_far(trimmed, half, back)}".strip() if new else "",
+            f"{lead} {so_far(trimmed, half, back)}".strip() if new else "",
             *still_open[:_NAMED],
             words.AUDIO_TRIM_MORE(n=more) if more > 0 else "",
         )
@@ -679,19 +603,78 @@ class AudioTrimPage(QWidget):
     def _working(self) -> bool:
         return self._run.get("status") in _ACTIVE | _RESUMABLE
 
+    def _asked(self) -> bool:
+        """A person waits for a call."""
+
+        return self._work.busy and self._work.phase not in _QUIET
+
+    def _runs_now(self) -> bool:
+        return self._asked() or self._run.get("status") in _ACTIVE
+
+    def _writes_now(self) -> bool:
+        return (
+            (self._trimming and self._run.get("status") in _ACTIVE)
+            or (self._work.busy and self._work.phase in {"trim", "undo"})
+            or self._decider.busy
+        )
+
+    # -- the views ---------------------------------------------------------------------------
+
+    def show_overview(self) -> None:
+        """Where to look, and all songs to decide."""
+
+        self._stop_playing()
+        self._view = "overview"
+        if self.chips.value() != "new" or self.reason.currentIndex():
+            with QSignalBlocker(self.chips), QSignalBlocker(self.reason):
+                self.chips.set_value("new")
+                self.reason.setCurrentIndex(0)
+            self.refresh(at=0)
+        self._update()
+
+    def listen(self) -> None:
+        """One song after the other, from the one that was shown last."""
+
+        self._view = "listen"
+        self.say("")
+        self._update()
+        self._show_song()
+        self.detail.take_focus()
+        self._song_at = self.page_scroll.verticalScrollBar().value()
+        self._to_song.start()
+
+    def _scroll_to_song(self) -> None:
+        """In a small window: the song and its two ends, and not the steps above them."""
+
+        content, bar = self.page_scroll.widget(), self.page_scroll.verticalScrollBar()
+        if content is not None and self._view == "listen":
+            bar.setValue(self.detail.mapTo(content, QPoint(0, 0)).y())
+            self._song_at = bar.value()
+
+    def _page_grew(self) -> None:
+        """The page gets its height in steps: the song is shown again until somebody scrolls."""
+
+        if self._view == "listen" and self.page_scroll.verticalScrollBar().value() == self._song_at:
+            self._to_song.start()
+
     # -- the list ----------------------------------------------------------------------------
 
-    def refresh(self, offset: int = 0) -> None:
-        """Read the list again; the newest request wins."""
+    def refresh(self, *, at: int | None = None) -> None:
+        """Read the list again; the newest request wins. ``at``: the place in the list to show
+        then; without it the song shown stays."""
 
         if self._closed:
             return
+        if at is not None:
+            self._goto = at
+        place = self._offset if self._goto is None else self._goto
+        chip = self.chips.value()
         arguments: Document = {
-            "limit": self._page_size,
-            "offset": max(0, offset),
-            "state": self.shown.currentData(),
+            "limit": _PAGE,
+            "offset": max(0, place - place % _PAGE),
+            "state": chip if chip in _DECIDED else "new",
             "reasons": [self.reason.currentData()] if self.reason.currentData() else [],
-            "confidences": [self.sure.currentData()] if self.sure.currentData() else [],
+            "confidences": [chip] if chip in CONFIDENCE_NAMES else [],
         }
         factory = self._factory
 
@@ -700,121 +683,159 @@ class AudioTrimPage(QWidget):
 
         self._reader.replace_when_idle(start)
 
-    def _change_page_size(self, size: int) -> None:
-        self._page_size = size
-        self.refresh()
-
     @Slot(str, object)
     def _show_page(self, _phase: str, result: Document) -> None:
-        if self._closed:
+        if self._closed or self._decider.busy or self._decisions:
+            # A decision made since this was asked for: the list is read again after it.
             return
         total, offset = int(result["total"]), int(result["offset"])
         if offset and offset >= total:
-            self.refresh(max(0, (total - 1) // self._page_size) * self._page_size)
+            self.refresh(at=max(0, total - 1))
             return
-        moved = offset != self._offset
-        self._result, self._offset = result, offset
+        goto, self._goto = self._goto, None
+        shown = None if self._current is None else self._current["id"]
+        self._items, self._offset, self._total = list(result["items"]), offset, total
+        self._state = str(result["state"])
+        self._measured = int(result["measured_files"])
+        self._unreadable = int(result["unreadable_files"])
         self._list_read.start()
-        self.pager.set_state(offset // self._page_size, self._page_size, total)
-        self.pager.setVisible(total > self._page_size)
+        self._marks.follow(self._items)
         self._show_counts(result["counts"])
-        self.list_text.setText(words.AUDIO_TRIM_SONGS(n=total) if total else "")
-        self._show_unreadable(int(result["unreadable_files"]))
-        self.empty.setText(self._empty_text(result))
-        self.list_pages.setCurrentWidget(self.songs if total else self.empty)
-        if result["items"] != self._rows.items or (result["items"] and self._current is None):
-            self._show_songs(result["items"], from_top=moved)
-        self._update()
-
-    def _show_songs(self, items: Sequence[Document], *, from_top: bool) -> None:
-        """Show these songs. The ones that were selected stay so, and the list stays where it
-        was; when none of them is left the one in their place is selected."""
-
-        kept = {item["id"] for item in self._chosen()}
-        current = None if self._current is None else self._current["id"]
-        near = 0 if from_top else max(0, self.songs.currentIndex().row())
-        scrolled = 0 if from_top else self.songs.verticalScrollBar().value()
-        self._rows.replace(items)
-        if not items:
-            self._choose(None)
-            return
-        rows = [row for row, item in enumerate(items) if item["id"] in kept]
-        at = next((row for row in rows if items[row]["id"] == current), None)
-        if at is None:
-            at = rows[0] if rows else min(near, len(items) - 1)
-        chosen = QItemSelection()
-        for row in rows or [at]:
-            chosen.select(self._rows.index(row, 0), self._rows.index(row, len(_HEADINGS) - 1))
-        selection = self.songs.selectionModel()
-        selection.setCurrentIndex(
-            self._rows.index(at, 0), QItemSelectionModel.SelectionFlag.NoUpdate
+        self._show_scopes()
+        self._listed, self._empty_text = result, ""
+        self._say_away("library", result)
+        near = self._row if goto is None else goto - offset
+        at = (
+            next((row for row, item in enumerate(self._items) if item["id"] == shown), None)
+            if goto is None
+            else None
         )
-        selection.select(chosen, QItemSelectionModel.SelectionFlag.ClearAndSelect)
-        self.songs.verticalScrollBar().setValue(scrolled)
-
-    def _show_unreadable(self, count: int) -> None:
-        """Offer the files that could not be read while there are any."""
-
-        index = self.scope.findData("unreadable")
-        if not count:
-            if index >= 0 and self.scope.currentIndex() != index:
-                self.scope.removeItem(index)
-            elif index >= 0:
-                self.scope.setItemText(index, words.AUDIO_TRIM_UNREADABLE())
-            return
-        label = words.AUDIO_TRIM_UNREADABLE_COUNT(n=count)
-        if index < 0:
-            self.scope.addItem(label, "unreadable")
-        else:
-            self.scope.setItemText(index, label)
+        self._row = max(0, min(near, len(self._items) - 1)) if at is None else at
+        self._show_song()
+        self._update()
 
     @Slot(str, str)
     def _list_failed(self, _phase: str, message: str) -> None:
         self._list_read.start()
-        self._rows.replace([])
-        self._choose(None)
-        self.list_text.setText("")
-        self.empty.setText(message)
-        self.list_pages.setCurrentWidget(self.empty)
-        self.pager.hide()
+        self._items, self._total, self._row, self._goto = [], 0, 0, None
+        self._found, self._listed, self._empty_text = {}, {}, message
+        self._show_song()
         self._update()
 
     def _show_counts(self, counts: Mapping[str, Mapping[str, int]]) -> None:
-        for box, found in ((self.reason, counts["reasons"]), (self.sure, counts["confidences"])):
-            choices = (
-                {key: label for label, key in _REASON_CHOICES}
-                if box is self.reason
-                else CONFIDENCE_NAMES
+        sure = {key: int(counts["confidences"].get(key, 0)) for key in CONFIDENCE_NAMES}
+        if self._state == "new":
+            self._found = sure
+        chips = {value: count for value, _text in _CHIPS if (count := self.chips.count(value))}
+        chips[self._state] = sum(sure.values())
+        if self._state == "new":
+            chips.update(sure)
+        self.chips.set_counts(chips)
+        for index, (label, key) in enumerate(_REASON_CHOICES):
+            number = counts["reasons"].get(key, 0) if key else 0
+            self.reason.setItemText(
+                index, words.AUDIO_TRIM_FILTER_COUNT(label=label(), n=number) if number else label()
             )
-            for index in range(1, box.count()):
-                key = box.itemData(index)
-                label = choices[key]()
-                number = found.get(key, 0)
-                box.setItemText(
-                    index, words.AUDIO_TRIM_FILTER_COUNT(label=label, n=number) if number else label
-                )
 
-    def _empty_text(self, result: Document) -> str:
+    def _why_empty(self) -> str:
+        """Why no song is shown. "Nothing to trim" only when each file got an answer."""
+
+        result = self._listed
+        if self._empty_text or not result:
+            return self._empty_text
         looking = not self._trimming and self._run.get("status") in _ACTIVE | _RESUMABLE
-        if not result["measured_files"]:
-            return _NOTHING_YET() if looking else _NOT_LOOKED()
-        state = self.shown.currentData()
+        left = self._left_open()
+        if not (result["measured_files"] or left):
+            if looking:
+                return _NOTHING_YET()
+            return words.TRIM_NONE_READ() if self._look_attempted() else _NOT_LOOKED()
         if sum(result["counts"]["confidences"].values()):
             return words.AUDIO_TRIM_FILTERED()
-        if state == "dismissed":
+        if result["state"] == "dismissed":
             return words.AUDIO_TRIM_NOT_DISMISSED()
-        if state == "trimmed":
+        if result["state"] == "trimmed":
             return words.AUDIO_TRIM_NOT_TRIMMED()
-        return (
-            words.AUDIO_TRIM_PENDING() if looking else words.AUDIO_TRIM_NO_CUT()
-        ) + words.AUDIO_TRIM_FILES_READ(n=int(result["measured_files"]))
+        read = words.AUDIO_TRIM_FILES_READ(n=int(result["measured_files"]))
+        if looking or not left:
+            return (words.AUDIO_TRIM_PENDING() if looking else words.AUDIO_TRIM_NO_CUT()) + read
+        return f"{words.AUDIO_TRIM_PENDING()}{read} {left.words()}."
 
-    # -- the chosen song ---------------------------------------------------------------------
+    def _look_attempted(self) -> bool:
+        return self._looked_at is not None or bool(self._run and not self._trimming)
 
-    @Slot(QModelIndex, QModelIndex)
-    def _song_chosen(self, current: QModelIndex, _previous: QModelIndex) -> None:
-        row = current.row()
-        self._choose(self._rows.items[row] if 0 <= row < len(self._rows.items) else None)
+    def _left_open(self) -> LeftOpen:
+        """The files that the looks got no answer for: they could not be reached or read, or they
+        changed. The songs left alone on purpose are not among them. Once there was a look, the
+        files that the last scan could not reach are: no look opens them."""
+
+        left = left_open(self._unread, self._unreadable)
+        away = int(self._listed.get("out_of_reach_count") or 0)
+        if not away or not (self._measured or left):
+            return left
+        away = max(away, self._unread.get("unreachable", 0))
+        return left_open({**self._unread, "unreachable": away}, self._unreadable)
+
+    @Slot()
+    def _count_away(self, *_args: object) -> None:
+        """Before a look: the files of the scope that it can't open. The list's answer has the
+        numbers of the whole Library; the chosen tracks are counted off the window's thread."""
+
+        scope, selected, factory = self.scope_cards.value(), self._selected, self._session_factory
+        self._say_away(scope, self._listed if scope == "library" else {})
+        if scope != "paths" or not selected or factory is None:
+            return
+
+        def count(_progress: Progress) -> tuple[tuple[Path, ...], Document]:
+            with factory() as session:
+                return selected, left_out_files(session, tracks=selected).document()
+
+        def start() -> None:
+            self._counter.start("away", count)
+
+        self._counter.replace_when_idle(start)
+
+    @Slot(str, object)
+    def _show_away(self, _phase: str, result: tuple[tuple[Path, ...], Document]) -> None:
+        selected, numbers = result
+        if not self._closed and selected == self._selected:
+            self._say_away("paths", numbers)
+
+    def _say_away(self, scope: str, numbers: Mapping[str, Any]) -> None:
+        if scope == self.scope_cards.value():
+            said = (words.TRIM_COVERAGE(), away_text(numbers))
+            self.coverage.show_text("\n".join(part for part in said if part))
+
+    # -- the song that is shown --------------------------------------------------------------
+
+    @property
+    def place(self) -> int:
+        """Which song of the list is shown, from 1; 0 when there is none."""
+
+        return self._offset + self._row + 1 if self._items else 0
+
+    def step(self, by: int) -> None:
+        """To the next song, or back to the one before it."""
+
+        place = self.place - 1 + by
+        if not self._items or place < 0:
+            return
+        if place >= self._total:
+            self.detail.say(words.TRIM_SAME_END())
+            self._said.append(words.TRIM_SAME_END())
+            self._speak()
+            return
+        self.detail.say("")
+        self._moved_on = True
+        if self._offset <= place < self._offset + len(self._items):
+            self._row = place - self._offset
+            self._show_song()
+            self._update()
+        else:
+            self.refresh(at=place)
+
+    def _show_song(self) -> None:
+        self._choose(self._items[self._row] if self._items else None)
+        self.detail.show_place(self.place, self._total)
 
     def _places(self, item: Finding) -> dict[Side, float | None]:
         return {side: self._cuts.place(item, side) for side in _SIDES}
@@ -823,19 +844,39 @@ class AudioTrimPage(QWidget):
         return {side: self._cuts.moved(item, side) for side in _SIDES}
 
     def _choose(self, item: Document | None) -> None:
-        if item is not None and item == self._current:
+        """Show a song. Its sound is read once the songs are listened to."""
+
+        if self._view != "listen":
+            self._reading_sound.set()
+            self._current = item
+            self._heard = None
+            return
+        if item is not None and self._heard is not None and item == self._current:
             # The same song from a new reading of the list: what it shows stays.
             self._current = item
             return
         self._reading_sound.set()
+        if self._current is not None and (item is None or item["id"] != self._current["id"]):
+            self._stop_playing()
+        focus = QApplication.focusWidget()
+        held = inside(self.detail, focus) or self._lost_focus
         self._current = item
         if item is None:
             self._sound.discard()
-            self.detail.clear(words.AUDIO_EDGE_CHOOSE() if self._rows.items else "")
+            self._heard = None
+            self._lost_focus = held
+            self.detail.clear(
+                words.AUDIO_TRIM_READING() if self._reader.busy else self._why_empty()
+            )
             return
+        self._heard = item["id"]
         self.detail.show_finding(
             item, self._places(item), self._moved(item), chosen=self._cuts.chosen(item)
         )
+        gone = focus is None or not (focus.isEnabled() and focus.isVisible())
+        if held and (self._lost_focus or gone or isinstance(focus, TrimWaveform)):
+            self.detail.take_focus()
+        self._lost_focus = False
         self._reading_sound = cancelled = Event()
         read, ffmpeg, path = self._levels, self._ffmpeg, Path(item["path"])
 
@@ -850,10 +891,9 @@ class AudioTrimPage(QWidget):
     @Slot(str, object)
     def _show_sound(self, _phase: str, outcome: tuple[int, Sequence[float]]) -> None:
         item = self._current
-        if item is None or item["id"] != outcome[0] or self._closed:
+        if item is None or item["id"] != outcome[0] or self._closed or self._view != "listen":
             return
         self.detail.show_sound(
-            item,
             outcome[1],
             self._places(item),
             {side: self._cuts.proposed(item, side) for side in _SIDES},
@@ -862,7 +902,7 @@ class AudioTrimPage(QWidget):
 
     @Slot(str, str)
     def _sound_failed(self, _phase: str, message: str) -> None:
-        self.detail.show_sound_problem(_display(message))
+        self.detail.show_sound_problem(notice(message))
 
     @Slot(str, float)
     def _cut_moved(self, side: Side, seconds: float) -> None:
@@ -893,15 +933,20 @@ class AudioTrimPage(QWidget):
             self._cut_changed(item)
 
     def _cut_changed(self, item: Document) -> None:
-        for row, shown in enumerate(self._rows.items):
-            if shown is item:
-                self._rows.refresh(row)
+        """A mark is for a cut: without one there is nothing to trim."""
+
+        if item in self._marks and self._cuts.request(item) is None:
+            self._marks.drop(str(item["path"]))
         self._update()
 
     @Slot(float, float)
     def _play(self, start: float, seconds: float) -> None:
         if self._current is not None:
             self.play_requested.emit(Path(self._current["path"]), start, seconds)
+
+    def _stop_playing(self) -> None:
+        if self.detail.playing:
+            self.stop_requested.emit()
 
     def _show_copies(self) -> None:
         item = self._current
@@ -911,44 +956,215 @@ class AudioTrimPage(QWidget):
             )
 
     def set_playback(self, message: str, active: bool) -> None:
-        self.detail.set_playback(message, active=active)
+        """What the player does with a song of this page; nothing while it plays another one."""
+
+        if self.detail.playing != active or self.detail.playback.text() != message:
+            self.detail.set_playback(message, active=active)
+            self.fit_body.start()
+
+    # -- deciding ----------------------------------------------------------------------------
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """The keys of the song that is shown. A key reaches the page only when the part with the
+        focus has no use for it, so typing in a field never decides anything."""
+
+        if self._view == "listen" and self._key_pressed(event):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _key_pressed(self, event: QKeyEvent) -> bool:
+        focus = QApplication.focusWidget()
+        if (
+            event.modifiers() != Qt.KeyboardModifier.NoModifier
+            or text_input_has_focus(focus)
+            or isinstance(focus, QComboBox)
+            or self._current is None
+        ):
+            return False
+        if event.key() == Qt.Key.Key_Space:
+            if not event.isAutoRepeat():
+                self._play_or_stop()
+            return True
+        steps = {KEYS["next"]: 1, KEYS["previous"]: -1}
+        letter = event.text().upper()
+        if letter in steps:
+            self.step(steps[letter])
+            return True
+        actions: dict[str, Callable[[], None]] = {
+            KEYS["mark"]: self.mark,
+            KEYS["keep"]: self.keep,
+            KEYS["skip"]: lambda: self.step(1),
+            KEYS["unmark"]: self.unmark,
+        }
+        action = actions.get(letter)
+        # A key that is held down decides about one song only.
+        if action is not None and not event.isAutoRepeat():
+            action()
+        return action is not None
+
+    def _play_or_stop(self) -> None:
+        edge = self.detail.first_cut()
+        if self.detail.playing:
+            self.stop_requested.emit()
+        elif edge is not None:
+            edge.play_removed()
+
+    def _why_no_mark(self, item: Finding) -> str:
+        """Why this song can't be marked to trim; "" when it can."""
+
+        if item["state"] != "new":
+            return words.TRIM_MARK_DONE()
+        if item.get("request") is not None and self._cuts.waits(item):
+            return words.TRIM_MARK_WAITS()
+        return "" if self._cuts.request(item) is not None else words.TRIM_MARK_NOTHING()
+
+    def mark(self) -> None:
+        """Into the next trim, and on to the next song. Nothing is written."""
+
+        item = self._current
+        if item is None:
+            return
+        if why := self._why_no_mark(item):
+            self.detail.say(why)
+            self._said = [why]
+            self._speak()
+            self.fit_body.start()
+            return
+        self._marks.add(item)
+        self._said = [words.TRIM_MARKED()]
+        self.step(1)
+        self._update()
+
+    def unmark(self) -> None:
+        item = self._current
+        if item is not None and item in self._marks:
+            self._marks.drop(str(item["path"]))
+            left = len(self._marks)
+            self._said = [words.TRIM_COUNT_MARKED(n=left) if left else words.TRIM_NONE_MARKED()]
+            self._update()
+
+    def _clear_marks(self) -> None:
+        self._marks.clear()
+        self._update()
+
+    def _shown_id(self) -> object:
+        return None if self._current is None else self._current["id"]
+
+    def keep(self) -> None:
+        """Leave the song as it is, for good; or, for one that was, put it back among the songs
+        to decide. The next song shows at once, and the decision is written meanwhile."""
+
+        item = self._current
+        if item is None or item["state"] == "trimmed":
+            return
+        name = self.detail.keep_button.text()
+        if self.write_refused("trim songs", self.keep, name, self._shown_id):
+            return
+        restore = item["state"] == "dismissed"
+        self._marks.drop(str(item["path"]))
+        (self._kept.discard if restore else self._kept.add)(int(item["id"]))
+        self._last_kept = None if restore else item
+        label = words.TRIM_RETURNS if restore else words.TRIM_KEEPS
+        self.detail.say(label(song=song_name(item)), can_take_back=not restore)
+        self._said, self._moved_on = [label(song=song_name(item))], True
+        del self._items[self._row]
+        self._total -= 1
+        if self._row >= len(self._items):
+            self._goto = self.place - 1 if self._offset + self._row < self._total else None
+            self._row = max(0, len(self._items) - 1)
+        self._decide(int(item["id"]), restore)
+        if self._goto is None:
+            self._show_song()
+        else:
+            self._choose(None)
+        self._update()
+
+    def _take_back(self) -> None:
+        item = self._last_kept
+        if item is None or self.write_refused(
+            "trim songs", self._take_back, words.TRIM_TAKE_BACK(), lambda: self._last_kept
+        ):
+            return
+        self._last_kept = None
+        self._kept.discard(int(item["id"]))
+        self.detail.say(words.TRIM_RETURNS(song=song_name(item)))
+        self._said = [words.TRIM_RETURNS(song=song_name(item))]
+        self._speak()
+        self._decide(int(item["id"]), True)
+
+    def _decide(self, finding: int, restore: bool) -> None:
+        self._decisions.append((finding, restore))
+        self._write_decisions()
+
+    def _write_decisions(self) -> None:
+        """Write down the decisions that wait, those of one kind at once."""
+
+        if self._decider.busy or not self._decisions or self._closed:
+            return
+        restore = self._decisions[0][1]
+        ids: list[int] = []
+        while self._decisions and self._decisions[0][1] == restore:
+            ids.append(self._decisions.pop(0)[0])
+        factory, arguments = self._factory, {"ids": ids, "restore": restore}
+        self._decider.start("dismiss", lambda _progress: factory().invoke(DISMISS, arguments))
+
+    @Slot(str, object)
+    def _decided(self, _phase: str, _result: Document) -> None:
+        if self._decisions:
+            self._write_decisions()
+        elif not self._closed:
+            self.refresh()
+
+    @Slot(str, str)
+    def _not_decided(self, _phase: str, message: str) -> None:
+        if self._closed:
+            return
+        self._decisions.clear()
+        self._kept.clear()
+        self._last_kept = None
+        self.detail.say("")
+        self.say(notice(message), "danger")
+        self.refresh()
+
+    def _mark_sure(self) -> None:
+        """Mark every song that only loses exact silence, also on the pages not read yet."""
+
+        if self._asked():
+            return
+        if not (self._decider.busy or self._decisions):
+            # Every decision is written down, so this reading knows them all.
+            self._kept.clear()
+        self._task("sure", lambda service: {"items": sure_songs(service)})
+
+    def _sure_read(self, found: Sequence[Document]) -> None:
+        # A song that was kept a moment before, or meanwhile, can still be among them.
+        found = [item for item in found if int(item["id"]) not in self._kept]
+        marked = sum(self._marks.add(item) for item in found)
+        waiting = sum(self._cuts.waits(item) for item in found)
+        parts = [words.TRIM_SURE_MARKED(n=marked)]
+        if waiting:
+            parts.append(words.TRIM_SURE_LEFT(n=waiting))
+        self.say(" ".join(parts), "ok")
 
     # -- looking -----------------------------------------------------------------------------
 
-    def _refused(
-        self, retry: Callable[[], None], targets: Callable[[], object], button: QPushButton
-    ) -> bool:
-        """0.9.8 (owner ruling): a click that writes, refused while this window may not write
-        (it says why and, read-only, asks whether to switch; the click then starts again on
-        what it was made on)."""
-
-        blocked = self._write_blocked
-        return blocked is not None and blocked(
-            "trim songs", SameClick(retry, targets, button.text().replace("&", ""))
-        )
-
-    def _chosen_paths(self) -> tuple[str, ...]:
-        return tuple(str(item["path"]) for item in self._chosen())
-
     def _look_again(self) -> None:
-        songs = self._chosen()
-        if songs and not self._refused(self._look_again, self._chosen_paths, self.again_button):
-            self._look({"paths": [str(item["path"]) for item in songs], "again": True})
-
-    def _find(self) -> None:
-        if self._refused(
-            self._find, lambda: (self.scope.currentData(), self._selected), self.find_button
+        item = self._current
+        if item is None or self.write_refused(
+            "trim songs", self._look_again, words.TRIM_AGAIN(), self._shown_id
         ):
             return
-        if self.scope.currentData() == "unreadable":
+        self._look({"paths": [str(item["path"])], "again": True})
+
+    def _find(self) -> None:
+        scope = self.scope_cards.value()
+        if scope == "unreadable":
             self._look({"only_unreadable": True})
             return
-        selected = self.scope.currentData() == "paths"
-        if selected and not self._selection_count:
-            self.status.setText(words.AUDIO_TRIM_CHOOSE())
-            return
-        if selected and self._selection_count > MAX_EXPLICIT_SCOPE_TRACKS:
-            self.status.setText(words.AUDIO_TRIM_SCOPE_LIMIT(n=MAX_EXPLICIT_SCOPE_TRACKS))
+        selected = scope == "paths"
+        if selected and (not self._selected or len(self._selected) != self._selection_count):
+            self.say(words.AUDIO_TRIM_CHOOSE())
             return
         arguments: Document = {"paths": [str(path) for path in self._selected]} if selected else {}
         if selected and self.read_again.isChecked():
@@ -964,53 +1180,78 @@ class AudioTrimPage(QWidget):
             if choice != "start_over":
                 return
             paused = str(self._run.get("run_id") or "")
-        self.status.setText(words.AUDIO_TRIM_STARTING_RUN())
 
         def submit(service: ToolService) -> Document:
             if paused:
-                service.cancel_operation_run(paused)
-            return submit_run(service, FIND, arguments)
+                stop_run(service, paused, "cancel")
+            return start_run(service, FIND, arguments)
 
-        self._task("look", submit)
+        self.say("")
+        self._task("look", submit, doing=words.AUDIO_TRIM_STARTING_RUN())
 
     # -- trimming ----------------------------------------------------------------------------
 
-    def _chosen(self) -> list[Document]:
-        rows = sorted({index.row() for index in self.songs.selectionModel().selectedRows()})
-        return [self._rows.items[row] for row in rows if row < len(self._rows.items)]
+    def _marked_paths(self) -> tuple[str, ...]:
+        return tuple(str(item["path"]) for item in self._marks.songs())
 
     def _preview(self) -> None:
-        songs = self._chosen()
-        requests = {str(item["path"]): request for item in songs if (request := self._cut(item))}
-        if not requests or self._work.busy:
-            return
-        if self._refused(self._preview, self._chosen_paths, self.trim_button):
-            return
-        if len(requests) > MAXIMUM_TRIMMED:
-            self.status.setText(words.AUDIO_TRIM_LIMIT(n=MAXIMUM_TRIMMED))
-            return
-        self._trimmed_songs = [
-            {**self._as_cut(item), "request": requests[str(item["path"])]}
-            for item in songs
-            if str(item["path"]) in requests
-        ]
-        self._check(self._trimmed_songs)
+        """Preview all marked songs with their current cuts."""
+
+        marked = (self._requested(item) for item in self._marks.songs())
+        songs = [song for song in marked if song is not None]
+        if songs and not self._asked():
+            self._trimmed_songs, self._left = songs, {}
+            self._later, self._earlier = {}, []
+            self._check(songs)
+
+    def _requested(self, item: Finding | None) -> Document | None:
+        """A marked song with the request for its cut as it is now; None when it is not marked, or
+        nothing would be cut from it."""
+
+        request = None if item is None else self._cuts.request(item)
+        if item is None or request is None:
+            return None
+        return {**self._as_cut(item), "request": request}
+
+    def _go_on(self) -> None:
+        """Continue a paused trim with the songs whose turn has not come, as they are marked
+        now."""
+
+        waiting = {normcase(row.path) for row in self.results.rows if row.waits}
+        self._later = {}
+        songs = []
+        for index, song in enumerate(self._trimmed_songs):
+            path = str(song["path"])
+            if normcase(path) not in waiting:
+                continue
+            if (now := self._requested(self._marks.at(path))) is None:
+                self._left[path] = words.TRIM_LEFT_UNMARKED()
+                continue
+            self._trimmed_songs[index] = now
+            songs.append(now)
+        paused_run = str(self._run.get("run_id") or "")
+        if songs:
+            self._check(songs, paused_run)
+        else:
+            self._nothing_to_trim(paused_run)
 
     def _check(self, songs: list[Document], paused_run: str = "") -> None:
         """Ask the trim tool what it would do; :meth:`_ask` shows the answer. A paused trim goes
         on the same way: the songs may have changed since, and the finished ones are left out."""
 
         asked = [item["request"] for item in songs]
-        self.status.setText(words.AUDIO_TRIM_CHECKING(n=len(asked)))
-        trimmer = self._trimmer
-        self._task(
+        trimmer, step = self._trimmer, StepStop()
+        self._step = step
+        self.say("")
+        self._followed(
             "preview",
-            lambda service: {
-                **trimmer(service).preview(asked),
+            lambda service, progress: {
+                **trimmer(service).preview(asked, step.controls(progress)),
                 "requests": asked,
                 "songs": songs,
                 "paused_run": paused_run,
             },
+            words.AUDIO_TRIM_CHECKING(n=len(asked)),
         )
 
     def _as_cut(self, item: Finding) -> Document:
@@ -1020,22 +1261,36 @@ class AudioTrimPage(QWidget):
         moved = {f"overlap_{side}_seconds": 0.0 for side in _SIDES if self._cuts.moved(item, side)}
         return {**item, **moved}
 
-    def _cut(self, item: Finding) -> Document | None:
-        return self._cuts.request(item) if item["state"] == "new" else None
-
     def _ask(self, preview: Document) -> None:
         """The preview in the confirmation every write has; nothing is written before its yes."""
 
         items = preview["items"]
-        ready = [item for item in items if item["status"] == "ready"]
-        refused = [item for item in items if item["status"] == "refused"]
         paused_run = str(preview.get("paused_run") or "")
+        if preview.get("cancelled"):
+            self.say(words.AUDIO_LEVEL_PAUSED() if paused_run else words.AUDIO_TRIM_NOTHING())
+            return
+        ready = [item for item in items if item["status"] == "ready"]
+        if not ready and (why := about_settings(items)):
+            # It says nothing about the songs, so their marks stay.
+            self._nothing_to_trim(paused_run, why)
+            return
+        self._leave_out(items, paused_run)
+        paths = {str(item["path"]) for item in ready}
+        checked = [song for song in preview["songs"] if str(song["path"]) in paths]
+        if changed := self._changed_since(checked):
+            # What the person decided while the songs were checked holds. A confirmation is for
+            # exactly the songs and cuts that were checked, so the others are checked once more.
+            for path, why in changed.items():
+                marked = paused_run and self._requested(self._marks.at(path)) is not None
+                (self._later if marked else self._left)[path] = why
+            rest = [song for song in checked if str(song["path"]) not in changed]
+            if rest:
+                self._check(rest, paused_run)
+            else:
+                self._nothing_to_trim(paused_run)
+            return
         if not ready or not preview.get("confirmation_id"):
-            why = next((text for item in refused if (text := _refusal(item))), "")
-            lead = words.AUDIO_TRIM_NO_MORE() if paused_run else words.AUDIO_TRIM_NOTHING()
-            self.status.setText(f"{lead} {why or words.AUDIO_TRIM_UNNECESSARY()}")
-            if paused_run:
-                self._send_cancel()
+            self._nothing_to_trim(paused_run)
             return
         songs = {str(item["path"]): item for item in preview["songs"]}
         count = len(ready)
@@ -1054,15 +1309,15 @@ class AudioTrimPage(QWidget):
                     part
                     for part in (
                         words.AUDIO_TRIM_UNCHANGED(),
-                        _to_hear(unsure) if len(ready) > 1 else "",
-                        _players(ready),
+                        to_hear(unsure) if len(ready) > 1 else "",
+                        players(ready),
                     )
                     if part
                 ),
                 tuple(
                     row
                     for item in ready
-                    for row in _change_rows(item, songs.get(str(item["path"]), {}))
+                    for row in change_rows(item, songs.get(str(item["path"]), {}))
                 ),
                 (
                     words.AUDIO_TRIM_COMPARE_AUDIO(),
@@ -1070,11 +1325,7 @@ class AudioTrimPage(QWidget):
                     words.AUDIO_TRIM_PROMOTE(),
                 ),
                 confirm_label=words.AUDIO_TRIM_CONFIRM_LABEL(n=count),
-                problems=tuple(
-                    f"{Path(str(item['path'])).name}: "
-                    f"{_refusal(item) or words.AUDIO_TRIM_REFUSED()}"
-                    for item in refused
-                ),
+                problems=tuple(named({**self._left, **self._later})),
                 unchanged=(
                     words.AUDIO_TRIM_OTHER_TAGS() if tags else words.AUDIO_TRIM_TAGS(),
                     words.AUDIO_TRIM_COVERS(),
@@ -1082,35 +1333,134 @@ class AudioTrimPage(QWidget):
                 ),
                 reversibility=words.AUDIO_TRIM_ORIGINAL(),
                 can_undo=True,
-            ),
+            ).for_files(item["path"] for item in ready),
         )
-        if not yes or self._closed:
-            self.status.setText(
-                words.AUDIO_LEVEL_PAUSED() if paused_run else words.AUDIO_TRIM_NOTHING()
-            )
+        if self._closed:
             return
-        # The songs that were trimmed before a pause are done, and not left out.
-        done = sum(bool(paused_run) and item.get("reason") == "already_trimmed" for item in items)
-        self._left_out = len(items) - len(ready) - done
-        self.status.setText(words.AUDIO_TRIM_START_TRIM())
+        if not yes:
+            lead = words.AUDIO_LEVEL_PAUSED() if paused_run else words.AUDIO_TRIM_NOTHING()
+            self._say_left([lead])
+            return
+        self._shown_before = self.results.rows
+        self._left.update(self._later)
+        self._show_trim(paused_run)
+        # A file that plays can't be replaced.
+        self._stop_playing()
+        self._view = "results"
         trimmer, requests = self._trimmer, preview["requests"]
         agreed = {str(item["path"]) for item in ready}
         self._agreed = [request for request in requests if str(request["path"]) in agreed]
         confirmation = str(preview["confirmation_id"])
         self._task(
-            "trim", lambda service: trimmer(service).trim(requests, confirmation, paused_run)
+            "trim",
+            lambda service: trimmer(service).trim(requests, confirmation, paused_run),
+            doing=words.AUDIO_TRIM_START_TRIM(),
+            writes=True,
         )
+
+    def _leave_out(self, items: Sequence[Document], paused_run: str) -> None:
+        """Take the mark off each song that the trim tool leaves out, so that the marked songs
+        after it get their turn, and keep the reason. 0.9.10: a song of a paused trim that may be
+        trimmed later keeps its mark."""
+
+        before: list[str] = []
+        for item in items:
+            path = str(item["path"])
+            if item["status"] == "ready":
+                continue
+            if paused_run and can_wait(item):
+                self._later[path] = refusal(item) or words.AUDIO_TRIM_REFUSED()
+                continue
+            self._marks.drop(path)
+            if paused_run and item.get("reason") == "already_trimmed":
+                # Done before the pause, and not left out.
+                before.append(path)
+            elif item["status"] == "refused":
+                self._left[path] = refusal(item) or words.AUDIO_TRIM_REFUSED()
+            else:
+                self._left[path] = refusal(item) or words.TRIM_LEFT_DONE()
+        if before:
+            self.results.tell(dict.fromkeys(before, words.AUDIO_TRIM_TRIMMED()), changed=before)
+
+    def _changed_since(self, songs: Sequence[Document]) -> dict[str, str]:
+        """The songs whose mark or cut is not the one that was checked, each with what the person
+        did meanwhile."""
+
+        changed = dict[str, str]()
+        for song in songs:
+            path = str(song["path"])
+            marked = self._requested(self._marks.at(path))
+            if marked is None:
+                changed[path] = words.TRIM_LEFT_UNMARKED()
+            elif marked["request"] != song["request"]:
+                changed[path] = words.TRIM_LEFT_MOVED()
+        return changed
+
+    def _say_left(self, parts: Sequence[str], tone: Tone = "neutral") -> None:
+        """Say it, and name the songs that were left out."""
+
+        left = named({**self._left, **self._later})
+        more = len(left) - _NAMED
+        extra = [words.TRIM_LEFT_MORE(n=more)] if more > 0 else []
+        self.say(" ".join([*parts, *left[:_NAMED], *extra]), tone)
+        self.problems.setText("\n".join(left))
+        self.outcome.set_log(more > 0)
+
+    def _nothing_to_trim(self, paused_run: str, why: str = "") -> None:
+        """No song can be trimmed: say why for each, and end the trim that was paused. ``why``:
+        what the settings lack. 0.9.10: a paused trim ends only when none of its songs can be
+        trimmed later either."""
+
+        if paused_run and (why or self._later):
+            self._still_waits(why)
+            return
+        lead = words.AUDIO_TRIM_NO_MORE() if paused_run else words.AUDIO_TRIM_NOTHING()
+        if why:
+            self.say(f"{lead} {why}", "danger")
+        elif self._left:
+            self._say_left([lead], "danger")
+        else:
+            self.say(f"{lead} {words.AUDIO_TRIM_UNNECESSARY()}", "danger")
+        if paused_run:
+            self._send_cancel()
+        self._update()
+
+    def _still_waits(self, why: str) -> None:
+        """A paused trim can't go on now: say why. Its songs keep their marks and wait, so that the
+        next Continue asks for them again."""
+
+        self.results.tell({path: left_out(reason) for path, reason in self._left.items()})
+        lines = named(self._later)
+        if not why:
+            many = len(lines) > 1
+            why = words.AUDIO_TRIM_REFUSALS(n=len(lines), first=lines[0]) if many else lines[0]
+        self.say(words.AUDIO_TRIM_STILL_WAITS(why=why), "danger")
+        self.problems.setText("\n".join((*named(self._left), *lines)))
+        self.outcome.set_log(len(lines) > 1)
+        self.focus_result()
+        self._update()
+
+    def _show_trim(self, paused_run: str) -> None:
+        """The songs of this trim as they were asked for, before the first one is done. A trim
+        that goes on after a pause keeps what became of the others."""
+
+        rows = {normcase(row.path): row for row in (self.results.rows if paused_run else ())}
+        for song in self._trimmed_songs:
+            path = str(song["path"])
+            row = rows.get(normcase(path))
+            if row is None or row.waits:
+                why = left_out(self._left[path]) if path in self._left else None
+                rows[normcase(path)] = trim_row(song, CutBook(), why)
+        self.results.show_rows(list(rows.values()))
 
     def _undo(self) -> None:
         runs = list(self._undo_runs)
-        if not runs or self._work.busy:
-            return
-        if self._refused(self._undo, lambda: tuple(self._undo_runs), self.undo_button):
+        if not runs or self._asked():
             return
         yes = self._confirm(
             self,
             WriteConfirmationSpec(
-                words.AUDIO_TRIM_UNDO_TITLE(),
+                undo_title(self._undo_count),
                 words.AUDIO_TRIM_UNDO_SUMMARY(),
                 # 0.9.8: the songs that get their original files back.
                 tuple(
@@ -1125,134 +1475,202 @@ class AudioTrimPage(QWidget):
                 ),
                 (words.AUDIO_TRIM_CHECK_BACKUP(),),
                 confirm_label=words.AUDIO_TRIM_UNDO_LABEL(),
-            ),
+            ).for_files(self._undo_paths, undo=True),
         )
         if yes and not self._closed:
-            trimmer = self._trimmer
-            self.status.setText(words.AUDIO_TRIM_RESTORING())
-            self._task("undo", lambda service: trimmer(service).undo(runs))
-
-    def _dismiss(self) -> None:
-        songs = self._chosen()
-        if not songs or self._refused(self._dismiss, self._chosen_paths, self.dismiss_button):
-            return
-        restore = self.shown.currentData() == "dismissed"
-        arguments = {"ids": [item["id"] for item in songs], "restore": restore}
-        self._task("dismiss", lambda service: service.invoke(DISMISS, arguments))
+            trimmer, step = self._trimmer, StepStop()
+            self._step = step
+            self.say("")
+            self._stop_playing()
+            self._followed(
+                "undo",
+                lambda service, progress: trimmer(service).undo(runs, step.controls(progress)),
+                words.AUDIO_TRIM_RESTORING(),
+                writes=True,
+            )
 
     # -- calls and runs ----------------------------------------------------------------------
 
-    def _task(self, phase: str, action: Callable[[ToolService], Document]) -> None:
+    def _task(
+        self,
+        phase: str,
+        action: Callable[[ToolService], Document],
+        *,
+        doing: str = "",
+        writes: bool = False,
+    ) -> None:
+        self._followed(phase, lambda service, _progress: action(service), doing, writes=writes)
+
+    def _followed(
+        self,
+        phase: str,
+        action: Callable[[ToolService, Progress], Document],
+        doing: str,
+        *,
+        writes: bool = False,
+    ) -> None:
+        """One call off the window's thread. ``doing``: what the person waits for, in words."""
+
         service, factory = self._service, self._factory
 
-        def work(_progress: Progress) -> tuple[ToolService, Document]:
+        def work(progress: Progress) -> tuple[ToolService, Document]:
             active = service or factory()
-            return active, action(active)
+            return active, action(active, progress)
 
         def start() -> None:
             self._work.start(phase, work)
 
+        self._doing, self._doing_writes = doing, writes
         if self._work.busy and self._work.phase in _QUIET:
             # What a person asks for goes before the next look at the run.
             self._work.replace_when_idle(start)
         else:
             start()
 
+    @Slot(str, int, int, str)
+    def _step_progress(self, phase: str, done: int, total: int, text: str) -> None:
+        """How far the check or the Undo is, song by song."""
+
+        if phase not in {"preview", "undo"} or not total:
+            return
+        self.run_line.progress_bar.setRange(0, total)
+        self.run_line.progress_bar.setValue(done)
+        line = run_line(done, total, unit="songs")
+        self.run_line.progress_label.setText(f"{line} · {text}" if done < total else line)
+
     @Slot(str, object)
     def _finished(self, phase: str, outcome: tuple[ToolService, Document]) -> None:
         if self._closed:
             return
         self._service, result = outcome
+        self._answered = True
+        if result.get(FROM_DATABASE):
+            # Its server is gone: the next call looks for the one that writes now.
+            self._service = None
         if phase in {"look", "trim"}:
             self._trimming = phase == "trim"
             self._undo_runs = [] if self._trimming else self._undo_runs
         if phase in {"look", "trim", "run", "poll"}:
             self._follow(result)
         elif phase in {"last", "ended"}:
+            self._looked_at = when(result.get("looked_at")) or self._looked_at
+            if "unread" in result:
+                self._unread, self._ask_unread = result["unread"], False
             if phase == "ended":
                 self._broke_off(result)
             else:
                 self._tell_stopped(result["told"])
                 self._tell_undone(result["now"])
-            if result["look"]:
-                said = self.status.text()
-                self._follow(result["look"])
-                self.status.setText(said or self.status.text())
+            # 0.9.10: a trim that waits for Continue keeps its place; a look goes on after it.
+            if result["look"] and not (self._trimming and self._working()):
+                self._follow(result["look"], quiet=True)
         elif phase == "open":
-            self._tell_stopped(result)
+            self._tell_interrupted(result)
         elif phase == "reopen":
             self._tell_stopped(result["open"])
             self._follow_undo_paths(result["now"])
+            self._tell_results_back(result["now"])
         elif phase == "preview":
             self._ask(result)
         elif phase == "undo":
             self._undone(result)
-        elif phase == "dismiss":
-            changed = int(result["changed"])
-            self.status.setText(
-                words.AUDIO_TRIM_DISMISSED_COUNT(n=changed)
-                if result["state"] == "dismissed"
-                else words.AUDIO_TRIM_RETURNED(n=changed)
-            )
-            self.refresh(self._offset)
+        elif phase == "sure":
+            self._sure_read(result["items"])
         self._update()
 
     @Slot(str, str)
     def _failed(self, phase: str, message: str) -> None:
+        if self._closed:
+            return
+        if isinstance(self._service, ToolServerService):
+            # The next call looks for the server again: it can have been started again since.
+            self._service = None
         if phase == "poll":
             # One missed look at a run that goes on is not its end.
             return
-        if phase not in {"last", "ended", "open"}:
-            self.status.setText(_display(message))
+        waits = phase == "trim" and self._trimming and self._run.get("status") in _RESUMABLE
+        if phase not in {"last", "ended", "open", "reopen"}:
+            said = notice(message)
+            self.say(words.AUDIO_TRIM_STILL_WAITS(why=said) if waits else said, "danger")
+            self.focus_result()
+        if waits:
+            # 0.9.10: Continue did not start it, so its songs wait as before.
+            self.results.show_rows(self._shown_before)
+            for path in self._later:
+                self._left.pop(path, None)
+            self._update()
+            return
+        if phase in {"trim", "ended"}:
+            # The start may have arrived all the same, or the journal could not be read, so
+            # nothing is said about the songs.
+            self.results.tell({}, waiting=words.TRIM_RESULT_SEE())
+        if phase in {"trim", "undo"}:
+            self._ask_last()
         self._update()
 
-    def _follow(self, run: Document) -> None:
-        """Show an operation run's state; ask again while it goes on."""
+    def _follow(self, run: Document, *, quiet: bool = False) -> None:
+        """Show an operation run's state; ask again while it goes on. ``quiet``: a run that the
+        page found when it opened; what was said last stays."""
 
         self._run = run
         state = str(run.get("status") or "")
-        progress = run.get("progress") or {}
-        percent = progress.get("percent")
-        self.progress.setRange(0, 0 if percent is None and state in _ACTIVE else 100)
-        if percent is not None:
-            self.progress.setValue(round(float(percent)))
-        self.status.setToolTip("")
         if state in _ACTIVE:
             self._timer.start()
-            self.status.setText(self._progress_text(state, progress))
             if not (self._trimming or self._reader.busy) and (
                 not self._list_read.isValid() or self._list_read.hasExpired(_LIST_EVERY_MS)
             ):
-                self.refresh(self._offset)
+                self.refresh()
             return
         self._timer.stop()
         problem = run.get("error") or {}
         error = str(problem.get("message") or "")
         if state in _RESUMABLE:
-            self.status.setText(error or _RUN_TEXT[state]())
             # What was found until now is kept, and shown.
-            self.refresh(self._offset)
-            if self._trimming and state == "interrupted":
-                self._ask_open()
+            self.refresh()
+            if self._trimming:
+                self._tell_songs(trimmed_parts(run))
+                if state == "interrupted":
+                    # It left no result: the journal knows what became of its songs.
+                    self._task("open", lambda service: unfinished_trims(service, run))
             return
-        parts = trimmed_parts(run) if self._trimming else []
+        parts = self._parts(run) if self._trimming else []
         if self._trimming and state == "cancelled" and not parts:
             # Before its first song, or after a stop that left no result.
             self._ended(run, words.AUDIO_TRIM_WAS_CANCELLED(), refused=False)
         elif self._trimming and state in {"failed", "refused"}:
-            self._ended(run, _plain(error), refused=problem.get("error") == "refused")
+            self._ended(run, plain(error), refused=problem.get("error") == "refused")
         elif self._trimming:
             self._trimmed(state, parts, error)
         else:
-            result = run.get("result") or {}
-            self.status.setText(_looked(state, result, error))
-            self.status.setToolTip(
-                "\n".join(f"{name}: {message}" for name, message in _problems(result))
-            )
-            self.refresh(self._offset)
+            self._unread = left_unread(self._unread, run)
+            self._look_ended(state, run, error)
+            self._looked_at = when(run.get("finished_at")) or self._looked_at
+            self.refresh()
+        if not quiet:
+            self.focus_result()
+
+    def _look_ended(self, state: str, run: Document, error: str) -> None:
+        result = run.get("result") or {}
+        wrong = state in {"failed", "refused"}
+        well = state == "completed" and not unread_of(run)
+        said = looked(state, result, error)
+        if result:
+            said = words.TRIM_THIS_CHECK(result=said)
+        self.say(said, "danger" if wrong else "ok" if well else "neutral")
+        problems = problems_of(result)
+        self.problems.setText("\n".join(f"{name}: {message}" for name, message in problems))
+        self.outcome.set_log(bool(problems))
+
+    def say(
+        self,
+        text: str,
+        tone: Tone = "neutral",
+        actions: Sequence[tuple[str, Callable[[], object]]] = (),
+    ) -> None:
+        super().say(text, tone, actions)
+        self.outcome.set_log(False)
 
     def _progress_text(self, state: str, progress: Document) -> str:
-        what = _TRIMMING() if self._trimming else _LOOKING()
         line = run_line(
             progress.get("done"),
             progress.get("total"),
@@ -1265,13 +1683,72 @@ class AudioTrimPage(QWidget):
             text = _RUN_TEXT["cancelling"]()
         elif stopping or state == "pausing":
             text = _RUN_TEXT["pausing"]()
-        elif state == "queued":
-            text = _RUN_TEXT["queued"]()
+        elif state in _RUN_TEXT:
+            error = str((self._run.get("error") or {}).get("message") or "")
+            text = (error if state in _RESUMABLE else "") or _RUN_TEXT[state]()
         else:
-            text = f"{what} · {line}" if line else f"{what}…"
-        if isinstance(self._service, ToolServerService):
-            return f"{words.HOME_RUNNING_SERVER()} · {text}"
+            text = line
+        if isinstance(self._service, ToolServerService) and state in _ACTIVE:
+            return " · ".join(part for part in (words.HOME_RUNNING_SERVER(), text) if part)
         return text
+
+    def _tell_songs(self, results: Sequence[Document], *, waiting: str | None = None) -> None:
+        """What became of each song, in the table and for its mark. Only a song whose turn never
+        came keeps it: one that failed would stand before the others in every trim."""
+
+        told: dict[str, str] = {}
+        changed: list[str] = []
+        for item in (song for result in results for song in result.get("results") or ()):
+            path, state = str(item.get("path") or ""), item.get("state")
+            if state == "REPAIRED":
+                told[path] = words.AUDIO_TRIM_TRIMMED()
+                changed.append(path)
+                self._marks.drop(path)
+            elif state in _UNFINISHED:
+                told[path] = words.TRIM_RESULT_OPEN()
+                changed.append(path)
+                self._marks.drop(path)
+            elif state == "FAILED":
+                why = str(item.get("error") or "").rstrip(".")
+                told[path] = words.TRIM_RESULT_FAILED(why=why)
+                self._marks.drop(path)
+        self.results.tell(told, waiting=waiting, changed=changed)
+
+    def _parts(self, run: Document) -> list[Document]:
+        """The results of a trim, oldest first, with the ones of the interrupted trim that it
+        continues."""
+
+        parts = (*self._earlier, *trimmed_parts(run))
+        return list({str(part["run_id"]): part for part in parts}.values())
+
+    def _tell_interrupted(self, told: Document) -> None:
+        """0.9.10: the songs of an interrupted trim as the journal has them, and which trims are
+        open. The songs that it did not change wait for Continue."""
+
+        self._tell_stopped({**told, "run_id": ""})
+        if not (told["run_id"] and told["run_id"] == self._run.get("run_id")):
+            return
+        self._earlier = self._parts({"segments": [{"result": part} for part in told["parts"]]})
+        self._tell_songs(told["parts"])
+        self.results.tell(
+            {
+                path: words.TRIM_RESULT_BACK()
+                for path, stands in told["songs"].items()
+                if stands == "back"
+            }
+        )
+
+    def _tell_results_back(self, now: Mapping[str, Any]) -> None:
+        """The songs of the table that have their originals back since."""
+
+        still = {normcase(str(path)) for path in now.get("paths") or ()}
+        self.results.tell(
+            {
+                row.path: words.TRIM_RESULT_BACK()
+                for row in self.results.rows
+                if row.changed and normcase(row.path) not in still
+            }
+        )
 
     def _trimmed(self, state: str, results: Sequence[Document], error: str) -> None:
         done = sum(int(result.get("repaired_count") or 0) for result in results)
@@ -1279,20 +1756,39 @@ class AudioTrimPage(QWidget):
         failed = [item for item in songs if item.get("state") == "FAILED"]
         waiting = [item for item in songs if item.get("state") in _UNFINISHED]
         self._can_undo(results)
+        self._tell_songs(results, waiting=words.TRIM_RESULT_SAME())
         parts = [words.AUDIO_TRIM_TRIMMED_COUNT(n=done)] if done else []
         if failed:
             # A trim fails only when the original was seen at its place.
-            why = str(failed[0].get("error") or "").rstrip(".")
+            why = notice(str(failed[0].get("error") or "")).rstrip(".")
             parts.append(words.AUDIO_TRIM_FAILED(n=len(failed), why=why))
         if waiting:
             parts.append(words.AUDIO_TRIM_UNFINISHED(n=len(waiting)))
-        parts.extend(_to_scan(songs))
-        if self._left_out:
-            parts.append(words.AUDIO_TRIM_LEFT_OUT(n=self._left_out))
+        parts.extend(to_scan(songs))
+        left = named(self._left)
+        if left:
+            parts.extend((words.AUDIO_TRIM_LEFT_OUT(n=len(left)), *left[:_NAMED]))
+        if len(left) > _NAMED:
+            parts.append(words.TRIM_LEFT_MORE(n=len(left) - _NAMED))
         if state == "cancelled":
             parts.insert(0, words.AUDIO_TRIM_CANCELLED())
-        self.status.setText(" ".join(parts) or error or words.AUDIO_TRIM_NOTHING())
-        self.refresh(self._offset)
+        if done:
+            parts.append(words.TRIM_BACKUPS())
+        actions: list[tuple[str, Callable[[], object]]] = []
+        if done or waiting:
+            actions.append((words.TRIM_SEE_ACTIVITY(), self.activity_requested.emit))
+        if sum(self._found.values()) > done:
+            actions.append((words.TRIM_GO_ON(), self.listen))
+        self.say(
+            " ".join(parts) or error or words.AUDIO_TRIM_NOTHING(),
+            "danger" if failed or waiting or not done else "neutral" if left else "ok",
+            actions,
+        )
+        self.outcome.show_files(
+            (item.get("path") for item in songs if item.get("state") == "REPAIRED"),
+            undo=bool(self._undo_runs),
+        )
+        self.refresh()
         if done or waiting:
             self.wrote.emit()
         # A look that was paused for this trim can go on now.
@@ -1303,6 +1799,7 @@ class AudioTrimPage(QWidget):
         """The parts of a trim that changed a song, the newest first as any Undo goes."""
 
         self._back = 0
+        self.results.overview_button.setText(words.TRIM_OVERVIEW())
         self._undo_runs = [
             str(result["run_id"])
             for result in reversed(results)
@@ -1318,14 +1815,24 @@ class AudioTrimPage(QWidget):
                 and (item.get("state") == "REPAIRED" or item.get("state") in _UNFINISHED)
             )
         )
+        self._undo_count = len(self._undo_paths)
+
+        self._trim_paths = {
+            str(item["repair_id"]): str(item["path"])
+            for result in results
+            for item in result.get("results") or ()
+            if item.get("repair_id") and item.get("path")
+        }
 
     def _ended(self, run: Document, error: str, *, refused: bool) -> None:
         """A trim that ended with an error, or that was refused: ask the journal what was trimmed
         before that, and the trim tool what it has against the songs now."""
 
-        self._can_undo(trimmed_parts(run))
+        parts = self._parts(run)
+        self._can_undo(parts)
+        self._tell_songs(parts)
         self._trimming, self._run = False, {}
-        self.status.setText(words.AUDIO_TRIM_HALTED(why=error).strip())
+        self.say(words.AUDIO_TRIM_HALTED(why=error).strip(), "danger")
         trimmer, agreed, last = self._trimmer, self._agreed, self._last_runs
 
         def work(service: ToolService) -> Document:
@@ -1343,28 +1850,64 @@ class AudioTrimPage(QWidget):
         self._task("ended", work)
 
     def _broke_off(self, ended: Document) -> None:
-        told = ended["told"]
+        told, refusals = ended["told"], ended["refusals"]
         wrote = bool(told["trimmed"] or told["half"])
-        self.status.setText(
+        self.say(
             (words.AUDIO_TRIM_HALTED if wrote else words.AUDIO_TRIM_NO_CHANGE)(
-                why=_why_not(ended["refusals"]) or ended["error"]
-            ).strip()
+                why=why_not(refusals) or ended["error"]
+            ).strip(),
+            "danger",
+        )
+        became: dict[str, str] = {}
+        if not about_settings(refusals):
+            became = {
+                str(item["path"]): left_out(refusal(item))
+                for item in refusals
+                if item["status"] == "refused"
+            }
+        # The journal knows every song that the trim had in hand.
+        stands: Mapping[str, str] = told.get("songs") or {}
+        for path, state in stands.items():
+            became[path] = {
+                "repaired": words.AUDIO_TRIM_TRIMMED,
+                "open": words.TRIM_RESULT_OPEN,
+                "back": words.TRIM_RESULT_BACK,
+            }.get(state, words.TRIM_RESULT_SAME)()
+        for path in became:
+            self._marks.drop(path)
+        self.results.tell(
+            became,
+            waiting=words.TRIM_RESULT_SAME(),
+            changed=[path for path, state in stands.items() if state in {"repaired", "open"}],
         )
         self._tell_stopped(told if wrote else {**told, "run_id": ""}, lead="")
-        self.refresh(self._offset)
+        self.refresh()
         if wrote:
             self.wrote.emit()
 
     def _undone(self, result: Document) -> None:
         undone = undo_result(result)
-        if not undone.left:
+        stopped = bool(result.get("cancelled"))
+        if not (undone.left or stopped):
             self._undo_runs = []
+            self._tell_results_back({})
         self._back = undone.back
+        if undone.back:
+            self.results.overview_button.setText(SOUND_TRIM_BACK())
         results = result.get("results") or ()
-        self.status.setText(
-            " ".join((undone.words or words.AUDIO_TRIM_NO_UNDO(), *_to_scan(results)))
+        parts = (
+            words.AUDIO_TRIM_CANCELLED() if stopped else "",
+            undone.words or words.AUDIO_TRIM_NO_UNDO(),
+            *to_scan(results),
         )
-        self.refresh(self._offset)
+        self.say(" ".join(part for part in parts if part), "danger" if undone.left else "ok")
+        self.outcome.show_files(
+            item.get("path") or self._trim_paths.get(str(item.get("repair_id")))
+            for item in results
+            if item.get("state") == "UNDONE" or item.get("restored")
+        )
+        self.focus_result()
+        self.refresh()
         if undone.back:
             self.wrote.emit()
         if self._undo_runs:
@@ -1392,267 +1935,259 @@ class AudioTrimPage(QWidget):
 
     def _poll(self) -> None:
         if not self._work.busy:
-            self._change_run("poll", lambda service, run_id: service.get_operation_run(run_id))
+            self._change_run("poll", look_at_run)
 
     def _pause(self) -> None:
-        self._change_run("run", lambda service, run_id: service.pause_operation_run(run_id))
+        self._change_run("run", lambda service, run_id: stop_run(service, run_id, "pause"))
 
     def _continue(self) -> None:
-        if self._refused(self._continue, lambda: self._run.get("run_id"), self.continue_button):
+        if self.write_refused(
+            "trim songs",
+            self._continue,
+            self.continue_button.text(),
+            lambda: self._run.get("run_id"),
+        ):
             return
         if self._trimming:
-            self._check(self._trimmed_songs, str(self._run.get("run_id") or ""))
+            self._go_on()
         else:
-            self._change_run("run", resume_run)
+            self._change_run("run", continue_run)
 
     def _cancel(self) -> None:
+        if self._asked():
+            # The check or the Undo, between two songs; what is done stays done.
+            self._step.cancel()
+            self._update()
+            return
         name = _TRIMMING() if self._trimming else _LOOKING()
         unit = "songs" if self._trimming else "files"
         if confirm_run_cancel(self, name, self._run, unit=unit, writes_files=self._trimming):
             self._send_cancel()
 
     def _send_cancel(self) -> None:
-        self._change_run("run", lambda service, run_id: service.cancel_operation_run(run_id))
+        self._change_run("run", lambda service, run_id: stop_run(service, run_id, "cancel"))
 
     # -- what can be done now ----------------------------------------------------------------
 
-    @property
-    def writing(self) -> bool:
-        return self._trimming and self._run.get("status") in _ACTIVE
+    def refresh_write_access(self) -> None:
+        before = self.notice.isHidden()
+        super().refresh_write_access()
+        if before != self.notice.isHidden():
+            self._update()
 
     def _update(self, *_args: object) -> None:
+        if self._closed:
+            return
         state = self._run.get("status")
         running, paused = state in _ACTIVE, state in _RESUMABLE
-        asking = self._work.busy and self._work.phase not in _QUIET
-        controls = self._run.get("controls") or {}
-        stopping = (self._run.get("progress") or {}).get("stop_requested")
-        self.run_controls.setVisible(running or paused)
+        asking = self._asked()
+        self._show_run_line(running=running, paused=paused, asking=asking)
+        self._show_view(running=running)
+        blocked = running or asking or (paused and self._trimming)
+        self.find_button.setEnabled(not blocked)
+        self.scope.setEnabled(not running)
+        self.read_again.setVisible(self.scope_cards.value() == "paths")
+        self._show_bar(running=running, paused=paused, asking=asking)
+        if not self.notice.isHidden():
+            self.find_button.setEnabled(False)
+            self.again_action.setEnabled(False)
+            self.trim_button.setEnabled(False)
+            self.undo_button.setEnabled(False)
+            self.continue_button.setEnabled(False)
+        self._show_steps(running=running, paused=paused)
+        item = self._current
+        if item is not None and self._view == "listen":
+            self.detail.show_decision(
+                state=str(item["state"]),
+                marked=item in self._marks,
+                why_not=self._why_no_mark(item),
+            )
+        if self.job.controls.writes_files != self._trimming:
+            self.job.controls = JobControls(
+                pause=True, stop=True, continue_after_stop=True, writes_files=self._trimming
+            )
+        self.job.update(self._run)
+        self.job.say_why_off(self.undo_button)
+        self._speak()
+        self.fit_body.start()
+
+    def _speak(self) -> None:
+        """Say the decision and the song that shows now. The list goes on by itself while the
+        focus stays on a control that is the same in every song: without this nobody who can't
+        see the page knows which song the next key decides."""
+
+        if self._goto is not None or not (self._said or self._moved_on):
+            return  # the next songs are still being read
+        said = [*self._said, *(self.detail.song_words() if self._moved_on else ())]
+        self._said, self._moved_on = [], False
+        parts = [part if part[-1] in ".!?…。" else f"{part}." for part in said if part]
+        if parts:
+            announce(self.detail, " ".join(parts))
+
+    def _show_run_line(self, *, running: bool, paused: bool, asking: bool) -> None:
+        line = self.run_line
+        step = asking and bool(self._doing) and not running
+        line.setVisible(step or running or paused)
+        if step:
+            fresh = line.title_label.text() != self._doing
+            line.set_step(self._doing, "", writes=self._doing_writes)
+            if fresh:
+                line.progress_bar.setRange(0, 0)
+                line.progress_label.setText("")
+            for button in (self.pause_button, self.continue_button):
+                button.hide()
+                button.setEnabled(False)
+            can_stop = self._work.phase in {"preview", "undo"}
+            self.cancel_button.setVisible(can_stop)
+            self.cancel_button.setEnabled(can_stop and not self._step.asked())
+            return
+        if not (running or paused):
+            line.title_label.setText("")
+            for button in (self.pause_button, self.continue_button, self.cancel_button):
+                button.setEnabled(False)
+            return
+        state, progress = str(self._run["status"]), self._run.get("progress") or {}
+        line.set_step(
+            _TRIMMING() if self._trimming else _LOOKING(),
+            words.TRIM_NOTE() if self._trimming else words.TRIM_LOOK_NOTE(),
+            writes=self._trimming,
+        )
+        percent = progress.get("percent")
+        line.progress_bar.setRange(0, 0 if percent is None and running else 100)
+        if percent is not None:
+            line.progress_bar.setValue(round(float(percent)))
+        line.progress_label.setText(self._progress_text(state, progress))
+        controls, stopping = self._run.get("controls") or {}, progress.get("stop_requested")
+        self.pause_button.setVisible(running)
+        self.continue_button.setVisible(paused)
+        self.cancel_button.show()
         self.pause_button.setEnabled(
             running and not asking and not stopping and bool(controls.get("pause", True))
         )
         self.continue_button.setEnabled(
             paused and not asking and bool(controls.get("resume", True))
         )
-        self.cancel_button.setEnabled((running or paused) and not asking and stopping != "cancel")
-        self.find_button.setEnabled(not running and not asking and not (paused and self._trimming))
-        self.scope.setEnabled(not running)
-        self.read_again.setVisible(self.scope.currentData() == "paths")
-        self.read_again.setEnabled(not running)
+        self.cancel_button.setEnabled(not asking and stopping != "cancel")
 
-        songs = self._chosen()
-        cuts = sum(1 for item in songs if self._cut(item) is not None)
-        dismissed = self.shown.currentData() == "dismissed"
-        free = not asking and not running and not (paused and self._trimming)
-        self.trim_button.setEnabled(free and cuts > 0)
-        text = words.AUDIO_TRIM_TRIM_COUNT(n=cuts) if cuts > 1 else words.AUDIO_TRIM_TRIM()
-        self.trim_button.setText(text)
-        self.trim_button.setAccessibleName(text)
-        waiting = sum(
-            1
-            for item in songs
-            if item["state"] == "new" and item.get("request") is not None and self._cuts.waits(item)
+    def _show_view(self, *, running: bool) -> None:
+        overview = self._view == "overview"
+        self.scope.setVisible(overview)
+        self.summary.setVisible(overview)
+        self.filters.setVisible(self._view == "listen")
+        self.overview.setVisible(overview)
+        self.detail.setVisible(self._view == "listen")
+        self.results.setVisible(self._view == "results")
+        self.overview.show_found(self._found, self._why_empty())
+        found = sum(self._found.values())
+        looking = not self._trimming and (running or self._run.get("status") in _RESUMABLE)
+        left = self._left_open()
+        if not (self._measured or left):
+            if looking:
+                headline = _NOTHING_YET()
+            elif self._look_attempted():
+                headline = words.TRIM_NONE_READ()
+            else:
+                headline = words.TOOL_PAGE_NOT_CHECKED()
+            parts = [words.AUDIO_TRIM_FIND_HELP()]
+        else:
+            count = words.TRIM_TO_DECIDE_SO_FAR if looking else words.TRIM_TO_DECIDE
+            headline = count(n=found)
+            parts = [words.TRIM_LIBRARY(files=words.AUDIO_TRIM_COUNT_FILES(n=self._measured))]
+            if left and not (found or looking):
+                headline = left.words()
+            elif left:
+                parts.append(left.words())
+            if self._looked_at is not None:
+                parts.append(words.TRIM_LAST_LOOK(when=ago(self._looked_at)))
+        self.summary.headline_label.setText(headline)
+        self.summary.note_label.setText(" · ".join(parts))
+
+    def _show_bar(self, *, running: bool, paused: bool, asking: bool) -> None:
+        marked = len(self._marks)
+        waiting_trim = paused and self._trimming
+        self.bar.set_selection(
+            words.TRIM_COUNT_MARKED(n=marked) if marked else words.TRIM_NONE_MARKED()
         )
-        tip = words.AUDIO_TRIM_TRIM_HELP()
-        if waiting:
-            tip = ((tip + " " if cuts else "") + words.AUDIO_TRIM_HELD(n=waiting)).lstrip()
-        elif songs and not cuts:
-            tip = words.AUDIO_TRIM_NO_AVAILABLE()
-        self.trim_button.setToolTip(tip)
-        self.dismiss_button.setText(
-            words.AUDIO_TRIM_BRING_BACK() if dismissed else words.AUDIO_TRIM_DISMISS()
+        if running:
+            why = "" if self._trimming else words.TRIM_APPLY_LOOKING()
+        elif waiting_trim:
+            why = words.TRIM_APPLY_PAUSED()
+        else:
+            why = words.TRIM_APPLY_WHY() if marked else words.TRIM_APPLY_WAITS()
+        free = not (running or asking or waiting_trim)
+        self.bar.set_apply(
+            words.TRIM_APPLY(n=marked) if marked else words.TRIM_APPLY_NONE(),
+            why,
+            enabled=free and marked > 0,
         )
-        self.dismiss_button.setAccessibleName(self.dismiss_button.text())
-        self.dismiss_button.setVisible(self.shown.currentData() != "trimmed")
-        self.dismiss_button.setEnabled(bool(songs) and not asking)
-        self.again_button.setEnabled(bool(songs) and self.find_button.isEnabled())
-        self.undo_button.setVisible(bool(self._undo_runs))
-        self.undo_button.setEnabled(free)
-        if self.job.controls.writes_files != self._trimming:
-            self.job.controls = JobControls(
-                pause=True, stop=True, continue_after_stop=True, writes_files=self._trimming
-            )
-        self.job.update(self._run)
+        sure = self._found.get("sure", 0) if self._state == "new" else 0
+        self.bar.all_button.setText(words.TRIM_MARK_SURE(n=sure))
+        self.bar.all_button.setAccessibleName(words.TRIM_MARK_SURE(n=sure))
+        self.bar.all_button.setVisible(sure > 0 and self._view != "results")
+        self.bar.all_button.setEnabled(not asking)
+        self.again_action.setVisible(self._view == "listen")
+        self.again_action.setEnabled(self._current is not None and self.find_button.isEnabled())
+        self.clear_action.setEnabled(marked > 0)
+        self.bar.more_button.setVisible(
+            self._view == "listen" or (marked > 0 and self._view == "overview")
+        )
+        can_undo = bool(self._undo_runs)
+        self.bar.done.setVisible(can_undo and self._view != "listen")
+        self.undo_button.setText(words.TRIM_UNDO(n=self._undo_count))
+        self.undo_button.setEnabled(can_undo and free)
+
+    def _show_steps(self, *, running: bool, paused: bool) -> None:
+        """Where the person is, with a short fact below each step."""
+
+        looking = (running or paused) and not self._trimming
+        trimming = (running or paused) and self._trimming
+        found, marked = sum(self._found.values()), len(self._marks)
+        left = self._left_open()
+        state = words.TOOL_PAGE_FACT_PAUSED() if paused else words.TOOL_PAGE_FACT_WRITING()
+        checked = (
+            words.TOOL_PAGE_FACT_CHECKED(when=ago(self._looked_at))
+            if self._looked_at is not None
+            else ""
+        )
+        trimmed = self._undo_count if self._undo_runs else 0
+        facts = {
+            PAGE_CHECK: state if looking else checked,
+            PAGE_REVIEW: words.TRIM_FACT_MARKED(n=marked)
+            if marked
+            else words.TOOL_PAGE_FACT_FOUND(n=found)
+            if found
+            else left.words()
+            if left.unread_reasons.get(UNREACHABLE)
+            else left.short(),
+            PAGE_APPLY: state if trimming else "",
+            PAGE_DONE: words.TRIM_FACT_TRIMMED(n=trimmed) if trimmed else "",
+        }
+        self.steps.set_facts({step: fact for step, fact in facts.items() if fact})
+        if trimming:
+            current = PAGE_APPLY
+        elif self._view == "results":
+            current = PAGE_DONE
+        elif self._view == "listen":
+            current = PAGE_REVIEW
+        elif looking:
+            current = PAGE_CHECK
+        else:
+            current = PAGE_REVIEW if found or left else PAGE_SCOPE
+        self.steps.set_current(
+            current,
+            stopped=paused and self._view != "listen",
+            # Not every file got an answer: neither step may be called done.
+            partial=(PAGE_CHECK, PAGE_REVIEW) if left else (),
+        )
 
     def shutdown(self) -> None:
         self._closed = True
         self._reading_sound.set()
+        self._step.cancel()
         self.job.update({})
         self._timer.stop()
-        for runner in (self._work, self._reader, self._sound):
+        for runner in (self._work, self._reader, self._counter, self._sound, self._decider):
             runner.close()
-
-
-def _so_far(trimmed: int, half: int, back: int) -> str:
-    """What a trim did before it stopped, and what was undone since."""
-
-    if not (trimmed or half):
-        return words.AUDIO_TRIM_NONE_CHANGED()
-    parts = (
-        words.AUDIO_TRIM_COUNT_TRIMMED(n=trimmed) if trimmed else "",
-        words.AUDIO_TRIM_COUNT_WAIT(n=half) if half else "",
-        words.AUDIO_TRIM_COUNT_BACK(n=back) if back else "",
-    )
-    undo = words.AUDIO_TRIM_UNDO_ACTIVITY() if trimmed else ""
-    return words.AUDIO_TRIM_SO_FAR(parts=", ".join(part for part in parts if part), undo=undo)
-
-
-def _looked(state: str, result: Document, error: str) -> str:
-    """One look in a sentence or two."""
-
-    if not result:
-        return error or words.AUDIO_TRIM_EARLY()
-    read = int(result.get("read") or 0) + int(result.get("reused") or 0)
-    found = int(result.get("found") or 0)
-    parts = [
-        words.AUDIO_TRIM_CANCELLED() if state == "cancelled" else "",
-        words.AUDIO_TRIM_FINDINGS(files=words.AUDIO_TRIM_COUNT_FILES(n=read), n=found),
-    ]
-    problems = int(result.get("unreadable") or 0) + int(result.get("not_checked") or 0)
-    if problems:
-        named = [name for name, _message in _problems(result)]
-        parts.append(
-            words.AUDIO_TRIM_PROBLEM_EXAMPLE(n=problems, name=named[0])
-            if named
-            else words.AUDIO_TRIM_PROBLEM(n=problems)
-        )
-    away = int(result.get("unreachable") or 0)
-    if away:
-        parts.append(words.AUDIO_TRIM_AWAY(n=away))
-    changed = int(result.get("changed_or_unavailable") or 0) - away
-    if changed > 0:
-        parts.append(words.AUDIO_TRIM_CHANGED(n=changed))
-    if result.get("not_supported"):
-        parts.append(words.AUDIO_TRIM_UNSUPPORTED(n=int(result["not_supported"])))
-    parts.append(str(result.get("radio_check_message") or ""))
-    parts.append(error)
-    return " ".join(part for part in parts if part)
-
-
-def _problems(result: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """The songs a look could not read or check, by file name, each with its reason."""
-
-    return [
-        (Path(str(item["path"])).name, str(item["message"]))
-        for item in result.get("problems") or ()
-    ]
-
-
-def _refusal(item: Mapping[str, Any]) -> str:
-    return str(item.get("error") or item.get("message") or "")
-
-
-def _why_not(items: Sequence[Mapping[str, Any]]) -> str:
-    """What the trim tool has against songs it was ready to trim before, or nothing."""
-
-    refused = [item for item in items if item["status"] == "refused" and _refusal(item)]
-    if not refused:
-        return ""
-    for item in refused:
-        if item.get("reason") in _SETTINGS:
-            return _refusal(item)
-    first = f"{Path(str(refused[0]['path'])).name}: {_refusal(refused[0])}"
-    if len(refused) == 1:
-        return first
-    return words.AUDIO_TRIM_REFUSALS(n=len(refused), first=first)
-
-
-def _plain(error: str) -> str:
-    """The first line of an error, without the name of its class: what happened."""
-
-    first = re.sub(r"^\([\w.]+\)\s*", "", error.strip().partition("\n")[0]).rstrip(". ")
-    return f"{first[:1].upper()}{first[1:]}." if first else ""
-
-
-def _duration(reason: str, seconds: float) -> str:
-    label = {
-        "silence": words.AUDIO_TRIM_SILENCE_LENGTH,
-        "previous_song": words.AUDIO_TRIM_PREVIOUS_LENGTH,
-        "next_song": words.AUDIO_TRIM_NEXT_LENGTH,
-    }.get(reason)
-    duration = seconds_text(seconds)
-    return label(seconds=duration) if label else f"{duration} s"
-
-
-def _change_rows(item: Mapping[str, Any], song: Mapping[str, Any]) -> list[ChangeRow]:
-    """What the confirmation shows for one song: its length, and what goes at each end."""
-
-    path = str(item["path"])
-    name = song_name(song) if song else Path(path).name
-    removed = item["removed"]
-    before, after = float(item["length_before_seconds"]), float(item["length_after_seconds"])
-    rows = [
-        ChangeRow(name, words.AUDIO_TRIM_LENGTH(), _minutes(before), _minutes(after), tooltip=path)
-    ]
-    for side in _SIDES:
-        seconds, reason = float(removed[f"{side}_seconds"]), removed[f"{side}_reason"]
-        if not reason or seconds <= 0:
-            continue
-        overlap = float(song.get(f"overlap_{side}_seconds") or 0.0) if song else 0.0
-        after_text = words.AUDIO_TRIM_REMOVED()
-        if reason != "silence" and overlap >= 0.1:
-            after_text = (
-                words.AUDIO_TRIM_OVERLAP_START if side == "start" else words.AUDIO_TRIM_OVERLAP_END
-            )(seconds=seconds_text(overlap))
-        rows.append(
-            ChangeRow(
-                name,
-                words.AUDIO_EDGE_START() if side == "start" else words.AUDIO_EDGE_END(),
-                _duration(reason, seconds),
-                after_text,
-                tooltip=path,
-            )
-        )
-    for change in (item.get("plan") or {}).get("tag_changes") or ():
-        done = (
-            words.AUDIO_TRIM_REMOVED()
-            if change["action"] == "removed"
-            else words.AUDIO_TRIM_NEW_LENGTH()
-        )
-        rows.append(ChangeRow(name, str(change["name"]), None, done, tooltip=str(change["reason"])))
-    if item.get("library_note"):
-        rows.append(
-            ChangeRow(
-                name, words.AUDIO_TRIM_REVIEW(), None, str(item["library_note"]), tooltip=path
-            )
-        )
-    return rows
-
-
-def _to_hear(count: int) -> str:
-    """Among several songs, the ones that only a person can judge."""
-
-    if not count:
-        return ""
-    return words.AUDIO_TRIM_LISTEN_ONE() if count == 1 else words.AUDIO_TRIM_LISTEN_MANY(n=count)
-
-
-def _players(ready: Sequence[Mapping[str, Any]]) -> str:
-    """How far off a cut MP3 is in a player that ignores its gapless header, or nothing."""
-
-    found = [item["header_ignored"] for item in ready if item.get("header_ignored")]
-    if not found:
-        return ""
-    start = max(one["silence_before_ms"] + one["old_audio_before_ms"] for one in found)
-    end = max(one["old_audio_after_ms"] for one in found)
-    return words.AUDIO_TRIM_GAPLESS(
-        start=seconds_text(start / 1000, 2), end=seconds_text(end / 1000, 2)
-    )
-
-
-def _to_scan(items: Sequence[Mapping[str, Any]]) -> list[str]:
-    """The songs whose file is right while the Library has the old one, as when it was locked."""
-
-    told = [item.get("registration") or {} for item in items]
-    count = sum("error" in one or one.get("scan", "done") != "done" for one in told)
-    if not count:
-        return []
-    return [words.AUDIO_TRIM_RESCAN(n=count)]
-
-
-def _minutes(seconds: float) -> str:
-    minutes, rest = divmod(round(seconds, 1), 60)
-    value = f"{int(minutes)}:{rest:04.1f}"
-    return value.replace(".", display_locale().decimalPoint()) if viewing_draft() else value
 
 
 __all__ = ["AudioTrimPage"]

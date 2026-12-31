@@ -35,7 +35,11 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 
 def _apply_both(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, window: MainWindow, songs: tuple[Path, Path]
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    window: MainWindow,
+    songs: tuple[Path, Path],
+    covered: tuple[Path, ...],
 ) -> str:
     questions: list[WriteConfirmationSpec] = []
 
@@ -58,7 +62,7 @@ def _apply_both(
         lambda: (
             window._file_mutation_thread is None
             and window._artwork_mutation_thread is None
-            and all(_embedded(song) == _ONE_PIXEL_PNG for song in songs)
+            and all(_embedded(song) == _ONE_PIXEL_PNG for song in covered)
         ),
         timeout=30_000,
     )
@@ -66,9 +70,15 @@ def _apply_both(
     return questions[0].summary
 
 
-@pytest.mark.parametrize("both_clear", [False, True], ids=["mixed", "both-clear"])
-def test_history_only_keeps_the_cover_and_tag_backups_of_each_cleared_track(
-    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, both_clear: bool
+@pytest.mark.parametrize(
+    ("both_clear", "both_covered"), [(False, False), (False, True), (True, True)]
+)
+def test_history_only_keeps_the_cover_and_tag_backups_of_each_covered_track(
+    qtbot: QtBot,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    both_clear: bool,
+    both_covered: bool,
 ) -> None:
     seed = seed_synthetic_uat(tmp_path / "beatneat-uat-clear-covers")
     with closing(AutomationService.open(seed.app_paths)) as service:
@@ -76,6 +86,7 @@ def test_history_only_keeps_the_cover_and_tag_backups_of_each_cleared_track(
         first = _dated_copy(service, seed, "First")
         second = seed.source_path
         songs = (first, second)
+        covered = songs if both_covered else (first,)
         assert ID3(first).getall("TDRC") and ID3(second).getall("TCON")
         originals = {song: song.read_bytes() for song in songs}
         fields = {first: ["date"], second: ["genre"] if both_clear else []}
@@ -89,6 +100,8 @@ def test_history_only_keeps_the_cover_and_tag_backups_of_each_cleared_track(
                 clear=fields[song],
                 lock_filename=True,
             )
+            if song not in covered:
+                continue
             with service.session_factory.begin() as session:
                 save_approved_cover(
                     session,
@@ -101,7 +114,7 @@ def test_history_only_keeps_the_cover_and_tag_backups_of_each_cleared_track(
         window = _window(qtbot, service.session_factory, seed.root)
         _strategy(window, False)
         try:
-            summary = _apply_both(qtbot, monkeypatch, window, songs)
+            summary = _apply_both(qtbot, monkeypatch, window, songs, covered)
             batch = window._last_bulk_file_receipt
         finally:
             window.close()
@@ -125,33 +138,23 @@ def test_history_only_keeps_the_cover_and_tag_backups_of_each_cleared_track(
             if art_event.event_type == "COMMITTED":
                 picture = receipt_from_committed_event(art_event, verify_current_files=False)
                 covers[picture.source_path] = picture
-        assert tags.keys() == covers.keys() == set(songs)
-        for song in songs:
+        assert tags.keys() == set(songs) and covers.keys() == set(covered)
+        if not both_covered:
+            assert not tags[second].backup_path.exists()
+            assert "2 backups" in summary and "history" in summary
+        for song in covered:
             tag, cover = tags[song], covers[song]
             assert tag.manifest.managed_values.cleared == tuple(fields[song])
             assert sha256(originals[song]).hexdigest() == tag.before.sha256_hex
             assert tag.after.sha256_hex == cover.before.sha256
             assert sha256(song.read_bytes()).hexdigest() == cover.after.sha256
-            keep = bool(fields[song])
-            assert (tag.backup_path.exists(), cover.backup_path.exists()) == (keep, keep)
-            if keep:
-                assert tag.backup_path.read_bytes() == originals[song]
-                assert sha256(cover.backup_path.read_bytes()).hexdigest() == tag.after.sha256_hex
+            assert tag.backup_path.read_bytes() == originals[song]
+            assert sha256(cover.backup_path.read_bytes()).hexdigest() == tag.after.sha256_hex
 
-        restored: tuple[Path, ...]
-        if both_clear:
-            assert "Each cover write has its own Undo" in summary
-            assert batch is not None
-            undone = service.undo_bulk_review_apply(batch.operation_id)
-            restored = songs
-        else:
-            assert "1 of 2 cover" in summary
-            assert batch is None
-            ordinary = second.read_bytes()
-            undone = service.undo_review_apply(tags[first].operation_id)
-            assert second.read_bytes() == ordinary
-            restored = (first,)
+        assert "Each cover write has its own Undo" in summary
+        assert batch is not None
+        undone = service.undo_bulk_review_apply(batch.operation_id)
         assert {item["operation_id"] for item in undone["saved_covers_undone"]} == {
-            covers[song].operation_id for song in restored
+            covers[song].operation_id for song in covered
         }
-        assert all(song.read_bytes() == originals[song] for song in restored)
+        assert all(song.read_bytes() == originals[song] for song in songs)

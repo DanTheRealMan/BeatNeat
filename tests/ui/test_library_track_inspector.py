@@ -123,12 +123,13 @@ def test_advanced_needs_open_the_track_album_and_exact_fingerprint_review(
         menu = page._need_menu(row_number)
         assert menu is not None
         next(action for action in menu.actions() if action.text() == "Fix similar audio…").trigger()
-        look_alikes = window.look_alikes_controller
+        look_alikes = window.look_alikes_controller.page
         assert window.workspace_stack.currentIndex() == Workspace.TOOLS
-        assert look_alikes.duplicate_groups_model.rowCount() == 1
-        assert look_alikes.duplicate_groups_table.selectionModel().hasSelection()
-        assert not look_alikes.auto_deduplicate_all_button.isEnabled()
-        window.duplicates_workspace.look_alikes.back_button.click()
+        assert look_alikes.model.rowCount() == 1 and look_alikes.in_group
+        assert paths[0] in [card.path for card in look_alikes.group.cards]
+        assert look_alikes.marked_copies() == ()
+        assert not look_alikes.bar.apply_button.isEnabled()
+        look_alikes.header.back_button.click()
         assert window.workspace_stack.currentIndex() == Workspace.LIBRARY
 
         revealed = []

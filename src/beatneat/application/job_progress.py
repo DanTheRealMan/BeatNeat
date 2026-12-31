@@ -12,10 +12,11 @@ share. It is Qt-free and has no database.
 * **The line** (0.8.61) is "54,321 of 147,907 files done · 37%", in the job's
   own plain unit (files, groups, tracks, albums). The percentage is done ÷ total, never 100%
   before the last item is done.
-* **The time left** is what is left ÷ the measured rate (items per active second since the
-  start: active elapsed ÷ fraction done x fraction left), smoothed (an exponential average of
+* **The time left** uses up to eight recent intervals of measured work. Until three
+  intervals are available, the active rate is the starting estimate. Smoothing averages
   the new estimate and the previous one counted down; an estimate more than half off is
-  replaced, so an early guess never lingers). 0.8.61: it says "Estimating…" until about 3% of
+  replaced, so an early guess never lingers. "Working out the time" lasts at most ten seconds.
+  The first estimate usually needs about 3% of
   the scope or 20 items of the job's measured work are done (``ETA_MIN_FRACTION``,
   ``ETA_MIN_ITEMS``). **Paused time is left out**: ``pause`` stops the clock and ``resume``
   starts it again, so after Pause and Continue the rate goes on from the work done so far, never
@@ -41,24 +42,27 @@ share. It is Qt-free and has no database.
   floor**: never less than what is left ÷ the fastest pace seen this segment (``fastest_pace``,
   measured between completed steps, so a start-up or a re-walk of finished items is not a pace).
 * **The words** (``progress_text``, ``time_left_text``, ``job_line``, ``run_line``): "54,321 of
-  147,907 files done · 37%", "about 1 h 20 min left · done around 15:40", "Estimating…"; a paused
-  job says "Paused" and what is left, a job being cancelled "Cancelling at the next safe point".
+  147,907 files done · 37%", "about 1 h 20 min left · done around 15:40".
+  A paused job says "Paused" and what is left.
 """
 
 from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final
 
+from beatneat.work_wait import WaitWatch
+
 # 0.8.61: the time left shows once this fraction of the scope (about 3%) or
-# this many items of the job's own measured work are done; until then it says "Estimating…".
+# this many items are done. Until then it says "Working out the time".
 ETA_MIN_FRACTION: Final = 0.03
 ETA_MIN_ITEMS: Final = 20
-ESTIMATING_TEXT: Final = "Estimating…"
+ESTIMATING_TEXT: Final = "Working out the time"
 # The weight of a new estimate in the smoothed ETA (the rest is the previous one, counted down).
 ETA_SMOOTHING: Final = 0.3
 # A smoothed estimate further than this share from the new one is replaced, not blended.
@@ -71,25 +75,71 @@ ETA_MIN_STEPS: Final = 3
 # The pace between completed steps is measured over at least this many active seconds (steps
 # closer together are counted as one), for the estimate's floor.
 PACE_MIN_WINDOW_SECONDS: Final = 1.0
+QUIET_SECONDS: Final = 15
+ESTIMATE_GRACE: Final = 10
 
 
-def percent_of(done: int, total: int | None) -> int | None:
+@dataclass(frozen=True, slots=True)
+class ProgressSnapshot:
+    """Time and evidence for one display refresh. Reading never counts as news."""
+
+    elapsed: int
+    quiet: int
+    waiting: str
+    waited: int
+    current: str
+    retry_in: int | None = None
+
+    @property
+    def silent(self) -> bool:
+        return not self.waiting and self.quiet >= QUIET_SECONDS
+
+    @property
+    def estimating(self) -> bool:
+        return not self.waiting and self.elapsed < ESTIMATE_GRACE
+
+    def detail(self) -> str:
+        if self.waiting:
+            note = f"{self.waiting} · {duration_text(self.waited)} waiting"
+            return note if self.retry_in is None else f"{note}. Next try in {self.retry_in} s."
+        if self.silent:
+            return f"No news for {duration_text(self.quiet)}."
+        return f"{duration_text(self.elapsed)} elapsed"
+
+
+def duration_text(seconds: int) -> str:
+    """Use the same nearest minute as the time-left estimate."""
+    if seconds < 60:
+        return "1 second" if seconds == 1 else f"{seconds} seconds"
+    hours, minutes = divmod(round(seconds / 60), 60)
+    if not hours:
+        return f"{minutes} min"
+    return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+
+
+def percent_of(done: int, total: int | None, *, live: bool = False) -> int | None:
     """Whole percent of ``total`` done (99 at most until every item is done); None: no total."""
 
     if total is None or total <= 0:
         return None
     if done >= total:
-        return 100
+        return 99 if live else 100
     return max(0, min(99, math.floor(100 * done / total + 0.5)))
 
 
-def progress_text(done: int, total: int | None, unit: str = "files") -> str:
+def plex_detail(message: str, done: int, total: int) -> str:
+    """Keep the full service trace in the log. Display the live count and ETA only once."""
+    marker = f" · {done:,}/{total:,} · ETA "
+    return message.partition(marker)[0].removesuffix(" · ETA calculating")
+
+
+def progress_text(done: int, total: int | None, unit: str = "files", *, live: bool = False) -> str:
     """ "54,321 of 147,907 files done · 37%", or "Counting… 12,400 files so far" while the scope
     is still being counted (0.8.61)."""
 
     if total is None:
         return f"Counting… {max(0, done):,} {unit} so far"
-    percent = percent_of(done, total) or 0
+    percent = percent_of(done, total, live=live) or 0
     return f"{max(0, done):,} of {max(0, total):,} {unit} done · {percent}%"
 
 
@@ -124,8 +174,7 @@ def time_left_text(
     seconds: float | None, *, now: datetime | None = None, clock: bool = True
 ) -> str:
     """0.8.61: the time left of a running job with a counted scope: ``eta_text`` (without the
-    local finish time when ``clock`` is False), or "Estimating…" until the job has done enough
-    to measure its rate."""
+    local finish time when ``clock`` is False), or "Working out the time" until a pace is known."""
 
     if seconds is None:
         return ESTIMATING_TEXT
@@ -145,12 +194,13 @@ def run_line(
     unit: str = "items",
     eta_seconds: object = None,
     running: bool = True,
+    live: bool | None = None,
     now: datetime | None = None,
     clock: bool = True,
 ) -> str:
     """0.8.61: the line of a job known only by its counts (a server run's document): "524 of
     845 files done · 62% · about 8 min left", "Counting… 12 files so far" while it counts, ""
-    without counts. ``running``: the job works now (only then the time left, or "Estimating…");
+    without counts. Only a running job shows time left or "Working out the time".
     ``clock``: with the local finish time."""
 
     count = _count(done)
@@ -161,7 +211,7 @@ def run_line(
         return ""
     if scope is None:
         return progress_text(count or 0, None, unit) if running else ""
-    parts = [progress_text(count or 0, scope, unit)]
+    parts = [progress_text(count or 0, scope, unit, live=running if live is None else live)]
     if running and (count or 0) < scope:
         seconds = (
             float(eta_seconds)
@@ -189,6 +239,9 @@ class ScopeProgress:
     # of this segment (None until two steps), and how many steps it has completed.
     fastest_pace: float | None = None
     steps: int = 0
+    mixed_stages: bool = False
+    require_steady_pace: bool = False
+    _last_stall: float | None = None
     _own_pace: bool = False
     _step_at: float | None = None
     _step_done: int = 0
@@ -196,6 +249,18 @@ class ScopeProgress:
     _resumed_at: float | None = None
     _smoothed: float | None = None
     _smoothed_at: float = 0.0
+    # A bounded window of completed intervals. Polling and a burst of callbacks
+    # within one second must not give a batch more weight.
+    _recent: deque[tuple[float, int]] = field(default_factory=lambda: deque(maxlen=8))
+    _last_news: float = 0.0
+    _waiting_at: float | None = None
+    _waited: float = 0.0
+    _reason: str = ""
+    current: str = ""
+    waits: WaitWatch = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self.waits = WaitWatch(self.clock)
 
     # ---- the clock -------------------------------------------------------------------------
     def start(
@@ -213,6 +278,12 @@ class ScopeProgress:
         self.started = True
         self._active_before = 0.0
         self._resumed_at = self.clock()
+        self.waits = WaitWatch(self.clock)
+        self._last_stall = None
+        self._last_news = self._resumed_at
+        self._waiting_at = None
+        self._waited = 0.0
+        self._reason = self.current = ""
         self.rebase(done, carried_seconds=carried_seconds)
 
     def rebase(self, done: int, *, carried_seconds: float | None = None) -> None:
@@ -236,6 +307,7 @@ class ScopeProgress:
         self._step_at = None
         self._step_done = self.done
         self._smoothed = None
+        self._recent.clear()
 
     def reset(self) -> None:
         self.total = None
@@ -246,12 +318,57 @@ class ScopeProgress:
         self.started = False
         self.fastest_pace = None
         self.steps = 0
+        self.mixed_stages = False
         self._own_pace = False
         self._step_at = None
         self._step_done = 0
         self._active_before = 0.0
         self._resumed_at = None
         self._smoothed = None
+        self._recent.clear()
+        self._reason = self.current = ""
+        self._waiting_at = None
+        self._waited = 0.0
+
+    def report(self, current: str = "") -> None:
+        """A worker reported activity, possibly before a count is available."""
+        self._last_news = self.clock()
+        self.current = current[:500]
+
+    def wait(self, reason: str | None) -> None:
+        """Time waiting separately. Repeated polls of the same wait keep its start."""
+        if (reason or "") == self._reason:
+            return
+        now = self.clock()
+        if self._waiting_at is not None:
+            self._waited += now - self._waiting_at
+        if self._resumed_at is not None:
+            self._active_before = self.active_seconds()
+            self._resumed_at = now
+        self._last_news = now
+        self._reason = reason or ""
+        self._waiting_at = now if reason else None
+
+    def snapshot(self) -> ProgressSnapshot:
+        now = self.clock()
+        waited = 0 if self._waiting_at is None else max(0, int(now - self._waiting_at))
+        observed = self.waits.current
+        if observed and not self._reason:
+            return ProgressSnapshot(
+                int(self.active_seconds() + self._waited),
+                max(0, int(now - self._last_news)),
+                observed.reason,
+                max(0, int(now - observed.since)),
+                self.current,
+                None if observed.retry is None else max(0, math.ceil(observed.retry - now)),
+            )
+        return ProgressSnapshot(
+            int(self.active_seconds() + self._waited) + waited,
+            max(0, int(now - self._last_news)),
+            self._reason,
+            waited,
+            self.current,
+        )
 
     @property
     def paused(self) -> bool:
@@ -261,7 +378,7 @@ class ScopeProgress:
         """Stop the clock: the paused time is left out of the estimate."""
 
         if self._resumed_at is not None:
-            self._active_before += max(0.0, self.clock() - self._resumed_at)
+            self._active_before = self.active_seconds()
             self._resumed_at = None
 
     def resume(self) -> None:
@@ -269,12 +386,14 @@ class ScopeProgress:
 
         if self.started and self._resumed_at is None:
             self._resumed_at = self.clock()
+            self._last_news = self._resumed_at
             self._smoothed = None
 
     def active_seconds(self) -> float:
         """Seconds of work so far in this segment, paused time left out."""
 
-        running = 0.0 if self._resumed_at is None else max(0.0, self.clock() - self._resumed_at)
+        end = self.clock() if self._waiting_at is None else self._waiting_at
+        running = 0.0 if self._resumed_at is None else max(0.0, end - self._resumed_at)
         return self._active_before + running
 
     def elapsed_seconds(self) -> float:
@@ -296,10 +415,17 @@ class ScopeProgress:
         if not self.started:
             self.start(total)
         if total is not None:
+            if self.total is None and total >= self.done:
+                self.floor = max(self.floor, self.done)
+                done = max(self.done, done)
+            if self.total != total:
+                self._last_news = self.clock()
             self.set_total(total)
         # 0.8.x (unreleased): never below what earlier segments reached.
         before = self.done
         self.done = max(0, int(done), self.floor)
+        if self.done != before:
+            self._last_news = self.clock()
         if self.done < self.baseline:
             self.baseline = self.done
         if self.done > before:
@@ -308,6 +434,8 @@ class ScopeProgress:
             # The count went back (a new total): pace is measured from here.
             self._step_at = None
             self._step_done = self.done
+            self._recent.clear()
+            self._smoothed = None
 
     def _step(self, done: int) -> None:
         """A completed step: its pace since the last one (over ``PACE_MIN_WINDOW_SECONDS`` at
@@ -315,6 +443,12 @@ class ScopeProgress:
         measured from: what came before it (a start-up, a re-walk of finished items, a batch's
         reading) is not a pace."""
 
+        if self._last_stall != self.waits.last_stall:
+            self._last_stall = self.waits.last_stall
+            self._recent.clear()
+            self._step_at = None
+            self._smoothed = self.fastest_pace = None
+            self.steps = 0
         self.steps += 1
         now = self.active_seconds()
         if self._step_at is None:
@@ -325,6 +459,12 @@ class ScopeProgress:
         if window < PACE_MIN_WINDOW_SECONDS:
             return
         pace = (done - self._step_done) / window
+        if window > 60:
+            # Sparse samples (e.g. restored checkpoints minutes apart) cannot
+            # describe the recent rate. Keep the established pace as a fallback.
+            self._recent.clear()
+        else:
+            self._recent.append((window, done - self._step_done))
         if pace > 0 and (self.fastest_pace is None or pace > self.fastest_pace):
             self.fastest_pace = pace
         self._step_at = now
@@ -354,7 +494,7 @@ class ScopeProgress:
 
     def eta_seconds(self) -> float | None:
         """Seconds left: active elapsed ÷ fraction done x fraction left (what is left ÷ the
-        measured rate), smoothed, and never less than ``least_seconds``; None ("Estimating…")
+        measured rate), smoothed, and never less than ``least_seconds``. Return None
         until about 3% of the scope or 20 items of this run's measured work are done (and,
         continuing work of unknown duration, ``ETA_MIN_STEPS`` steps), or while paused or
         counting."""
@@ -362,8 +502,18 @@ class ScopeProgress:
         fraction = self.fraction()
         if fraction is None or self.paused or not self.started:
             return None
+        if self._reason or self.waits.current or self.snapshot().silent:
+            return None
         if self.total is not None and self.done >= self.total:
             return 0.0
+        if self._last_stall != self.waits.last_stall:
+            return None
+        if self._last_stall is not None and (not self._recent or self.steps < ETA_MIN_STEPS):
+            return None
+        if self.mixed_stages or (
+            self._step_at is not None and self.active_seconds() - self._step_at >= 10
+        ):
+            return None
         elapsed = self.elapsed_seconds()
         if self.done <= self.baseline or fraction <= 0.0 or elapsed <= 0.0:
             return None
@@ -373,13 +523,35 @@ class ScopeProgress:
             return None
         least = self.least_seconds()
         raw = max(elapsed / fraction * (1.0 - fraction), least)
+        if self.require_steady_pace and self.total is not None:
+            # A tool can spend its first batch counting earlier work. Use only completed
+            # intervals after startup, and withdraw the estimate on a change of pace.
+            recent = list(self._recent)[-3:]
+            rates = [n / seconds for seconds, n in recent]
+            if len(rates) < 3 or max(rates) > 2 * min(rates):
+                self._smoothed = None
+                return None
+            seconds = sum(duration for duration, _ in recent)
+            items = sum(n for _, n in recent)
+            raw = max((self.total - self.done) * seconds / items, least)
+        elif (len(self._recent) >= 3 or self._last_stall is not None) and self.total is not None:
+            # Prefer the latest completed intervals, even when earlier items
+            # were much slower. Do not let an old stall dominate for a minute.
+            seconds = 0.0
+            items = 0
+            for duration, count in reversed(self._recent):
+                seconds += duration
+                items += count
+                if seconds >= 5:
+                    break
+            raw = max((self.total - self.done) * seconds / items, least)
         if self._smoothed is None:
             self._smoothed = raw
             self._smoothed_at = elapsed
             return max(0.0, raw)
         since = max(0.0, elapsed - self._smoothed_at)
         counted_down = max(0.0, self._smoothed - since)
-        if since < ETA_UPDATE_SECONDS:
+        if since < (3.0 if len(self._recent) >= 3 else ETA_UPDATE_SECONDS):
             # Asked again within a second (several surfaces show it): the last estimate,
             # counted down, so the smoothing does not depend on how often it is read.
             return max(counted_down, least)
@@ -391,8 +563,8 @@ class ScopeProgress:
         self._smoothed_at = elapsed
         return max(0.0, self._smoothed, least)
 
-    def text(self, unit: str = "files") -> str:
-        return progress_text(self.done, self.total, unit)
+    def text(self, unit: str = "files", *, live: bool = False) -> str:
+        return progress_text(self.done, self.total, unit, live=live)
 
 
 def job_line(
@@ -414,17 +586,26 @@ def job_line(
     word = STATE_WORDS.get(state)
     if word:
         parts.append(word)
-    parts.append(progress.text(unit))
+    live = progress.snapshot()
+    if live.waiting and progress.total is not None:
+        parts.append(f"{progress.done:,} of {progress.total:,} {unit} done")
+    else:
+        parts.append(progress_text(progress.done, progress.total, unit, live=state != "finished"))
     if state in {"paused", "stopped"} and progress.total is not None:
         left = max(0, progress.total - progress.done)
         if left:
             parts.append(f"{left:,} {unit} left")
     elif (
         state in {"running", "stopping", "pausing", "cancelling"}
+        and not live.waiting
         and progress.total is not None
         and progress.done < progress.total
     ):
-        parts.append(time_left_text(progress.eta_seconds(), now=now))
+        eta = progress.eta_seconds()
+        if eta is not None or live.estimating:
+            parts.append(time_left_text(eta, now=now))
+    if state in {"running", "stopping", "pausing", "cancelling"}:
+        parts.extend(part for part in (live.current, live.detail()) if part)
     return " · ".join(parts)
 
 

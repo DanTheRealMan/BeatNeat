@@ -27,6 +27,7 @@ from typing import Any, Final
 
 from sqlalchemy import text
 
+from beatneat.db.inventory_scope import library_sql
 from beatneat.domain.album_title import album_title_key, base_album_title
 from beatneat.domain.artist_names import artist_spelling_key
 from beatneat.filesystem.path_identity import library_key, selection_keys
@@ -104,29 +105,35 @@ def audit_track_totals(
     """The files whose track total or number exceeds their album's track count (see the
     module), sorted by path."""
 
-    rows_statement = text(
+    rows_statement = (
         "SELECT i.id, i.path, i.album, i.album_artist, i.artist, i.track_number, "
         "i.track_total, i.disc_number FROM inventory_records i "
         "WHERE i.status NOT IN ('unavailable', 'missing', 'error') "
         "AND (i.track_total IS NOT NULL OR i.track_number IS NOT NULL)"
     )
-    candidates_statement = text(
-        "SELECT c.inventory_record_id, c.id, c.album, "
-        "COALESCE(NULLIF(c.album_artist, ''), c.artist), c.release_track_number, "
-        "c.release_track_total, c.release_disc_number, c.retrieved_at "
-        "FROM identification_candidates c "
-        "WHERE c.status = 'applied' AND c.release_track_total IS NOT NULL "
-        "AND c.release_track_total > 0 ORDER BY c.retrieved_at"
-    )
     with session_factory() as session:
-        rows = session.execute(rows_statement).all()
-        candidates = session.execute(candidates_statement).all()
+        library, values = library_sql(session, "i")
+        # 0.9.10: the whole library is its own songs, and only they say how long an album is.
+        candidates_statement = (
+            "SELECT c.inventory_record_id, c.id, c.album, "  # nosec B608 # bound values
+            "COALESCE(NULLIF(c.album_artist, ''), c.artist), c.release_track_number, "
+            f"c.release_track_total, c.release_disc_number, {library} "
+            "FROM identification_candidates c "
+            "JOIN inventory_records i ON i.id = c.inventory_record_id "
+            "WHERE c.status = 'applied' AND c.release_track_total IS NOT NULL "
+            "AND c.release_track_total > 0 ORDER BY c.retrieved_at"
+        )
+        if paths is None:
+            rows = session.execute(text(f"{rows_statement} AND {library}"), values).all()
+        else:
+            rows = session.execute(text(rows_statement)).all()
+        candidates = session.execute(text(candidates_statement), values).all()
     # 0.7.98 part B: matched as the inventory spells a path (case, separators and
     # a mapped drive's UNC spelling do not count).
     wanted = None if paths is None else selection_keys(paths)
     own: dict[int, tuple[str, str | None, int | None, int, int]] = {}
     by_album: dict[tuple[str, str, int], Counter[int]] = {}
-    for record_id, found_id, album, act, number, total, disc, _retrieved in candidates:
+    for record_id, found_id, album, act, number, total, disc, in_library in candidates:
         # The latest applied candidate of a file is its own (ordered by retrieval).
         own[int(record_id)] = (
             str(found_id),
@@ -136,7 +143,7 @@ def audit_track_totals(
             _disc(disc),
         )
         key = (*_key(album, act), _disc(disc))
-        if key[0]:
+        if key[0] and in_library:
             by_album.setdefault(key, Counter())[int(total)] += 1
     items: list[TrackTotalItem] = []
     for record_id, path, album, album_artist, artist, number, total, disc in rows:

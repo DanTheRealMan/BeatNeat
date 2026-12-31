@@ -159,7 +159,7 @@ _CONTROLS: Final[dict[str, tuple[str, str, tuple[str, ...]]]] = {
     "tranche_source_checks": (
         "trancheSourceChecksComboBox",
         "Whether a tranche audits and fingerprints its unchecked files during the freeze",
-        ("integrity audit", "source_recovery_required", "freeze", "fingerprint"),
+        ("integrity check", "integrity audit", "source_recovery_required", "freeze", "fingerprint"),
     ),
     "tranche_damaged_source_report": (
         "trancheDamagedSourceReportComboBox",

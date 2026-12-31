@@ -1949,11 +1949,18 @@ def matroska_lossless(path: str | PathLike[str]) -> bool:
     """Whether the main audio track is a lossless codec (FLAC, ALAC, PCM, TrueHD)."""
 
     try:
-        track = read_file(path, quick=True).main_audio
+        return main_codec_is_lossless(path) is True
     except (OSError, EbmlError):
         return False
+
+
+def main_codec_is_lossless(path: str | PathLike[str]) -> bool | None:
+    """0.9.10: :func:`matroska_lossless`, but None without an audio track, and an error when the
+    file can't be read."""
+
+    track = read_file(path, quick=True).main_audio
     if track is None:
-        return False
+        return None
     codec = codec_name(track.codec)
     return codec in LOSSLESS_CODECS or codec == "truehd"
 

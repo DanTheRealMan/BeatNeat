@@ -12,7 +12,6 @@ user chose (``keep`` of the removal), "Remove this copy" for every other copy.
 
 from __future__ import annotations
 
-import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -21,11 +20,11 @@ from math import isfinite
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, Final
 
-from beatneat.domain.duplicate_copies import compilation_reasons, criterion_label
+from beatneat.domain.duplicate_copies import compilation_reasons
 from beatneat.messages import Message, display_number, load_catalog, using_catalog, viewing_draft
 from beatneat.ui import review_messages as msg
-from beatneat.ui.duplicate_explanations import chosen_sentence, comparison_reason, loss_reason
-from beatneat.ui.duplicate_ranking_text import decision_fact, origin_text
+from beatneat.ui.duplicate_ranking_text import origin_text
+from beatneat.ui.duplicate_why import WhyView, ahead_sentence, copy_key, decided_words, why_view
 
 KEEP_RANKED: Final = "Keep · best copy"
 KEEP_CHOSEN: Final = "Keep · your choice"
@@ -36,11 +35,6 @@ REMOVAL_DESTINATION_LABELS: Final[Mapping[str, str]] = {
     "windows_recycle_bin": TRASH_LABEL,
     "managed_recovery": "Recovery folder",
 }
-CHOSEN_SENTENCE: Final = msg.DUP_PROOF_CHOSEN_REASON.text
-# A setting key or a rule code in parentheses ("(duplicate_copies_keep_per_format_class)",
-# "ruling dc"): the comparison names settings by their Settings labels, never by key.
-_SETTING_KEY: Final = re.compile(r"\s*\((?:[a-z0-9]+_)+[a-z0-9]+\)")
-_RULE_CODE: Final = re.compile(r",?\s*ruling [a-z]{1,3}\b")
 _PROOF_WORDS: Final[Mapping[str, Message]] = {
     "identical_file": msg.DUP_PROOF_SAME_FILE,
     "identical_audio": msg.DUP_PROOF_SAME_AUDIO,
@@ -196,7 +190,7 @@ def _deciding_fact(
 ) -> tuple[str, str]:
     criterion = str(winner.get("decided_by") or "")
     stage = str(winner.get("deciding_stage") or criterion)
-    reason = decision_fact(stage, criterion_label(stage))
+    reason = ahead_sentence(stage)
     if not runner_up:
         return "", reason
 
@@ -255,7 +249,7 @@ def _carried_plays(user_data: Sequence[Mapping[str, Any]]) -> dict[str, int]:
         if not carry.get("carries") or type(added) is not int or added <= 0:
             continue
         sources = {
-            str(source.get("path") or "").casefold(): count
+            copy_key(str(source.get("path") or "")): count
             for source in _entries(plan.get("sources"))
             if source.get("rating_key")
             and type(count := source.get("view_count")) is int
@@ -290,7 +284,7 @@ def _carried_ratings(user_data: Sequence[Mapping[str, Any]]) -> dict[str, float]
                 and not source.get("shared_identity")
                 and source.get("user_rating") == after
             ):
-                by_path[str(source.get("path") or "").casefold()] = float(after)
+                by_path[copy_key(str(source.get("path") or ""))] = float(after)
     return by_path
 
 
@@ -355,20 +349,6 @@ def plays(count: object) -> str:
     return msg.DUP_PROOF_NO_PLAYS() if number == 0 else msg.DUP_PROOF_PLAYS(n=number)
 
 
-def ranking_reason(item: Mapping[str, Any]) -> str:
-    """Why the group's copy is kept, in plain words: the user's choice or the ranking's."""
-
-    text = str(item.get("kept_because") or "").strip()
-    text = _RULE_CODE.sub("", _SETTING_KEY.sub("", text)).strip()
-    if item.get("kept_by") == "you":
-        # "You chose this copy." and, with one copy per format class, the other class's kept
-        # copy ("…; Love Shack.mp3 is kept as the best MP3 copy.").
-        if text and text != CHOSEN_SENTENCE and text.startswith(CHOSEN_SENTENCE[:-1]):
-            return chosen_sentence(text, _entries(item.get("members"))) if viewing_draft() else text
-        return msg.DUP_PROOF_CHOSEN_REASON()
-    return comparison_reason(item, text) if text else msg.DUP_PROOF_RANKING()
-
-
 def not_removable_text(item: Mapping[str, Any], messages: Mapping[str, str]) -> str:
     """Why nothing is removed from a group (empty when it can be removed)."""
 
@@ -424,7 +404,7 @@ class GroupView:
     artist: str
     proof: str
     copies: tuple[CopyView, ...]
-    why: str
+    why: WhyView
     removable: bool
     note: str = ""
     # The whole-album rule decided the group: another copy cannot be chosen.
@@ -432,10 +412,7 @@ class GroupView:
     bytes_freed: int = 0
     album_cluster_id: str | None = None
     paths: tuple[str, ...] = field(default=())
-    ranking_rules: tuple[str, ...] = ()
-    ranking_rounds: tuple[Mapping[str, Any], ...] = ()
     open_album_override: bool = False
-    user_chose: bool = False
 
 
 def plex_words(
@@ -451,9 +428,9 @@ def plex_words(
         return msg.DUP_PROOF_NO_PLEX()
     if plex_status == "unreadable":
         return msg.DUP_PROOF_PLEX_FAILED()
-    key = path.casefold()
+    key = copy_key(path)
     for carry in user_data:
-        if kept and str(carry.get("target_path") or "").casefold() == key:
+        if kept and copy_key(str(carry.get("target_path") or "")) == key:
             target = _mapping(carry.get("plex_target"))
             if not target:
                 return msg.DUP_PROOF_PLEX_ABSENT()
@@ -462,14 +439,14 @@ def plex_words(
             continue
         plan = _mapping(carry.get("plex"))
         for source in _entries(plan.get("sources")):
-            if str(source.get("path") or "").casefold() != key:
+            if copy_key(str(source.get("path") or "")) != key:
                 continue
             if not source.get("rating_key"):
                 return msg.DUP_PROOF_PLEX_ABSENT()
             rating = source.get("user_rating")
             count = source.get("view_count")
             return f"{stars(rating)} · {plays(count)}"
-    return "—" if user_data or plex_status is None else msg.DUP_PROOF_PLEX_EMPTY()
+    return msg.DUP_PLEX_UNKNOWN()
 
 
 def decoded_summary(member: Mapping[str, Any]) -> str:
@@ -518,44 +495,49 @@ def group_view(
     playlist_membership = _mapping(source.get("playlists"))
     ranked_members = _entries(source.get("members")) or _entries(item.get("members"))
     members = list(ranked_members)
-    known = {str(member.get("path") or "").casefold() for member in members}
+    known = {copy_key(str(member.get("path") or "")) for member in members}
     # Copies left out of the preview (the user keeps them) still show, from the audit.
     for member in _entries(item.get("members")):
-        if str(member.get("path") or "").casefold() not in known:
+        if copy_key(str(member.get("path") or "")) not in known:
             members.append({**member, "kept": True})
     user_data = _entries(source.get("user_data"))
     covers = covers or {}
     ranked = {
-        str(member.get("path") or "").casefold(): member
+        copy_key(str(member.get("path") or "")): member
         for member in ranked_members
         if member.get("kept")
     }
     kept_by = str(source.get("kept_by") or item.get("kept_by") or "ranking")
     best = str(source.get("kept_path") or item.get("kept_path") or "")
-    by_path = {str(member.get("path") or "").casefold(): member for member in members}
-    best_member = by_path.get(best.casefold(), {})
+    by_path = {copy_key(str(member.get("path") or "")): member for member in members}
+    best_member = by_path.get(copy_key(best), {})
     format_keepers = {
         _lossless(member): member for member in reversed(members) if member.get("kept")
     }
     if best_member:
         format_keepers[_lossless(best_member)] = best_member
-    ranking_rounds = tuple(_entries(ranking.get("rounds")))
     runners_up: dict[str, Mapping[str, Any]] = {}
     for member in ranked_members:
         if not member.get("kept"):
-            successor = str(member.get("successor_path") or "").casefold()
+            successor = copy_key(str(member.get("successor_path") or ""))
             if not successor and len(ranked) == 1:
                 successor = next(iter(ranked))
             runners_up.setdefault(successor, member)
+    removable = bool(source.get("removable"))
+    note = not_removable_text(source, refusal_messages or {}) if not removable else ""
+    why = why_view(
+        item, preview_group=preview_group, members=members, unchecked=unchecked, held=note
+    )
     carried_plays = _carried_plays(user_data)
     carried_ratings = _carried_ratings(user_data)
-    unchecked_keys = {path.casefold() for path in unchecked}
+    unchecked_keys = {copy_key(path) for path in unchecked}
+    mixed_formats = len({_lossless(member) for member in members}) > 1
     copies: list[CopyView] = []
     for member in members:
         path = str(member.get("path") or "")
-        key = path.casefold()
-        kept = bool(member.get("kept")) or key in unchecked_keys
-        if key == best.casefold():
+        key = copy_key(path)
+        kept = not item.get("removable", True) or bool(member.get("kept")) or key in unchecked_keys
+        if key == copy_key(best):
             tag = msg.DUP_PROOF_CHOSEN() if kept_by == "you" else msg.DUP_PROOF_BEST()
         elif kept:
             tag = msg.DUP_PROOF_ALSO()
@@ -570,13 +552,21 @@ def group_view(
                     if member.get("lossless")
                     else msg.DUP_PROOF_BEST_LOSSY()
                 )
+        if (
+            mixed_formats
+            and kept
+            and key in ranked
+            and kept_by != "you"
+            and member.get("decided_by") != "album"
+        ):
+            tag = msg.DUP_LISTEN_BADGE()
         plex = plex_words(path, kept=kept, user_data=user_data, plex_status=plex_status)
         if playlists := playlist_membership.get(path):
             plex += " · " + _legacy_count(msg.DUP_PROOF_PLAYLISTS, n=len(playlists))
         profile = _profile(member)
         header = _mapping(profile.get("header"))
         lossless = _lossless(member)
-        successor = str(member.get("successor_path") or "").casefold()
+        successor = copy_key(str(member.get("successor_path") or ""))
         keeper = by_path.get(successor) if kept_by != "you" or preview_group is not None else None
         reference = keeper or format_keepers.get(lossless, best_member)
         deciding_field, deciding_fact = (
@@ -606,9 +596,9 @@ def group_view(
                 plex=plex,
                 decoded=decoded_summary(member) if ranking else "",
                 needs_analysis=bool(ranking and not _mapping(profile.get("decoded"))),
-                chosen_by_user=kept_by == "you" and key == best.casefold(),
+                chosen_by_user=kept_by == "you" and key == copy_key(best),
                 ranked_keep=key in ranked,
-                removable=not kept or key in unchecked_keys,
+                removable=bool(item.get("removable", True)) and (not kept or key in unchecked_keys),
                 format_line=_format_line(member, header),
                 bitrate=_bitrate(member),
                 lossless=lossless,
@@ -618,18 +608,19 @@ def group_view(
                 plex_difference=plex_difference,
                 compilation=not kept and _compilation(member) and not _compilation(reference),
                 size=megabytes(member["size_bytes"]) if member.get("size_bytes") else "",
-                reason=loss_reason(member),
+                # The chip beside the deciding fact says the rest of it.
+                reason=why.reason(path) or ("" if deciding_field else deciding_fact),
                 cover_revision=revision if type(revision) is int else None,
                 encoding_facts=_encoding_facts(profile),
             )
         )
-    copies.sort(key=lambda copy: (copy.path.casefold() != best.casefold(), not copy.keep))
+    if mixed_formats:
+        note = f"{note} {msg.DUP_BY_EAR()}".strip()
+    copies.sort(key=lambda copy: (copy_key(copy.path) != copy_key(best), not copy.keep))
     lead = next(
         (member for member in _entries(item.get("members")) if member.get("kept")),
         _entries(item.get("members"))[0] if _entries(item.get("members")) else {},
     )
-    removable = bool(source.get("removable"))
-    note = not_removable_text(source, refusal_messages or {}) if not removable else ""
     return GroupView(
         group_id=str(item.get("group_id") or ""),
         title=str(
@@ -638,16 +629,13 @@ def group_view(
         artist=str(lead.get("artist") or msg.DUP_PROOF_UNKNOWN_ARTIST()),
         proof=_PROOF_WORDS.get(str(item.get("proof_kind") or ""), msg.DUP_PROOF_FALLBACK)(),
         copies=tuple(copies),
-        why=ranking_reason(source),
+        why=why,
         removable=removable,
         note=note,
         album_decided=str(item.get("album_rule") or "") in {"whole_album", "album_vs_album"},
         bytes_freed=int(source.get("bytes_freed") or 0),
         album_cluster_id=item.get("album_cluster_id") or None,
         paths=tuple(str(member.get("path") or "") for member in _entries(item.get("members"))),
-        ranking_rules=tuple(str(rule) for rule in ranking.get("rules", ())),
-        ranking_rounds=ranking_rounds,
-        user_chose=kept_by == "you",
     )
 
 
@@ -697,7 +685,7 @@ def group_table_cells(item: Mapping[str, Any]) -> tuple[str, ...]:
         display_number(len(members)) if viewing_draft() else str(len(members)),
         ", ".join(kept) or msg.DUP_PROOF_EVERY(),
         ", ".join(removed) or msg.DUP_PROOF_NONE(),
-        ranking_reason(item),
+        decided_words(item),
         msg.DUP_PAGE_READ_PREVIEW() if removed else msg.DUP_PROOF_NONE(),
         megabytes(item.get("bytes_freed")) if removed else msg.DUP_PROOF_NONE(),
     )
@@ -838,7 +826,6 @@ def byte_check_text(result: Mapping[str, Any], copies: int) -> str:
 
 
 __all__ = [
-    "CHOSEN_SENTENCE",
     "KEEP_ALSO",
     "KEEP_CHOSEN",
     "KEEP_RANKED",
@@ -854,7 +841,6 @@ __all__ = [
     "megabytes",
     "plex_words",
     "quality_text",
-    "ranking_reason",
     "removal_destination_summary",
     "removal_preview_refusal",
     "stars",

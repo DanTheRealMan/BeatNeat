@@ -18,13 +18,17 @@ from beatneat.db.repositories import InventoryRepository
         ("joint", "Diana Ross & Lionel Richie"),
         ("charity", "Various Artists"),
         ("library", "The Miracles"),
+        # 0.9.10: your own pick for this artist comes before the spelling most copies use.
+        ("pick", "The MIRACLES"),
     ],
 )
 def test_album_artist_comparison_and_apply_agree(tmp_path: Path, case: str, expected: str) -> None:
     seeded, service = _seed(tmp_path, f"effective-album-artist-{case}")
     path = seeded.source_path
     try:
-        if case == "library":
+        if case == "pick":
+            service.set_artist_name_override(expected)
+        if case in {"library", "pick"}:
             service.update_settings(
                 {
                     "approved_credit_spelling": "as_researched",
@@ -55,7 +59,7 @@ def test_album_artist_comparison_and_apply_agree(tmp_path: Path, case: str, expe
                     select(InventoryRecordModel).where(InventoryRecordModel.path == str(other))
                 )
                 assert sibling is not None
-                sibling.artist = sibling.album_artist = expected
+                sibling.artist = sibling.album_artist = "The Miracles"
                 sibling.album = candidate.album
 
         pending = service._review_queue_item(path)

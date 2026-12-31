@@ -13,6 +13,14 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import TaskRunner
 
 
+def test_help_names_the_library_menu_route() -> None:
+    from beatneat.ui.documentation_workspace import DOCUMENTATION_SECTIONS
+
+    library = next(section for section in DOCUMENTATION_SECTIONS if section.section_id == "library")
+    assert "More → Find and identify → Full Auto Process" in str(library.blocks)
+    assert "Backups and recovery → Writes" in str(library.blocks)
+
+
 def test_missing_recovery_path_names_the_right_setting() -> None:
     message = REFUSAL_MESSAGES["backup_directory_required"]
     assert "Settings → Backups and recovery → Backups and Undo → Recovery folder" in message
@@ -37,8 +45,10 @@ def test_settings_search_titles_and_focus(
         assert workspace.search_results.count() > 0
         assert workspace.search_results.item(0).text().endswith(f"→  {title}")
         workspace._open_current_search_result()
+        qtbot.waitUntil(lambda: workspace._pending_search is None, timeout=15000)
         assert workspace.search_status.text().endswith(f"→ {title}")
 
+    search("chime", "Sounds")
     search("Tag editor", "Tag editor")
     editor = workspace.open_field("tag_editor_enabled")
     assert editor.objectName() == "tagEditorEnabledCheckBox"
@@ -56,4 +66,13 @@ def test_settings_search_titles_and_focus(
         is window.settings_controls.backup_directory_setting
     )
     assert workspace.search_status.text().endswith("→ Recovery folder")
+    workspace.search_box.setText("Tag editor")
+    window._open_documented_setting("safety", "backupDirectoryEdit")
+    assert not workspace.search_box.text()
+    workspace.open_group("appearance")
+    assert "Backups and recovery" not in workspace.search_status.text()
+    for name in ("recoveryMaxFileCountSpinBox", "recoveryMaxGiBSpinBox", "backupUsageStatus"):
+        window._open_documented_setting("safety", name)
+        assert workspace.current_group() == "safety"
+        assert workspace.find_control(name).isVisible()
     window.close()

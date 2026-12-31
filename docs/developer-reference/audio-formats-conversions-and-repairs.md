@@ -146,6 +146,13 @@ current values and field policies in the database for up to 20 minutes. A short 
 transaction confirms that the preview is current and binds the single-use Review execution
 snapshot. The approved decision is specific to the tag write. Projection and Undo use the
 ordinary metadata transaction path.
+`automation/tempo_key_review.py` sorts the saved readings of a run for a choice of tags and of
+what happens to a value (`domain/tempo_key_choice.py`). The desktop page and the batch preview use
+the same code, so the preview plans what the page listed. `db/tempo_key_readings.py` reads the
+readings in pages by their place in the run and says whether the Library still has the exact file.
+A tag that has the measured value in another spelling is no change
+(`application/tempo_key_comparison.says_the_same`).
+
 For tag transactions, the manifest binds the supplied integer BPM and initial-key spelling.
 `audio/musical_tags.py` verifies the staged audio payload, the unrelated tags and the exact chosen
 values using native MP3, FLAC, Ogg Vorbis, Ogg Opus and MP4 tag names.
@@ -163,7 +170,7 @@ files and computes all results on the CPU, without a network request.
 [Essentia licence file](https://essentia.upf.edu/models/LICENSE)
 
 `audio/mood_signal.py` decodes ten seconds from the track's centre as 48 kHz mono PCM. The Energy
-classifier uses five CLAP prompts per pole. The Valence classifier uses the emoMusic MusiCNN
+classifier uses five CLAP prompts per pole. The Feel (valence) classifier uses the emoMusic MusiCNN
 regressor. `audio/essentia_signal.py` resamples to 16 kHz and forms 96-bin Slaney log-mel windows
 for the Essentia heads. The MTG-Jamendo mood/theme score supplies the main four-label suggestion.
 The five binary heads can supply a suggestion if MTG-Jamendo abstains. A confident conflict yields
@@ -172,7 +179,7 @@ a fixed 80% gate. Raw values, measured bands, confidence and reviewer-selected b
 
 `automation/mood_batch.py` uses bounded chunks over a frozen inventory scope. Each checkpoint
 keeps the observed source identity and commits its projection together with the measured result.
-`track_mood_observations` stores separate Energy and Valence choices for the current inventory
+`track_mood_observations` stores separate Energy and Feel (`valence`) choices for the current inventory
 source. The Review operation compares a single-use `review_id` and checks the exact source bytes
 before it changes an axis. A change to the inventory's path, size or modification time invalidates
 the projection. Verified musical-tag Apply and Undo carry it in the same source-checked transaction.
@@ -182,13 +189,58 @@ with an Unknown band in their exact preview.
 Preview rechecks the source and requires an empty mood tag. Apply consumes the single-use
 confirmation through the existing Review execution snapshot and staged musical tag writer.
 The writer keeps the other tags and audio intact. History Undo restores the original file.
+`automation/mood_batch_write.py` writes many of them: it is the BPM and key batch
+(`tempo_key_batch_write.py`) with the mood writer.
+
+`automation/tag_batch_writes.py` is the record and the Undo of both batches:
+
+- `record_batch` puts the written files into `bulk_write_runs` under the run's id, also when the
+  write stopped early.
+- `record_earlier_batches` runs once at a start of the server. It records the writes of earlier
+  versions whose plan is still in the store, because only the plan names all decisions of one Apply.
+  A plan that can't be read goes to the diagnostic log and stops no other.
+- A change that the journal left open, because its drive went away or the Library was locked, joins
+  its run once the journal has settled it. Until then every start and every Undo looks at that plan
+  again.
+- `TagBatchRuns` answers `…batch.writes` and `…batch.undo` from those rows and the journal. An Undo
+  first finishes the open changes of its run. One that it can't finish is in `left_out` with the
+  reason. While one Undo of a run goes on, a second is refused.
+
+### The Mood tool's page
+
+- `ui/mood_page.py` is a `FillsPage`, a `MeasuringPage` with the Undo of whole Applies. Its list pages through `library.mood.readings`; "every
+  measured track" is the same page without a run.
+- `ui/mood_songs.py` holds the readings (`MoodSong`, `MoodSongs`) and the place of each on the map.
+  The confidence decides how far a track is from the middle. An unsure one stays between 40 and 60%.
+- `ui/mood_map.py` paints the map. Up to 4,000 tracks are dots; more are shaded in 50 by 50 fields.
+  The dots and the pick are two cached pictures, so moving the pointer paints neither again.
+- `ui/mood_map_view.py` puts the map and its table side by side as two views of one pick.
+- `ui/mood_pane.py` is the pane beside both: one track, a corner or the picked tracks.
+- Mood carries explicit choices between the list and map by path. After a choice, later list
+  pages leave other suggestions unticked. `MoodViewRepository` remembers the view
+  (`ui-mood-view-v1` in `app_settings`).
+- **Fill** plans with `library.mood.batch.preview` as a run and compares the plan with what was shown.
+  What changed is left out and planned again, so one confirmation covers exactly one plan.
+- `ui/measuring_fills.py` (`FillsPage`) is the Undo of whole Applies, for Mood and for BPM and key.
+  `fill_kind` names the tool's operations. The journal keeps the fills, so the page offers them again
+  after a restart. It asks with the shared page's `ask_undo`.
+- Undo of an older fill leaves the entry of a track alone that was written again since
+  (`FillUndone.operations`).
+- The shared page keeps the Undo of every single track it wrote in `changes` until the window closes:
+  after another Apply, and after other readings were opened. This holds for all measuring tools.
+- `listed_rows` are the list's own rows, `ready_rows` those of the view that is shown. The map replaces
+  only `ready_rows`, so the list keeps its ticks.
+- `how_far` gives the number of tracks that were read and what is left open, from `left_open` of
+  `library.mood.readings`. `left_words` puts it under the headline, with the chosen files by name.
+- **Confirm** calls `review.mood.confirm` for each track with the `review_id` that was shown. Undo of
+  confirming writes the earlier bands the same way.
 
 ### Held-out benchmark
 
 The calibration replay used the public DEAM ZIPs with the fixed artist-disjoint partition from the
 mood calibration study. It decoded 758 excerpts at 17.5 to 27.5 seconds. The fit, calibration and holdout
 contained 394, 163 and 201 excerpts. Annotations average the corresponding 2 Hz human arousal
-and valence ratings, with a neutral band of 0.10 removed. Tracks and artists are disjoint across
+and valence (Feel) ratings, with a neutral band of 0.10 removed. Tracks and artists are disjoint across
 partitions. The old three-prompt baseline remains reproducible with
 `scripts/evaluate_clap_reduced_mood.py`.
 
@@ -196,7 +248,7 @@ The fit partition fixes the signed contrast thresholds by balanced accuracy. The
 partition fixes the means and scales of two absolute margins and fits a regularized logistic
 correctness model with label-specific intercepts. The four matching app coefficient sets live in
 `audio/mood_profile.py`. CLAP Energy and the Essentia binary heads use the full partition.
-emoMusic Valence uses 2014 artists absent from 2013 to screen known training overlaps. MTG-Jamendo
+emoMusic Feel uses 2014 artists absent from 2013 to screen known training overlaps. MTG-Jamendo
 uses the 2013 Free Music Archive cohort for fitting and calibration. Held-out predictions
 contribute to the following evaluation only.
 [DEAM dataset and licence](https://cvml.unige.ch/databases/DEAM/)
@@ -205,7 +257,7 @@ contribute to the following evaluation only.
 | Measurement and cohort | Correct / accepted | Holdout | Accuracy | Coverage |
 |---|---:|---:|---:|---:|
 | Energy, full | 134 / 142 | 201 | 94.4% | 70.6% |
-| Valence, overlap-screened 2014 | 26 / 26 | 87 | 100.0% | 29.9% |
+| Feel, overlap-screened 2014 | 26 / 26 | 87 | 100.0% | 29.9% |
 | Four-label mood, full | 49 / 59 | 201 | 83.1% | 29.4% |
 | Four-label mood, 2013 FMA | 31 / 35 | 104 | 88.6% | 33.7% |
 | Four-label mood, overlap-screened 2014 | 11 / 16 | 87 | 68.8% | 18.4% |
@@ -256,6 +308,9 @@ single-core hours. Both projections are estimates and omit the inventory and ful
   uses polynomial `0x8005` and initial value `0xffff`. The LAME tag's own CRC follows a different
   calculation.
   [LAME MPEG checksum writer](https://android.googlesource.com/platform/external/lame/+/c4cbe47910d2ece1617411206c6b5e4ffbe09360/libmp3lame/bitstream.c)
+- `automation/repair_files.py` runs the four repairs behind one preview and one confirmation. It
+  calls the parts of the single operations and journals nothing itself, so Activity, the start-up
+  recovery and the older Undo operations need no change. A new repair joins it in `repairs_for`.
 - `automation/audio_repair_operations.py` binds the plan to the source and stages the confirmed
   repair. For checksum work, it requires a clean source decode and a clean staged decode with
   ffmpeg's checksum verification enabled. It compares PCM length and SHA-256 and checks tag
@@ -302,10 +357,62 @@ Its only couplings to the rest of the application:
   `execute_full_auto` (`_split_lossless_conversion_sources`).
 - `history`, `transaction_recovery` and the startup recovery of `ui/app.py`.
 - `diagnostics._SUPPORTED_SCHEMA_REVISIONS`.
-- The settings profile (`ffmpeg_executable` is machine-local) and Settings > Audio and formats > Formats and conversion (`ui/lossless_conversion_settings.py`). The desktop runs the
-  WAV and SHN preset through Format conversion (`ui/format_conversion_page.py`, an operation
-  run, with a durable Pause and Continue). The old Convert to FLAC window, which no menu opened
+- The settings profile (`ffmpeg_executable` is machine-local) and Settings > Audio and formats > Formats and conversion (`ui/lossless_conversion_settings.py`). In the
+  desktop, **WAV and SHN to FLAC** is a ready-made recipe of Format conversion (0.9.10). It sends
+  `library.convert_formats` the extensions and the place, not `legacy_wav_shn`. The old Convert to FLAC window, which no menu opened
   since 0.8.44, was removed in 0.8.62; its operations stay for HTTP, MCP, the CLI and Full Auto.
+
+</details>
+
+<details>
+<summary><strong>Format conversion in the desktop</strong></summary>
+
+| Module | What it does |
+|---|---|
+| `ui/format_conversion_recipe.py` | `Recipe`, `Scope` and `Place` without a widget: the ready-made recipes, the sentence, the request |
+| `ui/format_conversion_cards.py` | `RecipePanel`: the recipes, the sentence and the cards What, Into and Where |
+| `ui/format_conversion_files.py` | One `FileRow` for each file of a plan, its table, and everything about one file (`why`) |
+| `ui/format_conversion_page.py` | The page: counting, planning, converting, Undo |
+
+- **Counting** is `library.convert_formats.plan` with the scope alone. Its `extensions` give the number
+  of each kind, so a kind that is switched on or off asks for nothing again. A new scope stops the
+  count of the last one.
+- **A plan belongs to its recipe.** Any change turns Convert off; the same recipe again turns it on.
+  A plan is good for one conversion.
+- For large Library and path selections the first progress count covers the search for
+  candidates. The file checks restart at zero with their own total and time estimate.
+  For an eligible `pilot_first` scope over 1,000 files, only the first 50 enter the preview.
+  The page keeps `remaining_paths` for separate previews of at most 10,000 paths each.
+  Planning again before a write asks for the same group.
+- **The server plans as a run** (`RUN_SPECS`), with progress and Cancel. The window counts by itself.
+- **An answer that never came** (`DesktopServerDisconnected`, `DesktopRunUnconfirmed`) is not a
+  refusal. The page follows the run that the database has, and points to Activity only when there is
+  none ([Runs that lose an answer](desktop-ui.md#runs-that-lose-an-answer)).
+- **What became of each file is the journal's answer** (0.9.10): `conversion_files` gives each entry of
+  a confirmation. A run that failed or was interrupted has no result. When the journal can't be
+  read, the page says that files may be converted.
+- **What the sound loses** is `ConversionAudioPlan.quality_loss`. "Same samples" stands only for
+  `identical_pcm`.
+- **Continue after an interruption:** `execute` accepts the claim of the run it goes on from
+  (`_goes_on` follows `resumed_from`) and keeps that run's journal entries. `settle` finishes or takes
+  back an entry in the middle first.
+  - A run is continued only once. So `OperationRunManager.resume` asks `continue_problem` before it
+    stores the next run: the drives, the settings and the room of the files that are left.
+  - The bound plan keeps its `placement` (0.9.10). `confirmed_conversion` returns it as `request`, so
+    a window that did not make the plan can plan the rest in the same way.
+  - `PlaylistUpdateBatch.went_on` takes up a playlist only when it is exactly a file that this
+    conversion, its Undo or a start wrote (same file, bytes and time).
+- **Undo on a full disk:** the original's checked copy is made beside its place before the new file
+  goes. Without room for it, the new file stays and the Undo can be asked again.
+- In-place Undo restores sound evidence from the journal while the current run, candidates
+  and decision stay together. The run keeps its original fingerprint. A recheck still needs
+  matching source facts, matching proposed fields and an unconsumed manual approval. Tag edits
+  record the reason for reopening Review and the run in `review_before_write`.
+- A removed output leaves the inventory only when its verified snapshot matches the row
+  and its path is still vacant. A repeat Undo makes no change. The journal records a
+  `settlement` code on failure so Continue can distinguish interruption from cancellation.
+- Tests: `test_v0910v_conversion_goes_on.py` (a program killed at each step),
+  `test_v0910v_conversion_full_disk.py`, `tests/ui/test_v0910v_conversion_ends.py`.
 
 </details>
 
@@ -572,7 +679,7 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
     `STARTED` (the source's size, time and SHA-256); the plain MP3 written beside the file under a
     hidden staging name and checked (plain MPEG, the same frame count, duration and frame bytes as
     the source stream, a clean ffmpeg decode of the expected length, the same tags): `STAGED`; the
-    original moved to managed recovery (`<backup folder>/riff-mp3-repair-recovery/<id>/<name>`,
+    original moved to managed recovery (`<recovery folder>/riff-mp3-repair-recovery/<id>/<name>`,
     `RECOVERY_NAMESPACE`: a byte-verified copy, then the source removed): `ORIGINAL_RECOVERED`;
     the MP3 claims the original name atomically while it is free and is verified by SHA-256:
     `REPAIRED`. The file is scanned again, audited and fingerprinted. A later failure restores the
@@ -794,10 +901,27 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
 
 - `automation/audio_leveling_operations.py` scopes the count and measurement to indexed,
   available Library roots. It checks the file's identity before and after a local FFmpeg
-  measurement and retains per-file checkpoints in `AudioLevelingStore`. The measurement
-  result supplies the scope for preview. Album measurements combine loudness blocks and
+  measurement and retains per-file checkpoints in `AudioLevelingStore`. Measurement reads
+  inventory and checkpoints in normalized path order. The run saves a skipped row with
+  the path and reason for each unsupported format, without decoding it. These rows count
+  toward progress and appear in `source_keys`. Only eligible files count toward
+  `potential_count` and `completed_count`. A run with over
+  20,000 readings needs an explicit choice of up to 20,000 tracks per write preview.
+  A shorter walk cannot report completion. Before planning, the saved readings must
+  match the finished run's list of source paths, even after a pause and resume.
+  If FFmpeg reports a nonnumeric momentary loudness (NaN), the meter accepts that window
+  as silence only when all four consecutive 100 ms intervals independently have zero RMS.
+  A final interval shorter than the first has no full window but still contributes to the peak.
+  Album measurements combine loudness blocks and
   use the loudest peak across a complete album, with disc and track positions and a verified
   membership snapshot. [FFmpeg EBU R128 filter](https://ffmpeg.org/ffmpeg-filters.html#ebur128)
+- `automation/leveling_review.py` lists one saved measurement for another method, level or target
+  (`domain/leveling_preview.py`), and leaves out tracks with loudness tags when `missing_only` is
+  true. Only **Re-encode** needs its own measurement. Each listed track has a `change` key. A
+  preview with `chosen` leaves out a track whose key is another one by then. Only the preview looks
+  at files and folders. `check_album` says what holds an album (`ALBUM_…` texts, with file names).
+  The folder is read as a scan reads it (`filesystem/discovery.scanned_entries`): what a scan leaves
+  out, such as a linked file, can't hold an album. A junction folder is scanned, so its files count.
 - `domain/audio_leveling.py` derives the gain from integrated loudness and bounds it by
   **-1 dBTP** before quantization. MP3 uses steps of about 1.5 dB. For Ogg Opus at **-23 LUFS**,
   Tags only writes the relevant signed Q7.8 `R128_TRACK_GAIN` or `R128_ALBUM_GAIN` comment
@@ -830,7 +954,11 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
   decimals, times the proven gain, plus the decode-compare's tolerance. It needs no second decode.
 - `audio/format_conversion_codec.py` applies gain to decoded samples and reuses the format
   conversion verifier. A lossless stage must match the independent gain-adjusted PCM reference.
-  A permitted lossy stage must pass format, full decode, duration and fingerprint checks. Both
+  A permitted lossy stage must pass format, full decode, duration and fingerprint checks. Every
+  stage is also held against the source read without any filter (`audio/song_sound.py`), times
+  the gain: `audio/song_level.py` takes 200 picks a second of each channel and compares them for
+  every 0.1 s, 0.5 s and the whole song. Every sample counts for one question: is a second silent
+  that is loud in the song? The rooms (`LevelRoom`) were measured on made-up songs. Both
   physical methods reject a stage whose decoded true peak cannot be proven at or below
   **-1 dBTP**. A lossy encode can produce different peaks from the preview.
 - `automation/audio_leveling_writes.py` claims the exact preview for one run, stages files

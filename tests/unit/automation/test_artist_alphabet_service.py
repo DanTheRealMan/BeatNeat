@@ -195,6 +195,62 @@ def test_the_lookup_refuses_while_the_setting_is_off(tmp_path: Path) -> None:
         service.close()
 
 
+def test_a_proven_alphabet_pair_can_be_picked_either_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _musicbrainz(monkeypatch)
+    service, _ = _service(tmp_path)
+    try:
+        count = service.invoke(LOOKUP, {})
+        service.invoke(LOOKUP, {"confirmation_id": count["confirmation_id"]})
+        audit = service.audit_artist_names(classes=["alphabet"], refresh=True)
+        item = audit["items"][0]
+        assert item["canonical"] == "Tikhiy Lis"
+        assert set(item["one_artist"]) == {"k:tikhiylis", "k:тихийлис"}
+        service.set_artist_name_override("Тихий Лис", identity_id="k:tikhiylis")
+        again = service.audit_artist_names(classes=["alphabet"], refresh=True)["items"][0]
+        assert again["canonical"] == "Тихий Лис"
+        assert again["canonical_source"] == "user_override"
+        assert "Tikhiy Lis" in again["alternatives"].values()
+        service.set_artist_name_override("Tikhiy Lis", identity_id="k:тихийлис")
+        preview = service.preview_artist_name_unify(identity_ids=["k:тихийлис"])
+        assert preview["confirmation_id"]
+    finally:
+        service.close()
+
+
+def test_an_unproven_namesake_cannot_be_reversed_through_alias_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _musicbrainz(monkeypatch)
+    service, library = _service(tmp_path)
+    try:
+        write_mp3(
+            library / "Other" / "Song.mp3",
+            title="Song",
+            artist="Tikhiy Lis",
+            album_artist="Tikhiy Lis",
+            album="Unconfirmed",
+        )
+        service.scan(roots=[library])
+        with service.session_factory.begin() as session:
+            IdentificationWorkRepository(session).store_artist_alias_names(
+                provider="musicbrainz",
+                artist_id=FOX,
+                names=["Тихий Лис", "Tikhiy Lis"],
+                retrieved_at=datetime(2026, 12, 1, tzinfo=UTC),
+            )
+        count = service.invoke(LOOKUP, {})
+        service.invoke(LOOKUP, {"confirmation_id": count["confirmation_id"]})
+        item = service.audit_artist_names(classes=["alphabet"], refresh=True)["items"][0]
+        assert item["alphabet"]["status"] == "name_taken"
+        assert "review" not in item["classes"]
+        with pytest.raises(ValueError):
+            service.set_artist_name_override("Tikhiy Lis", identity_id="k:тихийлис")
+    finally:
+        service.close()
+
+
 def test_a_whole_artist_converts_and_nothing_proposes_the_old_name_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

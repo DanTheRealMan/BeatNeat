@@ -51,13 +51,14 @@ from typing import TYPE_CHECKING, Final, Literal
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QCursor, QFontMetrics, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QScrollArea,
     QSizePolicy,
+    QTableView,
     QToolTip,
     QVBoxLayout,
     QWidget,
@@ -74,6 +75,7 @@ from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.why import WhyDocument, WhyMeter, WhyReviewReason, WhySegment
 from beatneat.messages import Message, inline_field, viewing_draft
+from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.help_panel import KeyHint
@@ -103,6 +105,10 @@ HOVER_DELAY_MS: Final = 2 * PREVIOUS_HOVER_DELAY_MS
 POINTER_GAP: Final = 16
 # The pointer may cross the gap between the row and the card without closing it.
 CLOSE_GRACE_MS: Final = 250
+# Keys that do nothing alone: the card stays while one is held.
+_HELD_KEYS: Final = frozenset(
+    {Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_AltGr, Qt.Key.Key_Meta}
+)
 # At most about 420 px wide, and never taller than the window (less this margin).
 CARD_MAX_WIDTH: Final = 420
 WINDOW_MARGIN: Final = 8
@@ -118,6 +124,7 @@ _STATES: Final = {
     "ready": words.LIBRARY_BADGE_READY,
     "approved": words.LIBRARY_BADGE_APPROVED,
     "applied": words.LIBRARY_BADGE_APPLIED,
+    "undone": messages_review.UNDONE_ROW,
     "kept": words.WHY_KEPT,
 }
 STATE_WORDS: Final = {key: message.text for key, message in _STATES.items()}
@@ -224,6 +231,8 @@ def hover_state(item: ReviewQueueItem, document: WhyDocument | None = None) -> s
     """The pill's state: applied, approved, kept, needs review, or ready (a proposal waiting
     for a decision that the engine does not ask a person to check)."""
 
+    if item.apply_undone:
+        return "undone"
     if item.candidate_status == "applied":
         return "applied"
     if item.review_state == ReviewState.APPROVED.value:
@@ -303,7 +312,7 @@ def hover_reasons(
     """The reasons to check before approving (none once the proposal is approved or applied):
     the engine's, then the ones Review adds for the file itself, as the Why area lists them."""
 
-    if state in {"approved", "applied", "kept"}:
+    if state in {"approved", "applied", "undone", "kept"}:
         return ()
     extra, _notes = review_why_extras(item)
     return prioritized_reasons((*document.review.reasons, *extra))
@@ -424,7 +433,7 @@ def selection_summary(
         counts[state] = counts.get(state, 0) + 1
         extra, _notes = review_why_extras(item)
         reasons = (*(document.review.reasons if document is not None else ()), *extra)
-        if state not in {"approved", "applied", "kept"} and any(
+        if state not in {"approved", "applied", "undone", "kept"} and any(
             reason.listen for reason in reasons
         ):
             listen += 1
@@ -436,6 +445,7 @@ def selection_summary(
         ("ready", words.QUEUE_READY_COUNT),
         ("approved", words.QUEUE_APPROVED_COUNT),
         ("applied", words.QUEUE_APPLIED_COUNT),
+        ("undone", words.RECOVERY_ROW_UNDONE),
         ("kept", words.QUEUE_KEPT_COUNT),
     ):
         count = counts.get(state, 0)
@@ -553,7 +563,13 @@ class ReviewHoverCard(QFrame):
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(16, 12, 16, 12)
         self.body_layout.setSpacing(12)
-        outer.addWidget(self.body)
+        self.body_scroll = QScrollArea()
+        self.body_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.body_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.body_scroll.setWidgetResizable(True)
+        self.body_scroll.setWidget(self.body)
+        outer.addWidget(self.body_scroll)
         self.footer = QFrame()
         self.footer.setObjectName("reviewHoverFooter")
         self.footer_layout = WrappingRowLayout(self.footer)
@@ -796,6 +812,8 @@ class ReviewHoverCard(QFrame):
         inner = CARD_MAX_WIDTH - 2  # the frame's one-pixel border on each side
         self.body_layout.invalidate()
         height = self.body_layout.totalHeightForWidth(inner)
+        self.body.setMinimumHeight(height)
+        self.body_scroll.verticalScrollBar().setValue(0)
         if not self.footer.isHidden():
             self.footer_layout.invalidate()
             height += self.footer_layout.totalHeightForWidth(inner)
@@ -803,6 +821,7 @@ class ReviewHoverCard(QFrame):
         parent = self.parentWidget()
         if parent is not None:
             height = min(height, max(80, parent.height() - 2 * WINDOW_MARGIN))
+        self.content_height = height
         self.setFixedHeight(height)
         outer = self.layout()
         if outer is not None:
@@ -815,6 +834,12 @@ class ReviewHoverCard(QFrame):
         return [label.text() for label in self.findChildren(QLabel) if label.text()]
 
 
+def _available_height(row: QRect, window: QRect) -> int:
+    above = row.top() - window.top() - 6
+    below = window.bottom() - row.bottom() - 6
+    return max(0, max(above, below) - WINDOW_MARGIN)
+
+
 def place_card(size: QSize, row_rect: QRect, pointer: QPoint, window: QRect) -> QPoint:
     """Where the card goes, in window coordinates: beside the pointer (0.8.65: to its left when
     there is no room on its right), just under the hovered row, or above it when there is no
@@ -825,11 +850,10 @@ def place_card(size: QSize, row_rect: QRect, pointer: QPoint, window: QRect) -> 
     if x + size.width() > window.right() - margin:
         x = pointer.x() - POINTER_GAP - size.width()
     x = max(window.left() + margin, min(x, window.right() - margin - size.width()))
+    height = min(size.height(), _available_height(row_rect, window))
     y = row_rect.bottom() + 6
-    if y + size.height() > window.bottom() - margin:
-        above = row_rect.top() - 6 - size.height()
-        y = above if above >= window.top() + margin else window.bottom() - margin - size.height()
-    y = max(window.top() + margin, y)
+    if y + height > window.bottom() - margin:
+        y = row_rect.top() - 6 - height
     return QPoint(x, y)
 
 
@@ -848,7 +872,7 @@ class ReviewHoverController(QObject):
     def __init__(
         self,
         window: MainWindow,
-        table: QAbstractItemView,
+        table: QTableView,
         *,
         build_why: WhyBuilder | None = None,
         delay_ms: int = HOVER_DELAY_MS,
@@ -980,6 +1004,16 @@ class ReviewHoverController(QObject):
                 self._reset()
             return True
         if kind in {QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride}:
+            if (
+                kind == QEvent.Type.KeyPress
+                and isinstance(event, QKeyEvent)
+                and event.key() not in _HELD_KEYS
+            ):
+                # 0.9.10: whoever uses the keys doesn't point at a song. The card would cover the
+                # details and tell of the row under the resting pointer, not of the chosen one.
+                self._delay.stop()
+                self._wanted = None
+                self.hide_card()
             return False
         if watched is self._window:
             if kind in {QEvent.Type.WindowDeactivate, QEvent.Type.Hide, QEvent.Type.Resize}:
@@ -1094,14 +1128,19 @@ class ReviewHoverController(QObject):
         self._built_for[item.top_candidate_id] = item
         self._request(item.top_candidate_id)
 
+    def _row_rect(self, row: int) -> QRect:
+        """The full row in viewport coordinates, even when the File column is hidden."""
+
+        table = self._table
+        return QRect(
+            0, table.rowViewportPosition(row), table.viewport().width(), table.rowHeight(row)
+        )
+
     def _show(self, row: int, item: ReviewQueueItem, document: WhyDocument, started: float) -> None:
         if self.mode == "short_text":
             viewport = self._table.viewport()
-            rect = self._table.visualRect(self._table.model().index(row, 0))
-            rect.setLeft(0)
-            rect.setWidth(viewport.width())
             self.last_short_text = hover_short_text(item, document)
-            QToolTip.showText(QCursor.pos(), self.last_short_text, viewport, rect)
+            QToolTip.showText(QCursor.pos(), self.last_short_text, viewport, self._row_rect(row))
             self._shown_row = row
             self.last_show_ms = (time.perf_counter() - started) * 1000
             return
@@ -1118,10 +1157,8 @@ class ReviewHoverController(QObject):
         """Put the card beside the pointer under ``row`` (0.8.65: it follows the pointer)."""
 
         viewport = self._table.viewport()
-        index = self._table.model().index(row, 0)
-        rect = self._table.visualRect(index)
-        top_left = viewport.mapTo(self._window, QPoint(0, rect.top()))
-        row_rect = QRect(top_left.x(), top_left.y(), viewport.width(), rect.height())
+        row_rect = self._row_rect(row)
+        row_rect.moveTopLeft(viewport.mapTo(self._window, row_rect.topLeft()))
         pointer = (
             self._pointer_pos
             if self._pointer_pos is not None
@@ -1131,7 +1168,10 @@ class ReviewHoverController(QObject):
             pointer = QPoint(
                 row_rect.left() + min(viewport.width() // 3, 240), row_rect.center().y()
             )
-        position = place_card(self.card.size(), row_rect, pointer, self._window.rect())
+        window_rect = self._window.rect()
+        height = min(self.card.content_height, _available_height(row_rect, window_rect))
+        self.card.setFixedHeight(height)
+        position = place_card(self.card.size(), row_rect, pointer, window_rect)
         if self.card.pos() != position:
             self.card.move(position)
 

@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 from beatneat.db.models import AppSettingModel
 
 LIBRARY_PROCESSING_CHECKPOINT_KEY = "library-processing-checkpoint-v1"
-_MAX_PATHS = 100_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,8 +167,8 @@ class LibraryProcessingCheckpointRepository:
 
 def _validated_paths(paths: tuple[Path, ...]) -> tuple[Path, ...]:
     normalized = tuple(dict.fromkeys(path.absolute() for path in paths))
-    if not normalized or len(normalized) > _MAX_PATHS:
-        raise ValueError(f"Library processing checkpoints require 1-{_MAX_PATHS:,} paths.")
+    if not normalized:
+        raise ValueError("Library processing checkpoints require at least one file.")
     if any(not path.is_absolute() for path in normalized):
         raise ValueError("Library processing checkpoint paths must be absolute.")
     return normalized

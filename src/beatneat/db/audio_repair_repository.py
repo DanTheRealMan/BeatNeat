@@ -17,6 +17,7 @@ has not followed the file yet (``application/frame_trim_receipts``).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -261,6 +262,20 @@ class AudioRepairRepository:
             .all()
         )
         return tuple(_receipt(row) for row in rows)
+
+    def list_for_paths(self, paths: Sequence[Path]) -> tuple[AudioRepairReceipt, ...]:
+        """0.9.10: :meth:`list_for_path` for many songs, in no order."""
+
+        found: list[AudioRepairReceipt] = []
+        for start in range(0, len(paths), 500):
+            chunk = {f"p{n}": str(path) for n, path in enumerate(paths[start : start + 500])}
+            names = ",".join(f":{name}" for name in chunk)
+            rows = self._session.execute(
+                text(f"SELECT * FROM audio_repair_receipts WHERE path IN ({names})"),  # nosec B608
+                chunk,
+            ).mappings()
+            found += [_receipt(row) for row in rows]
+        return tuple(found)
 
     def clear_backup(self, operation_id: str) -> None:
         self._session.execute(

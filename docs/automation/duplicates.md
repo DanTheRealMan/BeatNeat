@@ -5,11 +5,37 @@
 Copies of one recording, the copy each group keeps, album-aware removal, quality profiles, the
 carries of metadata, playlists and user data, the re-audit and restores.
 
+## Groups that share a fingerprint
+
+`duplicates.groups.list` lists the groups of tracks with the same fingerprint, for the whole
+Library. It only reads.
+
+- `total` counts the groups, `items` holds one page of them.
+- `out_of_reach_count` counts the files that the last scan could not reach. They are in no group.
+- `gone_count` counts the files that somebody deleted or moved.
+
+A `total` of 0 proves that there are none only when `out_of_reach_count` is 0 and every track has a
+fingerprint.
+
 ## Score-based duplicate removal
 
-`duplicates.auto_deduplicate.preview` returns every highest-score keeper and recoverable move across
-the current fully loaded groups. Equal scores use the saved duplicate ranking with the available
-scan facts and the path as the final tie-break. `duplicates.auto_deduplicate.execute` rebuilds that plan and
+`duplicates.auto_deduplicate.preview` returns the copy to keep and every recoverable move across the
+current fully loaded groups. The copy to keep is the first one of your saved duplicate ranking, with
+the scan facts, saved analyses and integrity results at hand. There is no second ranking (0.9.10): a
+damaged copy ranks as in Duplicates.
+
+A move that needs a person is in the group's `refused` with its reason code and message, as in
+Duplicates: `kept_copy_damaged`, `kept_copy_lossy`, `kept_copy_origin_unclear` (also a lossless copy
+that has the fingerprint of a lossy one and no known origin), `kept_copy_detail_unproven`,
+`kept_copy_flawed` or `kept_copy_unmeasured`.
+
+An `.m4a`, `.wma` or `.wv` file whose codec was never measured is opened for its header. When the header
+can't be read, its origin counts as unclear.
+
+In a group of three or more copies, the plan may move a copy that is clearly worse while the page
+Fingerprint look-alikes suggests nothing yet: the page is the more careful one.
+
+`duplicates.auto_deduplicate.execute` rebuilds that plan and
 requires its exact `preview_id`. Verified managed recovery is the default. The
 `local_removal_destination` setting can use the Windows Recycle Bin for local files. It is bounded
 to 100 groups and 256 moves and never permanently deletes
@@ -47,7 +73,7 @@ For equal-length paths the last tie-break is A to Z, ignoring case. The default 
 managed recovery, their playlist entries to the kept copy. Run a pilot first,
 then all. ([How it works](../business-logic/duplicate-copies.md#duplicate-copies-0761).)
 
-**`library.duplicates.audit`** takes `paths` (1-1,000: the look-alike groups holding any of
+**`library.duplicates.audit`** takes `paths` (the look-alike groups holding any of
 them, partners from the whole library) or `limit`/`offset` pages of look-alike groups (or
 `report: true` for every group, streamed to `<data>/reports/duplicates-<UTC>-<id>.jsonl`, a
 `header` line, one `group` line per group, a `summary` line) and `statuses` (default `copies`,
@@ -55,6 +81,13 @@ them, partners from the whole library) or `limit`/`offset` pages of look-alike g
 The summary's `patterns` gives a label, rule, group count, removable group count and
 potential recovery bytes for each pattern. Counts cover the same page, paths or entire report as
 the summary. A member's `deciding_stage` distinguishes the exact step within its deciding factor.
+`decided_against` (0.9.10) is null, or the path of a third copy that was better at that step where the
+kept copy alone wasn't: its value lies within the tie band, or nobody measured it.
+In a comparison (`patterns`) each group also has its whole `ranking`: `rules`, the settings that
+explain it, and `rounds`, each with its `paths`, its `steps` and the copy it `kept`. A step has its
+`id`, `label` and `state`, the `values` of the copies in the order of `paths`, and `out` (0.9.10):
+the paths that it ruled out. The steps after it did not compare those copies.
+A removal preview of one group has its `ranking` too (0.9.10), for exactly the copies it names.
 
 Use `patterns: "compare"` to compare the whole library and save its pattern counts and group
 pages. Pass `patterns: "saved"` to read that comparison across app restarts without reading
@@ -244,6 +277,10 @@ Items:
   only a measured cutoff speaks for the kept one; name the copy to keep in `keep`);
 - `kept_copy_detail_unproven` (0.9.9: the kept copy wins only by a higher bit depth or sample rate
   that no decoded profile proves; run `library.audio_quality.analyze`, or name the copy to keep);
+- `kept_copy_flawed` (0.9.10: the kept copy is known to be damaged and a copy known to be whole
+  would go; name the copy to keep in `keep`);
+- `kept_copy_unmeasured` (0.9.10: nobody analysed the kept copy, and an analysed, whole copy would
+  go; run `library.audio_quality.analyze`, or name the copy to keep);
 - `carry_version_differs` (the removed copy's reviewed title names another version than the kept
   copy's; with the carry setting on).
 
@@ -303,7 +340,8 @@ is never a member of a group: never ranked, kept, removed or swapped. Its tags s
 **`library.duplicates.remove.preview` / `.execute`** take:
 
 - `paths` (2-1,024: every file of the groups; the files form the groups, nothing outside them is
-  considered);
+  considered; a file that is hidden or outside the saved folders comes back in `refused_files` as
+  `not_current_inventory`);
 - optional `group_ids` (1-256: only these groups; the others are listed in `not_selected`, ids no
   group has in `missing_group_ids`);
 - `synchronize_plex` (default true);
@@ -348,7 +386,7 @@ is not one of `paths` or a file outside its group refuses the preview (400 on HT
 Name fewer files to keep more copies: a copy left out of `paths` is not considered. The group id of
 a subset of the audit's group comes from the preview of that subset.
 
-**Check a group's bytes**: `duplicates.verify` takes `paths` (2-256 current
+**Check a group's bytes**: `duplicates.verify` takes `paths` (at least two current
 Library files, such as the copies of one `library.duplicates.audit` group) instead of
 `fingerprint_digest`, and hashes them the same way (HTTP `POST /v1/duplicates/verify` with
 `{"paths": [...]}`; the result has `named_paths` true and an empty `fingerprint_digest`). The
@@ -374,8 +412,35 @@ its own `library.delete` journal operation (`duplicates.restore` restores one).
 
 **`library.duplicates.restore`** takes `run_id` and `undo_metadata_carry` (default true); it
 returns `restored` (`path`, `operation_id`, `restore_operation_id`), `recycle_bin` (copies to
-restore from the Windows Recycle Bin), `failed` and `metadata_carry_undo` (per carry operation:
-`undone`, `not_undone` with the reason, e.g. its backup was released).
+restore from the Windows Recycle Bin), `already_restored` (removals an earlier restore reversed;
+they are skipped and block nothing), `failed` and `metadata_carry_undo` (per carry operation:
+`undone`, `not_undone` with the reason, e.g. its backup was released, or `kept`).
+
+- With Plex on, `plex_rescan` says that Plex was told to read the folders, and `plex_songs` what it
+  shows of the restored songs: `status` (`shown`, `waiting`, `incomplete` when Plex refused some of
+  the values, `unknown`), `song_count`, `waiting_count`, `with_values_count` and a `message`.
+- A song that waits gets its rating, plays, tags and playlist places as soon as Plex lists it. The
+  program that writes goes on with that, also after a restart. Activity shows one row for it.
+
+- A copy that can't come back is in `failed`. Every other one comes back, also when one playlist file
+  links them all.
+- The playlist file gets the lines of the songs that came back. The line of a missing one stays on
+  the copy that was kept, and so do the ratings and tags carried for it (`kept`).
+- When the missing recovery copy is there again, restore the same run once more: it brings back only
+  what is still removed.
+- A playlist that can't be put right is left as it is and named in the restored copy's
+  `playlists_left` (`path`, `code`, `message`). If a playlist changed outside BeatNeat after a
+  substitution, Undo leaves it untouched. `playlist_changed` includes `songs` with the paths to
+  check in the playlist editor and `kept_copy` with the path of the copy kept at removal.
+  With `playlist_placed` it has the song's line again,
+  beside its former neighbor: something else changed the playlist since, so check the place. With
+  `playlist_own_lines` another program had saved it, and only the lines of these songs changed there.
+  `library.playlists.catch_up.undo` brings back the version before, by its row in Activity. The
+  other codes are `playlist_changed` (something else
+  changed it since), `playlist_missing`, `playlist_copy_missing` (its saved copy is gone) and
+  `playlist_out_of_reach` (its folder is no longer in the Library).
+- While another program has a playlist open, or its library folder is away, nothing is restored. The
+  error names the playlist. Restore again when it can be opened.
 
 Whole albums are kept together; the fields, codes and `library.duplicates.albums.audit`
 are in [whole albums](#whole-albums-kept-together).
@@ -475,7 +540,7 @@ progress still counts to the whole selection. The summary adds `by_album_rule`, 
 **Removal.** A losing album is removed whole or not at all. With `group_ids`, a selection naming
 some of its groups takes the others that are within `paths` (`album_extended: true`); when not every
 file of both albums is in `paths`, its groups are refused `album_split_selection`; when one of its
-groups is refused (changed since the scan, the playlists, the backup folder, the carry) the others
+groups is refused (changed since the scan, the playlists, the recovery folder, the carry) the others
 are refused `album_removal_blocked` (`refusal_detail.album`: `unit_id`, `folder`, `refused_groups`,
 `groups_not_planned`). The confirmation binds `also_keep`, each removed copy's successor and every
 album's decision.
@@ -649,8 +714,8 @@ MD5 check). Profiles are cached in `audio_quality_profiles` (migration 0073) by 
 modification time and `analysis_version` (`audio-quality-v1`). Files are only read: nothing is
 written next to them, and a file that changes while it is analysed is not stored.
 
-**`library.audio_quality.analyze`** (writes the database): `paths` (1-256 audio files: Library
-files, or removed copies in managed recovery), `reanalyze` (ignore a current cached profile),
+**`library.audio_quality.analyze`** (writes the database): `paths` (one or more audio files from the Library
+or removed copies in the recovery folder), `reanalyze` (ignore a current cached profile),
 `decode` (default `duplicate_copies_analysis_enabled`; false reads only the headers); the files
 without a current profile are analysed `duplicate_copies_analysis_workers` at a time. Result:
 `profiles` (each `path`, `status` `analysed`, `header_only`, `decoder_missing`, `failed` or
@@ -667,9 +732,9 @@ without a current profile are analysed `duplicate_copies_analysis_workers` at a 
 - `past_removals`: the copies past duplicate removals moved to managed recovery, analysed where they
   sit, and the copies kept for them.
 
-Optional arguments: `paths` (1-200,000), `roots` (1-256), `skip_folders` (overrides
+Optional arguments: `paths`, `roots` (1-256), `skip_folders` (overrides
 `duplicate_copies_analysis_skip_folders`; `[]` skips nothing), `include_failed`, `reanalyze`,
-`limit` (1-1,000,000), `count_only` (read-only: `in_scope`, `selected`, `already_current`,
+`limit` (one or more), `count_only` (read-only: `in_scope`, `selected`, `already_current`,
 `skipped_by_folder`, `not_current_inventory`, `kept_copies_in_scope`, a `sample`).
 
 The run analyses chunks of 64 files with `duplicate_copies_analysis_workers` worker processes; each
@@ -870,10 +935,11 @@ works](../business-logic/duplicate-copies.md#duplicate-user-data-0798a):
 
 | Area | Behavior |
 |---|---|
-| `library.duplicates.remove.preview` | `user_data` (`status`, `mode`, `settings`, `plex`: `read` / `plex_off` / `not_configured` / `unreadable`, `file_frames`, `targets`, `plex_carries`, `frame_writes`), `user_data_carries` (per retained copy: `target_path`, `target_reason`, `removed_paths`, `plex` with `rating` `{before, after}`, `plays_to_add`, `plays_capped`, `tags_to_add`, `tags_not_carried`, `skips_not_carried`, `shared_identity`, `sources`; `plex_target`; `file_frames` with `plan`, `changes`, `not_carried`; `file_write` `with_metadata_carry` / `frames_only`; `notes`) and `user_data_carry_count`; each group adds `user_data`; refusals `user_data_unreadable`, `user_data_target_not_in_plex`, `user_data_file_unreadable`, `user_data_write_refused` (`refusal_detail.user_data`). The planned carries are bound into the confirmation |
+| `library.duplicates.remove.preview` | `user_data` (`status`, `mode`, `settings`, `plex`: `read` / `plex_off` / `not_configured` / `unreadable`, `file_frames`, `targets`, `plex_carries`, `frame_writes`), `user_data_carries` (per retained copy: `target_path`, `target_reason`, `removed_paths`, `plex` with `rating` `{before, after}`, `plays_to_add`, `plays_capped`, `tags_to_add`, `tags_not_carried`, `skips_not_carried`, `shared_identity`, `sources`; `plex_target`; `file_frames` with `plan`, `changes`, `not_carried`; `file_write` `with_metadata_carry` / `frames_only`; `notes`, where `user_data_target_not_in_plex` lists the `removed_paths` that have the data) and `user_data_carry_count`; each group adds `user_data`; refusals `user_data_unreadable`, `user_data_target_not_in_plex`, `user_data_file_unreadable`, `user_data_write_refused` (`refusal_detail.user_data`). The planned carries are bound into the confirmation |
 | `library.duplicates.remove.execute` | `user_data_carry` (`status`, `mode`, `carries`: `carry_id`, `state` `CARRIED` / `PARTIAL` / `FAILED`, `applied` `{rating, plays_added, tags}`, `frames_written`, `failures`, `verification`, `compensation`; `counts`); a group whose carry failed under `carry_or_refuse` has status `user_data_carry_failed` and keeps its copies; groups add `user_data_carry_ids`; the removal events add `duplicate_user_data` (`plex`, `file_frames`) and `duplicate_user_data_carry_id` |
-| `library.duplicates.restore` | `user_data_carry_undo` (per carry `result` `undone` / `undo_failed` / `nothing_to_undo`, `undone`, `failures`, `notes`); a run with carries but no removal is accepted |
+| `library.duplicates.restore` | `user_data_carry_undo` (per carry `result` `undone` / `undo_failed` / `nothing_to_undo` / `kept`, `undone`, `failures`, `notes`); a run with carries but no removal is accepted |
 | `library.recovery.restore.execute` | `user_data_carry_undo`: a carry is undone once every removal naming it is back (`kept` otherwise) |
+| `library.recovery.restore.undo.preview` / `.execute` | `gives_back` (`ratings`, `tags`): what the restore took from each kept copy and gets back; a rating changed since stays (`notes`) |
 | `library.duplicates.user_data.audit` (read-only) | `backup_path` (required; a bare file name is a backup in `plex_database_folder`, and the live database's own names are refused there), `fallback_backup_paths` (older backups, newest first: a removed copy the first backup lacks is looked up in each in turn; each item names its `backup`), `account_id` (1), `run_ids`, `statuses`, `limit` (1-5,000), `offset`: `fallback_backups` (each backup's facts and `found`), `backup` (`tracks`, `accounts`, `settings_columns`, `tags_readable`, `parts_mapped`, `parts_outside_mapping`, `path`, `size_bytes`, `modified_time_ns`, `name`), `plex` (`live`, `status`, `targets_in_plex`), `counts` (each status, `targets`, `actionable_targets`, `bound_targets`, `rated`, `played`), `items` (`removed_path`, `removal_operation_id`, `run_id`, `group_id`, `destination`, `recovery_path`, `target_path`, `target_reason`, `status`, `message`, `backup`, `removed_plex`, `removed_frames`, `frames_source`, `target_plex`, `plex_plan`, `frames_plan`, `styles_not_carried`), `statuses`, `limitations`, `next_step` |
 | `.restore.preview` / `.restore.execute` | the preview adds `confirmation_id`, `targets`, `target_count`, `truncated`, `effects`; the execute re-plans (any change of the removals, the backup's size and time, the retained copies or the settings refuses) and returns `run_id` / `operation_id`, `status`, `counts` by state, `items` and `undo` |
 | `.restore.undo`, `.journal` | the undo takes the run's `operation_id`; the journal lists `runs` and `entries` (`started`: `origin` `removal` / `restore`, `removed` with what each held, `plex_target`, `plex_plan`, `frames`, `write_operation_id`; `outcome`: `applied`, `failures`, `verification`) |

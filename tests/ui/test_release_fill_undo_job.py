@@ -34,7 +34,7 @@ def test_server_undo_reports_progress_can_stop_and_restores_job_controls(monkeyp
     window._create_ui_automation_service.side_effect = AssertionError("never use a local writer")
     monkeypatch.setattr(activity, "confirm_write", lambda *a, **k: True)
     monkeypatch.setattr(activity, "entry_words", lambda e: ("Fill", ""))
-    monkeypatch.setattr(activity, "tool_undo_spec", lambda e: None)
+    monkeypatch.setattr(activity, "_undo_question", lambda *a: None)
     entry = Mock(
         change=None, undo_operation="library.tags.undo", undo_operation_id="d" * 32, count=2400
     )

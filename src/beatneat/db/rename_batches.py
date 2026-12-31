@@ -50,7 +50,11 @@ def save(
     )
     preview_id = digest(header)
     changes = summary["albums"]["move"]
-    normal = _choice(header, False) if changes and summary["recovery"]["allowed"] else None
+    normal = (
+        _choice(header, False)
+        if changes and summary["recovery"]["allowed"] and not summary.get("selected_albums")
+        else None
+    )
     copies = _choice(header, True) if changes and summary["copy_recovery"]["allowed"] else None
     with factory.begin() as session:
         db = session.connection()
@@ -68,7 +72,17 @@ def save(
                 "INSERT INTO rename_batch_albums VALUES (?,?,?)",
                 [(preview_id, i, doc) for i, doc in enumerate(documents)],
             )
-    return dict(summary, preview_id=preview_id, confirmation_id=normal, copy_confirmation_id=copies)
+    answer = dict(
+        summary, preview_id=preview_id, confirmation_id=normal, copy_confirmation_id=copies
+    )
+    for option, field in (
+        ("recovery", "confirmation_id"),
+        ("copy_recovery", "copy_confirmation_id"),
+    ):
+        if summary[option].get("raise_limits"):
+            answer["raise_" + field] = answer[field]
+            answer[field] = None
+    return answer
 
 
 def _header(key: str, value: str) -> Document:

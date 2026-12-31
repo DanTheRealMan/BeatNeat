@@ -92,6 +92,7 @@ class AudioStreamFacts:
     bits_per_sample: int | None
     duration_seconds: float | None
     format_name: str | None
+    channel_layout: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,7 +331,7 @@ class FfmpegCodec:
             "-select_streams",
             "a:0",
             "-show_entries",
-            "stream=codec_name,sample_fmt,sample_rate,channels,bits_per_sample,"
+            "stream=codec_name,sample_fmt,sample_rate,channels,channel_layout,bits_per_sample,"
             "bits_per_raw_sample:format=duration,format_name",
             "-of",
             "json",
@@ -656,6 +657,7 @@ def _stream_facts(payload: object) -> AudioStreamFacts:
         bits_per_sample=raw_bits or None,
         duration_seconds=duration_seconds,
         format_name=str(format_name) if format_name else None,
+        channel_layout=str(stream.get("channel_layout") or "") or None,
     )
 
 

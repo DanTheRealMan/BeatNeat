@@ -49,7 +49,7 @@ from beatneat.db.repositories import (
 )
 from beatneat.db.unsupported_media_repository import UnsupportedMediaRepository
 from beatneat.domain.cover_facts import CoverFacts
-from beatneat.domain.library import metadata_inspection_current
+from beatneat.domain.library import channel_count_current, metadata_inspection_current
 from beatneat.domain.scope import OperationScope, ScanRoot
 from beatneat.domain.transient_errors import is_transient_message
 from beatneat.filesystem.discovery import discover_media_entries
@@ -71,6 +71,9 @@ class ScanProgress:
     files_seen: int
     current_path: Path | None
     message: str
+    phase: Literal["reading", "missing", "playlists"] = "reading"
+    step_done: int = 0
+    step_total: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,12 +94,14 @@ class ScanResult:
     # 0.8.14: the files whose cover facts the inspection recorded
     # (``cover_facts_at_scan``).
     cover_facts_recorded: int = 0
+    unavailable_roots: int = 0
 
 
 type Inspector = Callable[[Path], object]
 type ProgressCallback = Callable[[ScanProgress], None]
 
 
+ROOT_UNAVAILABLE = "Root unavailable during read-only scan."
 DEFAULT_BATCH_SIZE = 1000
 DEFAULT_PROGRESS_EVERY = 1000
 # 0.8.35 (part QD): the files a scan with lanes or worker processes prepares ahead of the one it
@@ -115,8 +120,8 @@ PROGRESS_COMMIT_SECONDS = 2.0
 SCAN_WRITE_BATCH = 128
 _UNCHANGED_STATUSES = frozenset({"ok", "no_id3", "no_tags"})
 # What the unchanged check reads of a stored row: its size, modification time, status,
-# inspection version, playing time and bit rate.
-type _Stored = tuple[int, int, str, int | None, float | None, int | None]
+# inspection version, playing time, bit rate and channels.
+type _Stored = tuple[int, int, str, int | None, float | None, int | None, str, int | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +141,8 @@ class _Prepared:
     # 0.8.36 (part RC): the file's normalized path (worked out once).
     key: str = ""
     verified_export: bool = False
+    matched: InventoryRecord | None = None
+    same_frames: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +176,59 @@ def _matches_export(
     )
 
 
+def _recording_evidence(
+    session: Session, paths: Sequence[Path], stored: Mapping[str, _Stored]
+) -> tuple[dict[str, InventoryRecord], dict[str, bytes]]:
+    """Load one scan block. Both saved payload checks must match the previous snapshot."""
+    import json
+
+    from beatneat.application.file_checks import check_version
+    from beatneat.db.file_comparisons import path_key
+
+    records: dict[str, InventoryRecord] = {}
+    for row in InventoryRepository(session).get_by_paths(paths):
+        if row is None:
+            continue
+        key = normalize_path(row.path)
+        previous = stored.get(key)
+        if previous and previous[:2] == (row.size_bytes, row.modified_time_ns):
+            records[key] = row
+    if not records:
+        return {}, {}
+    # The left joins probe the two primary keys. Check the binary path key before
+    # trusting a Duplicates result, and never fall back from malformed memory.
+    rows = session.connection().exec_driver_sql(
+        """
+        SELECT i.normalized_path, m.check_version, m.result, c.path_key, c.audio_version,
+               c.audio_sha256, i.id, i.size_bytes, i.modified_time_ns
+        FROM inventory_records AS i
+        LEFT JOIN file_check_memory AS m ON m.normalized_path = i.normalized_path
+          AND m.check_kind = 'audio_payload' AND m.size_bytes = i.size_bytes
+          AND m.modified_time_ns = i.modified_time_ns
+        LEFT JOIN file_comparisons AS c ON c.inventory_record_id = i.id
+          AND c.size_bytes = i.size_bytes AND c.modified_time_ns = i.modified_time_ns
+        WHERE i.normalized_path IN (SELECT value FROM json_each(?))
+        """,
+        (json.dumps(list(records)),),
+    )
+    digests: dict[str, bytes] = {}
+    for key, version, saved, hashed, audio_version, digest, song, size, modified in rows:
+        record = records[key]
+        if (record.id, record.size_bytes, record.modified_time_ns) != (song, size, modified):
+            continue
+        expected = check_version("audio_payload", key)
+        if saved and version == expected:
+            try:
+                digest = bytes.fromhex(json.loads(saved)["digest"])
+            except (KeyError, ValueError, TypeError, RecursionError):
+                continue
+        elif audio_version != expected or hashed != path_key(key):
+            continue
+        if isinstance(digest, bytes) and len(digest) == 32:
+            digests[key] = digest
+    return records, digests
+
+
 def _stat_outcome(path: Path) -> os.stat_result | OSError:
     """``path.stat()``, or its error (a lane's read of the share)."""
 
@@ -184,12 +244,13 @@ def _unchanged_by(stored: _Stored | None, path: Path, size_bytes: int, modified_
 
     if stored is None:
         return False
-    size, modified, status, version, duration, bitrate = stored
+    size, modified, status, version, duration, bitrate, _review, channels = stored
     return (
         size == size_bytes
         and modified == modified_ns
         and status in _UNCHANGED_STATUSES
         and metadata_inspection_current(version, path)
+        and channel_count_current(version, path, channels)
         # ``_bitrate_derivable``: a row read before 0.7.58 without a bit rate is read again.
         and not (duration is not None and duration > 0 and (bitrate is None or bitrate <= 0))
     )
@@ -322,6 +383,8 @@ class ScanService:
         read_lanes: int = 1,
         playlist_index_full_listing_days: int | None = None,
         playlist_index_check_after_scan: bool = False,
+        recording_settings: Any = None,
+        report_finishing: bool = False,
     ) -> None:
         """0.7.98 part B: ``list_unsupported_audio`` (``scan_unsupported_audio`` =
         ``list``) records the audio files of formats BeatNeat does not read in
@@ -354,6 +417,7 @@ class ScanService:
             raise ValueError("progress_every must be at least 1.")
         self._session_factory = session_factory
         self._inspector = inspector
+        self._recording_settings = recording_settings
         self._batch_size = batch_size
         self._progress_every = progress_every
         self._list_unsupported_audio = list_unsupported_audio
@@ -364,6 +428,7 @@ class ScanService:
         self._read_lanes = max(1, int(read_lanes))
         self._playlist_index_days = playlist_index_full_listing_days
         self._playlist_check_after_scan = playlist_index_check_after_scan
+        self._report_finishing = report_finishing
 
     @classmethod
     def for_settings(
@@ -397,13 +462,18 @@ class ScanService:
                 getattr(settings, "playlist_index_check_mode", "background") != "each_apply",
             )
         return cls(
-            session_factory, inspector=inspector, **scan_setting_options(settings), **options
+            session_factory,
+            inspector=inspector,
+            recording_settings=settings,
+            **scan_setting_options(settings),
+            **options,
         )
 
     def scan(
         self,
         scope: OperationScope,
         *,
+        after_write: bool = False,
         progress_callback: ProgressCallback | None = None,
         cancellation_token: CancellationToken | None = None,
     ) -> ScanResult:
@@ -414,7 +484,7 @@ class ScanService:
         """
         with self._session_factory() as session:
             jobs = ScanJobRepository(session)
-            job = jobs.create_queued(scope)
+            job = jobs.create_queued(scope, after_write=after_write)
             claimed = jobs.claim_running(job.id)
             if claimed is None:
                 raise RuntimeError("Newly queued scan job could not be claimed.")
@@ -545,15 +615,17 @@ class ScanService:
                 files_completed=files_completed,
                 error_count=errors,
             )
+            unavailable_roots = 0
             for root in scope.roots:
                 if root.path.is_dir():
                     roots.upsert_root(root, available=True)
                     roots.mark_scan_started(root)
                 else:
+                    unavailable_roots += 1
                     roots.upsert_root(
                         root,
                         available=False,
-                        error_message="Root unavailable during read-only scan.",
+                        error_message=ROOT_UNAVAILABLE,
                     )
             session.commit()
             session.expunge_all()
@@ -740,6 +812,8 @@ class ScanService:
                                     )
                                     else None,
                                     verified_export=prepared.verified_export,
+                                    matched=prepared.matched,
+                                    same_frames=prepared.same_frames,
                                 ),
                                 self._cover_facts_of(raw, inspected, prepared.cover_facts)
                                 if self._cover_facts_at_scan
@@ -823,13 +897,38 @@ class ScanService:
                 current_path=None,
                 last_progress_emitted=last_progress_emitted,
             )
+            missing: Callable[[int], None] | None = None
+            if self._report_finishing and progress_callback is not None and scope.roots:
+                from sqlalchemy import func
+
+                from beatneat.db.models import InventoryRecordModel
+
+                def report_missing(done: int, total: int | None) -> None:
+                    if progress_callback is not None:
+                        progress_callback(
+                            ScanProgress(files_seen, None, "", "missing", done, total)
+                        )
+
+                report_missing(0, None)
+                size = session.scalar(select(func.count()).select_from(InventoryRecordModel))
+                report_missing(0, size)
+
+                def record_count(done: int) -> None:
+                    report_missing(done, size)
+
+                missing = record_count
             reconciled_unavailable = inventory.reconcile_completed_scan_scope(
+                progress=missing,
                 scope=scope,
                 seen_normalized_paths=seen_normalized_paths,
             )
             if self._list_unsupported_audio:
                 # 0.7.98 part B: what a completed root scan no longer found.
                 unsupported.mark_gone(roots=scope.roots, seen=unsupported_seen)
+            # Activity must reflect availability at scan time even after a drive returns.
+            # Keep any file error and keep folder failures out of the file error count.
+            if unavailable_roots:
+                last_file_error = f"{ROOT_UNAVAILABLE} {last_file_error or ''}".rstrip()
             self._finish_job(
                 session,
                 jobs,
@@ -852,6 +951,7 @@ class ScanService:
             errors=errors,
             job_id=job_id,
             reconciled_unavailable=reconciled_unavailable,
+            unavailable_roots=unavailable_roots,
             unsupported_audio=len(unsupported_seen),
             unsupported_zero_length=unsupported_empty,
             zero_length_recorded=zero_length_recorded,
@@ -871,6 +971,8 @@ class ScanService:
         from beatneat.application.playlist_index import playlist_index_for, progress_words
 
         days = self._playlist_index_days or 7
+        if self._report_finishing and progress_callback is not None:
+            progress_callback(ScanProgress(files_seen, None, "", "playlists"))
         index = playlist_index_for(self._session_factory)
         if not self._playlist_check_after_scan and not index.full_listing_due(days):
             return
@@ -889,6 +991,9 @@ class ScanService:
                     ScanProgress(
                         files_seen=files_seen,
                         current_path=None,
+                        phase="playlists",
+                        step_done=done,
+                        step_total=total,
                         message=f"Updating the playlist index · {progress_words(done, total)}",
                     )
                 )
@@ -1084,6 +1189,7 @@ class ScanService:
             and existing.modified_time_ns == modified_time_ns
             and existing.status in _UNCHANGED_STATUSES
             and metadata_inspection_current(existing.metadata_inspection_version, path)
+            and channel_count_current(existing.metadata_inspection_version, path, existing.channels)
             and not _bitrate_derivable(existing)
         )
 
@@ -1102,10 +1208,22 @@ class ScanService:
             InventoryRecordModel.metadata_inspection_version,
             InventoryRecordModel.duration_seconds,
             InventoryRecordModel.bitrate,
+            InventoryRecordModel.review_state,
+            InventoryRecordModel.channels,
         ).where(InventoryRecordModel.normalized_path.in_(list(keys)))
         return {
-            str(key): (size, modified, status, version, duration, bitrate)
-            for key, size, modified, status, version, duration, bitrate in session.execute(query)
+            str(key): (size, modified, status, version, duration, bitrate, review, channels)
+            for (
+                key,
+                size,
+                modified,
+                status,
+                version,
+                duration,
+                bitrate,
+                review,
+                channels,
+            ) in session.execute(query)
         }
 
     @staticmethod
@@ -1231,6 +1349,19 @@ class ScanService:
             for path, found, same in zip(block, stats, unchanged, strict=True)
             if isinstance(found, os.stat_result) and not same
         ]
+        recheck = [
+            path
+            for path, key, found in zip(block, keys, stats, strict=True)
+            if isinstance(found, os.stat_result)
+            and (previous := stored.get(key)) is not None
+            and previous[2] != "unavailable"
+            and previous[:2] not in {(0, 0), (found.st_size, found.st_mtime_ns)}
+        ]
+        records: dict[str, InventoryRecord] = {}
+        digests: dict[str, bytes] = {}
+        if recheck:
+            with self._session_factory() as reader:
+                records, digests = _recording_evidence(reader, recheck, stored)
         inspector = self._detached_inspector()
         processes = self._processes if inspector is not None else 1
         outcomes = ordered_map(
@@ -1265,6 +1396,37 @@ class ScanService:
                     )
                     if changed_snapshot and export_proofs is None:
                         export_proofs = load_exports()
+                    matched = None
+                    same_frames = False
+                    if changed_snapshot and previous and outcome[0]:
+                        from beatneat.application.review_recording import scan_matches_recording
+
+                        row, digest = records.get(key), digests.get(key)
+                        if row and digest is not None:
+                            from beatneat.audio.media import media_audio_payload_digest
+
+                            try:
+                                fresh = media_audio_payload_digest(path)
+                                current = path.stat()
+                                if (
+                                    fresh == digest
+                                    and (current.st_size, current.st_mtime_ns)
+                                    == (found.st_size, found.st_mtime_ns)
+                                    and (row.size_bytes, row.modified_time_ns) == previous[:2]
+                                ):
+                                    matched = row
+                                    same_frames = True
+                            except (OSError, ValueError, RuntimeError):
+                                pass
+                        elif (
+                            row
+                            and previous[6] != "not_ready"
+                            and self._recording_settings is not None
+                            and scan_matches_recording(
+                                self._recording_settings, row, found.st_size, found.st_mtime_ns
+                            )
+                        ):
+                            matched = row
                     yield _Prepared(
                         path,
                         found,
@@ -1272,6 +1434,8 @@ class ScanService:
                         False,
                         _outcome_reader(outcome),
                         cover_facts=outcome[2],
+                        matched=matched,
+                        same_frames=same_frames,
                         key=key,
                         verified_export=(
                             changed_snapshot

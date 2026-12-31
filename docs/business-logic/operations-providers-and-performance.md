@@ -63,7 +63,7 @@ which is off by default.
 | AcoustID | Fingerprint lookup | AcoustID application API key (`acoustid_credential_ref`) and AcoustID user API key | 3 / s (`acoustid_requests_per_second`) | 20 s | + `acoustid_enabled` |
 | Wikidata | Performer-owned original albums, dates | none | 1 / s | 20 s | online + MusicBrainz |
 | Apple iTunes | Catalog tracks; artwork | none | 2 / s (`itunes_requests_per_second`) | 20 s catalog · 12 s artwork | online |
-| Deezer | Catalog tracks; artwork | none | 2 / s (`deezer_requests_per_second`) | 12 s | online |
+| Deezer | Catalog tracks; artwork | none | 2 / s (`deezer_requests_per_second`) | 12 s | online + `deezer_enabled` |
 | Discogs master search | Tracklist confirmation; asked only when it can add proof | token required (`discogs_credential_ref`) | 1 / s | 12 s | `discogs_search_enabled` |
 | Discogs linked release | Exact linked artwork | token optional (authenticates when present) | 1 / s with a token, 0.4 / s without (Discogs allows 60 / min authenticated and 25 / min anonymous), plus the MusicBrainz limit for the link lookup | 12 s | online |
 | Discogs album master | Artwork for a reviewer's album without a clean original Cover Art Archive front | token required (`discogs_credential_ref`) | 1 / s | 12 s | `discogs_search_enabled` |
@@ -78,8 +78,8 @@ which is off by default.
 
 **Rates.** Four providers have rates of their own. `provider_requests_per_second` applies to every
 other provider, each still capped by its own ceiling; it does not lower the four providers' own
-rates, so Deezer and Apple iTunes run at 2 / s and AcoustID at 3 / s even with the global rate at
-1 / s.
+rates, so Deezer runs at 2 / s, Apple iTunes at 0.3 / s and AcoustID at 3 / s even with the global
+rate at 1 / s.
 Every gateway of one provider at one rate shares one quota per process, so more lanes or several
 operations never exceed it.
 
@@ -87,7 +87,7 @@ operations never exceed it.
 |---|---|---|---|
 | [`musicbrainz_requests_per_second`](settings/identification.md#setting-musicbrainz-requests-per-second) | 1.0 | 0.1-1.0 | MusicBrainz (1.0 is MusicBrainz's documented limit) |
 | [`deezer_requests_per_second`](settings/identification.md#setting-deezer-requests-per-second) | 2.0 | 0.1-2.0 | Deezer |
-| [`itunes_requests_per_second`](settings/identification.md#setting-itunes-requests-per-second) | 2.0 | 0.1-2.0 | Apple iTunes |
+| [`itunes_requests_per_second`](settings/identification.md#setting-itunes-requests-per-second) | 0.3 | 0.1-2.0 | Apple iTunes |
 | [`acoustid_requests_per_second`](settings/identification.md#setting-acoustid-requests-per-second) | 3.0 | 0.1-3.0 | AcoustID |
 | [`provider_requests_per_second`](settings/identification.md#setting-provider-requests-per-second) | 1.0 | 0.1-3.0 (validated) | every other provider |
 
@@ -115,6 +115,22 @@ candidates because a provider cools down: its `status` is `incomplete` and it li
 covers. With [`artwork_discover_cooldown`](settings/covers.md#setting-artwork-discover-cooldown) `wait` it waits (at
 most 90 s) for a cooling-down provider and searches once more; `report` (the default) only
 reports.
+
+**When Deezer stops answering.** A short outage is handled as above. If Deezer refuses every request
+for 7 days, and at least 20 of them, BeatNeat calls it away:
+
+- It is asked once a day at most. Every other search goes on without it.
+- Its outcome in `source_outcomes` is `away`, so a cover search isn't `incomplete` because of it.
+- Deep Research doesn't keep a song for another try, or wait, because of it.
+- Settings says below **Ask Deezer** since when it hasn't answered, and `system.status` reports it as
+  `deezer`.
+- The first answer ends all this at once.
+
+A refusal is any HTTP status but success, no connection, a timeout, an answer that can't be read, or
+a Deezer error that isn't about the search itself, such as error 4 (quota). The count is kept in the
+provider cache (`provider-presence`). With
+[`deezer_enabled`](settings/identification.md#setting-deezer-enabled) off, nothing is sent to Deezer.
+Covers and evidence that came from it stay.
 
 ### Shared provider rates: turns by caller
 

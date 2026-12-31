@@ -251,6 +251,19 @@ def test_a_running_read_says_where_and_what_it_waits_for(
     assert "Waiting for a write" in line.note_label.text()
     assert (line.progress_bar.value(), line.progress_bar.maximum()) == (5, 12)
     assert page.pause_button.isEnabled() and page.cancel_button.isEnabled()
+    # Polling a slow job must not replace the acknowledgement with stale progress.
+    job.run["status"] = "running"
+    job.run["control"] = "pause"
+    page._show_run()
+    assert line.note_label.text().startswith("Pausing")
+    job.run["control"] = "cancel"
+    page._show_run()
+    assert line.note_label.text().startswith("Cancelling")
+    job.run["control"] = None
+    job.run["progress"] = {"done": 0, "total": None}
+    page._show_run()
+    assert line.note_label.text().startswith("Choosing the tracks to read")
+    job.run["status"] = "paused"
     job.active, job.can_continue = False, True
     job.run["controls"] = {"resume": True, "cancel": True}
     page._show_run()
@@ -258,3 +271,17 @@ def test_a_running_read_says_where_and_what_it_waits_for(
     assert page.continue_button.isVisible() and page.continue_button.isEnabled()
     assert not page.pause_button.isVisible() and page.cancel_button.isEnabled()
     monkeypatch.undo()
+
+
+def test_notification_counts_only_readable_covers() -> None:
+    from beatneat.ui.cover_facts_dialog import result_text
+    from beatneat.ui.main_window import MainWindow
+
+    result = {"selected": 3, "stored": 3, "by_outcome": {"picture": 2, "tag_unreadable": 1}}
+    announced = []
+    host = SimpleNamespace(
+        shell=SimpleNamespace(announce=lambda *a, **k: announced.append(a)),
+        open_cover_facts_dialog=lambda: None,
+    )
+    MainWindow._on_cover_facts_read(host, result)
+    assert result_text(result) in announced[0]

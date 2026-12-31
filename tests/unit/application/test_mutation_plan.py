@@ -235,6 +235,17 @@ def test_authorization_requires_explicit_apply_and_valid_manifest_binding(tmp_pa
         MutationAuthorization("0" * 63, True, False, "candidate-1")
 
 
+def test_a_manifest_is_parsed_once_and_a_refused_text_is_refused_again(tmp_path: Path) -> None:
+    document = serialize_mutation_manifest(_build_manifest(tmp_path))
+    kept = deserialize_mutation_manifest(document)
+    assert deserialize_mutation_manifest(document) is kept
+    tampered = document.replace("Canonical title", "Another title")
+    for refused in (tampered, tampered, "", None):
+        with pytest.raises(ValueError, match="manifest"):
+            deserialize_mutation_manifest(refused)  # type: ignore[arg-type]
+    assert deserialize_mutation_manifest(document) is kept
+
+
 def test_manifest_document_round_trip_and_tamper_rejection(tmp_path: Path) -> None:
     manifest = _build_manifest(tmp_path)
     document = serialize_mutation_manifest(manifest)

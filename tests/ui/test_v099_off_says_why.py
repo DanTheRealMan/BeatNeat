@@ -1,40 +1,38 @@
 """0.9.9: a button that is off says why, in its tooltip and to a screen reader, or isn't there.
 
-Audio leveling, BPM and key, Mood and Format conversion showed Pause, Continue and Cancel with
-nothing to pause, and an Undo that stayed gray without a word. Everything is synthetic.
+The tools that measure or write a list of files showed Pause, Continue and Cancel with nothing to
+pause, and an Undo that stayed gray without a word. 0.9.10: their new pages too. Everything is
+synthetic.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from PySide6.QtGui import QAccessible
 from PySide6.QtWidgets import QWidget
+from tests.ui.measuring_pages import FakeRuns
 
-from beatneat.ui.audio_leveling_page import AudioLevelingPage
+from beatneat.ui.audio_trim_page import AudioTrimPage
 from beatneat.ui.cover_pictures import CoverPictures
 from beatneat.ui.cover_tiles import CoverTile
 from beatneat.ui.format_conversion_page import FormatConversionPage
 from beatneat.ui.genre_groups import GenreGroup, GroupCard
-from beatneat.ui.tempo_key_page import TempoKeyPage
+from beatneat.ui.leveling_workbench import LevelingWorkbench
+from beatneat.ui.mood_page import MoodPage
+from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
 
-RUN, ENTRY = "d" * 32, "e" * 32
+RUN = "d" * 32
 SAFE = "Waiting for the next safe point."
+ENDS = "Available when the current request finishes."
 
 
-def _mood(*args: Any, **kwargs: Any) -> TempoKeyPage:
-    return TempoKeyPage(*args, mood=True, **kwargs)
+def mood(service: Any) -> MoodPage:
+    return MoodPage(service, title="Mood", help_topic="mood", addon_available=lambda: True)
 
 
-# Each page with the screen that measures or writes.
-PAGES = pytest.mark.parametrize(
-    ("make", "screen"),
-    [(AudioLevelingPage, 2), (TempoKeyPage, 1), (_mood, 1), (FormatConversionPage, 4)],
-    ids=["leveling", "tempo", "mood", "conversion"],
-)
+PAGES = [LevelingWorkbench, TempoKeyWorkbench, mood, FormatConversionPage, AudioTrimPage]
 
 
 def _said(widget: QWidget) -> str:
@@ -42,22 +40,17 @@ def _said(widget: QWidget) -> str:
     return "" if interface is None else interface.text(QAccessible.Text.Description)
 
 
-def _open(qtbot: Any, make: Callable[..., Any], screen: int) -> tuple[Any, list[Any]]:
-    asked: list[Any] = []
+def _show(page: Any, run: dict[str, Any]) -> None:
+    """The page follows this run now: it measures or looks."""
 
-    def confirm(_page: Any, spec: Any) -> bool:
-        asked.append(spec)
-        return False
-
-    page = make(lambda: SimpleNamespace(), confirm=confirm)
-    qtbot.addWidget(page)
-    page._blocked_reason = page._analysis_reason = ""  # the add-on is there
-    page.show()
-    page.pages.setCurrentIndex(screen)
-    return page, asked
+    name = "run" if hasattr(page, "run") else "_run"
+    # A run tells what was asked of it in both places.
+    asked = {"progress": {"stop_requested": run.get("control")}}
+    setattr(page, name, {"run_id": RUN, **asked, **run} if run else {})
+    page._update()
 
 
-@PAGES
+@pytest.mark.parametrize("make", PAGES)
 @pytest.mark.parametrize(
     ("run", "there", "on", "reason"),
     [
@@ -66,6 +59,7 @@ def _open(qtbot: Any, make: Callable[..., Any], screen: int) -> tuple[Any, list[
         ({"status": "running"}, "Pause Cancel", "Pause Cancel", ""),
         ({"status": "running", "control": "pause"}, "Pause Cancel", "Cancel", SAFE),
         ({"status": "running", "control": "cancel"}, "Pause Cancel", "", SAFE),
+        ({"status": "running", "controls": {"pause": False}}, "Pause Cancel", "Cancel", ENDS),
         (
             {"status": "paused", "controls": {"resume": True, "cancel": True}},
             "Continue Cancel",
@@ -73,25 +67,21 @@ def _open(qtbot: Any, make: Callable[..., Any], screen: int) -> tuple[Any, list[
             "",
         ),
     ],
-    ids=["no run", "finished", "running", "pausing", "cancelling", "paused"],
+    ids=["no run", "finished", "running", "pausing", "cancelling", "never pauses", "paused"],
 )
 def test_only_the_buttons_a_run_has_a_use_for_are_there(
-    qtbot: Any,
-    make: Callable[..., Any],
-    screen: int,
-    run: dict[str, Any],
-    there: str,
-    on: str,
-    reason: str,
+    qtbot: Any, make: Any, run: dict[str, Any], there: str, on: str, reason: str
 ) -> None:
-    page, _asked = _open(qtbot, make, screen)
-    page._run = {"run_id": RUN, **run} if run else {}
-    page._update()
+    page = make(lambda: FakeRuns())
+    qtbot.addWidget(page)
+    page.show()
+    line = page.run_line
     buttons = {
-        "Pause": page.pause_button,
-        "Continue": page.continue_button,
-        "Cancel": page.cancel_button,
+        "Pause": line.pause_button,
+        "Continue": line.continue_button,
+        "Cancel": line.cancel_button,
     }
+    _show(page, run)
     assert " ".join(name for name, button in buttons.items() if button.isVisible()) == there
     for name, button in buttons.items():
         if not button.isVisible():
@@ -99,46 +89,30 @@ def test_only_the_buttons_a_run_has_a_use_for_are_there(
         assert button.isEnabled() is (name in on.split()), name
         if not button.isEnabled():
             assert button.toolTip() == reason and _said(button) == reason
-    page._run = {}
+    # It says what it does again when it is on again.
+    _show(page, {"status": "running"})
+    assert line.pause_button.isEnabled()
+    assert line.pause_button.toolTip() not in (SAFE, ENDS)
+    _show(page, {})
     page.shutdown()
 
 
-@pytest.mark.parametrize("make", [AudioLevelingPage, FormatConversionPage])
-def test_undo_names_its_song_and_says_when_there_is_nothing_to_undo(
-    qtbot: Any, make: Callable[..., Any]
-) -> None:
-    page, asked = _open(qtbot, make, 4)
-    rows = getattr(page, "receipt_rows", None) or page._receipt_rows
-    lines = [("Paper Boats.wav", "Done", ""), ("Low Lamp.wav", "Refused", "")]
-    rows.replace(lines)
-    page._undo_ids = (ENTRY, None)
-    page._run = {"run_id": RUN, "status": "completed"}
-    page.receipts.selectRow(0)
-    page._update()
-    button = page.undo_button
-    assert button.isVisible() and button.isEnabled()
-    page._undo()
-    assert asked[-1].scope == "Paper Boats.wav"
-    page.receipts.selectRow(1)
-    page._update()
-    assert not button.isEnabled()
-    assert button.toolTip() == _said(button) == "There is no finished change to undo here."
-    page.receipts.selectRow(0)
-    page._update()
-    assert button.isEnabled() and "no finished change" not in button.toolTip()
-    page.shutdown()
-
-
-def test_an_undone_tag_change_says_so_on_undo(qtbot: Any) -> None:
-    page, _asked = _open(qtbot, TempoKeyPage, 4)
-    page._receipt = {"operation_id": ENTRY, "status": "undone", "path": "Low Lamp.mp3"}
-    page._update()
-    button = page.undo_button
-    assert button.isVisible() and not button.isEnabled()
-    assert button.toolTip() == _said(button) == "This change was undone already."
-    page._receipt = {"operation_id": ENTRY, "path": "Low Lamp.mp3"}
-    page._update()
-    assert button.isEnabled() and "undone already" not in button.toolTip()
+@pytest.mark.parametrize("make", PAGES)
+def test_undo_beside_a_run_says_for_what_it_waits(qtbot: Any, make: Any) -> None:
+    page = make(lambda: FakeRuns())
+    qtbot.addWidget(page)
+    page.show()
+    button = page.bar.undo_button
+    before = button.toolTip()
+    _show(page, {"status": "running"})
+    assert not button.isEnabled() and button.toolTip() == ENDS
+    _show(page, {"status": "running", "control": "cancel"})
+    assert not button.isEnabled() and button.toolTip() == SAFE
+    if hasattr(page, "changes"):  # this page has an Undo from here on
+        page.changes = {"Low Lamp.mp3": "e" * 32}
+        _show(page, {"status": "completed"})
+        assert button.isEnabled() and button.toolTip() == before
+    _show(page, {})
     page.shutdown()
 
 

@@ -525,9 +525,14 @@ def _select_and_approve(window: MainWindow) -> None:
     assert queue.model().rowCount() == 1
     queue.selectRow(0)
     assert approve.isEnabled()
+    before = window.review_selection.review_path
     approve.click()
+    # An approved song leaves To decide and waits under Approved.
+    assert queue.model().rowCount() == 0
+    window.review_workspace.state_segment.buttons["approved"].click()
     assert queue.model().rowCount() == 1
     queue.selectRow(0)
+    assert window.review_selection.review_path == before
 
 
 def _hold_the_first_undo_click(
@@ -568,7 +573,11 @@ def _undo_and_wait_for_it(
         nonlocal started
         if not started and not window._has_active_job(ignore_identification=True):  # type: ignore[attr-defined]
             undo.click()
-            started = window._file_mutation_thread is not None  # type: ignore[attr-defined]
+            # The click reads the latest journals off the UI thread before starting Undo.
+            started = (
+                window.review_apply_controller._last_change.busy
+                or window._file_mutation_thread is not None  # type: ignore[attr-defined]
+            )
         return started
 
     qtbot.waitUntil(undo_started, timeout=60_000)  # type: ignore[attr-defined]

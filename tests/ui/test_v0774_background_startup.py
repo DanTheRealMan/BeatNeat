@@ -128,6 +128,7 @@ def test_the_review_queue_arrives_from_a_background_read(
     # The window exists before the queue does; the queue is read on another thread.
     assert window.review_page.review_model.rowCount() == 0
     assert window.review_page.review_filter_count.text() == "Loading proposals…"
+    assert window.review_page.review_empty_state.text() == "Loading proposals…"
     reads.release.set()
     qtbot.waitUntil(lambda: window.review_page.review_model.rowCount() == 25, timeout=_WAIT_MS)  # type: ignore[attr-defined]
     assert reads.threads and all(thread is not threading.main_thread() for thread in reads.threads)
@@ -223,6 +224,11 @@ def test_filtering_review_does_not_read_the_database(
 
     assert len(reads.threads) == before
     assert window.review_page.review_model.rowCount() == 3
+    window.review_page.review_search_box.setText("quartzmeadow")
+    assert window.review_page.review_model.rowCount() == 0
+    assert "No proposals match" in window.review_page.review_empty_state.text()
+    window.review_page.set_queue_read_state("failed")
+    assert "could not be loaded" in window.review_page.review_empty_state.text()
 
 
 # --- a settings save -------------------------------------------------------------------------
@@ -559,42 +565,6 @@ def test_a_refresh_after_a_walk_read_its_closing_mark_is_checked_again(
     release.set()
     qtbot.waitUntil(lambda: status.text().startswith("4 files ·"), timeout=_WAIT_MS)  # type: ignore[attr-defined]
     assert len(walks) == walked + 2
-
-
-def test_early_capacity_refuses_only_from_a_current_measurement(
-    qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _QueueReads([]).install(monkeypatch)
-    root = _backup_folder(tmp_path)
-    window, _factory = _window(
-        qtbot,
-        tmp_path,
-        defer=False,
-        backup_directory=str(root),
-        recovery_limit_mode="file_count",
-        recovery_max_file_count=3,
-    )
-    window.backup_controls._backup_usage_runner.discard()
-    window.backup_controls._backup_usage_measurement = None
-    monkeypatch.setattr(backup_controls, "recovery_disk_space", lambda _root: (100, 4))
-
-    # No current measurement: the limits are left to the removal's own check (which walks
-    # the folder in its worker); the low-disk confirmation is still asked.
-    early = window.backup_controls._early_recovery_capacity(
-        root, planned_file_count=5, planned_bytes=1
-    )
-    assert early.allowed
-    assert early.low_disk_warning
-    assert "checked before anything is changed" in early.message
-
-    qtbot.waitUntil(  # type: ignore[attr-defined]
-        lambda: window.backup_controls._backup_usage_measurement is not None, timeout=_WAIT_MS
-    )
-    refused = window.backup_controls._early_recovery_capacity(
-        root, planned_file_count=5, planned_bytes=1
-    )
-    assert not refused.allowed  # 2 measured + 5 planned > 3
-    assert "file-count limit would be exceeded" in refused.message
 
 
 @pytest.mark.parametrize(

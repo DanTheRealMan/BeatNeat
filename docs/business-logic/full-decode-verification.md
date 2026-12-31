@@ -268,6 +268,11 @@ frame the same whatever the checksum says.
 | Can't be decoded | ffmpeg decoded no audio at all |
 
 - A FLAC MD5 mismatch and a file that cannot be decoded are damage under every sensitivity.
+- A FLAC whose stored MD5 signature matches, and that decodes to its full length, is whole under
+  every sensitivity (0.9.10). The decoder also stumbles over bytes after the audio, such as an old
+  ID3 tag, so its errors are only a note beside the verdict. Runs of digital silence are then part
+  of the recording: worth a look, never damage. A missing or empty signature proves nothing. The
+  update corrects saved results once, without reading a file.
 - Standard marks damage for 3 or more errors at 1 or more a minute, 3 or more silence runs, or
   audio more than 5 seconds and at least 2 % short.
 - The finding gives the gap in seconds when more than 1 second is missing. Strict marks any

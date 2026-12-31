@@ -373,12 +373,13 @@ def test_all_good_needs_a_measured_file_and_says_the_windows_numbers(library: An
     assert _home(service).state == "hidden"
     store.put_many([_measured(files[0])])
     item = _home(service)
-    assert item.state == "ok"
-    assert item.detail == "No files failed the full decode check · 1 of 3 files verified"
+    # 0.9.10: All good is for the whole library.
+    assert item.state == "unknown"
+    assert item.detail == "1 of 3 files verified"
     assert summary_text(store.summary()).startswith("Verified 1 of 3 files")
     # A file decoded but not fully checked for glitches is in neither number.
     store.put_many([_measured(files[1], state="partial")])
-    assert _home(service).detail.endswith("· 1 of 3 files verified")
+    assert _home(service).detail == "1 of 3 files verified"
     summary = store.summary()
     assert (summary["verified_current"], summary["current_results"]) == (1, 2)
     assert summary_text(summary).startswith(
@@ -583,7 +584,7 @@ def test_earlier_results_of_other_formats_were_checked_whole(library: Any) -> No
     _store(service).put_many([_entry(files[0], measurement)])
     summary = _store(service).summary()
     assert (summary["verified_current"], summary["not_fully_checked"]) == (1, 0)
-    assert _home(service).detail.endswith("· 1 of 3 files verified")
+    assert _home(service).detail == "1 of 3 files verified"
 
 
 def test_the_label_leaves_out_what_cannot_be_decoded() -> None:

@@ -17,9 +17,10 @@ path, the playlist's rating key). The legal transitions are enforced here and by
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from typing import Any, Final, cast
 
 from sqlalchemy import text
@@ -371,6 +372,12 @@ class RepairJournal:
                 project(session)
         return written
 
+    def append_in_session(self, session: Session, events: Sequence[NewJournalEvent]) -> None:
+        """Link the end of an interrupted change and the start of recovery atomically."""
+        timestamp = datetime.now(UTC)
+        for event in events:
+            self._append(session, event, timestamp)
+
     def append_many(self, events: Sequence[NewJournalEvent]) -> tuple[JournalEvent, ...]:
         """Append several events in one transaction; all are written or none."""
 
@@ -528,6 +535,16 @@ class RepairJournal:
                 found.update((str(scope), int(sequence)) for scope, sequence in rows)
         return found
 
+    def scope_entries(self, scopes: Sequence[str]) -> tuple[JournalEntry, ...]:
+        """0.9.10: every entry of these scopes (songs)."""
+
+        entries: list[JournalEntry] = []
+        for start in range(0, len(scopes), 500):
+            chunk = {f"s{n}": scope for n, scope in enumerate(scopes[start : start + 500])}
+            names = ",".join(f":{name}" for name in chunk)
+            entries += _folded(self._rows(f"{self.spec.scope_column} IN ({names})", chunk))
+        return tuple(entries)
+
     def failed_after(self, step: str) -> tuple[tuple[JournalEntry, dict[str, Any]], ...]:
         """0.9.1: the entries that ended ``FAILED`` after ``step``, with that step's details."""
 
@@ -575,6 +592,37 @@ class RepairJournal:
         validate_hex_id(run_id, f"A {self.spec.label} run id")
         return _folded(self._rows("run_id = :run_id", {"run_id": run_id}))
 
+    def recent_page(
+        self, *, limit: int, run_id: str | None, before: int | None
+    ) -> tuple[JournalEntry, ...]:
+        """Continue by last event, never surfacing an earlier state as a new entry."""
+
+        if before is None:
+            return self.list_recent(limit=limit, run_id=run_id)
+        if not 1 <= limit <= 5_000:
+            raise ValueError(f"A {self.spec.label} listing returns 1-5,000 entries.")
+        if not 1 <= before <= 2**63 - 1:
+            raise ValueError("Choose a valid journal position.")
+        if run_id is not None:
+            validate_hex_id(run_id, f"A {self.spec.label} run id")
+        column, table = self.spec.entry_column, self.spec.table
+        scope = "AND e.run_id = :run " if run_id is not None else ""
+        with self._session_factory() as session:
+            rows = session.execute(
+                text(
+                    f"SELECT e.{column}, e.sequence FROM {table} e "  # nosec B608
+                    f"WHERE e.sequence < :before {scope}"
+                    f"AND NOT EXISTS (SELECT 1 FROM {table} later "
+                    f"WHERE later.{column} = e.{column} AND later.sequence > e.sequence) "
+                    "ORDER BY e.sequence DESC LIMIT :limit"
+                ),
+                {"run": run_id, "before": before, "limit": limit},
+            ).all()
+        entries = self.entries([str(row[0]) for row in rows])
+        if [entry.last_sequence for entry in entries] != [row[1] for row in rows]:
+            raise ValueError("The journal changed. Read it again.")
+        return entries
+
     def list_recent(
         self, *, limit: int = 200, run_id: str | None = None, states: Sequence[str] | None = None
     ) -> tuple[JournalEntry, ...]:
@@ -619,6 +667,92 @@ class RepairJournal:
             entries.extend(_folded(events))
         order = {identifier: position for position, identifier in enumerate(identifiers)}
         return tuple(sorted(entries, key=lambda entry: order.get(entry.entry_id, 0)))
+
+    def ended(self, identifiers: Sequence[str]) -> frozenset[str]:
+        """0.9.10: those of these entries that are over (``terminal``), without their details."""
+
+        spec = self.spec
+        states = ",".join(f"'{state}'" for state in sorted(spec.terminal))
+        found: set[str] = set()
+        with self._session_factory() as session:
+            # Few and large questions: SQLite may look through every ended entry for each.
+            for some in batched(identifiers, 5_000):
+                chunk = {f"e{n}": value for n, value in enumerate(some)}
+                names = ",".join(f":{name}" for name in chunk)
+                rows = session.execute(
+                    text(
+                        f"SELECT {spec.entry_column} FROM {spec.table} "  # nosec B608
+                        f"WHERE {spec.entry_column} IN ({names}) AND event_type IN ({states})"
+                    ),
+                    chunk,
+                )
+                found.update(str(entry) for (entry,) in rows)
+        return frozenset(found)
+
+    def restored_heads(self, states: Sequence[str]) -> Iterator[JournalEntry]:
+        """Page through restores only. An unrelated rename must never displace a restore."""
+
+        if self.spec != RENAME_USER_DATA_SPEC or not set(states) <= self.spec.event_types:
+            raise ValueError("Expected rename journal states.")
+        cursor = 0
+        while True:
+            with self._session_factory() as session:
+                rows = session.execute(
+                    text(
+                        "SELECT head.sequence, head.carry_id FROM rename_user_data_events first "
+                        "JOIN rename_user_data_events head ON head.carry_id = first.carry_id "
+                        "WHERE first.event_index = 1 "
+                        "AND json_extract(first.payload_document, '$.details.restored') = 1 "
+                        "AND head.sequence > :cursor "
+                        "AND head.event_type IN (SELECT value FROM json_each(:states)) "
+                        "AND NOT EXISTS (SELECT 1 FROM rename_user_data_events later "
+                        "WHERE later.carry_id = head.carry_id "
+                        "AND later.event_index > head.event_index) "
+                        "ORDER BY head.sequence LIMIT 500"
+                    ),
+                    {"cursor": cursor, "states": json.dumps(states)},
+                ).all()
+            if not rows:
+                return
+            cursor = rows[-1][0]
+            for entry in self.entries([row[1] for row in rows]):
+                if entry.state in states and entry.started.get("restored") is True:
+                    yield entry
+
+    def playlist_heads(self, states: Sequence[str]) -> Iterator[JournalEntry]:
+        """Find recovery candidates without reading thousands of completed playlist backups."""
+        spec = self.spec
+        if not states or not set(states) <= spec.event_types:
+            raise ValueError("Expected playlist journal states.")
+        column = spec.entry_column
+        cursor = 0
+        while True:
+            with self._session_factory() as session:
+                rows = session.execute(
+                    text(
+                        f"SELECT head.sequence, head.{column} FROM {spec.table} first "  # nosec B608
+                        f"JOIN {spec.table} head ON head.{column}=first.{column} "
+                        "WHERE first.event_index=1 AND head.sequence>:cursor "
+                        "AND head.event_type IN (SELECT value FROM json_each(:states)) "
+                        "AND (head.event_type!='EDITED' "
+                        "OR json_extract(first.payload_document,'$.details.source')='recovery' "
+                        "OR (json_extract(first.payload_document,'$.details.entry_receipts') "
+                        "IS NOT 1 AND json_extract(first.payload_document,'$.details.source') "
+                        "IS NOT 'repair_backup') OR (json_extract(first.payload_document,"
+                        "'$.details.action')='replace' AND json_extract(head.payload_document,"
+                        "'$.details.new_playlist_item_id') IS NULL)) "
+                        f"AND NOT EXISTS (SELECT 1 FROM {spec.table} later "
+                        f"WHERE later.{column}=head.{column} "
+                        "AND later.event_index>head.event_index) ORDER BY head.sequence LIMIT 250"
+                    ),
+                    {"states": json.dumps(states), "cursor": cursor},
+                ).all()
+            if not rows:
+                return
+            cursor = rows[-1][0]
+            for entry in self.entries([row[1] for row in rows]):
+                if entry.state in states:
+                    yield entry
 
     def head_entries(
         self, states: Sequence[str], *, limit: int = 5_000
@@ -695,6 +829,37 @@ class RepairJournal:
                 }
             )
         return documents
+
+
+def restore_receipts(
+    factory: sessionmaker[Session], paths: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """The last completed restore and the removal that supplied its verified bytes."""
+    if not paths:
+        return {}
+    with factory() as session:
+        rows = session.execute(
+            text(
+                "WITH latest AS (SELECT MAX(sequence) AS seq FROM duplicate_recovery_events "
+                "WHERE transaction_kind = 'duplicate_restore' AND event_type = 'COMPLETED' "
+                "AND json_extract(payload_document,'$.source_path') IN "
+                "(SELECT value FROM json_each(:paths)) "
+                "GROUP BY json_extract(payload_document,'$.source_path')) "
+                "SELECT json_extract(r.payload_document,'$.source_path') AS path, "
+                "r.operation_id AS restore_operation_id, m.operation_id AS removal_operation_id, "
+                "json_extract(m.payload_document,'$.details.size_bytes') AS size_bytes, "
+                "json_extract(m.payload_document,'$.details.recovery_sha256') AS sha256 "
+                "FROM latest JOIN duplicate_recovery_events r ON r.sequence = latest.seq "
+                "JOIN duplicate_recovery_events m ON m.operation_id = "
+                "json_extract(r.payload_document,'$.details.parent_operation_id') "
+                "WHERE m.event_type = 'COMPLETED' AND m.transaction_kind IN "
+                "('duplicate_remove','library_delete') "
+                "AND json_extract(m.payload_document,'$.details.path') = "
+                "json_extract(r.payload_document,'$.source_path')"
+            ),
+            {"paths": json.dumps(paths)},
+        ).mappings()
+        return {row["path"]: dict(row) for row in rows}
 
 
 def fold_entry(events: Sequence[JournalEvent]) -> JournalEntry:

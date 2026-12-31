@@ -74,8 +74,9 @@ def test_confirmation_matches_the_server(approved, qtbot, monkeypatch, retain):
         else:
             assert not rows
             assert "The title of disc 2 isn't known, so it stays empty." in spec.summary
-            assert "cannot be undone" not in spec.summary
-            assert any("cannot be undone" in line for line in spec.problems)
+            # 0.9.10: Undo works with either backup setting.
+            assert spec.reversibility == words.APPLY_HISTORY_UNDO.text
+            assert not any("cannot be undone" in line for line in (spec.summary, *spec.problems))
 
 
 @pytest.mark.parametrize("language", ["de", "fr", "es"])
@@ -107,7 +108,8 @@ def test_full_auto_confirmation_names_opt_in_and_undo(tmp_path, retained):
     spec = FullAutoController._confirmation(controller, (tmp_path / "synthetic.mp3",))
     assert "disc titles" in spec.summary
     assert "cannot be undone" not in spec.summary
-    assert any("cannot be undone" in line for line in spec.problems) is (not retained)
+    assert not any("cannot be undone" in line for line in spec.problems)
+    assert "Undo" in spec.reversibility
     if retained:
         assert "restore" in spec.summary
 

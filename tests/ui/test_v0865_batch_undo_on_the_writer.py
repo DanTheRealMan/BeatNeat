@@ -345,10 +345,11 @@ def test_activity_repair_undo_follows_one_run_with_the_exact_receipt(
         writer_lease_controller=lease,
         _create_ui_automation_service=local_service,
         _user_settings=SimpleNamespace(
+            plex_enabled=False,
             media_server_navidrome=NavidromeConnection(
                 enabled=server_state == "write_now",
                 url="https://one.example.test",
-            )
+            ),
         ),
     )
     progress_rows: list[tuple[int, int, str]] = []
@@ -366,6 +367,9 @@ def test_activity_repair_undo_follows_one_run_with_the_exact_receipt(
         _batch_undo_blocked=lambda: "",
         _batch_undo_writer_blocker=lambda: (
             activity_wiring.ActivityController._batch_undo_writer_blocker(controller)
+        ),
+        _review_on_server=lambda *args: activity_wiring.ActivityController._review_on_server(
+            controller, *args
         ),
     )
 

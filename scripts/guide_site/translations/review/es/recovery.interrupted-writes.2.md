@@ -25,13 +25,13 @@
   trataba de un cambio de nombre, el nombre nuevo debe estar libre o corresponder al
   archivo que la escritura posterior trasladó allí. Si aún queda la copia terminada de
   la escritura interrumpida, se mueve a la subcarpeta `interrupted-stage` de la carpeta
-  de copias de seguridad. Un archivo identificado tanto por su unidad de red asignada
+  de recuperación. Un archivo identificado tanto por su unidad de red asignada
   (`M:\Music\...`) como por su ruta de red (`\\nas\music\Music\...`) cuenta como un solo archivo.
 - **Copias que quedan después de la escritura.** Una copia oculta `.<file name>.rollback`
   junto al archivo solo se retira si contiene exactamente los bytes originales, que se
   conservan en la copia de seguridad. Las demás copias se dejan intactas. Una copia
   oculta sin terminar nunca se elimina. Se mueve a la subcarpeta
-  `interrupted-stage\<operation id>` de la carpeta de copias de seguridad junto con
+  `interrupted-stage\<operation id>` de la carpeta de recuperación junto con
   un archivo `receipt.json` que explica su procedencia. Quita esa subcarpeta cuando
   ya no la necesites.
 - En Linux y macOS, BeatNeat vuelve a comprobar la copia sobrante en una carpeta privada

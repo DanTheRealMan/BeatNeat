@@ -7,6 +7,7 @@ from pytestqt.qtbot import QtBot
 from tests.ui.test_v08x_tools_workspace import _wait_idle
 
 from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui.messages_tools_tags import RELEASE_IDS_OLD_ALBUM
 from beatneat.ui.tool_catalog import (
     ArtistNamesTool,
     CommentFramesTool,
@@ -84,8 +85,11 @@ def test_translated_plans_preserve_identity_and_support_lines(
             assert len(rendered.steps) == len(english.steps)
             assert all(a != b for a, b in zip(rendered.steps, english.steps, strict=True))
             assert rendered.kind == english.kind
+            # An album whose name nobody knows has a translated one; every other value stays.
+            unnamed = RELEASE_IDS_OLD_ALBUM()
             assert [(r.track, r.before, r.after, r.tooltip) for r in rendered.rows] == [
-                (r.track, r.before, r.after, r.tooltip) for r in english.rows
+                (r.track, unnamed if r.before == "Another album" else r.before, r.after, r.tooltip)
+                for r in english.rows
             ]
         if adapter.key in {"credits", "comment_frames", "release_ids"}:
             assert "Retain {details}" in preview.spec.problems[0]

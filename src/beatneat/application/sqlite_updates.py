@@ -88,8 +88,8 @@ from beatneat.providers.http import (
     HttpRequest,
     HttpTransport,
     ProviderHttpError,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import open_transport
 
 type SqliteAutoUpdate = Literal["automatic", "notify", "off"]
 
@@ -341,7 +341,9 @@ class SqliteReleaseChecker:
         python: str | None = None,
         accepts: Callable[[str], bool] = platform_accepts,
     ) -> None:
-        self._transport = transport or UrllibTransport(maximum_body_bytes=WHEEL_MAXIMUM_BYTES)
+        self._transport = transport or open_transport(
+            "updates", None, maximum_body_bytes=WHEEL_MAXIMUM_BYTES
+        )
         self._python = python
         self._accepts = accepts
 

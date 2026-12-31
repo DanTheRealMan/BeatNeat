@@ -212,9 +212,7 @@ def test_setting_off_leaves_playlists_unchanged_during_review_move(tmp_path: Pat
         service.close()
 
 
-def test_review_undo_refuses_a_playlist_edited_after_apply(tmp_path: Path) -> None:
-    from beatneat.application.metadata_mutation import MetadataMutationError
-
+def test_review_undo_leaves_a_playlist_edited_after_apply(tmp_path: Path) -> None:
     seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-stale-playlist-undo")
     source = seed.source_path
     playlist = source.with_name("Local.m3u8")
@@ -233,10 +231,10 @@ def test_review_undo_refuses_a_playlist_edited_after_apply(tmp_path: Path) -> No
         target = Path(receipt["target_path"])
         external_edit = b"Another track.mp3\n"
         playlist.write_bytes(external_edit)
-        with pytest.raises(MetadataMutationError, match="updated playlist has changed"):
-            service.undo_review_apply(receipt["operation_id"])
+        undone = service.undo_review_apply(receipt["operation_id"])
+        assert [each["path"] for each in undone["playlists_left"]] == [str(playlist)]
         assert playlist.read_bytes() == external_edit
-        assert target.exists() and not source.exists()
+        assert source.exists() and not target.exists()
     finally:
         service.close()
 

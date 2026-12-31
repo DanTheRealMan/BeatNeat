@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from beatneat.application.lookup_consent import saved_consent
 from beatneat.application.recognition_preflight import (
     RecognitionPilot,
     RecognitionPricing,
@@ -44,7 +45,10 @@ def desktop_recognition_pilot(
             raise RecognitionRefused("Set a working ffmpeg executable in Settings for audition.")
         return decode_recognition_snapshot(executable, cache_dir, data, suffix, start_ms, length_ms)
 
-    client = AudDPrepaidClient()
+    # Kept as long as the window: the saved settings alone say yes or no (AudD is off in these).
+    client = AudDPrepaidClient(
+        consent=saved_consent(sessions, UserSettings(online_lookup_enabled=True))
+    )
     credentials = SecureCredentialResolver()
     return RecognitionPilot(
         sessions,

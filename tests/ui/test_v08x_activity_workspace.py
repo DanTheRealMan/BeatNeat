@@ -120,7 +120,7 @@ def test_a_rows_tracks_and_journal_fold_open_on_demand(qtbot: Any, seeded: UatSe
         assert row is not None and not row.expanded
         row.set_expanded(True)
         events = FileTransactionEventStore(window._session_factory).load_transaction(operation_id)
-        assert row.journal_button.text() == f"▸ Journal: {len(events)} verified steps"
+        assert row.journal_button.text() == f"▸ Steps: {len(events)} verified steps"
         row.journal_button.setChecked(True)
         assert row.steps_box.isVisibleTo(row)
         tracks = [

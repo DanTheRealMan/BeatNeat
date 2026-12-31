@@ -128,14 +128,27 @@ def parse_lastfm_top_tags(
     return LastFmTopTags(tags=tuple(tags))
 
 
+class LastFmPause:
+    """Until when Last.fm asked BeatNeat to wait, for every client that shares it."""
+
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.resume_at = datetime.min.replace(tzinfo=UTC)
+
+
 class LastFmApiTransport:
     """Share Last.fm's rate-limit pause across calls to its pinned API origin."""
 
-    def __init__(self, transport: HttpTransport, *, now: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        transport: HttpTransport,
+        *,
+        now: Callable[[], datetime],
+        pause: LastFmPause | None = None,
+    ) -> None:
         self._transport = transport
         self._now = now
-        self._lock = Lock()
-        self._resume_at = datetime.min.replace(tzinfo=UTC)
+        self._pause = pause or LastFmPause()
 
     def send(self, request: HttpRequest) -> HttpResponse:
         target = urlsplit(request.url)
@@ -143,8 +156,8 @@ class LastFmApiTransport:
             request.method != "GET" or target.fragment or request.body is not None
         ):
             raise ProviderResponseError("Last.fm API destination was not authorized.")
-        with self._lock:
-            if self._now() < self._resume_at:
+        with self._pause.lock:
+            if self._now() < self._pause.resume_at:
                 raise ProviderHttpError(
                     "Last.fm requests are paused after a rate limit.",
                     status=429,
@@ -159,8 +172,8 @@ class LastFmApiTransport:
             now = self._now()
             headers = {name.casefold(): value for name, value in response.headers.items()}
             retry = _retry_after(headers.get("retry-after", ""), now)
-            with self._lock:
-                self._resume_at = max(self._resume_at, retry)
+            with self._pause.lock:
+                self._pause.resume_at = max(self._pause.resume_at, retry)
             return replace(response, status=429, body=b"")
         if code in {8, 11, 16}:
             # Last.fm reports temporary failures inside successful HTTP responses.

@@ -71,7 +71,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import and_, bindparam, column, literal_column, or_, select, table, text
+from sqlalchemy import bindparam, column, literal_column, or_, select, table, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
@@ -749,6 +749,13 @@ def _current_result_matches() -> str:
     )
 
 
+def _findings_filter(keys: set[str] | None, parameters: dict[str, Any]) -> str:
+    if keys is None:
+        return ""
+    parameters["keys"] = json.dumps(sorted(keys))
+    return "AND v.normalized_path IN (SELECT value FROM json_each(:keys))"
+
+
 def _current_join() -> str:
     return f"JOIN inventory_records AS i ON {_current_result_matches()}"
 
@@ -805,18 +812,20 @@ def summary_in(session: Session) -> dict[str, Any]:
         'AND v.measurement_document LIKE \'%"codec": "mp3"%\' THEN 1 ELSE 0 END)',
         f"SUM(CASE WHEN {current} "
         'AND v.measurement_document LIKE \'%"stream_state": "checked"%\' THEN 1 ELSE 0 END)',
+        f"TOTAL(CASE WHEN {inside} AND i.duration_seconds > 0 THEN i.duration_seconds END)",
     )
     inventory = aliased(InventoryRecordModel, name="i")
     results = table("decode_verifications", column("normalized_path")).alias("v")
     # 0.9.9: the files outside the scope that no check opens (``db/left_out_files``), in the same
     # read of the rows.
-    left_out = left_out_sql(session, inventory)
+    left_out = left_out_sql(session, inventory, in_scope=True)
     scope = left_out_scope(session, inventory)
     row: Any = session.execute(
         select(*map(literal_column, counted), *left_out.counts())
         .select_from(inventory)
         .outerjoin(results, literal_column(f"{inside} AND v.normalized_path = i.normalized_path"))
-        .where(or_(literal_column(inside), and_(left_out.every, *scope)))
+        # 0.9.10: both are your library's alone (``db/inventory_scope``).
+        .where(or_(literal_column(inside), left_out.every), *scope)
     ).one()
     in_scope = int(row[0] or 0)
     stored = int(row[1] or 0)
@@ -840,6 +849,7 @@ def summary_in(session: Session) -> dict[str, Any]:
             del by_status["verified"]
     return {
         "in_scope": in_scope,
+        "duration_seconds": float(row[-4] or 0),
         "verified_current": current_results - unchecked - undecodable,
         "current_results": current_results,
         "by_status": dict(sorted(by_status.items())),
@@ -1694,7 +1704,7 @@ class DecodeVerifyStore:
         return int(_update_if_unchanged(session, current, merged, sensitivity))
 
     def judged_now(
-        self, sensitivity: str, *, session: Session | None = None
+        self, sensitivity: str, *, session: Session | None = None, keys: set[str] | None = None
     ) -> dict[str, tuple[StoredVerification, Judgement]]:
         """0.8.64 (review T1008f): the current Library files whose result (with findings) was
         judged under another sensitivity, judged under ``sensitivity`` in memory, by normalized
@@ -1704,15 +1714,17 @@ class DecodeVerifyStore:
 
         if session is None:
             with self._session_factory() as own:
-                return self.judged_now(sensitivity, session=own)
+                return self.judged_now(sensitivity, session=own, keys=keys)
         constant = ", ".join(f"'{status}'" for status in SENSITIVITY_FREE)
+        parameters = {"rules": sensitivity}
+        named = _findings_filter(keys, parameters)
         rows = session.execute(
             text(
                 f"SELECT {', '.join('v.' + name.strip() for name in _COLUMNS.split(','))} "  # nosec B608 # fixed SQL, bound values
                 f"FROM decode_verifications AS v {_current_join()} "
-                f"WHERE v.rules != :rules AND v.status NOT IN ({constant})"
+                f"WHERE v.rules != :rules AND v.status NOT IN ({constant}) {named}"
             ),
-            {"rules": sensitivity},
+            parameters,
         )
         found = [stored for row in rows if (stored := _row(tuple(row))) is not None]
         return {
@@ -1732,6 +1744,7 @@ class DecodeVerifyStore:
         offset: int = 0,
         sensitivity: str | None = None,
         session: Session | None = None,
+        keys: set[str] | None = None,
     ) -> tuple[list[StoredVerification], int]:
         """:meth:`page` with the files of :meth:`judged_now` under their new verdict (in memory):
         a file that leaves ``statuses`` is not listed, one that joins them is. Such a row names
@@ -1750,7 +1763,7 @@ class DecodeVerifyStore:
         wanted = set(statuses)
         # Enough of the stored list that the rows judged out of it cannot shorten the page.
         base, base_total = self.page(
-            statuses, limit=offset + limit + len(moved), offset=0, session=session
+            statuses, limit=offset + limit + len(moved), offset=0, session=session, keys=keys
         )
         kept = [moved.get(row.normalized_path, row) for row in base]
         joined = [moved[key] for key, (row, _new) in judged.items() if row.status not in wanted]
@@ -1771,6 +1784,8 @@ class DecodeVerifyStore:
         *,
         limit: int,
         offset: int = 0,
+        keys: set[str] | None = None,
+        include_summary: bool = True,
     ) -> tuple[list[StoredVerification], int, dict[str, Any], dict[str, str]]:
         """0.8.64 (review T1008g): what ``library.decode_verify.findings`` shows, read from one
         snapshot (one read transaction): the page of ``statuses``, its total and the summary,
@@ -1779,7 +1794,16 @@ class DecodeVerifyStore:
 
         with self._session_factory() as session:
             session.connection().exec_driver_sql("BEGIN")
-            judged = self.judged_now(sensitivity, session=session)
+            # Coverage always describes the Library. Subsequent pages need only
+            # the judgements for their own files, including changes of verdict.
+            judged = self.judged_now(
+                sensitivity, session=session, keys=None if include_summary else keys
+            )
+            summary = summary_in(session) if include_summary else {}
+            if include_summary and judged:
+                summary = judged_summary(summary, judged)
+            if keys is not None and include_summary:
+                judged = {key: judged[key] for key in keys if key in judged}
             if judged:
                 rows, total = self.judged_page(
                     judged,
@@ -1788,11 +1812,12 @@ class DecodeVerifyStore:
                     offset=offset,
                     sensitivity=sensitivity,
                     session=session,
+                    keys=keys,
                 )
-                summary = judged_summary(summary_in(session), judged)
             else:
-                rows, total = self.page(statuses, limit=limit, offset=offset, session=session)
-                summary = summary_in(session)
+                rows, total = self.page(
+                    statuses, limit=limit, offset=offset, session=session, keys=keys
+                )
         saved = {key: row.rules for key, (row, _new) in judged.items()}
         return rows, total, summary, saved
 
@@ -2139,6 +2164,7 @@ class DecodeVerifyStore:
         offset: int = 0,
         session: Session | None = None,
         unfingerprinted_only: bool = False,
+        keys: set[str] | None = None,
     ) -> tuple[list[StoredVerification], int]:
         """Page current Library files with any of the given verdicts, with their total count.
 
@@ -2156,16 +2182,22 @@ class DecodeVerifyStore:
                     offset=offset,
                     session=own,
                     unfingerprinted_only=unfingerprinted_only,
+                    keys=keys,
                 )
         parameters: dict[str, Any] = {f"s{index}": value for index, value in enumerate(statuses)}
         placeholders = ", ".join(f":s{index}" for index in range(len(statuses)))
         parameters.update({"limit": int(limit), "offset": int(offset)})
         fingerprint_filter = "AND i.fingerprint_state <> 'ready'" if unfingerprinted_only else ""
+        named = _findings_filter(keys, parameters)
+        # With named files, disqualify the status index in SQLite. Looking up every
+        # verified file before testing membership makes even one song cost a full pass.
+        status = "+v.status" if keys is not None else "v.status"
+        where = f"WHERE {status} IN ({placeholders}) {fingerprint_filter} {named}"
         total = int(
             session.execute(
                 text(
                     f"SELECT COUNT(*) FROM decode_verifications AS v {_current_join()} "  # nosec B608 # fixed SQL, bound values
-                    f"WHERE v.status IN ({placeholders}) {fingerprint_filter}"
+                    f"{where}"
                 ),
                 parameters,
             ).scalar_one()
@@ -2175,7 +2207,7 @@ class DecodeVerifyStore:
             text(
                 f"SELECT {', '.join('v.' + name.strip() for name in _COLUMNS.split(','))} "  # nosec B608 # fixed SQL, bound values
                 f"FROM decode_verifications AS v {_current_join()} "
-                f"WHERE v.status IN ({placeholders}) {fingerprint_filter} "
+                f"{where} "
                 "ORDER BY v.normalized_path LIMIT :limit OFFSET :offset"
             ),
             parameters,

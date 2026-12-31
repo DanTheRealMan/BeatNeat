@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,7 +24,6 @@ import beatneat.application.recovery_capacity as recovery_capacity
 from beatneat.application.album_artwork_cohort import AlbumArtworkCohort
 from beatneat.application.artwork_mutation import ArtworkMutationError, ArtworkProvenance
 from beatneat.application.artwork_service import ArtworkCandidate, ArtworkDiscovery
-from beatneat.application.duplicate_recycle import DuplicateRecycleReceipt
 from beatneat.application.filename_rename import (
     FilenameRenameError,
     FilenameRenameService,
@@ -38,9 +36,6 @@ from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.coverartarchive import CoverArtImage
 from beatneat.ui import artwork_apply_controller as artwork_module
 from beatneat.ui import filename_rename_controller as rename_module
-from beatneat.ui import look_alikes_controller as look_alikes_module
-from beatneat.ui.background_workers import ScanCancellationToken
-from beatneat.ui.look_alikes_controller import AutoDeduplicateGroupPlan
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.review_records import BundledArtworkApply
@@ -361,6 +356,86 @@ def test_closing_the_window_during_a_cover_preview_gives_its_room_back(
     assert _reservations(backups) == []
 
 
+def test_queued_cover_stays_with_the_song_shown_in_the_confirmation(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from beatneat.ui.review_records import FileApplyPreflight
+
+    window, song, _ = _window(qtbot, tmp_path, embed_artwork=True)
+    controller = window.review_apply_controller
+    other = song.with_name("Other.mp3")
+    entry = SimpleNamespace(confirmed=None)
+    controller._queued_preview_entry = entry
+    result = FileApplyPreflight(
+        manifest=SimpleNamespace(source=SimpleNamespace(path=song)),
+        target=None,
+        current=None,
+        recovery_capacity=SimpleNamespace(allowed=True),
+    )
+    monkeypatch.setattr(controller, "_queued_preview_can_continue", lambda item: item is entry)
+    monkeypatch.setattr(controller, "_pump_queued_previews", lambda: None)
+    monkeypatch.setattr(controller, "_choose_moves", lambda item, **_: item)
+    monkeypatch.setattr(controller, "_retain_apply_backup", lambda _: True)
+    monkeypatch.setattr(controller, "_confirm_file_apply", lambda *_a, **_kw: True)
+    bundle = SimpleNamespace(source_path=song, cohort=SimpleNamespace(paths=(song, other)))
+    monkeypatch.setattr(controller, "_apply_artwork_bundle", lambda _: bundle)
+    monkeypatch.setattr(
+        window.artwork_apply_controller,
+        "_confirm_shared_artwork_scope",
+        lambda _source, *, cohort: cohort.paths,
+    )
+    controller._on_queued_preview("preview", result)
+    controller._review_action_timer.stop()
+    assert entry.confirmed.confirmed_artwork_sources == (song,)
+
+
+def test_bundled_cover_cannot_expand_a_single_song_after_confirmation(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, song, backups = _window(qtbot, tmp_path, embed_artwork=True)
+    _choose_cover(window)
+    selection = window.review_selection
+    sibling = song.with_name("Other.mp3")
+    sibling.write_bytes(song.read_bytes())
+    before = sibling.read_bytes()
+    window._pending_bundled_artwork = BundledArtworkApply(
+        source_path=song,
+        cohort=AlbumArtworkCohort(
+            "Reviewed album",
+            "Reviewed artist",
+            (song, sibling),
+            candidate_id=selection.candidate_id,
+        ),
+        payload=selection.artwork_payload,
+        provenance=selection.artwork_provenance,
+        candidate_id=selection.candidate_id,
+        backup_directory=backups,
+    )
+    window._pending_bundled_artwork_source = song
+    controller = window.artwork_apply_controller
+    prompted = []
+    approved = []
+
+    def expand(source, *, cohort):
+        prompted.append(source)
+        return cohort.paths
+
+    def refuse(_self, *, source, candidate_id):
+        approved.append(source)
+        raise ArtworkMutationError("a synthetic refusal")
+
+    monkeypatch.setattr(controller, "_confirm_shared_artwork_scope", expand)
+    monkeypatch.setattr(artwork_module.ArtworkAuthorizationRepository, "authorize", refuse)
+    monkeypatch.setattr(window, "_show_operation_warning", lambda *_args: None)
+    controller.start_bundled_artwork_apply()
+    qtbot.waitUntil(lambda: controller.mutation_job.thread is None, timeout=_WAIT_MS)
+    assert not prompted
+    assert approved == [song]
+    assert sibling.read_bytes() == before
+
+
 @pytest.mark.parametrize("wrote", [False, True])
 def test_a_bundled_cover_that_stops_keeps_its_room_only_once_it_began_writing(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrote: bool
@@ -413,183 +488,3 @@ def test_a_bundled_cover_that_stops_keeps_its_room_only_once_it_began_writing(
         lambda: bool(ended) and controller.mutation_job.thread is None, timeout=_WAIT_MS
     )
     assert _held_files(backups) == (1 if wrote else 0)
-
-
-# ---- one duplicate ------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("ending", "kept"), [("refused", 0), ("failed_after_its_copy", 1), ("moved", 1)]
-)
-def test_one_duplicates_removal_keeps_its_room_only_with_its_copy(
-    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str, kept: int
-) -> None:
-    window, _song, backups = _window(qtbot, tmp_path)
-    window.lazy_pages.ensure(Workspace.DUPLICATES)
-    controller = window.look_alikes_controller
-    copy = tmp_path / "Copies" / "a copy.mp3"
-    copy.parent.mkdir(parents=True)
-    copy.write_bytes(b"c" * 10)
-
-    class _Recycle:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-            pass
-
-        def recycle(self, *, path: Path, journal: Any, **_kwargs: Any) -> DuplicateRecycleReceipt:
-            if ending == "refused":
-                raise OSError("a synthetic refusal before any copy")
-            journal.copy_recorded = True
-            if ending == "failed_after_its_copy":
-                raise OSError("a synthetic failure after the copy was recorded")
-            return DuplicateRecycleReceipt(
-                path=path,
-                size_bytes=10,
-                remaining_group_members=1,
-                destination="managed_recovery",
-                recovery_path=backups / "moved" / path.name,
-            )
-
-    class _FreshJournal(_Journal):
-        copy_recorded = False
-
-    monkeypatch.setattr(look_alikes_module, "DuplicateRecycleService", _Recycle)
-    monkeypatch.setattr(look_alikes_module, "RemovalJournal", _FreshJournal)
-    monkeypatch.setattr(controller, "_selected_duplicate_member_path", lambda: copy)
-    monkeypatch.setattr(
-        controller,
-        "_selected_duplicate_group",
-        lambda: SimpleNamespace(fingerprint_digest="a" * 64),
-    )
-    monkeypatch.setattr(window.backup_controls, "ensure_removal_location", lambda _paths: True)
-    monkeypatch.setattr(controller, "_removal_destination", lambda _path: "managed_recovery")
-    monkeypatch.setattr(
-        controller, "_show_removal_preview", lambda _t, _m, confirmed, _declined: confirmed()
-    )
-    monkeypatch.setattr(window, "_show_operation_warning", lambda *_args, **_kwargs: None)
-    ended: list[bool] = []
-    finish = controller._finish_duplicate_recycle_thread
-
-    def finishing() -> Any:
-        ended.append(True)
-        return finish()
-
-    monkeypatch.setattr(controller, "_finish_duplicate_recycle_thread", finishing)
-    controller._recycle_selected_duplicate_member()
-    qtbot.waitUntil(lambda: bool(ended), timeout=_WAIT_MS)
-    assert _held_files(backups) == kept
-
-
-# ---- Auto Deduplicate ---------------------------------------------------------------------------
-
-
-class _StopAfterFirstGroup(ScanCancellationToken):
-    """The run's Pause, asked while the first group is removed: it holds before the second."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.calls = 0
-
-    def checkpoint(self) -> bool:
-        self.calls += 1
-        return self.calls > 1
-
-
-class _Journal:
-    copy_recorded = True
-
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        pass
-
-    def complete(self, _receipt: Any) -> None:
-        pass
-
-    def fail(self, _message: str) -> None:
-        pass
-
-
-def test_auto_deduplicate_keeps_only_the_room_of_the_copies_it_moved(
-    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    window, _song, backups = _window(qtbot, tmp_path)
-    window.lazy_pages.ensure(Workspace.DUPLICATES)
-    plans = []
-    for letter in "abc":
-        copy = tmp_path / "Copies" / f"{letter} copy.mp3"
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(b"c" * 10)
-        plans.append(
-            AutoDeduplicateGroupPlan(
-                fingerprint_digest=letter * 64,
-                keep_path=tmp_path / "Main" / f"{letter} keep.mp3",
-                keep_score=3,
-                remove_paths=(copy,),
-                tied_choice=False,
-            )
-        )
-    moved: list[Path] = []
-
-    class _Recycle:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-            pass
-
-        def recycle(self, *, path: Path, **_kwargs: Any) -> DuplicateRecycleReceipt:
-            moved.append(path)
-            return DuplicateRecycleReceipt(
-                path=path,
-                size_bytes=10,
-                remaining_group_members=1,
-                destination="managed_recovery",
-                recovery_path=backups / "moved" / path.name,
-            )
-
-    stop = _StopAfterFirstGroup()
-    monkeypatch.setattr(look_alikes_module, "ScanCancellationToken", lambda: stop)
-    monkeypatch.setattr(look_alikes_module, "DuplicateRecycleService", _Recycle)
-    monkeypatch.setattr(look_alikes_module, "RemovalJournal", _Journal)
-    controller = window.look_alikes_controller
-    controller._start_auto_deduplicate(
-        tuple(plans), {plan.remove_paths[0]: "managed_recovery" for plan in plans}
-    )
-    qtbot.waitUntil(lambda: controller.dedupe_job.thread is None, timeout=_WAIT_MS)
-
-    assert moved == [plans[0].remove_paths[0]]
-    # The check reserved three copies; the run moved one: only its copy stays counted.
-    assert _held_files(backups) == 1
-
-
-def test_auto_deduplicate_counts_the_copy_of_a_removal_that_failed_after_vacating(
-    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The source is gone and its copy is in recovery when the removal fails: it stays counted."""
-
-    window, _song, backups = _window(qtbot, tmp_path)
-    window.lazy_pages.ensure(Workspace.DUPLICATES)
-    copy = tmp_path / "Copies" / "a copy.mp3"
-    copy.parent.mkdir(parents=True)
-    copy.write_bytes(b"c" * 10)
-    plan = AutoDeduplicateGroupPlan(
-        fingerprint_digest="a" * 64,
-        keep_path=tmp_path / "Main" / "a keep.mp3",
-        keep_score=3,
-        remove_paths=(copy,),
-        tied_choice=False,
-    )
-
-    class _Recycle:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-            pass
-
-        def recycle(self, *, path: Path, **_kwargs: Any) -> DuplicateRecycleReceipt:
-            path.unlink()
-            raise OSError("a synthetic failure after the source left its name")
-
-    monkeypatch.setattr(look_alikes_module, "DuplicateRecycleService", _Recycle)
-    monkeypatch.setattr(look_alikes_module, "RemovalJournal", _Journal)
-    monkeypatch.setattr(window, "_show_operation_warning", lambda *_args, **_kwargs: None)
-    controller = window.look_alikes_controller
-    controller._start_auto_deduplicate((plan,), {copy: "managed_recovery"})
-    qtbot.waitUntil(lambda: controller.dedupe_job.thread is None, timeout=_WAIT_MS)
-
-    assert not copy.exists()
-    reserved = _reservations(backups)
-    assert [(files, size) for _order, files, size in reserved] == [(1, 10)]

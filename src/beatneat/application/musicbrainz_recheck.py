@@ -199,6 +199,7 @@ class MatchedTrack:
     offered: Mapping[str, str] = field(default_factory=dict)
     # The fields the reviewer's own decision supplied: never proposed over.
     own_fields: frozenset[str] = frozenset()
+    pending_run_id: str | None = None
 
     @property
     def matched_at(self) -> datetime:
@@ -417,6 +418,7 @@ def read_match(session: Session, inventory_id: int) -> MatchedTrack | None:
         modified_time_ns=int(record.modified_time_ns),
         record_status=record.status,
         review_state=record.review_state,
+        pending_run_id=record.current_identification_run_id,
         research_running=running,
         current=_current_tags(record),
         decision_id=decision.id,

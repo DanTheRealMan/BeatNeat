@@ -51,7 +51,7 @@ copiados, reescritura del ID de artista de Plex y Nombres de artistas.
 
 **Renombrar sin cambiar las etiquetas.** Guarda un patrón de nombres distinto de
 **Conservar la ruta y el nombre del archivo (solo etiquetas e imágenes)** y elige una carpeta de
-copias de seguridad. Renombrar no requiere aprobación ni modifica las etiquetas ni el audio.
+recuperación. Renombrar no requiere aprobación ni modifica las etiquetas ni el audio.
 
 1. En Revisión, selecciona hasta 256 filas y elige **Más > Rename only… (Solo cambiar el nombre…)**.
    También puedes seleccionar los archivos en Biblioteca, hacer clic con el botón derecho y elegir

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from mutagen import MutagenError
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Select, false, func, or_, select, text
+from sqlalchemy import Select, case, false, func, or_, select, text
 from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.application.filesystem_safety import IN_USE_WINERRORS, file_in_use
@@ -52,9 +52,10 @@ from beatneat.audio.quality_analysis import (
 from beatneat.audio.tempo_signal import TempoKeyMeasurement, analyse_file, analysis_available
 from beatneat.automation import run_owners
 from beatneat.automation.format_conversion_operations import ConversionScope
+from beatneat.automation.measure_left_out import LEFT_OUT_ARGUMENT, SongsLeftOut, songs_left_out
 from beatneat.automation.runs import SCHEDULED_BY
 from beatneat.automation.writer_permit import WriterPermit, WriterPermitRefused
-from beatneat.db.inventory_scope import ABSENT_AT_SCAN_REASONS, normalize_path
+from beatneat.db.inventory_scope import ABSENT_AT_SCAN_REASONS, library_files, normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository
 from beatneat.db.tempo_key_batch_repository import (
@@ -164,13 +165,46 @@ class TempoKeyBatchOperations:
         self.sessions = service.session_factory
         self.store = TempoKeyBatchRepository(self.sessions, operation=operation)
 
-    def arguments_for_measurement(self, scope: TempoKeyScope) -> dict[str, object]:
+    def arguments_for_measurement(
+        self, scope: TempoKeyScope, *, for_nightly: bool = False
+    ) -> dict[str, object]:
         settings = self.service._settings()
         self._query(scope, self._roots(settings))
+        taken = self._roots(settings, continuing=for_nightly)
+        left_out = self._left_out(scope, taken, for_nightly=for_nightly)
         return {
             "scope": scope.model_dump(mode="json"),
             "_tempo_key_settings": _BoundSettings.from_settings(settings).model_dump(),
+            LEFT_OUT_ARGUMENT: left_out.document(),
         }
+
+    def _left_out(
+        self, scope: TempoKeyScope, roots: tuple[Path, ...], *, for_nightly: bool = False
+    ) -> SongsLeftOut:
+        """0.9.10: the songs of the scope that a measurement of ``roots`` does not take."""
+
+        kind = self._kind if scope.unmeasured_only else None
+        with self.sessions() as session:
+            return songs_left_out(
+                session, scope, roots, where=_still_open(kind, for_nightly=for_nightly)
+            )
+
+    def _never_taken(
+        self,
+        scope: TempoKeyScope,
+        roots: tuple[Path, ...],
+        controls: BatchControls,
+        *,
+        continuing: bool,
+    ) -> dict[str, int]:
+        """These songs for the result of a run. A continued run goes on with the songs that were
+        chosen at its start, so it keeps the numbers of then. Earlier versions kept none."""
+
+        if continuing:
+            left_out = SongsLeftOut.kept(controls.arguments)
+            return left_out.document() if left_out is not None else {}
+        for_nightly = controls.arguments.get(SCHEDULED_BY) == SCHEDULE_NAME
+        return self._left_out(scope, roots, for_nightly=for_nightly).document()
 
     def _query(
         self,
@@ -180,9 +214,12 @@ class TempoKeyBatchOperations:
         check_selection: bool = True,
         for_nightly: bool = False,
     ) -> Select[int]:
+        with self.sessions() as session:
+            library = library_files(session)
         return _scope_query(
             scope,
             roots,
+            library,
             check_selection=check_selection,
             unmeasured_kind=self._kind if scope.unmeasured_only else None,
             for_nightly=for_nightly,
@@ -251,16 +288,19 @@ class TempoKeyBatchOperations:
         for_nightly: bool = False,
         show_current: bool = False,
     ) -> dict[str, Any]:
-        query = self._query(scope, self._roots(settings), for_nightly=for_nightly)
-        candidates = _candidate_query(query, enabled=candidates_enabled)
+        roots = self._roots(settings)
+        query = self._query(scope, roots, for_nightly=for_nightly)
+        left_out = self._left_out(scope, roots, for_nightly=for_nightly)
+        # Both numbers in one pass: the second pass took as long as the first (0.9.10).
+        can_be_tagged = case((_suffixes(_TAG_SUFFIXES), 1))
+        counts = query.with_only_columns(func.count(), func.count(can_be_tagged))
         with self.sessions() as session:
-            total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
-            possible = (
-                session.scalar(select(func.count()).select_from(candidates.subquery())) or 0
-                if candidates is not None
-                else 0
-            )
-            document: dict[str, Any] = {"total": total, "potential_count": possible}
+            total, possible = session.execute(counts).one()
+            document: dict[str, Any] = {
+                "total": total,
+                "potential_count": possible if candidates_enabled else 0,
+                **left_out.document(),
+            }
             if show_current and scope.paths is not None and len(scope.paths) == 1:
                 current = TrackMeasurements(session).tempo_for_path(scope.paths[0])
                 if current is not None:
@@ -296,6 +336,7 @@ class TempoKeyBatchOperations:
         for_nightly = controls.arguments.get(SCHEDULED_BY) == SCHEDULE_NAME
         query = self._measurement_query(scope, roots, missing, for_nightly=for_nightly)
         candidates = _candidate_query(query, enabled=for_nightly or bound.can_suggest({}))
+        never_taken = self._never_taken(scope, roots + missing, controls, continuing=continuing)
         run_id = controls.run_id
         self.store.prepare(run_id, controls.resumed_from, query, candidates, fence=fence)
         counts = self.store.counts(run_id)
@@ -415,14 +456,17 @@ class TempoKeyBatchOperations:
                 raise
             finally:
                 READ_LANES.release(lane_holder(controls), after=reads)
-        return self._summary(
-            run_id,
-            stopped=stopped,
-            fence=fence,
-            waiting=waiting,
-            scheduled=controls.arguments.get("_scheduled_by") == SCHEDULE_NAME,
-            roots=roots,
-            answered=answered,
+        return (
+            self._summary(
+                run_id,
+                stopped=stopped,
+                fence=fence,
+                waiting=waiting,
+                scheduled=controls.arguments.get("_scheduled_by") == SCHEDULE_NAME,
+                roots=roots,
+                answered=answered,
+            )
+            | never_taken
         )
 
     def _summary(
@@ -539,18 +583,11 @@ class TempoKeyBatchOperations:
         *,
         continuing: bool,
     ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
-        if controls.arguments.get("_scheduled_by") != SCHEDULE_NAME:
-            candidates = self._roots(settings, continuing=continuing)
-            if len(candidates) <= 1:
-                return candidates, ()
-            missing = tuple(root for root in candidates if not _reachable_folder(root))
-            return tuple(root for root in candidates if root not in missing), missing
-        with self.sessions() as session:
-            configured = RootRepository(session).list_roots()
-        available = available_mutation_roots(configured, settings)
-        candidates = tuple(
-            dict.fromkeys((*available, *(root.path.absolute() for root in configured)))
-        )
+        for_nightly = controls.arguments.get("_scheduled_by") == SCHEDULE_NAME
+        # The nightly measurement waits for a folder that is away, so it takes its songs too.
+        candidates = self._roots(settings, continuing=continuing or for_nightly)
+        if not for_nightly and len(candidates) <= 1:
+            return candidates, ()
         missing = tuple(root for root in candidates if not _reachable_folder(root))
         return tuple(root for root in candidates if root not in missing), missing
 
@@ -706,7 +743,11 @@ def finishing_note(count: int) -> dict[str, Any]:
     }
 
 
-def admit_writes(service: AutomationService, controls: object) -> Callable[[Any], bool]:
+def admit_writes(
+    service: AutomationService,
+    controls: object,
+    refusal: str = "Batch measurement needs the inventory writer to be available.",
+) -> Callable[[Any], bool]:
     """0.8.64 review (T1013f): the writer permit a measurement's segment commits under, taken as
     it starts (``automation/writer_permit``, as a plugin run's), or a refusal when this process
     may not write. The run's progress and end are written under it too (``write_under``).
@@ -717,7 +758,7 @@ def admit_writes(service: AutomationService, controls: object) -> Callable[[Any]
     permit = WriterPermit.admit(service)
     if permit is None:
         # T1013h: its own refusal: the run ends interrupted, not failed (``automation/runs``).
-        raise WriterPermitRefused("Batch measurement needs the inventory writer to be available.")
+        raise WriterPermitRefused(refusal)
     bind = getattr(controls, "write_under", None)
     if callable(bind):
         bind(permit)
@@ -901,13 +942,16 @@ def checkpoint_issue(
 def _scope_query(
     scope: ConversionScope,
     roots: tuple[Path, ...],
+    library: Sequence[ColumnElement[bool]],
     *,
     check_selection: bool = True,
     unmeasured_kind: MeasurementKind | None = None,
     for_nightly: bool = False,
     not_found_too: bool = False,
 ) -> Select[int]:
-    """The scope's tracks. ``not_found_too``: also the ones the last scan did not find (never a
+    """The scope's tracks. ``library`` says which files are your library's (``library_files``): a
+    run over the whole library or an album takes no other (0.9.10), a chosen song or folder only
+    has to be in ``roots``. ``not_found_too``: also the ones the last scan did not find (never a
     file BeatNeat removed or renamed itself), to say how many are left out."""
 
     model = InventoryRecordModel
@@ -925,14 +969,17 @@ def _scope_query(
         if check_selection and any(not _contains(path, roots) for path in scope.paths):
             raise ValueError("Choose tracks inside an available Library folder.")
         keys = {normalize_path(path) for path in scope.paths if _contains(path, roots)}
-        query = query.where(model.normalized_path.in_(keys))
+        chosen = func.json_each(json.dumps(sorted(keys))).table_valued("value")
+        query = query.where(model.normalized_path.in_(select(chosen.c.value)))
     elif scope.folder is not None:
         if scope.folder not in roots and not _contains(scope.folder, roots):
             if check_selection:
                 raise ValueError("Choose a folder inside your available Library folders.")
             return query.where(false())
         query = query.where(_under(normalize_path(scope.folder)))
-    elif scope.album is not None:
+    else:
+        query = query.where(*library)
+    if scope.album is not None:
         query = query.where(func.lower(model.album) == scope.album.lower())
         if scope.album_artist is not None:
             query = query.where(
@@ -941,13 +988,18 @@ def _scope_query(
             )
     if scope.suffixes:
         query = query.where(_suffixes(tuple(f".{s.lstrip('.').lower()}" for s in scope.suffixes)))
-    if unmeasured_kind is not None:
-        query = query.where(
-            unmeasured(
-                model, (unmeasured_kind,), current_tempo_rule=for_nightly, unattended=for_nightly
-            )
-        )
-    return query
+    return query.where(*_still_open(unmeasured_kind, for_nightly=for_nightly))
+
+
+def _still_open(
+    kind: MeasurementKind | None, *, for_nightly: bool
+) -> tuple[ColumnElement[bool], ...]:
+    """Only the tracks without a current measurement of ``kind`` (None: every track)."""
+
+    if kind is None:
+        return ()
+    model = InventoryRecordModel
+    return (unmeasured(model, (kind,), current_tempo_rule=for_nightly, unattended=for_nightly),)
 
 
 def _inside(roots: Sequence[Path]) -> ColumnElement[bool]:
@@ -962,8 +1014,15 @@ def _under(key: str) -> ColumnElement[bool]:
 
 
 def _suffixes(suffixes: Sequence[str] | frozenset[str]) -> ColumnElement[bool]:
-    column = func.lower(InventoryRecordModel.filename)
-    return or_(*(column.endswith(suffix, autoescape=True) for suffix in sorted(suffixes)))
+    """A file name that ends with one of these. One comparison for each length: a LIKE for each
+    suffix took seven times as long (0.9.10)."""
+
+    name = InventoryRecordModel.filename
+    by_length: dict[int, list[str]] = {}
+    for suffix in sorted(suffixes):
+        by_length.setdefault(len(suffix), []).append(suffix)
+    most_first = sorted(by_length.items(), key=lambda group: -len(group[1]))
+    return or_(*(func.lower(func.substr(name, -length)).in_(group) for length, group in most_first))
 
 
 def _candidate_query(scope: Select[int], *, enabled: bool) -> Select[int] | None:

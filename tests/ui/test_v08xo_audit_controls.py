@@ -131,7 +131,8 @@ def test_a_tool_that_cannot_stop_between_files_sets_the_page_aside(qtbot: Any) -
 
     assert page.audit_run.state == "paused"
     assert page.rows == ()
-    assert "Continue goes on with item 1" in page.note_label.text()
+    # 0.9.10: this tool was still counting, so there is no item to name.
+    assert "Continue resumes the check" in page.note_label.text()
     page.continue_button.click()
     qtbot.waitUntil(lambda: not page.busy and len(page.rows) == 3, timeout=_WAIT_MS)
     assert page.audit_run.state == "finished"
@@ -205,9 +206,10 @@ def test_the_activity_strip_follows_a_non_artwork_tool_across_continue(qtbot: An
     assert page.job.progress.done == 6
 
 
-def test_the_credits_tool_cancels_after_asking_and_forgets_its_place(qtbot: Any) -> None:
-    """0.8.61: Cancel asks first, ends the audit at its next safe point and forgets the place:
-    nothing is left to continue, and the next Audit starts from the first file."""
+def test_the_credits_tool_cancels_at_once_and_forgets_its_place(qtbot: Any) -> None:
+    """0.8.61: Cancel ends the audit at its next safe point and forgets the place: nothing is left
+    to continue, and the next Audit starts from the first file. 0.9.10: it asks nothing, because a
+    check only reads and there is no change to discard."""
 
     service = GatedCreditsService()
     asked: list[str] = []
@@ -217,10 +219,7 @@ def test_the_credits_tool_cancels_after_asking_and_forgets_its_place(qtbot: Any)
 
     with answer_with(cancel=False) as questions:
         page.cancel_button.click()
-    assert questions and questions[-1].title == "Cancel: Credits"
-    assert page.audit_run.state == "running"
-    with answer_with(cancel=True):
-        page.cancel_button.click()
+    assert not questions and not asked
     assert page.audit_run.state == "cancelling"
     service.go.set()
     qtbot.waitUntil(lambda: not page.busy, timeout=_WAIT_MS)

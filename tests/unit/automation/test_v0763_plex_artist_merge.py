@@ -185,7 +185,7 @@ def test_the_local_alan_oday_merges_into_the_agent_match_verified_and_journaled(
     assert started["expected_track_rating_keys"] == ["31", "32", "33", "292614"]
     undone = service.undo_plex_artist_repair(result["batch_id"])
     assert undone["items"][0]["outcome"] == "not_undoable"
-    assert "not undone by the tool" in undone["items"][0]["message"]
+    assert "can't undo a merge of Plex artists" in undone["items"][0]["message"]
     assert undone["items"][0]["merged_items"][0]["rating_key"] == "310614"
     assert len(plex.writes()) == 1
     journal = service.plex_artist_repair_journal(rating_key="249728")
@@ -201,11 +201,11 @@ def test_a_primary_with_another_spelling_is_retitled_with_its_sort_title_after_t
 ) -> None:
     service, plex, _library_root = _alan_library(tmp_path, agent=False, local_title="Alan O'Day")
     plex.artists["249728"]["title"] = "ALAN O'DAY"
-    plex.artists["249728"]["titleSort"] = "ALAN O'DAY"
+    plex.artists["249728"]["titleSort"] = "Earlier order"
     preview = service.preview_plex_artist_merge(["249728"])
     (group,) = preview["groups"]
     assert group["primary"]["rating_key"] == "249728" and group["primary_reason"] == "local"
-    # Plex showed no sort title (it is the title): the canonical one is set with the title.
+    # An explicit different sort title is corrected along with the spelling.
     assert group["retitle"] == {
         "kind": "retitle",
         "title": ALAN,
@@ -284,12 +284,12 @@ def test_the_retitle_is_verified_when_plex_omits_a_sort_title_equal_to_the_title
     title after the title and the sort title were set to one value."""
 
     service, plex, _library_root = v0762._library(tmp_path)
-    assert plex.artists["310614"]["titleSort"] == "Dan O'Day"
+    plex.artists["310614"]["titleSort"] = "Earlier sort"
     preview = service.preview_plex_artist_repair(["310614"])
     (entry,) = preview["items"]
-    assert entry["before"]["title_sort"] is None  # omitted: it is the title
+    assert entry["before"]["title_sort"] == "Earlier sort"
     retitle = entry["plan"]["steps"][-1]
-    # The absent sort title is "Dan O'Day": left, the item would go on sorting as it.
+    # The explicit sort differs, so the canonical form is requested.
     assert retitle["title_sort"] == ALAN
     result = service.execute_plex_artist_repair(
         ["310614"], confirmation_id=preview["confirmation_id"]
@@ -300,14 +300,14 @@ def test_the_retitle_is_verified_when_plex_omits_a_sort_title_equal_to_the_title
     assert verification["item"]["title_sort"] is None
     assert verification["sort_title_set"] and verification["sort_title_omitted_equal_to_title"]
     assert plex.artists["310614"]["titleSort"] == ALAN
-    # Undo puts the previous title back as the sort title too.
+    # Undo puts the distinct earlier sort back.
     undone = service.undo_plex_artist_repair(outcome["operation_id"])
     assert undone["items"][0]["outcome"] == "undone"
     assert undone["items"][0]["verification"]["sort_title_restored"] is True
-    assert plex.artists["310614"]["titleSort"] == "Dan O'Day"
+    assert plex.artists["310614"]["titleSort"] == "Earlier sort"
 
     # A sort title Plex shows that is not the requested one is still not verified.
-    plex.artists["310614"]["titleSort"] = "Dan O'Day"
+    plex.artists["310614"]["titleSort"] = "Earlier sort"
     preview = service.preview_plex_artist_repair(["310614"])
     plex.refuse_edits = False
     original = plex.__call__
@@ -325,7 +325,7 @@ def test_the_retitle_is_verified_when_plex_omits_a_sort_title_equal_to_the_title
     verification = result["items"][0]["verification"]
     assert result["items"][0]["outcome"] == "unverified"
     assert verification["sort_title_set"] is False
-    assert verification["item"]["title_sort"] == "Dan O'Day"
+    assert verification["item"]["title_sort"] == "Earlier sort"
 
 
 def test_a_sort_title_a_0762_retitle_left_stale_is_listed_and_set(

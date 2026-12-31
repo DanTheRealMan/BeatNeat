@@ -35,12 +35,12 @@ Approving alone writes nothing. See
 Record your decision that a *proposal* is right. It writes nothing: the change waits in the apply
 bar until you *Apply* it, or until *Full Auto* writes it. Keyboard: `A`.
 
-### Audit (integrity audit)
+### Audit (integrity check)
 <!-- help:glossary.audit-integrity-audit -->
 
 A read-only check of a file's structure: its frames, its tag boundaries, and that its length
 agrees with its header. It reports **Pass**, **Attention** or **Fail** and never changes the file. See
-[The integrity audit](user-guide/scanning-and-the-library.md#the-integrity-audit).
+[The integrity check](user-guide/scanning-and-the-library.md#the-integrity-check).
 
 ### Backup
 <!-- help:glossary.backup -->
@@ -66,7 +66,7 @@ only for weak or incomplete results. See [Deep Research](user-guide/identificati
 <!-- help:glossary.duplicate-copy -->
 
 Another file holding the same recording, proved by its audio, not its name. Duplicates removes
-only the copies the library policy allows: they go to the Recycle Bin or *managed recovery*,
+only the copies the library policy allows: they go to the Recycle Bin or the *recovery folder*,
 never deleted. See [Duplicates](user-guide/duplicates.md).
 
 ### Evidence
@@ -113,14 +113,6 @@ makes *Undo* and recovery after a crash possible. **Activity** shows it.
 
 The Review decision that keeps a track's current tags: its candidates are set aside and the track
 stays *Unresolved*.
-
-### Managed recovery
-<!-- help:glossary.managed-recovery -->
-
-The folder BeatNeat manages for originals it replaced and copies it removed. Nothing in it is
-deleted without your choice, and *Undo* restores from it. **Settings > Backups and recovery** sets
-where it is and how long it keeps files. See
-[Activity, Undo and recovery](user-guide/activity-undo-and-recovery.md).
 
 ### Manifest
 <!-- help:glossary.manifest -->
@@ -193,6 +185,14 @@ Two separate scores on every proposal. *Recording confidence* says how sure the 
 audio is; *release confidence* says how sure the chosen album is. A track can be certain of its
 recording and unsure of its album.
 
+### Recovery folder
+<!-- help:glossary.managed-recovery -->
+
+The folder BeatNeat manages for originals it replaced and copies it removed. Nothing in it is
+deleted without your choice, and *Undo* restores from it. **Settings > Backups and recovery** sets
+where it is and how long it keeps files. Older versions called it managed recovery. See
+[Activity, Undo and recovery](user-guide/activity-undo-and-recovery.md).
+
 ### Research lane
 <!-- help:glossary.research-lane -->
 
@@ -246,7 +246,7 @@ its state kept in the database. It pairs with Full Auto's dry-run plan. See
 <!-- help:glossary.undo -->
 
 Reverse a write from **Activity**. File Undo needs a retained *backup* or a copy in
-*managed recovery*. BeatNeat checks the file and records the reversal.
+the *recovery folder*. BeatNeat checks the file and records the reversal.
 
 ### Unresolved
 <!-- help:glossary.unresolved -->
@@ -284,6 +284,7 @@ the meaning.
 | **Ready** | → | indigo | A proposal is waiting for your decision. |
 | **Approved** | ✓ | indigo outline | You decided; nothing is written yet. |
 | **Applied** | ✓ | green | Written and verified. File Undo requires a kept backup or recovery copy. |
+| **Undone** | ↻ | neutral | A written change was undone. The file is as it was before. |
 | **Blocked** | ! | red outline | Something must be set up first (a key, a tool). |
 | **Failed** | ✕ | red | Stopped for good; needs your attention. |
 

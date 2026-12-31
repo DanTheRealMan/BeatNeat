@@ -21,6 +21,7 @@ from beatneat.application.library_version import NEWER_LIBRARY_MESSAGE, NewerLib
 from beatneat.automation.browser_review.broker import Launch
 from beatneat.ui import windows_hello
 from beatneat.ui.action_availability import report_blocker, waits_for
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.toast import CompletionMessage
 
@@ -179,7 +180,7 @@ class BrowserReviewLauncher(QObject):
         if mode == "desktop":
             # Stop polling while a modal dialog runs its own event loop.
             self._timer.stop()
-            dialog = QMessageBox(window)
+            dialog = show_notice("box", window)
             dialog.setWindowTitle("Verify browser Apply")
             dialog.setTextFormat(Qt.TextFormat.PlainText)
             dialog.setText(message)

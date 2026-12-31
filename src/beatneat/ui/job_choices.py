@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QMessageBox, QWidget
 
 from beatneat.ui import review_messages as words
 from beatneat.ui.activity_jobs import job_name
+from beatneat.ui.notices import show_notice
 
 if TYPE_CHECKING:
     from beatneat.ui.window_jobs import WindowJob
@@ -156,7 +157,7 @@ def start_question(
 
 
 def _ask_cancel_box(parent: QWidget | None, question: CancelQuestion) -> bool:
-    box = QMessageBox(parent)
+    box = show_notice("box", parent)
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(question.title)
     box.setText(question.text)
@@ -172,7 +173,7 @@ def _ask_cancel_box(parent: QWidget | None, question: CancelQuestion) -> bool:
 
 
 def _ask_start_box(parent: QWidget | None, question: StartQuestion) -> StartChoice | None:
-    box = QMessageBox(parent)
+    box = show_notice("box", parent)
     box.setIcon(QMessageBox.Icon.Question)
     box.setWindowTitle(question.title)
     box.setText(question.text)
@@ -286,13 +287,34 @@ def confirm_job_cancel(parent: QWidget | None, job: WindowJob[Any]) -> bool:
     )
 
 
-def cancel_after_asking(parent: QWidget | None, job: WindowJob[Any]) -> bool:
+def cancel_after_asking(
+    parent: QWidget | None, job: WindowJob[Any], *, question: CancelQuestion | None = None
+) -> bool:
     """Cancel's question for ``job``, then its Cancel, bound to what the question was about
     (0.8.64, T1017c: ``WindowJob.subject``): a job that moved on while the question was open
     is not cancelled. True when the job took the Cancel."""
 
     asked_about = job.cancel_subject()
-    return confirm_job_cancel(parent, job) and job.cancel_asked_about(asked_about)
+    token = job.cancellation
+    hold = (
+        not job.controls.discard_read
+        and job.key == "identification"
+        and token is not None
+        and not token.is_pause_requested()
+        and job.active()
+    )
+    if hold and token is not None:
+        token.request_pause()
+    try:
+        accepted = (
+            ask_cancel(parent, question)
+            if question is not None
+            else job.controls.discard_read or confirm_job_cancel(parent, job)
+        )
+        return accepted and job.cancel_asked_about(asked_about)
+    finally:
+        if hold and token is not None:
+            token.request_resume()
 
 
 def _run_counts(run: Mapping[str, Any]) -> tuple[int, int | None]:

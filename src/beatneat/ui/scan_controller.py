@@ -2,7 +2,7 @@
 
 ``ScanController`` keeps the scope (the folders and files to scan, their recursion; the roots the
 database remembers) and runs read-only scans on the job base (``WindowJob`` key ``scan``, a
-``ScanWorker``): progress with an estimated time left from this scan and the history, the
+``ScanWorker``): progress with an estimated time left from this scan, the
 finished scan's summary, and the automated processing or fingerprinting a scan can start. It
 also runs the library coverage check (key ``library_coverage``: which roots need a rescan after a
 scan rule changed, and the audit with its banner's Scan these folders), read off the GUI thread.
@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QStandardItem
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog
 from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application.job_checkpoints import JobCheckpoint, make_checkpoint
@@ -32,11 +32,19 @@ from beatneat.application.library_coverage import (
     rescan_status,
     walk_remaining,
 )
-from beatneat.application.scan_service import ScanProgress, ScanService
+from beatneat.application.scan_service import (
+    ScanProgress,
+    ScanResult,
+    ScanService,
+    _operation_scope_from_snapshot,
+)
 from beatneat.audio.formats import SUPPORTED_MEDIA_LABEL, file_dialog_filter
 from beatneat.audio.media import inspect_media, is_supported_media_path
-from beatneat.db.repositories import InventoryRepository, RootRepository, ScanJobRepository
+from beatneat.db.repositories import RootRepository, ScanJobRepository
 from beatneat.domain.scope import OperationScope, ScanRoot
+from beatneat.filesystem.discovery import discover_media_entries
+from beatneat.ui import messages_pages as msg
+from beatneat.ui import messages_progress as timing
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import ScanCancellationToken, ScanWorker
@@ -46,9 +54,11 @@ from beatneat.ui.job_choices import confirm_job_cancel, guard_start
 from beatneat.ui.library_coverage_notice import rescan_roots, scan_roots_of
 from beatneat.ui.library_coverage_settings import LibraryCoverageDisplay
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
-from beatneat.ui.window_text import batch_eta_label, safe_status_error
+from beatneat.ui.window_text import measured_time_left, safe_status_error
+from beatneat.ui.window_widgets import set_counted_progress
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -87,7 +97,8 @@ class ScanController(JobController):
         # ends it there and forgets the saved folders (the next scan starts over).
         self.job: WindowJob[ScanWorker] = WindowJob(
             "scan",
-            closing_status="Cancelling before exit...",
+            closing_status=words.LIBRARY_SCAN_CLOSING(),
+            before_close=self._pause_for_close,
             label="Scanning",
             controls=JobControls(
                 pause=True,
@@ -109,8 +120,14 @@ class ScanController(JobController):
             on_discard=self._discard_stopped_scan,
         )
         self._stopped_scan_job_id: str | None = None
+        self._scan_phase = "reading"
         self._scan_files_seen = 0
         self._scan_total_is_exact = False
+        self._scan_file = ""
+        self._counter = TaskRunner(window, asked=False)
+        self._counter.succeeded.connect(self._counted)
+        self._counter.failed.connect(self._counted)
+        self._count_stop: ScanCancellationToken | None = None
         self._scan_scope_label = "Library"
         self._scan_action_label = "Scanning"
         self._scan_eta_timer = QTimer(self._window)
@@ -164,6 +181,10 @@ class ScanController(JobController):
     def jobs(self) -> tuple[WindowJob[Any], ...]:
         return (self.job, self.coverage_job)
 
+    def _pause_for_close(self) -> None:
+        if not self.job.cancel_requested:
+            self._stop_after_batch()
+
     def _stop_after_batch(self) -> None:
         """Pause (or Cancel): the scan ends after its current batch (Pause keeps it resumable
         for Continue; Cancel forgets it, ``_discard_stopped_scan``)."""
@@ -184,17 +205,15 @@ class ScanController(JobController):
         job_id, self._stopped_scan_job_id = self._stopped_scan_job_id, None
         if job_id is None:
             return False
-        self._continue_carried = True
-        try:
-            self._window.job_surface_controller.resume_scan_job(job_id)
-        finally:
-            self._continue_carried = False
+        self._window.job_surface_controller.resume_scan_job(job_id)
         return self.job.active()
 
     def shutdown(self) -> None:
         """The window is closing: the scan estimate's once-a-second timer stops."""
 
         self._scan_eta_timer.stop()
+        self._stop_count()
+        self._counter.close()
 
     def add_scope_root(self, path: Path, *, recursive: bool) -> None:
         """Persist a folder selection with its explicit recursion setting."""
@@ -243,7 +262,7 @@ class ScanController(JobController):
         try:
             self.add_scope_files(tuple(Path(path) for path in selected))
         except ValueError as exc:
-            QMessageBox.warning(self._window, "Invalid selected files", str(exc))
+            show_notice("warning", self._window, "Invalid selected files", str(exc))
 
     @Slot()
     def remove_selected_root(self) -> None:
@@ -282,11 +301,16 @@ class ScanController(JobController):
         Continue from where it paused, or Start over)."""
         if self._window._reject_start_while_busy():
             return
+        if self._window.writer_lease_controller.change_refused(
+            self._window.status_label.setText, action=words.LIBRARY_SCAN_ACCESS(), ask=True
+        ):
+            return
         if not guard_start(self._window, self.job):
             return
         roots, selected_files = self._window._operation_scope_from_selection()
         if not roots and not selected_files:
-            QMessageBox.information(
+            show_notice(
+                "information",
                 self._window,
                 "No scope selected",
                 "Add at least one folder or audio file before scanning.",
@@ -298,8 +322,6 @@ class ScanController(JobController):
             plural(selection_count, "selected scope item") if selection_count else "all scope items"
         )
         self.start_scan_scope(roots, selected_files, scope_label=scope_word)
-
-    _continue_carried = False
 
     def start_scan_scope(
         self,
@@ -314,9 +336,11 @@ class ScanController(JobController):
         scope_word = scope_label
         self.job.cancellation = ScanCancellationToken()
         self._window._set_scanning_state(True)
+        scope = OperationScope(roots=tuple(roots), selected_files=selected_files)
         self.begin_scan_progress(
+            scope=scope,
             scope_label=scope_word,
-            selected_files=selected_files,
+            selected_files=selected_files if not roots else (),
         )
 
         # 0.7.98 part B: the unsupported-audio list and the zero-length audit
@@ -327,12 +351,13 @@ class ScanController(JobController):
             self._window._session_factory,
             self._window._user_settings,
             inspector=inspect_media,
+            report_finishing=True,
             progress_every=min(100, self._window._user_settings.scan_batch_size),
         )
         self.job.thread = QThread(self._window)
         self.job.worker = ScanWorker(
             service,
-            OperationScope(roots=tuple(roots), selected_files=selected_files),
+            scope,
             self.job.cancellation,
         )
         self.job.worker.moveToThread(self.job.thread)
@@ -354,20 +379,34 @@ class ScanController(JobController):
             self._scan_scope_label = "Library"
             self._scan_action_label = "Scanning"
         self._scan_files_seen = progress.files_seen
-        if getattr(progress, "message", "Scanned") == "Scan finished":
-            self.job.total = progress.files_seen
-            self._scan_total_is_exact = True
-        elif progress.files_seen >= self.job.total:
-            # A rescan estimate comes from the existing inventory. New discoveries can raise it;
-            # leave a small runway so an active scan never presents a false 100% completion.
-            runway = max(1, self.job.total // 20)
-            self.job.total = progress.files_seen + runway
-            self._scan_total_is_exact = False
+        phase = getattr(progress, "phase", "reading")
+        if phase != "reading":
+            if phase != self._scan_phase:
+                self._stop_count()
+                self._scan_phase = phase
+                self.job.unit = "folders" if phase == "playlists" else "tracks"
+                self.job.progress.start(progress.step_total)
+            self.job.progress.advance(progress.step_done, progress.step_total)
+            self.job.progress.report(
+                msg.SCAN_PLAYLISTS() if phase == "playlists" else msg.SCAN_MISSING()
+            )
+            self._update_scan_eta()
+            return
+        path = getattr(progress, "current_path", None)
+        if path is not None:
+            self._scan_file = Path(path).name
+        self.job.progress.report(" · ".join(filter(None, (msg.SCAN_READING(), self._scan_file))))
+        # The service also sends "Scan finished" for the last batch on Pause.
+        # Only the result can tell whether the job actually finished.
+        if self.job.total and progress.files_seen > self.job.total:
+            self.job.total = 0
+            self.job.progress.set_total(None)
         self._update_scan_eta()
 
     @Slot(object)
     def _on_scan_finished(self, result: object) -> None:
         self._scan_eta_timer.stop()
+        self._stop_count()
         self._window._set_scanning_state(False)
         self._window.status_label.setToolTip("")
         if _result_was_cancelled(result):
@@ -387,6 +426,12 @@ class ScanController(JobController):
             ):
                 # 0.8.22: paused after a batch; Continue resumes it.
                 self._stopped_scan_job_id = job_id
+                # A final batch report from a paused scan is not the whole scope.
+                if (
+                    self.job.progress.total is not None
+                    and self.job.progress.done >= self.job.progress.total
+                ):
+                    self.job.progress.set_total(None)
                 self._window.status_label.setText(
                     f"Scan paused after {_result_files_seen(result):,} files · Continue scans "
                     "the rest"
@@ -400,7 +445,16 @@ class ScanController(JobController):
                 self._window._user_settings.automatic_fingerprinting
                 and not self._window._automatic_processing_after_scan
             )
-            self._window.status_label.setText("Scan complete")
+            empty = isinstance(result, ScanResult) and not result.files_seen
+            away = isinstance(result, ScanResult) and bool(result.unavailable_roots)
+            warning = (
+                words.LIBRARY_SCAN_UNAVAILABLE()
+                if away
+                else words.LIBRARY_SCAN_EMPTY()
+                if empty
+                else ""
+            )
+            self._window.status_label.setText(warning or "Scan complete")
             self._window.tools_wiring.queue_checkup_refresh()
             if (
                 self._window._user_settings.duplicate_copies_compare_after_scan
@@ -408,11 +462,15 @@ class ScanController(JobController):
             ):
                 self._window.lazy_pages.ensure(Workspace.DUPLICATES)
                 self._window.duplicates_controller.refresh_after_scan()
+            from beatneat.ui import messages_full_auto as auto
+
             errors = getattr(result, "errors", 0)
             self._window.shell.announce(
-                f"Scanned {plural(_result_files_seen(result), 'file')}.",
-                f"{plural(errors, 'file')} could not be read; Library lists them."
+                warning or f"Scanned {plural(_result_files_seen(result), 'file')}.",
+                auto.READ_ERRORS(n=f"{errors:,}")
                 if isinstance(errors, int) and errors
+                else words.ACTIVITY_SCAN_DONE(n=_result_files_seen(result))
+                if away or empty
                 else "Library shows what changed.",
                 view=self._window.shell.view_workspace(Workspace.LIBRARY),
                 job=self.job.thread,
@@ -429,8 +487,10 @@ class ScanController(JobController):
     def _on_scan_failed(self, message: str) -> None:
         """Restore UI controls after worker failure without blocking the user."""
         self._scan_eta_timer.stop()
+        self._stop_count()
         self._window._set_scanning_state(False)
         self._window._automatic_processing_after_scan = False
+        self.job.notify_failure(self._window)
         self._window.status_label.setText("Scan failed")
         self._window.status_label.setToolTip(safe_status_error(message))
         self._window.inventory_model.reload()
@@ -466,62 +526,94 @@ class ScanController(JobController):
         scope_label: str,
         selected_files: tuple[Path, ...],
         initial_files_seen: int = 0,
+        scope: OperationScope | None = None,
+        saved_scope: object = None,
     ) -> None:
-        """Show a history-seeded, continuously counting-down scan estimate."""
-
-        self.job.started_at = time.monotonic()
+        """Use the user's scope, never the size of a different or partly scanned library."""
+        self._stop_count()
+        self._scan_phase = "reading"
+        self.job.unit = "files"
         self._scan_files_seen = max(0, initial_files_seen)
         self._scan_scope_label = scope_label
-        self._scan_total_is_exact = bool(selected_files)
-        with self._window._session_factory() as session:
-            inventory_total = InventoryRepository(session).count()
-        self._scan_action_label = (
-            "Rescanning" if inventory_total > 0 or initial_files_seen > 0 else "Scanning"
-        )
-        self.job.total = max(
-            self._scan_files_seen,
-            len(selected_files) if selected_files else inventory_total,
-        )
-        self.job.historical_seconds_per_item = self._historical_scan_seconds_per_item()
-        total, carried = self.job.total, self._continue_carried
-        if carried and self.job.progress.total is not None:
-            # Continue: the scan goes on over the whole scope it started with.
-            total = max(total, self.job.progress.total)
+        self._scan_file = ""
+        self._scan_total_is_exact = bool(selected_files) and not (scope and scope.roots)
+        self._scan_action_label = "Rescanning" if initial_files_seen else "Scanning"
+        total = len(selected_files) if self._scan_total_is_exact else None
         self.job.begin(total, done=self._scan_files_seen)
-        self.job.total = total
-        self._window.progress_bar.setRange(0, max(1, self.job.total))
-        self._window.progress_bar.setValue(
-            min(self._scan_files_seen, self._window.progress_bar.maximum())
-        )
+        self.job.progress.report(msg.SCAN_READING())
+        if total is None and (scope is not None or saved_scope is not None):
+            self._count_files(scope, saved_scope, self._scan_files_seen)
         self._window.progress_bar.show()
         self._update_scan_eta()
         self._scan_eta_timer.start()
 
+    def _count_files(self, scope: OperationScope | None, saved_scope: object, prior: int) -> None:
+        """Count names in a streaming background walk. Never use it to select files to scan."""
+        stop = self._count_stop = ScanCancellationToken()
+        hidden = self._window._user_settings.scan_hidden_folders
+
+        def count(_progress: object) -> int:
+            selected = scope if scope is not None else _operation_scope_from_snapshot(saved_scope)
+            entries = discover_media_entries(
+                selected, cancellation_token=stop, include_hidden_folders=hidden
+            )
+            # A resumed scan re-walks the scope, adding reads to the previous job count.
+            return prior + sum(1 for _ in entries)
+
+        def start() -> None:
+            if self._count_stop is stop and not self._counter.start("count", count):
+                self._count_stop = None
+
+        # Don't walk short scans twice.
+        QTimer.singleShot(750, self._window, start)
+
+    def _stop_count(self) -> None:
+        if self._count_stop is not None:
+            self._count_stop.request_cancel()
+            self._count_stop = None
+            self._counter.discard()
+
+    @Slot(str, object)
+    def _counted(self, _phase: str, total: object) -> None:
+        if self._count_stop is None:
+            return
+        self._count_stop = None
+        if isinstance(total, int) and total > self._scan_files_seen:
+            self.job.total = total
+        self._update_scan_eta()
+
     @Slot()
     def _update_scan_eta(self) -> None:
-        minimum_total = (
-            self._scan_files_seen if self._scan_total_is_exact else self._scan_files_seen + 1
-        )
-        total = max(minimum_total, self.job.total)
-        self.job.advance(self._scan_files_seen, total)
-        eta = batch_eta_label(
-            started_at=self.job.started_at,
-            completed=self._scan_files_seen,
-            total=total,
-            historical_seconds_per_unit=self.job.historical_seconds_per_item,
-        )
+        if self._scan_phase != "reading":
+            step = self.job.progress
+            bar = self._window.progress_bar
+            set_counted_progress(bar, step.done, step.total, live=True)
+            bar.setFormat("%p%")
+            self._window.status_label.setText(self.job.line())
+            return
+        total = self.job.total
+        self.job.advance(self._scan_files_seen, total or None)
+        current = f" · {self.job.progress.current}"
+        if not total:
+            self._window.progress_bar.setRange(0, 0)
+            files = words.LIBRARY_SCAN_SEEN(n=self._scan_files_seen)
+            counting = f" · {words.LIBRARY_SCAN_COUNTING()}" if self._count_stop else ""
+            self._window.status_label.setText(
+                f"{self._scan_action_label} {self._scan_scope_label} · {files}{current}{counting}"
+            )
+            return
+        eta = measured_time_left(self.job.progress)
         approximate = "" if self._scan_total_is_exact else "~"
-        self._window.progress_bar.setMaximum(max(1, total))
-        self._window.progress_bar.setValue(min(self._scan_files_seen, total))
+        if self._scan_files_seen >= total:
+            eta = msg.SCAN_READING()
+            current = f" · {self._scan_file}" if self._scan_file else ""
+        set_counted_progress(self._window.progress_bar, self._scan_files_seen, total, live=True)
         self._window.progress_bar.setFormat(f"%p% · {eta}")
         self._window.status_label.setText(
             f"{self._scan_action_label} {self._scan_scope_label} · {self._scan_files_seen:,} / "
-            f"{approximate}{total:,} files · {eta}"
+            f"{approximate}{total:,} files · {eta}{current}"
         )
-        self._window.status_label.setToolTip(
-            "Time remaining uses recent completed scans and recalibrates as this scan advances. "
-            "The file count is approximate when scanning folders because new files may be found."
-        )
+        self._window.status_label.setToolTip(timing.SCAN())
 
     def _historical_scan_seconds_per_item(self) -> float | None:
         """Return a robust per-file duration from recent successful scan jobs."""

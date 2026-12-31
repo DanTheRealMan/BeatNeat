@@ -88,7 +88,9 @@ def test_the_card_keeps_room_for_its_words_beside_its_buttons(
     assert label.height() >= label.heightForWidth(label.width()), "and shows all of them"
     assert card.minimumSizeHint().width() <= 640, "the page is never wider than its window"
     inside = card.rect()
-    for button in card.findChildren(QPushButton):
+    shown = [button for button in card.findChildren(QPushButton) if button.isVisible()]
+    assert len(shown) == 4  # both of the result's, its log and Dismiss
+    for button in shown:
         place = QRect(button.mapTo(card, QPoint(0, 0)), button.size())
         assert inside.contains(place) and button.width() >= button.sizeHint().width()
 

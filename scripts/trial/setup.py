@@ -26,10 +26,20 @@ from scripts.trial import checklist, isolation, lock, low_rights, reset, start
 
 CONFIGURATION: Final = "trial.json"
 START: Final = "Start trial.cmd"
+FIRST: Final = "First start.cmd"
 RESET: Final = "Reset trial.cmd"
 CHECKLIST: Final = "Checklist.html"
 _OURS: Final = frozenset(
-    {CONFIGURATION, START, RESET, CHECKLIST, start.DATA, reset.PRISTINE, "outside-the-trial.txt"}
+    {
+        CONFIGURATION,
+        START,
+        FIRST,
+        RESET,
+        CHECKLIST,
+        start.DATA,
+        reset.PRISTINE,
+        "outside-the-trial.txt",
+    }
 )
 _COMMAND: Final = """@echo off
 rem {what}
@@ -68,13 +78,15 @@ def check_place(folder: Path) -> None:
             raise ValueError(f"{folder} is not a trial folder.")
 
 
-def write_files(folder: Path, worktree: Path, *, low: bool) -> None:
+def write_files(folder: Path, worktree: Path, *, low: bool, empty: bool = False) -> None:
     kit = kit_of(worktree)
     windowed = start.python_beside(python_of(worktree), console=False)
     configuration = {"worktree": str(worktree), "low_rights": low}
+    if empty:
+        configuration["empty"] = True
     texts = {
         CONFIGURATION: json.dumps(configuration, indent=2) + "\n",
-        START: _COMMAND.format(
+        (FIRST if empty else START): _COMMAND.format(
             what="Opens the trial copy of BeatNeat, with made-up music and made-up servers.",
             python=windowed,
             file=kit / "start.py",
@@ -91,13 +103,13 @@ def write_files(folder: Path, worktree: Path, *, low: bool) -> None:
     (folder / CHECKLIST).write_text(checklist.page(), encoding="utf-8", newline="\n")
 
 
-def build(folder: Path, worktree: Path, *, low: bool) -> None:
+def build(folder: Path, worktree: Path, *, low: bool, empty: bool = False) -> None:
     """Make the demo library, its database, the servers' libraries and the copy to go back to."""
 
     data = folder / start.DATA
     folder.mkdir(parents=True, exist_ok=True)
     # First, so that a setup that stops halfway can be repeated here.
-    write_files(folder, worktree, low=low)
+    write_files(folder, worktree, low=low, empty=empty)
     data.mkdir(exist_ok=True)
     with lock.held(data):
         (data / start.UNFINISHED).touch()
@@ -109,7 +121,7 @@ def build(folder: Path, worktree: Path, *, low: bool) -> None:
             low_rights.mark_folder(data)
         code = start.run_inside(
             folder,
-            start.program("demo_database.py", console=True),
+            start.program("demo_database.py", console=True) + (["--empty"] if empty else []),
             worktree=worktree,
             low=low,
         )
@@ -136,6 +148,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         action="store_true",
         help="without Windows' own wall (low rights); the program's own walls stay",
     )
+    reader.add_argument(
+        "--empty", action="store_true", help="Make the songs but leave scanning to the first start."
+    )
     chosen = reader.parse_args(arguments)
     folder, worktree = (Path(os.path.abspath(p)) for p in (chosen.to, chosen.worktree))
     low = sys.platform == "win32" and not chosen.usual_rights
@@ -146,8 +161,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
         own = start.python_beside(Path(sys.executable), console=True)
         if not (os.path.samefile(python, own) and os.path.samefile(kit, isolation.KIT)):
             # The trial's programs run with the Python that starts them: that worktree's own.
-            return start.again_with(python, kit / "setup.py", folder, worktree, low)
-        build(folder, worktree, low=low)
+            return start.again_with(
+                python, kit / "setup.py", folder, worktree, low, empty=chosen.empty
+            )
+        build(folder, worktree, low=low, empty=chosen.empty)
     except (ValueError, OSError, RuntimeError) as problem:
         print(f"The trial was not set up. {problem}", file=sys.stderr)
         return 1

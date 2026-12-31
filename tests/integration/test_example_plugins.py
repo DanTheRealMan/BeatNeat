@@ -32,7 +32,6 @@ from mutagen.id3 import ID3, TALB, TCOM, TDRC, TIT2, TPE1, TPE2, TPUB, TRCK
 from tests.plugin_fixtures import COMPONENT
 from tests.plugin_native import NativeRuntime
 
-from beatneat.application import plugin_broker
 from beatneat.application.plugin_author import pack
 from beatneat.application.plugin_runs import PluginRun, read_outputs
 from beatneat.application.plugin_service import PluginService
@@ -43,6 +42,7 @@ from beatneat.audio.id3_reader import inspect_mp3
 from beatneat.automation.service import AutomationService
 from beatneat.db.plugin_repository import PluginRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
+from beatneat.providers import outgoing
 from beatneat.providers.http import HttpRequest, HttpResponse
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -244,7 +244,7 @@ def no_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             raise AssertionError("a test made a real network transport")
 
-    monkeypatch.setattr(plugin_broker, "UrllibTransport", Refused)
+    monkeypatch.setattr(outgoing, "UrllibTransport", Refused)
 
 
 @contextmanager

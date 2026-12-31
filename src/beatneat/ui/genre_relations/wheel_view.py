@@ -43,6 +43,7 @@ from beatneat.ui.genre_relations.base import (
 from beatneat.ui.genre_relations.models import (
     GenreGraph,
     RelationSelection,
+    Subgenre,
     counted,
     default_kinds,
 )
@@ -63,6 +64,7 @@ from beatneat.ui.genre_relations.wheel_layout import (
     capacity_for,
     plan_wheel,
     point_at,
+    spoke_key,
 )
 
 VIEW: Final = "wheel"
@@ -148,6 +150,7 @@ class GenreWheelView(RelationView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._graph: GenreGraph | None = None
+        self._subgenres: dict[str, Subgenre] = {}
         self._kinds: frozenset[str] | None = None
         self._capacity = 0
         self._centre = QPointF()
@@ -164,10 +167,11 @@ class GenreWheelView(RelationView):
 
     # ---- data -----------------------------------------------------------------------------------
     def set_data(self, graph: GenreGraph | None) -> None:
+        if graph is not None and graph is self._graph and self._plan is not None:
+            return
+        self._reset_figure()
         self._graph = graph
-        self._selected = None
-        self._hover = None
-        self._focus_key = None
+        self._subgenres = {spoke_key(s.name): s for s in graph.subgenres} if graph else {}
         self._capacity = self._wanted_capacity()
         self._request_layout()
 
@@ -307,6 +311,16 @@ class GenreWheelView(RelationView):
         return set(arc.spokes) if arc is not None else set()
 
     def _selection_for(self, key: str) -> RelationSelection | None:
+        # An individual table row stays selectable even when its spoke is folded into More.
+        subgenre = self._subgenres.get(key)
+        if subgenre is not None:
+            if subgenre.query is None:
+                return None
+            return RelationSelection(
+                VIEW, key, "subgenre", subgenre.name, subgenre.tracks, subgenre.query
+            )
+        if self.wheel_plan() is None:
+            return None
         spoke = self._spokes.get(key)
         if spoke is not None:
             if spoke.query is None:
@@ -396,12 +410,6 @@ class GenreWheelView(RelationView):
         graph = self._graph
         if graph is None:
             return [], [], []
-        plan = self.wheel_plan()
-        owner: dict[str, str] = {}
-        if plan is not None:
-            for spoke in plan.spokes:
-                for member in spoke.members:
-                    owner[member] = spoke.key
         links: dict[str, int] = defaultdict(int)
         for link in graph.links:
             links[link.source] += 1
@@ -422,7 +430,7 @@ class GenreWheelView(RelationView):
                     ", ".join(subgenre.top_artists[:3]),
                 ]
             )
-            keys.append(owner.get(subgenre.name, ""))
+            keys.append(spoke_key(subgenre.name))
         return headers, rows, keys
 
     def spoke_label_rects(self) -> dict[str, QPainterPath]:

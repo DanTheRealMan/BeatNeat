@@ -308,6 +308,33 @@ def test_first_song_get_tool_is_separate_from_website_and_saved_at_finish(
     assert window._user_settings.fingerprint_executable == chosen
 
 
+def test_setup_suggests_undo_outside_music_and_allows_opting_out(
+    window, music, tmp_path, monkeypatch
+):
+    monkeypatch.setattr("beatneat.ui.removal_recovery.volume_roots", lambda _: [tmp_path])
+    dialog = _open_setup(window, music)
+    dialog.next_button.click()
+    _button(dialog, "firstRunAddFolderButton").click()
+    dialog.next_button.click()
+    dialog._environment = first_run.replace(dialog._environment, fpcalc_detail="x" * 240)
+    dialog._fpcalc_available = True
+    dialog._show_fpcalc_status()
+    QApplication.processEvents()
+    scroll = dialog.findChild(QScrollArea, "firstRunIdentificationScroll")
+    assert scroll.widget().width() <= scroll.viewport().width()
+    dialog.summary_button.click()
+    choice = dialog.plan().undo_folder
+    assert choice and choice == suggest_recovery_folder([music], [music])
+    assert not choice.exists()
+    assert dialog.scan_checkbox.isChecked()
+    dialog.scan_checkbox.setChecked(False)
+    dialog.recovery_edit.clear()
+    dialog.go_back()
+    dialog.summary_button.click()
+    assert dialog.plan().undo_folder is None
+    assert not dialog.scan_checkbox.isChecked()
+
+
 def test_setup_saves_only_an_explicit_recovery_choice(
     window: MainWindow,
     session_factory: SessionFactory,
@@ -404,7 +431,8 @@ def test_the_setup_walks_six_steps_and_saves_without_touching_the_library(
     )
     assert "Plex: not used." in summary.text()
     scan_now = dialog.findChild(QCheckBox, "firstRunScanNowCheckBox")
-    assert scan_now is not None and scan_now.isEnabled() and not scan_now.isChecked()
+    assert scan_now is not None and scan_now.isEnabled() and scan_now.isChecked()
+    scan_now.setChecked(False)
 
     _button(dialog, "firstRunFinishButton").click()
 
@@ -452,9 +480,40 @@ def test_finish_and_take_the_tour_offers_the_tour_and_a_chosen_scan(
     tour = window.guidance.tour
     qtbot.waitUntil(lambda: tour.running)
     assert scans == ["scan"]
+    assert 2 <= tour.total <= 7
+    tour.next()
+    tour.skip()
+    window.home_workspace.tour_button.click()
+    tour.offer.resume_button.click()
+    assert tour.position == 1 and tour.total <= 7
+    while tour.position + 1 < tour.total:
+        tour.next()
+    assert tour.current_step.key == "home"
+    tour.next()
+    window.guidance.request_tour()
+    assert tour.total > 7
     assert tour.current_step is not None and tour.current_step.key == "navigation"
     assert tour.popover.count.text() == f"Step 1 of {tour.total}"
     assert stored == []
+
+
+def test_welcome_and_direct_summary_skip_building_the_optional_assistant(
+    window: MainWindow,
+) -> None:
+    dialog = _open_setup(window)
+    assert dialog.findChild(first_run.AssistantStep) is None
+    dialog.go_next()
+    dialog.go_next()
+    dialog.summary_button.click()
+    assert dialog.page_index == 5
+    assert dialog.plan().assistant is None
+    assert dialog.findChild(first_run.AssistantStep) is None
+    dialog.go_back()
+    dialog.go_next()
+    dialog.go_next()
+    assert dialog.page_index == 4
+    assert dialog.findChild(first_run.AssistantStep) is dialog.assistant_step
+    dialog.reject()
 
 
 def test_the_setup_opens_by_itself_only_on_a_first_install(qtbot: Any, window: MainWindow) -> None:
@@ -754,3 +813,18 @@ def test_the_plan_is_applied_secrets_first_then_settings_then_folders(tmp_path: 
     )
     assert refused.changed == ()
     assert refused.problems[0].startswith("Settings were not saved")
+
+
+def test_saved_account_does_not_claim_online_access_when_lookups_are_off(
+    window: MainWindow,
+) -> None:
+    dialog = _open_setup(window)
+    dialog.online_checkbox.setChecked(False)
+    dialog.account_connected()
+    assert "off" in dialog.connection_status.text().lower()
+    dialog.online_checkbox.setChecked(True)
+    dialog.acoustid_checkbox.setChecked(True)
+    assert dialog.connection_status.text() == "Connected to AcoustID."
+    dialog.acoustid_checkbox.setChecked(False)
+    assert "off" in dialog.connection_status.text().lower()
+    dialog.reject()

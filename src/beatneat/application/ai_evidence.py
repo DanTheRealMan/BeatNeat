@@ -51,6 +51,7 @@ from beatneat.domain.ai_evidence import (
 )
 from beatneat.domain.ai_models import DEFAULT_MODELS
 from beatneat.domain.assistant import local_endpoint_problem, provider_label
+from beatneat.domain.outgoing_text import shareable_folders
 from beatneat.domain.why import WhySource
 
 REPORT_KIND: Final = "ai_research_report"
@@ -429,6 +430,7 @@ def identity_of(row: TrackRow, sends: ReportSends) -> DossierTrack:
 
     path = PureWindowsPath(row.path)
     folders = tuple(part for part in (path.parent.name, path.parent.parent.name) if part)
+    shareable = shareable_folders(path)
     return DossierTrack(
         artist=row.artist or "",
         title=row.title or "",
@@ -439,6 +441,7 @@ def identity_of(row: TrackRow, sends: ReportSends) -> DossierTrack:
         track_number=row.track_number,
         file_name=path.stem if sends == "tags_and_names" else "",
         folders=folders if sends == "tags_and_names" else (),
+        withheld=tuple(name for name in folders if name not in shareable),
     )
 
 

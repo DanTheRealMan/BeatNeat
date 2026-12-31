@@ -5,7 +5,6 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QScrollArea
 from tests.unit.automation.test_changed_files import replace, song
 
 from beatneat.application import comparison_reader
@@ -15,7 +14,7 @@ from beatneat.platform_paths import AppPaths
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY, tool_steps
-from beatneat.ui.tool_run import STEP_CHOOSE, STEP_RESULTS
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
 
 
 @pytest.mark.parametrize(
@@ -35,7 +34,6 @@ def test_each_busy_command_explains_why_it_cannot_start(qtbot, monkeypatch, stat
 
     form = ChangedFilesPage(unexpected)
     qtbot.addWidget(form)
-    form.status.hide()
     with monkeypatch.context() as patch:
         patch.setattr(form, "_save_path", unexpected)
         patch.setattr(form.job, "start", unexpected)
@@ -46,9 +44,9 @@ def test_each_busy_command_explains_why_it_cannot_start(qtbot, monkeypatch, stat
             form._export()
         else:
             form._loading = state == "loading"
-            form._start(remember=False)
-        assert form.status.text() == answer
-        assert not form.status.isHidden()
+            form._start(remember=True)
+        assert form.outcome.message_label.text() == answer
+        assert not form.outcome.isHidden()
     form.shutdown()
 
 
@@ -61,7 +59,7 @@ def test_library_scope_and_changed_results_from_tools(qtbot, tmp_path, monkeypat
     help_section = next(
         section for section in DOCUMENTATION_SECTIONS if section.section_id == entry.help_topic
     )
-    assert "Remember these files" in str(help_section)
+    assert "First record" in str(help_section)
     assert (
         "If BeatNeat changes a song during the check, the next check shows its new state."
         in str(help_section)
@@ -87,107 +85,128 @@ def test_library_scope_and_changed_results_from_tools(qtbot, tmp_path, monkeypat
         window.show()
         window.tools_wiring.open_tool("changed_files")
         assert window.navigation.currentRow() == Workspace.TOOLS
-        form = window._changed_files_page.form
-        qtbot.waitUntil(lambda: form.remember.isEnabled(), timeout=15000)
+        form = window._changed_files_page
+        check, found = form.check_button, form.summary.headline_label
+        qtbot.waitUntil(check.isEnabled, timeout=15000)
         assert not reads
-        assert form.steps.current == STEP_CHOOSE
+        assert form.header.title_label.text() == "Files that changed by themselves"
+        assert [chip.text() for chip in form.header.touches.chips] == [
+            "Changes BeatNeat's records only"
+        ]
+        assert form.steps.current == PAGE_SCOPE
         assert form.speed.currentData() == "gentle"
-        assert form.hours.value() == 0
-        assert form.remember.property("kind") == "primary"
-        assert "read your files once" in form.intro.text()
-        assert not form.table.isVisible()
-        assert not form.compare.isEnabled()
-        assert "earlier record" in form.compare.toolTip()
-        assert form.coverage.text() == "Not remembered yet: 2 files."
+        assert form.hours.value() == 0 and form.hours.text() == "No limit"
+        # One button checks: what has a record is compared, the rest gets its first record.
+        assert check.text() == "Check 2 files" and check.property("kind") == "primary"
+        assert form.coverage.text() == "Records for 0 of 2 files"
+        assert "read your files once" in form.coverage_note.text()
+        assert form.with_record.title.text() == "0 files have a record"
+        assert form.without_record.title.text() == "2 files have none yet"
+        assert "your music is only read" in form.summary.note_label.text()
+        assert not form.table.isVisible() and not form.filters.isVisible()
+        assert not form.bar.isVisible()
         assert form.folder.count() == 3
         form.folder.setCurrentIndex(form.folder.findData(str(a.parent)))
-        qtbot.waitUntil(lambda: form.remember.isEnabled())
-        qtbot.mouseClick(form.remember, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(lambda: check.isEnabled() and check.text() == "Check 1 file")
+        qtbot.mouseClick(check, Qt.MouseButton.LeftButton)
         qtbot.waitUntil(lambda: form.model.rowCount() == 1, timeout=15000)
         assert reads == [a]
+        assert form.chips.value() == "remembered"
         assert form.model.item(0, 0).text() == "Remembered for next time"
-        assert form.compare.isEnabled()
-        assert form.compare.property("kind") == "primary"
-        assert form.headline.text() != "No file changed by itself."
-        assert form.coverage.text() == "Can compare: 1 whole file."
-        form.compare.click()
+        assert found.text() == "Remembered 1 file for next time."
+        assert form.summary.note_label.text().endswith("Records for 1 of 1 file")
+        assert not form.records.isVisible() and not form.tiles.isVisible()
+        qtbot.waitUntil(check.isEnabled)
+        check.click()
         qtbot.waitUntil(
-            lambda: form.headline.text() == "No file changed by itself. 1 file was compared.",
+            lambda: found.text() == "No file changed by itself. 1 file was compared.",
             timeout=15000,
         )
-        assert not form.filter.isVisible() and not form.table.isVisible()
-        assert form.everything.isVisible()
-        form.everything.click()
+        assert form.steps.current == PAGE_REVIEW
+        assert not form.table.isVisible()
+        assert form.list_note.text() == "No checked file needs a look."
+        form.chips.buttons["everything"].click()
         qtbot.waitUntil(lambda: form.model.rowCount() == 1)
         assert form.model.item(0, 0).text() == "The file matches"
+        assert form.why.decide.isHidden() and form.why.trust.isHidden()
         replace(a, b"other")
-        qtbot.mouseClick(form.compare, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(check.isEnabled)
+        qtbot.mouseClick(check, Qt.MouseButton.LeftButton)
         qtbot.waitUntil(
             lambda: (
                 form.model.rowCount() == 1 and form.model.item(0, 0).text() == "Changed by itself"
             ),
             timeout=15000,
         )
-        assert str(a) in form.detail.text()
-        assert form.backup.isVisible()
+        assert form.why.path.toolTip() == str(a) or str(a) in form.why.path.accessibleName()
         assert not form.model.item(0, 0).icon().isNull()
-        assert form.headline.text().startswith("1 file changed by itself")
-        assert form.model.item(0, 4).text() == str(a.parent.relative_to(a.parent.parent.parent))
-        assert form.filter.currentData() == "needs_look"
-        assert [form.filter.itemText(i) for i in range(form.filter.count())] == [
-            "Needs a look (1)",
-            "Saved since then (0)",
-            "Unchanged (0)",
-            "Could not be read (0)",
-            "Everything (1)",
-        ]
+        assert found.text().startswith("1 file changed by itself")
+        assert form.model.item(0, 2).text() == str(a.parent.relative_to(a.parent.parent.parent))
+        assert form.chips.value() == "needs_look"
+        assert {key: form.chips.count(key) for key in form.chips.buttons} == {
+            "needs_look": 1,
+            "sound_not_compared": 0,
+            "saved_since": 0,
+            "unchanged": 0,
+            "remembered": 0,
+            "could_not_read": 0,
+            "everything": 1,
+        }
         shown = []
         monkeypatch.setattr(form, "_open_folder", shown.append)
-        form.reveal.click()
+        form.why.buttons[0].click()
         assert shown == [a.parent]
         copied = []
         monkeypatch.setattr(form, "_copy_text", copied.append)
-        form.copy.click()
+        form.why.buttons[1].click()
         assert copied == [str(a)]
         target = tmp_path / "changed.csv"
         monkeypatch.setattr(form, "_save_path", lambda: target)
+        qtbot.waitUntil(form.export.isEnabled)
         form.export.click()
-        # The CSV can exist before the worker has handed control back to Compare.
-        qtbot.waitUntil(lambda: target.exists() and form.compare.isEnabled(), timeout=15000)
+        # The CSV can exist before the worker has handed control back to the check.
+        qtbot.waitUntil(lambda: target.exists() and check.isEnabled(), timeout=15000)
         assert str(a) in target.read_text(encoding="utf-8-sig")
-        assert form.accept.isVisible() and "selected files" in form.accept.text()
+        assert form.outcome.message_label.text() == "Saved the list."
+        assert form.accept.isVisible() and form.accept.text() == "Use this file from now on…"
         # A normal tag save can be accepted only after the original finding
         # was resolved. Restore and compare the exact earlier bytes first.
         a.write_bytes(b"music")
-        qtbot.mouseClick(form.compare, Qt.MouseButton.LeftButton)
+        qtbot.mouseClick(check, Qt.MouseButton.LeftButton)
         qtbot.waitUntil(
-            lambda: form.headline.text() == "No file changed by itself. 1 file was compared.",
+            lambda: found.text() == "No file changed by itself. 1 file was compared.",
             timeout=15000,
         )
         a.write_bytes(b"musicTAG" + bytes(125))
-        qtbot.mouseClick(form.compare, Qt.MouseButton.LeftButton)
-        qtbot.waitUntil(lambda: form.filter.itemText(1) == "Saved since then (1)", timeout=15000)
-        assert form.headline.text() == "No file changed by itself."
-        form.filter.setCurrentIndex(1)
-        qtbot.waitUntil(lambda: form.accept.isVisible(), timeout=15000)
-        assert (
+        qtbot.waitUntil(check.isEnabled)
+        qtbot.mouseClick(check, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(lambda: form.chips.count("saved_since") == 1, timeout=15000)
+        assert found.text() == "No file changed by itself."
+        form.chips.buttons["saved_since"].click()
+        qtbot.waitUntil(lambda: form.accept.isVisible() and form.accept.isEnabled(), timeout=15000)
+        assert form.why.text.text() == (
             "Only the tags or the cover changed. That is normal after a save. "
             "BeatNeat can't tell a damaged tag from a changed one."
-        ) in form.detail.text()
-        monkeypatch.setattr(form, "_confirm", lambda: False)
+        )
+        monkeypatch.setattr(form, "_confirm", lambda _row: False)
         form.accept.click()
         assert not form.job.active
-        monkeypatch.setattr(form, "_confirm", lambda: True)
+        monkeypatch.setattr(form, "_confirm", lambda _row: True)
         form.accept.click()
-        qtbot.waitUntil(lambda: form.compare.isEnabled(), timeout=15000)
-        form.filter.setCurrentIndex(1)
+        # The chip stays: its files show the new record.
         qtbot.waitUntil(
             lambda: (
                 form.model.rowCount() == 1 and form.model.item(0, 0).text() == "New record accepted"
             ),
             timeout=15000,
         )
+        assert form.chips.value() == "saved_since"
+        assert form.outcome.message_label.text() == ("BeatNeat uses 1 present file from now on.")
         assert a.read_bytes() == b"musicTAG" + bytes(125)
+        opened_tools = []
+        monkeypatch.setattr(window.tools_wiring, "open_tool", opened_tools.append)
+        form.why.decide.button.click()
+        assert opened_tools == ["backup_compare"]
         window.close()
 
         # A fresh form can load saved results without a locally started job.
@@ -197,10 +216,9 @@ def test_library_scope_and_changed_results_from_tools(qtbot, tmp_path, monkeypat
         qtbot.addWidget(opened)
         opened.show()
         try:
-            qtbot.waitUntil(lambda: opened.steps.current == STEP_RESULTS)
-            assert opened.filter.currentData() == "needs_look"
+            qtbot.waitUntil(lambda: opened.steps.current == PAGE_REVIEW)
+            assert opened.chips.value() == "needs_look"
             assert not opened.model.rowCount()
-            assert opened.steps.current == STEP_RESULTS
         finally:
             opened.shutdown()
 
@@ -213,7 +231,6 @@ def test_controls_are_named_and_opening_a_paused_run_only_follows_it(
 
     from beatneat.automation import changed_files
     from beatneat.ui.changed_files_page import ChangedFilesPage
-    from beatneat.ui.tool_form_page import ToolFormPage
 
     with closing(AutomationService.open(AppPaths.from_base(tmp_path))) as service:
         service.paths.data_dir.joinpath("Music").mkdir()
@@ -241,34 +258,35 @@ def test_controls_are_named_and_opening_a_paused_run_only_follows_it(
         monkeypatch.setattr(comparison_reader, "read_file", observe)
         with using_catalog(load_catalog(language)):
             form = ChangedFilesPage(lambda: service)
-            shell = ToolFormPage(
-                "Files that changed by themselves", "audio-integrity", form, indicator=form.steps
-            )
-            qtbot.addWidget(shell)
-            shell.resize(575, 600)
-            shell.show()
+            qtbot.addWidget(form)
+            form.resize(575, 600)
+            form.show()
             try:
+                line = form.run_line
                 qtbot.waitUntil(lambda: form.job.can_continue, timeout=10000)
+                qtbot.waitUntil(line.isVisible)
                 assert not seen.is_set()
-                assert form.pause.isEnabled()
+                # One Continue while paused, and no second way to start.
+                assert line.continue_button.isEnabled() and not line.pause_button.isVisible()
+                assert not form.summary.isVisible()
+                assert form.steps.current == PAGE_CHECK and form.steps.stopped
                 assert form.folder.accessibleName() and form.speed.accessibleName()
                 assert form.hours.accessibleName() and form.table.accessibleName()
-                if language != "en":
-                    assert form.remember.text() != "Remember these files"
-                form.pause.click()
+                if language == "en":
+                    assert line.title_label.text() == "Paused after 0 of 1 file"
+                line.continue_button.click()
                 qtbot.waitUntil(lambda: form.model.rowCount() == 1, timeout=10000)
                 assert seen.is_set()
-                scroll = shell.findChild(QScrollArea, "toolRunScroll")
-                assert not scroll.horizontalScrollBar().maximum()
-                assert form.table.columnWidth(1) >= 165
-                assert form.model.item(0, 3).text() in form.detail.text()
+                assert not form.page_scroll.horizontalScrollBar().maximum()
+                assert form.table.columnWidth(form.table.FILE) >= 100
+                assert form.why.facts.pairs
             finally:
                 form.shutdown()
 
 
 def test_no_all_clear_for_partial_or_unreadable_results():
     from beatneat.ui import review_messages as words
-    from beatneat.ui.changed_files_page import _headline
+    from beatneat.ui.changed_files_results import headline, review_fact
     from beatneat.ui.home_decisions import duration_text
 
     assert words.CHANGED_ETA(time=duration_text(60)) == "about 1 min left"
@@ -276,26 +294,61 @@ def test_no_all_clear_for_partial_or_unreadable_results():
     totals = {
         "groups": {"everything": 11, "could_not_read": 0, "saved_since": 1, "unchanged": 8},
         "total": 11,
-        "counts": {"different": 1, "sound": 1, "saved": 1, "same": 8},
+        "counts": {"different": 1, "sound": 1, "tags": 1, "same": 8},
     }
-    assert _headline(totals, True) == (
-        "2 files changed by themselves  ·  1 was saved since then  ·  8 unchanged"
+    assert headline(totals, True) == (
+        "2 files changed by themselves · 1 was saved since then · 8 unchanged"
     )
     totals["counts"] = {"same": 11}
     totals["groups"].update(saved_since=0, unchanged=11)
-    assert _headline(totals, True) == "No file changed by itself. All 11 were compared."
-    assert _headline(totals, False) == "Some files could not be compared."
-    for issue in ("conflict", "uncovered", "unreadable", "missing", "unstable"):
+    assert headline(totals, True) == "No file changed by itself. All 11 were compared."
+    assert headline(totals, False) == "The latest check did not end · 11 unchanged"
+    totals["groups"]["unchanged"] = 10
+    for issue, expected in (
+        ("conflict", "1 file needs a look"),
+        ("uncovered", "1 not checked"),
+        ("unreadable", "1 could not be read"),
+        ("unstable", "1 file changed during the check"),
+        ("audio_unknown", "The sound of 1 file could not be compared"),
+        ("saved", "The sound of 1 saved file was not compared"),
+        ("missing", "1 file is missing"),
+    ):
         totals["counts"] = {"same": 10, issue: 1}
-        totals["groups"]["could_not_read"] = int(issue not in ("uncovered", "conflict"))
-        assert _headline(totals, True) == "Some files could not be compared."
+        assert headline(totals, True) == f"{expected} · 10 unchanged"
+        # A first record beside it doesn't turn that into an all-clear.
+        totals["counts"]["remembered"] = 2
+        said = headline(totals, True)
+        assert "No file changed" not in said and expected in said
+    # A file that no check has reached yet.
+    totals["counts"] = {"same": 10}
+    totals["groups"]["everything"] = 10
+    assert headline(totals, True) == "1 not checked · 10 unchanged"
+    totals["groups"]["everything"] = 11
+    totals["counts"] = {"same": 8, "remembered": 3}
+    totals["groups"].update(could_not_read=0, unchanged=8)
+    assert headline(totals, True) == (
+        "No file changed by itself. Remembered 3 files for next time."
+    )
+    totals["counts"] = {"remembered": 11}
+    totals["groups"].update(unchanged=0)
+    assert headline(totals, True) == "Remembered 11 files for next time."
+    # 0.9.10: files the last scan could not reach are in no other number.
+    away = {**totals, "out_of_reach_count": 3, "gone_count": 2}
+    assert headline(away, True) == "Remembered 11 files for next time. 3 could not be reached"
+    away["counts"], away["groups"] = {"same": 11}, {**totals["groups"], "unchanged": 11}
+    assert headline(away, True) == "3 could not be reached · 11 unchanged"
+    assert review_fact(away, True) == "3 could not be reached"
+    away["out_of_reach_count"] = 0  # what somebody deleted stands against nothing
+    assert headline(away, True) == "No file changed by itself. All 11 were compared."
+    totals["counts"] = {"missing": 5, "remembered": 6}
+    assert headline(totals, True) == "5 files are missing · 6 recorded for the first time"
 
 
 @pytest.mark.parametrize("outcome", ["sound_lost", "sound_uncertain"])
 def test_unreadable_sound_gets_a_warning_in_the_row_headline_and_help(outcome):
     from beatneat.automation.changed_files import RESULTS
     from beatneat.ui import review_messages as words
-    from beatneat.ui.changed_files_page import _RESULTS, _headline
+    from beatneat.ui.changed_files_results import RESULT_WORDS, headline
     from beatneat.ui.documentation_workspace import DOCUMENTATION_SECTIONS
 
     help_section = next(
@@ -309,13 +362,13 @@ def test_unreadable_sound_gets_a_warning_in_the_row_headline_and_help(outcome):
         "total": 1,
         "counts": {outcome: 1},
     }
-    assert _headline(totals, True) == "1 file needs a look"
-    assert _RESULTS[outcome]() in ("Sound unreadable", "Smaller file")
+    assert headline(totals, True) == "1 file needs a look"
+    assert RESULT_WORDS[outcome]() in ("Sound unreadable", "Smaller file")
 
 
 def test_describe_sound_only_and_browse_saved_rows_during_a_check(qtbot, tmp_path, monkeypatch):
+    from beatneat.automation.changed_files import RESULTS
     from beatneat.ui.changed_files_page import ChangedFilesPage
-    from beatneat.ui.tool_run import STEP_RUN
 
     with closing(AutomationService.open(AppPaths.from_base(tmp_path))) as service:
         service.paths.data_dir.joinpath("Music").mkdir()
@@ -326,26 +379,26 @@ def test_describe_sound_only_and_browse_saved_rows_during_a_check(qtbot, tmp_pat
         form.show()
         try:
             qtbot.waitUntil(lambda: form.model.rowCount() == 1)
-            form._rows[0].update(outcome="sound", comparison="Sound only")
+            row = form.table.rows[0]
+            row.update(outcome="sound", comparison="Sound only")
             form._show_row()
-            assert "tags" in form.detail.text() and "cover" in form.detail.text()
-            from beatneat.automation.changed_files import RESULTS
-
+            assert "tags" in form.why.text.text() and "cover" in form.why.text.text()
             for outcome in ("sound_lost", "sound_uncertain"):
-                form._rows[0].update(outcome=outcome)
+                row.update(outcome=outcome)
                 form._show_row()
-                assert RESULTS[outcome] in form.detail.text()
-            form._rows[0].update(outcome="remembered", comparison="Whole file")
+                assert form.why.text.text() == RESULTS[outcome]
+            row.update(outcome="remembered", comparison="Whole file")
             form._show_row()
-            assert "tags" not in form.detail.text()
+            assert form.why.text.isHidden()
 
             # Simulate the progress delivered by the shared job.
-            monkeypatch.setattr(type(form.job), "active", property(lambda _job: True))
+            monkeypatch.setattr(type(form.job), "active", property(lambda job: job is form.job))
             form._update()
-            assert form.steps.current == STEP_RUN
-            assert form.filter.isVisible() and form.table.isVisible()
-            assert form.filter.isEnabled() and not form.export.isEnabled()
-            assert form.headline.text() == "Saved results"
+            assert form.steps.current == PAGE_CHECK
+            assert form.run_line.isVisible() and not form.summary.isVisible()
+            assert form.chips.isVisible() and form.table.isVisible()
+            assert form.chips.isEnabled() and not form.export.isEnabled()
+            assert form.list_note.text().startswith("These are the saved results.")
         finally:
             monkeypatch.undo()
             form.shutdown()
@@ -410,29 +463,37 @@ def test_use_present_counts_all_pages_and_requires_explicit_warning_for_selected
         monkeypatch.setattr(QMessageBox, "exec", answer)
         try:
             qtbot.waitUntil(lambda: form.model.rowCount() == 2)
-            assert "The sound changed in 1 saved file" in form.headline.text()
+            assert "The sound changed in 1 saved file" in form.summary.headline_label.text()
             assert not form.use_present.isVisible()
             form.table.selectAll()
+            assert form.accept.text() == "Use these 2 files from now on…"
+            qtbot.waitUntil(form.accept.isEnabled)
             form.accept.click()
             assert "2 selected files" in prompts[-1]
             assert "The earlier record is given up." in prompts[-1]
             assert not form.job.active
-            form.filter.setCurrentIndex(form.filter.findData("everything"))
-            qtbot.waitUntil(lambda: form.model.rowCount() == 5)
+            form.chips.buttons["everything"].click()
+            qtbot.waitUntil(lambda: form.model.rowCount() == 5 and form.use_present.isEnabled())
             assert form.use_present.isVisible()
-            qtbot.waitUntil(lambda: form.use_present.y() == form.accept.y(), timeout=1000)
-            assert (
-                form.table.columnWidth(2)
-                > form.fontMetrics().horizontalAdvance("Manifest check") + 12
+            assert form.use_present.text() == "Use 3 saved files from now on…"
+            assert form.bar.selection_label.text() == (
+                "BeatNeat still compares 3 saved files with their earlier records."
             )
+            # A finding and a save can't be decided together.
+            form.table.selectAll()
+            assert not form.accept.isVisible()
             form.use_present.click()
             assert "3 saved files" in prompts[-1] and "5 saved" not in prompts[-1]
             assert not form.job.active
             monkeypatch.setattr(form, "_confirm_saves", lambda count: count == 3)
             form.use_present.click()
             qtbot.waitUntil(lambda: form._preview["counts"].get("accepted") == 3, timeout=15000)
-            qtbot.waitUntil(lambda: form.model.rowCount() == 2)
-            assert form.filter.currentData() == "needs_look"
+            assert form.outcome.message_label.text() == (
+                "BeatNeat uses 3 present files from now on."
+            )
+            assert form.chips.value() == "everything" and not form.use_present.isVisible()
+            form.chips.buttons["needs_look"].click()
+            qtbot.waitUntil(lambda: form.model.rowCount() == 2 and form.accept.isEnabled())
             form.table.selectAll()
             monkeypatch.setattr(form, "_confirm_findings", lambda rows: len(rows) == 2)
             form.accept.click()

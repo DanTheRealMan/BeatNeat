@@ -414,10 +414,17 @@ def test_lyrics_lookup_continue_keeps_completed_work_and_scope(
     assert first.read_bytes() == second.read_bytes() == added.read_bytes()
 
 
+@pytest.mark.parametrize(
+    "reason", ["lyrics_provider_unavailable", "lookups_off", "settings_unreadable"]
+)
 def test_lyrics_lookup_pauses_on_provider_rate_limit_and_continues(
-    library: tuple[AutomationService, Path], monkeypatch: pytest.MonkeyPatch
+    library: tuple[AutomationService, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    reason: str,
 ) -> None:
+    from beatneat.application.lookup_consent import SettingsUnreadableError
     from beatneat.providers.http import ProviderHttpError
+    from beatneat.providers.outgoing import LOOKUPS_OFF, NotSentError
 
     service, first = library
     gateway = _enable(service, monkeypatch)
@@ -428,6 +435,10 @@ def test_lyrics_lookup_pauses_on_provider_rate_limit_and_continues(
 
     def limited(**signature: Any) -> LyricsRecord:
         result = original_lookup(**signature)
+        if len(gateway.lookups) == 1 and reason == "lookups_off":
+            raise NotSentError(LOOKUPS_OFF)
+        if len(gateway.lookups) == 1 and reason == "settings_unreadable":
+            raise SettingsUnreadableError
         if len(gateway.lookups) == 1:
             raise ProviderHttpError(
                 "Synthetic cooldown", status=429, retryable=False, rate_limited=True
@@ -437,7 +448,7 @@ def test_lyrics_lookup_pauses_on_provider_rate_limit_and_continues(
     monkeypatch.setattr(gateway, "lyrics_for_tags", limited)
     run = service.invoke("library.lyrics.batch.lookup", {"scope": {"library": True}})
     assert run["status"] == "paused"
-    assert run["stop_reason"] == "lyrics_provider_unavailable"
+    assert run["stop_reason"] == reason
     assert len(gateway.lookups) == 1
     assert run["result"]["examined"] == 0
     resumed = service.resume_operation_run(run["run_id"])

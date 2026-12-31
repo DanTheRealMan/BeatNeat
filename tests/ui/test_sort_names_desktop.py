@@ -18,6 +18,7 @@ from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui.artist_naming_settings import ArtistNamingSettingsGroup
 from beatneat.ui.full_auto_controller import FullAutoController
 from beatneat.ui.review_items import apply_change_rows, managed_field_pairs
+from beatneat.ui.review_messages import APPLY_HISTORY_UNDO
 
 
 @pytest.mark.parametrize("language", ["en", "de", "fr", "es"])
@@ -78,12 +79,12 @@ def test_full_auto_discloses_sort_names_and_backup_before_confirmation(tmp_path,
     spec = FullAutoController._confirmation(controller, (file,))
     assert "sort names" in spec.summary
     assert ("Activity can restore" in spec.summary) == retained
-    assert "cannot be undone" not in spec.summary
-    assert any("cannot be undone" in line for line in spec.problems) != retained
+    assert not any("cannot be undone" in line for line in (spec.summary, *spec.problems))
+    assert "Undo" in spec.reversibility
 
 
 @pytest.mark.parametrize("retained", [True, False])
-def test_apply_warning_names_irreversible_sort_changes_in_the_warning_frame(tmp_path, retained):
+def test_apply_promises_undo_for_sort_names_with_either_backup_setting(tmp_path, retained):
     from beatneat.ui.server_review_apply import _review_confirmation
 
     root = tmp_path / "songs"
@@ -104,9 +105,9 @@ def test_apply_warning_names_irreversible_sort_changes_in_the_warning_frame(tmp_
         {},
         keeping_current_cover=False,
     )
-    assert "cannot be undone" not in spec.summary
-    assert ("Undo is possible" in spec.summary) == retained
-    assert any("cannot be undone" in line for line in spec.problems) != retained
+    assert not any("cannot be undone" in line for line in (spec.summary, *spec.problems))
+    assert (spec.reversibility == APPLY_HISTORY_UNDO.text) == (not retained)
+    assert "Undo is possible" in spec.summary or "undo" in spec.reversibility
 
 
 @pytest.mark.parametrize("language", ["en", "de", "es", "fr"])

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListView,
     QPushButton,
+    QScrollArea,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -52,13 +53,12 @@ from beatneat.messages import Message, display_number, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_icons import set_action_icon
-from beatneat.ui.activity_strip import ActivityStripJobs
+from beatneat.ui.activity_strip import ActivityStripJobs, running_line
 from beatneat.ui.background_workers import ScanCancellationToken, ScanWorker
 from beatneat.ui.history_workspace import RECENT_JOBS_FIT
 from beatneat.ui.home_workspace import RunningJob
-from beatneat.ui.job_controls import JobControlBar, place_after
+from beatneat.ui.job_controls import JobControlBar, current_job, place_after
 from beatneat.ui.job_inventory import (
-    DUPLICATES_JOB_KEYS,
     LIBRARY_JOB_KEYS,
     MAINTENANCE_JOB_KEYS,
     REVIEW_JOB_KEYS,
@@ -66,6 +66,7 @@ from beatneat.ui.job_inventory import (
 )
 from beatneat.ui.journal_labels import event_label, kind_label
 from beatneat.ui.journal_time import JournalTimeItem
+from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior, SortableHeaderView
 from beatneat.ui.window_controller import WindowController
@@ -216,9 +217,18 @@ class JobSurfaceController(WindowController):
         # 0.8.20: every running desktop job, and what finished last (the Activity window at
         # the bottom of the screen showed no activity before).
         self.strip_jobs = ActivityStripJobs(
-            self._running_jobs, open_activity=self.open_activity_from_strip, parent=self
+            self._running_jobs,
+            open_activity=self.open_activity_from_strip,
+            paused_line=self._paused_line,
+            parent=self,
         )
         strip_layout.addWidget(self.strip_jobs.label, 2)
+        self.blocker_button = QPushButton(words.WORK_SHOW())
+        self.blocker_button.setObjectName("activityStripBlockingJob")
+        self.blocker_button.setAccessibleName(words.WORK_SHOW())
+        self.blocker_button.clicked.connect(self.open_blocking_job)
+        self.blocker_button.hide()
+        strip_layout.addWidget(self.blocker_button)
         # 0.8.22: the controls for the first running job (or the last one paused with something
         # to continue), refreshed on the strip's timer. 0.8.61: Pause, Continue and Cancel.
         self.strip_controls = JobControlBar(
@@ -345,12 +355,6 @@ class JobSurfaceController(WindowController):
             # 0.8.26: after the covers' search progress, the cover status people see (the
             # status label itself is hidden and in no layout, so a bar after it was never placed).
             ("reviewJob", REVIEW_JOB_KEYS, "review_page", "cover_art_search_progress"),
-            (
-                "duplicatesJob",
-                DUPLICATES_JOB_KEYS,
-                "look_alikes_controller",
-                "exact_duplicate_status",
-            ),
             ("maintenanceJob", MAINTENANCE_JOB_KEYS, "settings_controls", "backup_clear_progress"),
             (
                 "databaseMaintenanceJob",
@@ -393,9 +397,6 @@ class JobSurfaceController(WindowController):
                 if not place_after(anchor, bar):
                     self.job_bars.remove(bar)
                     bar.deleteLater()
-                elif prefix == "duplicatesJob":
-                    for job in window.jobs_for(*keys):
-                        job.bar = bar
         self.refresh_job_bars()
 
     def _bar(self, prefix: str, keys: tuple[str, ...], *, parent: QWidget | None) -> JobControlBar:
@@ -422,7 +423,37 @@ class JobSurfaceController(WindowController):
                 bar.refresh()
         look_alikes = getattr(self._window, "look_alikes_controller", None)
         if look_alikes is not None:
-            look_alikes.refresh_selected_group_removal_action()
+            look_alikes.refresh_page()
+        if hasattr(self, "blocker_button"):
+            target = self.strip_controls.target
+            self.blocker_button.setVisible(bool(target and target.blocking_run))
+
+    @Slot()
+    def open_blocking_job(self) -> None:
+        """Show the named job without activating any of its controls."""
+        target = self.strip_controls.target
+        if target is None or not target.blocking_run:
+            return
+        run_id = target.blocking_run
+        self._window.shell.open_workspace(Workspace.HOME)
+        panel = self._window.home_workspace.running_panel
+        card = panel.card(f"run:{run_id}")
+        # Home may still be reading the server. Its live list fills in place.
+        focus = card if card is not None else panel
+        focus.setFocus(Qt.FocusReason.OtherFocusReason)
+        parent = focus.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                parent.ensureWidgetVisible(focus)
+                break
+            parent = parent.parentWidget()
+
+    def _paused_line(self) -> str:
+        """Match the strip's Continue button when the worker stopped to save its place."""
+        target = current_job(self.strip_order_jobs())
+        if target is None or target.state != "stopped":
+            return ""
+        return running_line((RunningJob(target.label, target.line()),))
 
     def _running_jobs(self) -> tuple[RunningJob, ...]:
         shell = getattr(self._window, "shell", None)
@@ -430,10 +461,17 @@ class JobSurfaceController(WindowController):
             return ()
         # A job that reports in the strip's status line already shows its detail beside it.
         status = self._window.status_label.text()
-        return tuple(
+        jobs = tuple(
             replace(job, detail="") if job.detail and job.detail == status else job
             for job in shell.running_jobs()
         )
+        if not jobs:
+            # A paused worker can exit while its saved position still owns Continue.
+            # Keep it out of the active jobs that block other work.
+            job = current_job(self.strip_order_jobs())
+            if job is not None and job.can_continue():
+                return (RunningJob(job.label, job.line(), key=job.key),)
+        return jobs
 
     def shutdown(self) -> None:
         """The window closes: the strip's line stops following it; a drawer read is dropped."""
@@ -700,6 +738,7 @@ class JobSurfaceController(WindowController):
             self._window._session_factory,
             self._window._user_settings,
             inspector=inspect_media,
+            report_finishing=True,
             progress_every=min(100, self._window._user_settings.scan_batch_size),
         )
         self._window.scan_controller.job.thread = QThread(self._window)
@@ -745,6 +784,7 @@ class JobSurfaceController(WindowController):
             scope_label=words.ACTIVITY_JOBS_SAVED(id=job_id[:8]),
             selected_files=(),
             initial_files_seen=job.files_seen,
+            saved_scope=job.scope_snapshot,
         )
         thread_lifetime.start_worker(
             self._window.scan_controller.job.thread, self._window.scan_controller.job.worker

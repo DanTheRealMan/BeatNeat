@@ -29,9 +29,11 @@ Settings are built with the window, and Help's full guide builds its sections on
 
 from __future__ import annotations
 
+import importlib
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QWidget
@@ -53,6 +55,37 @@ LAZY_PAGE_ATTRIBUTES: dict[str, Workspace] = {
 }
 
 PLACEHOLDER_PROPERTY = "lazyPagePlaceholder"
+
+# 0.9.10: the modules that Duplicates and Analytics load on their first open, each after the ones it
+# needs. Loaded at the click they were most of it (180 ms of Analytics' 260 on a fast computer,
+# 0.5 s on a laptop). ``load_ahead`` loads one in each turn of the event loop instead.
+LOADED_AHEAD: Final = (
+    "beatneat.ui.duplicate_why",
+    "beatneat.ui.duplicates_presenter",
+    "beatneat.ui.duplicate_patterns_view",
+    "beatneat.ui.duplicate_why_panel",
+    "beatneat.ui.duplicates_workspace",
+    "beatneat.ui.duplicates_controller",
+    "beatneat.application.genre_history.store",
+    "beatneat.application.genre_history.plays",
+    "beatneat.application.genre_history.cube",
+    "beatneat.application.genre_history.figures",
+    "beatneat.application.genre_history.boards",
+    "beatneat.application.genre_history.reads",
+    "beatneat.application.genre_history.mood_map",
+    "beatneat.ui.genres_time_models",
+    "beatneat.ui.genres_time_charts",
+    "beatneat.ui.genres_release_strip",
+    "beatneat.ui.genres_extras",
+    "beatneat.ui.genres_band_evolution",
+    "beatneat.ui.genre_key_wheel",
+    "beatneat.ui.genres_fingerprints",
+    "beatneat.ui.genres_time_data",
+    "beatneat.ui.genres_mood_map",
+    "beatneat.ui.genres_names_board",
+    "beatneat.ui.genres_time_section",
+    "beatneat.ui.genres_time_wiring",
+)
 
 
 def placeholder_name(workspace: Workspace) -> str:
@@ -77,6 +110,8 @@ class LazyPages(WindowController):
         super().__init__(window)
         self._pending: dict[Workspace, _Pending] = {}
         self._prebuild_timer: QTimer | None = None
+        self._load_timer: QTimer | None = None
+        self._to_load = list(LOADED_AHEAD)
 
     def placeholder(self, workspace: Workspace, build: Callable[[], QWidget]) -> QWidget:
         """The empty page the stack holds at ``workspace``'s index until ``build`` runs."""
@@ -136,6 +171,32 @@ class LazyPages(WindowController):
         pending.placeholder.setParent(None)
         pending.placeholder.deleteLater()
         self.page_built.emit(int(workspace))
+
+    # 0.9.10: how long after one module of a lazy page the next one is loaded.
+    LOAD_INTERVAL_MS = 15
+
+    def load_ahead(self) -> None:
+        """Load the modules of the lazy pages, one in each turn, once the window shows (the
+        desktop calls it when the window is built; the start itself takes no longer). A page
+        opened before that is done loads the rest itself. Nothing on the screen changes."""
+
+        if self._load_timer is None:
+            timer = QTimer(self)
+            timer.setInterval(self.LOAD_INTERVAL_MS)
+            timer.timeout.connect(self._load_next)
+            self._load_timer = timer
+        self._load_timer.start()
+
+    def _load_next(self) -> None:
+        if not self._window.isVisible() or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return  # the next tick looks again
+        while self._to_load:
+            name = self._to_load.pop(0)
+            if name not in sys.modules:
+                importlib.import_module(name)
+                return
+        if self._load_timer is not None:
+            self._load_timer.stop()
 
     # 0.8.37 (part UX): how long apart the desktop builds its lazy pages after start-up.
     PREBUILD_INTERVAL_MS = 1_500
@@ -212,6 +273,7 @@ class LazyPages(WindowController):
 
 __all__ = [
     "LAZY_PAGE_ATTRIBUTES",
+    "LOADED_AHEAD",
     "PLACEHOLDER_PROPERTY",
     "LazyPages",
     "placeholder_name",

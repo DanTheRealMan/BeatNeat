@@ -66,12 +66,7 @@ anterior más cercana.
   siempre confirmación antes de eliminar expresamente un campo, incluso si la aprobación es
   antigua. La pregunta indica los campos y para cuántos archivos se conservará una copia de
   seguridad verificada.
-- Incluso con la opción **Solo historial de la base de datos (no se pueden deshacer cambios en el archivo tras confirmarlos)**, BeatNeat conserva el original de cada
-  archivo para el que hayas indicado expresamente que se elimine un campo. Si Aplicar incrusta
-  después una carátula guardada, también conserva esa copia de seguridad. Deshacer restaura
-  primero la carátula y luego las etiquetas. Para los demás archivos se usa tu ajuste de copias
-  de seguridad, salvo que el lote necesite todas sus copias, por ejemplo si varios archivos
-  comparten un cambio en una lista de reproducción.
+- **Solo historial de la base de datos** también guarda el original de cada archivo del que quitas expresamente un campo. Si Aplicar incrusta después una carátula guardada, también conserva esa copia. Deshacer restaura primero la carátula y luego las etiquetas. Para los demás archivos, BeatNeat guarda las etiquetas anteriores, salvo que el lote necesite todas las copias, por ejemplo para editar una lista compartida.
 - Mientras se escribe un archivo, puedes poner en cola la aplicación de cambios aprobados a otro
   archivo individual. Los archivos se escriben uno a uno. En una biblioteca compartida por SMB,
   colocar varios archivos a la vez en sus destinos aumentaría los conflictos de acceso y
@@ -99,13 +94,7 @@ anterior más cercana.
   a intentar escribir la imagen guardada. Si la pista cambió mientras tanto, Revisión te pide
   que la compruebes otra vez.
 
-En **Estrategia de copia de seguridad**, dentro de **Ajustes > Copias de seguridad y recuperación > Copias de seguridad y deshacer**,
-la opción predeterminada es **Copia de seguridad del archivo completo · Recomendado**. Con **Solo historial de la base de datos (no se pueden deshacer cambios en el archivo tras confirmarlos)**,
-BeatNeat sigue creando y verificando una copia de recuperación. Normalmente libera esa copia
-cuando se completan correctamente tanto la escritura como la actualización de la biblioteca.
-Actividad conserva el registro, pero ya no permite deshacer ese cambio en el archivo. Cuando
-hace falta una copia de seguridad, por ejemplo para deshacer la eliminación expresa de un
-campo, BeatNeat la conserva. Estas reglas también se aplican a la línea de comandos, la API y MCP.
+La **Estrategia de copia de seguridad** de **Ajustes > Copias de seguridad y recuperación > Copias de seguridad y deshacer** usa de forma predeterminada **Copia de seguridad del archivo completo**. Con **Solo historial de la base de datos**, BeatNeat también crea y verifica una copia de recuperación. Normalmente la libera cuando terminan bien la escritura y la actualización de la biblioteca. Actividad permite deshacer una aplicación de cualquier tamaño. Restaura las canciones con las etiquetas guardadas y el audio intacto. BeatNeat conserva las copias necesarias para deshacer un cambio de carátula o la eliminación expresa de un campo. También guarda la copia de cada canción que no pudo reconstruir así. Estas reglas se aplican también a la línea de comandos, la API y MCP.
 
 **Reanudar una operación anterior de Aplicar.**
 
@@ -144,20 +133,6 @@ completo solo cambia estos nombres cuando escribe otras etiquetas. El
 también está en el menú contextual de la selección en la Biblioteca. Solo completa
 campos vacíos. Puedes pausar y reanudar la escritura.
 
-Si al aplicar se borra o reemplaza un nombre de ordenación o un título de disco, BeatNeat
-guarda el original para poder deshacer el cambio, incluso con **Solo historial de la
-base de datos**. Para los campos vacíos se usa la configuración de copia habitual.
+Cuando Aplicar borra o sustituye un nombre de ordenación o título de disco, BeatNeat conserva el original para deshacer incluso con **Solo historial de la base de datos**. Si rellena un campo vacío, Deshacer funciona con ambos modos de copia.
 
-Para cada campo vacío deben coincidir un único identificador de artista, un crédito y un
-nombre de ordenación en la investigación guardada de la edición aprobada de MusicBrainz.
-El campo queda vacío si figuran varios artistas o se usa otro nombre en lugar del principal.
-Se admiten diferencias de mayúsculas, puntuación o acentos. Para actualizar resultados antiguos,
-inicie la identificación o la investigación a fondo de una o varias canciones. Solo se vuelve
-a consultar la grabación de la primera propuesta para completar los datos del artista.
-Si MusicBrainz no responde, BeatNeat usa la página guardada y explica por qué falta el nombre
-de ordenación. La aplicación de cambios, el procesamiento automático y el proceso automático
-completo omiten esta consulta adicional. MP3, MP2, M4A, MP4,
-FLAC, Ogg Vorbis y Opus admiten estos campos. Los demás formatos no son compatibles.
-Revisión pide confirmación incluso si se ha activado la aplicación inmediata. Conserve
-las copias completas para poder deshacer. El historial de la base de datos por sí solo
-no permite restaurar una canción.
+Para cada campo vacío deben coincidir un único identificador de artista, un crédito y un nombre de ordenación en la investigación guardada de la edición aprobada de MusicBrainz. El campo queda vacío si figuran varios artistas o se usa otro nombre en lugar del principal. Se admiten diferencias de mayúsculas, puntuación o acentos. Para actualizar resultados antiguos, inicie la identificación o la investigación a fondo de una o varias canciones. Solo se vuelve a consultar la grabación de la primera propuesta para completar los datos del artista. Si MusicBrainz no responde, BeatNeat usa la página guardada y explica por qué falta el nombre de ordenación. La aplicación de cambios, el procesamiento automático y el proceso automático completo omiten esta consulta adicional. MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis y Opus admiten estos campos. Los demás formatos no son compatibles. Revisión pide confirmación incluso si se ha activado la aplicación inmediata. Deshacer funciona con ambos modos de copia.

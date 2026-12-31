@@ -40,7 +40,6 @@ from PySide6.QtCore import (
     QAbstractItemModel,
     QAbstractTableModel,
     QEvent,
-    QItemSelectionModel,
     QModelIndex,
     QPersistentModelIndex,
     QPoint,
@@ -49,6 +48,7 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import (
@@ -104,6 +104,7 @@ from beatneat.application.album_index import (
 )
 from beatneat.messages import Message, display_date, display_number, viewing_draft
 from beatneat.ui import library_labels
+from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import NO_ACTION_ICON, STATE_GLYPH_SHAPES, paint_state_glyph
 from beatneat.ui.design_system import (
@@ -115,7 +116,7 @@ from beatneat.ui.design_system import (
     state_badge_width,
 )
 from beatneat.ui.documentation_rendering import theme_tokens
-from beatneat.ui.library_workspace import SelectionActionBar
+from beatneat.ui.library_workspace import RowChecks, SelectionActionBar
 from beatneat.ui.removal_wording import albums_removal_tooltip
 from beatneat.ui.segment_width import keep_room_for_checked_words
 from beatneat.ui.table_fit import TableFit, add_fit_action, fit_table, fitter_for
@@ -152,7 +153,7 @@ MORE_FILTERS: Final = (
 _FILTERS: Final[dict[str, Message]] = {
     "needs_attention": words.LIBRARY_ALBUM_ATTENTION,
     "no_cover": words.LIBRARY_BADGE_NO_COVER,
-    "some_missing": words.LIBRARY_BADGE_SOME_MISSING,
+    "some_missing": msg.LIBRARY_MISSING_COVERS,
     "check_cover": words.LIBRARY_BADGE_CHECK_COVER,
     "small_cover": words.LIBRARY_BADGE_SMALL_COVER,
     "mixed_covers": words.LIBRARY_BADGE_MIXED_COVERS,
@@ -284,8 +285,17 @@ def tracks_line(entry: AlbumEntry) -> str:
     return " · ".join(parts)
 
 
+def cover_badge_key(states: AlbumStates | None) -> str | None:
+    """Keep session history in Why without hiding that every track now lacks a cover."""
+    if states is None:
+        return None
+    if states.applied and states.no_cover:
+        return "no_cover"
+    return "mixed_covers" if states.mixed_covers else states.badge
+
+
 def badge_word(states: AlbumStates | None) -> str:
-    key = None if states is None else states.badge
+    key = cover_badge_key(states)
     state = ALL_STATES_BY_KEY.get(key) if key else None
     return "" if state is None else library_labels.badge_word(state.key)
 
@@ -445,6 +455,8 @@ class AlbumsModel(QAbstractTableModel):
         ):
             if entry.key == SINGLES_KEY:
                 return ""
+            if evidence is None and entry.tagged_completeness is not None:
+                return self.data(index, COMPLETENESS_LABEL_ROLE)
             if self._completeness is None:
                 return words.LIBRARY_READING_ALBUM()
             return (
@@ -457,7 +469,7 @@ class AlbumsModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DecorationRole and column == "cover":
             return self._thumbnail(entry) if entry.key != SINGLES_KEY else None
         if role == STATE_KEY_ROLE and column == "cover_state":
-            return None if states is None else states.badge
+            return cover_badge_key(states)
         if role == Qt.ItemDataRole.ToolTipRole:
             why = self._why(entry) if entry.key != SINGLES_KEY else ""
             head = " · ".join(value for value in (entry.title, entry.owner) if value)
@@ -777,7 +789,7 @@ class AlbumTileDelegate(QStyledItemDelegate):
         )
         y += geometry.line_height
         painter.restore()
-        key = None if states is None else states.badge
+        key = cover_badge_key(states)
         state = ALL_STATES_BY_KEY.get(key) if key else None
         if state is not None and tokens:
             paint_state_badge(
@@ -832,26 +844,6 @@ class AlbumTileDelegate(QStyledItemDelegate):
         painter.setFont(font)
         painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), words.LIBRARY_SINGLES())
         painter.restore()
-
-    def editorEvent(
-        self,
-        event: QEvent,
-        model: object,
-        option: QStyleOptionViewItem,
-        index: QModelIndex | QPersistentModelIndex,
-    ) -> bool:
-        # A click on a tile's box adds it to (or takes it from) the selection.
-        if (
-            isinstance(event, QMouseEvent)
-            and event.type() == QEvent.Type.MouseButtonRelease
-            and event.button() == Qt.MouseButton.LeftButton
-            and self.check_rect(option.rect).contains(event.position().toPoint())
-        ):
-            view = self.parent()
-            if isinstance(view, QAbstractItemView) and view.selectionModel() is not None:
-                view.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Toggle)
-                return True
-        return False
 
 
 class CoverCellDelegate(QStyledItemDelegate):
@@ -931,6 +923,22 @@ class AlbumsGridView(QListView):
         self.setToolTip(words.LIBRARY_ALBUM_SELECT_TIP())
         self.tile_delegate = AlbumTileDelegate(self)
         self.setItemDelegate(self.tile_delegate)
+        self.row_checks = RowChecks()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        # Handle the box before QListView can replace the selection with just this tile.
+        point = event.position().toPoint()
+        index = self.indexAt(point)
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and index.isValid()
+            and self.tile_delegate.check_rect(self.visualRect(index)).contains(point)
+        ):
+            self.row_checks.toggle(self.selectionModel(), index, event.modifiers())
+            event.accept()
+            return
+        self.row_checks.anchor = QPersistentModelIndex()
+        super().mousePressEvent(event)
 
     def fit_grid(self) -> None:
         """Share the viewport's width evenly between the tiles of a row, so the grid fills the
@@ -961,10 +969,11 @@ class AlbumsGridView(QListView):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
         modifiers = event.modifiers()
-        if key == Qt.Key.Key_Space and modifiers == Qt.KeyboardModifier.NoModifier:
+        if key == Qt.Key.Key_Space and not modifiers & Qt.KeyboardModifier.AltModifier:
             current = self.currentIndex()
             if current.isValid() and self.selectionModel() is not None:
-                self.selectionModel().select(current, QItemSelectionModel.SelectionFlag.Toggle)
+                if not event.isAutoRepeat():
+                    self.row_checks.toggle(self.selectionModel(), current, modifiers)
                 event.accept()
                 return
         if key in {Qt.Key.Key_Return, Qt.Key.Key_Enter} and modifiers in {
@@ -1439,19 +1448,31 @@ class AlbumDetailsPanel(QFrame):
         scaled.setDevicePixelRatio(ratio)
         self.cover.setPixmap(scaled)
 
-    def set_tracks(self, lines: Sequence[str]) -> None:
+    def set_tracks(self, lines: Sequence[str], pictures: Sequence[QPixmap | None] = ()) -> None:
         while self.tracks_layout.count():
             item = self.tracks_layout.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.deleteLater()
         self.track_lines = list(lines)
-        for line in lines:
+        for index, line in enumerate(lines):
             label = QLabel(line, self.tracks_host)
             label.setObjectName("albumDetailsTrack")
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
-            self.tracks_layout.addWidget(label)
+            picture = pictures[index] if index < len(pictures) else None
+            if picture is None:
+                self.tracks_layout.addWidget(label)
+            else:
+                row = QWidget(self.tracks_host)
+                layout = QHBoxLayout(row)
+                layout.setContentsMargins(0, 0, 0, 0)
+                icon = QLabel(row)
+                icon.setPixmap(picture)
+                icon.setAccessibleName(line)
+                layout.addWidget(icon)
+                layout.addWidget(label, 1)
+                self.tracks_layout.addWidget(row)
 
     def _set_badge(self, key: str | None) -> None:
         if self.badge is not None:
@@ -1547,6 +1568,12 @@ class AlbumsView(QWidget):
         self.stack.setObjectName("albumsViewStack")
         self.grid = AlbumsGridView(self.stack)
         self.grid.setModel(self.model)
+        # A filtered write can remove the last row and the details pane in the same
+        # event. Redraw even the gaps between the new cells after Qt relays out the grid.
+        self.grid_refresh = QTimer(self.grid)
+        self.grid_refresh.setSingleShot(True)
+        self.grid_refresh.timeout.connect(self.grid.viewport().update)
+        self.model.modelReset.connect(self.grid_refresh.start)
         self.table = AlbumsTableView(self.stack)
         self.table.setModel(self.model)
         self.table.setSelectionModel(self.grid.selectionModel())
@@ -1614,7 +1641,7 @@ class AlbumsView(QWidget):
         for key in CHIP_FILTERS:
             chip = QPushButton(album_filter_label(key), chips)
             chip.setObjectName(f"albumsChip_{key}")
-            chip.setProperty("reviewChip", True)
+            chip.setProperty("filterChip", True)
             chip.setProperty("actionIcon", NO_ACTION_ICON)
             chip.setCheckable(True)
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1625,7 +1652,7 @@ class AlbumsView(QWidget):
         self.more_filters_button = QToolButton(chips)
         self.more_filters_button.setObjectName("albumsMoreFiltersButton")
         self.more_filters_button.setText(words.LIBRARY_ALBUM_MORE_FILTERS())
-        self.more_filters_button.setProperty("reviewChip", True)
+        self.more_filters_button.setProperty("filterChip", True)
         self.more_filters_button.setProperty("actionIcon", NO_ACTION_ICON)
         self.more_filters_button.setCheckable(True)
         self.more_filters_button.setAccessibleName(words.LIBRARY_ALBUM_MORE_FILTERS())
@@ -1652,7 +1679,12 @@ class AlbumsView(QWidget):
         layout.addWidget(chips)
         return row
 
-    def show_album_tracks(self, entry: AlbumEntry | None, lines: Sequence[str] = ()) -> None:
+    def show_album_tracks(
+        self,
+        entry: AlbumEntry | None,
+        lines: Sequence[str] = (),
+        pictures: Sequence[QPixmap | None] = (),
+    ) -> None:
         self.album_tracks.setVisible(entry is not None)
         if entry is None:
             return
@@ -1660,6 +1692,10 @@ class AlbumsView(QWidget):
         self.album_tracks_title.setText(f"{title} · {words.LIBRARY_ALBUM_TRACKS(n=entry.tracks)}")
         self.album_track_list.clear()
         self.album_track_list.addItems(lines)
+        self.album_track_list.setIconSize(QSize(32, 32))
+        for index, picture in enumerate(pictures):
+            if picture is not None:
+                self.album_track_list.item(index).setIcon(QIcon(picture))
 
     def _segment(self, parent: QWidget, text: str, name: str, position: str) -> QPushButton:
         button = QPushButton(text, parent)
@@ -2333,6 +2369,7 @@ __all__ = [
     "AlbumsView",
     "DetailsFacts",
     "accessible_tile_name",
+    "cover_badge_key",
     "local_day",
     "tracks_line",
 ]

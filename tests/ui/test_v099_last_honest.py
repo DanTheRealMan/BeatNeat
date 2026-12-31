@@ -20,6 +20,7 @@ from tests.ui.test_v0859_home_quality import _panel
 from tests.ui.test_v099_honest_d import (
     _READ,
     Library,
+    _away,
     _folder_not_scanned,
     _gap,
     _gone,
@@ -137,7 +138,8 @@ def test_what_an_older_version_saved_of_an_update_is_no_clean_check(
     ("way", "tone", "said", "heading"),
     [
         (_nothing, "ok", "", msg.PLEX_SYNC_DONE_CLEAR()),
-        (_gone, "ok", msg.PLEX_SYNC_GONE_N(n=1), msg.PLEX_SYNC_DONE_CLEAR()),
+        (_gone, "ok", msg.TAGS_GONE(n=1), msg.PLEX_SYNC_DONE_CLEAR()),
+        (_away, "neutral", msg.PLEX_SYNC_AWAY_N(n=1), msg.PLEX_SYNC_AWAY_N(n=1)),
         (
             _folder_not_scanned,
             "neutral",
@@ -174,6 +176,7 @@ def test_an_update_of_folders_names_what_they_left_out(
     assert result["not_compared"] == preview["not_compared"], "the update carries the same gaps"
     page, _controller = sync._page(qtbot)
     page.show_comparison(sync_review(preview))
+    page.table.rows.tick_all(True)
     page.begin("execute")
     page.show_result("Finished", verified=True, ending="done", result=result)
     told = page.outcome.message_label.text()
@@ -181,9 +184,9 @@ def test_an_update_of_folders_names_what_they_left_out(
     assert page.summary.headline_label.text() == heading
     # A folder, or a file that is gone, is no track that could not be read back.
     assert (msg.PLEX_SYNC_DONE_UNREAD(n=1) in told) == (way is _unreadable)
-    assert page.table.model().rowCount() == (1 if way is _unreadable else 0)
-    if way is not _unreadable:
-        assert page._empty_text() == heading
+    assert page.table.model().rowCount() == (2 if way is _unreadable else 1)
+    # 0.9.10: the row names the change that was sent and checked, here the title.
+    assert sum(row.kind == "sent" for row in page.review.rows) == 1
 
 
 def test_the_status_line_names_a_folder_to_scan_first(
@@ -203,14 +206,17 @@ def test_the_status_line_names_a_folder_to_scan_first(
 
 
 def test_nothing_needs_you_waits_for_the_changes_without_a_tick(opened: Any) -> None:
+    opened.plex.verify = True
     sync._untick(opened.page, 0)
     sync._update(opened)
 
     assert [paths for paths, _id in opened.plex.sent] == [["Cinder", "Pier"]]
-    left = f"{msg.PLEX_SYNC_FOUND(n=1)}."
+    left = msg.PLEX_SYNC_UNSENT_N(n=1)
     assert left in opened.page.outcome.message_label.text()
     assert opened.page.outcome.tone == "neutral"
-    assert opened.page.summary.headline_label.text() == opened.page._empty_text() == left
+    assert opened.page.summary.headline_label.text() == msg.PLEX_SYNC_DONE_LIST(n=1)
+    assert opened.page._empty_text() == left
+    assert sum(row.kind != "sent" for row in opened.page.review.rows) == 1
 
 
 def test_nothing_needs_you_waits_for_a_track_that_nobody_compared(opened: Any) -> None:
@@ -220,9 +226,12 @@ def test_nothing_needs_you_waits_for_a_track_that_nobody_compared(opened: Any) -
     )
     page = opened.page
     page.show_comparison(before)
+    page.table.rows.tick_all(True)
     page.begin("execute")
     result = {"track_count": 1, "attention_count": 0, "failed_count": 0}
-    page.show_result("Finished", verified=True, ending="done", result=result)
+    # The song that was sent was read back; the one that nobody compared was not.
+    sent = result | {"verification": {"items": _READ[:1]}}
+    page.show_result("Finished", verified=True, ending="done", result=sent)
 
     left = msg.PLEX_SYNC_NOT_COMPARED_N(n=1)
     assert left in page.outcome.message_label.text() and page.outcome.tone == "neutral"

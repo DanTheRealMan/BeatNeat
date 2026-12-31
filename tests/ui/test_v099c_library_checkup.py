@@ -181,8 +181,8 @@ def test_nothing_to_do_says_nothing_needs_you(qtbot: Any) -> None:
     line = view.page._first_waits_row
     assert view.seen("toolsNeverChecked") and line.badge is not None
     assert line.badge.text() == "Not every track checked · 1"
-    assert [button.text() for button in line.buttons] == ["Integrity audit · 2 never checked"]
-    assert "Integrity audit" not in view.page._clear_row.words.text()
+    assert [button.text() for button in line.buttons] == ["Integrity check · 2 never checked"]
+    assert "Integrity check" not in view.page._clear_row.words.text()
     # So does a file that changed since, and an empty library.
     view.show(CheckupRunOverview(1200, 20, NOW, 60, 3), **every)
     assert not view.seen("toolsCheckupAllGood") and view.seen("toolsCheckupSoFar")

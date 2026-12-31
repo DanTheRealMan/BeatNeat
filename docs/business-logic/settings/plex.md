@@ -49,7 +49,7 @@ Connections to Plex and other media servers, and what a sync changes there. This
 | `plex_second_poster_recheck` | [Plex and media servers → Sync → Advanced → Check posters twice](#setting-plex-second-poster-recheck) | On | On · Off | Check changed Plex posters a second time after the first delayed check. | yes |
 | `plex_recheck_delay_seconds` | [Plex and media servers → Sync → Advanced → Plex re-check delay](#setting-plex-recheck-delay-seconds) | 45 s | 15-44 seconds · 45-120 seconds | Set how long Plex has to settle before the delayed verification. | yes |
 | `plex_artist_wait` | [Plex and media servers → Sync → Advanced → Plex Artist wait](#setting-plex-artist-wait) | Until Plex's activity ends | `follow_activity` · `flag` | Choose when to end the wait after refreshing artist entries in Plex. | yes |
-| `jriver_own_fields` | [Plex and media servers → Other media servers → Advanced → JRiver: My own fields](#setting-jriver-own-fields) | None | Field names · Empty (default) | The fields you made in JRiver that a carry may give, checked against JRiver's list. | yes |
+| `jriver_own_fields` | [Plex and media servers → Other media servers → Advanced → JRiver: My own fields](#setting-jriver-own-fields) | None | One field name per line · Empty (default) | The fields you made in JRiver that a carry may give, checked against JRiver's list. | yes |
 | `kodi_scan_old_folders` | [Plex and media servers → Other media servers → Advanced → Kodi: Scan the folders moved files left](#setting-kodi-scan-old-folders) | On | On · Off | Kodi also scans a moved file's old folder, so the old song goes at once. | yes |
 | `kodi_rating_field` | [Plex and media servers → Other media servers → Advanced → Kodi: Write ratings to](#setting-kodi-rating-field) | User rating | `userrating` · `rating` | Which of Kodi's two ratings BeatNeat reads and writes. | yes |
 | `kodi_refresh_covers` | [Plex and media servers → Other media servers → Advanced → Kodi: Refresh cached covers](#setting-kodi-refresh-covers) | On | On · Off | Refresh cached covers for replacements. Kodi needs a folder scan for a new picture. | yes |
@@ -72,7 +72,7 @@ Connections to Plex and other media servers, and what a sync changes there. This
 | `plex_check_resync_verify` | [Plex and media servers → Plex check → Advanced → Plex re-sync: check again](#setting-plex-check-resync-verify) | On | On · Off | After the re-sync the files are checked again and the ones still not synchronized listed. | yes |
 | `plex_various_artists_tag_authority` | [Plex and media servers → Plex check → Advanced → Plex check: Various Artists albums](#setting-plex-various-artists-tag-authority) | Keep them under Various Artists | `enforce` · `allow_track_artist` | Choose whether Plex files compilations under Various Artists or each track artist. | yes |
 | `plex_various_artists_split_repair_scope` | [Plex and media servers → Plex check → Advanced → Plex check: Various Artists tags filed](#setting-plex-various-artists-split-repair-scope) | Decided Various Artists tags only | `decided_only` · `all` | Choose which tagged tracks can be grouped under Various Artists in Plex. | yes |
-| `plex_various_artists_convention_albums` | [Plex and media servers → Plex check → Advanced → Plex check: convention albums](#setting-plex-various-artists-convention-albums) | Comedy, Test Tones | Comedy, Test Tones (default) · Titles · Empty | Album titles filed under Various Artists by convention, decided whoever wrote their tags. | yes |
+| `plex_various_artists_convention_albums` | [Plex and media servers → Plex check → Advanced → Plex check: convention albums](#setting-plex-various-artists-convention-albums) | Comedy, Test Tones | Comedy, Test Tones (default) · One title per line · Empty | Album titles filed under Various Artists by convention, decided whoever wrote their tags. | yes |
 | `plex_regroup_after_write` | [Plex and media servers → Albums and scans → Advanced → Plex regroup after writes](#setting-plex-regroup-after-write) | Regroup | `regroup` · `report` · `off` | Choose how to handle Plex album containers that still disagree after a write. | yes |
 | `plex_regroup_missing_album` | [Plex and media servers → Albums and scans → Advanced → Plex regroup: absent album](#setting-plex-regroup-missing-album) | Targeted scan and refresh | `targeted_scan` · `report` | Choose whether to refresh a folder when Plex has yet to create the tagged album. | yes |
 | `plex_regroup_scope` | [Plex and media servers → Albums and scans → Advanced → Plex regroup scope](#setting-plex-regroup-scope) | Same folder only | `same_folder` · `tags_agree` | Choose whether Plex album containers can merge across different folders. | yes |
@@ -106,7 +106,7 @@ Connections to Plex and other media servers, and what a sync changes there. This
 | `plex_poster_upload_jpeg_quality` | [Plex and media servers → Posters → Advanced → Plex poster copy: JPEG quality](#setting-plex-poster-upload-jpeg-quality) | 90 | 50-89 · 90 (default) · 91-100 | Set the JPEG quality when a cover needs a smaller copy for Plex. | yes |
 | `plex_poster_audit_workers` | [Plex and media servers → Posters → Advanced → Plex poster audit: fetches at once](#setting-plex-poster-audit-workers) | 4 | 1 · 4 (default) · 5-16 | Choose how many album posters to fetch at once during a Plex audit. | yes |
 | `plex_poster_misidentified_check` | [Plex and media servers → Posters → Advanced → Plex poster audit: misidentified albums](#setting-plex-poster-misidentified-check) | Folder and placeholder tags | `folder_and_placeholders` · `placeholders_only` · `off` | Flag albums without art for research when the artist tags look wrong or incomplete. | yes |
-| `library_container_folders` | [Plex and media servers → Posters → Advanced → Library container folders](#setting-library-container-folders) | Music, My Music, Unsorted, Downloads, Backups | Music, My Music, Unsorted, Downloads, Backups (default) · Folder names · Empty | Folder names that hold part of a library and never name an artist or an album. | yes |
+| `library_container_folders` | [Plex and media servers → Posters → Advanced → Library container folders](#setting-library-container-folders) | Music, My Music, Unsorted, Downloads, Backups | Music, My Music, Unsorted, Downloads, Backups (default) · One folder name per line · Empty | Folder names that hold part of a library and never name an artist or an album. | yes |
 | `plex_poster_repair_cover_choice` | [Plex and media servers → Posters → Advanced → Plex poster repair: cover choice](#setting-plex-poster-repair-cover-choice) | Strict majority | `strict_majority` · `plurality` | Choose whether Plex poster repair uses a majority cover or the most common cover. | yes |
 | `plex_database_folder` | [Plex and media servers → Health and database backups → Advanced → Plex database folder](#setting-plex-database-folder) | Not set | Empty (default) · A folder | Choose the Plex database folder to check for scheduled backups. | machine-local |
 | `plex_database_backup_check` | [Plex and media servers → Health and database backups → Advanced → Plex database backups](#setting-plex-database-backup-check) | When the folder is reachable | `when_reachable` · `off` | Report failed, stale or missing Plex database backups. | yes |
@@ -777,7 +777,7 @@ A playlist that holds an entry with a password in its address is never changed o
 
 **When to change it.** Choose Keep to tidy JRiver's library yourself.
 
-**What never changes.** Removed only when the copy went to managed recovery, its file is no longer at that path, its history was carried and verified, the entry still holds what the preview saw, and no static playlist holds it. Its values are backed up first; Undo, once the copy is restored, gives JRiver's new entry that history again.
+**What never changes.** Removed only when the copy went to the recovery folder, its file is no longer at that path, its history was carried and verified, the entry still holds what the preview saw, and no static playlist holds it. Its values are backed up first; Undo, once the copy is restored, gives JRiver's new entry that history again.
 
 *Settings → Plex and media servers → Other media servers → JRiver: Old entries of removed copies · exported and imported with settings profiles.*
 
@@ -1118,7 +1118,7 @@ When off, each split is only reported, for the duplicate-album consolidation or 
 
 **Choices and their effect**
 
-- **Field names**: Comma-separated names of fields you made in JRiver, each named once, at most 16.
+- **One field name per line**: Names of fields you made in JRiver, each named once, at most 16.
 - **Empty (default)**: No own field is carried.
 
 **Default.** Empty: no own field is carried until you name one.
@@ -1127,7 +1127,7 @@ When off, each split is only reported, for the duplicate-album consolidation or 
 
 **Works with other settings.** Used when JRiver: History to carry is Also my own JRiver fields. The preview says which names JRiver refused, and why.
 
-**When to change it.** Name the fields you made in JRiver's Manage Library Fields, separated by commas.
+**When to change it.** Name the fields you made in JRiver's Manage Library Fields, one per line.
 
 **What never changes.** A name JRiver's field list lacks, a field JRiver saves in file tags (or doesn't say), a field JRiver doesn't mark as one you made, and any of JRiver's standard fields are refused. A new field you make in JRiver is saved in file tags by default, so it is refused until you untick Save in file tags in JRiver's Manage Library Fields. Checked again before every send and every Undo. Verified on JRiver MC 34.0.71: such a field written on its own leaves the file alone.
 
@@ -1270,7 +1270,7 @@ When off, each split is only reported, for the duplicate-album consolidation or 
 
 **Choices and their effect**
 
-- **On**: Each matched file's embedded cover and Plex's poster are compared; the item reports `artwork_content_status` (`same_image`, `different_image`, `folder_art_override`, `presence_only`).
+- **On**: Each matched file's embedded cover and Plex's poster are compared; the item reports `artwork_content_status` (`same_image`, `different_image`, `folder_art_override`, `presence_only`; `other_album_cover` for a file with another cover than its album).
 - **Off**: Only the tags are compared (title, artist, album artist, album, date) and the poster's presence; a check of thousands of files reads no image.
 
 **Default.** On: a wrong poster is the most common difference Plex shows after album changes, and many tracks then differ in their artwork only, which a check of the tags alone misses.
@@ -1699,7 +1699,7 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 **Choices and their effect**
 
 - **Comedy, Test Tones (default)**: Two convention albums: one of comedy tracks and one of test tones.
-- **Titles**: Comma- or semicolon-separated album titles, 1-120 characters each, each named once, at most 64.
+- **One title per line**: 1-120 characters each, each named once, at most 64.
 - **Empty**: No convention album: only written, researched or verified tags.
 
 **Default.** Comedy, Test Tones: two albums that gather many acts' comedy tracks and test tones under Various Artists by convention; research never decides their tags, so without this list the repair would leave them split.
@@ -2563,7 +2563,7 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 **Choices and their effect**
 
 - **Music, My Music, Unsorted, Downloads, Backups (default)**: Five generic names for the folders many libraries keep above their artists.
-- **Folder names**: Comma- or semicolon-separated folder names (never paths), 1-120 characters each, each named once, at most 32; compared ignoring case, accents and punctuation.
+- **One folder name per line**: Never a path, 1-120 characters each, each named once, at most 32; compared ignoring case, accents and punctuation.
 - **Empty**: No listed container: only a personal collection folder such as 'Alex's Music' (one person's copy of a library), which always counts, ends the search.
 
 **Default.** Music, My Music, Unsorted, Downloads, Backups: generic names many libraries use for the folders above their artists. Add your own bucket folders, such as the folder your downloads or device backups land in.
@@ -2845,7 +2845,7 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 - **On**: Check what Plex added and retry unfinished automatic updates.
 - **Off**: Wait for you to retry an unfinished automatic update.
 
-**Default.** On. The desktop or server that holds the database writing role checks during the saved overnight window when automatic Plex updates are enabled.
+**Default.** On. The window or the server with write access checks during the saved overnight window when automatic Plex updates are enabled.
 
 **Example.** If Plex was offline during an Apply, the overnight check can retry its waiting update after the server comes back.
 

@@ -43,7 +43,7 @@ def test_the_ranking_stays_on_the_page_once_the_real_removal_plan_has_arrived(
     (item,) = page["items"]
     assert item["removable"] and item["ranking"]["rounds"]
     before = group_view(item, format_duration=str)
-    assert before.ranking_rounds and before.copies[0].decoded
+    assert before.why.rounds and before.copies[0].decoded
 
     plan = service.preview_duplicate_copies_removal(
         paths=[Path(member["path"]) for member in item["members"]], recovery_capacity=False
@@ -53,6 +53,7 @@ def test_the_ranking_stays_on_the_page_once_the_real_removal_plan_has_arrived(
 
     after = group_view(item, format_duration=str, preview_group=planned)
     assert [copy.path for copy in after.copies] == [copy.path for copy in before.copies]
-    assert after.ranking_rounds, "the ladder's steps are gone once the plan is read"
+    assert after.why.rounds, "the steps are gone once the plan is read"
+    assert after.why.reasons == before.why.reasons
     assert after.copies[0].decoded == before.copies[0].decoded
     assert after.copies[0].tag == before.copies[0].tag

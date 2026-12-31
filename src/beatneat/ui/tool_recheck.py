@@ -8,12 +8,13 @@ when; here is only the arithmetic, without a widget or a service.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from beatneat.messages import Catalog, using_catalog
 from beatneat.ui import messages_tools_tags as words
 from beatneat.ui import review_messages as labels
+from beatneat.ui.tool_list_facts import ListFacts
 from beatneat.ui.tool_model import ApplyOutcome, PreviewOutcome, ToolFilter, ToolRow
 from beatneat.ui.write_confirmation import ChangeRow
 
@@ -38,6 +39,19 @@ class CheckedAgain:
     """The rows of a write as they are now (None: that check did not end)."""
 
     rows: tuple[ToolRow, ...] | None
+    # The list with them in their places, made beside the window's thread (None: not made).
+    again: ListedAgain | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ListedAgain:
+    """The list ``before`` a write with the rows of that write as they are ``now`` (None: done)."""
+
+    before: tuple[ToolRow, ...]
+    now: Mapping[str, ToolRow | None]
+    facts: ListFacts
+    # The rows that the write (or the Undo) changed.
+    changed: tuple[str, ...]
 
 
 def after_a_write(note: str) -> str:
@@ -145,6 +159,19 @@ def same_proposal(
     return before is not None and after is not None and bool(before == after)
 
 
+def not_as_seen(
+    rows: Iterable[ToolRow],
+    seen: Mapping[str, ToolRow],
+    proposal: Callable[[ToolRow], object] | None,
+) -> Iterator[tuple[str, bool]]:
+    """The keys of those ``rows`` that can be ticked and are not what the person saw, and
+    whether each is new."""
+
+    for now in rows:
+        if now.selectable and not same_proposal(old := seen.get(now.key), now, proposal):
+            yield now.key, old is None
+
+
 def why_unticked(row: ToolRow, outcome: ApplyOutcome, *, read: bool, done: bool, same: bool) -> str:
     """Why a row that a write took came back without its tick (``read``: it was read again)."""
 
@@ -210,12 +237,14 @@ def chip_changes(
 
 __all__ = [
     "CheckedAgain",
+    "ListedAgain",
     "Written",
     "changed_by",
     "chip_changes",
     "finished",
     "left_after",
     "merged",
+    "not_as_seen",
     "same_proposal",
     "unsure",
     "why_unticked",

@@ -417,7 +417,7 @@ def test_the_damaged_source_rule_comes_first_and_needs_no_io(tmp_path: Path) -> 
     assert damaged is not None and damaged.reason == "damaged_source"
     assert damaged.damage_codes == ("mpeg_header_missing",)
     assert "No MPEG audio header found" in damaged.message
-    assert "Replace this file from a known-good source" in damaged.message
+    assert "Replace this file with a good copy" in damaged.message
     assert repairable is None and unchecked is None
     assert combined == damaged
     assert damaged.document("x.mp3")["damage_codes"] == ["mpeg_header_missing"]

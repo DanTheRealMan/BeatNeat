@@ -11,10 +11,12 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.cover_facts import FACTS_TABLE, library_scope
 from beatneat.application.plex_activity import last_update
+from beatneat.application.repair_candidates import flagged_repairs
 from beatneat.db.audit_currency_sql import current_audit_expression
 from beatneat.db.decode_verify_repository import never_checked, without_result
 from beatneat.db.decode_verify_repository import summary_in as decode_summary
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.ui_state_repository import ToolAuditRecord
 from beatneat.domain.decode_verify import NO_RESULT
@@ -53,13 +55,17 @@ _STRUCTURE_TOOLS = {
         "FLAC files with a saved structural finding. Review checks whether they are repairable.",
     ),
 }
+# 0.9.10: Repair files counts the damage of the four repairs it took in. A check asked for by
+# one of their names still answers, and is in no sum of all checks.
+RETIRED_AUDIT_TOOLS = ("final_frames", "duration_header", "flac_rebuild")
 PROJECTED_AUDIT_TOOLS = (
     "research",
     "lossless",
     "cover_only",
     "decode_verify",
     "plex_sync",
-    *_STRUCTURE_TOOLS,
+    "content_mismatch",
+    "repair_files",
 )
 
 
@@ -106,6 +112,9 @@ def read_projected_audit(
             )
         if key == "decode_verify":
             return read_decode_audit(session)
+        if key == "repair_files" or key in RETIRED_AUDIT_TOOLS:
+            # Repair files also takes what the scan could not read.
+            return _structure_audit(session, key, library_files(session), now)
         if key in _STRUCTURE_TOOLS:
             return _structure_audit(session, key, scope, now)
     return None
@@ -151,6 +160,12 @@ def _structure_audit(
         is None
     ):
         return None
+    if key == "repair_files":
+        return ToolAuditRecord(
+            now,
+            flagged_repairs(session),
+            "Files whose saved integrity finding names damage that a repair can fix.",
+        )
     code, words = _STRUCTURE_TOOLS[key]
     findings = record.audio_integrity_findings
     safe_json = case((func.json_valid(findings), findings), else_="[]")

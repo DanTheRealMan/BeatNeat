@@ -29,8 +29,8 @@ from beatneat.providers.http import (
     LocalMirrorOrigin,
     ProviderHttpError,
     ProviderResponseError,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import open_transport
 
 type LocalProvider = Literal["ollama", "lm_studio"]
 # no_tools: it has models, but none of them can look things up. locked: LM Studio wants a token.
@@ -215,7 +215,9 @@ def find_local_ai(
         sender = (
             transport(provider)
             if transport is not None
-            else UrllibTransport(
+            else open_transport(
+                "local_ai",
+                None,
                 maximum_body_bytes=_MAXIMUM_BYTES,
                 mirror=LocalMirrorOrigin.from_url(_ADDRESSES[provider]),
             )

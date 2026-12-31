@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +27,33 @@ from beatneat.application.activity_feed import ActivityEntry, _lossless_repair_e
 from beatneat.application.transaction_recovery import recover_media_transactions
 from beatneat.automation.media_repairs import MediaRepairs
 from beatneat.db import engine as engine_module
+from beatneat.db.models import IdentificationCandidateModel
+from beatneat.db.review_repository import IdentificationReviewRepository
+from beatneat.domain.identification import CandidateProposal
 
 fingerprints = support.fingerprints
 ALL_KINDS = (*repair_bench.KINDS, *repair_bench.MORE_KINDS)
 DONE = {"REPAIRED", "CONVERTED"}
 SAID = "The Library could not be updated for 1 song: scan its folder."
+_PROPOSAL = CandidateProposal(
+    provider="musicbrainz",
+    provider_recording_id="12345678-1234-4234-9234-1234567890ab",
+    provider_release_id=None,
+    title="Another Title",
+    artist="Synthetic Artist",
+    album="Synthetic Album",
+    release_group_id=None,
+    release_date=None,
+    original_release_date=None,
+    edition=None,
+    source_url=None,
+    confidence_score=0.95,
+    recording_confidence_score=0.95,
+    release_confidence_score=0.9,
+    rank=1,
+    query_summary="Synthetic proposal.",
+    retrieved_at=datetime(2026, 12, 18, tzinfo=UTC),
+)
 
 
 @pytest.fixture(params=ALL_KINDS)
@@ -264,10 +287,43 @@ def test_a_scan_before_a_stopped_repair_is_finished(
             service.invoke("library.fingerprint", {"paths": [str(song)]})
             run = _research(service, song, review="approved")
             bench.stop_after(monkeypatch, "put_in_place")
-            _scan(bench)
-            assert _facts(service, song)["review_state"] == "not_ready"
+            _scan(bench)  # it keeps the proposal, and asks for a check
+            assert _facts(service, song)["review_state"] == "required"
             _start(bench)
             assert _facts(service, song)["review_state"] == "approved" and _current(service, run)
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_a_scan_in_between_takes_no_real_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, withdrawn: bool
+) -> None:
+    """With its candidate and decision. One that the person took back since stays taken back."""
+
+    with repair_bench.opened("header", tmp_path, monkeypatch) as bench:
+        service, song = bench.service, bench.song
+        service.invoke("library.fingerprint", {"paths": [str(song)]})
+        run = _research(service, song, review="required")
+        with service.session_factory.begin() as session:
+            stored = IdentificationReviewRepository(session).replace_candidates(
+                song, (_PROPOSAL,), identification_run_id=run
+            )
+        service.approve(song, stored[0].id)
+        with _locked_when_the_library_follows(bench, monkeypatch):
+            assert bench.repair()["state"] in DONE
+        _scan(bench)
+        assert _facts(service, song)["review_state"] == "required"
+        if withdrawn:
+            service.reject(song, stored[0].id, reason="As it is")
+        _start(bench)
+        after, item = _facts(service, song), service._review_queue_item(song)
+        if withdrawn:
+            assert after["review_state"] != "approved"
+            return
+        assert after["review_state"] == "approved" and _current(service, run)
+        assert item is not None and item.review_state == "approved"
+        with service.session_factory() as session:
+            chosen = session.get(IdentificationCandidateModel, stored[0].id)
+            assert chosen is not None and chosen.status == "selected"
 
 
 @pytest.mark.parametrize("first", [_nothing, _scan])

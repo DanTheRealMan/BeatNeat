@@ -456,7 +456,7 @@ def test_two_repairs_of_one_song_at_once(bench: Bench, monkeypatch: pytest.Monke
     finally:
         go_on.set()
         running.join(60)
-    assert second["state"] == "FAILED" and "Another repair of this song" in second["error"]
+    assert second["state"] == "FAILED" and "Another change of this song" in second["error"]
     assert first[0]["state"] in DONE and len(bench.journal.list_recent()) == 1
     assert bench.undo()["state"] == "UNDONE" and _as_before(bench)
 

@@ -51,7 +51,7 @@ def test_activity_names_the_album_and_follows_its_one_receipt(
         assert home_activity.needs_detail(row) and home_activity.row_shape(row) == "picture"
         detail = read_activity_detail(factory, row)
         assert len(detail.tracks) == 1 and detail.tracks[0].path == str(target)
-        assert ("original" if replace else "managed recovery") in detail.tracks[0].detail.lower()
+        assert ("original" if replace else "recovery folder") in detail.tracks[0].detail.lower()
         spec = tool_undo_spec(row)
         assert str(target) in spec.scope and "Synthetic Source Album" in spec.title
         assert spec.summary == detail.tracks[0].detail
@@ -151,6 +151,7 @@ def test_undo_uses_the_expected_writer_and_verifies_the_receipt(
         "operation_id": "one",
         "message": "Verified.",
     }
+    controller._plex_after.return_value = ("", None)  # a cover file tells Plex nothing here
     operation, work = controller._undo_runner.start.call_args.args
     reply = work(Mock())
     assert operation == _COVERS + "undo"
@@ -210,7 +211,7 @@ def test_unverified_undo_never_announces_success(
     ActivityController._on_tool_undone(controller, _COVERS + "undo", reply)
     controller._window.shell.announce.assert_not_called()
     controller._window._show_operation_warning.assert_called_once()
-    assert "check Activity" in controller.workspace.show_notice.call_args.args[0]
+    assert "Look in Activity" in controller.workspace.show_notice.call_args.args[0]
     controller.mark_stale.assert_called_once()
 
 

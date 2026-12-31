@@ -83,7 +83,8 @@ def test_candidates_list_the_riff_wrapped_damaged_sources(tmp_path: Path) -> Non
     song = _production_file(music / "Scorpions", rf.synthetic_frames(80))
     pcm = music / "Zappa" / "03 A Whiter Shade of Pale.mp3"  # after the song, by path
     pcm.parent.mkdir(parents=True)
-    pcm.write_bytes(rf.pcm_wav())
+    # Keep the second page genuinely damaged now that PCM WAV is readable.
+    pcm.write_bytes(rf.pcm_wav().replace(b"fmt ", b"JUNK", 1))
     good = music / "Good" / "01 Fine.mp3"
     good.parent.mkdir(parents=True)
     good.write_bytes(rf.synthetic_frames(40))

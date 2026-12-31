@@ -315,7 +315,7 @@ def _numbered(
     release_total: int | None,
     candidate_album: str | None = None,
 ) -> str:
-    path = tmp_path / "library" / f"{name}.mp3"
+    path = tmp_path / "mp3-cleaner-uat-v0796a-followup-f" / "media" / f"{name}.mp3"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"ID3 synthetic " + name.encode())
     with service.session_factory.begin() as session:

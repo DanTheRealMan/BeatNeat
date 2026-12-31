@@ -77,35 +77,20 @@ def test_a_text_with_two_forms_uses_them() -> None:
             "Restored 1 track from its verified backup.",
             "Restored 2 tracks from their verified backups.",
         ),
-        (
-            words.AUDIO_TEMPO_CONFIRM_COUNT,
-            {"omitted": 0},
-            "Write the reviewed tags to 1 track. 0 left out.",
-            "Write the reviewed tags to 2 tracks. 0 left out.",
-        ),
-        (
-            words.RECOVER_COMPLETED,
-            {},
-            "Auto Deduplicate completed · 1 duplicate file moved to recoverable storage.",
-            "Auto Deduplicate completed · 2 duplicate files moved to recoverable storage.",
-        ),
     ],
 )
 def test_one_and_two(message: Message, values: dict[str, int], one: str, two: str) -> None:
     assert (message(n=1, **values), message(n=2, **values)) == (one, two)
 
 
-def test_the_status_line_of_a_plex_sync_names_every_count() -> None:
+def test_the_status_line_of_a_plex_sync_names_the_work_done() -> None:
     line = plex_sync_controller.counts_line
-    assert line(2, 1, 0, 0) == (
-        "Plex Sync verified · 2 direct updates · 1 root scan · 0 artwork refreshes · "
-        "0 library fallback scans"
-    )
+    assert line(2, 1, 0, 0) == ("Plex Sync verified · 2 songs updated · 1 folder scanned")
     assert line(1, 0, 1, 0, still=1, failed=2) == (
-        "Plex Sync finished, but 1 track still needs you · 1 direct update · 0 root scans · "
-        "1 artwork refresh · 0 library fallback scans · 2 request failures"
+        "Plex Sync finished, but 1 track still needs you · 1 song updated · "
+        "1 cover refreshed · 2 request failures"
     )
-    assert line(0, 0, 0, 0, failed=1).startswith("Plex Sync finished · 0 direct updates")
+    assert line(0, 0, 0, 0, failed=1).startswith("Plex Sync finished · 0 songs updated")
 
 
 def test_the_rows_of_activity_about_plex_count_right() -> None:

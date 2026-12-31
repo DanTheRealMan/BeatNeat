@@ -21,6 +21,7 @@ Driven by the inventory (``ui/job_inventory.py``):
 from __future__ import annotations
 
 import time
+from copy import copy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,9 +33,10 @@ from tests.ui.lazy_pages import build_everything
 
 from beatneat.application.job_progress import ScopeProgress
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.ui import tools_open_audio
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.job_choices import answer_with
-from beatneat.ui.job_controls import JobControlBar, current_job
+from beatneat.ui.job_controls import JobControlBar, OperationRunJob, current_job
 from beatneat.ui.job_inventory import (
     LIBRARY_JOB_KEYS,
     LONG_JOBS,
@@ -247,7 +249,7 @@ def test_each_jobs_cancel_discards_its_progress(qtbot: Any, row: LongJob) -> Non
         if not row.stop:
             # One step that can't end part-way: Cancel stays off and its tooltip says why.
             assert not job.can_cancel() and not job.cancel()
-            assert "can't" in job.controls.cancel_tooltip()
+            assert "has to finish" in job.controls.cancel_tooltip()
             return
         assert job.can_cancel() and job.cancel()
         assert job.state == "cancelling" and token.discard_requested
@@ -347,8 +349,34 @@ def test_the_bar_acts_on_the_first_running_job_and_says_why_it_cannot(qtbot: Any
     bar.refresh()
     assert bar.target is write
     assert not bar.cancel_button.isEnabled() and not bar.pause_button.isEnabled()
-    assert "can't pause or be cancelled part-way" in bar.cancel_button.toolTip()
+    assert "has to finish" in bar.cancel_button.toolTip()
     write.thread = None
+
+
+def test_waiting_strip_opens_running_jobs_and_drops_the_link_when_unblocked(window):
+    surface = window.job_surface_controller
+    job = window.fingerprint_controller.job
+    job.thread = QThread()
+    job.begin(None)
+    try:
+        job.follow_progress(
+            {
+                "line": "Waiting for another check",
+                "waiting_seconds": 3,
+                "waiting_for": {"conflicts": [{"run_id": "other"}]},
+            }
+        )
+        surface.refresh_job_bars()
+        assert not surface.blocker_button.isHidden()
+        window.navigation.setCurrentRow(int(Workspace.LIBRARY))
+        surface.blocker_button.click()
+        assert window.current_workspace() == Workspace.HOME
+        job.follow_progress({"line": "Counting", "waiting_seconds": None})
+        surface.refresh_job_bars()
+        assert surface.blocker_button.isHidden()
+    finally:
+        job.thread = None
+        job.forget()
 
 
 def test_the_activity_strip_has_the_controls_and_names_the_progress(window: MainWindow) -> None:
@@ -361,8 +389,9 @@ def test_the_activity_strip_has_the_controls_and_names_the_progress(window: Main
     # The Library's own place carries the Library's jobs' controls.
     library_bar = window.library_workspace.findChild(JobControlBar, "libraryJobControls")
     assert library_bar is not None
-    # Review's cover status, Duplicates' look-alikes and Settings' backup cleanup carry theirs.
-    for prefix in ("reviewJob", "duplicatesJob", "maintenanceJob"):
+    # Review's cover status and Settings' backup cleanup carry theirs. 0.9.10: Fingerprint
+    # look-alikes shows its own on its page.
+    for prefix in ("reviewJob", "maintenanceJob"):
         assert window.findChild(JobControlBar, f"{prefix}Controls") is not None, prefix
     job = window.fingerprint_controller.job
     job.thread = QThread()
@@ -413,7 +442,6 @@ def test_closing_waits_for_every_moved_job(window: MainWindow) -> None:
         "identification",
         "library_processing",
         "exact_duplicate",
-        "duplicate_recycle",
         "auto_deduplicate",
         "library_delete",
         "cover_art",
@@ -504,7 +532,7 @@ def test_every_tool_window_job_is_on_the_job_base_and_in_the_strip(window: MainW
     window.tools_wiring.open_audio_leveling()
     window.tools_wiring.open_audio_trim()
     window.tools_wiring.open_tempo_key()
-    window.tools_wiring.open_tempo_key(mood=True)
+    tools_open_audio.open_mood(window.tools_wiring)
     dialogs = _open_tool_windows(window)
     window.open_cover_facts_dialog()  # 0.8.62: its read joins the strip with the window's job
     window.open_integrity_recheck()  # 0.8.63: so does Check files again
@@ -517,6 +545,19 @@ def test_every_tool_window_job_is_on_the_job_base_and_in_the_strip(window: MainW
         for key in expected:
             job = jobs[key]
             assert job.label, key
+            # Exercise the actual type registered by each page, including the jobs
+            # with their own line(). Do not start work or disturb the page's clock.
+            waiting = copy(job)
+            waiting.progress = ScopeProgress(clock=lambda: 0.0)
+            waiting.begin(None)
+            if isinstance(waiting, OperationRunJob):
+                waiting.update({"status": "running", "progress": {"done": 0}})
+            previous = ""
+            for second in (3, 7, 11, 15, 19, 23):
+                waiting.progress.clock = lambda second=second: float(second)
+                line = waiting.line()
+                assert line.strip() and line != previous, (key, second, line)
+                previous = line
             tips = (
                 job.controls.pause_tooltip(),
                 job.controls.cancel_tooltip(),
@@ -555,7 +596,7 @@ def test_home_continue_opens_the_same_desktop_tool_job(
     window: MainWindow, key: str, monkeypatch: Any
 ) -> None:
     if key == "mood":
-        monkeypatch.setattr("beatneat.ui.tempo_key_page.mood_addon_available", lambda: True)
+        monkeypatch.setattr("beatneat.ui.mood_page.mood_addon_available", lambda: True)
         window._user_settings = window._user_settings.model_copy(
             update={"mood_analysis_enabled": True}
         )
@@ -565,8 +606,10 @@ def test_home_continue_opens_the_same_desktop_tool_job(
         wiring.open_format_conversion_from_library()
     elif key == "audio_leveling":
         wiring.open_audio_leveling_from_library()
+    elif key == "mood":
+        tools_open_audio.open_mood(wiring)
     else:
-        wiring.open_tempo_key(Workspace.LIBRARY, mood=key == "mood")
+        wiring.open_tempo_key(Workspace.LIBRARY)
     tools = window.tools_workspace
     owner = tools.pages.currentWidget()
     job = owner.job
@@ -580,16 +623,20 @@ def test_home_continue_opens_the_same_desktop_tool_job(
         "progress": {"done": 2, "total": 5, "percent": 40},
         "controls": {"resume": True, "cancel": True},
     }
-    owner._run = run
+    # The page on the measuring workbench names its run and its Continue button itself.
+    workbench = key in {"audio_leveling", "tempo_key", "mood"}
+    setattr(owner, "run" if workbench else "_run", run)
     owner._update()
     surface.refresh_job_bars()
     assert surface.strip_controls.target is job
     assert surface.strip_controls.continue_button.isEnabled()
     assert surface.strip_controls.cancel_button.isEnabled()
-    assert "2 of 5 tracks done · 40%" in job.line()
+    unit = "files" if key == "format_conversion" else "tracks"
+    assert f"2 of 5 {unit} done · 40%" in job.line()
 
     resumed: list[str] = []
-    owner.continue_button.clicked.connect(lambda: resumed.append(key))
+    continue_button = owner.run_line.continue_button if workbench else owner.continue_button
+    continue_button.clicked.connect(lambda: resumed.append(key))
     wiring.show_genres_page()
     assert tools.pages.currentWidget() is not owner
     window.navigation.setCurrentRow(Workspace.HOME)
@@ -600,41 +647,33 @@ def test_home_continue_opens_the_same_desktop_tool_job(
 
     assert window.navigation.currentRow() == Workspace.TOOLS
     assert tools.pages.currentWidget() is owner
-    assert owner._run is run
+    assert (owner.run if workbench else owner._run) is run
     assert resumed == []
-    owner.back_button.click()
+    owner.header.back_button.click()
     assert window.navigation.currentRow() == Workspace.LIBRARY
 
 
-def test_conversion_refuses_an_oversized_library_selection_before_expanding_paths(
+def test_conversion_opens_the_full_library_selection(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from beatneat.automation.format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS
-
     window.navigation.setCurrentRow(Workspace.LIBRARY)
     selection = window.library_actions_controller
-
-    def refuse_expansion() -> None:
-        pytest.fail("The oversized Library selection was expanded into paths.")
-
-    monkeypatch.setattr(
-        selection, "inventory_selection_count", lambda: MAX_EXPLICIT_SCOPE_TRACKS + 1
-    )
-    monkeypatch.setattr(selection, "selected_inventory_paths", refuse_expansion)
+    songs = tuple(Path(f"Song {n}.mp3") for n in range(10_001))
+    monkeypatch.setattr(selection, "inventory_selection_count", lambda: len(songs))
+    monkeypatch.setattr(selection, "selected_inventory_paths", lambda: songs)
     window.tools_wiring.open_format_conversion_from_library()
 
     page = window.tools_workspace.pages.currentWidget()
     assert page.scope_kind.currentData() == "paths"
-    assert f"{MAX_EXPLICIT_SCOPE_TRACKS + 1:,} tracks" in page.selected_count.text()
-    page.next_button.click()
-    assert f"at most {MAX_EXPLICIT_SCOPE_TRACKS:,}" in page.status.text()
-    assert not page._runner.busy
+    counted = page.recipe.what.count_label.text()
+    assert "10,001 music files" in counted
+    assert page.plan_button.isEnabled()
 
 
 def test_home_continue_opens_existing_look_alikes_work(window: MainWindow) -> None:
     window.tools_wiring.open_look_alikes()
     tools = window.tools_workspace
-    owner = window.duplicates_workspace.look_alikes_scroll
+    owner = window.look_alikes_controller.page
     assert tools.pages.currentWidget() is owner
     job = window.look_alikes_controller.dedupe_job
     resumed: list[str] = []

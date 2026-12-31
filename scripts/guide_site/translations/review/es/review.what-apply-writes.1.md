@@ -83,5 +83,5 @@ incluida la fecha revisada del álbum original.
   cualquier otro formato y el archivo solo tiene la extensión `.mp3`, se rechaza aunque se
   pueda reproducir. El archivo preparado no pasa a su destino. Puedes seguir cambiando solo
   el nombre del archivo porque eso no modifica los datos multimedia. Antes de editar las
-  etiquetas, usa la auditoría de integridad y un conversor de confianza para crear un archivo
+  etiquetas, usa la comprobación de integridad y un conversor de confianza para crear un archivo
   con el nombre y el formato de contenedor correctos.

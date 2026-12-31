@@ -42,6 +42,7 @@ from beatneat.audio.decoded_audio import (
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.lossless_codec import CompletedRun, run_streaming
 from beatneat.audio.mpeg_stream_continuity import stream_continuity
+from beatneat.audio.song_sound import FLAC_DAMAGED
 from beatneat.audio.trim_tags import TagChange, TimedTagError
 from beatneat.domain.audio_trim import TrimRequest
 
@@ -517,7 +518,7 @@ def _require_clean_source(source: _Source, reference: _Decode) -> None:
         )
     if source.flac is not None and source.flac.md5 not in {None, decoded.md5}:
         raise AudioTrimError(
-            "The FLAC's audio does not match its own checksum: the file is damaged.",
+            FLAC_DAMAGED,
             code="damaged",
             details=details,
         )

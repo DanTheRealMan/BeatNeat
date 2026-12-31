@@ -129,6 +129,7 @@ class GenreSankeyView(RelationView):
         self._paths: dict[str, QPainterPath] = {}
         self._slots: dict[str, int] = {}
         self._flows_of: dict[str, list[str]] = {}
+        self._node_by_key: dict[str, PlanNode] = {}
         self._flow_by_key: dict[str, PlanFlow] = {}
         self._incoming: dict[str, list[PlanFlow]] = {}
         self._outgoing: dict[str, list[PlanFlow]] = {}
@@ -136,10 +137,10 @@ class GenreSankeyView(RelationView):
 
     # ---- data -----------------------------------------------------------------------------------
     def set_data(self, data: SankeyData | None) -> None:
+        if data is not None and data is self._data and self._plan is not None:
+            return
+        self._reset_figure()
         self._data = data
-        self._selected = None
-        self._hover = None
-        self._focus_key = None
         self._request_layout()
 
     def data(self) -> SankeyData | None:
@@ -150,9 +151,10 @@ class GenreSankeyView(RelationView):
 
         if changes_only != self._changes_only:
             self._changes_only = changes_only
-            flow = self._flow(self._selected or "")
-            if changes_only and flow is not None and flow.stayed:
-                self.clear_selection()
+            if changes_only:
+                self._invalidate_picks(
+                    frozenset(key for key, flow in self._flow_by_key.items() if flow.stayed)
+                )
             self._rebuild()
 
     def changes_only(self) -> bool:
@@ -178,7 +180,9 @@ class GenreSankeyView(RelationView):
         if not isinstance(plan, SankeyPlan):
             return
         self._slots = family_slots(plan.families, plan.neutral)
-        self._flow_by_key = {flow.key: flow for flow in plan.flows}
+        self._node_by_key = dict(plan.nodes)
+        self._flow_by_key = {flow.key: flow for flow in (*plan.flows, *plan.hidden)}
+        self._index_folded_rows(plan)
         flows_of: dict[str, list[str]] = defaultdict(list)
         for flow in plan.flows:
             flows_of[flow.source].append(flow.key)
@@ -193,6 +197,44 @@ class GenreSankeyView(RelationView):
             flows.sort(key=lambda flow: (-flow.count, flow.key))
         self._incoming = dict(incoming)
         self._outgoing = dict(outgoing)
+
+    def _index_folded_rows(self, plan: SankeyPlan) -> None:
+        """Keep each original table row selectable alongside the drawing's grouped marks."""
+
+        data = self._data
+        if data is None:
+            return
+        columns = {decade: index for index, decade in enumerate(plan.decades)}
+        for node in data.nodes:
+            key = node_key(node.decade, node.family)
+            if key not in self._node_by_key and node.decade in columns:
+                self._node_by_key[key] = PlanNode(
+                    key,
+                    columns[node.decade],
+                    node.decade,
+                    node.family,
+                    node.count,
+                    node.tracks,
+                    node.query,
+                    node.top_members,
+                )
+        for flow in data.flows:
+            source = node_key(flow.source_decade, flow.source_family)
+            target = node_key(flow.target_decade, flow.target_family)
+            if source not in self._node_by_key or target not in self._node_by_key:
+                continue
+            key = flow_key(source, target)
+            if key not in self._flow_by_key:
+                self._flow_by_key[key] = PlanFlow(
+                    key,
+                    source,
+                    target,
+                    flow.count,
+                    flow.tracks,
+                    flow.query,
+                    flow.top_members,
+                    stayed=flow.source_family == flow.target_family,
+                )
 
     def _slot(self, family: str) -> int:
         return OTHER_SLOT if family == OTHER_FAMILIES else self._slots.get(family, OTHER_SLOT)
@@ -264,19 +306,13 @@ class GenreSankeyView(RelationView):
         return f"{node.family} in the {node.decade}"
 
     def flow_label(self, flow: PlanFlow) -> str:
-        plan = self.sankey_plan()
-        if plan is None:
-            return ""
-        source, target = plan.nodes[flow.source], plan.nodes[flow.target]
+        source, target = self._node_by_key[flow.source], self._node_by_key[flow.target]
         if flow.stayed:
             return f"{source.family}, {source.decade} to {target.decade}"
         return f"{source.family} ({source.decade}) to {target.family} ({target.decade})"
 
     def _display_flow(self, flow: PlanFlow) -> str:
-        plan = self.sankey_plan()
-        if plan is None:
-            return ""
-        source, target = plan.nodes[flow.source], plan.nodes[flow.target]
+        source, target = self._node_by_key[flow.source], self._node_by_key[flow.target]
         start, end = decade_name(source.decade), decade_name(target.decade)
         if flow.stayed:
             return words.GRELATIONS_FLOW_STAY(family=source.caption, start=start, end=end)
@@ -304,7 +340,7 @@ class GenreSankeyView(RelationView):
         unit = self._unit()
         lines = [f"{counted(node.count, unit)} · {counted(node.tracks, 'tracks')}"]
         incoming = self._incoming.get(node.key, [])
-        if node.column > 0:
+        if node.column > 0 and node.key in plan.nodes:
             came = sum(flow.count for flow in incoming)
             if incoming:
                 lines.append(
@@ -334,7 +370,7 @@ class GenreSankeyView(RelationView):
         plan = self.sankey_plan()
         if plan is None:
             return ()
-        source = plan.nodes[flow.source]
+        source = self._node_by_key[flow.source]
         unit = self._unit()
         siblings = self._outgoing.get(flow.source, [])
         went = sum(other.count for other in siblings)
@@ -356,8 +392,10 @@ class GenreSankeyView(RelationView):
         plan = self.sankey_plan()
         if plan is None:
             return None
-        node = plan.nodes.get(key)
+        node = self._node_by_key.get(key)
         if node is not None:
+            if node.query is None:
+                return None
             return RelationSelection(
                 VIEW,
                 key,
@@ -373,7 +411,7 @@ class GenreSankeyView(RelationView):
                 ),
             )
         flow = self._flow(key)
-        if flow is None or not self._drawn(flow):
+        if flow is None or flow.query is None or not self._drawn(flow):
             return None
         return RelationSelection(
             VIEW,
@@ -405,7 +443,7 @@ class GenreSankeyView(RelationView):
         flow = self._flow(key)
         if flow is None:
             return ""
-        source, target = plan.nodes[flow.source], plan.nodes[flow.target]
+        source, target = self._node_by_key[flow.source], self._node_by_key[flow.target]
         family = html.escape(source.caption)
         if not flow.stayed:
             family = words.GRELATIONS_FLOW_INTO(source=family, target=html.escape(target.caption))
@@ -442,7 +480,7 @@ class GenreSankeyView(RelationView):
         return text
 
     def table(self) -> tuple[list[str], list[list[object]], list[str]]:
-        """Every family per decade and every flow, drawn or not, as table rows with their keys."""
+        """Include folded and thin flows, respecting the same Changes only filter as the chart."""
 
         data = self._data
         if data is None:
@@ -477,6 +515,8 @@ class GenreSankeyView(RelationView):
         for flow in sorted(
             data.flows, key=lambda flow: (flow.source_decade, -flow.count, flow.source_family)
         ):
+            if self._changes_only and flow.source_family == flow.target_family:
+                continue
             rows.append(
                 [
                     "Stayed" if flow.source_family == flow.target_family else "Moved",
@@ -586,8 +626,8 @@ class GenreSankeyView(RelationView):
         bold_decades = set()
         if chosen_flow is not None:
             bold_decades = {
-                plan.nodes[chosen_flow.source].decade,
-                plan.nodes[chosen_flow.target].decade,
+                self._node_by_key[chosen_flow.source].decade,
+                self._node_by_key[chosen_flow.target].decade,
             }
         line = metrics.height()
         draft = viewing_draft()

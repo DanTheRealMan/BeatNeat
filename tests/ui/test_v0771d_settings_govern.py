@@ -99,6 +99,10 @@ def test_approve_and_apply_embeds_the_selected_cover_only_while_embedding_is_on(
 
     assert window.review_approvals_controller.approve_selected_candidates(refresh_models=True)
     approved_status = window.review_page.review_action_status.text()
+    # Review went on to the next song: the approved one waits under Approved.
+    window.review_workspace.state_segment.buttons["approved"].click()
+    qtbot.waitUntil(lambda: window.review_page.review_table.model().rowCount() == 1)
+    window.review_page.review_table.selectRow(0)
     window.review_apply_controller.apply_selected_file_changes()
     qtbot.waitUntil(lambda: bool(specs) and window._file_preflight_thread is None, timeout=10_000)
 
@@ -277,6 +281,11 @@ def test_test_and_discover_tries_the_configured_and_saved_roots_only(
 
     monkeypatch.setattr(window.maintenance_controller, "start_maintenance", start)
 
+    # An empty credential must stop before any discovery request.
+    window.plex_sync_controller._test_plex_connection()
+    assert not started and "token" in window.settings_controls.plex_connection_status.text()
+    window.settings_controls.plex_credential_setting.setText("synthetic")
+    monkeypatch.setattr(plex_sync_controller.SecureCredentialResolver, "resolve", lambda *_: "test")
     window.plex_sync_controller._test_plex_connection()
     (connect,) = started
     result = connect()

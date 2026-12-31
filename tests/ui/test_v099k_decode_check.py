@@ -84,18 +84,33 @@ class _Service:
             raise self.fails
         return options["is_cancelled"]()
 
-    def decode_findings(self, *, statuses: list[str], limit: int) -> dict[str, Any]:
+    def decode_findings(
+        self, *, statuses: list[str], limit: int, paths=None, include_summary=True
+    ) -> dict[str, Any]:
         self.asked.append(statuses)
         found = [item for item in self.items if item["status"] in statuses]
-        whole = len(statuses) == 3
+        if paths:
+            found = [item for item in found if Path(item["path"]) in paths]
+        whole = len(statuses) == 3 and not paths
         return {
-            "summary": _SUMMARY,
+            "summary": _SUMMARY if include_summary else None,
             "items": found[:limit],
             "total": self.total if whole else len(found),
         }
 
     def audit_decodes(self, **options: Any) -> dict[str, Any]:
+        if options.get("count_only"):
+            return {"selected": len(options["paths"])}
         self.audits.append(options)
+        if named := options.get("paths"):
+            from datetime import UTC, datetime
+
+            self.items = tuple(
+                {**item, "verified_at": datetime.now(UTC).isoformat()}
+                if Path(item["path"]) in named
+                else item
+                for item in self.items
+            )
         options["progress"](1, 3, "")
         self.release.wait(10)
         stopped = options["is_cancelled"]()
@@ -306,7 +321,7 @@ def test_the_pane_shows_the_selected_file_and_what_can_be_done(qtbot: Any) -> No
     assert page.why.why is not None and "Only MP3 and FLAC" in page.why.why.note
     assert not page.replace_button.isEnabled()
     page.table.selectRow(1)
-    assert page.why.why is not None and "information" in page.why.why.note
+    assert page.why.why is not None and "No song is held or removed" in page.why.why.note
     assert page.bar.selection_label.text() == "No damaged file selected"
     page.shutdown()
 
@@ -321,6 +336,70 @@ def test_an_empty_list_says_why(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> 
     page.refresh()
     _idle(qtbot, page)
     assert page.list_note.text() == "No file was checked yet."
+    page.shutdown()
+
+
+def test_running_check_labels_earlier_results_and_does_not_warn_for_short_clips(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key, value in dict(
+        in_scope=147,
+        duration_seconds=2205,
+        current_results=0,
+        verified_current=0,
+        never_verified=147,
+    ).items():
+        monkeypatch.setitem(_SUMMARY, key, value)
+    service = _Service(())
+    page = _page(qtbot, service)
+    note = page.mode.cards["all"].note
+    assert "days" not in note.text()
+    page._show_summary({**_SUMMARY, "in_scope": 200000, "duration_seconds": 42000000})
+    assert "days" in note.text()
+    page._show_summary(_SUMMARY)
+    page.start_button.click()
+    try:
+        qtbot.waitUntil(lambda: bool(service.audits))
+        page._on_progress("verify", 144, 147, "")
+        assert "144" in page.run_line.progress_label.text()
+        assert "before" in page.coverage.text().lower()
+        assert not page.list_note.isVisible()
+    finally:
+        service.release.set()
+        _idle(qtbot, page)
+    assert "before" not in page.coverage.text().lower()
+    page.shutdown()
+
+
+def test_short_decodes_offer_proven_repairs_and_explain_partial_checks(qtbot: Any) -> None:
+    items = tuple(_item(f"{i}.mp3", code="decoded_short") for i in range(3))
+    partial = _item("partial.mp3", "attention", "stream_unchecked")
+    partial["findings"][0]["text"] = "checked for glitches only in part: no MP3 frames"
+    page = _page(qtbot, _Service((*items, partial)))
+
+    class Repairs:
+        def fitting_repairs(self, paths: list[Path]) -> dict[str, tuple[str, ...]]:
+            return {
+                str(path): kinds
+                for path, kinds in zip(
+                    paths,
+                    [("duration_header",), ("final_frames", "duration_header"), ()],
+                    strict=True,
+                )
+            }
+
+    page._owner_for_test.integrity_recheck = Repairs
+    page.refresh()
+    _idle(qtbot, page)
+    for index in (0, 1):
+        page.table.selectRow(index)
+        assert "Repair files" in page.why.why.note
+        assert not page.replace_button.isEnabled()
+        assert page._row_actions(page.selected_items()[0])
+    page.table.selectRow(2)
+    assert page.replace_button.isEnabled()
+    page.table.selectRow(3)
+    assert "glitches" in page.why.why.text and "frames" not in page.why.why.text
     page.shutdown()
 
 
@@ -673,7 +752,7 @@ def test_nothing_is_written_when_the_writer_or_the_page_went_away(
     page.table.selectRow(0)
 
     def lose(_route: ToolWriteRoute, show: Callable[[str], None]) -> bool:
-        show("The database writer changed. Preview again.")
+        show("The write access changed meanwhile. Preview again.")
         return False
 
     with monkeypatch.context() as lost:
@@ -681,7 +760,7 @@ def test_nothing_is_written_when_the_writer_or_the_page_went_away(
         asked.answers = [True]
         page.replace_button.click()
         _idle(qtbot, page)
-        assert page.status_text == "The database writer changed. Preview again."
+        assert page.status_text == "The write access changed meanwhile. Preview again."
         assert page.outcome.tone == "danger"
     # The person left while the copies were compared: no question opens over another page.
     page.replace_button.click()
@@ -718,3 +797,209 @@ def test_the_undo_lists_each_file_it_puts_back() -> None:
         "The original",
     )
     assert row.tooltip == "M:\\Music\\01 Low Tide.flac" and spec.confirm_label == spec.title
+
+
+def test_selected_decode_rechecks_exact_tracks_and_limits_findings(qtbot: Any) -> None:
+    service = _Service()
+    service.release.set()
+    page = _page(qtbot, service)
+    paths = tuple(Path(item["path"]) for item in (ITEMS[0], ITEMS[3]))
+    page.open_selection(paths, 2)
+    assert page.mode.value() == "selected"
+    assert page.mode.cards["selected"].button.text() == "Selected in Library (2)"
+    assert page.start_button.text() == "Check 2 files"
+    _idle(qtbot, page)
+    assert not service.audits
+    assert page.start()
+    _idle(qtbot, page)
+    assert service.audits[0]["mode"] == "all"
+    assert tuple(service.audits[0]["paths"]) == paths
+    assert _names(page) == [PureWindowsPath(path).name for path in paths]
+    page.open_selection((paths[1],), 1)
+    _idle(qtbot, page)
+    assert page.start_button.text() == "Check 1 file"
+    assert not page._finished
+    assert _names(page) == []  # A new selection has no findings until the next check.
+    page.open_selection((), 2)
+    _idle(qtbot, page)
+    assert not _names(page)
+    assert not page.start_button.isEnabled()
+    assert not page.start() and len(service.audits) == 1
+    page.open_selection((), 0)
+    assert page.mode.value() == "missing"
+    assert "selected" not in page.mode.cards
+
+
+def test_selected_decode_date_is_a_separate_scope(qtbot):
+    service = _Service()
+    service.release.set()
+    page = _page(qtbot, service)
+    page.open_selection((Path(ITEMS[0]["path"]),), 1)
+    _idle(qtbot, page)
+    assert set(page.mode.cards) == {
+        "selected",
+        "missing",
+        "not_verified_since",
+        "all",
+        "stream_only",
+    }
+    page.mode.set_value("not_verified_since")
+    _idle(qtbot, page)
+    assert page.start()
+    _idle(qtbot, page)
+    assert service.audits[-1]["mode"] == "not_verified_since"
+    assert "paths" not in service.audits[-1] and page._finished
+    page.since.setDate(page.since.date().addDays(-1))
+    assert page.steps.current == PAGE_SCOPE and page.status_text == ""
+
+
+def test_selected_decode_pages_and_skips_never_offer_outside_files(qtbot: Any) -> None:
+    calls = []
+
+    class Paged(_Service):
+        def decode_findings(self, *, statuses, limit, offset=0, paths=None, include_summary=True):
+            self.asked.append(statuses)
+            if self.audits:
+                calls.append((paths, include_summary))
+            items = [i for i in self.items if paths is None or Path(i["path"]) in paths]
+            return {
+                "summary": _SUMMARY,
+                "items": items[offset : offset + limit],
+                "total": len(items),
+            }
+
+    service = Paged(tuple(_item(f"Track {i}.mp3") for i in range(1002)))
+    service.release.set()
+    page = _page(qtbot, service)
+    named = (Path(service.items[-1]["path"]), Path("Other/Absent.mp3"), Path("Other/Text.txt"))
+    page.open_selection(named, 3)
+    _idle(qtbot, page)
+    assert page.start()
+    _idle(qtbot, page)
+    assert calls == [(named, True)]
+    assert _names(page) == [PureWindowsPath(path).name for path in named]
+    assert page.table.item(1, 1).text() == "Not checked"
+    assert "not supported" in page.table.item(2, 2).text()
+    assert page._ended == "part" and page._left == 2
+    assert page._said[1] != "ok"
+    page.open_selection((named[-1],), 1)
+    assert not page.start_button.isEnabled()
+    _idle(qtbot, page)
+    assert not page.start_button.isEnabled()
+    assert _names(page) == [named[-1].name]
+    assert "not supported" in page.table.item(0, 2).text()
+
+
+def test_selected_decode_does_not_run_when_every_song_is_unavailable(qtbot):
+    class Missing(_Service):
+        def audit_decodes(self, **options):
+            assert options["count_only"] and options["mode"] == "all"
+            assert options["paths"] == (Path("Absent.mp3"),)
+            return {"selected": 0, "gone": 1}
+
+    page = _page(qtbot, Missing())
+    page.open_selection((Path("Absent.mp3"),), 1)
+    _idle(qtbot, page)
+    assert not page.start_button.isEnabled()
+    assert not page.start()
+    assert _names(page) == ["Absent.mp3"]
+    assert page.table.item(0, 1).text() == "Not checked"
+
+
+def test_selected_decode_counts_a_gone_file_as_unchecked(qtbot):
+    class Reduced(_Service):
+        def audit_decodes(self, **options):
+            # One fresh result and one gone file, even if the first song had an old result.
+            if not options.get("count_only"):
+                self.release.set()
+                super().audit_decodes(**options)
+            return {"selected": 1, "gone": 1, "stored": 1, "status": "completed"}
+
+    page = _page(qtbot, Reduced())
+    page.open_selection((Path(ITEMS[0]["path"]), Path("Gone.mp3")), 2)
+    _idle(qtbot, page)
+    assert page.start()
+    _idle(qtbot, page)
+    assert page._ended == "part" and page._left == 1
+
+
+def test_stopped_selected_decode_never_offers_old_damage_for_replacement(qtbot):
+    class Interrupted(_Service):
+        def audit_decodes(self, **options):
+            if options.get("count_only"):
+                return {"selected": 1}
+            return {"status": "stopped", "selected": 1, "stored": 0}
+
+    page = _page(qtbot, Interrupted(({**ITEMS[0], "verified_at": "2001-01-01T00:00:00+00:00"},)))
+    page.open_selection((Path(ITEMS[0]["path"]),), 1)
+    _idle(qtbot, page)
+    assert page.start()
+    _idle(qtbot, page)
+    page.table.selectAll()
+    assert page.table.item(0, 1).text() == "Not checked"
+    assert not page._replaceable()
+
+
+def test_selected_decode_lists_each_file_if_findings_cannot_be_read(qtbot):
+    class LostRead(_Service):
+        def decode_findings(self, **options):
+            if self.audits:
+                raise RuntimeError("Cannot read results")
+            return super().decode_findings(**options)
+
+    service = LostRead()
+    service.release.set()
+    page = _page(qtbot, service)
+    paths = (Path("First/One.flac"), Path("Third/Two.mp3"))
+    page.open_selection(paths, len(paths))
+    _idle(qtbot, page)
+    assert page.start()
+    _idle(qtbot, page)
+    assert _names(page) == [p.name for p in paths]
+    assert all(page.table.item(row, 1).text() == "Not checked" for row in range(2))
+    assert page._said[1] != "ok" and not page._replaceable()
+
+
+def test_selected_decode_retries_the_snapshot_across_pages(qtbot):
+    calls = []
+
+    class Paused(_Service):
+        def audit_decodes(self, **options):
+            if options.get("count_only"):
+                return {"selected": len(options["paths"])}
+            if not self.audits:
+                self.audits.append(options)
+                return {"status": "paused", "paused": True, "selected": 1002, "processed": 1}
+            return super().audit_decodes(**options)
+
+        def decode_findings(self, *, statuses, limit, offset=0, paths=None, include_summary=True):
+            self.asked.append(statuses)
+            if len(self.audits) == 2:
+                calls.append((paths, include_summary))
+            items = [i for i in self.items if paths is None or Path(i["path"]) in paths]
+            return {
+                "summary": _SUMMARY if include_summary else None,
+                "items": items[offset : offset + limit],
+                "total": len(items),
+            }
+
+    tracks = tuple(
+        {**_item("Song.flac"), "path": f"Album {i * 2}/Song {i}.flac"} for i in range(1002)
+    )
+    service = Paused(tracks)
+    service.release.set()
+    page = _page(qtbot, service)
+    paths = tuple(Path(item["path"]) for item in tracks)
+    page.open_selection(paths, len(paths))
+    _idle(qtbot, page)
+    assert page.start()
+    _idle(qtbot, page)
+    assert page.paused
+    page.open_selection(paths[:1], 1)
+    page.toggle_pause()
+    _idle(qtbot, page)
+    assert [call["paths"] for call in service.audits] == [paths, paths]
+    assert calls == [(paths[:1000], True), (paths[1000:], False)]
+    assert page._summary == _SUMMARY
+    assert _names(page) == [p.name for p in paths]
+    assert page.table.item(1001, 1).text() == page.table.item(0, 1).text() != "Not checked"

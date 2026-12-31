@@ -112,6 +112,7 @@ def _run(
     minutes: int,
     status: str,
     operation: str = "library.convert_formats.execute",
+    **arguments: object,
 ) -> None:
     done = _NOW - timedelta(minutes=minutes)
     key = f"{minutes:032x}"
@@ -123,7 +124,7 @@ def _run(
             lane="write",
             status="running",
             transport="desktop",
-            arguments={},
+            arguments=arguments,
             items=[],
             owner=None,
             owner_process_id=None,
@@ -171,7 +172,9 @@ def test_cover_tool_accepts_multiple_tracks_and_completed_measurements_have_a_da
     factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     _run(factory, 8, "completed", "library.leveling.measure")
     _run(factory, 4, "completed", "library.tempo_key.batch.measure")
+    _run(factory, 3, "completed", "library.mood.batch.measure")
     states = read_tool_states(factory, now=_NOW)
     assert states["audio_leveling"].text == "Last run · 8 min ago"
     assert states["tempo_key"].text == "Last run · 4 min ago"
+    assert states["mood"].text == "Last run · 3 min ago"
     assert states["cover_only"].text == "Uses selected tracks"

@@ -153,7 +153,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "image URL is refused (an image file still works), and Full Auto is refused "
                 '("Full Auto Process requires Online Lookup in Settings > Identification and '
                 'research > Online sources."). Local work still runs: Scan, fingerprinting, '
-                "the integrity audit, Review of stored results, tag writes and Undo. Configured "
+                "the integrity check, Review of stored results, tag writes and Undo. Configured "
                 "servers and update checks have their own controls. The BeatNeat version check "
                 "contacts only GitHub's API. SQLite has a separate check. Neither sends library "
                 "data. The default schedule is daily. Only when I check stops both scheduled "
@@ -169,7 +169,7 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Gates AcoustID, MusicBrainz, Discogs catalog and the cover sources (Covers): "
             "none of them sends anything while this is off. Full Auto Process needs it "
-            "together with Embedding and a Backup directory. The request rates and Cache "
+            "together with Embedding and a Recovery folder. The request rates and Cache "
             "retention apply to whatever it allows."
         ),
         when_to_change=(
@@ -180,8 +180,9 @@ DETAILS: dict[str, SettingDetails] = {
             "Plex sync talks only to your own server."
         ),
         safety=(
-            "Either way no audio is uploaded (AcoustID receives only a fingerprint and its "
-            "duration), secrets are never stored in settings, every provider request is "
+            "No audio is uploaded except the excerpt of up to 10 seconds you approve for AudD "
+            "(AcoustID receives only a fingerprint and its duration), secrets are never stored in "
+            "settings, every provider request is "
             "HTTPS-only to a validated public address and fails closed, and no provider answer "
             "is written to a file without Review approval or Full Auto's gates."
         ),
@@ -743,6 +744,38 @@ DETAILS: dict[str, SettingDetails] = {
             "second across the research lanes."
         ),
     ),
+    "deezer_enabled": SettingDetails(
+        decides=(
+            "Whether BeatNeat sends anything to Deezer when it searches for a cover or researches "
+            "a song. Every interface reads it, and the settings update saves it. "
+            "If Deezer refuses 20 requests in a row on at least 3 of the last 7 days, BeatNeat "
+            "tries it once a day. Searches can finish without it until it answers again."
+        ),
+        options=(
+            on("Deezer is one of the sources of covers, artist pictures and original albums."),
+            off(
+                "Nothing is sent to Deezer. Searches use the other sources and are complete "
+                "without it."
+            ),
+        ),
+        default="On: Deezer is asked for covers, artist pictures and original albums.",
+        interactions=(
+            "Needs Network privacy. Deezer requests per second sets how fast it is asked. Songs "
+            "are never identified with Deezer."
+        ),
+        when_to_change=(
+            "Turn it off if you don't want to use Deezer, or if the line below the switch says "
+            "that it hasn't answered for a long time."
+        ),
+        safety=(
+            "Covers and evidence that came from Deezer stay as they are. A Deezer cover that you "
+            "chose but that isn't in the file yet can't be downloaded while this is off."
+        ),
+        example=(
+            "With this off, a cover search asks the Cover Art Archive, Apple and your other "
+            "sources."
+        ),
+    ),
     "deezer_requests_per_second": SettingDetails(
         decides=(
             "Below the default 2.0, Deezer's own ceiling, artwork discovery and Deep Research's "
@@ -767,9 +800,8 @@ DETAILS: dict[str, SettingDetails] = {
             "allows, independent of the global Requests per second (1.0)."
         ),
         interactions=(
-            "Independent of Requests per second; needs Network privacy. Deezer has no switch "
-            "of its own: it is a credential-free source of artwork discovery and of Deep "
-            "Research (which needs MusicBrainz, MusicBrainz). Empty Deezer searches are "
+            "Independent of Requests per second; needs Network privacy and Ask Deezer. Deep "
+            "Research also needs MusicBrainz. Empty Deezer searches are "
             "cached 6 hours, others for Cache retention."
         ),
         when_to_change=(
@@ -1013,7 +1045,7 @@ DETAILS: dict[str, SettingDetails] = {
         options=(
             level("Empty", "Every file never fingerprinted is selected."),
             level(
-                "Names or paths, separated by semicolons",
+                "Names or paths, one per line",
                 "Their files are left out; they stay unfingerprinted until the entry is removed "
                 "or a call names them (`paths`, or `skip_folders` []).",
             ),
@@ -1023,7 +1055,7 @@ DETAILS: dict[str, SettingDetails] = {
             "audiobooks or other long spoken-word files that need no fingerprint."
         ),
         example=(
-            "Audio Books; Podcasts leaves out X:\\Audio\\Audio Books\\Dune (hours-long chapters "
+            "Audio Books and Podcasts leave out X:\\Audio\\Audio Books\\Dune (hours-long chapters "
             "with no duplicate copies to prove) and every Podcasts folder, and fingerprints "
             "every other file never fingerprinted."
         ),

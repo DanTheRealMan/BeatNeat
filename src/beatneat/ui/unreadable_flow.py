@@ -14,6 +14,7 @@ from pathlib import PureWindowsPath
 from typing import Any, Final
 
 from beatneat.domain.unreadable_audio import kind_label, kind_text
+from beatneat.ui import messages_home
 from beatneat.ui.duplicates_presenter import (
     REMOVAL_DESTINATION_LABELS,
     removal_destination_summary,
@@ -63,7 +64,9 @@ def row_words(item: Mapping[str, Any]) -> tuple[str, str, str, str, str]:
     """(file, why, readable copy, backup, state) of one listed file."""
 
     if item.get("status") == "measurement_failed":
-        if item.get("fingerprinted"):
+        if item.get("empty"):
+            state = messages_home.EMPTY_FILE()
+        elif item.get("fingerprinted"):
             state = "Already fingerprinted"
         elif item.get("fingerprint_blocked_by_scan"):
             state = "Scan could not inspect the file"
@@ -169,15 +172,15 @@ def removal_confirmation(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
             "Check each file and its readable copy are exactly as they were in the preview.",
             "Give each file's Plex rating, plays, collections and labels to its readable copy, "
             "and record it.",
-            "Move each file to the Recycle Bin or managed recovery (never deleted) and point its "
-            "Plex playlist entries at its copy.",
+            "Move each file to the Recycle Bin or the recovery folder (never deleted) and point "
+            "its Plex playlist entries at its copy.",
             "Ask Plex to rescan the folders and check it no longer lists the removed files.",
         ),
         **playlist_removal_dialog_fields(preview, left_out(items)),
         unchanged=("the readable copies' audio and tags", "your backup copies"),
         reversibility=(
-            "Undo the managed recovery batch and its Plex carries in History. Restore any "
-            "Recycle Bin files in Windows."
+            "Undo in Activity brings the files back from the recovery folder and takes back what "
+            "moved in Plex. Restore files in the Recycle Bin in Windows."
         ),
         kind="remove",
         confirm_label=title,

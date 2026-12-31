@@ -57,7 +57,9 @@ def test_the_decode_check_says_that_only_its_replacement_writes(qtbot) -> None:
     qtbot.addWidget(owner)
     page = DecodeVerifyPage(owner)
     qtbot.addWidget(page)
-    [tip] = _tips(page).values()
+    tips = _tips(page)
+    assert tips["undo"]
+    tip = tips["files"]
     assert "check changes nothing" in tip and "Replace from backup writes music files" in tip
 
 
@@ -130,6 +132,9 @@ _NAMED: tuple[tuple[Message, Message], ...] = (
     (words.HOME_SHORTEN_TIP, words.SETTINGS_SWITCH_APPLY_AT_ONCE),
     (words.WRITE_ASK_YES, words.WRITE_ASK_YES_BUTTON),
     (words.WRITE_ASK_NO, words.WRITE_ASK_NO_BUTTON),
+    (words.SETUP_PLEX_LATER, words.PLEX_SYNC_TEST),
+    (words.SETUP_PLEX_NOTE, words.PLEX_SYNC_TEST),
+    (words.BACKUPS_BY_SIZE, words.SETTINGS_CHOICE_BACKUP_COMPARE_DEPTH_HASHES),
 )
 
 

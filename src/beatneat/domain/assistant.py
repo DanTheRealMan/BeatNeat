@@ -253,6 +253,8 @@ type AssistantErrorKind = Literal[
     "cancelled",
     "provider",
     "invalid_response",
+    # 0.9.10: its switch in Settings is off, or names another provider or address now.
+    "switched_off",
 ]
 
 

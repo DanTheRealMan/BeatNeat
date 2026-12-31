@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QPoint, QSignalBlocker, QSize, Qt, Slot
+from PySide6.QtCore import QEvent, QObject, QPoint, QSignalBlocker, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -72,6 +72,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_TAGS_ATTRIBUTION_HOLD,
     lastfm_tags_attribution_ready,
 )
+from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.action_icons import mark_write_action
@@ -82,7 +83,6 @@ from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.intake_inbox import IntakeInboxView
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
 from beatneat.ui.library_workspace import TrackDetailValue
-from beatneat.ui.mood_review_panel import MoodReviewPanel
 from beatneat.ui.review_bulk import ReviewBulkBar
 from beatneat.ui.review_cover_strip import ReviewCoverStrip
 from beatneat.ui.review_facets import valid_facets
@@ -119,7 +119,7 @@ from beatneat.ui.reviewer_decisions import (
     MAXIMUM_TRACKS as REVIEWER_DECISION_TRACKS,
 )
 from beatneat.ui.reviewer_decisions import ReviewerDecisionPanel, ReviewerDecisionsView
-from beatneat.ui.table_fit import add_fit_action
+from beatneat.ui.table_fit import add_fit_action, show_column
 from beatneat.ui.table_widgets import (
     CheckableHeaderView,
     EmptyStateOverlay,
@@ -127,6 +127,7 @@ from beatneat.ui.table_widgets import (
     SelectionCheckBoxTableView,
     attach_empty_state,
 )
+from beatneat.ui.tools_open_audio import open_mood_readings
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_text import BREAK_MARK, breakable_at_separators
 from beatneat.ui.window_widgets import (
@@ -136,7 +137,7 @@ from beatneat.ui.window_widgets import (
     review_section_label,
     two_column_grid,
 )
-from beatneat.ui.wrapping_row import WrappingRowLayout
+from beatneat.ui.wrapping_row import EqualColumnsLayout, WrappingRowLayout
 from beatneat.ui.write_confirmation import SAMPLE_CONFIRMATION, WriteConfirmationPanel
 
 if TYPE_CHECKING:
@@ -326,7 +327,7 @@ class ReviewPage(WindowController):
             self._review_hidden_columns.discard(column)
         else:
             self._review_hidden_columns.add(column)
-        self.review_header.setSectionHidden(column, not shown)
+        show_column(self.review_table, column, shown)
         self._save_review_columns()
 
     def _save_review_split_share(self, share: float) -> None:
@@ -435,7 +436,22 @@ class ReviewPage(WindowController):
             self.review_filter_count.setText(words.QUEUE_LOADING())
         elif state == "failed":
             self.review_filter_count.setText(words.QUEUE_LOAD_FAILED())
+        self.refresh_empty_detail()
         self._queue_overlay.refresh()
+
+    def refresh_empty_detail(self) -> None:
+        """Keep the inspector in step with the queue, even before its first row."""
+        if self.queue_read_state == "loading":
+            text = words.QUEUE_LOADING()
+        elif self.queue_read_state == "failed":
+            text = words.QUEUE_LOAD_FAILED()
+        elif self._window._review_items:
+            text = self._review_empty_message()
+        else:
+            text = words.DETAIL_NO_PROPOSALS()
+        self.review_empty_state.setText(text)
+        self.review_empty_state.setAccessibleName(text)
+        self.review_empty_state.setToolTip("")
 
     def _review_empty_message(self) -> str:
         """5A: what an empty queue says: the filter that hides every proposal, or that nothing
@@ -523,6 +539,8 @@ class ReviewPage(WindowController):
         self.review_queue_tabs.setAccessibleName("Review queue sections")
         self.review_queue_tabs.setDocumentMode(True)
         self.review_queue_tabs.tabBar().hide()
+        # Its focus would go to the hidden bar, and Tab would end there.
+        self.review_queue_tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         proposals_tab = QWidget()
         proposals_tab.setObjectName("reviewProposalsTab")
         queue_column = QVBoxLayout(proposals_tab)
@@ -589,32 +607,14 @@ class ReviewPage(WindowController):
         self.review_queue_tabs.currentChanged.connect(
             lambda index: self.intake_inbox.reload() if index == intake_tab else None
         )
-        self.mood_review_panel = MoodReviewPanel(
-            self._window._create_ui_automation_service,
-            lambda path: self._window._desktop_playback().play(path),
-            self._window.tools_wiring.open_mood_review_preview,
-            session_factory=self._window._session_factory,
+        # 0.9.10: the Mood tool shows and confirms the measured moods; Back returns to Review.
+        self.review_mood_button = QPushButton(words.TOOL_MOOD_FROM_REVIEW())
+        self.review_mood_button.setObjectName("reviewMoodMeasurements")
+        self.review_mood_button.setAccessibleName(words.TOOL_MOOD_FROM_REVIEW_NAME())
+        self.review_mood_button.setMinimumHeight(24)
+        self.review_mood_button.clicked.connect(
+            lambda _checked=False: open_mood_readings(self._window.tools_wiring)
         )
-        self._window.register_tool_job(self.mood_review_panel.job)
-        self.review_mood_filter = QPushButton("Mood measurements")
-        self.review_mood_filter.setObjectName("reviewMoodFilter")
-        self.review_mood_filter.setAccessibleName("Show Mood measurements in the Review list")
-        self.review_mood_filter.setCheckable(True)
-        self.review_mood_filter.setMinimumHeight(24)
-        self.review_mood_filter.toggled.connect(self._set_mood_filter)
-        self._review_evidence_before_mood = False
-        self.mood_review_panel.evidence_changed.connect(
-            lambda lines: (
-                page.why_panel.show_mood_lines(lines)
-                if self.review_mood_filter.isChecked()
-                else None
-            )
-        )
-        self.review_queue_tabs.currentChanged.connect(
-            lambda index: self.review_mood_filter.setChecked(False) if index != 0 else None
-        )
-        page.mood_proposal_layout.addWidget(self.mood_review_panel.card)
-        self.mood_review_panel.card.hide()
         # 0.8.58: the tracks kept as they are (the state segment's Kept).
         self.review_kept_view: ReviewKeptView = ReviewKeptView(
             self._window._session_factory,
@@ -624,11 +624,12 @@ class ReviewPage(WindowController):
             self._window.reviewer_decisions_controller.show_path_in_library
         )
         self.review_kept_view.activity_requested.connect(self._window._open_apply_history)
+        self.review_kept_view.undo_requested.connect(self._window.review_queue_controller.undo_keep)
         self.review_queue_tabs.addTab(self.review_kept_view, "Kept")
         self.review_queue_tabs.currentChanged.connect(self._review_list_changed)
         page.queue_layout.addWidget(self.review_queue_tabs, 1)
 
-        review_filter_bar = QHBoxLayout()
+        review_filter_bar = WrappingRowLayout()
         review_filter_bar.setSpacing(8)
         self.review_search_box: QLineEdit = QLineEdit()
         self.review_search_box.setObjectName("reviewSearchBox")
@@ -646,7 +647,11 @@ class ReviewPage(WindowController):
         self.review_search_box.textChanged.connect(
             self._window.review_queue_controller.review_filter_typed
         )
-        review_filter_bar.addWidget(self.review_search_box, 1)
+        self.review_search_box.setMinimumWidth(160)
+        search_policy = self.review_search_box.sizePolicy()
+        search_policy.setHorizontalStretch(1)
+        self.review_search_box.setSizePolicy(search_policy)
+        review_filter_bar.addWidget(self.review_search_box)
         self.review_filter_count: QLabel = QLabel("0 proposals")
         self.review_filter_count.setObjectName("reviewFilterCount")
         self.review_filter_count.setAccessibleName("Filtered Review proposal count")
@@ -663,7 +668,7 @@ class ReviewPage(WindowController):
             self._window.review_queue_controller.clear_review_filters
         )
         review_filter_bar.addWidget(self.clear_review_filter_button)
-        review_filter_bar.addWidget(self.review_mood_filter, 0, Qt.AlignmentFlag.AlignLeft)
+        review_filter_bar.addWidget(self.review_mood_button)
         self.review_columns_button: QPushButton = QPushButton(words.LIBRARY_COLUMNS())
         self.review_columns_button.setObjectName("reviewColumnsButton")
         self.review_columns_button.setProperty("kind", "quiet")
@@ -681,6 +686,18 @@ class ReviewPage(WindowController):
             lambda key: self._window.review_queue_controller.toggle_review_facet(key, False)
         )
         queue_column.addWidget(self.review_filter_chip_row)
+        self.warning_notice = QWidget()
+        notice = QHBoxLayout(self.warning_notice)
+        notice.setContentsMargins(0, 0, 0, 0)
+        self.warning_count = QLabel()
+        self.warning_count.setTextFormat(Qt.TextFormat.PlainText)
+        self.warning_count.setWordWrap(True)
+        notice.addWidget(self.warning_count, 1)
+        self.show_warnings = QPushButton(words.SHOW_WARNINGS())
+        self.show_warnings.clicked.connect(self._window.review_queue_controller.show_warning_rows)
+        notice.addWidget(self.show_warnings)
+        queue_column.addWidget(self.warning_notice)
+        self.warning_notice.hide()
 
         self.review_table: SelectionCheckBoxTableView = SelectionCheckBoxTableView(review_text=True)
         self.review_table.setObjectName("reviewQueueTable")
@@ -757,8 +774,6 @@ class ReviewPage(WindowController):
         )
         self.review_table.setToolTip("Shows only persisted, sourced identification proposals.")
         queue_column.addWidget(self.review_table, 1)
-        queue_column.addWidget(self.mood_review_panel, 1)
-        self.mood_review_panel.hide()
         # 0.8.x (unreleased; part H): the hover card of the row under the pointer
         # (review_row_hover; ui/review_hover_card.py).
         self.review_hover: ReviewHoverController = ReviewHoverController(
@@ -957,10 +972,7 @@ class ReviewPage(WindowController):
         self.bulk_apply_button.setAccessibleName(
             "Apply approved changes to all selected Review rows"
         )
-        self.bulk_apply_button.setToolTip(
-            "Prepare one explicit preview for 2-256 approved rows, then apply them as a "
-            "durable all-or-restored batch."
-        )
+        self.bulk_apply_button.setToolTip(run_words.RUN_TIP())
         self.bulk_apply_button.clicked.connect(
             self._window.review_apply_controller.bulk_apply_selected_file_changes
         )
@@ -1083,56 +1095,7 @@ class ReviewPage(WindowController):
         dialog.open()
 
     def show_identification_proposals(self) -> None:
-        self.review_mood_filter.setChecked(False)
         self.review_queue_tabs.setCurrentIndex(0)
-
-    @Slot(bool)
-    def _set_mood_filter(self, enabled: bool) -> None:
-        """Use the existing Review list and inspector for local Mood observations."""
-        page = self._window.review_workspace
-        for widget in (
-            self.review_table,
-            self.review_search_box,
-            self.review_filter_count,
-            self.clear_review_filter_button,
-            page.metadata_proposal,
-            page.decision_bar,
-            page.apply_panel,
-            page.filter_chips,
-        ):
-            widget.setVisible(not enabled)
-        self.mood_review_panel.setVisible(enabled)
-        self._place_why_for_mood(enabled)
-        if enabled:
-            self._review_evidence_before_mood = page.evidence_visible
-            page.set_evidence_visible(False)
-            page.why_panel.show_mood_lines(self.mood_review_panel.evidence())
-            self.mood_review_panel.show_queue(
-                self._window._user_settings.mood_review_low_confidence
-            )
-        else:
-            self.mood_review_panel.card.hide()
-            page.why_panel.show_mood_lines(None)
-            page.set_evidence_visible(self._review_evidence_before_mood)
-
-    def _place_why_for_mood(self, mood: bool) -> None:
-        """0.8.65: Why this proposal lives in the top card, which Mood hides; while Mood shows,
-        Why (with the measured mood evidence) sits under the Mood card, then goes back under the
-        top card's header."""
-
-        page = self._window.review_workspace
-        panel = page.why_panel
-        if mood:
-            if page.inspector_layout.indexOf(panel) < 0:
-                return
-            page.inspector_layout.removeWidget(panel)
-            page.mood_proposal_layout.addWidget(panel)
-        else:
-            if page.mood_proposal_layout.indexOf(panel) < 0:
-                return
-            page.mood_proposal_layout.removeWidget(panel)
-            page.inspector_layout.insertWidget(self._why_card_index, panel)
-        panel.show()
 
     # -- the list and its other lists (0.8.58) ---------------------------------------------------
 
@@ -1250,16 +1213,18 @@ class ReviewPage(WindowController):
         # 0.8.5: the proposal's header: the song, its artist, where it is in the queue.
         proposal_header = QWidget()
         proposal_header.setObjectName("reviewProposalHeader")
-        proposal_header_layout = QHBoxLayout(proposal_header)
+        proposal_header_layout = WrappingRowLayout(proposal_header)
         proposal_header_layout.setContentsMargins(0, 0, 0, 0)
         proposal_header_layout.setSpacing(8)
         self.review_proposal_title = QLabel(words.DETAIL_SELECT())
         self.review_proposal_title.setObjectName("reviewProposalTitle")
         self.review_proposal_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.review_proposal_title.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
-        proposal_header_layout.addWidget(self.review_proposal_title, 1)
+        self.review_proposal_title.setWordWrap(True)
+        title_policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        title_policy.setHorizontalStretch(1)
+        title_policy.setHeightForWidth(True)
+        self.review_proposal_title.setSizePolicy(title_policy)
+        proposal_header_layout.addWidget(self.review_proposal_title)
         self.review_proposal_artist = QLabel("")
         self.review_proposal_artist.setObjectName("reviewProposalArtist")
         self.review_proposal_artist.setTextFormat(Qt.TextFormat.PlainText)
@@ -1281,6 +1246,13 @@ class ReviewPage(WindowController):
         self.review_proposal_summary.setWordWrap(True)
         self.review_proposal_summary.hide()
         inspector.addWidget(self.review_proposal_summary)
+        self.review_written_button = QPushButton(words.WRITTEN_ACTIVITY())
+        self.review_written_button.clicked.connect(
+            self._window.review_selection_controller.open_selected_write
+        )
+        self.review_written_button.hide()
+        inspector.addWidget(self.review_written_button)
+
         # 0.7.40: the selected proposal's file is a damaged source.
         self.review_damage_banner = QLabel()
         self.review_damage_banner.setObjectName("reviewDamagedSourceBanner")
@@ -1296,7 +1268,6 @@ class ReviewPage(WindowController):
         # folded by default behind its downward caret (the workspace made it; it moves here).
         inspector.removeWidget(page.why_panel)
         inspector.addWidget(page.why_panel)
-        self._why_card_index = inspector.indexOf(page.why_panel)
 
         self.review_candidate_combo = QComboBox()
         self.review_candidate_combo.setObjectName("reviewCandidateComboBox")
@@ -1381,6 +1352,7 @@ class ReviewPage(WindowController):
         filename_pair.setObjectName("filenameComparisonPair")
         self.review_empty_state: QLabel = QLabel(words.DETAIL_NO_PROPOSALS())
         self.review_empty_state.setObjectName("reviewEmptyState")
+        self.review_empty_state.setTextFormat(Qt.TextFormat.PlainText)
         self.review_empty_state.setAccessibleName(words.DETAIL_EMPTY())
         self.review_empty_state.setWordWrap(True)
         self.review_empty_state.setToolTip(words.DETAIL_EMPTY_HINT())
@@ -1569,14 +1541,19 @@ class ReviewPage(WindowController):
         evidence.addWidget(release_summary)
         current_art_panel = QWidget()
         current_art_panel.setObjectName("currentCoverArtPanel")
-        cover_row = QHBoxLayout(current_art_panel)
+        # Side by side, or one under the other in a narrow pane.
+        cover_row = EqualColumnsLayout(current_art_panel)
         cover_row.setContentsMargins(0, 0, 0, 0)
         cover_row.setSpacing(12)
-        current_art_layout = QVBoxLayout()
-        proposed_art_layout = QVBoxLayout()
+        current_art, proposed_art = QWidget(), QWidget()
+        current_art_layout = QVBoxLayout(current_art)
+        proposed_art_layout = QVBoxLayout(proposed_art)
         for cover_column in (current_art_layout, proposed_art_layout):
+            cover_column.setContentsMargins(0, 0, 0, 0)
             cover_column.setSpacing(4)
-            cover_row.addLayout(cover_column, 1)
+        for cover_side in (current_art, proposed_art):
+            cover_side.setObjectName("reviewCoverSide")
+            cover_row.addWidget(cover_side)
         current_art_title = QLabel(words.CURRENT_COVER())
         current_art_title.setObjectName("currentCoverArtTitle")
         current_art_layout.addWidget(current_art_title)
@@ -2178,6 +2155,14 @@ class ReviewPage(WindowController):
         page.add_progress_line(self.review_progress)
 
         # 0.8.5: the apply bar applies every approved change not written yet, as one batch.
+        page.apply_bar.focus_home = self.review_table
+        page.apply_bar.continue_button.clicked.connect(
+            self._window.review_apply_controller.resume_run
+        )
+        QTimer.singleShot(0, self._window, self._window.review_apply_controller.offer_run)
+        page.apply_bar.recovery_button.clicked.connect(
+            lambda: self._window.navigation_controller.setup_open_settings("backup_directory")
+        )
         page.apply_bar.apply_requested.connect(
             self._window.review_queue_controller.apply_approved_from_bar
         )

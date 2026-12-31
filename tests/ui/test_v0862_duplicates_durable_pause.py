@@ -27,19 +27,19 @@ import pytest
 from PySide6.QtCore import QThread
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QMessageBox, QWidget
+from tests.ui.look_alikes_pages import said
 
 from beatneat.application.job_checkpoints import JobCheckpointStore
+from beatneat.application.look_alikes import ChosenFile, ChosenGroup
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui import duplicate_swaps_dialog as swaps_module
 from beatneat.ui import library_delete_controller as delete_module
-from beatneat.ui import look_alikes_controller as look_alikes_module
 from beatneat.ui import scan_controller as scan_module
 from beatneat.ui import unreadable_files_dialog as unreadable_module
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.job_choices import answer_with
-from beatneat.ui.look_alikes_controller import AutoDeduplicateGroupPlan, AutoDeduplicateResult
+from beatneat.ui.look_alikes_controller import Removed
 from beatneat.ui.main_window import MainWindow
-from beatneat.ui.navigation_map import Workspace
 
 
 class _Running(QThread):
@@ -227,44 +227,63 @@ def test_closing_the_window_during_a_removal_keeps_the_files_left(
 # -- Auto Deduplicate -----------------------------------------------------------------------------
 
 
-def _plans(tmp_path: Path) -> tuple[AutoDeduplicateGroupPlan, ...]:
+def _groups(tmp_path: Path) -> tuple[ChosenGroup, ...]:
     return tuple(
-        AutoDeduplicateGroupPlan(
-            fingerprint_digest=letter * 64,
-            keep_path=tmp_path / "Main" / f"{letter} keep.mp3",
-            keep_score=3,
-            remove_paths=(tmp_path / "Copies" / f"{letter} copy.mp3",),
-            tied_choice=letter == "c",
+        ChosenGroup(
+            letter * 64,
+            180_000,
+            (ChosenFile(tmp_path / "Main" / f"{letter} keep.mp3", 1, 1),),
+            (ChosenFile(tmp_path / "Copies" / f"{letter} copy.mp3", 1, 1),),
         )
         for letter in "abc"
     )
 
 
-def _pause_dedupe(window: MainWindow, plans: tuple[AutoDeduplicateGroupPlan, ...]) -> None:
-    window.lazy_pages.ensure(Workspace.DUPLICATES)
+def _pause_dedupe(window: MainWindow, groups: tuple[ChosenGroup, ...]) -> None:
     controller = window.look_alikes_controller
-    controller._dedupe_destinations = {
-        path: "managed_recovery" for plan in plans for path in plan.remove_paths
-    }
-    controller._dedupe_batch = "batch-one"
+    controller.open_tool()
     job = controller.dedupe_job
-    job.begin(len(plans))
-    job.advance(1, len(plans))
+    job.begin(len(groups))
+    job.advance(1, len(groups))
     job.busy = lambda: True
     assert job.pause()
     job.busy = None
-    controller._on_auto_deduplicate_finished(
-        AutoDeduplicateResult(receipts=(), groups_left=plans[1:])
-    )
+    controller._on_auto_deduplicate_finished(Removed({}, left=groups[1:]))
+
+
+class _RemovalService:
+    """The preview of the shared removal, for groups that are all as they were."""
+
+    def preview_duplicate_copies_removal(
+        self, *, paths: Any, chosen: tuple[ChosenGroup, ...], **_options: Any
+    ) -> dict[str, Any]:
+        assert not paths
+        gone = {group.key: [str(file.path) for file in group.goes] for group in chosen}
+        return {
+            "confirmation_id": "c" * 64,
+            "groups": [
+                {
+                    "group_id": key,
+                    "refusal_detail": {"chosen": key},
+                    "remove_paths": listed,
+                    "members": [],
+                }
+                for key, listed in gone.items()
+            ],
+            "removal_destinations": {
+                path: "managed_recovery" for listed in gone.values() for path in listed
+            },
+            "recovery_capacity": {"allowed": True},
+        }
 
 
 def test_a_paused_auto_deduplicate_survives_a_restart_and_continue_confirms_the_groups_left(
-    windows: _Windows, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    windows: _Windows, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qtbot: Any
 ) -> None:
-    plans = _plans(tmp_path)
-    _pause_dedupe(windows.open(), plans)
+    groups = _groups(tmp_path)
+    _pause_dedupe(windows.open(), groups)
     saved = windows.store().load("auto_deduplicate")
-    assert saved is not None and saved.remaining == ("b" * 64, "c" * 64)
+    assert saved is not None and saved.remaining == tuple(group.key for group in groups[1:])
     assert (saved.done, saved.total) == (1, 3)
 
     again = windows.open()
@@ -272,13 +291,10 @@ def test_a_paused_auto_deduplicate_survives_a_restart_and_continue_confirms_the_
     job = controller.dedupe_job
     assert job.state == "stopped" and job.can_continue()
     assert "1 of 3 groups done" in job.line()
-    started: list[tuple[Any, ...]] = []
+    started: list[Any] = []
+    monkeypatch.setattr(again, "_create_ui_automation_service", _RemovalService)
     monkeypatch.setattr(
-        controller,
-        "_start_auto_deduplicate",
-        lambda chosen, destinations, *, carried=False: started.append(
-            (chosen, destinations, carried)
-        ),
+        controller, "_start_auto_deduplicate", lambda run, *_plan: started.append(run)
     )
     monkeypatch.setattr(controller, "_duplicate_write_refusal", lambda *_a, **_k: None)
     asked: list[str] = []
@@ -288,43 +304,61 @@ def test_a_paused_auto_deduplicate_survives_a_restart_and_continue_confirms_the_
         asked.append(text)
         return next(answers)
 
-    monkeypatch.setattr(look_alikes_module.QMessageBox, "question", question)
+    monkeypatch.setattr(QMessageBox, "question", question)
 
-    # Continue shows the groups left again; nothing starts until they are confirmed.
+    # Continue asks again about the groups left; nothing starts until they are confirmed.
     job.continue_()
-    assert controller._removal_preview is not None and not started
-    controller._apply_removal_preview()
+    assert again.tools_workspace.pages.currentWidget() is controller.page
+    qtbot.waitUntil(lambda: "Still paused" in said(controller.page), timeout=5_000)
     assert len(asked) == 1 and not started
     assert job.state == "stopped" and windows.store().load("auto_deduplicate") is not None
-    for plan in plans[1:]:
-        assert str(plan.remove_paths[0]) in asked[0]
-    assert str(plans[0].remove_paths[0]) not in asked[0]
+    for group in groups[1:]:
+        assert group.goes[0].path.name in asked[0] and group.stays[0].path.name in asked[0]
+    assert groups[0].goes[0].path.name not in asked[0]
 
     job.continue_()
-    controller._apply_removal_preview()
+    qtbot.waitUntil(lambda: bool(started), timeout=5_000)
     assert len(asked) == 2
-    ((chosen, destinations, carried),) = started
-    assert chosen == plans[1:] and carried
-    assert set(destinations) == {plan.remove_paths[0] for plan in plans[1:]}
-    assert controller._dedupe_batch == "batch-one"
+    (run,) = started
+    assert run.groups == groups[1:] and run.carried
+
+
+def test_a_pause_that_an_older_version_kept_says_so_and_ends(
+    windows: _Windows, tmp_path: Path, qtbot: Any
+) -> None:
+    window = windows.open()
+    _pause_dedupe(window, _groups(tmp_path))
+    controller = window.look_alikes_controller
+    plan = {"digest": "a" * 64, "keep": "a.mp3", "score": 90, "remove": ["b.mp3"], "tied": False}
+    controller.dedupe_durable.keep(
+        ["a" * 64], details={"plans": [plan], "destinations": {"b.mp3": "managed_recovery"}}
+    )
+    again = windows.open()
+    controller = again.look_alikes_controller
+    assert controller.dedupe_job.can_continue()
+    controller.dedupe_job.continue_()
+    qtbot.waitUntil(lambda: bool(said(controller.page)), timeout=5_000)
+    assert "Check again" in said(controller.page)
+    assert windows.store().load("auto_deduplicate") is None
+    assert not controller.dedupe_job.can_continue()
 
 
 def test_auto_deduplicate_cancel_and_completion_leave_no_checkpoint(
     windows: _Windows, tmp_path: Path
 ) -> None:
-    plans = _plans(tmp_path)
-    _pause_dedupe(windows.open(), plans)
+    groups = _groups(tmp_path)
+    _pause_dedupe(windows.open(), groups)
     again = windows.open()
     job = again.look_alikes_controller.dedupe_job
     assert job.cancel()
     assert windows.store().load("auto_deduplicate") is None
 
     third = windows.open()
-    _pause_dedupe(third, plans)
+    _pause_dedupe(third, groups)
     assert windows.store().load("auto_deduplicate") is not None
     controller = third.look_alikes_controller
     controller.dedupe_job.begin(2, carried=True)
-    controller._on_auto_deduplicate_finished(AutoDeduplicateResult(receipts=()))
+    controller._on_auto_deduplicate_finished(Removed({}))
     assert windows.store().load("auto_deduplicate") is None
 
 

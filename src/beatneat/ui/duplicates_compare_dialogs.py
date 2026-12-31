@@ -22,6 +22,7 @@ from typing import Any
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from beatneat.ui import review_messages as msg
+from beatneat.ui.notices import show_notice
 
 UNIT = "groups of copies"
 
@@ -78,7 +79,7 @@ def ask_paused_comparison(parent: QWidget | None, status: Mapping[str, Any]) -> 
     """Start with a paused comparison: ``"continue"`` (the default), ``"start_over"`` or ``""``
     (not now). One that can't continue offers Start over only, and says why."""
 
-    box = QMessageBox(parent)
+    box = show_notice("box", parent)
     box.setIcon(QMessageBox.Icon.Question)
     if not status.get("can_continue"):
         box.setWindowTitle(msg.DUP_PAUSE_NO_RESUME())
@@ -113,7 +114,7 @@ def ask_paused_comparison(parent: QWidget | None, status: Mapping[str, Any]) -> 
 def confirm_start_over(parent: QWidget | None, status: Mapping[str, Any]) -> bool:
     """Start over discards the paused comparison's progress: asked first."""
 
-    box = QMessageBox(parent)
+    box = show_notice("box", parent)
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle(msg.DUP_PAUSE_ASK_RESTART())
     box.setText(msg.DUP_PAUSE_DISCARD(progress=progress_words(status)))
@@ -129,7 +130,7 @@ def confirm_start_over(parent: QWidget | None, status: Mapping[str, Any]) -> boo
 def confirm_cancel(parent: QWidget | None, status: Mapping[str, Any]) -> bool:
     """Cancel discards the comparison's progress: asked first."""
 
-    box = QMessageBox(parent)
+    box = show_notice("box", parent)
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle(msg.DUP_PAUSE_CANCEL())
     done = f" ({progress_words(status)})" if status.get("exists") else ""

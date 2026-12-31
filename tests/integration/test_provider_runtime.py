@@ -216,7 +216,7 @@ def test_cover_art_metadata_redirect_policy_rejects_host_path_cross_pairs(
     settings = UserSettings(online_lookup_enabled=True)
 
     gateway = create_cover_art_archive_gateway(session_factory, settings)
-    policy = gateway._http_client._transport._redirect_policy
+    policy = gateway._http_client._transport._inner._redirect_policy
 
     assert policy is not None
     assert policy.permits("https://coverartarchive.org/release/example")

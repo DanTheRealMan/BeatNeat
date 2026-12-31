@@ -302,7 +302,8 @@ Each tool has a service method, capabilities and `invoke` handlers, HTTP routes 
 - A scheduled `BeatNeat Desktop.exe automation api` can start without console streams.
   Both the API and browser Review pass `log_config=None` to Uvicorn when either standard
   output or standard error is missing. With both present they use the default console
-  configuration. Review always disables access logs.
+  configuration. The API server writes standard output and redirected standard error in
+  UTF-8 so the Windows launcher can combine them in one log. Review always disables access logs.
 
 </details>
 

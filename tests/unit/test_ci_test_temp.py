@@ -43,6 +43,9 @@ def test_self_hosted_jobs_isolate_both_pytest_invocations() -> None:
         assert "if ($env:TEST_TEMP)" in lane["run"]
         assert '$common += "--basetemp=$env:TEST_TEMP/lane"' in lane["run"]
         assert lane["run"].count("uv run pytest @common") == 2
+        assert "if ($qtRecord) { uv run python -m scripts.ci_qt_batches @common } else {" in (
+            " ".join(lane["run"].split())
+        )
 
 
 def _bash() -> Path:

@@ -20,16 +20,12 @@ can load the covers without repeating research. Clear the Inventory selection to
 process all**, a separate command that rescans the configured scope and processes every current
 Library source.
 
-- **Progress.** The activity strip states the snapshotted track count, the current stage, the
-  elapsed time and the time remaining; the progress bar repeats the estimate. The countdown starts
-  from the median per-file duration of comparable completed operations in Activity and
-  then blends in this batch's completed files. With no comparable history it shows **ETA
-  calculating** until the first unit completes. Time already spent on the active file is deducted,
-  so the estimate never just mirrors the elapsed time. When the batch reaches Deep Research, the
-  estimate switches to the historical per-researched-track rate. Slow networks and Deep Research
-  can recalibrate it while work continues.
+- **Progress.** The activity strip shows the track count, the current step and elapsed time.
+  It says **Working out the time** until BeatNeat has seen enough completed work in that step.
+  The progress bar repeats the estimate. When the step changes or a provider stops responding,
+  BeatNeat waits for fresh results before estimating again.
 - **Row labels.** As each track enters a stage, its Library row changes in place to
-  **Auditing…**, **Fingerprinting…**, **Researching…** or **Deep Research…** with the indigo
+  **Checking…**, **Fingerprinting…**, **Researching…** or **Deep Research…** with the indigo
   running tone, and the saved result replaces the label as soon as the file completes.
 - **Refreshes.** Review, Research, Duplicates and Activity refresh in bounded bursts when they are
   the visible list, without clearing the selection, sort direction or scroll position. Rows keep
@@ -39,13 +35,18 @@ Library source.
 
 ## The Library processing controls
 
+When Full Auto finishes, check the track results in **Library**. If a track still needs a
+decision, the panel shows **Attention**. A run can finish without applying any changes.
+Check the reason beside each track before starting another run.
+
 The controls to the right of **Inventory** and the track count put **Fingerprint**, **Identify**
 and **Identify Album Art** before the two combined workflows:
 
 - **Process to Approval (N)** runs the audit, fingerprinting, identification, normal research,
   deeper research when needed, and artwork discovery for the exact selected count, without writing
   any media. Deeper research is automatic, and approval belongs in Review.
-- **Full Auto Process (N)** follows it (see below).
+- For **Full Auto Process (N)**, select songs in Library and choose **More > Find and identify >
+  Full Auto Process**.
 
 Fingerprinting and identification process up to three independent tracks at a time; Deep Research
 and the final artwork stage use six lanes, and every request still passes through the shared
@@ -61,15 +62,39 @@ discard older empty results.
 
 ## What Full Auto needs
 
-Full Auto needs four settings. The Auto Processing Studio names whichever is missing:
+Select songs in Library and choose **More > Find and identify > Full Auto Process**.
+Save any missing settings and return to **Preview selection**. Saving does not start a run.
+Check the suggested **Recovery folder** and save your settings. You can also choose this
+folder when you first set up BeatNeat. The desktop checks these settings before starting.
 
 1. **Settings > Automation > Full Auto > Full Auto Process** (`full_auto_processing_enabled`).
 2. **Settings > Identification and research > Online sources > Network privacy** (online lookup, `online_lookup_enabled`).
 3. **Settings > Covers and art > Writing covers > Embedding** (`embed_artwork`).
 4. A **Recovery folder** in **Settings > Backups and recovery > Backups and Undo** (`backup_directory`).
 
-**Settings > Automation > Full Auto > Full Auto confirmation** (`confirm_full_auto_processing`, on by default) asks
-before each desktop batch. CLI, API and MCP calls always need the preview's confirmation ID.
+Full Auto leaves your backup choice alone. The desktop checks the selection in parts of
+up to 256 songs. Before it starts, you see the estimated peak space for temporary copies,
+the copies it expects to keep and how many conversions have a separate Undo. Covers found
+later and songs that cannot be rebuilt exactly can need more copies. BeatNeat checks the
+space before writing. You can raise the folder limits for this run if the drive has room.
+Your saved limits stay the same.
+
+A new desktop run asks once after checking the selection. **Full Auto confirmation**
+(`confirm_full_auto_processing`) controls the reminder when continuing a paused batch.
+CLI, API and MCP calls always need the preview's confirmation ID.
+
+If a change could lose play history, the question gives the number of songs that will wait
+for Review. For a local run without a conversion you can choose **Change anyway for this run**.
+It starts off and leaves your saved preference alone.
+
+When a local playlist names a song, Full Auto can write its tags and keep the name and folder.
+It keeps the other selected names in that album folder too when they can safely stay in place.
+Choosing to keep the file name in Review also keeps the folder together. Writing a cover,
+BPM or key leaves the name alone without making that choice for you. Undoing the approval
+or its write removes that reason to hold the folder.
+If a tag you edited supplies part of the album folder name, Full Auto keeps the names
+together to avoid splitting the album. An approved song with no changes counts as unchanged.
+Use Review to move the song and update the playlist together.
 
 When Full Auto can determine companion paths from current tags, approvals or saved research, the desktop
 shows the exact lyrics and image paths for confirmation. Their verified backups stay available
@@ -151,8 +176,7 @@ again to confirm the new paths.
 ### Moving other files with an album
 
 When every track in an album folder is confirmed to go to one directory, the last track to leave
-carries the shared folder images. Activity identifies that track. Undo the other tracks first,
-then Undo the track with the shared images to put them back.
+carries the shared folder images. Activity identifies that track. Use the Full Auto entry to undo the run.
 
 If you enable Full Auto for intake files, a cover can follow a complete album out
 of an intake folder. Check the cover’s destination in the confirmation. If songs
@@ -170,7 +194,7 @@ to on. Undo the track that carried the copies to send them to recovery.
 
 Turn on **Settings > Automation > Full Auto > Full Auto album move Undo** before the Full Auto preview
 to record whole-album moves. After processing, select a track in a completed group and choose
-**Undo album move** in the Auto Processing Studio. The confirmation lists each track and
+**Undo album move** on the Full Auto page. The confirmation lists each track and
 companion file going back. Full Auto verifies the original paths and backups before restoring
 the group in reverse move order. This also works for confirmed album moves without shared images.
 If a file changes during Undo, use Activity to check which tracks were restored and which still
@@ -181,28 +205,35 @@ time left. Pause or Cancel waits for the current track. Continue uses the same c
 checks the already restored tracks before starting the next one.
 
 > [!IMPORTANT]
-> **Settings > Backups and recovery > Backups and Undo > Backup strategy** (`backup_strategy`) decides whether Undo stays possible.
-> *Full file backup* (default) keeps every verified original. *Database history only* releases the
-> original after the write commits, so file Undo and repair Undo are unavailable.
+> **Undo Full Auto** works with either backup setting. **Full file backup** keeps every
+> verified original. **Database history only** lets BeatNeat rebuild a song from its old tags
+> and the unchanged audio. It keeps full copies for covers and changes it cannot restore
+> that way. The separate **Undo album move** option needs full backups.
 
 ## Full Auto Process
 
 **Full Auto Process (N)** is amber because it can write files, and it is off by default. Enable it
 in **Settings > Automation > Full Auto** only when you want automatic best-artwork selection, approval and
-verified Apply. Its confirmation prompt is on by default and can be turned off separately. With
-tracks selected, the command stays visible while setup is incomplete: clicking it opens the inline
-**Auto Processing Studio**, states the exact blocker, and links to the setting that fixes it.
+verified Apply. If setup is incomplete, start Full Auto to see what is missing and open that setting.
 
-During a run the left queue shows each file, its stage, the automatic choice, the confidence and
-a worded state. The proposal-style detail view shows the current values beside the chosen ones
-(indigo while proposed, green once approved and written) and records the provider evidence in a live
-activity feed. The studio shows a **Provider wait active** heartbeat every two seconds while a
-provider limit holds work, and the final report counts the calls each circuit skipped.
+The Full Auto page counts every selected song once. Select a song to see what was written,
+what already matched, what needs your attention or what failed. **Details** shows the evidence.
+Use **Previous songs** and **Next songs** to browse a long run. If only some songs from an
+album moved, check the folder named in the result. Use **Continue** if paused, or **Undo**
+to put the moved songs back. Check Activity after an interruption.
+
+Use **Undo** in the closing message, on the Full Auto page or in Activity. Check the list and
+confirm once. BeatNeat works backwards through the saved changes, including embedded covers,
+tags, names and files moved with the song. If a song changed again, check the explanation
+in the result. Other songs can still go back. After a stop or restart, open Activity to
+find the run. Earlier versions' individual changes keep their own Undo. A conversion
+or a separate run after Continue has its own history.
 
 | Control | Effect |
 |---|---|
+| **Undo all** | Checks and restores the recorded changes in this run. |
 | **Pause** | Takes effect at the next safe per-track boundary. |
-| **Rewind** | Revisits earlier completed decisions without changing a file. |
+| **Go back one song** | Revisits earlier completed decisions without changing a file. |
 | **Undo selected** | While paused, restores that item's verified metadata, file name and artwork writes in reverse order. |
 | **Undo album move** | After processing, previews the selected track's completed album group and asks once before restoring it. |
 | **Continue** | Goes on with the remaining queue: the tracks a **Pause** left. With the confirmation prompt on, it asks you to confirm exactly those tracks again first. |
@@ -538,7 +569,7 @@ warning only. A cover you wrote yourself is never flagged.
 art**, `full_auto_quarantine_compilation_folder_art`, on). When Full Auto moves a folder's tracks
 off a compilation to their own albums, the folder's `Folder.jpg` or `AlbumArt` images that show none
 of the folder's albums are the compilation's sleeve, which Plex showed as every album's poster. They
-are moved to managed recovery in the backup folder (**Tools > Tags and names > Folder artwork** restores them) and
+are moved to the Recovery folder (**Tools > Tags and names > Folder artwork** restores them) and
 the posters are checked again. Full Auto also checks the album posters a second time, one delay
 later: **Settings > Plex and media servers > Sync > Check posters twice** (`plex_second_poster_recheck`, on).
 

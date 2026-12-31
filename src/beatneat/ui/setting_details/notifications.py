@@ -6,9 +6,31 @@ its completion message as a Windows notification.
 
 from __future__ import annotations
 
+from beatneat.messages import Message
+from beatneat.ui import messages_pages as msg
 from beatneat.ui.setting_details.model import SettingDetails, choice
 
+
+def sounds_details(*, english: bool = False) -> SettingDetails:
+    def text(message: Message) -> str:
+        return message.text if english else message()
+
+    return SettingDetails(
+        decides=text(msg.SOUNDS_DECIDES),
+        options=(
+            choice("attention", text(msg.SOUNDS_ATTENTION), text(msg.SOUNDS_WHEN)),
+            choice("never", text(msg.SOUNDS_NEVER), text(msg.SOUNDS_QUIET)),
+        ),
+        default=text(msg.SOUNDS_DEFAULT),
+        example=text(msg.SOUNDS_EXAMPLE),
+        interactions=text(msg.SOUNDS_INTERACTION),
+        when_to_change=text(msg.SOUNDS_CHANGE),
+        safety=text(msg.SOUNDS_SAFETY),
+    )
+
+
 DETAILS: dict[str, SettingDetails] = {
+    "notification_sounds": sounds_details(english=True),
     "windows_notifications": SettingDetails(
         decides=(
             "Whether the desktop also tells Windows when a long job finishes while you are "

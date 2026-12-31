@@ -91,7 +91,6 @@ PREVIEW_OPERATION: Final = "plex.various_artists_splits.repair.preview"
 EXECUTE_OPERATION: Final = "plex.various_artists_splits.repair.execute"
 JOURNAL_OPERATION: Final = "plex.various_artists_splits.journal"
 MAX_AUDIT_LIMIT: Final = 5_000
-MAX_REPAIR_PATHS: Final = 100_000
 SNAPSHOT_SECONDS: Final = 600.0
 REPORT_CHUNK: Final = 500
 NOTE: Final = (
@@ -438,8 +437,8 @@ class PlexVariousArtistsSplitOperations:
     def _filtered(units: Sequence[SplitUnit], folders: Sequence[str] | None) -> list[SplitUnit]:
         if folders is None:
             return list(units)
-        if not 1 <= len(folders) <= 10_000:
-            raise ValueError("folders names 1-10,000 folders.")
+        if not folders:
+            raise ValueError("Choose at least one folder.")
         wanted = {str(_absolute(folder)).casefold() for folder in folders}
         return [unit for unit in units if unit.folder.casefold() in wanted]
 
@@ -516,10 +515,8 @@ class PlexVariousArtistsSplitOperations:
         settings = self._service._settings()
         if settings.plex_various_artists_tag_authority != "enforce":
             raise ValueError(AUTHORITY_REFUSAL)
-        if limit is not None and (
-            isinstance(limit, bool) or not 1 <= int(limit) <= MAX_REPAIR_PATHS
-        ):
-            raise ValueError(f"limit is 1-{MAX_REPAIR_PATHS:,} tracks.")
+        if limit is not None and (isinstance(limit, bool) or int(limit) < 1):
+            raise ValueError("Choose at least one song.")
         snapshot, age = self._snapshot(
             refresh=refresh,
             compilation_reads=int(compilation_reads),
@@ -530,7 +527,7 @@ class PlexVariousArtistsSplitOperations:
             return {"cancelled": True, "read_only": True}
         units = self._filtered(snapshot.units, folders)
         chosen = select_units(units, None if limit is None else int(limit))
-        paths = [path for unit in chosen for path in unit.paths][:MAX_REPAIR_PATHS]
+        paths = [path for unit in chosen for path in unit.paths]
         batches = PlexCheckOperations.folder_batches(paths, settings.plex_check_resync_batch_size)
         authority = self._authority(paths)
         confirmation = plan_digest(authority) if paths else None
@@ -544,7 +541,7 @@ class PlexVariousArtistsSplitOperations:
             "snapshot_age_seconds": age,
             "paths": paths,
             "path_count": len(paths),
-            "folders": [unit.document(snapshot.albums) for unit in chosen][:1_000],
+            "folders": [unit.document(snapshot.albums) for unit in chosen],
             "folder_count": len(chosen),
             "not_selected_folder_count": len(units) - len(chosen),
             "not_selected_track_count": sum(unit.track_count for unit in units)
@@ -592,8 +589,6 @@ class PlexVariousArtistsSplitOperations:
         names = [str(_absolute(path)) for path in paths]
         if not names:
             raise ValueError("Nothing to repair; preview again.")
-        if len(names) > MAX_REPAIR_PATHS:
-            raise ValueError(f"A repair names at most {MAX_REPAIR_PATHS:,} tracks.")
         if plan_digest(self._authority(names)) != confirmation_id:
             raise ValueError(
                 "The tracks or the re-sync settings changed since the preview; nothing was "

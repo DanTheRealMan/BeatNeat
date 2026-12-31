@@ -70,7 +70,9 @@ def _file(
     """A written file of the Library (``release_album``: its applied MusicBrainz candidate's
     album, the release's own title)."""
 
-    path = tmp_path / "library" / f"{name}.mp3"
+    # The Library is what lies in its folders (0.9.10).
+    library = tmp_path / "mp3-cleaner-uat-v0794b-spelling-splits" / "media" / "library"
+    path = library / f"{name}.mp3"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"ID3 synthetic " + name.encode())
     with service.session_factory.begin() as session:

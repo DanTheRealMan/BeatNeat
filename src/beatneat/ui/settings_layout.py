@@ -593,6 +593,7 @@ stereo_rerecording_signal                        identity      A
 stereo_era_first_year                            identity      A
 provider_requests_per_second                     rates         A
 musicbrainz_requests_per_second                  rates         A
+deezer_enabled                                   rates         E
 deezer_requests_per_second                       rates         A
 itunes_requests_per_second                       rates         A
 acoustid_requests_per_second                     rates         A
@@ -963,9 +964,9 @@ plex_sync_mode                                   sync          E
 plex_server_url                                  connection    E
 plex_credential_ref                              connection    E
 plex_library_key                                 connection    E
+@plexConnectionStatus                            connection    E
 plex_windows_root                                connection    E
 plex_server_root                                 connection    E
-@plexConnectionStatus                            connection    E
 @integrations:Documentation                      connection    E
 plex_refresh_metadata                            sync          E
 plex_empty_field_policy                          sync          E
@@ -1178,6 +1179,7 @@ home_backup_warning_days                         home          A
 home_acoustid_warning_days                       home          A
 home_fpcalc_minimum_version                      home          A
 windows_notifications                            notifications E
+notification_sounds                              notifications E
 update_check_schedule                            updates       E
 @recoveryMaintenanceGroup                        diagnostics   E
 update_check_releases                            updates       A
@@ -1410,8 +1412,9 @@ keys | keyboard | Keys and refresh
 [identification rates]
 rates | gauge | Requests per second
     : How fast each service is asked.
-    provider_requests_per_second musicbrainz_requests_per_second deezer_requests_per_second
-    itunes_requests_per_second acoustid_requests_per_second provider_rate_research_share
+    provider_requests_per_second musicbrainz_requests_per_second deezer_enabled
+    deezer_requests_per_second itunes_requests_per_second acoustid_requests_per_second
+    provider_rate_research_share
 outages | alert | Busy and failing services
     : Slowing down, and pausing a service that keeps failing.
     musicbrainz_503_backoff breaker_failure_threshold breaker_max_cooldown_seconds
@@ -1962,14 +1965,11 @@ backups | archive | Compare with backup copies
     backup_compare_mirror_roots backup_compare_depth
 [plex connection]
 plex | server | Plex integration
-    : Your server, its token and the music library.
-    plex_enabled plex_server_url plex_credential_ref plex_library_key
+    : Your server, its token and the music library. Sync waits for a passed Test & Discover.
+    plex_enabled plex_server_url plex_credential_ref plex_library_key @plexConnectionStatus
 mapping | columns | Path mapping
     : This computer's music folder and the server's.
     plex_windows_root plex_server_root
-check | check | Connection check
-    : Sync waits for a passed Test & Discover.
-    @plexConnectionStatus
 guide | info | Read more
     : Plex in the full guide.
     @integrations:Documentation
@@ -2253,7 +2253,7 @@ warnings | alert | Warning points
 [appearance notifications]
 notifications | bell | Windows notifications
     : When a long job finishes in the background.
-    windows_notifications
+    windows_notifications notification_sounds
 [updates updates]
 checks | download | Update checks
     : When BeatNeat looks for a new release.
@@ -2600,7 +2600,7 @@ REASONS: Final[Mapping[str, str]] = {
     "default_library_location": "Where every folder picker starts; set once per computer.",
     "default_recursive": "Whether a new music folder includes its subfolders.",
     "full_auto_processing_enabled": "The one switch that lets BeatNeat approve and write alone.",
-    "confirm_full_auto_processing": "Whether each Full Auto batch asks first.",
+    "confirm_full_auto_processing": "Whether Continue asks about songs left after a pause.",
     "full_auto_album_move_undo": "Offer one Undo for a completed whole-album move.",
     "full_auto_media_server_history": "Protect playlists and play history on connected servers.",
     "full_auto_cue_sheets": "Protect cue sheets when Full Auto moves or renames songs.",
@@ -2654,6 +2654,7 @@ REASONS: Final[Mapping[str, str]] = {
     "musicbrainz_enabled": "The main source of identification and research.",
     "wikidata_release_corroboration_enabled": "Linked release evidence you can ask for in Review.",
     "discogs_search_enabled": "Discogs adds catalog evidence when you have a token.",
+    "deezer_enabled": "A free source of covers and artist pictures; no account needed.",
     "discogs_credential_ref": "The keyring reference of the Discogs token.",
     "cache_ttl_days": "How long provider answers are reused.",
     "assistant_enabled": "Whether the window offers the Assistant at all.",
@@ -2732,7 +2733,7 @@ REASONS: Final[Mapping[str, str]] = {
     "jriver_update_mode": "On request until the real-install check passes.",
     "jriver_moved_files": "Pointing keeps every JRiver field and playlist place.",
     "jriver_history_to_carry": "Your own fields go only into empty ones, never tag fields.",
-    "jriver_own_fields": "Names of fields you made in JRiver, separated by commas.",
+    "jriver_own_fields": "Names of fields you made in JRiver, one per line.",
     "jriver_old_entries": "Waits until your JRiver build is verified; no file is touched.",
     "media_server_history_copy": "Keeps history safe when an entry is already gone.",
     "media_server_request_pace": "Lower it if playback stutters while BeatNeat works.",

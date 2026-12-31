@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.metadata_comparison import review_values_differ
 from beatneat.application.review_rows import REVIEW_FIELD_LABELS, review_field_pairs
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.review_album_agreement import (
@@ -40,6 +41,7 @@ from beatneat.domain.review_album_agreement import (
 )
 from beatneat.messages import display_number
 from beatneat.ui import review_messages as words
+from beatneat.ui.review_confidence import warning_text
 from beatneat.ui.review_facets import BITS, mask_percent
 from beatneat.ui.review_removals import removal_summary, removed
 
@@ -85,7 +87,13 @@ def summarise_selection(
 
     count = len(items) if count is None else count
     if count > SUMMARY_DETAIL_LIMIT or len(items) != count or len(masks) != count:
-        confident = sum(1 for mask in masks if (mask_percent(mask) or 0) >= threshold_percent)
+        confident = sum(
+            1
+            for mask in masks
+            if not mask & (1 << BITS["issue:warning"])
+            and (percent := mask_percent(mask)) is not None
+            and percent >= threshold_percent
+        )
         return SelectionSummary(count, confident=confident, detailed=False)
     shared: list[tuple[str, str]] = []
     differs: list[str] = []
@@ -142,15 +150,23 @@ def summarise_selection(
     look: list[tuple[int, str]] = []
     for position, (item, mask) in enumerate(zip(items, masks, strict=True)):
         percent = mask_percent(mask)
-        is_confident = percent is not None and percent >= threshold_percent
+        is_confident = (
+            percent is not None
+            and percent >= threshold_percent
+            and not mask & (1 << BITS["issue:warning"])
+        )
         confident += is_confident
         if item.review_state != ReviewState.REQUIRED.value or item.candidate_status == "applied":
             continue  # decided already: neither agrees nor needs a look here
         reason = (
             "its file is a damaged source"
             if mask & damaged_bit
+            else warning_text(warnings[0])
+            if (warnings := approval_warnings(item))
             else "its file name disagrees or its album needs checking"
             if mask & attention_bit
+            else "confidence is unavailable for this proposal"
+            if percent is None
             else "it is below your confidence threshold"
             if not is_confident
             else "it proposes another album"

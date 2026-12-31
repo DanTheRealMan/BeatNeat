@@ -42,6 +42,11 @@ _PICTURE_LINE: Final = re.compile(
     re.IGNORECASE,
 )
 _REPEATED: Final = re.compile(r"Last message repeated \d+ times")
+# 0.9.10: FFmpeg 4.4 miscounts the time stamps of some good Ogg Vorbis files. Raw PCM has none, and
+# every sample arrives: the same bytes come with corrected time stamps, without a word.
+_TIME_OF_RAW_PCM: Final = re.compile(
+    r"\[[fs]\d\dle @ [^]]*\] Application provided invalid, non monotonically increasing dts "
+)
 
 
 class DecodeUnavailableError(RuntimeError):
@@ -97,7 +102,10 @@ def decode_audio(
     require_valid_frame_checksums: bool = False,
     local_audio_only: bool = False,
     skip_initial_bytes: int = 0,
+    checks_frames: bool = False,
     is_cancelled: Callable[[], bool] | None = None,
+    listener: Callable[[bytes], None] | None = None,
+    needs_md5: bool = True,
     runner: StreamingRunner = run_streaming,
 ) -> DecodedAudio:
     """Decode the first audio stream to interleaved little-endian PCM and hash it.
@@ -105,12 +113,16 @@ def decode_audio(
     The channels and sample rate are the stream's own (no remix, no resampling: ffmpeg is not
     asked to convert either); they only turn the byte count into samples and seconds.
     ``require_valid_frame_checksums`` enables decoder checksum errors for staged MPEG repairs.
+    ``checks_frames`` only reports such errors: of a FLAC's frames and a WavPack's blocks.
+    ``listener`` gets the same bytes as the hash. Without ``needs_md5`` the MD5 stays empty.
     """
 
     codec, _ = _CODECS[sample_format]
     command = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error"]
     if require_valid_frame_checksums:
         command.extend(("-err_detect", "crccheck+explode"))
+    elif checks_frames:
+        command.extend(("-err_detect", "crccheck"))
     if local_audio_only:
         command.extend(LOCAL_AUDIO_INPUT_OPTIONS)
     if skip_initial_bytes:
@@ -127,6 +139,8 @@ def decode_audio(
         channels=channels,
         sample_rate=sample_rate,
         is_cancelled=is_cancelled,
+        listener=listener,
+        needs_md5=needs_md5,
         runner=runner,
     )
 
@@ -139,9 +153,16 @@ def decode_pcm_command(
     channels: int,
     sample_rate: int,
     is_cancelled: Callable[[], bool] | None = None,
+    listener: Callable[[bytes], None] | None = None,
+    needs_md5: bool = True,
+    dropped_bytes: int = 0,
     runner: StreamingRunner = run_streaming,
 ) -> DecodedAudio:
-    """Hash PCM from an internally constructed FFmpeg command that writes only to stdout."""
+    """Hash PCM from an internally constructed FFmpeg command that writes only to stdout.
+
+    ``listener`` gets the same bytes as the hash. Without ``needs_md5`` the MD5 stays empty, which
+    saves a third of the time. The lowest ``dropped_bytes`` of each sample count as 0: a file of
+    fewer bits cuts them off."""
 
     _, width = _CODECS[sample_format]
     digest = hashlib.sha256()
@@ -150,9 +171,18 @@ def decode_pcm_command(
 
     def consume(chunk: bytes) -> None:
         nonlocal count
+        if dropped_bytes:
+            cut = bytearray(chunk)
+            for byte in range(dropped_bytes):
+                start = (byte - count) % width
+                cut[start::width] = bytes(len(range(start, len(cut), width)))
+            chunk = bytes(cut)
         digest.update(chunk)
-        md5.update(chunk)
+        if needs_md5:
+            md5.update(chunk)
         count += len(chunk)
+        if listener is not None:
+            listener(chunk)
 
     try:
         completed: CompletedRun = runner(
@@ -164,10 +194,10 @@ def decode_pcm_command(
         raise DecodeUnavailableError("The decode was cancelled.")
     if completed.timed_out:
         raise DecodeUnavailableError("ffmpeg did not finish within its time limit.")
-    lines = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
+    lines = _decoder_lines(completed.stderr)
     return DecodedAudio(
         sha256=digest.hexdigest(),
-        md5=md5.hexdigest(),
+        md5=md5.hexdigest() if needs_md5 else "",
         byte_count=count,
         channels=max(1, channels),
         sample_bytes=width,
@@ -176,6 +206,19 @@ def decode_pcm_command(
         error_sample=tuple(line[:200] for line in lines[:_SAMPLE_LINES]),
         returncode=completed.returncode,
     )
+
+
+def _decoder_lines(stderr: str) -> list[str]:
+    """FFmpeg's error lines without those about the time stamps of the raw PCM it writes."""
+
+    kept: list[str] = []
+    about_time = False
+    for line in filter(None, map(str.strip, stderr.splitlines())):
+        if _REPEATED.search(line) is None:
+            about_time = _TIME_OF_RAW_PCM.match(line) is not None
+        if not about_time:
+            kept.append(line)
+    return kept
 
 
 def audio_complaints(stderr: str) -> str:

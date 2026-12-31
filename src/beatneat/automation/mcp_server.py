@@ -12,7 +12,7 @@ import anyio.to_thread
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field, StrictBool
+from pydantic import Field, StrictBool, StrictInt
 
 from beatneat import __version__
 from beatneat.application.backup_retention import BackupRetentionError
@@ -27,6 +27,7 @@ from beatneat.automation.acoustid_link_contract import (
 )
 from beatneat.automation.ai_app_limits import AI_APP_CALL, REFUSED_CODE
 from beatneat.domain.album_details import AlbumDetailField
+from beatneat.domain.audio_leveling import LevelingMethod, LevelingMode, LevelingTarget
 from beatneat.domain.credential_test import (
     CREDENTIAL_TEST_INPUT_ERROR,
     CREDENTIAL_TEST_OPERATION,
@@ -35,7 +36,9 @@ from beatneat.domain.credential_test import (
     CredentialTestResult,
 )
 from beatneat.domain.garbled_letters import LetterPreviewRequest
+from beatneat.domain.leveling_preview import LevelingPreview
 from beatneat.domain.mood_measurements import EnergyChoice, ValenceChoice
+from beatneat.domain.mood_review import MoodGroup
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
 from beatneat.domain.rename_batch_requests import (
     RenameBatchExecuteRequest,
@@ -49,6 +52,7 @@ from beatneat.domain.rename_batch_requests import (
 from beatneat.domain.representative_cover import RepresentativeKind
 from beatneat.domain.tag_editor import TagAction
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
+from beatneat.domain.tempo_key_choice import ExistingValue, MeasuredTag
 from beatneat.domain.track_list import (
     AlbumFieldValues,
     TrackListChoice,
@@ -806,8 +810,10 @@ def create_mcp_server(
         for an artist that the Library lacks, by release type. The Library has a release group
         when a matched file belongs to it, or (title_match) when an unmatched album of the
         artist has its normalized title. Status choose_artist lists candidates to pass back as
-        artist_id; csv only when the whole discography was read from offset 0. Reads
-        MusicBrainz (the mirror when configured); writes no file or Library record."""
+        artist_id; csv only when the whole discography was read from offset 0. The artist's
+        library.out_of_reach_count files were not there at the last scan: an album of theirs can
+        be listed as missing, so say so. Reads MusicBrainz (the mirror when configured); writes no
+        file or Library record."""
 
         return service.invoke(
             "library.missing_albums.report",
@@ -869,7 +875,9 @@ def create_mcp_server(
         genre, its source (MusicBrainz, the earliest backup, a mirror copy) and evidence. Rows
         needing several genres are held. Long: submit as an operation run. ``plan_id`` pages a
         kept plan without planning again. Set ``compare_hierarchy`` to use the bundled MusicBrainz
-        genre tree and audit the order of the stored list of genres."""
+        genre tree and audit the order of the stored list of genres. The
+        ``stats.out_of_reach_count`` songs are in no other number: the last scan could not reach
+        them."""
 
         return service.invoke(
             "library.genres.repair.plan",
@@ -1002,8 +1010,9 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Read every genre of the Library files scanned before every genre was kept
         (their rows hold the first genre only): the genre tag only, never the audio; stores
-        the genres in the database (no file changes). count_only says how many rows are left.
-        Long: submit as an operation run."""
+        the genres in the database (no file changes). count_only says how many rows are left, and
+        in out_of_reach_count how many songs the last scan could not reach. Long: submit as an
+        operation run."""
 
         return service.invoke(
             "library.genres.read",
@@ -1065,7 +1074,7 @@ def create_mcp_server(
     def library_albums_mixed_covers_preview(
         keys: list[str], choices: dict[str, str] | None = None
     ) -> dict[str, Any]:
-        """Preview Use the album's main cover for 1-500 albums: reads the main cover's bytes from
+        """Preview the selected albums. Read the main cover's bytes from
         the album's own file (it must still have the SHA-256 its facts chose), checks each odd
         track on disk and the compilation flags, and returns the plan with a confirmation_id
         (held 15 minutes, used once). A tied album without a choice comes back
@@ -1748,7 +1757,7 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
     def review_reject_batch(selections: list[dict[str, Any]], reason: str) -> dict[str, Any]:
-        """Keep up to 50 selected proposals as they are in one transaction; no media written.
+        """Keep selected proposals as they are in one transaction; no media written.
 
         Each selection names path, candidate_id and an optional precondition. The whole batch
         is refused, with nothing recorded, when a row changed since it was shown.
@@ -2422,8 +2431,9 @@ def create_mcp_server(
         paths: list[str],
         scan_roots: list[str] | None = None,
         scan_required: bool = True,
+        refresh_catalog: bool = False,
     ) -> dict[str, Any]:
-        """Preview exact Plex requests; the MCP client owns request cancellation.
+        """Preview exact Plex requests. Set refresh_catalog to read the whole library again.
 
         ``scan_roots`` / ``scan_required`` run a batch writer's failed post-write sync again exactly
         (the arguments of its result's ``retry``).
@@ -2431,6 +2441,8 @@ def create_mcp_server(
         arguments: dict[str, Any] = {"paths": paths, "scan_required": scan_required}
         if scan_roots is not None:
             arguments["scan_roots"] = scan_roots
+        if refresh_catalog:
+            arguments["refresh_catalog"] = True
         return service.invoke("plex.sync.preview", arguments)
 
     @server.tool(
@@ -2444,11 +2456,13 @@ def create_mcp_server(
         fields: list[str] | None = None,
         scan_roots: list[str] | None = None,
         scan_required: bool = True,
+        leave_out: dict[str, list[str]] | None = None,
     ) -> dict[str, Any]:
         """Direct-update matched tracks; scan/retry unmatched tracks and report progress.
 
-        ``fields`` limits the Plex fields changed; ``scan_roots`` / ``scan_required`` as in the
-        preview (the same values as the preview being confirmed).
+        ``fields`` limits the Plex fields changed, ``leave_out`` those of single files
+        (``{path: [fields]}``). Use ``album_merge`` in ``leave_out`` to keep a split album apart
+        while sending the other changes. Use the preview's ``scan_roots`` and ``scan_required``.
         """
         arguments: dict[str, Any] = {
             "paths": paths,
@@ -2457,13 +2471,17 @@ def create_mcp_server(
         }
         if fields is not None:
             arguments["fields"] = fields
+        if leave_out is not None:
+            arguments["leave_out"] = leave_out
         if scan_roots is not None:
             arguments["scan_roots"] = scan_roots
         return service.invoke("plex.sync.execute", arguments)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def plex_folder_sync_preview(roots: list[str]) -> dict[str, Any]:
-        """Preview synchronization of every current track under available saved roots."""
+        """Preview synchronization of every current track under available saved roots.
+        ``not_compared`` names what it has no answer about, also the files of the folders that the
+        last scan could not reach (``not_reached``)."""
 
         return service.preview_plex_folder_sync([Path(item) for item in roots])
 
@@ -2472,12 +2490,17 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
         )
     )
-    def plex_folder_sync_execute(roots: list[str], confirmation_id: str) -> dict[str, Any]:
-        """Execute a confirmed root-deduplicated folder synchronization."""
+    def plex_folder_sync_execute(
+        roots: list[str], confirmation_id: str, leave_out: dict[str, list[str]] | None = None
+    ) -> dict[str, Any]:
+        """Execute a confirmed root-deduplicated folder synchronization. ``leave_out`` names
+        fields of single files that it doesn't change (``{path: [fields]}``). Include
+        ``album_merge`` for a song to keep its split album apart."""
 
-        return service.execute_plex_folder_sync(
-            [Path(item) for item in roots], confirmation_id=confirmation_id
-        )
+        arguments: dict[str, Any] = {"roots": roots, "confirmation_id": confirmation_id}
+        if leave_out is not None:
+            arguments["leave_out"] = leave_out
+        return service.invoke("plex.folder_sync.execute", arguments)
 
     # 0.7.43: folder-level album art in mixed-album folders.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -2595,7 +2618,7 @@ def create_mcp_server(
     def plex_album_duplicates_consolidate_preview(
         group_ids: list[str], scope: Literal["group", "same_folder"] = "group"
     ) -> dict[str, Any]:
-        """Preview merging 1-256 duplicate-album groups; returns a confirmation ID. A mixed
+        """Preview merging selected duplicate-album groups; returns a confirmation ID. A mixed
         group (containers in several folders) is planned in same-folder parts under
         plex_album_consolidation_mixed_groups = same_folder_parts; scope = same_folder merges
         same-folder parts only."""
@@ -3223,7 +3246,8 @@ def create_mcp_server(
         """List artist identities: canonical spelling and source, variants by class, Plex items.
 
         Read-only. Pages identities (``limit``/``offset``); ``report`` streams every identity to
-        a JSON Lines file under the app's data folder.
+        a JSON Lines file under the app's data folder. The ``sources.out_of_reach_count`` songs
+        are in no other number: the last scan could not reach them.
         """
 
         return service.audit_artist_names(
@@ -3496,7 +3520,8 @@ def create_mcp_server(
         patterns: Literal["compare", "saved", "checkpoint"] | None = None,
         pattern: str | None = None,
         search: str = "",
-        subsets: list[Literal["lossless", "many_copies", "skipped", "plex"]] | None = None,
+        subsets: list[Literal["lossless", "many_copies", "skipped", "plex", "removable", "kept"]]
+        | None = None,
         skipped_groups: list[str] | None = None,
         from_checkpoint: Literal["auto", "continue", "start_over"] = "auto",
         max_groups: int | None = None,
@@ -4431,7 +4456,7 @@ def create_mcp_server(
         pilot: bool = True,
         comparison_id: str | None = None,
     ) -> dict[str, Any]:
-        """Plan the album-aware removal of 2-100,000 named files in batches that never split an
+        """Plan the album-aware removal of selected files in batches that never split an
         album (the albums' other tracks are taken in); each batch previewed; standing refusals
         skipped. A component larger than one batch is split along its whole albums
         (oversized_components; a group spanning batches is refused and held, or planned in parts:
@@ -4480,7 +4505,7 @@ def create_mcp_server(
         artwork_choices: dict[str, dict[str, Any]] | None = None,
         retry_refused: bool = False,
     ) -> dict[str, Any]:
-        """Plan Full Auto for 1-100,000 files in batches of full_auto_batch_size that never
+        """Plan Full Auto for selected files in batches of full_auto_batch_size that never
         split an album or one recording's copies. Review companion_moves and cue_sheet_holds."""
 
         return service.invoke(
@@ -4573,6 +4598,44 @@ def create_mcp_server(
             ),
         )
 
+    # 0.9.10: the Undo of a restore.
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_recovery_restore_undo_preview(
+        restore_run_id: str | None = None, synchronize_plex: bool | None = None
+    ) -> dict[str, Any]:
+        """Plan the Undo of one restore (restore_run_id from its result; the newest without it):
+        the songs that go back to the recovery folder, the ones that stay and why, the playlist
+        changes and what the kept copies get back; read-only."""
+
+        return service.invoke(
+            "library.recovery.restore.undo.preview",
+            _present(restore_run_id=restore_run_id, synchronize_plex=synchronize_plex),
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_recovery_restore_undo_execute(
+        restore_run_id: str,
+        confirmation_id: str,
+        playlist_exception_confirmation_id: str | None = None,
+        synchronize_plex: bool | None = None,
+    ) -> dict[str, Any]:
+        """Undo a confirmed restore: the restored songs go back to the recovery folder, and
+        playlists, ratings and Plex return to what they were before it."""
+
+        return service.invoke(
+            "library.recovery.restore.undo.execute",
+            _present(
+                restore_run_id=restore_run_id,
+                confirmation_id=confirmation_id,
+                playlist_exception_confirmation_id=playlist_exception_confirmation_id,
+                synchronize_plex=synchronize_plex,
+            ),
+        )
+
     add_playback_tools(server, service, controls=True)
 
     # 0.7.45: Plex playlist entries follow a moved file to its successor.
@@ -4596,9 +4659,11 @@ def create_mcp_server(
         )
     )
     def review_apply_bulk_preview(
-        selections: list[dict[str, str]], navidrome_write_now: StrictBool = False
+        selections: list[dict[str, str]],
+        navidrome_write_now: StrictBool = False,
+        use_history: StrictBool = False,
     ) -> dict[str, Any]:
-        """Plan a Bulk Apply of 2-256 approved selections (``path`` and
+        """Plan a Bulk Apply of two or more approved selections (``path`` and
         ``candidate_id`` each), with the confirmation id, exact companion moves and path holds.
         A changed file must match its approved recording. Preview needs no writing role.
         BeatNeat may keep a matching measurement when it holds the writing role.
@@ -4608,6 +4673,8 @@ def create_mcp_server(
         arguments: dict[str, Any] = {"selections": selections}
         if navidrome_write_now:
             arguments["navidrome_write_now"] = True
+        if use_history:
+            arguments["use_history"] = True
         return service.invoke("review.apply.bulk_preview", arguments)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -4688,6 +4755,7 @@ def create_mcp_server(
         withdraw_saved_cover_decisions: list[str] | None = None,
         navidrome_unread: Literal["leave", "move"] = "leave",
         navidrome_write_now: StrictBool = False,
+        use_history: StrictBool = False,
     ) -> dict[str, Any]:
         """Execute the previewed plan and preserve completed writes when safe.
 
@@ -4710,6 +4778,8 @@ def create_mcp_server(
             arguments["navidrome_unread"] = navidrome_unread
         if navidrome_write_now:
             arguments["navidrome_write_now"] = True
+        if use_history:
+            arguments["use_history"] = True
         return service.invoke("review.apply.bulk_execute", arguments)
 
     @server.tool(
@@ -4747,15 +4817,17 @@ def create_mcp_server(
         carry_ids: list[str] | None = None,
         successors: dict[str, str] | None = None,
         dismiss: list[str] | None = None,
+        settle: Literal["restore", "leave", "undo"] | None = None,
     ) -> dict[str, Any]:
         """Preview carrying open playlist entries; returns a confirmation ID.
 
         ``successors`` names, per removed source path, the existing file that takes its place;
-        ``dismiss`` lists carries to close without carrying.
+        ``dismiss`` lists carries to close without carrying. For a recovery use just one
+        carry ID and the selected settle action.
         """
 
         return service.preview_plex_playlist_carry(
-            carry_ids=carry_ids, successors=successors, dismiss=dismiss
+            carry_ids=carry_ids, successors=successors, dismiss=dismiss, settle=settle
         )
 
     @server.tool(
@@ -4964,14 +5036,16 @@ def create_mcp_server(
         carry_ids: list[str] | None = None,
         successors: dict[str, str] | None = None,
         dismiss: list[str] | None = None,
+        settle: Literal["restore", "leave", "undo"] | None = None,
     ) -> dict[str, Any]:
-        """Add each successor's Plex item at its moved file's playlist position (no duplicates)."""
+        """Run the confirmed playlist changes or settle one interrupted change."""
 
         return service.execute_plex_playlist_carry(
             confirmation_id=confirmation_id,
             carry_ids=carry_ids,
             successors=successors,
             dismiss=dismiss,
+            settle=settle,
         )
 
     # 0.8.x (unreleased): Plex ratings and plays follow renamed files.
@@ -5206,7 +5280,9 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_tempo_key_batch_plan(scope: TempoKeyScope) -> dict[str, Any]:
-        """Count tracks and candidate formats in a tempo and key measurement scope."""
+        """Count tracks and candidate formats in a tempo and key measurement scope.
+
+        ``out_of_reach_count`` songs are in no other number: the last scan could not reach them."""
         return service.invoke(
             "library.tempo_key.batch.plan", {"scope": scope.model_dump(mode="json")}
         )
@@ -5266,7 +5342,9 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_mood_batch_plan(scope: TempoKeyScope) -> dict[str, Any]:
-        """Count tracks and candidate formats in a local mood measurement scope."""
+        """Count tracks and candidate formats in a local mood measurement scope.
+
+        ``out_of_reach_count`` songs are in no other number: the last scan could not reach them."""
         return service.invoke("library.mood.batch.plan", {"scope": scope.model_dump(mode="json")})
 
     @server.tool(
@@ -5315,6 +5393,48 @@ def create_mcp_server(
                 "limit": limit,
                 "suggestions_only": suggestions_only,
             },
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_mood_readings(
+        run_id: str | None = None,
+        group: MoodGroup | None = None,
+        after: int = 0,
+        limit: int = 500,
+        include_counts: bool = True,
+    ) -> dict[str, Any]:
+        """Read the saved mood readings with their songs, grouped by what is left to do: for the
+        whole Library or one mood measurement (run_id), up to 5,000 for each page."""
+        return service.invoke(
+            "library.mood.readings",
+            _present(
+                run_id=run_id,
+                group=group,
+                after=after,
+                limit=limit,
+                include_counts=include_counts,
+            ),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_mood_batch_writes(
+        run_id: str | None = None, limit: int = 10, standing: bool = False
+    ) -> dict[str, Any]:
+        """List the last batches of mood tags with what can still be undone, newest first. With a
+        run_id: that batch and its files. standing: only batches with something left to undo."""
+        return service.invoke(
+            "library.mood.batch.writes", _present(run_id=run_id, limit=limit, standing=standing)
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_tempo_key_batch_writes(
+        run_id: str | None = None, limit: int = 10, standing: bool = False
+    ) -> dict[str, Any]:
+        """List the last batches of BPM and key tags with what can still be undone, newest first.
+        With a run_id: that batch and its files. standing: only those with something to undo."""
+        return service.invoke(
+            "library.tempo_key.batch.writes",
+            _present(run_id=run_id, limit=limit, standing=standing),
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -5836,9 +5956,19 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
         )
     )
-    def library_tempo_key_batch_preview(run_id: str, paths: list[str]) -> dict[str, Any]:
-        """Preview BPM and key changes for the selected exact paths in a measurement run."""
-        return service.invoke("library.tempo_key.batch.preview", {"run_id": run_id, "paths": paths})
+    def library_tempo_key_batch_preview(
+        run_id: str,
+        paths: list[str],
+        tags: list[MeasuredTag] | None = None,
+        existing: ExistingValue | None = None,
+    ) -> dict[str, Any]:
+        """Preview BPM and key changes for the selected exact paths in a measurement run.
+        ``tags`` chooses the tags to write. ``existing`` says what happens to a tag that has a
+        value: as Settings says, keep it, or replace it."""
+        return service.invoke(
+            "library.tempo_key.batch.preview",
+            _present(run_id=run_id, paths=paths, tags=tags, existing=existing),
+        )
 
     @server.tool(
         annotations=ToolAnnotations(
@@ -5851,11 +5981,59 @@ def create_mcp_server(
             "library.tempo_key.batch.execute", {"confirmation_id": confirmation_id}
         )
 
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_mood_batch_preview(paths: list[str], run_id: str | None = None) -> dict[str, Any]:
+        """Preview the suggested mood tags for the selected exact paths, from their saved readings
+        or from the mood measurement ``run_id``."""
+        return service.invoke("library.mood.batch.preview", _present(run_id=run_id, paths=paths))
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_mood_batch_execute(confirmation_id: str) -> dict[str, Any]:
+        """Write exactly the mood tags bound by one batch confirmation."""
+        return service.invoke("library.mood.batch.execute", {"confirmation_id": confirmation_id})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=True
+        )
+    )
+    def library_tempo_key_batch_undo(
+        run_id: str | None = None, operation_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Undo the BPM and key tags one write run made (run_id), or some of its songs
+        (operation_ids), newest first, as a run. A song that changed since is left out with its
+        reason."""
+        return service.invoke(
+            "library.tempo_key.batch.undo", _present(run_id=run_id, operation_ids=operation_ids)
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=True
+        )
+    )
+    def library_mood_batch_undo(
+        run_id: str | None = None, operation_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Undo the mood tags one write run made (run_id), or some of its songs (operation_ids),
+        newest first, as a run. A song that changed since is left out with its reason."""
+        return service.invoke(
+            "library.mood.batch.undo", _present(run_id=run_id, operation_ids=operation_ids)
+        )
+
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))
     def library_audio_quality_analyze(
         paths: list[str], reanalyze: bool = False, decode: bool | None = None
     ) -> dict[str, Any]:
-        """Analyse 1-256 audio files now (Library files or removed copies in managed recovery) and
+        """Analyse selected audio files (Library files or removed copies in managed recovery) and
         store their audio-quality profiles: header facts and, with ffmpeg, the decoded measurements
         (cutoff and transcode signs, loudness, dynamic range, clipping, dropouts, decoder errors,
         the FLAC MD5). Files are only read."""
@@ -5946,7 +6124,8 @@ def create_mcp_server(
         """Look for long silence, and the end or start of another song on radio recordings, at
         the start and end of songs. Files are only read. Submit it as an operation run for
         progress and Continue; without paths it covers the whole Library. again reads files that
-        were read before; only_unreadable takes the files the last look could not read."""
+        were read before; only_unreadable takes the files the last look could not read. The
+        out_of_reach_count files are in no other number: the last scan could not reach them."""
         return service.invoke(
             "audio.trim.find",
             _present(paths=paths, again=again or None, only_unreadable=only_unreadable or None),
@@ -5963,7 +6142,8 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """List the songs to trim with the reasons in plain words, how certain each is (sure,
         likely, check it yourself; another song is always the last), the other copy to compare
-        with, and the request that audio_trim_preview takes."""
+        with, and the request that audio_trim_preview takes. out_of_reach_count says how many
+        songs of the Library no look can open: the last scan could not reach them."""
         return service.invoke(
             "audio.trim.findings",
             _present(
@@ -5984,7 +6164,7 @@ def create_mcp_server(
     # 0.8.37 (part RP): the full-decode verification audit.
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))
     def library_decode_verify_check(paths: list[str], reverify: bool = False) -> dict[str, Any]:
-        """Verify 1-256 Library files now by decoding each from its first frame to its last
+        """Verify selected Library files now by decoding each from its first frame to its last
         (decoder errors, a FLAC MD5 mismatch, dropouts, digital-silence runs, a decode shorter
         than the header) and store the results. Files are only read."""
 
@@ -6033,14 +6213,23 @@ def create_mcp_server(
         | None = None,
         limit: int = 100,
         offset: int = 0,
+        paths: list[str] | None = None,
+        include_summary: bool = True,
     ) -> dict[str, Any]:
         """List what the full-decode verification found (damaged and undecodable files by
         default), each with its findings in plain words and, for a damaged MP3 or FLAC, the
-        replace-from-backup preview; with the summary (verified, never verified, changed since)."""
+        replace-from-backup preview. Limit results to paths and omit the Library summary on
+        subsequent pages with include_summary=False."""
 
         return service.invoke(
             "library.decode_verify.findings",
-            _present(statuses=statuses, limit=limit, offset=offset),
+            _present(
+                statuses=statuses,
+                limit=limit,
+                offset=offset,
+                paths=paths,
+                include_summary=include_summary,
+            ),
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -6099,20 +6288,57 @@ def create_mcp_server(
             _present(folder=folder, limit=limit, after=after, outcome=outcome),
         )
 
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_changed_files_undo_preview(
+        run_id: str | None = None, decisions: list[StrictInt] | None = None
+    ) -> dict[str, Any]:
+        """Files that changed by themselves. Plan the Undo of a decision to use present files:
+        run_id for all of its files, or the decision numbers from the results. Without either,
+        the newest decision. Reads the database only."""
+        return service.invoke(
+            "library.changed_files.undo.preview", _present(run_id=run_id, decisions=decisions)
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
+    def library_changed_files_undo_execute(
+        confirmation_id: str,
+        run_id: str | None = None,
+        decisions: list[StrictInt] | None = None,
+    ) -> dict[str, Any]:
+        """Files that changed by themselves. Bring back the earlier records of a previewed
+        decision after explicit agreement. A file saved again or a newer result stays.
+        Only local records change."""
+        return service.invoke(
+            "library.changed_files.undo.execute",
+            _present(confirmation_id=confirmation_id, run_id=run_id, decisions=decisions),
+        )
+
     # 0.8.63: the files an older version of the integrity audit checked.
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))
     def library_integrity_recheck_run(
         paths: list[str] | None = None,
         limit: int | None = None,
         count_only: bool = False,
+        which: Literal["outdated", "never_checked", "all"] = "outdated",
+        folder: str | None = None,
+        checked_before: str | None = None,
     ) -> dict[str, Any]:
         """Audit again the Library files whose saved integrity verdict comes from an older audit
-        version (integrity_class outdated); today's verdict is saved, no file changes;
-        count_only only counts. Best as a run (operations_runs_submit)."""
+        version (integrity_class outdated), or with which those never checked or all of them, of
+        one folder if given; today's verdict is saved, no file changes; count_only only counts.
+        With all, give checked_before (now, with a time zone), so Continue reads no file twice.
+        Best as a run (operations_runs_submit)."""
 
         return service.invoke(
             "library.integrity_recheck.run",
-            _present(paths=paths, limit=limit, count_only=count_only or None),
+            _present(
+                paths=paths,
+                limit=limit,
+                count_only=count_only or None,
+                which=None if which == "outdated" else which,
+                folder=folder,
+                checked_before=checked_before,
+            ),
         )
 
     # 0.8.14: the cover facts.
@@ -6803,23 +7029,39 @@ def create_mcp_server(
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
-    def audio_rebuild_flac_preview(paths: list[str]) -> dict[str, Any]:
+    def audio_rebuild_flac_preview(
+        paths: list[str], accept_possible_loss: list[str] | None = None
+    ) -> dict[str, Any]:
         """Read-only: for 1-256 FLACs, the structure findings, decode errors and samples the
-        decoder already drops; the rebuild planned; a confirmation_id. Never automatic."""
+        decoder already drops; the rebuild planned; a confirmation_id. A FLAC whose audio does not
+        match its own checksum, or that has none, says needs_choice. Tell the person how many
+        seconds are lost (plan.dropped_seconds) and ask about each such song, then preview again
+        with only the accepted paths in accept_possible_loss. Never automatic."""
 
-        return service.invoke("audio.rebuild_flac.preview", {"paths": paths})
+        return service.invoke(
+            "audio.rebuild_flac.preview",
+            _present(paths=paths, accept_possible_loss=accept_possible_loss),
+        )
 
     @server.tool(
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=True, idempotent_hint=False
         )
     )
-    def audio_rebuild_flac_execute(paths: list[str], confirmation_id: str) -> dict[str, Any]:
+    def audio_rebuild_flac_execute(
+        paths: list[str], confirmation_id: str, accept_possible_loss: list[str] | None = None
+    ) -> dict[str, Any]:
         """Rebuild the previewed FLACs (same rate, depth, channels and decoded audio; comments and
-        pictures kept), the original in managed recovery; undoable. Best as a run."""
+        pictures kept) with the same accept_possible_loss list, the original in managed recovery;
+        undoable. Best as a run."""
 
         return service.invoke(
-            "audio.rebuild_flac.execute", {"paths": paths, "confirmation_id": confirmation_id}
+            "audio.rebuild_flac.execute",
+            _present(
+                paths=paths,
+                confirmation_id=confirmation_id,
+                accept_possible_loss=accept_possible_loss,
+            ),
         )
 
     # 0.8.63: an MP4 whose media-data size counts more than the file holds.
@@ -6847,6 +7089,59 @@ def create_mcp_server(
             "audio.repair_mp4_container.execute",
             {"paths": paths, "confirmation_id": confirmation_id},
         )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def audio_repair_files_preview(
+        paths: list[str],
+        repairs: list[str] | None = None,
+        accept_possible_loss: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Read-only: the repairs selected songs need, in the order they would run: a cut-short
+        last MP3 frame, a wrong MP3 playing-time header, a damaged FLAC, a wrong MP4 size field.
+        A song that may lose audio, or a FLAC whose audio does not match its own checksum, says
+        needs_choice. Ask the person about each such song, then preview again with only the accepted
+        paths in accept_possible_loss. Returns a confirmation_id."""
+
+        return service.invoke(
+            "audio.repair_files.preview",
+            _present(paths=paths, repairs=repairs, accept_possible_loss=accept_possible_loss),
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def audio_repair_files_execute(
+        paths: list[str],
+        confirmation_id: str,
+        repairs: list[str] | None = None,
+        accept_possible_loss: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Repair the previewed songs with the same repairs and accept_possible_loss as the
+        preview. Each repair keeps its own backup. Pass the result's undo arguments to
+        audio_repair_files_undo to go back. Best as a run."""
+
+        return service.invoke(
+            "audio.repair_files.execute",
+            _present(
+                paths=paths,
+                confirmation_id=confirmation_id,
+                repairs=repairs,
+                accept_possible_loss=accept_possible_loss,
+            ),
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=True
+        )
+    )
+    def audio_repair_files_undo(operation_ids: list[str]) -> dict[str, Any]:
+        """Undo the named audio repairs by receipt, newest first. A repair already undone is
+        skipped; a song that changed since stays as it is, with the reason."""
+
+        return service.invoke("audio.repair_files.undo", {"operation_ids": operation_ids})
 
     # 0.8.x (unreleased; part Y): files BeatNeat cannot read.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -6956,7 +7251,7 @@ def create_mcp_server(
     # 0.9.1: silence or another song's audio cut off a song's start or end.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def audio_trim_preview(requests: list[dict[str, Any]]) -> dict[str, Any]:
-        """Read-only: what trimming the start and end of 1-256 songs removes (silence, or another
+        """Read-only: what trimming the start and end of songs removes (silence, or another
         song on a radio recording), the new length, the tags dropped because they measured the
         whole old audio, or the plain reason a file is refused; a confirmation_id. Each request:
         path, size_bytes, modified_time_ns, sample_rate, total_samples, keep_from, keep_to
@@ -7019,13 +7314,13 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def audio_lossless_repairs_journal(
-        run_id: str | None = None, limit: int = 200
+        run_id: str | None = None, limit: int = 200, before: int | None = None
     ) -> dict[str, Any]:
         """Read-only: the lossless audio repair journal (entries with their kind, runs,
-        interrupted entries)."""
+        interrupted entries). Pass next_before as before for the next page."""
 
         return service.invoke(
-            "audio.lossless_repairs.journal", _present(run_id=run_id, limit=limit)
+            "audio.lossless_repairs.journal", _present(run_id=run_id, limit=limit, before=before)
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -7072,7 +7367,7 @@ def create_mcp_server(
         path_update_mode: Literal["standardized", "keep_current"] | None = None,
         artwork_choices: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Dry-run plan of Full Auto for up to 1,000 tracks, with no write.
+        """Dry-run plan of Full Auto for selected tracks, with no write.
 
         For each track: tier (strong, moderate, hidden, none), route (full, album, catalog,
         identity, replay, refresh, manual, reviewer, written_twin, discogs_proof, credit_model,
@@ -7349,13 +7644,16 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
         )
     )
-    def library_rename_batch_preview() -> dict[str, Any]:
+    def library_rename_batch_preview(selected_paths: list[str] | None = None) -> dict[str, Any]:
         """Preview the saved naming pattern across every Library folder as a run.
 
         Read its result and page through library_rename_batch_items before confirming.
-        This changes no songs. Use library_rename_preview for a selection instead.
+        This changes no songs. Use selected_paths to preview complete selected albums.
         """
-        return service.invoke("library.rename.batch.preview", {})
+        return service.invoke(
+            "library.rename.batch.preview",
+            {} if selected_paths is None else {"selected_paths": selected_paths},
+        )
 
     @server.tool(
         annotations=ToolAnnotations(
@@ -7547,7 +7845,9 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     def library_leveling_plan(request: LevelingRequest) -> dict[str, Any]:
-        """Count the selected leveling scope."""
+        """Count the selected leveling scope.
+
+        ``out_of_reach_count`` songs are in no other number: the last scan could not reach them."""
         return service.invoke(
             "library.leveling.plan", {"request": request.model_dump(mode="json", exclude_none=True)}
         )
@@ -7571,10 +7871,27 @@ def create_mcp_server(
     )
     def library_leveling_preview(
         measurement_run_id: Annotated[str, Field(min_length=32, max_length=32)],
+        method: LevelingMethod | None = None,
+        mode: LevelingMode | None = None,
+        target_lufs: LevelingTarget | None = None,
+        missing_only: bool | None = None,
+        chosen: Annotated[dict[str, str], Field(min_length=1)] | None = None,
     ) -> dict[str, Any]:
-        """Return the exact changes and one-use confirmation for a completed measurement."""
+        """Return the exact changes and one-use confirmation for a completed measurement.
+
+        ``method``, ``mode`` and ``target_lufs`` use the same measurement for another choice.
+        ``missing_only`` leaves out tracks that have loudness tags.
+        ``chosen`` maps the wanted paths to the ``change`` that this tool listed for each."""
+        request = LevelingPreview(
+            measurement_run_id=measurement_run_id,
+            method=method,
+            mode=mode,
+            target_lufs=target_lufs,
+            missing_only=missing_only,
+            chosen=chosen,
+        )
         return service.invoke(
-            "library.leveling.preview", {"measurement_run_id": measurement_run_id}
+            "library.leveling.preview", request.model_dump(mode="json", exclude_none=True)
         )
 
     @server.tool(
@@ -7671,7 +7988,7 @@ def create_mcp_server(
     def duplicates_verify(
         fingerprint_digest: str = "", paths: list[str] | None = None
     ) -> dict[str, Any]:
-        """Verify one duplicate candidate group with exact full-file SHA-256 evidence, or 2-256
+        """Verify one duplicate candidate group with exact SHA-256 evidence, or two or more
         named Library files (paths, e.g. the copies of one library.duplicates.audit group)."""
         return service.verify_duplicates(
             fingerprint_digest or None,
@@ -8250,14 +8567,21 @@ def create_mcp_server(
         )
     )
     def artwork_cover_only_batch_execute(
-        albums: list[dict[str, str]], synchronize_plex: bool | None = None
+        albums: list[dict[str, str]],
+        synchronize_plex: bool | None = None,
+        raise_limits: StrictBool = False,
+        selection_id: str | None = None,
     ) -> dict[str, Any]:
         """Start a run of separately reviewed album covers from path and confirmation_id pairs.
         synchronize_plex: omitted, Settings decide; true also updates Plex when Settings leave it
         alone."""
 
         return service.execute_cover_only_batch(
-            albums, synchronize_plex=synchronize_plex, transport="mcp"
+            albums,
+            selection_id=selection_id,
+            synchronize_plex=synchronize_plex,
+            transport="mcp",
+            raise_limits=raise_limits,
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))

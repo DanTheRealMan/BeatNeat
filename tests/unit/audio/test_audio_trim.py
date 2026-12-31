@@ -282,6 +282,7 @@ def _flac(path: Path, bits: int, channels: int = 2) -> Path:
     audio["ARTIST"] = ["The Guess Who", "A Guest"]
     audio["replaygain_track_gain"] = ["-7.10 dB"]
     audio["MP3_CLEANER_REPLAYGAIN_ALBUM_MEMBERSHIP"] = ["0" * 64]
+    audio["BEATNEAT_REPLAYGAIN_ALBUM_MEMBERSHIP"] = ["0" * 64]
     audio["ACOUSTID_FINGERPRINT"] = ["AQADtEmS"]
     audio["FMPS_Rating"] = ["0.8"]
     picture = Picture()

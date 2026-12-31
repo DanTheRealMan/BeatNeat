@@ -148,7 +148,7 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 
 **When to change it.** Choose Include only if you keep music videos as copies of songs and want Duplicates to remove one of the two.
 
-**What never changes.** Only decides which files are compared. Nothing is removed without a preview and your confirmation, removed files go to managed recovery, and past removals are never changed by this setting; restoring one is up to you.
+**What never changes.** Only decides which files are compared. Nothing is removed without a preview and your confirmation, removed files go to the recovery folder, and past removals are never changed by this setting; restoring one is up to you.
 
 *Settings → Duplicates → Comparing and ranking copies → Files with a video track in Duplicates · exported and imported with settings profiles.*
 
@@ -251,7 +251,7 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 
 **When to change it.** Choose Identical audio only for a first pilot, or when stored fingerprints or reviewed identifications are in doubt. Fingerprinting (fingerprinting) can prove groups the audit lists as unproven.
 
-**What never changes.** No value removes an unproven or kept-separate group, and a weaker proof is never counted as a stronger one. Removals still need their preview and confirmation and go to the Recycle Bin or verified managed recovery, never deleted permanently; Undo duplicate removal brings a run back.
+**What never changes.** No value removes an unproven or kept-separate group, and a weaker proof is never counted as a stronger one. Removals still need their preview and confirmation and go to the Recycle Bin or the recovery folder, never deleted permanently; Undo duplicate removal brings a run back.
 
 *Settings → Duplicates → Comparing and ranking copies → Duplicate copies: required proof · exported and imported with settings profiles.*
 
@@ -276,7 +276,7 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 
 **When to change it.** Choose Keep one copy when disk space matters more than having a lossy copy for devices beside every lossless one.
 
-**What never changes.** With either value the audit only reads, every removal needs its preview and confirmation, removed copies go to the Windows Recycle Bin or verified managed recovery, never deleted permanently, and Undo duplicate removal restores a run's copies.
+**What never changes.** With either value the audit only reads, every removal needs its preview and confirmation, removed copies go to the Windows Recycle Bin or the recovery folder, never deleted permanently, and Undo duplicate removal restores a run's copies.
 
 *Settings → Duplicates → Comparing and ranking copies → Duplicate copies: formats · exported and imported with settings profiles.*
 
@@ -301,7 +301,7 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 
 **When to change it.** Choose any album only when you want one copy of each recording across albums and compilations; preview a small selection first, since albums then lose tracks.
 
-**What never changes.** Either value removes only proven copies of one recording; the audit only reads, and removals need their preview and confirmation and go to the Recycle Bin or verified managed recovery, never deleted permanently, with their Plex playlist entries following the kept copy.
+**What never changes.** Either value removes only proven copies of one recording; the audit only reads, and removals need their preview and confirmation and go to the Recycle Bin or the recovery folder, never deleted permanently, with their Plex playlist entries following the kept copy.
 
 *Settings → Duplicates → Comparing and ranking copies → Duplicate copies: albums · exported and imported with settings profiles.*
 
@@ -328,7 +328,7 @@ A group refused by Duplicate copies: albums, a damaged kept copy or a refused ca
 
 **When to change it.** Keep it on for a library of complete albums. Turn it off only when you want a single copy of every song whatever album it sits on and accept that removals may leave albums incomplete; Show broken albums (Show broken albums) lists the albums removals broke.
 
-**What never changes.** With either value the audit only reads, every removal needs its preview and confirmation, and removed copies go to the Windows Recycle Bin locally or verified managed recovery on a network share, never deleted permanently; Undo duplicate removal restores a run's managed-recovery copies.
+**What never changes.** With either value the audit only reads, every removal needs its preview and confirmation, and removed copies go to the Windows Recycle Bin locally or the recovery folder on a network share, never deleted permanently; Undo duplicate removal restores a run's managed-recovery copies.
 
 *Settings → Duplicates → Comparing and ranking copies → Duplicate copies: retain full albums · exported and imported with settings profiles.*
 
@@ -354,7 +354,7 @@ A group refused by Duplicate copies: albums, a damaged kept copy or a refused ca
 
 **When to change it.** Set it to your own library's folders on each computer: the default names no folder, and settings profiles do not carry this list. Add a folder whose copies you trust, or a backup folder to rank last, before you audit.
 
-**What never changes.** The order never groups files or outranks better audio. The audit only reads; a removal needs its preview and confirmation, moves the other copies through the library's recoverable removal to the Windows Recycle Bin (locally) or verified managed recovery (on a network share), never deleting them permanently, and Undo duplicate removal brings a run's managed-recovery copies back.
+**What never changes.** The order never groups files or outranks better audio. The audit only reads; a removal needs its preview and confirmation, moves the other copies through the library's recoverable removal to the Windows Recycle Bin (locally) or the recovery folder (on a network share), never deleting them permanently, and Undo duplicate removal brings a run's managed-recovery copies back.
 
 *Settings → Duplicates → Comparing and ranking copies → Duplicate copies: keep first under · machine-local: settings profiles do not export it.*
 
@@ -401,13 +401,13 @@ A group refused by Duplicate copies: albums, a damaged kept copy or a refused ca
 
 **Example.** Panic! at the Disco "High Hopes": the copy in X:\\Audio\\Unsorted has 7 plays in Plex, the better copy in another folder none; both are local:// items, so Plex keeps the plays with the removed item and deletes them when it empties its trash. With this setting the 7 plays are scrobbled onto the kept copy before the removal.
 
-**Works with other settings.** Which retained copy receives it: Duplicate copies: user data target; how ratings, plays, tags and frames merge: Duplicate copies: ratings, Duplicate copies: play counts, Duplicate copies: Plex tags, Duplicate copies: rating frames. Plex must be enabled and mapped (Plex integration, Windows music root, Plex server root) for Plex user data; file frames need a backup folder. A frames-only write keeps its backup under Frames-only write backups.
+**Works with other settings.** Which retained copy receives it: Duplicate copies: user data target; how ratings, plays, tags and frames merge: Duplicate copies: ratings, Duplicate copies: play counts, Duplicate copies: Plex tags, Duplicate copies: rating frames. Plex must be enabled and mapped (Plex integration, Windows music root, Plex server root) for Plex user data; file frames need a recovery folder. A frames-only write keeps its backup under Frames-only write backups.
 
 Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for their own ratings and plays after a removal: their changes wait, the removal never does.
 
 **When to change it.** Choose Carry what can be carried for a run while Plex is down when losing a few plays is acceptable; Off only when removed copies' ratings, plays and tags should not follow the kept copy.
 
-**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or verified managed recovery. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
+**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or the recovery folder. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
 
 *Settings → Duplicates → Ratings, plays and playlists → Duplicate copies: user data · exported and imported with settings profiles.*
 
@@ -457,7 +457,7 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **When to change it.** Keep it on for a library filed by artist and album. Turn it off only to reproduce the choice of kept copy without the folder fit, for example to compare with an earlier audit report.
 
-**What never changes.** The folder fit only orders copies already proven to be one recording, after their audio and location; it never groups files, never makes a better-sounding copy lose and never moves or renames a file. A removal still needs its preview and confirmation and sends copies to the Recycle Bin or verified managed recovery, never deleting them permanently.
+**What never changes.** The folder fit only orders copies already proven to be one recording, after their audio and location; it never groups files, never makes a better-sounding copy lose and never moves or renames a file. A removal still needs its preview and confirmation and sends copies to the Recycle Bin or the recovery folder, never deleting them permanently.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate copies: folders · exported and imported with settings profiles.*
 
@@ -482,7 +482,7 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **When to change it.** Keep it on unless your library itself lives below one of these folder names (a share whose music sits under a snapshot path, for example); then turn it off so its copies are judged by their own folder names.
 
-**What never changes.** It only orders copies already proven to be one recording and never touches the sync tool's folders: nothing is moved or cleaned there by the ranking. A removal still needs its preview and confirmation and sends copies to the Recycle Bin or verified managed recovery, never deleting them permanently.
+**What never changes.** It only orders copies already proven to be one recording and never touches the sync tool's folders: nothing is moved or cleaned there by the ranking. A removal still needs its preview and confirmation and sends copies to the Recycle Bin or the recovery folder, never deleting them permanently.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate copies: sync backups · exported and imported with settings profiles.*
 
@@ -508,7 +508,7 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **When to change it.** Lower it to protect singles and EPs kept in their own folders; raise it when short folders of numbered tracks are fragments you want treated as loose copies. Audit again after a change.
 
-**What never changes.** The number only decides what counts as an album: copies are still grouped by proof alone, a whole album is still kept or removed whole, and removals still need their preview and confirmation and go to the Recycle Bin or verified managed recovery, never deleted permanently. Broken Albums only reads.
+**What never changes.** The number only decides what counts as an album: copies are still grouped by proof alone, a whole album is still kept or removed whole, and removals still need their preview and confirmation and go to the Recycle Bin or the recovery folder, never deleted permanently. Broken Albums only reads.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate copies: whole album size · exported and imported with settings profiles.*
 
@@ -585,7 +585,7 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **When to change it.** Choose The reviewed recording alone only for a library without fingerprints, where you accept the risk.
 
-**What never changes.** The proof only decides which files are grouped; a removal still needs its preview and confirmation and goes to managed recovery, and Undo duplicate removal brings a run back.
+**What never changes.** The proof only decides which files are grouped; a removal still needs its preview and confirmation and goes to the recovery folder, and Undo duplicate removal brings a run back.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate copies: recording proof · exported and imported with settings profiles.*
 
@@ -610,7 +610,7 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **When to change it.** Choose The same recording if you keep only one mix of each take and want the others removable.
 
-**What never changes.** Only decides whether files are grouped; nothing is removed without a preview, a confirmation and managed recovery.
+**What never changes.** Only decides whether files are grouped; nothing is removed without a preview, a confirmation and the recovery folder.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate copies: same take, another mix · exported and imported with settings profiles.*
 
@@ -649,8 +649,8 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **Choices and their effect**
 
-- **On**: The reviewed values (title, artist, album artist, album, track and disc numbers and totals, date, genre, composer, producer, publisher: the values the last write journaled, or the verified tags) are written to the kept copy before the removal, through the metadata transaction: one approved transaction-only `duplicate-copies` decision per file, journal, verified backup, staged copy, verification and Undo per the backup strategy; the kept copy keeps its path. A carried title naming another version than the kept copy's refuses the group (`carry_version_differs`), a kept copy that cannot receive the carry refuses it (`carry_refused`), a carry needs a backup folder, and a group whose carry fails at execute removes nothing.
-- **Off**: Nothing is carried: the kept copy keeps its own unreviewed tags, the removed copy goes to the Recycle Bin or managed recovery with its reviewed tags, and a version difference in the reviewed title no longer refuses the group.
+- **On**: The reviewed values (title, artist, album artist, album, track and disc numbers and totals, date, genre, composer, producer, publisher: the values the last write journaled, or the verified tags) are written to the kept copy before the removal, through the metadata transaction: one approved transaction-only `duplicate-copies` decision per file, journal, verified backup, staged copy, verification and Undo per the backup strategy; the kept copy keeps its path. A carried title naming another version than the kept copy's refuses the group (`carry_version_differs`), a kept copy that cannot receive the carry refuses it (`carry_refused`), a carry needs a recovery folder, and a group whose carry fails at execute removes nothing.
+- **Off**: Nothing is carried: the kept copy keeps its own unreviewed tags, the removed copy goes to the Recycle Bin or the recovery folder with its reviewed tags, and a version difference in the reviewed title no longer refuses the group.
 
 **Default.** On, so the library keeps the reviewed values when the better copy was never reviewed; a carry that would change the version refuses its group instead (`carry_version_differs`).
 
@@ -685,7 +685,7 @@ Past removals: Finding lost ratings and plays. JRiver and Kodi follow it for the
 
 **When to change it.** Turn it off only if the reviewed compilation albums are the albums you want on the kept copies. Otherwise keep it on and review a kept copy the removal names to give it its own album.
 
-**What never changes.** Holding back writes nothing to the kept copy. The removal still needs its preview and confirmation (which name the held carries), and the removed copy, with its reviewed tags, goes to the Recycle Bin or verified managed recovery, never deleted permanently.
+**What never changes.** Holding back writes nothing to the kept copy. The removal still needs its preview and confirmation (which name the held carries), and the removed copy, with its reviewed tags, goes to the Recycle Bin or the recovery folder, never deleted permanently.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate copies: compilation albums · exported and imported with settings profiles.*
 
@@ -738,7 +738,7 @@ Only files whose container family, bit rate, sample rate, channel count and dura
 
 **When to change it.** Turn it off after changing the location priority on purpose, to move every past removal to the newly preferred folders.
 
-**What never changes.** Off or on, the re-audit only restores through verified managed recovery and removes through the duplicates removal (preview, confirmation, recovery, Plex sync); Undo duplicate removal with run ID reverses the swap.
+**What never changes.** Off or on, the re-audit only restores through the recovery folder and removes through the duplicates removal (preview, confirmation, recovery, Plex sync); Undo duplicate removal with run ID reverses the swap.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate re-audit: tie-break swaps · exported and imported with settings profiles.*
 
@@ -763,7 +763,7 @@ Only files whose container family, bit rate, sample rate, channel count and dura
 
 **When to change it.** Turn it off when you prefer a copy that needs no repair at all, for example before an export that copies files without writing them.
 
-**What never changes.** Off or on, the re-audit only restores through verified managed recovery and removes through the duplicates removal; Undo duplicate removal with the re-audit's run id undoes a swap. A restored copy that came back with its raw tags is listed under copies that need research in the execute's result.
+**What never changes.** Off or on, the re-audit only restores through the recovery folder and removes through the duplicates removal; Undo duplicate removal with the re-audit's run id undoes a swap. A restored copy that came back with its raw tags is listed under copies that need research in the execute's result.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate re-audit: truncated final frames · exported and imported with settings profiles.*
 
@@ -788,7 +788,7 @@ Only files whose container family, bit rate, sample rate, channel count and dura
 
 **When to change it.** Choose Carry out a confirmed preview page for a scripted run you checked.
 
-**What never changes.** Either way the execute restores through verified managed recovery and removes through the duplicates removal; Undo duplicate removal with its run id undoes it.
+**What never changes.** Either way the execute restores through the recovery folder and removes through the duplicates removal; Undo duplicate removal with its run id undoes it.
 
 *Settings → Duplicates → Comparing and ranking copies → Advanced → Duplicate re-audit: swaps · exported and imported with settings profiles.*
 
@@ -889,9 +889,9 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **Works with other settings.** Ranks before Duplicate copies: keep first under, Duplicate copies: folders and the other tie-breaks, which decide only between copies whose audio ranks equal. Duplicate copies: retain full albums ranks whole albums in the same order. Bound into a removal's confirmation.
 
-**When to change it.** Choose integrity first when you would rather keep a clean lower-rate copy than a higher-rate copy the integrity audit flags, or when damaged high-rate copies keep groups from being removed.
+**When to change it.** Choose integrity first when you would rather keep a clean lower-rate copy than a higher-rate copy the integrity check flags, or when damaged high-rate copies keep groups from being removed.
 
-**What never changes.** Either order only chooses among copies already proven to be one recording; a damaged kept copy always refuses its group, and removals still need their preview and confirmation and go to the Recycle Bin or verified managed recovery, never deleted permanently.
+**What never changes.** Either order only chooses among copies already proven to be one recording; a damaged kept copy always refuses its group, and removals still need their preview and confirmation and go to the Recycle Bin or the recovery folder, never deleted permanently.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate copies: audio quality · exported and imported with settings profiles.*
 
@@ -905,8 +905,8 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **Choices and their effect**
 
-- **Detailed: the quality profiles** (`detailed`): Each format class's copies pass the factors of Duplicate quality: factors in order; a copy outside a factor's tie band of the best drops out, and the group's reason names the factor and both values, for example "Kept MP3 LAME 3.99.5 -V 0 VBR 245 kbps; removed MP3 CBR 256 kbps, 30 decoder error(s): the kept copy has fewer decoder errors". A decoded measurement decides only when every copy still compared has one, so analyse the files first (the audio analysis for files without profiles). A DRM-protected copy never wins.
-- **Basic: lossless, bit rate, integrity** (`basic`): The basic ranking: lossless first, then the effective bit rate and the integrity verdict in the order Duplicate copies: audio quality sets, then the location and tie-breaks. No profile is read. Choose it to go back to the basic choice or to compare with an earlier report.
+- **Detailed: the quality profiles** (`detailed`): Each format class's copies pass the factors of Duplicate quality: factors in order; a copy outside a factor's tie band of the best drops out, and the group's reason names the factor and both values, for example "Kept MP3 LAME 3.99.5 -V 0 VBR 245 kbps; removed MP3 CBR 256 kbps, 30 decoder error(s): the kept copy has fewer decoder errors". A copy that nobody analysed is neither better nor worse at a measured step, and an analysed whole copy never goes for it by itself, so analyse the files first (the audio analysis for files without profiles). A DRM-protected copy never wins.
+- **Basic: lossless, bit rate, integrity** (`basic`): The basic ranking: lossless first, then the effective bit rate and the integrity verdict in the order Duplicate copies: audio quality sets, then the location and tie-breaks. No profile is read, so a copy that nobody analysed can win over a whole one. Choose it to go back to the basic choice or to compare with an earlier report.
 
 **Default.** Detailed: the choice weighs every measure that improves it for lossy and lossless copies alike (the lossless bit rate, VBR over non-VBR, the lossy bit rate, the audio level, MP3 file errors and more), not only the bit rate.
 
@@ -916,7 +916,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **When to change it.** Keep detailed. Switch to basic to reproduce a decision of the basic ranking (for example in an earlier audit report), or while the library has no profiles yet and you want the basic choice rather than the header-only detailed one.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: model · exported and imported with settings profiles.*
 
@@ -941,7 +941,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **When to change it.** Move bitrate before integrity to prefer a higher bit rate over a clean decode, or drop level to ignore loudness and clipping entirely.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: factors · exported and imported with settings profiles.*
 
@@ -966,7 +966,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **When to change it.** Lower it to let small bit rate differences decide; raise it to let the encoding and the level decide more often.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: bit rate tie band · exported and imported with settings profiles.*
 
@@ -992,7 +992,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **When to change it.** Choose tie\_only if you trust CBR 320 over any VBR preset, off to compare bit rates only.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: VBR preference · exported and imported with settings profiles.*
 
@@ -1017,7 +1017,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **When to change it.** Raise it to let -V 2 rival CBR 320; lower it to favour CBR at higher rates.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: VBR credit · exported and imported with settings profiles.*
 
@@ -1042,7 +1042,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **When to change it.** Change a codec's figure if your own listening ranks it differently.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: codec equivalence · exported and imported with settings profiles.*
 
@@ -1073,7 +1073,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Choose conservative if genuine old recordings are flagged, aggressive to catch high-rate transcodes.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: transcode sensitivity · exported and imported with settings profiles.*
 
@@ -1123,7 +1123,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Lower it to prefer the quieter master more often.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: clipping · exported and imported with settings profiles.*
 
@@ -1148,7 +1148,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Raise it if remasters are treated as bad rips.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: quiet rip margin · exported and imported with settings profiles.*
 
@@ -1173,7 +1173,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Lower it to prefer the more dynamic master more often.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: dynamic range margin · exported and imported with settings profiles.*
 
@@ -1198,7 +1198,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Choose No evidence to rank remasters like any other copy.
 
-**What never changes.** Duplicate removal stays a confirmed preview and execute that moves copies to managed recovery (never a permanent delete), with playlist entries carried.
+**What never changes.** Duplicate removal stays a confirmed preview and execute that moves copies to the recovery folder (never a permanent delete), with playlist entries carried.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: remasters · exported and imported with settings profiles.*
 
@@ -1217,13 +1217,13 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **Default.** Repair the better copy: the repair is lossless (the cut-short last frame is undecodable anyway, and a header rewrite touches no audio), so a repairable finding is never a reason to keep a clearly worse copy. Lossless always comes before lossy.
 
-**Example.** Two copies of Greenfields: a 192 kbps MP3 whose last frame is cut short and a clean 128 kbps MP3. The bit rates are 2 steps apart (128, 160, 192), so the 192 kbps copy counts as repaired and is kept; the removal trims its last frame and the 128 kbps copy goes to managed recovery. With Prefer a copy that needs no repair the 128 kbps copy is kept.
+**Example.** Two copies of Greenfields: a 192 kbps MP3 whose last frame is cut short and a clean 128 kbps MP3. The bit rates are 2 steps apart (128, 160, 192), so the 192 kbps copy counts as repaired and is kept; the removal trims its last frame and the 128 kbps copy goes to the recovery folder. With Prefer a copy that needs no repair the 128 kbps copy is kept.
 
 **Works with other settings.** Read with Duplicate quality: repair bit-rate gap, Duplicate quality: repair over transcodes and Duplicate quality: repair kept copies. Both quality models (Duplicate quality: model) apply it; the format-class rule and Retain full albums still decide first. The value is bound into every removal's confirmation.
 
 **When to change it.** Choose Prefer a copy that needs no repair only if you never want a file changed by a repair, for example on a read-only archive.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: repairable findings · exported and imported with settings profiles.*
 
@@ -1248,7 +1248,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Raise it to 2 to repair only for a large gap (128 against 192 kbps); set 0 to let the measured quality decide alone.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: repair bit-rate gap · exported and imported with settings profiles.*
 
@@ -1273,7 +1273,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Turn it off if the transcode detection flags genuine old recordings.
 
-**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or verified managed recovery with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
+**What never changes.** The quality model only orders copies already proven to be one recording; it never groups files, never deletes anything and never touches a file. A removal still needs its preview and confirmation (the settings are bound into it), sends the other copies to the Recycle Bin or the recovery folder with their Plex playlist entries carried to the kept copy, and Undo duplicate removal brings a run back. The format-class rule (Duplicate copies: formats) and Retain full albums (Duplicate copies: retain full albums) still apply after it.
 
 *Settings → Duplicates → Audio quality → Advanced → Duplicate quality: repair over transcodes · exported and imported with settings profiles.*
 
@@ -1294,7 +1294,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **Example.** Choose Repair it with the removal to fix an eligible kept copy's length header as part of the same cleanup workflow.
 
-**Works with other settings.** Uses the backup folder (Safety) like every repair; with database-history backups a trimmed frame cannot be undone (it holds no audio). Plex is synchronized after the repair.
+**Works with other settings.** Uses the recovery folder like every repair. With database-history backups a trimmed frame cannot be undone (it holds no audio). Plex is synchronized after the repair.
 
 **When to change it.** Choose Leave if files may change only through Review.
 
@@ -1323,7 +1323,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Turn it off on a machine without ffmpeg or to analyse headers quickly.
 
-**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in managed recovery is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
+**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in the recovery folder is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
 
 *Settings → Duplicates → Audio quality → Advanced → Audio analysis: decode · exported and imported with settings profiles.*
 
@@ -1348,7 +1348,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Set 60-90 to analyse a large library faster.
 
-**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in managed recovery is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
+**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in the recovery folder is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
 
 *Settings → Duplicates → Audio quality → Advanced → Audio analysis: seconds analysed · exported and imported with settings profiles.*
 
@@ -1373,7 +1373,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Raise it for an overnight run on an idle machine with enough cores. Lower it if the share or the machine is busy.
 
-**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in managed recovery is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
+**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in the recovery folder is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
 
 *Settings → Duplicates → Audio quality → Advanced → Audio analysis: files at once · machine-local: settings profiles do not export it.*
 
@@ -1399,7 +1399,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Choose decode for a small preview before the analysis has run; cached profiles only for a planned run over tens of thousands of unanalysed files (their header reads add minutes), or run the audio analysis for files without profiles first.
 
-**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in managed recovery is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
+**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in the recovery folder is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
 
 *Settings → Duplicates → Audio quality → Advanced → Audio analysis: in previews · exported and imported with settings profiles.*
 
@@ -1424,7 +1424,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Raise it for a one-off preview of many unanalysed groups.
 
-**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in managed recovery is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
+**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in the recovery folder is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
 
 *Settings → Duplicates → Audio quality → Advanced → Audio analysis: decodes per preview · exported and imported with settings profiles.*
 
@@ -1439,7 +1439,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 **Choices and their effect**
 
 - **Empty**: Every file of the scope is analysed.
-- **Names or paths**: Up to 64, separated by semicolons on the desktop.
+- **Names or paths**: Up to 64, one per line.
 
 **Default.** Empty: the default scope (the duplicates audit's look-alikes) is already narrow.
 
@@ -1449,7 +1449,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Add Audio Books or podcasts you never deduplicate.
 
-**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in managed recovery is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
+**What never changes.** The analysis only reads files: ffmpeg decodes each one into memory and nothing is written beside it, and a removed copy in the recovery folder is read where it sits. The profiles live in the cache table `audio_quality_profiles` (migration 0073); deleting it only means files are analysed again. A preview or audit never stores what it reads.
 
 *Settings → Duplicates → Audio quality → Advanced → Audio analysis: skip folders · exported and imported with settings profiles.*
 
@@ -1500,7 +1500,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Choose The copy it was removed for to keep each format's data apart.
 
-**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or verified managed recovery. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
+**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or the recovery folder. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
 
 *Settings → Duplicates → Ratings, plays and playlists → Advanced → Duplicate copies: user data target · exported and imported with settings profiles.*
 
@@ -1526,7 +1526,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Choose The higher when the removed copies were the ones you rated.
 
-**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or verified managed recovery. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
+**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or the recovery folder. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
 
 *Settings → Duplicates → Ratings, plays and playlists → Advanced → Duplicate copies: ratings · exported and imported with settings profiles.*
 
@@ -1552,7 +1552,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Choose Off when Plex's last-played times matter more than the counts.
 
-**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or verified managed recovery. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
+**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or the recovery folder. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
 
 *Settings → Duplicates → Ratings, plays and playlists → Advanced → Duplicate copies: play counts · exported and imported with settings profiles.*
 
@@ -1579,7 +1579,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **When to change it.** Choose All only when the agent's moods should follow the copy too.
 
-**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or verified managed recovery. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
+**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or the recovery folder. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
 
 *Settings → Duplicates → Ratings, plays and playlists → Advanced → Duplicate copies: Plex tags · exported and imported with settings profiles.*
 
@@ -1601,11 +1601,11 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 
 **Example.** A removed MP3 with POPM no@email = 255 (5 stars, 7 plays) and PCNT 7, a kept MP3 without frames: both frames are written to the kept MP3. A kept FLAC instead gets FMPS\_RATING 1 and FMPS\_PLAYCOUNT 7.
 
-**Works with other settings.** The write is merged into the group's metadata carry when it writes the same copy, else it is a frames-only write whose backup is kept under Frames-only write backups set to Keep the backup for Undo (Undo restores the file). Past removals read the removed copy's frames from managed recovery.
+**Works with other settings.** The write is merged into the group's metadata carry when it writes the same copy, else it is a frames-only write whose backup is kept under Frames-only write backups set to Keep the backup for Undo (Undo restores the file). Past removals read the removed copy's frames from the recovery folder.
 
 **When to change it.** Choose Off when no player stores ratings in the files.
 
-**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or verified managed recovery. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
+**What never changes.** Nothing is ever deleted: removed copies go to the Windows Recycle Bin or the recovery folder. Every carry is journaled (`duplicate_user_data_events`) with what the removed copy and the retained copy held, and undone by Undo duplicate removal and Restore files; a rating-frame write goes through the metadata transaction (verified backup, staged copy, verification, preservation invariant).
 
 *Settings → Duplicates → Ratings, plays and playlists → Advanced → Duplicate copies: rating frames · exported and imported with settings profiles.*
 
@@ -1690,7 +1690,7 @@ It loses only to a lossless copy that reaches more than 1 kHz higher (authentici
 <details>
 <summary><b>User-data restore: parallel reads</b> · <code>duplicate_user_data_read_workers</code> · default: 8</summary>
 
-**What it decides.** The default of eight at once overlaps the latency waits of a large audit's tens of thousands of existence checks on retained copies and rating-frame reads of removed copies in managed recovery. Each recovery file's frames are kept for the server's lifetime.
+**What it decides.** The default of eight at once overlaps the latency waits of a large audit's tens of thousands of existence checks on retained copies and rating-frame reads of removed copies in the recovery folder. Each recovery file's frames are kept for the server's lifetime.
 
 **Choices and their effect**
 

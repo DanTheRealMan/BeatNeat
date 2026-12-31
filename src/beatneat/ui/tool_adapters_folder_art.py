@@ -9,7 +9,7 @@ share. This tool shows every folder with its cover now and the best one found.
 * The person decides on each folder in the contact sheet (``ui/folder_art_sheet.py``) and its
   drawer (``ui/folder_art_panel.py``). A decision writes nothing.
 * **Apply** plans the chosen folders with ``artwork.cover_only.preview``, asks once and writes
-  them as one run, at most ``MAX_APPLY_TRACKS`` tracks at a time. **Undo** restores them.
+  them in runs, at most ``MAX_APPLY_TRACKS`` tracks at a time. **Undo** restores them.
 * Two more changes ask by themselves: moving a shared image to recovery, and repairing the Plex
   posters of the albums that shared it.
 
@@ -27,6 +27,7 @@ from hashlib import sha256
 from pathlib import Path
 from queue import SimpleQueue
 from typing import TYPE_CHECKING, Any, ClassVar, Final
+from uuid import uuid4
 
 from mutagen import MutagenError
 
@@ -44,13 +45,12 @@ from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.library_boundaries import available_mutation_roots, away_library_roots
 from beatneat.config import UserSettings
 from beatneat.db.repositories import RootRepository
-from beatneat.domain.folder_art import MAX_QUARANTINE_FOLDERS, MAX_REPAIR_FOLDERS
 from beatneat.domain.representative_cover import KIND_LABELS, representative_kind_of
 from beatneat.messages import Message
 from beatneat.providers.coverartarchive import CoverArtImage
 from beatneat.providers.local_artwork import embedded_artwork_url
 from beatneat.ui import review_messages as words
-from beatneat.ui.change_undo import images_back, images_question
+from beatneat.ui.change_undo import image_move_question, images_back, images_question
 from beatneat.ui.cover_only_dialog import cover_backup_note
 from beatneat.ui.cover_only_run import (
     ONE_REQUEST_TRACKS,
@@ -74,6 +74,7 @@ from beatneat.ui.folder_art_review import (
     build_folder_review,
     changed_tracks,
 )
+from beatneat.ui.named_files import NAMED, all_listed, folder_is_gone, with_all
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, mapping, plural
 from beatneat.ui.tool_left_open import RULE, UNREACHABLE, UNREADABLE
@@ -246,6 +247,7 @@ class _CoverPlan:
     backup_retained: bool
     # The folder's key (its staged decision is dropped once its cover is written).
     folder: str = ""
+    review: FolderReview | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,10 +255,8 @@ class _CoverBatch:
     service: AutomationService
     plans: tuple[_CoverPlan, ...]
     synchronize_plex: bool
-    # Why each chosen folder that is not written was left out, and the chosen folders that did
-    # not fit into this write: both by the folder's key.
     left_out: Mapping[str, str] = field(default_factory=dict)
-    later: tuple[str, ...] = ()
+    ends: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +292,7 @@ class FolderArtworkTool:
     continue_replaces = True
     cancellable = True
     preview_cancellable = True
+    preview_progress = True
     has_full_tool = False
     reason_words: ClassVar[Mapping[str, Message]] = {_NO_ALBUM: words.FOLDER_ART_OPEN_ALBUM}
     # The drawer shows them beside the covers they are written with (``folder_art_panel.py``).
@@ -321,9 +322,10 @@ class FolderArtworkTool:
             "state",
             words.FOLDER_ART_SHOW.text,
             kind="chips",
-            choices=tuple((name.text, value) for value, name, _tip in LANES),
-            notes=tuple(tip.text for _value, _name, tip in LANES),
+            choices=with_all([(name.text, value) for value, name, _tip in LANES]),
+            notes=("", *(tip.text for _value, _name, tip in LANES)),
             match=_match,
+            named=NAMED,
         ),
     )
     actions = (
@@ -383,6 +385,9 @@ class FolderArtworkTool:
         self._plex_written = False
         self._pending_run: tuple[_CoverBatch, str] | None = None
         self._run_plans: tuple[_CoverPlan, ...] = ()
+        self._completed_parts: list[Mapping[str, Any]] = []
+        self._part_start = self._part_end = 0
+        self._selection_id = ""
         self._apply_requests: SimpleQueue[str] = SimpleQueue()
         self._last_scope: tuple[str, bool, tuple[str, ...]] | None = None
         self._audit_document: dict[str, Any] | None = None
@@ -398,31 +403,26 @@ class FolderArtworkTool:
         # The covers under the preferred size that the person accepted, by folder.
         self._small: dict[str, str] = {}
         self._undo_folders: dict[str, str] = {}
-        # What to write beside the covers, once the person changed it on the page. Until then
-        # each review follows Settings.
+        # The full-size image follows Settings. Only the person can opt into a Plex poster.
         self._extras: dict[str, bool] = {}
         # Whether Settings keep the old covers for Undo, as the last check found it.
         self._keeps_backups = True
-        # Whether Plex is set up, and whether a write updates the posters there (its box). Not
-        # known before the first check: the header then says that it may.
+        # Whether Plex is set up, and whether a write updates the posters there (its box).
         self._plex_enabled = False
-        self._plex: bool | None = None
-        # The tracks of the next Apply and the chosen folders that do not fit into it, with the
-        # number of changes of ``_reviews`` they were counted at.
+        self._plex = False
         self._changes = 0
-        self._next: tuple[int, int, frozenset[str]] = (-1, 0, frozenset())
+        self._next = (-1, 0)
 
     @property
     def touches(self) -> tuple[Touch, ...]:
         # The covers of a folder are one row in Activity, with the Undo of them all.
         undo: Touch = "can_undo" if self._keeps_backups else "no_undo"
-        return ("files", undo) if self._plex is False else ("files", "plex", undo)
+        return ("files", "plex", undo) if self._plex else ("files", undo)
 
     def _note_settings(self, settings: UserSettings) -> None:
         self._keeps_backups = settings.backup_strategy == "full_file"
         self._plex_enabled = settings.plex_enabled
-        follows = settings.plex_sync_mode == "automatic"
-        self._plex = self._plex_enabled and self._extras.get("plex", follows)
+        self._plex = self._plex_enabled and self._extras.get("plex", False)
 
     def remember(self, changed: Mapping[str, FolderReview]) -> None:
         """Keep the decisions the picture panel staged (on the GUI thread)."""
@@ -484,12 +484,12 @@ class FolderArtworkTool:
         return restored
 
     def _with_extras(self, review: FolderReview) -> FolderReview:
-        if not self._extras:
+        if not self._extras and not review.sync_plex:
             return review
         return replace(
             review,
-            preserve_original=self._extras["folder_original"],
-            sync_plex=self._extras["plex"] and review.plex_enabled,
+            preserve_original=self._extras.get("folder_original", review.preserve_original),
+            sync_plex=self._extras.get("plex", False) and review.plex_enabled,
         )
 
     def adjust_rows(self, rows: Sequence[ToolRow], query: Mapping[str, Any]) -> list[ToolRow]:
@@ -503,33 +503,19 @@ class FolderArtworkTool:
     def apply_label(self, _count: int) -> str:
         """The button names the tracks that one Apply writes, not the folders."""
 
-        tracks, _later = self._next_apply()
-        return words.FOLDER_ART_APPLY(n=tracks) if tracks else words.FOLDER_ART_WRITE()
-
-    def previews(self, row: ToolRow) -> bool:
-        """Whether the next Apply takes this chosen folder. The others stay chosen."""
-
-        return row.key not in self._next_apply()[1]
-
-    def _next_apply(self) -> tuple[int, frozenset[str]]:
-        """The tracks of the next Apply, and the chosen folders that do not fit into it."""
-
         changes = self._changes
         if self._next[0] != changes:
-            # A copy in one step: a check that goes on adds folders from its own thread.
             kept = tuple(self._reviews.values())
-            chosen = [review for review in kept if review.decision == "approved"]
-            tracks = sum(review.tracks_to_write for review in chosen)
-            later: frozenset[str] = frozenset()
-            if tracks > MAX_APPLY_TRACKS:
-                items = entries((self._audit_document or {}).get("items"))
-                place = {str(item["folder"]): index for index, item in enumerate(items)}
-                chosen.sort(key=lambda review: place.get(str(review.folder), 0))
-                taken = _one_apply(chosen)
-                tracks = sum(review.tracks_to_write for review in taken)
-                later = frozenset(str(review.folder) for review in chosen[len(taken) :])
-            self._next = changes, tracks, later
-        return self._next[1:]
+            self._next = (
+                changes,
+                sum(
+                    review.tracks_to_write
+                    for review in kept
+                    if review.decision == "approved" and review.can_approve
+                ),
+            )
+        tracks = self._next[1]
+        return words.FOLDER_ART_APPLY(n=tracks) if tracks else words.FOLDER_ART_WRITE()
 
     def found_text(self, found: int) -> str:
         if found:
@@ -540,6 +526,8 @@ class FolderArtworkTool:
     @staticmethod
     def scope_text(query: Mapping[str, Any]) -> str:
         folder = str(query.get("folder") or "")
+        if not folder.strip() and not query.get("recursive", True):
+            return words.FOLDER_ART_NO_FOLDER()
         if not folder:
             return words.FOLDER_ART_LOOK_IN_HINT()
         deep = query.get("recursive", True)
@@ -549,9 +537,11 @@ class FolderArtworkTool:
     def coverage(service: Any, query: Mapping[str, Any]) -> str:
         """What a check of this scope reads. The folders are only listed by the check itself."""
 
-        if query.get("folder"):
+        if str(query.get("folder") or "").strip():
             deep = query.get("recursive", True)
             return (words.FOLDER_ART_COVERS_BELOW if deep else words.FOLDER_ART_COVERS_ONE)()
+        if not query.get("recursive", True):
+            return words.FOLDER_ART_NO_FOLDER()
         with service.session_factory() as session:
             saved = RootRepository(session).list_roots()
         roots = available_mutation_roots(saved, service._settings())
@@ -592,6 +582,10 @@ class FolderArtworkTool:
         options = query or {}
         folder = str(options.get("folder") or "")
         recursive = bool(options.get("recursive", True))
+        if not recursive and not folder.strip():
+            raise ValueError(words.FOLDER_ART_NO_FOLDER())
+        if folder.strip() and folder_is_gone(folder):
+            raise ValueError(words.TOOL_ANSWERS_NO_FOLDER_AT(folder=folder.strip()))
         settings = service._settings()
         self._note_settings(settings)
         scope = (folder, recursive, tuple(settings.intake_folders))
@@ -631,7 +625,7 @@ class FolderArtworkTool:
         found = self.found_in(rows)
         # A walk that ended at its limit counts the folders it did not get to: no whole check.
         not_listed = int(document.get("folders_not_scanned", 0))
-        return AuditOutcome(
+        outcome = AuditOutcome(
             tuple(rows),
             f"{plural(found, 'folder')} to look at"
             if found or compared
@@ -648,6 +642,8 @@ class FolderArtworkTool:
             ),
             **_left_open(rows, not_listed),
         )
+        # 0.9.10: of a chosen folder the list shows every one, also those that are up to date.
+        return all_listed(outcome) if folder.strip() and not not_listed else outcome
 
     def recheck(
         self,
@@ -833,29 +829,32 @@ class FolderArtworkTool:
             return None
         operations = journal.operations(batch)
         folders = tuple(dict.fromkeys(item.folder for item in operations))
+        locations = {
+            str(receipt["path"]): str(receipt["recovery_path"])
+            for item in operations
+            for receipt in item.remaining()
+            if receipt.get("recovery_path")
+        }
         if not self._undo_targets:
-            self._undo_targets = tuple(
-                Path(receipt["path"]) for item in operations for receipt in item.remaining()
-            )
+            self._undo_targets = tuple(map(Path, locations))
         return ApplyOutcome(
-            words.FOLDER_ART_RECOVER_UNDO(), f"{QUARANTINE}:{batch}", context=folders
+            words.FOLDER_ART_RECOVER_UNDO(),
+            f"{QUARANTINE}:{batch}",
+            context=folders,
+            destinations=locations,
         )
 
     def prepare_action(self, key: str, rows: Sequence[ToolRow]) -> bool:
         if not key.startswith(QUARANTINE) or self._ensure_removal_location is None:
             return True
-        folders = tuple(_review(row).folder for row in rows[:MAX_QUARANTINE_FOLDERS])
+        folders = tuple(_review(row).folder for row in rows)
         return self._ensure_removal_location(folders)
 
     def run_action(
         self, service: Any, key: str, rows: Sequence[ToolRow], _query: Mapping[str, Any]
     ) -> PreviewOutcome:
         quarantine = key.startswith(QUARANTINE)
-        limit = MAX_QUARANTINE_FOLDERS if quarantine else MAX_REPAIR_FOLDERS
-        folders = tuple(_review(row).folder for row in rows[:limit])
-        limited = (
-            (words.FOLDER_ART_LIMIT(limit=limit, total=len(rows)),) if len(rows) > limit else ()
-        )
+        folders = tuple(_review(row).folder for row in rows)
         plan = (
             service.preview_folder_art_quarantine
             if quarantine
@@ -865,7 +864,7 @@ class FolderArtworkTool:
             planned = finished_plan(plan(list(folders), **as_run(service)))
         except PlanEnded as ended:
             return PreviewOutcome(None, 0, str(ended))
-        return (_quarantine_preview if quarantine else _plex_preview)(planned, folders, limited)
+        return (_quarantine_preview if quarantine else _plex_preview)(planned, folders, ())
 
     def apply_action(
         self,
@@ -892,8 +891,18 @@ class FolderArtworkTool:
             if ended := ended_early(result):
                 return ApplyOutcome(ended, None, written=())
             count = int(result["moved_count"])
+            receipts = [
+                receipt
+                for operation in entries(result.get("operations"))
+                for receipt in entries(operation.get("receipts"))
+            ]
+            locations = {
+                str(receipt["path"]): str(receipt.get("recovery_path") or words.FOLDER_ART_BIN())
+                for receipt in receipts
+            }
+            managed = tuple(Path(r["path"]) for r in receipts if r.get("recovery_path"))
             if count:
-                self._undo_targets = action.paths
+                self._undo_targets = managed
             failures = tuple(
                 f"{Path(item['path']).name}: {item['message']}"
                 for operation in entries(result.get("operations"))
@@ -901,9 +910,12 @@ class FolderArtworkTool:
             )
             return ApplyOutcome(
                 words.FOLDER_ART_RECOVERED(n=count),
-                f"{QUARANTINE}:{result['batch_operation_id']}" if count else None,
+                f"{QUARANTINE}:{result['batch_operation_id']}" if managed else None,
                 count=count,
                 problems=failures,
+                lines=tuple(f"{source} → {target}" for source, target in locations.items()),
+                result_files=tuple(locations),
+                destinations=locations,
                 context=action.folders,
                 written=tuple(
                     str(operation["folder"])
@@ -938,10 +950,13 @@ class FolderArtworkTool:
         *,
         query: Mapping[str, Any] | None = None,
         is_cancelled: Callable[[], bool] = lambda: False,
+        progress: Progress | None = None,
     ) -> PreviewOutcome:
         del query  # each review carries what is written beside its cover
         plans: list[_CoverPlan] = []
         documents: list[Mapping[str, Any]] = []
+        ends: list[int] = []
+        part_tracks = 0
         changes: dict[str, tuple[ChangeRow, ...]] = {}
         problems: list[str] = []
         left_out: dict[str, str] = {}
@@ -972,7 +987,9 @@ class FolderArtworkTool:
         chosen = [
             review for review in reviewed if review.decision == "approved" and review.can_approve
         ]
-        for review in _one_apply(chosen):
+        for index, review in enumerate(chosen):
+            if progress:
+                progress(index, len(chosen), words.TOOL_RUN_PLAN(n=len(chosen)))
             if is_cancelled():
                 return PreviewOutcome(None, 0, words.FOLDER_ART_NOT_APPROVED())
             pause_for_gui()
@@ -990,17 +1007,7 @@ class FolderArtworkTool:
                 left_out[key] = words.FOLDER_ART_LEFT_UNREAD(folder=review.title)
                 continue
             try:
-                selection = _cover_choice(service, source, picture)
-                selection["preserve_capped_original"] = review.preserve_original
-                if review.below_size:
-                    selection["allow_small"] = True
-                if len(review.paths) > 1:
-                    selection.update(scope="cohort", paths=review.paths)
-                if review.sibling_paths:
-                    selection["companion_copy_paths"] = review.sibling_paths
-                if len(review.paths) > ONE_REQUEST_TRACKS:
-                    selection.update(as_run(service))
-                result = finished_plan(service.preview_cover_only(source, **selection))
+                result = _preview_cover(service, review, picture)
             except PlanEnded as ended:
                 return PreviewOutcome(None, 0, str(ended))
             except (OSError, RuntimeError, ValueError) as error:
@@ -1038,22 +1045,22 @@ class FolderArtworkTool:
                     + tuple(Path(item["path"]) for item in entries(result.get("companion_images"))),
                     backup_retained=result.get("backup_retained", True),
                     folder=key,
+                    review=review,
                 )
             )
             documents.append(result)
             changes[confirmation] = _cover_changes(result, review, picture)
-            if gone := plans_let_go(service, documents):
-                # The service lets go of what was planned first. Those folders stay chosen for
-                # the next Apply, with the ones that were not planned.
-                if gone == len(plans):
+            part_tracks += len(paths)
+            if part_tracks > MAX_APPLY_TRACKS or plans_let_go(service, documents):
+                if len(documents) == 1 or plans_let_go(service, [result]):
                     raise ValueError(words.COVERS_WRITE_CACHE())
-                del plans[:gone]
-                break
+                ends.append(len(plans) - 1)
+                documents = [result]
+                part_tracks = len(paths)
+        if progress:
+            progress(len(chosen), len(chosen), words.TOOL_RUN_PLAN(n=len(chosen)))
+        ends.append(len(plans))
         self._stale.update(left_out)
-        taken = {*left_out, *(plan.folder for plan in plans)}
-        later = tuple(key for key in (str(item.folder) for item in chosen) if key not in taken)
-        if waiting := len({*later, *self._next_apply()[1]} - taken):
-            problems.insert(0, words.FOLDER_ART_BATCH(n=waiting))
         if left_out:
             problems[:0] = (words.FOLDER_ART_LEFT_OUT(n=len(left_out)), *left_out.values())
         count = sum(plan.track_count for plan in plans)
@@ -1093,7 +1100,7 @@ class FolderArtworkTool:
             *problems,
             *(f"{row.tooltip or row.track} · {row.field}: {row.after}" for row in written),
         )
-        batch = _CoverBatch(service, tuple(plans), plex, left_out, later)
+        batch = _CoverBatch(service, tuple(plans), plex, left_out, tuple(ends))
         return PreviewOutcome(spec, count, title, context=batch, lines=lines)
 
     def apply(self, service: Any, preview: PreviewOutcome, progress: Progress) -> ApplyOutcome:
@@ -1107,15 +1114,12 @@ class FolderArtworkTool:
             batch.service.operation_runs.background = True
         # A folder that is left out waits for a new decision, on its covers as they are now.
         self._decide_again(batch.left_out)
+        self._part_start = 0
+        self._part_end = batch.ends[0] if batch.ends else len(batch.plans)
+        self._completed_parts = []
+        self._selection_id = uuid4().hex
         try:
-            run = batch.service.execute_cover_only_batch(
-                [
-                    {"path": str(plan.source), "confirmation_id": plan.confirmation}
-                    for plan in batch.plans
-                ],
-                synchronize_plex=batch.synchronize_plex,
-                transport="desktop",
-            )
+            run = self._submit_part(batch)
         except Exception:
             self._decide_again(plan.folder for plan in batch.plans)
             raise
@@ -1127,7 +1131,6 @@ class FolderArtworkTool:
         self._plex_written = self._cancel_asked = False
         self._cover_count = 0
         self._undo_targets = ()
-        self._pending_run = (batch, str(run["run_id"]))
         return self._wait_for_apply(batch, run, progress)
 
     def _decide_again(self, folders: Iterable[str]) -> None:
@@ -1153,6 +1156,7 @@ class FolderArtworkTool:
         batch.service.cancel_operation_run(run_id)
         self._run_plans = ()
         self._pending_run = None
+        self._completed_parts = []
         return self._cancelled_words()
 
     def _cancelled_words(self) -> str:
@@ -1176,25 +1180,82 @@ class FolderArtworkTool:
             raise ValueError(words.COVERS_WRITE_CONTINUE())
         return self._wait_for_apply(batch, owner.resume_operation_run(run_id), progress)
 
+    def _submit_part(self, batch: _CoverBatch) -> dict[str, Any]:
+        part = batch.plans[self._part_start : self._part_end]
+        # Rebuild evicted pictures only from the reviewed choices. The content-bound id
+        # includes the source identities, cover bytes, companions and backup promise.
+        if len(batch.ends) > 1:
+            for plan in part:
+                review = plan.review
+                if review is None or review.proposed is None:
+                    raise ValueError(words.FOLDER_ART_PREVIEW_FIRST())
+                refreshed = _preview_cover(batch.service, review, review.proposed)
+                if refreshed.get("confirmation_id") != plan.confirmation:
+                    raise ValueError(words.FOLDER_ART_PLAN_CHANGED(folder=review.title))
+        run = batch.service.execute_cover_only_batch(
+            [{"path": str(plan.source), "confirmation_id": plan.confirmation} for plan in part],
+            synchronize_plex=batch.synchronize_plex,
+            selection_id=self._selection_id,
+            transport="desktop",
+        )
+        self._pending_run = (batch, str(run["run_id"]))
+        return run
+
     def _wait_for_apply(
         self, batch: _CoverBatch, run: dict[str, Any], progress: Progress
     ) -> ApplyOutcome:
+        total = sum(plan.track_count for plan in batch.plans)
+        before = sum(plan.track_count for plan in batch.plans[: self._part_start])
+
+        def report(done: int, _total: int, text: str) -> None:
+            progress(before + done, total, text)
+
         try:
-            run = wait_for_cover_run(batch.service, run, self._apply_requests, progress)
+            while True:
+                try:
+                    run = wait_for_cover_run(batch.service, run, self._apply_requests, report)
+                except Exception as error:
+                    if not self._completed_parts:
+                        raise
+                    run = {"status": "failed", "error": {"message": str(error)}}
+                part = batch.plans[self._part_start : self._part_end]
+                reached = self._part_start + not_reached(run, [plan.track_count for plan in part])
+                current = mapping(run.get("result"))
+                done = int(current.get("completed_count") or 0)
+                before += done
+                progress(before, total, words.COVERS_WRITE_WRITING())
+                if (
+                    run["status"] != "completed"
+                    or current.get("problems")
+                    or run.get("error")
+                    or done != sum(plan.track_count for plan in part)
+                    or self._part_end == len(batch.plans)
+                    or self._cancel_asked
+                ):
+                    break
+                self._completed_parts.append(current)
+                self._part_start = self._part_end
+                self._part_end = batch.ends[len(self._completed_parts)]
+                try:
+                    run = self._submit_part(batch)
+                except Exception as error:
+                    current = {}
+                    run = {"status": "failed", "error": {"message": str(error)}}
+                    # A changed preview needs a new decision.
+                    reached = self._part_end
+                    break
         except Exception:
             self._decide_again(plan.folder for plan in self._run_plans)
             raise
         finally:
-            # Also after a Continue, and when the server that writes stopped answering.
             self._tracks_changed(self.continue_paths())
-        reached = not_reached(run, [plan.track_count for plan in self._run_plans])
         # A folder that the write came to is decided anew, also one that it could not change.
         self._decide_again(plan.folder for plan in self._run_plans[:reached])
         ahead = tuple(plan.folder for plan in self._run_plans[reached:])
-        result = mapping(run.get("result"))
+        result = _combined_covers([*self._completed_parts, current])
         failures = [str(problem) for problem in result.get("problems", [])]
-        if error := mapping(run.get("error")).get("message"):
-            failures.append(str(error))
+        if reason := mapping(run.get("error")).get("message"):
+            failures.append(str(reason))
         plan_paths = {
             path: plan.paths for plan in self._run_plans for path in plan.paths[: plan.track_count]
         }
@@ -1239,6 +1300,7 @@ class FolderArtworkTool:
         if not paused:
             self._run_plans = ()
             self._pending_run = None
+            self._completed_parts = []
         return ApplyOutcome(
             message,
             "covers:batch" if self._cover_undo else None,
@@ -1247,7 +1309,7 @@ class FolderArtworkTool:
             paused=paused,
             written=written,
             left_out=batch.left_out,
-            not_reached=(*batch.later, *ahead),
+            not_reached=ahead,
         )
 
     def _tracks_changed(self, paths: Iterable[Path]) -> None:
@@ -1266,24 +1328,42 @@ class FolderArtworkTool:
         invalidate_folder_art_cache(changed)
 
     def undo(self, service: Any, operation_id: str) -> ActionOutcome:
+        return self.undo_with_progress(service, operation_id, lambda *_: None)
+
+    def undo_with_progress(
+        self, service: Any, operation_id: str, progress: Progress
+    ) -> ActionOutcome:
         targets = self._undo_targets
         try:
-            return self._undo(service, operation_id)
+            return self._undo(service, operation_id, progress)
         finally:
             self._tracks_changed(targets)
 
-    def _undo(self, service: Any, operation_id: str) -> ActionOutcome:
+    def _undo(self, service: Any, operation_id: str, progress: Progress) -> ActionOutcome:
         family, ids = operation_id.split(":", 1)
         if family == QUARANTINE:
             result = service.restore_folder_art(ids, **as_run(service))
             if ended := ended_early(result):
                 return ActionOutcome(ended, keep_undo=True)
-            if not result["blocked_count"]:
-                self._undo_targets = ()
-            return ActionOutcome(images_back(result), keep_undo=bool(result["blocked_count"]))
+            restored = tuple(
+                str(path)
+                for item in entries(result.get("restores"))
+                for path in item.get("restored_paths", ())
+            )
+            back = set(restored)
+            self._undo_targets = tuple(
+                path
+                for path in self._undo_targets
+                if result["blocked_count"] and str(path) not in back
+            )
+            return ActionOutcome(
+                images_back(result), keep_undo=bool(result["blocked_count"]), result_files=restored
+            )
         count = 0
         failures = []
-        for received_id in reversed(tuple(self._cover_undo)):
+        total = len(self._cover_undo)
+        progress(0, total, words.COVER_PUT_BACK(done=0, total=total))
+        for done, received_id in enumerate(reversed(tuple(self._cover_undo)), start=1):
             try:
                 service.undo_artwork(received_id)
             except (OSError, RuntimeError, ValueError) as error:
@@ -1296,6 +1376,7 @@ class FolderArtworkTool:
                 if folder := self._undo_folders.pop(received_id, None):
                     self._forget(folder)
                 count += 1
+            progress(done, total, words.COVER_PUT_BACK(done=done, total=total))
         self._undo_targets = self._cover_undo_paths()
         reasons = tuple(dict.fromkeys(failures))
         plex = (words.COVER_PLEX_AFTER_UNDO(),) if count and self._plex_written else ()
@@ -1342,10 +1423,18 @@ class FolderArtworkTool:
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         if str(outcome.undo_operation_id).startswith(f"{QUARANTINE}:"):
-            return images_question()
+            return image_move_question(
+                images_question(),
+                tuple(
+                    (outcome.destinations[str(path)], str(path))
+                    for path in self._undo_targets
+                    if str(path) in outcome.destinations
+                ),
+            )
         return replace(
             images_question(),
             title=words.FOLDER_ART_RESTORE_COVERS(),
+            summary=words.COVERS_PICKER_RESTORE(n=len(self._cover_undo)),
             reversibility=words.FOLDER_ART_COMPANIONS(),
         )
 
@@ -1365,17 +1454,36 @@ class FolderArtworkTool:
         return action.paths if isinstance(action, _FolderAction) else ()
 
 
-def _one_apply(chosen: Sequence[FolderReview]) -> list[FolderReview]:
-    """The first folders of ``chosen`` that one Apply takes. A folder is never split."""
+def _preview_cover(service: Any, review: FolderReview, picture: FolderPicture) -> Mapping[str, Any]:
+    source = review.paths[0]
+    selection = _cover_choice(service, source, picture)
+    selection["preserve_capped_original"] = review.preserve_original
+    if review.below_size:
+        selection["allow_small"] = True
+    if len(review.paths) > 1:
+        selection.update(scope="cohort", paths=review.paths)
+    if review.sibling_paths:
+        selection["companion_copy_paths"] = review.sibling_paths
+    if len(review.paths) > ONE_REQUEST_TRACKS:
+        selection.update(as_run(service))
+    return finished_plan(service.preview_cover_only(source, **selection))
 
-    taken: list[FolderReview] = []
-    tracks = 0
-    for review in chosen:
-        tracks += review.tracks_to_write
-        if taken and tracks > MAX_APPLY_TRACKS:
-            break
-        taken.append(review)
-    return taken
+
+def _combined_covers(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    posters = [mapping(result.get("plex_posters")) for result in results]
+    return {
+        "receipts": [item for result in results for item in entries(result.get("receipts"))],
+        "problems": [problem for result in results for problem in result.get("problems", ())],
+        "plex_posters": {
+            **{
+                key: sum(int(item.get(key) or 0) for item in posters)
+                for key in ("updated", "not_in_plex", "open")
+            },
+            "reason": " ".join(
+                dict.fromkeys(str(item["reason"]) for item in posters if item.get("reason"))
+            ),
+        },
+    }
 
 
 def _unread_folders(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -1422,21 +1530,21 @@ def _quarantine_preview(
     destinations = result.get("removal_destinations") or {}
     count = len(members)
     title = words.FOLDER_ART_RECOVER_TITLE(n=count)
-    rows = tuple(
-        ChangeRow(
-            str(member["name"]),
-            words.FOLDER_ART_LOCATION(),
-            str(member["folder"]),
-            words.FOLDER_ART_BIN()
-            if destinations.get(member.get("path")) == "windows_recycle_bin"
-            else words.FOLDER_ART_RECOVERY(),
-        )
-        for member in members
-    )
+    locations = result.get("recovery_paths") or {}
+    moves = []
+    for member in members:
+        source = str(member["path"])
+        if destinations.get(source) == "windows_recycle_bin":
+            target = words.FOLDER_ART_BIN()
+        elif locations.get(source):
+            target = str(locations[source])
+        else:
+            return PreviewOutcome(None, 0, words.FOLDER_ART_PLAN_CHANGED(folder=member["folder"]))
+        moves.append((source, target))
     spec = WriteConfirmationSpec(
         title,
         words.FOLDER_ART_DESTINATIONS(n=int(result["folder_count"])),
-        rows,
+        (),
         (words.FOLDER_ART_VERIFY_EACH(), words.FOLDER_ART_MOVE_ONE(), words.FOLDER_ART_RECORD()),
         kind="remove",
         problems=(
@@ -1447,7 +1555,7 @@ def _quarantine_preview(
         item_heading=words.FOLDER_ART_IMAGE(),
     )
     return PreviewOutcome(
-        spec,
+        image_move_question(spec, tuple(moves)),
         count,
         title,
         context=_FolderAction(
@@ -1484,7 +1592,14 @@ def _plex_preview(
     count = uploads + refreshes
     lines = _album_lines(result, "status")
     if not count:
-        return PreviewOutcome(None, 0, words.FOLDER_ART_NO_REPAIR(), lines=lines)
+        # The page shows the refusal, not its per-album details. Keep it bounded even when
+        # hundreds of albums share the same reason.
+        reasons = dict.fromkeys(
+            _PLEX_STATUS.get(str(item.get("status")), words.FOLDER_ART_STATUS)()
+            for item in entries(result.get("albums"))
+        )
+        message = " · ".join((words.FOLDER_ART_NO_REPAIR(), *reasons))
+        return PreviewOutcome(None, 0, message, lines=lines)
     title = words.FOLDER_ART_REPAIR_TITLE(n=count)
     rows = tuple(
         ChangeRow(

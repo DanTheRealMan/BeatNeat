@@ -42,6 +42,7 @@ from beatneat.application.evidence_confidence import (
 )
 from beatneat.application.metadata_comparison import review_values_differ
 from beatneat.application.review_rows import REVIEW_FIELD_LABELS, review_field_pairs
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.domain.identification import ReviewQueueItem
 
 
@@ -98,14 +99,19 @@ ISSUES: Final = FacetGroup(
             "The file failed its audio check. It is never approved with others or written "
             "automatically.",
         ),
+        Facet(
+            "issue:warning",
+            "Check before approving",
+            "These proposals need a decision of their own.",
+        ),
         # 0.8.64: counted apart from Damaged source (shown when a proposal has it).
         Facet(
             "issue:outdated",
             "Checked by an older version",
-            "An older version of the integrity audit checked the file. Today's audit judges "
+            "An older version of the integrity check read the file. Today's check judges "
             "some files differently, so its saved result is not trusted and never counted as "
-            "damage: check it again (Home > Check again, or Tools > Audio files > Check files "
-            "again).",
+            "damage: check it again (Home > Check again, or Tools > Audio files > "
+            "Integrity check).",
         ),
         Facet(
             "issue:copy",
@@ -238,6 +244,9 @@ BITS: Final[dict[str, int]] = {
     "change:album_artist": 26,
     "change:track": 27,
     "change:disc": 28,
+    "issue:warning": 29,
+    "undone": 30,
+    "matching": 31,
 }
 _CHANGE_BITS: Final = sum(1 << bit for key, bit in BITS.items() if key.startswith("change:"))
 _PATH_BIT: Final = 1 << BITS["change:path"]
@@ -287,7 +296,9 @@ def row_facet_mask(
     mask = fields
     if path_kind != "none":
         mask |= _PATH_BIT
-    if item.current_artwork_count == 0:
+    if item.matching_proposal:
+        mask |= 1 << BITS["matching"]
+    if item.current_artwork_count == 0 or item.saved_cover:
         mask |= 1 << BITS["change:cover"]
     if item.provider in KNOWN_PROPOSAL_PROVIDERS:
         for kind in _evidence_kinds(item):
@@ -298,6 +309,12 @@ def row_facet_mask(
         mask |= 1 << BITS["issue:damaged"]
     if item.integrity_outdated:
         mask |= 1 << BITS["issue:outdated"]
+    if approval_warnings(item):
+        mask |= 1 << BITS["issue:warning"]
+        attention = True
+    if item.apply_undone:
+        mask |= 1 << BITS["undone"]
+        attention = True
     if attention:
         mask |= 1 << BITS["attention"]
     metadata = bool(fields) if has_changes is None else has_changes
@@ -609,8 +626,15 @@ def state_bits(facets: ReviewFacets, state: str, dynamic: ReviewDynamic) -> int:
 
     if state == "all":
         return facets.everything
-    if state == "skipped":
-        return dynamic.skipped & facets.states["decide"]
+    if state in {"skipped", "decide"}:
+        # Skip belongs to the earlier decision, never to the result of Undo.
+        skipped = dynamic.skipped & ~facets.bits.get("undone", 0)
+        return facets.states["decide"] & (skipped if state == "skipped" else ~skipped)
+    if state == "approved":
+        # Approved includes decisions with no pending writes. Apply still uses awaits_apply.
+        return facets.everything & ~(
+            facets.states["decide"] | facets.states["applied"] | facets.bits.get("matching", 0)
+        )
     return facets.states.get(state, 0)
 
 

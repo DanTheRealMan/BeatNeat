@@ -26,7 +26,6 @@ _JOB_NAMES = {
     "exact_duplicate": "duplicate check",
     "duplicate_write": "duplicate removal",
     "file_recovery": "file recovery",
-    "duplicate_recycle": "duplicate removal",
     "removing duplicate copies": "duplicate removal",
     "auto_deduplicate": "duplicate removal",
     "library_delete": "library removal",

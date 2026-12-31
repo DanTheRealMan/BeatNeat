@@ -138,7 +138,7 @@ def test_concurrent_confirmations_leave_changed_and_new_proposals_in_review(tmp_
         service.scan(selected_files=[path])
         with service.session_factory.begin() as session:
             IdentificationReviewRepository(session).replace_candidates(
-                path, (replace(proposal, title=f"Reviewed {path.stem}"),)
+                path, (replace(proposal, title=f"Synthetic Source {path.stem}"),)
             )
         return path
 

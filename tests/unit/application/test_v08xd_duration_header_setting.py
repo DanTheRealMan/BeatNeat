@@ -40,12 +40,12 @@ def test_the_setting_lives_everywhere() -> None:
     assert UserSettings().duration_header_handling == "repair"
     with pytest.raises(ValueError):
         UserSettings.model_validate({"duration_header_handling": "trim"})
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v117"
     assert set(V08XD_PROFILE_FIELDS) == {"duration_header_handling"}
     details = SETTING_DETAILS["duration_header_handling"]
     assert details.option_values() == {"repair", "write_as_is", "skip"}
     text = " ".join(details.texts())
-    assert "truncated final frame" in text and "identical" in text and "managed recovery" in text
+    assert "truncated final frame" in text and "identical" in text and "recovery folder" in text
     assert not re.search(r"\([a-z]{1,2}\)", text)  # no rule codes
     assert "duration_header_wrong" in text
     (reference,) = [row for row in SETTINGS_REFERENCE if row.field == "duration_header_handling"]
@@ -105,6 +105,7 @@ def test_v76_profiles_predate_it(tmp_path: Path) -> None:
         | _settings_profile.V0960_PROFILE_FIELDS
         | _settings_profile.V0980_PROFILE_FIELDS
         | _settings_profile.V0990_PROFILE_FIELDS
+        | _settings_profile.V09100_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

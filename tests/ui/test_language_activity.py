@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -294,6 +295,11 @@ def test_one_file_chunk_names_a_single_backup(
         window.activity_controller.undo_chunk(entry, ActivityChunk("example", 1))
         assert asked[0].scope == "One chunk of 1 file of this run"
         assert "The 1 file this change wrote goes back to its verified backup" in asked[0].summary
+        # A run that stopped has no Undo as a whole; the question names the files of its part.
+        stopped = replace(entry, outcome="stopped")
+        assert stopped.undo_count == 0
+        window.activity_controller.undo_chunk(stopped, ActivityChunk("example", 256))
+        assert "256" in asked[1].scope and "256" in asked[1].summary
     finally:
         window.close()
 
@@ -329,7 +335,7 @@ def test_activity_localizes_structured_rows_without_changing_search_or_receipts(
         None,
         None,
     )
-    monkeypatch.setattr(ScanJobRepository, "list_recent", lambda _repo, limit: [job])
+    monkeypatch.setattr(ScanJobRepository, "list_recent", lambda _repo, **_asked: [job])
     scan = _scan_entries(factory)[0][0]
     decision = DecisionRow(
         1,

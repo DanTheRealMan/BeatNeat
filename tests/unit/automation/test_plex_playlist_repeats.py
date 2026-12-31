@@ -219,7 +219,7 @@ def _verify(tool: PlexPlaylistRepeats, plex: SyntheticPlex) -> dict[str, Any]:
     )
     assert plex.commands == []
     result = tool.verify_execute("10", preview["confirmation_id"])
-    with pytest.raises(ValueError, match="already used"):
+    with pytest.raises(ValueError, match=r"already used|already in use"):
         tool.verify_execute("10", preview["confirmation_id"])
     return result
 
@@ -373,7 +373,7 @@ def test_scratch_proof_and_exact_remove_and_undo(repeat_case: Any, keep: str) ->
         tool.undo(result["change_id"])
 
 
-def test_repeat_suppression_invalidates_proof_and_cleans_only_scratch(repeat_case: Any) -> None:
+def test_repeat_suppression_stops_without_deleting_unconfirmed_scratch(repeat_case: Any) -> None:
     tool, plex, _ = repeat_case
     original = plex.order()
     assert _verify(tool, plex)["status"] == "verified"
@@ -381,7 +381,7 @@ def test_repeat_suppression_invalidates_proof_and_cleans_only_scratch(repeat_cas
     plex.ignore_repeats = True
     proof = _verify(tool, plex)
     assert proof["status"] == "failed"
-    assert proof["scratch_deleted"] is True
+    assert proof["scratch_deleted"] is False
     assert proof["order_restored"] is False
     assert plex.order() == original
     assert all(key != "10" for _, key, _ in plex.commands)
@@ -431,7 +431,7 @@ def test_does_not_restore_over_an_external_edit(repeat_case: Any) -> None:
 
 
 @pytest.mark.parametrize("after", [False, True])
-def test_undo_reconciles_an_interrupted_append_without_creating_an_extra_repeat(
+def test_undo_pauses_after_an_interrupted_append_without_creating_an_extra_repeat(
     repeat_case: Any, after: bool
 ) -> None:
     tool, plex, _ = repeat_case
@@ -444,9 +444,10 @@ def test_undo_reconciles_an_interrupted_append_without_creating_an_extra_repeat(
     failure = RuntimeError if after else PlexIntegrationError
     with pytest.raises(failure, match="Synthetic"):
         tool.undo(receipt)
-    assert tool.undo(receipt)["status"] == "undone"
-    assert [key for _, key in plex.order()] == [key for _, key in original]
-    assert sum(action == "append" for action, _, _ in plex.commands) == (1 if after else 2)
+    with pytest.raises(ValueError, match="couldn't confirm"):
+        tool.undo(receipt)
+    assert len(plex.order()) == len(original) - (not after)
+    assert sum(action == "append" for action, _, _ in plex.commands) == 1
 
 
 def test_removal_refuses_the_replaced_confirmation_and_a_stale_preview(repeat_case: Any) -> None:

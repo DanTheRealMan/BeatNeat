@@ -14,11 +14,12 @@ of the swap): finished when the trim took the name, the original put back when i
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 
 from beatneat.application import kodi_playlist_recovery
 from beatneat.application import recovery_availability as availability
@@ -102,6 +103,11 @@ class _RecoveryChecks:
                 self.first_error = error
             self.failures.append(RecoveryStepFailure(step, kind, type(error).__name__))
 
+    def media_part(self, step: str) -> AbstractContextManager[None]:
+        """One of :data:`MEDIA_RECOVERY_STEPS`."""
+
+        return self.part(step, MEDIA_RECOVERY_STEPS[step])
+
     def raise_if_failed(self) -> None:
         if self.first_error is not None:
             steps = tuple(failure.step for failure in self.failures)
@@ -169,7 +175,35 @@ class TransactionRecoverySummary:
     album_moves_attention: tuple[str, ...] = ()
 
 
-MEDIA_RECOVERY_PARTS = 23
+# Each part of the recovery below, in its order, and what it is about. A part that is not here can't
+# start, so the number of steps that the start of BeatNeat shows is always right.
+MEDIA_RECOVERY_STEPS: Final[Mapping[str, str]] = {
+    "interrupted cover writes": "picture",
+    "the covers the library shows": "picture",
+    "interrupted file changes": "song",
+    "the files the library shows": "song",
+    "interrupted changes to many files": "song",
+    "playlists affected by renaming": "playlist",
+    "interrupted conversions to FLAC": "song",
+    "other interrupted format conversions": "song",
+    "interrupted companion file creation": "folder file",
+    "interrupted companion file removals": "folder file",
+    "playlists affected by removals": "playlist",
+    "interrupted file removals": "song",
+    "interrupted Plex information file changes": "folder file",
+    "interrupted album cover changes": "picture",
+    "interrupted artist folder image changes": "picture",
+    "interrupted playlist file changes": "playlist",
+    "interrupted Kodi playlist changes": "playlist",
+    "interrupted folder file decisions": "folder file",
+    "files that move along with an album": "folder file",
+    "albums that stopped while moving": "song",
+    "interrupted trims and repairs of songs": "song",
+    "interrupted frame repairs": "song",
+    "the Undo of earlier mood, BPM and key changes": "song",
+    "unsettled file changes": "file",
+}
+MEDIA_RECOVERY_PARTS: Final = len(MEDIA_RECOVERY_STEPS)
 
 
 def recover_media_transactions(
@@ -227,83 +261,90 @@ def _recover_media_transactions(
 ) -> TransactionRecoverySummary:
     memo = None if memo_path is None else RecoveryMemo(memo_path)
     artwork_recovery = ArtworkRecoverySummary()
-    with checks.part("interrupted cover writes", "picture"):
+    with checks.media_part("interrupted cover writes"):
         artwork_recovery = recover_artwork_transactions(
             ArtworkTransactionEventStore(session_factory), memo=memo
         )
     artwork = ArtworkProjectionRecoverySummary()
-    with checks.part("the covers the library shows", "picture"):
+    with checks.media_part("the covers the library shows"):
         artwork = ArtworkProjectionService(session_factory=session_factory).recover_pending()
     files = FileRecoverySummary()
-    with checks.part("interrupted file changes", "song"):
+    with checks.media_part("interrupted file changes"):
         files = recover_file_transactions(FileTransactionEventStore(session_factory), memo=memo)
-    with checks.part("the files the library shows", "song"):
+    with checks.media_part("the files the library shows"):
         FileProjectionService(session_factory=session_factory).recover_pending()
-    with checks.part("interrupted changes to many files", "song"):
+    with checks.media_part("interrupted changes to many files"):
         recover_bulk_file_transactions(
             event_store=BulkFileTransactionEventStore(session_factory),
             file_event_store=FileTransactionEventStore(session_factory),
             project=FileProjectionService(session_factory=session_factory).project,
         )
-    with checks.part("playlists affected by renaming", "playlist"):
+        from beatneat.db.review_runs import ReviewRunStore
+
+        ReviewRunStore(session_factory).settle()
+    with checks.media_part("playlists affected by renaming"):
         recover_interrupted_filename_playlists(session_factory)
     conversions = LosslessRecoverySummary()
-    with checks.part("interrupted conversions to FLAC", "song"):
+    with checks.media_part("interrupted conversions to FLAC"):
         conversions = recover_interrupted_conversions(LosslessConversionEventStore(session_factory))
     format_conversions = 0
-    with checks.part("other interrupted format conversions", "song"):
+    with checks.media_part("other interrupted format conversions"):
         format_conversions = FormatConversionTransactions(session_factory).recover_pending(memo)
     companions = 0
-    with checks.part("interrupted companion file creation", "folder file"):
+    with checks.media_part("interrupted companion file creation"):
         from beatneat.application.lyric_exports import LyricExports
 
         companions = CompanionCreationService(session_factory).recover_pending()
         companions += LyricExports(session_factory).recover_pending()
     companion_removals = 0
-    with checks.part("interrupted companion file removals", "folder file"):
+    with checks.media_part("interrupted companion file removals"):
         companion_removals = recover_companion_removals(session_factory)
     managed_removals = 0
-    with checks.part("playlists affected by removals", "playlist"):
+    with checks.media_part("playlists affected by removals"):
         managed_removals = recover_pending_removal_playlists(session_factory)
-    with checks.part("interrupted file removals", "song"):
+    with checks.media_part("interrupted file removals"):
         managed_removals += recover_managed_removals(session_factory)
         managed_removals += recover_interrupted_restores(session_factory)
     plex_nfos = 0
-    with checks.part("interrupted Plex information file changes", "folder file"):
+    with checks.media_part("interrupted Plex information file changes"):
         plex_nfos = PlexNfoTransactions(session_factory).recover_pending()
     album_covers = 0
-    with checks.part("interrupted album cover changes", "picture"):
+    with checks.media_part("interrupted album cover changes"):
         album_covers = AlbumCoverTransactions(session_factory).recover_pending()
     artist_folder_images = 0
-    with checks.part("interrupted artist folder image changes", "picture"):
+    with checks.media_part("interrupted artist folder image changes"):
         artist_folder_images = ArtistFolderImageTransactions(session_factory).recover_pending()
-    with checks.part("interrupted playlist file changes", "playlist"):
+    with checks.media_part("interrupted playlist file changes"):
         PlaylistFileTransactions(session_factory).recover_pending()
-    with checks.part("interrupted Kodi playlist changes", "playlist"):
+    with checks.media_part("interrupted Kodi playlist changes"):
         kodi_playlist_recovery.recover(session_factory)
     settlements = 0
-    with checks.part("interrupted folder file decisions", "folder file"):
+    with checks.media_part("interrupted folder file decisions"):
         settlements = SidecarSettlements(session_factory).recover_pending()
     moved_along: tuple[FolderRestOutcome, ...] = ()
-    with checks.part("files that move along with an album", "folder file"):
+    with checks.media_part("files that move along with an album"):
         moved_along = FolderRestService(session_factory).recover()
     album_moves = MoveRecoverySummary()
-    with checks.part("albums that stopped while moving", "song"):
+    with checks.media_part("albums that stopped while moving"):
         album_moves = MoveWithoutCopy(session_factory).recover_pending()
     repairs = 0
-    with checks.part("interrupted trims and repairs of songs", "song"):
+    with checks.media_part("interrupted trims and repairs of songs"):
         from beatneat.automation.repair_recovery import recover_repairs
 
         repairs = recover_repairs(session_factory)
     frame_trims = FrameTrimRecovery()
-    with checks.part("interrupted frame repairs", "song"):
+    with checks.media_part("interrupted frame repairs"):
         try:
             frame_trims = recover_pending_frame_trims(session_factory)
         except Exception as error:
             if on_frame_trim_error is None:
                 raise
             on_frame_trim_error(error)
-    with checks.part("unsettled file changes", "file"):
+    with checks.media_part("the Undo of earlier mood, BPM and key changes"):
+        from beatneat.automation.tag_batch_writes import record_earlier_batches
+
+        record_earlier_batches(session_factory)
+    with checks.media_part("unsettled file changes"):
         remember_unsettled_changes(
             session_factory, (failure.operation_id for failure in files.failed)
         )

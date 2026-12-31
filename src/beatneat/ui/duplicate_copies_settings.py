@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.config import UserSettings
+from beatneat.ui.exact_values import show_number
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -372,7 +373,7 @@ class DuplicateCopiesSettingsGroup:
             "Lossless always comes first. By default the higher effective bit rate (the VBR "
             "average, or the rate derived from the audio) decides next and the integrity "
             "verdict (pass, attention, fail) after it; the other order prefers a copy that "
-            "passes the integrity audit over a higher bit rate."
+            "passes the integrity check over a higher bit rate."
         )
         self.tolerance = QDoubleSpinBox()
         self.tolerance.setObjectName("duplicateCopiesToleranceSpinBox")
@@ -533,7 +534,7 @@ class DuplicateCopiesSettingsGroup:
         self.quality_order.setCurrentIndex(
             max(self.quality_order.findData(settings.duplicate_copies_quality_order), 0)
         )
-        self.tolerance.setValue(settings.duplicate_copies_duration_tolerance_seconds)
+        show_number(self.tolerance, settings.duplicate_copies_duration_tolerance_seconds)
         self.required_proof.setCurrentIndex(
             max(self.required_proof.findData(settings.duplicate_copies_required_proof), 0)
         )

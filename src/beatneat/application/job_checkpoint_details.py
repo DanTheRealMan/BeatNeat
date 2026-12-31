@@ -68,7 +68,7 @@ def _walk(value: object) -> bool:
 
 
 def _dedupe_plans(value: object) -> bool:
-    """Auto Deduplicate's confirmed groups left (``ui/look_alikes_controller._plan_document``)."""
+    """The groups left of a removal that BeatNeat before 0.9.10 paused."""
 
     if not isinstance(value, list):
         return False
@@ -84,6 +84,31 @@ def _dedupe_plans(value: object) -> bool:
         ):
             return False
     return True
+
+
+def _chosen_files(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, list)
+        and len(item) == 3
+        and _text(item[0])
+        and _int(item[1])
+        and _int(item[2])
+        for item in value
+    )
+
+
+def _chosen_groups(value: object) -> bool:
+    """The groups left of a removal in Fingerprint look-alikes, as the person decided them
+    (``application/look_alikes.ChosenGroup.document``)."""
+
+    return isinstance(value, list) and all(
+        isinstance(item, Mapping)
+        and _text(item.get("digest"))
+        and _int(item.get("duration_ms"))
+        and _chosen_files(item.get("stays"))
+        and _chosen_files(item.get("goes"))
+        for item in value
+    )
 
 
 def _backup_entries(value: object) -> bool:
@@ -127,6 +152,8 @@ DETAILS: Final[Mapping[str, Mapping[str, Check]]] = {
     "library_coverage": {"walk": _walk, "files_seen": _int},
     "library_delete": {"server": _bool, "server_run_id": _optional(_text)},
     "auto_deduplicate": {
+        "groups": _chosen_groups,
+        # Before 0.9.10.
         "plans": _dedupe_plans,
         "destinations": _text_mapping,
         "batch": _optional(_text),

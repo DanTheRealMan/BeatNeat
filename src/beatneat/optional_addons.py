@@ -65,7 +65,7 @@ ADDONS: Final = (
     OptionalAddon(
         "mood",
         "Mood analysis",
-        "Measures Energy, Valence and mood locally and suggests tags for empty mood fields.",
+        "Measures energy, feel and mood locally and suggests tags for empty mood fields.",
         "790 MiB",
         "1.3 GiB",
         (

@@ -28,6 +28,9 @@ from beatneat.domain.pipeline import FingerprintState, ReviewState
 # Review states whose tracks wait in Review (Show in Review acts on them).
 _WAITING_IN_REVIEW = frozenset({ReviewState.REQUIRED.value, ReviewState.APPROVED.value})
 # Rows handled between two pauses of the worker, and the pause.
+# Keep the temporary SQLAlchemy rows small. Building thousands at once can trigger
+# a full garbage collection even though the worker discards them immediately.
+_FETCH = 125
 _CHUNK = 2_000
 _PAUSE_S = 0.002
 
@@ -48,10 +51,26 @@ class FilterSelection:
     descending: bool
     model_generation: int
     ids: tuple[int, ...]
-    paths: tuple[Path, ...]
+    # Keep path text until an action needs Path objects. Hundreds of thousands of live
+    # Path objects and their parts make even unrelated garbage collections stall Qt.
+    paths: tuple[str | Path, ...]
     # The ids of the rows waiting in Review and of the rows not fingerprinted (ready).
     waiting_in_review: frozenset[int]
     not_fingerprinted: frozenset[int]
+    # Hashes narrow the search only. Check every hit against the original absolute path.
+    by_hash: dict[int, int | list[int]] | None = None
+
+    def overlaps(self, active: frozenset[Path], excluded: set[int]) -> bool:
+        if self.by_hash is None:
+            raise ValueError("Checking a selection for overlap requires its path index.")
+        for path in active:
+            hit = self.by_hash.get(hash(path))
+            if hit is None:
+                continue
+            for index in (hit,) if isinstance(hit, int) else hit:
+                if self.ids[index] not in excluded and Path(self.paths[index]).absolute() == path:
+                    return True
+        return False
 
     @property
     def count(self) -> int:
@@ -66,6 +85,7 @@ def read_filter_selection(
     descending: bool,
     model_generation: int,
     stopped: Callable[[], bool] = lambda: False,
+    progress: Callable[[int], None] | None = None,
 ) -> FilterSelection:
     """Read every row of ``inventory_filter`` for Select all (on a worker; nothing is written).
 
@@ -79,28 +99,45 @@ def read_filter_selection(
         # the lock for each; a worker that takes it back at once makes each wait its turn.
         time.sleep(_PAUSE_S)
 
-    with session_factory() as session:
-        rows = InventoryRepository(session).list_selection_rows(
-            sort_column=sort_column,
-            descending=descending,
-            inventory_filter=inventory_filter,
-            chunk=_CHUNK,
-            between_chunks=pause,
-        )
     ids: list[int] = []
-    paths: list[Path] = []
+    by_hash: dict[int, int | list[int]] = {}
+    paths: list[str] = []
     waiting: set[int] = set()
     not_ready: set[int] = set()
     ready = FingerprintState.READY.value
-    for start in range(0, len(rows), _CHUNK):
-        for record_id, path, review_state, fingerprint_state in rows[start : start + _CHUNK]:
-            ids.append(record_id)
-            paths.append(Path(path))
-            if review_state in _WAITING_IN_REVIEW:
-                waiting.add(record_id)
-            if fingerprint_state != ready:
-                not_ready.add(record_id)
-        pause()
+    with session_factory() as session:
+        batches = InventoryRepository(session).selection_batches(
+            sort_column=sort_column,
+            descending=descending,
+            inventory_filter=inventory_filter,
+            chunk=_FETCH,
+        )
+        reported = 0
+        for batch in batches:
+            for record_id, path, review_state, fingerprint_state in batch:
+                ids.append(record_id)
+                key = hash(Path(path).absolute())
+                previous = by_hash.get(key)
+                if previous is None:
+                    by_hash[key] = len(paths)
+                elif isinstance(previous, int):
+                    by_hash[key] = [previous, len(paths)]
+                else:
+                    previous.append(len(paths))
+                paths.append(path)
+                if review_state in _WAITING_IN_REVIEW:
+                    waiting.add(record_id)
+                if fingerprint_state != ready:
+                    not_ready.add(record_id)
+            if len(ids) - reported >= _CHUNK:
+                reported = len(ids)
+                if progress is not None:
+                    progress(reported)
+                pause()
+        if len(ids) != reported:
+            if progress is not None:
+                progress(len(ids))
+            pause()
     return FilterSelection(
         inventory_filter=inventory_filter,
         sort_column=sort_column,
@@ -108,6 +145,7 @@ def read_filter_selection(
         model_generation=model_generation,
         ids=tuple(ids),
         paths=tuple(paths),
+        by_hash=by_hash,
         waiting_in_review=frozenset(waiting),
         not_fingerprinted=frozenset(not_ready),
     )

@@ -95,6 +95,12 @@ from beatneat.application.metadata_mutation import (
     _identity,
     receipt_from_event,
 )
+from beatneat.application.playlists_left import (
+    LEFT_REASONS,
+    PLAYLISTS_LEFT,
+    PlaylistLeft,
+    playlists_left_from,
+)
 from beatneat.db.bulk_file_transaction_repository import (
     BulkFileTransactionEvent,
     BulkFileTransactionEventStore,
@@ -370,6 +376,9 @@ class BatchUndoOutcome:
     repairs_undone: int = 0
     repair_problems: list[FileNote] = field(default_factory=list)
     group_members: tuple[str, ...] = ()
+    # 0.9.10: the playlists that something else changed since, by their path. They stay as they
+    # are, although the songs in them are back.
+    playlists_left: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @property
     def undone_songs(self) -> int:
@@ -422,6 +431,9 @@ class BatchUndoOutcome:
             parts.append(f"{self.repairs_undone:,} {noun} undone")
         if self.repair_problems:
             parts.append(f"{len(self.repair_problems):,} with a repair still in place")
+        if self.playlists_left:
+            noun = "playlist" if len(self.playlists_left) == 1 else "playlists"
+            parts.append(f"{len(self.playlists_left):,} {noun} not changed back")
         if self.already_put_back and not (self.undone or self.refused or self.failed):
             parts.append(f"{self.already_put_back:,} already put back")
         return ", ".join(parts) + "."
@@ -449,6 +461,7 @@ class BatchUndoOutcome:
             "with_repairs": self.with_repairs,
             "repairs_undone_count": self.repairs_undone,
             "repair_problems": [note.document() for note in self.repair_problems],
+            **({PLAYLISTS_LEFT: list(self.playlists_left.values())} if self.playlists_left else {}),
             "cancelled": self.cancelled,
             "settlement": None if self.settlement is None else self.settlement.sentence(),
             "message": self.sentence(),
@@ -595,14 +608,15 @@ def _plan_members(
         held: set[Path] = set()
         for done, item in enumerate(files, start=1):
             receipt = receipts[item.member_operation_id]
-            note = _layout_refusal(item, receipt, file_store, restored, held)
+            stay: list[PlaylistLeft] = []
+            note = _layout_refusal(item, receipt, file_store, restored, held, stay)
             if note is not None:
                 changed.append(note)
                 if receipt.source_path != receipt.target_path:
                     held.add(receipt.source_path)
             else:
                 # Only an offered song can account for a difference on disk.
-                expect_restored(restored, receipt)
+                expect_restored(restored, receipt, stay)
             if progress is not None:
                 progress(done, len(files), item.target)
     repairs = (
@@ -833,6 +847,8 @@ def _undo_file(
                     " ".join(str(problem) for problem in problems),
                 )
             )
+        for each in result.get(PLAYLISTS_LEFT, ()):
+            outcome.playlists_left[each["path"]] = each
 
 
 @dataclass(frozen=True, slots=True)
@@ -869,7 +885,7 @@ def row_state(
     )
     blocked = plan.reason
     if blocked is None and all(
-        _released(plan.receipts[item.member_operation_id]) for item in plan.files
+        _released(plan.receipts[item.member_operation_id], file_store) for item in plan.files
     ):
         blocked = NO_BACKUPS
     return BatchUndoRowState(blocked, result, notes)
@@ -906,6 +922,8 @@ def _recorded_run(run: object) -> tuple[str, tuple[tuple[str, str], ...]]:
                 notes.append(
                     (str(note.get("name") or "A file"), f"{prefix}: {note.get('reason') or ''}")
                 )
+    for each in playlists_left_from(run.get(PLAYLISTS_LEFT)):
+        notes.append((each.path.name, LEFT_REASONS[each.code]))
     return message, tuple(notes)
 
 
@@ -914,8 +932,16 @@ def _count(run: Mapping[str, object], key: str) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def _released(receipt: MetadataMutationReceipt) -> bool:
-    return backup_released(receipt.backup_path)
+def _released(receipt: MetadataMutationReceipt, file_store: FileTransactionEventStore) -> bool:
+    """Whether nothing is left to go back to: no backup, and no old tags in the history."""
+
+    return backup_released(receipt.backup_path) and not _in_history(receipt, file_store)
+
+
+def _in_history(receipt: MetadataMutationReceipt, file_store: FileTransactionEventStore) -> bool:
+    from beatneat.application.review_tag_history import recorded
+
+    return bool(recorded(file_store.session_factory, [receipt.operation_id]))
 
 
 @dataclass(slots=True)
@@ -1082,9 +1108,12 @@ def _name_of(event: object) -> str:
 
 
 def expect_restored(
-    restored: dict[Path, tuple[int, str] | None], receipt: MetadataMutationReceipt
+    restored: dict[Path, tuple[int, str] | None],
+    receipt: MetadataMutationReceipt,
+    left: Iterable[PlaylistLeft] = (),
 ) -> None:
-    """What one Undo leaves: the old song, companions and playlists in place, the new names free."""
+    """What one Undo leaves: the old song, companions and playlists in place, the new names free.
+    ``left`` (0.9.10): the playlists that it does not touch."""
 
     restored[receipt.target_path] = None
     restored[receipt.source_path] = (receipt.before.size_bytes, receipt.before.sha256_hex)
@@ -1092,9 +1121,11 @@ def expect_restored(
         restored[move.target_path] = None
         if not move.copy:
             restored[move.source.path] = (move.source.size_bytes, move.source.sha256_hex)
+    stay = {each.path for each in left}
     for edit in receipt.manifest.playlist_edits:
         original = edit.original.identity
-        restored[edit.path] = (original.size_bytes, original.sha256_hex)
+        if edit.path not in stay:
+            restored[edit.path] = (original.size_bytes, original.sha256_hex)
 
 
 def _newer_write_stands(
@@ -1120,9 +1151,11 @@ def _layout_refusal(
     file_store: FileTransactionEventStore,
     restored: Mapping[Path, tuple[int, str] | None] | None = None,
     held: Set[Path] = frozenset(),
+    stay: list[PlaylistLeft] | None = None,
 ) -> FileNote | None:
     """Why this file can't be put back now, or None. ``restored``: what the newer Undos of the
-    row leave; ``held``: the names newer writes took songs from that stay as they are."""
+    row leave; ``held``: the names newer writes took songs from that stay as they are; ``stay``
+    gets the playlists that its Undo leaves as they are."""
 
     from beatneat.application.artwork_mutation import ArtworkMutationError
 
@@ -1159,7 +1192,8 @@ def _layout_refusal(
         return FileNote(
             item.member_index, item.member_operation_id, item.name, BACKUP_AWAY, BACKUP_AWAY_KIND
         )
-    if _released(receipt):
+    from_history = backup_released(receipt.backup_path) and _in_history(receipt, file_store)
+    if not from_history and backup_released(receipt.backup_path):
         # The backup is gone while its folder answers: the backup setting, backup retention or
         # a hand removed it (which is not recorded).
         return FileNote(
@@ -1168,17 +1202,16 @@ def _layout_refusal(
     shared_lines = file_store.shared_playlist_lines
     try:
         try:
-            if restored:
-                MetadataMutationExecutor.check_undo_preview(
-                    receipt, restored, shared_lines=shared_lines
-                )
-            else:
-                MetadataMutationExecutor.require_undo_layout(receipt, shared_lines=shared_lines)
+            left = MetadataMutationExecutor.check_undo_preview(
+                receipt, restored or {}, shared_lines=shared_lines, from_history=from_history
+            )
         except ChangedUndoTarget:
             layout = _before_saved_cover(receipt, file_store, restored or {})
             if layout is None:
                 raise
-            MetadataMutationExecutor.check_undo_preview(receipt, layout, shared_lines=shared_lines)
+            left = MetadataMutationExecutor.check_undo_preview(
+                receipt, layout, shared_lines=shared_lines, from_history=from_history
+            )
     except (ArtworkMutationError, MetadataMutationError, OSError) as exc:
         return FileNote(
             item.member_index,
@@ -1187,6 +1220,8 @@ def _layout_refusal(
             failure_reason(exc, paths=_paths(item)),
             CHANGED,
         )
+    if stay is not None:
+        stay.extend(left)
     return None
 
 
@@ -1351,6 +1386,11 @@ def _run_document(
         "with_repairs": outcome.with_repairs,
         "repairs_undone_count": outcome.repairs_undone,
         "repair_problems": [note.document() for note in outcome.repair_problems[:_LISTED]],
+        **(
+            {PLAYLISTS_LEFT: list(outcome.playlists_left.values())[:_LISTED]}
+            if outcome.playlists_left
+            else {}
+        ),
         "message": outcome.sentence(),
         **process_fields(),
     }

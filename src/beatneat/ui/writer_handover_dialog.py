@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui.notices import show_notice
 from beatneat.ui.writer_handover import (
     HANDOVER_TIMEOUT_SECONDS,
     HandoverStage,
@@ -80,7 +81,8 @@ class WriterHandoverDialogs:
 
     @staticmethod
     def build_confirmation(parent: QWidget | None) -> tuple[QMessageBox, QPushButton]:
-        box = QMessageBox(
+        box = show_notice(
+            "box",
             QMessageBox.Icon.Question,
             "Hand writing to the server?",
             confirmation_text(),
@@ -104,7 +106,8 @@ class WriterHandoverDialogs:
 
     @staticmethod
     def build_give_back_confirmation(parent: QWidget | None) -> tuple[QMessageBox, QPushButton]:
-        box = QMessageBox(
+        box = show_notice(
+            "box",
             QMessageBox.Icon.Question,
             "Give writing back to the background server?",
             give_back_text(),
@@ -130,7 +133,8 @@ class WriterHandoverDialogs:
     def build_wait_question(
         parent: QWidget | None, work: Sequence[str]
     ) -> tuple[QMessageBox, QPushButton]:
-        box = QMessageBox(
+        box = show_notice(
+            "box",
             QMessageBox.Icon.Information,
             "Something is still running here",
             "This window hands writing over only when nothing runs in it. Running now:\n"

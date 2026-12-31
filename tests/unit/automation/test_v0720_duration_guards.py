@@ -48,30 +48,9 @@ def _with_duration_evidence(service: automation_module.AutomationService, summar
         )
 
 
-@pytest.mark.parametrize(
-    ("summary", "locked_fields"),
-    [
-        (
-            "Material duration anomaly: Local duration 241.0 s; expected 171.0 s; difference "
-            "+70.0 s (40.9% longer). A different edit, truncated file, or extended recording "
-            "remains possible.",
-            ["title"],
-        ),
-        # 0.8.37 (part AC2, limitation ID-24): a medley written with a slash keeps its title
-        # with or without length evidence (before 0.8.37 a same-length file was written).
-        (
-            "No material anomaly: Local duration 241.0 s; expected 240.0 s; difference +1.0 s "
-            "is within the 19.2 s tolerance.",
-            ["title"],
-        ),
-    ],
-    ids=["longer-medley-kept", "same-length-slash-medley-kept"],
-)
+@pytest.mark.parametrize("longer", [True, False], ids=["longer-medley", "same-length-medley"])
 def test_full_auto_keeps_a_medley_title_the_filename_would_confirm(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    summary: str,
-    locked_fields: list[str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, longer: bool
 ) -> None:
     # The filename spells the proposed title, which 0.7.19 read as a correction.
     monkeypatch.setattr(
@@ -85,16 +64,30 @@ def test_full_auto_keeps_a_medley_title_the_filename_would_confirm(
         inventory__fingerprint_duration_seconds=241.0,
         candidate__query_summary=_FINGERPRINT_CONFIRMED,
     )
-    _with_duration_evidence(service, summary)
+    _with_duration_evidence(
+        service,
+        "Material duration anomaly: Local duration 241.0 s; expected 171.0 s; difference "
+        "+70.0 s (40.9% longer). A different edit, truncated file, or extended recording "
+        "remains possible."
+        if longer
+        else "No material anomaly: Local duration 241.0 s; expected 240.0 s; difference +1.0 s "
+        "is within the 19.2 s tolerance.",
+    )
+    if longer:
+        # 0.9.10: a song with a warning in Review waits for the person.
+        with pytest.raises(automation_module._FullAutoExpectedOutcome) as held:
+            _select(seeded, service)
+        assert held.value.requires_attention and "(medley)" in held.value.message
+        return
 
+    # 0.8.37 (part AC2, limitation ID-24): a medley written with a slash keeps its title
+    # with or without length evidence (before 0.8.37 a same-length file was written).
     item, release_preserved, locked = _select(seeded, service)
 
     assert item is not None and release_preserved is False
     assert item.proposed_album == "Canonical Original Album"
-    assert locked == locked_fields
-    assert (item.proposed_title == inspect_media(seeded.source_path).metadata.title) is bool(
-        locked_fields
-    )
+    assert locked == ["title"]
+    assert item.proposed_title == inspect_media(seeded.source_path).metadata.title
 
 
 def test_without_the_fingerprint_a_medley_title_writes_nothing(

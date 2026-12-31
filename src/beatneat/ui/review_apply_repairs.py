@@ -167,7 +167,7 @@ def repair_steps(plans: Iterable[DamagePlan | None]) -> tuple[str, ...]:
         )
         lines += [
             f"Convert {files} to a real MP3 first. This is a lossy re-encode; the tags and "
-            "cover are copied, the original goes to managed recovery, and the conversion has "
+            "cover are copied, the original goes to the recovery folder, and the conversion has "
             "its own Undo in Activity.",
             "Audit each converted file again; write its tags only when the audit passes. A "
             "conversion that fails leaves the file as it was and leaves it out.",

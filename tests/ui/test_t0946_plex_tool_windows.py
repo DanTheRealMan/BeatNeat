@@ -11,7 +11,6 @@ from PySide6.QtWidgets import QDialog, QInputDialog
 from tests.ui.test_t0946_tool_windows import _focus
 
 from beatneat.db.engine import create_database, create_session_factory
-from beatneat.ui import plex_playlists_dialog
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
@@ -35,14 +34,6 @@ def test_plex_playlist_recipe_opens_inside_tools(
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
     modal = []
     monkeypatch.setattr(QDialog, "exec", lambda _dialog: modal.append(True))
-    gui_thread = threading.get_ident()
-    taxonomy_calls = []
-
-    def taxonomy():
-        taxonomy_calls.append(threading.get_ident())
-        return SimpleNamespace(hierarchy=SimpleNamespace(canonical_names=lambda: ("Test branch",)))
-
-    monkeypatch.setattr(plex_playlists_dialog, "bundled_genre_taxonomy", taxonomy)
 
     window.tools_wiring.open_plex_playlists(paths=(tmp_path / "sample.mp3",))
 
@@ -55,9 +46,6 @@ def test_plex_playlist_recipe_opens_inside_tools(
     assert len(page.steps.labels) == 5
     back = page.header.back_button
     assert back.text() == "Back to Library" and back.isEnabled()
-    genres = body.rules.pickers["genre_branch"]
-    qtbot.waitUntil(lambda: genres.findData("Test branch") >= 0, timeout=15_000)
-    assert taxonomy_calls and gui_thread not in taxonomy_calls
     _focus(qtbot, back)
     qtbot.keyClick(back, Qt.Key.Key_Tab)
     assert page.header.help_button.hasFocus()
@@ -113,16 +101,20 @@ def test_plex_sync_reuses_its_comparison_only_after_current_confirmation(
                 "comparisons": [
                     {
                         "source_path": str(path),
+                        "rating_key": "7",
                         "status": "different",
+                        "expected": {"title": "Current file title"},
                         "differences": {"title": ("Current file title", "Old Plex title")},
                     }
                 ],
             },
         }
 
-    def apply(paths: list[Path], confirmation_id: str, **_arguments: Any) -> dict[str, int]:
+    def apply(paths: list[Path], confirmation_id: str, **_arguments: Any) -> dict[str, Any]:
         applied.append((paths, confirmation_id))
-        return {"track_count": 1, "metadata_update_count": 1}
+        # Only a song that was read back counts as done.
+        read = {"items": [{"source_path": str(path), "status": "synchronized"}]}
+        return {"track_count": 1, "metadata_update_count": 1, "verification": read}
 
     fake = SimpleNamespace(preview_plex_sync=preview, execute_plex_sync=apply)
     holder = _SyncService(lambda: fake)
@@ -139,7 +131,10 @@ def test_plex_sync_reuses_its_comparison_only_after_current_confirmation(
     def compare() -> None:
         _focus(qtbot, form.compare_button)
         qtbot.keyClick(form.compare_button, Qt.Key.Key_Return)
-        qtbot.waitUntil(form.apply_button.isEnabled, timeout=20_000)
+        qtbot.waitUntil(
+            lambda: not form.busy and form.table.model().rowCount() == 1, timeout=20_000
+        )
+        assert form.apply_button.isEnabled()
         model = form.table.model()
         assert model.rowCount() == 1
         assert model.index(0, 3).data() == "Current file title"
@@ -157,7 +152,7 @@ def test_plex_sync_reuses_its_comparison_only_after_current_confirmation(
 
     def change_setup(_parent: Any, spec: WriteConfirmationSpec) -> bool:
         [row] = spec.rows
-        assert (row.track, row.field) == ("Track.mp3", "Title")
+        assert (row.track, row.field) == ("Current file title", "Title")
         assert (row.before, row.after) == ("Old Plex title", "Current file title")
         window._user_settings = window._user_settings.model_copy(
             update={"plex_server_root": "/changed-mapping"}
@@ -176,7 +171,9 @@ def test_plex_sync_reuses_its_comparison_only_after_current_confirmation(
     form.apply_button.click()
     qtbot.waitUntil(lambda: not form.busy and page.steps.current == 4, timeout=20_000)
     assert applied == [([path], "held-comparison")]
-    assert form.outcome.message_label.text().startswith("Plex shows 1 track as your files say.")
+    assert form.outcome.message_label.text().startswith(
+        "Plex confirmed the chosen changes for 1 track."
+    )
     assert "Plex Sync verified" in form.log.toPlainText(), "the full counts are in the log"
 
 

@@ -122,11 +122,8 @@ class TaxonomyTreeView(RelationView):
         self._set_model(None)
         # The last layout went with the last figure: never painted (its names are gone) while
         # the new figure's layout is made; "Arranging the view" shows instead.
-        self._plan = None
+        self._reset_figure()
         self._collapsed = None
-        self._selected = None
-        self._hover = None
-        self._focus_key = None
         self._zoom = 1.0
         self._pan = QPointF()
         self._auto_zoom = True

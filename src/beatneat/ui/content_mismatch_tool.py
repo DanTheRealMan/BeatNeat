@@ -22,15 +22,19 @@ from beatneat.application.move_warnings import warning_lines
 from beatneat.db.left_out_files import UNREAD_REASONS as SCAN_REASONS
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
+from beatneat.ui.audio_file_labels import copy_labels
 from beatneat.ui.change_undo import names_question
 from beatneat.ui.gui_thread_priority import long_lived_build
+from beatneat.ui.messages_pages import LIBRARY_SCOPE_NAMED
+from beatneat.ui.named_files import NAMED, files_text, folder_answers, why_answer, with_all
 from beatneat.ui.playlist_file_confirmation import (
     playlist_exception_dialog_fields,
     playlist_removal_rows,
 )
+from beatneat.ui.selection_tools import FileSelection
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_adapters_tags import RepairTool, reasons_by_file
-from beatneat.ui.tool_common import MAX_FILES, entries, mapping, plural, refused_lines
+from beatneat.ui.tool_common import entries, mapping, plural, refused_lines
 from beatneat.ui.tool_left_open import UNREADABLE
 from beatneat.ui.tool_model import (
     ApplyOutcome,
@@ -108,6 +112,8 @@ def _renames(item: Mapping[str, Any]) -> bool:
 
 
 def _in_chip(row: ToolRow, value: str) -> bool:
+    if row.answer:
+        return False  # only under All
     return (_RENAME if row.selectable else _UNREAD if row.unread else _KEEP) == value
 
 
@@ -151,14 +157,18 @@ def _kept(item: Mapping[str, Any]) -> tuple[str, str]:
         return words.OTHER_FORMAT_LEFT_VIDEO(), words.OTHER_FORMAT_WHY_VIDEO()
     if item.get("matroska_tracks") is not None:
         return words.RELEASE_IDS_UNREADABLE(), words.OTHER_FORMAT_WHY_TRACKS()
-    if _taken(item):
+    if item.get("suggested_path_unchecked"):
+        return words.OTHER_FORMAT_UNCHECKED(), words.OTHER_FORMAT_WHY_UNCHECKED()
+    if item.get("suggested_path_exists"):
         return words.OTHER_FORMAT_LEFT_TAKEN(), words.OTHER_FORMAT_WHY_TAKEN(name=name)
+    if item.get("suggested_path_in_inventory"):
+        return words.OTHER_FORMAT_LISTED(), words.OTHER_FORMAT_WHY_LISTED(name=name)
     if item.get("suggested_path_claimed"):
-        return words.OTHER_FORMAT_LEFT_TAKEN(), words.OTHER_FORMAT_WHY_CLAIMED(name=name)
+        return words.OTHER_FORMAT_SHARED(), words.OTHER_FORMAT_WHY_CLAIMED(name=name)
     return words.OTHER_FORMAT_LEFT_CONVERT(), words.OTHER_FORMAT_WHY_NO_FORMAT()
 
 
-class ContentMismatchTool(RepairTool):
+class ContentMismatchTool(FileSelection, RepairTool):
     key = "content_mismatch"
     name = "Files named as another format"
     page_style = "scope"
@@ -199,12 +209,15 @@ class ContentMismatchTool(RepairTool):
             "show",
             words.RELEASE_IDS_SHOW.text,
             kind="chips",
-            choices=(
-                (words.OTHER_FORMAT_RENAME.text, _RENAME),
-                (words.OTHER_FORMAT_KEEP.text, _KEEP),
-                (words.RELEASE_IDS_UNREADABLE.text, _UNREAD),
+            choices=with_all(
+                (
+                    (words.OTHER_FORMAT_RENAME.text, _RENAME),
+                    (words.OTHER_FORMAT_KEEP.text, _KEEP),
+                    (words.RELEASE_IDS_UNREADABLE.text, _UNREAD),
+                )
             ),
             match=_in_chip,
+            named=NAMED,
         ),
     )
 
@@ -213,10 +226,13 @@ class ContentMismatchTool(RepairTool):
         self._position: dict[str, Any] | None = None
         # The files of the last check's scope.
         self._scope_files = 0
+        self._labels: dict[str, str] = {}
 
     # Scope and check ---------------------------------------------------------------------------
 
     def scope_text(self, query: Mapping[str, Any]) -> str:
+        if paths := self.named_files(query):
+            return LIBRARY_SCOPE_NAMED(count=len(paths))
         return _folder(query) or words.OTHER_FORMAT_LOOK_IN_HINT()
 
     def audit(
@@ -228,7 +244,8 @@ class ContentMismatchTool(RepairTool):
         offset: int = 0,
         query: Mapping[str, Any] | None = None,
     ) -> AuditOutcome:
-        folder = _folder(query)
+        paths = self.named_files(query)
+        folder = "" if paths else _folder(query)
         # A fresh check (offset 0) starts from the first file.
         position = self._position if offset else None
         self._position = None
@@ -242,6 +259,7 @@ class ContentMismatchTool(RepairTool):
         with long_lived_build():
             result = mapping(
                 service.content_mismatch_audit(
+                    **({"paths": list(paths)} if paths else {}),
                     roots=[Path(folder)] if folder else None,
                     limit=_LISTED,
                     offset=0,
@@ -251,10 +269,9 @@ class ContentMismatchTool(RepairTool):
                     save_checkpoint=keep,
                 )
             )
-        rows = tuple(
-            self._row(item)
-            for item in (*entries(result.get("items")), *_not_checked(result.get("not_checked")))
-        )
+        items = (*entries(result.get("items")), *_not_checked(result.get("not_checked")))
+        self._labels = copy_labels(str(item.get("path") or "") for item in items)
+        rows = tuple(self._row(item) for item in items)
         counts = mapping(result.get("counts"))
         # Every number is the whole check's, also after a stop. What the last scan left out is
         # part of the scope, and gone through from the start.
@@ -281,7 +298,7 @@ class ContentMismatchTool(RepairTool):
         paused = self.stopped_early = bool(result.get("cancelled"))
         if not paused:
             self._position = None
-        return AuditOutcome(
+        outcome = AuditOutcome(
             rows=rows,
             # The saved record of the last check stays in English.
             headline=f"{plural(found, 'file')} to rename"
@@ -306,6 +323,19 @@ class ContentMismatchTool(RepairTool):
             # A file named wrong whose name can't change here.
             unsolved=named - found,
         )
+        return folder_answers(
+            outcome,
+            service,
+            folder,
+            is_right=lambda _row: False,
+            columns=len(self.columns),
+            column=self.columns.index(self.change_column),
+        )
+
+    def answers_text(self, rows: Sequence[ToolRow], _counts: Mapping[str, int]) -> str:
+        """How the files of a chosen folder came out (0.9.10)."""
+
+        return files_text(rows, words.OTHER_FORMAT_N_RENAME)
 
     def found_text(self, found: int) -> str:
         if found or self.stopped_early or self._scope_files:
@@ -361,11 +391,12 @@ class ContentMismatchTool(RepairTool):
 
     def _row(self, item: Mapping[str, Any]) -> ToolRow:
         path, suggested = str(item.get("path") or ""), item.get("suggested_path")
+        label = self._labels.get(path, _name(path))
         if "suggested_path" not in item:
             left_out = left_out_badge(item) or words.TAGS_LEFT_UNRECOGNIZED()
             return ToolRow(
                 key=path,
-                cells=(_name(path), "", ""),
+                cells=(label, "", ""),
                 why="",
                 selectable=False,
                 tooltip=path,
@@ -377,7 +408,7 @@ class ContentMismatchTool(RepairTool):
         change = Change(_extension(path), _extension(suggested))
         return ToolRow(
             key=path,
-            cells=(_name(path), _holds(item), change.text()),
+            cells=(label, _holds(item), change.text()),
             why="",
             selectable=renames,
             tooltip=path,
@@ -389,6 +420,8 @@ class ContentMismatchTool(RepairTool):
 
     def why(self, row: ToolRow) -> Why:
         item = mapping(row.payload)
+        if row.answer:
+            return why_answer(row, words.OTHER_FORMAT_WHY_RIGHT())
         if row.unread:
             unknown = item.get("status") == _UNRECOGNIZED
             why = words.TAGS_WHY_UNRECOGNIZED if unknown else words.RELEASE_IDS_WHY_UNREADABLE
@@ -396,7 +429,7 @@ class ContentMismatchTool(RepairTool):
         renames = row.selectable
         mka = item.get("kind") == "mka_name"
         reason = words.OTHER_FORMAT_WHY_MKA if mka else words.OTHER_FORMAT_WHY_RENAME
-        follows = words.TOOL_ADAPTER_RENAME_NEW if mka else words.TOOL_ADAPTER_RENAME_PLEX
+        follows = words.TOOL_ADAPTER_RENAME_NEW if mka else words.OTHER_FORMAT_PLEX_CARRY
         name = Change(_name(row.key), _name(item.get("suggested_path")))
         return Why(
             title=row.cells[0],
@@ -412,10 +445,14 @@ class ContentMismatchTool(RepairTool):
     def apply_label(self, count: int) -> str:
         return words.OTHER_FORMAT_APPLY(n=count)
 
-    def preview(
+    preview_title = words.TOOL_ADAPTER_RENAME_FILES
+    ready_text = words.TOOL_ADAPTER_RENAME_READY
+    raises_limits = False
+
+    def _preview_part(
         self, service: Any, rows: Sequence[ToolRow], query: Mapping[str, Any] | None = None
     ) -> PreviewOutcome:
-        paths = [Path(row.key) for row in rows][:MAX_FILES]
+        paths = [Path(row.key) for row in rows]
         preview = mapping(service.preview_content_mismatch_rename(paths))
         # Never another name than the list showed: a file that would get one now is left out.
         other = self._other_names(rows, preview)
@@ -448,11 +485,13 @@ class ContentMismatchTool(RepairTool):
             self._confirmation(preview, ready, left, files_text, len(other)),
             count,
             words.TOOL_ADAPTER_RENAME_READY(files_text=files_text),
+            planned=tuple(str(item["path"]) for item in ready),
             context={
                 "confirmation_id": str(preview["confirmation_id"]),
                 "paths": [str(path) for path in paths],
                 "keys": [row.key for row in rows],
                 "left_out": reasons_by_file(left),
+                "capacity": capacity,
             },
         )
 
@@ -463,12 +502,14 @@ class ContentMismatchTool(RepairTool):
             path
             for item in entries(preview.get("items"))
             if item.get("status") == "ready"
-            and (path := Path(str(item.get("path")))) in shown
-            and str(item.get("target_path")) != str(shown[path])
+            and (
+                (path := Path(str(item.get("path")))) not in shown
+                or str(item.get("target_path")) != str(shown[path])
+            )
         }
 
-    @staticmethod
     def _confirmation(
+        self,
         preview: Mapping[str, Any],
         ready: Sequence[Mapping[str, Any]],
         left: Sequence[Mapping[str, Any]],
@@ -490,7 +531,7 @@ class ContentMismatchTool(RepairTool):
         summary = [
             rename(files_text=files_text) + ".",
             words.APPLY_RETAINED_ALL(),
-            words.TOOL_ADAPTER_RENAME_NEW() if mka else words.TOOL_ADAPTER_RENAME_PLEX(),
+            words.TOOL_ADAPTER_RENAME_NEW() if mka else words.OTHER_FORMAT_PLEX_CARRY(),
         ]
         if playlist_rows:
             summary.append(words.TOOL_ADAPTER_PLAYLIST_LINES(n=len(playlist_rows)))
@@ -500,7 +541,7 @@ class ContentMismatchTool(RepairTool):
             rows=(
                 *(
                     ChangeRow(
-                        _name(item["path"]),
+                        self._labels.get(str(item["path"]), _name(item["path"])),
                         words.TOOL_ADAPTER_FILE_NAME(),
                         _name(item["path"]),
                         _name(item["target_path"]),
@@ -534,7 +575,8 @@ class ContentMismatchTool(RepairTool):
                 words.TOOL_ADAPTER_FOLDERS(),
             ),
             confirm_label=title,
-        )
+            can_undo=True,
+        ).for_files(item["path"] for item in ready)
 
     def _execute_call(
         self,
@@ -557,6 +599,9 @@ class ContentMismatchTool(RepairTool):
         return replace(
             done,
             message=" ".join(said),
+            result_files=tuple(
+                str(item["target"]) for item in entries(result.get("changes")) if item.get("target")
+            ),
             problems=(
                 *done.problems,
                 *(() if scan == "done" else (words.OTHER_FORMAT_NOT_SCANNED(),)),
@@ -577,7 +622,7 @@ class ContentMismatchTool(RepairTool):
         return service.undo_content_mismatch_rename(operation_id)
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
-        return names_question(outcome.count)
+        return names_question(outcome.count).for_files(outcome.result_files, undo=True)
 
 
 __all__ = ["ContentMismatchTool"]

@@ -88,16 +88,17 @@ DAMAGED_SOURCE_BADGE = "Damaged source"
 # 0.8.63: what an outdated verdict means and how to make it current, in plain words.
 OUTDATED_LABEL = SOURCE_INTEGRITY_LABELS["outdated"]
 OUTDATED_GUIDANCE = (
-    "An older version of the integrity audit checked this file, and today's audit judges some "
-    "files differently, so its saved verdict is not trusted. Check it again: Home > Check "
-    "again, Tools > Audio files > Check files again, or select it in Library and run "
-    "Integrity audit. Checking reads the file and changes nothing in it."
+    "An older version of the integrity check looked at this file, and "
+    "today's check judges some files differently. Check it again: Home > "
+    "Check again, Tools > Audio files > Integrity check, or select it in "
+    "Library and choose Check audio integrity. The check changes nothing "
+    "in the file."
 )
 DAMAGED_SOURCE_GUIDANCE = (
-    "Replace this file from a known-good source (the original CD, a purchase, a download of the "
-    "audio itself or a backup), then scan and audit it again. BeatNeat will not write a "
-    "damaged source automatically: Full Auto refuses it, and Approve All and multi-row approvals "
-    "skip it."
+    "Replace this file with a good copy (from the original CD, a purchase, "
+    "a download of the audio itself or a backup), then scan and check it again. BeatNeat doesn't "
+    "write to a damaged file automatically: Full Auto refuses it, and Approve All "
+    "and approvals of several rows skip it."
 )
 
 _NUMBER = r"(\d+(?:[.,]\d+)?)"
@@ -154,6 +155,16 @@ def audit_findings(document: object) -> tuple[tuple[str, str, str], ...]:
         if isinstance(code, str) and isinstance(severity, str):
             triples.append((code, severity, summary if isinstance(summary, str) else ""))
     return tuple(triples)
+
+
+def repair_codes(document: object) -> tuple[str, ...]:
+    """Only the repairable failures, never free text from a file."""
+
+    return tuple(
+        code
+        for code, severity, _ in audit_findings(document)
+        if severity == "fail" and code in REPAIRABLE_FINDING_CODES
+    )
 
 
 def is_damage_finding(code: str, severity: str) -> bool:

@@ -31,17 +31,24 @@ from beatneat.application.filename_rename import (
     _requires_recovery,
     _retire_album_copy,
     _reverse_move,
+    _same_bytes,
     _verified_copy,
     rename_stage,
 )
 from beatneat.application.intake_inbox import is_manual_lane
-from beatneat.application.metadata_mutation import MetadataMutationError, receipt_from_event
+from beatneat.application.metadata_mutation import (
+    MetadataMutationError,
+    capture_file_identity,
+    receipt_from_event,
+)
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
     MatchingPicture,
     MutationManifest,
+    PathIdentity,
 )
+from beatneat.audio.media import is_staging_media_name
 from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.repositories import InventoryRepository
@@ -184,6 +191,10 @@ def require_original_album_owners(
     known = {owner.source.path: owner.source for owner in restored}
     for path in siblings:
         if path == returning or not is_audio_name(path):
+            continue
+        # 0.9.10: the work copy that a stopped Undo left beside the song is no other song. Taken
+        # for one, it kept the start from recovering the Undo, and each later Undo was refused.
+        if is_staging_media_name(path.name):
             continue
         original = known.get(path)
         if original is None or not _matches(path, original):
@@ -334,6 +345,21 @@ def compensate_companion_moves(
     ) and not _requires_recovery(failure)
 
 
+def _clear_own_copy(copy: Path, expected: PathIdentity, *, intact: Path) -> None:
+    """0.9.10: remove the hidden copy that the program was making of a companion when it ended.
+
+    Only a whole copy or the exact beginning of one goes, and only beside the ``intact`` file."""
+
+    from beatneat.application import exact_files
+    from beatneat.application.file_recovery import _is_partial_copy
+
+    if not path_present(copy):
+        return
+    found = capture_file_identity(copy)
+    if _same_bytes(found, expected) or _is_partial_copy(copy, of=intact, size=expected.size_bytes):
+        exact_files.retire_after_restore(intact, expected, copy, found)
+
+
 def recover_companion_layout(
     manifest: MutationManifest,
     *,
@@ -386,6 +412,8 @@ def recover_companion_layout(
             occupied = move.source.path if original else move.target_path
             if not _matches(occupied, move.source):
                 return False
+            for name in (move.target_path, move.source.path):
+                _clear_own_copy(rename_stage(name, operation_id), move.source, intact=occupied)
             if at_target == original:
                 pending.append(move if at_target else _reverse_move(move))
         for move in pending:

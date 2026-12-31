@@ -10,10 +10,11 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from beatneat.application.batch_planning import plan_digest
+from beatneat.application.playlist_pages import PlaylistStopped, recorded_page, refill
 from beatneat.application.playlist_recipe_query import order_stays
 from beatneat.application.playlist_review_scope import playlist_review_inputs
 from beatneat.application.plex_integration import (
@@ -26,12 +27,15 @@ from beatneat.application.plex_integration import (
 )
 from beatneat.application.plex_playlist_selection import (
     PlaylistSelection,
+    rule_counts,
     select_playlist_tracks,
     selected_review_playlist_basis,
 )
+from beatneat.application.plex_playlist_writer import Items, identities
 from beatneat.application.static_plex_playlist import (
     MAX_STATIC_PLAYLIST_ITEMS,
     PlaylistEdit,
+    RepeatedPlaylistTracks,
     edit_static_playlist,
     validate_playlist_order,
 )
@@ -39,12 +43,14 @@ from beatneat.automation.playlist_recipe_files import FilePlaylistRecipes
 from beatneat.automation.playlist_recovery import (
     close_missing,
     keep_playlist,
+    other_entries,
     recovery_options,
-    remove_verified_playlist,
+    uncertain,
+    undo_created,
 )
+from beatneat.automation.playlist_settlements import PlaylistSettlements
 from beatneat.automation.plex_playlist_operations import _APPLY_LOCK, playlist_writer
 from beatneat.db.m3u_previews import M3uPreviews
-from beatneat.db.models import InventoryRecordModel
 from beatneat.db.plex_playlist_recipe_repository import (
     PlaylistRecipeRepository,
     SavedPlaylistRecipe,
@@ -62,6 +68,7 @@ from beatneat.domain.plex_playlist_recipe import (
     PlaylistRecipeInput,
     PlexTrackKeys,
 )
+from beatneat.ui.messages_tools_plex import PLAYLIST_ADD_UNCONFIRMED
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -123,16 +130,10 @@ def _order(items: tuple[PlexPlaylistItem, ...]) -> tuple[str, ...]:
     return tuple(item.rating_key for item in items)
 
 
-def _identity(items: tuple[PlexPlaylistItem | str, ...], *, new_tail: bool = False) -> str:
-    pairs = [
-        (row, None, None, ())
-        if isinstance(row, str)
-        else (row.rating_key, row.playlist_item_id, row.guid, row.file_paths)
-        for row in items
-    ]
-    if new_tail and pairs:
-        pairs[-1] = (pairs[-1][0], None, None, ())
-    return plan_digest(pairs)
+def _identity(items: Items) -> str:
+    return plan_digest(
+        [(row.rating_key, row.playlist_item_id, row.guid, row.file_paths) for row in items]
+    )
 
 
 class PlexPlaylistRecipes:
@@ -154,7 +155,15 @@ class PlexPlaylistRecipes:
             else self.journal.entries(self._changes_of(recipe_id, change_limit))
         )
         changes = [
-            *({**entry.document(), "recovery": recovery_options(entry)} for entry in entries),
+            *(
+                {
+                    **entry.document(),
+                    "recovery": recovery_options(entry),
+                    "unconfirmed_add": uncertain(entry),
+                }
+                for entry in entries
+                if entry.started.get("source") not in {"recovery", "repair_backup"}
+            ),
             *self.file_recipes.changes(change_limit, recipe_id),
         ]
         changes.sort(key=lambda item: item["updated_at"], reverse=True)
@@ -166,33 +175,32 @@ class PlexPlaylistRecipes:
             "changes": changes[:change_limit],
         }
         if include_targets:
+            result["recoveries"] = self.service._plex_playlists().recovery_rows()
             settings = self.service._settings()
             mappings = settings.media_server_navidrome.mappings
+            result["music_folder"] = settings.plex_windows_root or ""
             result["file_destination_available"] = bool(mappings)
             if len(mappings) == 1:
                 result["default_file_folder"] = mappings[0].local_root
             with self.service.session_factory() as session:
-                years = session.scalars(
-                    select(InventoryRecordModel.year)
-                    .where(
-                        InventoryRecordModel.year.between(1000, 9999),
-                        InventoryRecordModel.status.in_(("ok", "no_id3")),
-                    )
-                    .distinct()
-                )
-                result["decades"] = sorted({year // 10 * 10 for year in years if year is not None})
+                root = settings.plex_windows_root
+                counts = rule_counts(session, Path(root) if root else None)
+                result["rule_counts"] = counts
+                result["decades"] = sorted(int(year) for year in counts["decade"])
             result["targets"] = []
             if settings.plex_enabled or not mappings:
                 try:
                     settings, client, _ = self.service._configured_plex()
-                    _, scope = self._server(client)
+                    self._server(client)
                     result["targets"] = [
-                        asdict(playlist)
-                        for playlist in client.list_static_audio_playlists()
-                        if settings.plex_playlist_refresh_existing or self._owned(scope, playlist)
+                        asdict(playlist) for playlist in client.list_static_audio_playlists()
                     ]
+                    if hasattr(client, "list_playlists"):
+                        result["targets"].extend(
+                            asdict(item) for item in client.list_playlists() if item.smart
+                        )
                 except (PlexIntegrationError, ValueError, OSError):
-                    if not mappings:
+                    if not mappings and not result["recoveries"]:
                         raise
                     result["plex_targets_unavailable"] = True
         return result
@@ -340,6 +348,9 @@ class PlexPlaylistRecipes:
         *,
         progress: Callable[[str], None] = _ignore_progress,
         begin_write: Callable[[str], bool] = _write_directly,
+        position: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] = _never,
+        allow_stop: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         progress("Checking the confirmed playlist.")
         nonce, separator, supplied = confirmation_id.partition(".")
@@ -350,72 +361,143 @@ class PlexPlaylistRecipes:
         if recipe.data.file_path is not None:
             with _APPLY_LOCK:
                 return self.file_recipes.execute(recipe, confirmation_id, begin_write)
-        with self._locked_plan(recipe_id) as plan:
-            if plan.report["status"] != "ready" or confirmation_id != self._confirmation(
-                plan, nonce
-            ):
-                raise ValueError("The playlist preview is stale. Make a fresh preview.")
-            if not begin_write("Writing the confirmed playlist."):
-                return _cancelled()
-            if not self.recipes.consume_preview(plan.recipe, confirmation_id):
-                raise ValueError("The issued playlist preview was replaced, consumed or expired.")
-            change_id = nonce
-            target = plan.playlist
-            self._record(
-                change_id,
-                plan.scope,
-                "STARTED",
-                {
-                    "recipe_id": recipe_id,
-                    "playlist_key": target.rating_key if target else None,
-                    "title": target.title if target else plan.recipe.data.name,
-                    "before_order": _order(plan.before),
-                    "before_digest": _identity(plan.before),
-                    "after_order": plan.after,
-                    "created": target is None,
-                    "plan_digest": supplied,
-                },
+        try:
+            with self._locked_plan(recipe_id, _Lookups(is_cancelled, position)) as plan:
+                return self._execute_plan(
+                    plan,
+                    confirmation_id,
+                    nonce,
+                    supplied,
+                    progress,
+                    begin_write,
+                    position,
+                    is_cancelled,
+                    allow_stop,
+                )
+        except _Stopped:
+            return _cancelled()
+
+    def _execute_plan(
+        self,
+        plan: _Plan,
+        confirmation_id: str,
+        nonce: str,
+        supplied: str,
+        progress: Callable[[str], None],
+        begin_write: Callable[[str], bool],
+        position: Callable[[int, int, str], None] | None,
+        is_cancelled: Callable[[], bool],
+        allow_stop: Callable[[], None] | None,
+    ) -> dict[str, Any]:
+        recipe_id = plan.recipe.recipe_id
+        if plan.report["status"] != "ready" or confirmation_id != self._confirmation(plan, nonce):
+            raise ValueError("The playlist preview is stale. Make a fresh preview.")
+        if not begin_write("Writing the confirmed playlist."):
+            return _cancelled()
+        if not self.recipes.consume_preview(plan.recipe, confirmation_id):
+            raise ValueError("The issued playlist preview was replaced, consumed or expired.")
+        change_id = nonce
+        target = plan.playlist
+        before = _order(plan.before)
+        paged = max(len(before), len(plan.after)) > MAX_STATIC_PLAYLIST_ITEMS
+        if paged and allow_stop:
+            allow_stop()
+        started: dict[str, Any] = {
+            "recipe_id": recipe_id,
+            "playlist_key": target.rating_key if target else None,
+            "title": target.title if target else plan.recipe.data.name,
+            "entry_receipts": True,
+            "before_ids": [row.playlist_item_id for row in plan.before] if not paged else (),
+            "before_order": before if not paged else (),
+            "before_count": len(before),
+            "before_digest": _identity(plan.before),
+            "after_count": len(plan.after),
+            "after_order": plan.after if not paged else (),
+            "paged": paged,
+            "backup_digest": plan_digest(before),
+            "created": target is None,
+            "plan_digest": supplied,
+        }
+        if paged and before:
+            events = [
+                NewJournalEvent(
+                    change_id, "STARTED", change_id, plan.scope, "Plex playlist started", started
+                )
+            ]
+            events.extend(
+                NewJournalEvent(
+                    change_id,
+                    "EDIT_STEP",
+                    change_id,
+                    plan.scope,
+                    "Saving the old playlist order",
+                    {
+                        "playlist_key": started["playlist_key"],
+                        "before_digest": started["before_digest"],
+                        "backup": before[start : start + 1000],
+                        "before_ids": [
+                            row.playlist_item_id for row in plan.before[start : start + 1000]
+                        ],
+                    },
+                )
+                for start in range(0, len(before), 1000)
             )
             try:
-                if target is None:
-                    target = plan.client.create_static_audio_playlist(plan.recipe.data.name)
-                    self._record(
-                        change_id,
-                        plan.scope,
-                        "CREATED",
-                        {
-                            "playlist_key": target.rating_key,
-                            "title": target.title,
-                        },
-                    )
-                    self._require_target(plan.client, target.rating_key, target.title)
-                applied = self._write(
-                    plan.client,
-                    plan.machine,
-                    plan.scope,
-                    change_id,
-                    target,
-                    plan.before,
-                    plan.after,
-                    undo=False,
-                    progress=progress,
-                )
-                self._require_target(plan.client, target.rating_key, target.title)
+                self.journal.append_many(events)
+            except IntegrityError as exc:
+                raise ValueError("Another playlist change needs attention first.") from exc
+            if self._backup(change_id, started) != before:
+                raise ValueError("The saved playlist order could not be checked.")
+        else:
+            self._record(change_id, plan.scope, "STARTED", started)
+        try:
+            if target is None:
+                target = plan.client.create_static_audio_playlist(plan.recipe.data.name)
                 self._record(
                     change_id,
                     plan.scope,
-                    "EDITED",
+                    "CREATED",
                     {
                         "playlist_key": target.rating_key,
                         "title": target.title,
-                        "after_digest": _identity(applied),
                     },
                 )
-            except PlexIntegrationError as exc:
-                raise ValueError(
-                    f"Plex playlist change {change_id} was interrupted. Open its change history."
-                ) from exc
-            bound = self.recipes.bind_if_current(plan.recipe, target.rating_key)
+                self._require_target(plan.client, target.rating_key, target.title)
+            applied = self._write(
+                plan.client,
+                plan.machine,
+                plan.scope,
+                change_id,
+                target,
+                plan.before,
+                plan.after,
+                undo=False,
+                progress=progress,
+                position=position,
+                is_cancelled=is_cancelled,
+            )
+            self._require_target(plan.client, target.rating_key, target.title)
+            self._record(
+                change_id,
+                plan.scope,
+                "EDITED",
+                {
+                    "playlist_key": target.rating_key,
+                    "title": target.title,
+                    "after_digest": _identity(applied),
+                },
+            )
+        except PlaylistStopped:
+            return {
+                "status": "stopped",
+                "change_id": change_id,
+                "playlist_key": target.rating_key if target else None,
+            }
+        except PlexIntegrationError as exc:
+            raise ValueError(
+                f"Plex playlist change {change_id} was interrupted. Open its change history."
+            ) from exc
+        bound = self.recipes.bind_if_current(plan.recipe, target.rating_key)
         return {
             "status": "applied",
             "change_id": change_id,
@@ -423,6 +505,18 @@ class PlexPlaylistRecipes:
             "tracks": len(applied),
             "recipe_bound": bound,
         }
+
+    def _backup(self, change_id: str, started: dict[str, Any]) -> tuple[str, ...]:
+        if not started.get("paged"):
+            return tuple(started["before_order"])
+        order = tuple(
+            key
+            for event in self.journal.events(change_id)
+            for key in event.details.get("backup", ())
+        )
+        if len(order) != started["before_count"] or plan_digest(order) != started["backup_digest"]:
+            raise ValueError("The saved playlist order is incomplete. Nothing was changed.")
+        return order
 
     def undo(
         self,
@@ -432,6 +526,9 @@ class PlexPlaylistRecipes:
         confirmation_id: str | None = None,
         progress: Callable[[str], None] = _ignore_progress,
         begin_write: Callable[[str], bool] = _write_directly,
+        position: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] = _never,
+        allow_stop: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         progress("Checking the playlist for Undo.")
         with _APPLY_LOCK:
@@ -442,6 +539,8 @@ class PlexPlaylistRecipes:
             entry = self.journal.entry(change_id)
             if entry is None or entry.state in {"UNDONE", "ABANDONED"}:
                 raise ValueError("This Plex playlist change has no available Undo.")
+            if entry.started.get("source") in {"recovery", "repair_backup"}:
+                raise ValueError(PLAYLIST_ADD_UNCONFIRMED.text)
             if entry.started.get("source") == "m3u":
                 raise ValueError("Use the M3U playlist Undo to check this playlist's details.")
             _, client, _ = self.service._configured_plex()
@@ -493,14 +592,31 @@ class PlexPlaylistRecipes:
                     "The playlist identity changed. Undo left the current playlist alone."
                 )
             current = client.list_playlist_items(playlist_key)
-            if not _recorded_order(entry, current):
+            keep = created and other_entries(self.journal, entry, current)
+            if not created and uncertain(entry):
+                raise ValueError(PLAYLIST_ADD_UNCONFIRMED.text)
+            if not keep and not _recorded_order(entry, current):
                 raise ValueError(
                     "The playlist has since changed. Undo left the current playlist alone."
                 )
-            before = tuple(cast("list[str]", entry.started["before_order"]))
+            before = self._backup(change_id, dict(entry.started))
             self._require_available(client, before)
             if not begin_write("Writing the playlist Undo."):
                 return _cancelled()
+            if created:
+                result = undo_created(
+                    self.journal,
+                    entry,
+                    client,
+                    playlist_key,
+                    current,
+                    keep=keep,
+                    check=lambda: self._require_target(client, playlist_key, title),
+                    server=self._server,
+                    details={"before_digest": _identity(current)},
+                )
+                self._unbind_created(entry, playlist_key)
+                return result
             self._record(
                 change_id,
                 scope,
@@ -511,12 +627,9 @@ class PlexPlaylistRecipes:
                     "delete_started": created,
                 },
             )
-            if created:
-                self._require_target(client, playlist_key, title)
-                if _identity(client.list_playlist_items(playlist_key)) != _identity(current):
-                    raise ValueError("The playlist changed. Undo left the current playlist alone.")
-                remove_verified_playlist(client, playlist_key, scope, self._server)
-            else:
+            if entry.started.get("paged") and allow_stop:
+                allow_stop()
+            try:
                 self._write(
                     client,
                     machine,
@@ -527,21 +640,23 @@ class PlexPlaylistRecipes:
                     before,
                     undo=True,
                     progress=progress,
+                    position=position,
+                    is_cancelled=is_cancelled,
                 )
-                self._require_target(client, playlist_key, title)
+            except PlaylistStopped:
+                return {"status": "stopped", "change_id": change_id}
+            self._require_target(client, playlist_key, title)
             self._record(change_id, scope, "UNDONE", {"playlist_key": playlist_key})
-            if created:
-                self._unbind_created(entry, playlist_key)
         return {"status": "undone", "change_id": change_id}
 
     @contextmanager
-    def _locked_plan(self, recipe_id: str) -> Iterator[_Plan]:
+    def _locked_plan(self, recipe_id: str, lookups: _Lookups) -> Iterator[_Plan]:
         """Rebuild Review outside the Plex lock, then recheck only the selected basis."""
         recipe = self.recipes.get(recipe_id)
         rule = recipe.data.rule
         if rule is None or not isinstance(rule.source_filter, PlaylistReviewScope):
             with _APPLY_LOCK:
-                yield self._plan(recipe_id, recipe=recipe)
+                yield self._plan(recipe_id, recipe=recipe, lookups=lookups)
             return
 
         settings, _client, _mapper = self.service._configured_plex()
@@ -560,7 +675,7 @@ class PlexPlaylistRecipes:
             )
 
         with _APPLY_LOCK:
-            plan = self._plan(recipe_id, recipe=recipe, selection=selection)
+            plan = self._plan(recipe_id, recipe=recipe, selection=selection, lookups=lookups)
             with self.service.session_factory() as session:
                 session.connection().exec_driver_sql("BEGIN")
                 current_inputs = playlist_review_inputs(session)
@@ -624,7 +739,7 @@ class PlexPlaylistRecipes:
             reason = (
                 "Read BPM, key and mood tags before this recipe can confirm every match."
                 if selection.unindexed
-                else "The recipe matches more than 500 tracks."
+                else "The recipe matches more songs than Plex can check in one list."
             )
             return _Plan(
                 recipe,
@@ -649,41 +764,92 @@ class PlexPlaylistRecipes:
         playlist = None
         playlists = client.list_static_audio_playlists()
         if key := recipe.data.playlist_key:
+            if key in PlaylistSettlements(self.service).blocked(machine, client.server_url):
+                raise ValueError(PLAYLIST_ADD_UNCONFIRMED.text)
             playlist = next(
                 (candidate for candidate in playlists if candidate.rating_key == key), None
             )
             if playlist is None:
-                raise ValueError("Choose an exact static audio playlist on this Plex server.")
-            if not settings.plex_playlist_refresh_existing and not self._owned(scope, playlist):
+                raise ValueError(
+                    f"{recipe.data.name} is no longer available in Plex. "
+                    "Choose another playlist or make a new one."
+                )
+            if (
+                not recipe.data.review_existing
+                and not settings.plex_playlist_refresh_existing
+                and not self._owned(scope, playlist)
+            ):
                 raise ValueError("Refreshing playlists created in Plex is off in Settings.")
         elif any(
             candidate.title.casefold() == recipe.data.name.casefold() for candidate in playlists
         ):
             raise ValueError("A Plex playlist already has that name. Choose it by its exact ID.")
-        if playlist is not None and (playlist.leaf_count or 0) > MAX_STATIC_PLAYLIST_ITEMS:
-            raise ValueError("The current playlist has more than 500 tracks.")
         before = client.list_playlist_items(playlist.rating_key) if playlist else ()
         if playlist is not None and playlist.leaf_count not in {None, len(before)}:
             raise PlexIntegrationError("Plex returned an incomplete or changing playlist order.")
-        validate_playlist_order(_order(before))
+        try:
+            validate_playlist_order(_order(before), recipe=True)
+        except RepeatedPlaylistTracks as error:
+            # Only repeats already in the destination can be fixed by Playlist repeats.
+            # An invalid proposed order is still refused separately below.
+            if playlist is None:
+                raise
+            return _Plan(
+                recipe,
+                client,
+                machine,
+                scope,
+                playlist,
+                before,
+                (),
+                {
+                    "status": "blocked",
+                    "reason": "Take the repeats out of this playlist first.",
+                    "playlist_key": playlist.rating_key,
+                    "name": playlist.title,
+                    "mode": "refresh",
+                    "repeated_songs": error.songs,
+                    "extra_entries": error.extras,
+                    "match_count": selection.match_count,
+                    "kept_count": 0,
+                    "unindexed": 0,
+                    **axis_coverage,
+                },
+            )
         lookups.go_on()
-        after = self._resolve(
+        resolved = self._resolve(
             client, mapper, cast("str", settings.plex_library_key), selection, scope, lookups
         )
-        validate_playlist_order(after)
+        proposed, skipped = [], []
+        after_keys = []
+        for index, (matches, row) in enumerate(zip(resolved, selection.tracks, strict=True)):
+            document: dict[str, Any] = {
+                "id": row.id,
+                "path": row.path,
+                "title": row.title,
+                "artist": row.artist,
+                "album": row.album,
+            }
+            if len(matches) != 1:
+                skipped.append({**document, "reason": "ambiguous" if matches else "missing"})
+                continue
+            key = next(iter(matches))
+            after_keys.append(key)
+            if selection.order_summary is not None:
+                document.update(selection.order_facts[index].document())
+            proposed.append({"rating_key": key, **document})
+        after = tuple(after_keys)
+        validate_playlist_order(after, recipe=True)
         status = "unchanged" if playlist is not None and after == _order(before) else "ready"
+        if skipped and not after:
+            status = "blocked"
         if status == "ready":
+            wanted = set(after)
             self._require_available(
-                client, tuple(key for key in _order(before) if key not in after)
+                client, tuple(key for key in _order(before) if key not in wanted)
             )
-        proposed = [
-            {"rating_key": key, **asdict(row)}
-            for key, row in zip(after, selection.tracks, strict=True)
-        ]
         ordering: dict[str, Any] = {}
         if selection.order_summary is not None:
-            for row, facts in zip(proposed, selection.order_facts, strict=True):
-                row.update(facts.document())
             ordering = {
                 "order_summary": asdict(selection.order_summary),
                 "omitted_tracks": selection.omitted_tracks,
@@ -717,6 +883,7 @@ class PlexPlaylistRecipes:
                     for row in before
                 ],
                 "after": proposed,
+                "skipped": skipped,
                 "match_count": selection.match_count,
                 "kept_count": len(after),
                 **ordering,
@@ -735,7 +902,41 @@ class PlexPlaylistRecipes:
         *,
         undo: bool,
         progress: Callable[[str], None],
+        position: Callable[[int, int, str], None] | None,
+        is_cancelled: Callable[[], bool],
     ) -> tuple[PlexPlaylistItem, ...]:
+        if max(len(before), len(after)) > MAX_STATIC_PLAYLIST_ITEMS:
+
+            def count(expected: int) -> None:
+                target = self._find(client, playlist.rating_key)
+                if (
+                    target is None
+                    or target.title != playlist.title
+                    or target.leaf_count != expected
+                ):
+                    raise PlexIntegrationError(
+                        "Plex did not confirm the playlist name and song count."
+                    )
+
+            def save(part: dict[str, Any]) -> None:
+                self._record(
+                    change_id,
+                    scope,
+                    "UNDO_STEP" if undo else "EDIT_STEP",
+                    {"playlist_key": playlist.rating_key, **part},
+                )
+
+            return refill(
+                client,
+                playlist.rating_key,
+                machine,
+                before,
+                after,
+                record=save,
+                check_count=count,
+                position=position,
+                cancelled=is_cancelled,
+            )
         edit_number = 0
 
         def intent(edit: PlaylistEdit) -> None:
@@ -750,12 +951,33 @@ class PlexPlaylistRecipes:
                 {
                     "playlist_key": playlist.rating_key,
                     "before_digest": _identity(edit.before),
-                    "after_digest": _identity(edit.expected),
-                    "new_tail": edit.kind == "add",
+                    **(
+                        {"adding": [edit.rating_key]}
+                        if edit.kind == "add"
+                        else {
+                            "after_digest": _identity(
+                                tuple(row for row in edit.expected if not isinstance(row, str))
+                            )
+                        }
+                    ),
                 },
             )
 
-        return edit_static_playlist(client, playlist.rating_key, machine, before, after, intent)
+        def received(edit: PlaylistEdit, items: Items) -> None:
+            self._record(
+                change_id,
+                scope,
+                "UNDO_STEP" if undo else "EDIT_STEP",
+                {
+                    "playlist_key": playlist.rating_key,
+                    "after_digest": _identity(items),
+                    "added": identities(items[len(edit.before) :]),
+                },
+            )
+
+        return edit_static_playlist(
+            client, playlist.rating_key, machine, before, after, intent, observed=received
+        )
 
     def _record(self, identifier: str, scope: str, state: str, details: dict[str, Any]) -> None:
         try:
@@ -832,8 +1054,14 @@ class PlexPlaylistRecipes:
         selection: PlaylistSelection,
         scope: str,
         lookups: _Lookups,
-    ) -> tuple[str, ...]:
-        paths = {mapper.to_plex(row.path): row.title for row in selection.tracks}
+    ) -> tuple[frozenset[str], ...]:
+        paths: dict[str, str] = {}
+        for index, row in enumerate(selection.tracks):
+            if index % 250 == 0:
+                lookups.go_on()
+            paths[mapper.to_plex(row.path)] = row.title
+        if len(paths) != len(selection.tracks):
+            raise ValueError("Two Library tracks map to the same Plex path.")
         if not paths:
             return ()
         kept, position = lookups.kept or PlexTrackKeys(), lookups.position
@@ -841,51 +1069,61 @@ class PlexPlaylistRecipes:
         found = {path: kept.get((scope, library, *plex_path_match_key(path))) for path in paths}
         asked = {path: title for path, title in paths.items() if found[path] is None}
         if asked:
-            if lookups.before is not None:
+            whole = len(asked) > 500 and hasattr(client, "iter_track_plays")
+            if not whole and lookups.before is not None:
                 # One request asks for a whole folder, so an album's songs count once.
                 lookups.before(len({PurePosixPath(path).parent for path in asked}))
             candidates: dict[tuple[str, ...], set[str]] = defaultdict(set)
-            for row in client.list_tracks_for_paths(
-                library,
-                path_titles=asked,
-                allow_catalog_fallback=False,
-                is_cancelled=lookups.is_cancelled,
-                progress=None
-                if position is None
-                else lambda *at: position(at[0], at[1] or 0, note),
-            ):
-                for path in row.file_paths or (row.file_path,):
-                    candidates[plex_path_match_key(path)].add(row.rating_key)
+            ambiguous: set[str] = set()
+            if whole:
+                for page in client.iter_track_plays(
+                    library,
+                    verify_paths=True,
+                    is_cancelled=lookups.is_cancelled,
+                    page_progress=None
+                    if position is None
+                    else lambda done, total: position(done, total, note),
+                ):
+                    for song in page:
+                        for path in song.file_paths:
+                            candidates[plex_path_match_key(path)].add(song.rating_key)
+            else:
+                for track in client.list_tracks_for_paths(
+                    library,
+                    path_titles=asked,
+                    allow_catalog_fallback=False,
+                    ambiguous=ambiguous,
+                    is_cancelled=lookups.is_cancelled,
+                    progress=None
+                    if position is None
+                    else lambda *at: position(at[0], at[1] or 0, note),
+                ):
+                    for path in track.file_paths or (track.file_path,):
+                        candidates[plex_path_match_key(path)].add(track.rating_key)
             stopped = lookups.is_cancelled()
             for path in asked:
                 key = plex_path_match_key(path)
-                found[path] = answer = frozenset(candidates.get(key, ()))
+                found[path] = answer = frozenset(
+                    {"ambiguous", "multiple"} if path in ambiguous else candidates.get(key, ())
+                )
                 if answer or not stopped:
                     # A stopped lookup says nothing about the files it did not find.
                     kept.keep((scope, library, *key), answer)
             if stopped:
                 raise _Stopped
-        chosen: list[str] = []
-        for path in paths:
-            matches = found[path] or frozenset()
-            if len(matches) != 1:
-                raise ValueError(
-                    "A playlist track has no single exact Plex path match. Sync and preview again."
-                )
-            chosen.append(next(iter(matches)))
-        if len(chosen) != len(selection.tracks):
-            raise ValueError("Two Library tracks map to the same Plex path.")
-        return tuple(chosen)
+        return tuple(found[path] or frozenset() for path in paths)
 
     @staticmethod
     def _require_available(client: PlexClient, keys: tuple[str, ...]) -> None:
-        if keys and {row.rating_key for row in client.list_tracks_by_rating_keys(keys)} != set(
-            keys
-        ):
-            raise ValueError("An existing playlist track cannot be read for verified Undo.")
+        for start in range(0, len(keys), 1000):
+            part = keys[start : start + 1000]
+            if {row.rating_key for row in client.list_tracks_by_rating_keys(part)} != set(part):
+                raise ValueError("An existing playlist track cannot be read for verified Undo.")
 
 
 def _recorded_order(entry: JournalEntry, current: tuple[PlexPlaylistItem, ...]) -> bool:
+    if "offset" in entry.outcome:
+        return recorded_page(entry.outcome, current)
     before = _identity(current)
     if entry.state == "CREATED":
         return not current
@@ -894,7 +1132,4 @@ def _recorded_order(entry: JournalEntry, current: tuple[PlexPlaylistItem, ...]) 
         return isinstance(expected, str) and before == expected
     if before == entry.outcome.get("before_digest"):
         return True
-    return (
-        isinstance(expected, str)
-        and _identity(current, new_tail=entry.outcome.get("new_tail") is True) == expected
-    )
+    return isinstance(expected, str) and before == expected

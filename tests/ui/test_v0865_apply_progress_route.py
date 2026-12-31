@@ -75,7 +75,12 @@ def test_apply_activity_never_repeats_running_status_under_the_decisions(
         result = page.review_action_status.text()
         window.close()
     assert initial == footer == "Earlier Apply completed"
-    assert "Applying" in progress
+    if preflight:
+        assert "Checking approved songs" in progress
+        assert controller.preflight_job.label == "Checking approved songs"
+        assert "Applying" not in progress
+    else:
+        assert "Applying" in progress
     assert result
 
 
@@ -89,6 +94,11 @@ def test_server_running_progress_leaves_the_last_review_result_visible(
     page.review_action_status.setText("Earlier Apply completed")
     monkeypatch.setattr(server._task, "start", lambda *_args: None)
     try:
+        server._running("Song.mp3", title="Checking approved songs")
+        assert server.job.label == page.review_progress.title == "Checking approved songs"
+        server._running("Writing tags", title="Applying Review changes")
+        assert server.job.label == page.review_progress.title == "Applying Review changes"
+        server._settled("Earlier Apply completed")
         server.undo("review.undo", "operation", (tmp_path / "Song.mp3",), cast("LeaseHolder", None))
         assert page.review_action_status.text() == "Earlier Apply completed"
         server._progress("undo", 1, 2, "Restoring Song.mp3")

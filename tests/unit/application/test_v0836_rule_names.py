@@ -59,6 +59,7 @@ _UNCODED_TIER_ENTRIES = frozenset(
         "Tag preservation",
         "Real release",
         "Catalog genre",
+        "Artist names in your alphabet",
     }
 )
 _KNOWN_CODES = frozenset(
@@ -299,9 +300,10 @@ def engine() -> Iterator[Engine]:
             text(
                 "CREATE TABLE inventory_records (id INTEGER PRIMARY KEY, path TEXT, "
                 "normalized_path TEXT, title TEXT, album TEXT, album_artist TEXT, artist TEXT, "
-                "disc_number INTEGER, track_number INTEGER, status TEXT)"
+                "disc_number INTEGER, track_number INTEGER, status TEXT, filename TEXT)"
             )
         )
+        connection.execute(text("CREATE TABLE scan_roots (path TEXT, recursive BOOLEAN)"))
         connection.execute(
             text("CREATE TABLE tranche_jobs (tranche_id TEXT PRIMARY KEY, name TEXT, status TEXT)")
         )
@@ -324,13 +326,14 @@ def test_a_title_repeat_result_names_its_setting_and_rule(engine: Engine) -> Non
                 text(
                     "INSERT INTO inventory_records VALUES (:id, :path, :normalized, "
                     "'Saint Stephen', 'Cornell 1977-05-08', 'Grateful Dead', 'Grateful Dead', 1, "
-                    ":track, 'identified')"
+                    ":track, 'identified', :filename)"
                 ),
                 {
                     "id": number,
                     "path": path,
                     "normalized": normalize_path(Path(path)),
                     "track": track,
+                    "filename": Path(path).name,
                 },
             )
     factory = sessionmaker(engine)

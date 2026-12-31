@@ -62,6 +62,7 @@ from beatneat.application.worker_reads import (
     slice_processes,
     worker_database,
 )
+from beatneat.application.write_history_progress import history_poll, history_row, reading_history
 from beatneat.audio import tag_preservation
 from beatneat.audio.credit_values import PRODUCER_ROLE, is_role, replace_role_entries
 from beatneat.audio.formats import media_format_for_path
@@ -441,7 +442,7 @@ def load_write_journal(
             return parallel
     journal = WriteJournal()
     writes: list[JournalWrite] = []
-    with session_factory() as session:
+    with session_factory() as session, reading_history(session):
         undone = _undone(session, "file_transaction_events", "file_undo")
         undone_covers = _undone(session, "artwork_transaction_events", "artwork_undo")
         journal.undone = len(undone) + len(undone_covers)
@@ -460,6 +461,7 @@ def load_write_journal(
             # 0.8.34 (part SB): a whole-journal read (290,000 documents on production, each
             # decompressed and parsed) leaves the GIL to a busy GUI thread between rows.
             pause_for_gui()
+            history_row()
             state = _before_state(payload_document)
             if state is not None:
                 states[str(operation_id)] = state
@@ -472,6 +474,7 @@ def load_write_journal(
             )
         ):
             pause_for_gui()
+            history_row()
             operation = str(operation_id)
             journal.writes_read += 1
             if operation in undone or operation in seen:
@@ -489,6 +492,7 @@ def load_write_journal(
             )
         ):
             pause_for_gui()
+            history_row()
             operation = str(operation_id)
             if operation in undone_covers or operation in seen:
                 continue
@@ -501,6 +505,7 @@ def load_write_journal(
     journal.roots = _mapped_drive_roots()
     for write in writes:
         pause_for_gui()
+        history_row()
         journal.by_target.setdefault(path_key(write.target, journal.roots), []).append(write)
     return journal
 
@@ -566,7 +571,7 @@ def _load_write_journal_in_workers(
 ) -> WriteJournal | None:
     """``load_write_journal`` with the decoding in worker processes; None: read it here."""
 
-    with session_factory() as session:
+    with session_factory() as session, reading_history(session):
         undone = _undone(session, "file_transaction_events", "file_undo")
         undone_covers = _undone(session, "artwork_transaction_events", "artwork_undo")
         file_low, file_high, file_rows = session.execute(
@@ -609,6 +614,7 @@ def _load_write_journal_in_workers(
             chunk_size=1,
             minimum_items=2,
             pause=pause_for_gui,
+            should_stop=history_poll,
         ),
         strict=True,
     ):
@@ -616,6 +622,7 @@ def _load_write_journal_in_workers(
         cover = task[0] == "cover"
         for operation, write, key in rows:
             pause_for_gui()
+            history_row()
             if not cover:
                 journal.writes_read += 1
             if operation in (undone_covers if cover else undone) or operation in seen:
@@ -626,6 +633,7 @@ def _load_write_journal_in_workers(
             keyed.append((write, key))
     for write, _key in keyed:
         pause_for_gui()
+        history_row()
         state = None if write.kind == "cover" else states.get(write.operation_id)
         if state is not None:
             # The write came over from its worker a moment ago and nothing else holds it yet: its
@@ -634,6 +642,7 @@ def _load_write_journal_in_workers(
     sort_pausing(keyed, lambda pair: _write_order(pair[0]))
     for write, key in keyed:
         pause_for_gui()
+        history_row()
         journal.by_target.setdefault(key, []).append(write)
     return journal
 
@@ -705,6 +714,75 @@ _COVER_PATHS: Final = (
     + _COVER_COMMITS
     + " ORDER BY sequence"
 )
+
+
+# What a write did to its file's bytes, as one JSON array (each payload is unpacked once).
+_FILE_SIZES: Final = _VALID.replace(
+    "'{}'",
+    "'$.before.size_bytes', '$.before.sha256_hex', '$.after.size_bytes', "
+    "'$.after.sha256_hex', '$.after.modified_time_ns'",
+)
+_COVER_SIZES: Final = _VALID.replace(
+    "'{}'",
+    "'$.before.size_bytes', '$.before.sha256', '$.after.size_bytes', "
+    "'$.after.sha256', '$.after.modified_time_ns'",
+)
+
+type WriteSizes = tuple[str, str, int, int, str | None, int | None, str | None, int | None]
+
+
+@pausing_sql_reads
+def read_write_sizes(
+    session_factory: sessionmaker[Session],
+    index: JournalIndex,
+    operations: Sequence[str] | None = None,
+) -> dict[str, WriteSizes]:
+    """For each write of both journals (or only of ``operations``) its time, kind, sequence, and
+    its file's size and SHA-256 before and after it, with the date after it (0.9.10). Undone
+    writes are left out. No tags are read."""
+
+    found: dict[str, WriteSizes] = {}
+    for kind, commits, sizes, undone in (
+        ("metadata", _FILE_COMMITS, _FILE_SIZES, index.undone),
+        ("cover", _COVER_COMMITS, _COVER_SIZES, index.undone_covers),
+    ):
+        wanted = (
+            None
+            if operations is None
+            else [item for item in operations if (item in index.covers) == (kind == "cover")]
+        )
+        for batch in (None,) if wanted is None else _batches(wanted):
+            marks = "" if batch is None else ", ".join("?" * len(batch))
+            with session_factory() as session:
+                cursor = session.connection().connection.cursor()
+                try:
+                    cursor.execute(
+                        f"SELECT operation_id, sequence, occurred_at, {sizes} "  # nosec B608 # fixed JSON paths and clause, bound ids
+                        + commits
+                        + (f" AND operation_id IN ({marks})" if marks else "")
+                        + " ORDER BY sequence",
+                        batch or [],
+                    )
+                    while rows := cursor.fetchmany(_BATCH):
+                        for operation_id, sequence, occurred_at, document in rows:
+                            pause_for_gui()
+                            operation = str(operation_id)
+                            if operation in undone or operation in found or document is None:
+                                continue
+                            before, before_sha, after, after_sha, modified = json.loads(document)
+                            found[operation] = (
+                                str(occurred_at),
+                                kind,
+                                int(sequence),
+                                -1 if before is None else int(before),
+                                before_sha or None,
+                                after,
+                                after_sha or None,
+                                modified,
+                            )
+                finally:
+                    cursor.close()
+    return found
 
 
 @pausing_sql_reads
@@ -1680,7 +1758,7 @@ def credit_files(
         keys = [key for key in keys if key.startswith(below)]
     table = InventoryRecordModel.__table__
     found: list[AuditedFile] = []
-    with session_factory() as session:
+    with session_factory() as session, reading_history(session):
         for start in range(0, len(keys), _BATCH):
             batch = keys[start : start + _BATCH]
             for row in session.execute(
@@ -1695,6 +1773,7 @@ def credit_files(
                 ).where(table.c.normalized_path.in_(batch))
             ):
                 pause_for_gui()
+                history_row()
                 if row.status in UNUSABLE_STATES:
                     if left_out is not None:
                         left_out.add(row.path, row.status, row.error_message)
@@ -1725,9 +1804,10 @@ def inventory_paths_by_size(
     if len(wanted) <= _BATCH:
         query = query.where(table.c.size_bytes.in_(sorted(wanted)))
     found: dict[int, list[str]] = {}
-    with session_factory() as session:
+    with session_factory() as session, reading_history(session):
         for path, size in session.execute(query):
             pause_for_gui()
+            history_row()
             if size in wanted:
                 found.setdefault(int(size), []).append(str(path))
     return found

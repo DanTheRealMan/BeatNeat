@@ -7,12 +7,7 @@ redémarrage.
   **Approuvé · Pochette uniquement** si aucun tag ne change.
 - Lorsque vous sélectionnez à nouveau la ligne, la pochette enregistrée s’affiche comme approuvée,
   avec sa taille.
-- Lorsque la commande Appliquer demande confirmation, elle indique la pochette enregistrée qu’elle peut écrire.
-  Que vous appliquiez les modifications individuellement, par lots ou en file d’attente, cette
-  pochette peut être écrite après les tags, y compris via le serveur ou le navigateur. Avec
-  l’option **Sauvegarde complète du fichier · Recommandé** (par défaut), vous pouvez annuler l’écriture de la
-  pochette dans Activité. Si la commande Appliquer supprime un champ, BeatNeat conserve la
-  sauvegarde de la pochette enregistrée pour ce morceau, même avec l’option **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**.
+- À la confirmation, Appliquer indique la pochette enregistrée qui peut être écrite. L’écriture se fait après les tags, pour un morceau, un lot ou une opération en attente, y compris via le serveur ou le navigateur. Dans les deux modes de sauvegarde, BeatNeat garde deux copies vérifiées du morceau. L’annulation utilise la copie précédant le changement de pochette, puis l’original antérieur aux modifications des tags.
 - Les pochettes sont écrites à la fin de l’application des modifications, même pendant la mise
   à jour de Plex, une recherche ou la recherche d’autres pochettes. Si la recherche ou le
   traitement de la bibliothèque lit un morceau à ce moment précis, ce morceau attend la fin de la
@@ -35,19 +30,8 @@ redémarrage.
   qui compte. Si elle est cochée, la pochette enregistrée est retirée et le fichier garde la sienne.
 - Si un fichier a disparu ou a changé depuis l’application des modifications, il ne reçoit pas la
   pochette. La ligne d’état en indique la raison et les autres pochettes sont écrites.
-- Si les sauvegardes ont été conservées, BeatNeat vérifie le fichier lors de l’annulation et
-  restaure la pochette, les tags et le nom de fichier précédents. Utilisez **Annuler la dernière
-  modification de tags ou
-  de chemin** tant que la fenêtre reste ouverte, ou **Annuler la modification…** dans Activité
-  après un redémarrage. Pour un lot dont toutes les sauvegardes ont été conservées, utilisez le
-  bouton d’annulation sur la ligne du lot dans Activité. S’il y a plusieurs modifications,
-  le bouton **Annuler les N modifications…** en indique le nombre. Avant de retirer la première pochette
-  enregistrée, BeatNeat vérifie les fichiers et les sauvegardes de tous les morceaux. Si un
-  changement survient après ces contrôles et que l’annulation s’interrompt, le message indique les
-  morceaux dont la pochette a déjà été restaurée.
-  La pochette enregistrée reste disponible. Elle ne sera utilisée que si vous la sélectionnez
-  lors d’une nouvelle approbation. La ligne indique **Annulé · pochette conservée** ou **Annulé**
-  en l’absence de pochette enregistrée.
+- Si les sauvegardes ont été conservées, BeatNeat vérifie le fichier lors de l’annulation et restaure la pochette, les tags et le nom de fichier précédents. Utilisez **Annuler la dernière modification de tags ou de chemin** tant que la fenêtre reste ouverte, ou **Annuler la modification…** dans Activité après un redémarrage. Pour un lot dont toutes les sauvegardes ont été conservées, utilisez le bouton d’annulation sur la ligne du lot dans Activité. S’il y a plusieurs modifications, le bouton **Annuler les N modifications…** en indique le nombre. Avant de retirer la première pochette enregistrée, BeatNeat vérifie les fichiers et les sauvegardes de tous les morceaux. Si un changement survient après ces contrôles et que l’annulation s’interrompt, le message indique les morceaux dont la pochette a déjà été restaurée. La pochette enregistrée reste disponible. Elle ne sera utilisée que si vous la sélectionnez lors d’une nouvelle approbation. La ligne indique **Modification annulée à 14:05 · pochette conservée** ou **Modification annulée à 14:05** en l’absence de pochette enregistrée.
+  La colonne Fiabilité affiche aussi **Modification annulée** à côté du score.
 - **Annuler la décision** retire la pochette enregistrée en même temps que l’approbation. Une
   nouvelle approbation avec la case **Conserver cette pochette** cochée retire aussi cette pochette.
 - Si seul l’aperçu de la pochette a été chargé, la commande Approuver enregistre les tags

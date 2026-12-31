@@ -21,6 +21,7 @@ from beatneat.automation.mcp_server import create_mcp_server
 from beatneat.automation.service import AutomationService
 from beatneat.cli import main
 from beatneat.db.identification_repository import IdentificationWorkRepository
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
 
 pytestmark = pytest.mark.allow_loopback
@@ -31,7 +32,7 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 @pytest.fixture
 def service(tmp_path: Path) -> Iterator[AutomationService]:
-    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-assistant-reads")
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-Assistant-reads")
     opened = AutomationService.open(seeded.app_paths)
     try:
         yield opened
@@ -67,7 +68,7 @@ def _add_tracks(service: AutomationService, rows: list[dict[str, Any]]) -> None:
             )
             name = f"Added {index}.mp3"
             copy.path = str(root / name)
-            copy.normalized_path = str(root / name).casefold()
+            copy.normalized_path = normalize_path(copy.path)
             copy.filename = name
             copy.current_fingerprint_id = None
             for key, value in values.items():

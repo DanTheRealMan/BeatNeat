@@ -7,6 +7,7 @@ import json
 import stat
 from dataclasses import dataclass, replace
 from datetime import UTC
+from itertools import batched
 from pathlib import Path
 from typing import Final
 
@@ -120,16 +121,65 @@ def _current_move(
     )
 
 
+def _library_roots(session: Session) -> tuple[ScanRoot, ...]:
+    return tuple(
+        ScanRoot(row.path.absolute(), row.recursive)
+        for row in RootRepository(session).list_roots()
+        if row.available
+    )
+
+
+def _verified_target(target: Path, size: int, modified: int) -> bool:
+    try:
+        _assert_no_reparse_components(target)
+        info = target.lstat()
+    except (OSError, MetadataMutationError):
+        return False
+    return stat.S_ISREG(info.st_mode) and (info.st_size, info.st_mtime_ns) == (size, modified)
+
+
+_MOVE_REASONS = ("apply", "filename_rename", "superseded_row")
+
+
+def moved_songs(session: Session, missing: set[str]) -> dict[str, set[str]]:
+    """All current matches for Clean. Even an ambiguous move must hold back removal."""
+    roots = _library_roots(session)
+    if not roots or not missing:
+        return {}
+    track, history = InventoryRecordModel, inventory_path_history.c
+    paths = {normalize_path(Path(path)): path for path in missing}
+    found: dict[str, set[str]] = {}
+    for batch in batched(paths, 500):
+        matches = session.execute(
+            select(history.normalized_path, track.path, track.size_bytes, track.modified_time_ns)
+            .select_from(
+                inventory_path_history.join(track, history.inventory_record_id == track.id)
+            )
+            .where(
+                history.normalized_path.in_(batch),
+                history.reason.in_(_MOVE_REASONS),
+                track.status != "unavailable",
+                track.normalized_path != history.normalized_path,
+            )
+            .distinct()
+        )
+        for key, current, size, modified in matches:
+            target = Path(current)
+            if (
+                target.is_absolute()
+                and _in_library(target, roots)
+                and _verified_target(target, size, modified)
+            ):
+                found.setdefault(paths[key], set()).add(current)
+    return found
+
+
 def _previous_song(
     session: Session, path: Path, roots: tuple[ScanRoot, ...], *, renamed_only: bool
 ) -> tuple[_Move | None, str]:
     track = InventoryRecordModel
     key = normalize_path(path)
-    reasons = (
-        ("apply", "filename_rename")
-        if renamed_only
-        else ("apply", "filename_rename", "superseded_row")
-    )
+    reasons = ("apply", "filename_rename") if renamed_only else _MOVE_REASONS
     history = inventory_path_history.c
     matches = session.execute(
         select(
@@ -159,12 +209,7 @@ def _previous_song(
     target = Path(current)
     if not target.is_absolute() or not _in_library(target, roots):
         return None, f"The current location of {path.name} is outside the library."
-    try:
-        _assert_no_reparse_components(target)
-        info = target.lstat()
-    except (OSError, MetadataMutationError):
-        return None, f"The current location of {path.name} could not be verified."
-    if not stat.S_ISREG(info.st_mode) or (info.st_size, info.st_mtime_ns) != (size, modified):
+    if not _verified_target(target, size, modified):
         return None, f"The current location of {path.name} changed or is outside the library."
     return _Move(identifier, target, size, modified, _utc_epoch_ns(left.replace(tzinfo=UTC))), ""
 
@@ -219,11 +264,7 @@ def preview_kodi_playlist_repair(
         not_read(path, "Kodi smart playlists (XSP) are unsupported. Edit their rules in Kodi.")
 
     with factory() as session:
-        roots = tuple(
-            ScanRoot(row.path.absolute(), row.recursive)
-            for row in RootRepository(session).list_roots()
-            if row.available
-        )
+        roots = _library_roots(session)
         for number, path in enumerate(listing.playlists):
             if path in held:
                 continue

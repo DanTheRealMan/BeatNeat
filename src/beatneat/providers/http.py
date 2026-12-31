@@ -14,6 +14,7 @@ from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from functools import partial
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
@@ -32,6 +33,7 @@ from urllib.request import (
     build_opener,
 )
 
+from beatneat import work_wait
 from beatneat.providers.credential_health import KEYED_PROVIDERS, CredentialWatch
 
 # The longest request URL the transport sends, for every provider. Public since 0.8.64 (bus
@@ -44,6 +46,10 @@ _MAXIMUM_PROVIDER_URL_LENGTH = MAXIMUM_PROVIDER_URL_LENGTH
 # times out into a 503), and the longest wait before one busy retry.
 _BUSY_STATUSES = frozenset({503, 504})
 _BUSY_MAXIMUM_DELAY = 30.0
+# 0.9.10: how long the next requests wait for a service that named a wait (``Retry-After``). A
+# longer one is not sat out: every job is told that the service pauses, and asks later.
+_LONGEST_HELD_WAIT = 8.0
+_LONGEST_ASKED_WAIT = 86_400.0
 _MAXIMUM_REQUEST_BODY_BYTES = 1_000_000
 _MAXIMUM_REQUEST_HEADER_BYTES = 32_768
 _MAXIMUM_REQUEST_HEADER_COUNT = 64
@@ -55,6 +61,8 @@ type ProviderFailureKind = Literal[
     "http",
     "policy",
     "cancelled",
+    # 0.9.10: held back on this computer (``providers/outgoing``): its switch in Settings is off.
+    "not_sent",
 ]
 # 0.8.x (unreleased): what a keyed provider's refusal means, read from its status and, for a
 # provider that says so in its error document (AcoustID's ``{"code": 4, "message": "invalid API
@@ -280,9 +288,12 @@ class RateLimiter:
         requests_per_second: float,
         clock: Clock | None = None,
         wall_clock: Callable[[], datetime] | None = None,
+        within: RateLimiter | None = None,
     ) -> None:
         if not math.isfinite(requests_per_second) or requests_per_second <= 0:
             raise ValueError("Requests per second must be a positive finite value.")
+        # 0.9.10: the service's whole pace, which this slower one is a part of.
+        self.within = within
         self._minimum_interval = 1.0 / requests_per_second
         self._requests_per_second = requests_per_second
         self._clock = clock or SystemClock()
@@ -300,6 +311,8 @@ class RateLimiter:
         self._slowed_until: float | None = None
         self._service_unavailable_count = 0
         self._counted_service_unavailable_count = 0
+        # 0.9.10: no request before this moment: the service asked for a wait.
+        self._held_until: float | None = None
 
     @property
     def requests_per_second(self) -> float:
@@ -353,6 +366,25 @@ class RateLimiter:
                 self._counted_service_unavailable_count += 1
             return already_slowed
 
+    def hold(self, seconds: float) -> None:
+        """0.9.10: the service named a wait (``Retry-After``): nobody asks it before."""
+
+        with self._lock:
+            until = self._clock.monotonic() + seconds
+            self._held_until = max(until, self._held_until or until)
+        if self.within is not None:
+            self.within.hold(seconds)
+
+    def _wait_out_hold(self, is_cancelled: Callable[[], bool] | None) -> None:
+        with self._lock:
+            remaining = (self._held_until or 0.0) - self._clock.monotonic()
+            if self._held_until is None or remaining <= 0:
+                self._held_until = None
+                return
+        if remaining > _LONGEST_HELD_WAIT:
+            raise _in_cooldown("Provider")
+        _interruptible_sleep(self._clock, remaining, is_cancelled)
+
     def _slow_down_statistics_locked(self) -> dict[str, object]:
         now = self._clock.monotonic()
         rate = self._current_rate_locked(now)
@@ -391,7 +423,10 @@ class RateLimiter:
                     remaining = interval - (now - self._last_request_at)
                     if remaining > 0:
                         _interruptible_sleep(self._clock, remaining, is_cancelled)
-                        now = self._clock.monotonic()
+                self._wait_out_hold(is_cancelled)
+                if self.within is not None:
+                    self.within.acquire(is_cancelled=is_cancelled)
+                now = self._clock.monotonic()
             except BaseException:
                 with self._turn:
                     self._busy = False
@@ -639,6 +674,8 @@ def provider_http_error_summary(
         )
     elif error.failure_kind == "cancelled":
         detail = "was cancelled"
+    elif error.failure_kind == "not_sent":
+        detail = f"was not sent: {str(error).rstrip('.')}"
     else:
         detail = "was rejected by provider request policy"
     return f"{provider_name} {operation_name} {detail} [{error.failure_kind}]"
@@ -646,6 +683,15 @@ def provider_http_error_summary(
 
 class ProviderResponseError(RuntimeError):
     """The provider's response could not be used."""
+
+
+def _in_cooldown(provider: str) -> ProviderHttpError:
+    return ProviderHttpError(
+        f"{provider} is in a shared temporary cooldown.",
+        status=None,
+        retryable=True,
+        failure_kind="circuit_breaker",
+    )
 
 
 class ProviderResponseSizeError(ProviderResponseError):
@@ -710,6 +756,11 @@ class ProviderCircuitBreaker:
         # separate streak lets repeated failed half-open probes shed a provider's long tail while
         # preserving ``open_count`` as a process-lifetime metric.
         self._outage_open_count = 1 if restored_cooldown > 0 else 0
+        # 0.9.10: the end of a wait the service itself named (:meth:`hold`). A restored cooldown
+        # longer than the policy's longest can only be one.
+        self._held_until: float | None = (
+            self._open_until if restored_cooldown > self._policy.maximum_cooldown_seconds else None
+        )
 
     @property
     def policy(self) -> CircuitBreakerPolicy:
@@ -742,17 +793,30 @@ class ProviderCircuitBreaker:
 
         with self._lock:
             now = self._clock.monotonic()
+            if self._held_locked(now) > 0:
+                self._short_circuited_count += 1
+                raise _in_cooldown(self._provider)
             if self._open_until is not None:
                 if now < self._open_until or self._probe_in_flight:
                     self._short_circuited_count += 1
-                    raise ProviderHttpError(
-                        f"{self._provider} is in a shared temporary cooldown.",
-                        status=None,
-                        retryable=True,
-                        failure_kind="circuit_breaker",
-                    )
+                    raise _in_cooldown(self._provider)
                 self._probe_in_flight = True
             self._permitted_count += 1
+
+    def _held_locked(self, now: float) -> float:
+        return 0.0 if self._held_until is None else max(0.0, self._held_until - now)
+
+    def hold(self, seconds: float) -> None:
+        """0.9.10: the service named a wait (``Retry-After``): no job asks it before, whatever
+        the policy's longest cooldown is, and not after a restart either."""
+
+        with self._lock:
+            now = self._clock.monotonic()
+            if seconds <= self._held_locked(now):
+                return
+            self._held_until = now + seconds
+        if self._persistence is not None:
+            self._persistence.record_open(seconds)
 
     def record_success(self) -> None:
         """Close the circuit after any successful provider response."""
@@ -760,9 +824,10 @@ class ProviderCircuitBreaker:
         close_persistent_cooldown = False
         with self._lock:
             self._success_count += 1
-            close_persistent_cooldown = bool(
-                self._open_until is not None or self._consecutive_failures
-            )
+            # A request that was under way when the service named a wait does not end the wait.
+            close_persistent_cooldown = (
+                self._open_until is not None or self._consecutive_failures > 0
+            ) and not self._held_locked(self._clock.monotonic())
             self._consecutive_failures = 0
             self._open_until = None
             self._probe_in_flight = False
@@ -773,12 +838,19 @@ class ProviderCircuitBreaker:
     def record_failure(self, error: ProviderHttpError) -> None:
         """Open only for retryable transport/status failures."""
 
+        if error.retryable:
+            self.record_refusal()
+        else:
+            self.record_neutral()
+
+    def record_refusal(self) -> None:
+        """Count one failure of the service, or (0.9.10) one refusal: HTTP 403, or a web page
+        in place of data. Several in a row pause it for every job."""
+
         opened = False
         cooldown_seconds = self._policy.cooldown_seconds
         with self._lock:
             self._probe_in_flight = False
-            if not error.retryable:
-                return
             self._retryable_failure_count += 1
             self._consecutive_failures += 1
             if (
@@ -790,7 +862,9 @@ class ProviderCircuitBreaker:
                     self._policy.maximum_cooldown_seconds,
                     self._policy.cooldown_seconds * (2 ** (self._outage_open_count - 1)),
                 )
-                self._open_until = self._clock.monotonic() + cooldown_seconds
+                now = self._clock.monotonic()
+                self._open_until = now + cooldown_seconds
+                cooldown_seconds = max(cooldown_seconds, self._held_locked(now))
                 self._open_count += 1
                 opened = True
         if opened and self._persistence is not None:
@@ -807,7 +881,7 @@ class ProviderCircuitBreaker:
 
         with self._lock:
             now = self._clock.monotonic()
-            remaining = max(0.0, (self._open_until or now) - now)
+            remaining = max(0.0, (self._open_until or now) - now, self._held_locked(now))
             return {
                 "provider": self._provider,
                 "state": "open" if remaining > 0 else "closed",
@@ -1391,6 +1465,9 @@ class UrllibTransport:
             raise ValueError("A pinned certificate belongs to one configured server.")
         self._maximum_body_bytes = maximum_body_bytes
         self._redirect_policy = redirect_policy
+        # 0.9.10: asked before each redirect is followed (``providers/outgoing``: the service's
+        # switch may have been turned off since the first request).
+        self.before_redirect: Callable[[], None] | None = None
         self._address_resolver = address_resolver or _resolve_addresses
         self._mirror = mirror
         handler = _RejectRedirectHandler() if redirect_policy is None else _CaptureRedirectHandler()
@@ -1580,6 +1657,8 @@ class UrllibTransport:
                                 for key, value in current_headers.items()
                                 if key.casefold() in redirect_headers
                             }
+                        if self.before_redirect is not None:
+                            self.before_redirect()
                         current_url = target
                         continue
                     limit = (
@@ -1694,7 +1773,11 @@ class JsonHttpClient:
         credential_watch: CredentialWatch | None = None,
         busy_retries: int = 0,
         busy_retry_seconds: float = 2.0,
+        ask_through: Callable[[Callable[[], dict[str, object]]], dict[str, object]] | None = None,
     ) -> None:
+        # 0.9.10: what each JSON request goes through before the breaker (a provider's
+        # ``presence.ask``, which holds requests to a service that has stopped answering).
+        self._ask_through = ask_through
         # 0.8.x (unreleased): how often a busy answer (HTTP 503 or 504) is asked again, with a
         # wait from ``busy_retry_seconds`` doubling, before it counts toward the cooldown.
         if busy_retries < 0 or not math.isfinite(busy_retry_seconds) or busy_retry_seconds < 0:
@@ -1714,6 +1797,9 @@ class JsonHttpClient:
         self._error_reason = error_reason
         self._mirror = mirror
         self._transport = transport
+        # 0.9.10: a transport with a switch (``providers/outgoing``) refuses before the wait for a
+        # slot, and once more right before it sends.
+        self._may_send: Callable[[], None] | None = getattr(transport, "check", None)
         self._rate_limiter = rate_limiter
         self._retry_policy = retry_policy or RetryPolicy()
         self._clock = clock or SystemClock()
@@ -1766,9 +1852,12 @@ class JsonHttpClient:
     def _request_json_uncoalesced(self, request: HttpRequest) -> dict[str, object]:
         """Execute the one owner request selected by the optional single-flight boundary."""
 
-        return self._request_uncoalesced(
-            request, lambda response: _decode_json_object(response.body)
-        )
+        def send() -> dict[str, object]:
+            return self._request_uncoalesced(
+                request, lambda response: _decode_json_object(response.body)
+            )
+
+        return send() if self._ask_through is None else self._ask_through(send)
 
     def _request_uncoalesced[T](
         self, request: HttpRequest, decode: Callable[[HttpResponse], T]
@@ -1792,13 +1881,32 @@ class JsonHttpClient:
             while attempt < self._retry_policy.max_attempts:
                 attempt += 1
                 _raise_if_cancelled(request.is_cancelled)
+                if self._may_send is not None:
+                    self._may_send()
                 if self._circuit_breaker is not None:
                     self._circuit_breaker.before_request()
                 response: HttpResponse | None = None
-                self._rate_limiter.acquire(is_cancelled=request.is_cancelled)
+                try:
+                    wait_reason = (
+                        work_wait.MUSICBRAINZ
+                        if request.url.startswith("https://musicbrainz.org/")
+                        else work_wait.LIMIT
+                    )
+                    with work_wait.waiting(wait_reason):
+                        self._rate_limiter.acquire(is_cancelled=request.is_cancelled)
+                except ProviderHttpError:
+                    # Cancelled, or held: a half-open probe that was never sent is given back.
+                    if self._circuit_breaker is not None:
+                        self._circuit_breaker.record_neutral()
+                    raise
                 try:
                     response = self._transport.send(request)
                 except ProviderHttpError as error:
+                    if error.failure_kind == "not_sent":
+                        # It says nothing about the service.
+                        if self._circuit_breaker is not None:
+                            self._circuit_breaker.record_neutral()
+                        raise
                     last_error = error
                     if self._circuit_breaker is not None:
                         self._circuit_breaker.record_failure(error)
@@ -1816,7 +1924,12 @@ class JsonHttpClient:
                             raise ProviderResponseError(
                                 "Provider response final destination was not authorized."
                             )
-                        payload = decode(response)
+                        try:
+                            payload = decode(response)
+                        except ProviderResponseError:
+                            if self._circuit_breaker is not None and _is_web_page(response):
+                                self._circuit_breaker.record_refusal()
+                            raise
                         if self._circuit_breaker is not None:
                             self._circuit_breaker.record_success()
                         if busy_retried:
@@ -1833,7 +1946,7 @@ class JsonHttpClient:
                     )
                     if reason in {"credential_rejected", "request_rejected"}:
                         retryable = False
-                    elif reason in {"rate_limited", "provider_error"}:
+                    elif reason in {"rate_limited", "provider_error"} or _rate_limited(response):
                         retryable = True
                     if reason == "credential_rejected" and watch is not None:
                         watch.health.rejected(
@@ -1853,17 +1966,32 @@ class JsonHttpClient:
                         provider_reason=reason,
                         provider_code=code,
                     )
+                    # 0.9.10: the wait the service names holds for every job, also when this one
+                    # has no attempt left. One that is longer than this job may wait ends it.
+                    asked = _asked_wait(response) if retryable or last_error.rate_limited else None
+                    if asked is not None:
+                        self._rate_limiter.hold(asked)
+                    # 0.9.10: a refusal counts like an outage, unless the key's own pause has it.
+                    refused = response.status == 403 and (
+                        watch is None or reason != "credential_rejected"
+                    )
                     counts_toward_breaker = True
                     if response.status == 503 and self._slow_down_on_service_unavailable:
                         counts_toward_breaker = self._rate_limiter.record_service_unavailable()
                     # 0.8.x (unreleased): a busy answer (a mirror's cold Solr search answers 503
                     # after its time limit) is asked again with backoff before it counts toward
                     # the shared cooldown (``busy_retries``).
-                    busy = response.status in _BUSY_STATUSES and busy_retried < self._busy_retries
+                    busy = (
+                        response.status in _BUSY_STATUSES
+                        and busy_retried < self._busy_retries
+                        and (asked is None or asked <= _BUSY_MAXIMUM_DELAY)
+                    )
                     if busy:
                         counts_toward_breaker = False
                     if self._circuit_breaker is not None:
-                        if counts_toward_breaker:
+                        if refused:
+                            self._circuit_breaker.record_refusal()
+                        elif counts_toward_breaker:
                             self._circuit_breaker.record_failure(last_error)
                         else:
                             # Releases a half-open probe without counting a failure.
@@ -1880,7 +2008,19 @@ class JsonHttpClient:
                                 request.is_cancelled,
                             )
                         continue
-                    if not retryable or attempt == self._retry_policy.max_attempts:
+                    if (
+                        not retryable
+                        or attempt == self._retry_policy.max_attempts
+                        # A used-up quota that names no wait is asked again later, not now.
+                        or (response.status == 403 and asked is None)
+                        or (asked is not None and asked > self._retry_policy.maximum_delay_seconds)
+                    ):
+                        if (
+                            self._circuit_breaker is not None
+                            and asked is not None
+                            and asked > _LONGEST_HELD_WAIT
+                        ):
+                            self._circuit_breaker.hold(asked)
                         raise last_error
                 with _queued_for_provider_slot(request.is_cancelled):
                     _interruptible_sleep(
@@ -1902,14 +2042,9 @@ class JsonHttpClient:
         """The wait before busy retry ``retry`` (1, 2 ...): ``Retry-After`` when the answer
         names one, else ``busy_retry_seconds`` doubling, at most :data:`_BUSY_MAXIMUM_DELAY`."""
 
-        retry_after = response.headers.get("retry-after")
-        if retry_after is not None:
-            try:
-                parsed = float(retry_after)
-            except ValueError:
-                parsed = -1.0
-            if math.isfinite(parsed) and parsed >= 0:
-                return min(parsed, _BUSY_MAXIMUM_DELAY)
+        asked = _asked_wait(response)
+        if asked is not None:
+            return min(asked, _BUSY_MAXIMUM_DELAY)
         return float(min(self._busy_retry_seconds * (2 ** (retry - 1)), _BUSY_MAXIMUM_DELAY))
 
     def busy_statistics(self) -> dict[str, int]:
@@ -1922,17 +2057,31 @@ class JsonHttpClient:
             }
 
     def _retry_delay(self, attempt: int, response: HttpResponse | None) -> float:
-        if response is not None:
-            retry_after = response.headers.get("retry-after")
-            if retry_after is not None:
-                try:
-                    parsed = float(retry_after)
-                except ValueError:
-                    pass
-                else:
-                    if math.isfinite(parsed) and parsed >= 0:
-                        return min(parsed, self._retry_policy.maximum_delay_seconds)
+        asked = None if response is None else _asked_wait(response)
+        if asked is not None:
+            return min(asked, self._retry_policy.maximum_delay_seconds)
         return self._retry_policy.delay_for(attempt)
+
+
+def _asked_wait(response: HttpResponse) -> float | None:
+    """The seconds ``Retry-After`` names (a number or a date), at most a day; None without it."""
+
+    value = response.headers.get("retry-after")
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            until = parsedate_to_datetime(value)
+        except ValueError:
+            return None
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        seconds = max(0.0, (until - _utc_now()).total_seconds())
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, _LONGEST_ASKED_WAIT)
 
 
 def _rate_limited(response: HttpResponse) -> bool:
@@ -1950,6 +2099,14 @@ def _rate_limited(response: HttpResponse) -> bool:
     return (remaining is not None and remaining.strip() == "0") or (
         "retry-after" in response.headers
     )
+
+
+def _is_web_page(response: HttpResponse) -> bool:
+    """Whether a web page came in place of data: a challenge, a block or a login page."""
+
+    kind = response.headers.get("content-type", "").casefold()
+    start = response.body[:512].lstrip()[:14].lower()
+    return kind.startswith("text/html") or start.startswith((b"<html", b"<!doctype html"))
 
 
 def keyed_provider_error_reason(

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtWidgets import QWidget
 
+from beatneat.automation.integrity_check_results import IntegrityCoverage
+from beatneat.db.engine import create_database, create_session_factory
 from beatneat.messages import display_number, load_catalog, using_catalog
 from beatneat.ui import decode_verify_dialog as decode
-from beatneat.ui import integrity_recheck_dialog as integrity
+from beatneat.ui.integrity_check_page import IntegrityCheckPage
+from beatneat.ui.integrity_recheck import JOB_LABEL, IntegrityRecheck
 
 
 @pytest.mark.parametrize(
@@ -49,7 +53,8 @@ def test_decode_choices_and_selected_records_keep_their_keys(
             assert dialog.since.isHidden() == (mode != "not_verified_since")
             assert dialog.workers.isHidden() == (mode != "stream_only")
         path = "Bär & Élise {n}.flac"
-        detail = "MD5 {title} & <fingerprint>"
+        # A sound that is not the recorded one is said in words; the other texts stay as they are.
+        detail = "Frame {title} & <fingerprint>"
         first = {"path": path, "status": "damaged", "findings": [{"text": detail}]}
         dialog.show_items(
             [
@@ -77,59 +82,22 @@ def test_decode_choices_and_selected_records_keep_their_keys(
         dialog.shutdown()
 
 
-@pytest.mark.parametrize(
-    ("language", "title", "start", "end"),
-    [
-        ("de", "Dateien erneut prüfen", "Erneut prüfen", "Keine Datei wurde geändert."),
-        ("fr", "Recontrôler les fichiers", "Recontrôler", "Aucun fichier modifié."),
-        (
-            "es",
-            "Volver a comprobar archivos",
-            "Comprobar de nuevo",
-            "No se modificó ningún archivo.",
-        ),
-    ],
-)
-def test_integrity_choices_counts_and_outcomes(
-    qtbot: Any,
-    language: str,
-    title: str,
-    start: str,
-    end: str,
+def test_the_integrity_check_writes_its_counts_as_the_language_does(
+    qtbot: Any, tmp_path: Path
 ) -> None:
-    with using_catalog(load_catalog(language)):
-        dialog = integrity.IntegrityRecheckDialog(lambda: pytest.fail("No service needed"))
-        qtbot.addWidget(dialog)
-        assert dialog.windowTitle() == title
-        assert dialog.start_button.text() == start
-        assert dialog.cancel_button.accessibleName() != "Cancel: checking files again"
-        assert (
-            dialog.findChild(QLabel, "integrityRecheckWhatLabel").text()
-            != integrity.WHAT_IS_CHECKED
-        )
-        assert dialog._job.job.label == integrity.JOB_LABEL == "Checking files again"
-        dialog._on_count("count", 13245)
-        assert display_number(13245) in dialog.count_label.text()
-        assert "older version" not in dialog.count_label.text()
-        assert integrity.result_text({}).endswith(end)
-        assert "older version" not in integrity.count_text(1)
-        result = integrity.result_text(
-            {
-                "selected": 12,
-                "by_outcome": {
-                    "pass": 3,
-                    "fail": 2,
-                    "attention": 1,
-                    "changed_since_scan": 4,
-                    "unreachable": 2,
-                },
-            }
-        )
-        assert all(str(n) in result for n in (6, 4, 2))
-        assert result.endswith(end)
-        dialog._on_count_failed("count", "diagnostic {file}")
-        assert dialog.count_label.text().endswith("diagnostic {file}")
-        dialog.shutdown()
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    with using_catalog(load_catalog("de")):
+        recheck = IntegrityRecheck(lambda: pytest.fail("No service needed"))
+        page = IntegrityCheckPage(recheck, factory)
+        qtbot.addWidget(page)
+        # The job's name in lists and logs is a key: it stays as it is.
+        assert recheck.run_job.job.label == JOB_LABEL == "Checking files for damage"
+        counts = IntegrityCoverage(tracks=20_000, checked=15_250, outdated=13_245)
+        page._on_counts("counts", (counts, "", counts.tracks, counts.away, False))
+        assert display_number(13_245) == "13.245"
+        assert "13.245" in page.coverage.text() and "15.250" in page.coverage.text()
+        assert "13.245" in page.summary.headline_label.text()
+        page.shutdown()
 
 
 @pytest.mark.parametrize(

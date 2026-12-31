@@ -65,7 +65,6 @@ _FILE_READS = ("cover_facts", "decode_verify")
 # A list of results is read this many at a time.
 _PLEX_PAGE = 500
 _ALBUM_PAGE = 100
-_BACKUP_PAGE = 1_000
 _NAMES_PAGE = 500
 # The page of Folder artwork lists as many folders; it says how many it did not check.
 _ART_FOLDERS = 5_000
@@ -160,7 +159,7 @@ class _Interrupted(Exception):
 
 
 # 0.8.64: the glitch check alone's stops for the share (decode_verify_runs), and how many files
-# one walk of the deep check-up names (decode_verify_runs.MAX_NAMED_PATHS is 200,000).
+# one walk of the deep check-up names.
 _SHARE_STOPS: Final = frozenset({"source_unreachable", "share_unavailable"})
 _WALK_PATHS: Final = 100_000
 
@@ -856,6 +855,7 @@ def run_deep_checkup(
                     "unsolved": counts.unsolved,
                     "summary": counts.summary,
                     "checked_at": audit_started.isoformat(),
+                    **counts.apart,
                 }
         except _Interrupted:
             break
@@ -1150,8 +1150,11 @@ def _backup_compare(
     progress: Callable[[int, int | None, str], None],
     backup_checkpoint: str | None,
 ) -> PageCounts:
+    """What is missing, and beside it what the comparison leaves open: the songs that BeatNeat
+    removed count apart, and with one of them the result is not "all clear"."""
+
     result = service.backup_compare_audit(
-        limit=_BACKUP_PAGE,
+        limit=1,
         checkpoint_namespace=backup_checkpoint,
         is_cancelled=cancelled,
         progress=progress,
@@ -1163,18 +1166,9 @@ def _backup_compare(
             "Comparing with the backup copies",
         )
         raise _Interrupted
-    if any(mirror.get("skipped") for mirror in result["mirrors"]):
+    if any(mirror.get("skipped") not in (None, "no_backup") for mirror in result["mirrors"]):
         raise ValueError("A configured backup mirror could not be reached.")
-    rows = list(result["rows"])
-    report_id, total = result.get("report_id"), _count(result, "rows_total")
-    while report_id and len(rows) < total:
-        more = service.backup_compare_audit(
-            report_id=str(report_id), limit=_BACKUP_PAGE, offset=len(rows)
-        )["rows"]
-        if not more:
-            break
-        rows.extend(more)
-    return backup_compare_counts(result, sum(bool(row.get("restore_operation_id")) for row in rows))
+    return backup_compare_counts(result)
 
 
 def _plex_artists(

@@ -116,6 +116,73 @@ def test_undo_brings_back_a_song_that_is_nowhere(
     assert bench.files() == [bench.song.name] and bench.song.read_bytes() == bench.original
 
 
+def _removed(service: Any, song: Path) -> list[str]:
+    preview = service.invoke("library.delete.preview", {"paths": [str(song)]})
+    confirmed = {"paths": [str(song)], "confirmation_id": preview["confirmation_id"]}
+    done = service.invoke("library.delete.execute", confirmed)["completed"]
+    return [str(item["operation_id"]) for item in done]
+
+
+def _restore(service: Any, removed: list[str]) -> None:
+    plan = service.invoke("library.recovery.restore.preview", {"operation_ids": removed})
+    confirmed = {"operation_ids": removed, "confirmation_id": plan["confirmation_id"]}
+    service.invoke("library.recovery.restore.execute", confirmed)
+
+
+@pytest.mark.parametrize("renamed", [False, True], ids=["in place", "renamed first"])
+def test_a_removal_since_is_undone_first(bench: Bench, renamed: bool) -> None:
+    """The person removed the song with BeatNeat: it waits in recovery and isn't lost."""
+
+    recovery = _done(bench)
+    song = beatneat_moves(bench, "Renamed.mp3") if renamed else bench.song
+    removed = _removed(bench.service, song)
+    recover_media_transactions(bench.service.session_factory)
+    for _ in range(2):  # also the second time
+        result = bench.undo()
+        assert result["state"] == "UNDO_FAILED", result
+        assert "Undo the newer change first" in result["error"]
+        assert f'removed "{song.name}"' in result["error"] and str(recovery) in result["error"]
+        assert bench.files() == []
+    _restore(bench.service, removed)
+    assert bench.undo()["state"] == "UNDONE"
+    assert bench.files() == [song.name] and song.read_bytes() == bench.original
+
+
+def test_a_removal_that_nothing_can_take_back_holds_no_undo(bench: Bench) -> None:
+    recovery = _done(bench)
+    _removed(bench.service, bench.song)
+    (folder,) = recovery.parents[2].glob("library-delete-recovery")
+    (copy,) = folder.rglob(bench.song.name)
+    copy.unlink()
+    assert bench.undo()["state"] == "UNDONE"
+    assert bench.files() == [bench.song.name] and bench.song.read_bytes() == bench.original
+
+
+@pytest.mark.parametrize("bench", ["flac"], indirect=True)
+def test_a_conversion_since_is_undone_first(bench: Bench) -> None:
+    """Before, the song was there twice, and the conversion could not be undone any more."""
+
+    _done(bench)
+    service = bench.service
+    request = {"scope": {"paths": [str(bench.song)]}, "location": "replace", "target": "alac"}
+    preview = service.invoke("library.convert_formats.preview", {"request": request})
+    run = service.invoke(
+        "library.convert_formats.execute", {"confirmation_id": preview["confirmation_id"]}
+    )
+    if run["status"] != "completed":
+        run = service.get_operation_run(run["run_id"], wait_seconds=30)
+    (item,) = run["result"]["items"]
+    (converted,) = bench.files()
+    assert converted == bench.song.with_suffix(".m4a").name
+    result = bench.undo()
+    assert result["state"] == "UNDO_FAILED"
+    assert f'converted "{bench.song.name}" to "{converted}"' in result["error"]
+    assert bench.files() == [converted]
+    service.invoke("library.convert_formats.undo", {"operation_id": item["id"]})
+    assert bench.undo()["state"] == "UNDONE"
+    assert bench.files() == [bench.song.name] and bench.song.read_bytes() == bench.original
+
+
 @pytest.mark.parametrize("stop", ["stage_copy", "put_in_place"])
 def test_undo_of_a_missing_song_that_stops_can_be_pressed_again(
     bench: Bench, monkeypatch: pytest.MonkeyPatch, stop: str

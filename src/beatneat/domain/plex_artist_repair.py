@@ -517,20 +517,17 @@ def planned_sort_title(
 ) -> str | None:
     """The sort title a retitle sets, ``None`` to leave it (the item already sorts by it).
 
-    0.7.63: Plex omits ``titleSort`` when the stored sort title equals the title (example:
-    "Jay<U+2010>Z" kept its sort title "Jay<U+2010>Z" when its title became "Jay<U+2010>Z", and
-    Plex's read then had no ``titleSort``, even unrestricted).
-    So the absent sort title of a freshly read item (``current_title`` given) is its current
-    title, and a retitle that left it kept the old title as the sort title: 0.7.62 set "Benny
-    Goodman" and Plex went on sorting the item as "Arthur Clough/Brunswick Qt.". Without
-    ``current_title`` (the sort title was not read) an absent one is left.
+    Plex can hide a sort title equal to the name. Do not invent a value or lock when
+    there is no separate sort form. A stale name revealed after the edit is checked
+    on read-back and can be repaired separately.
     """
 
-    effective = current if current is not None else current_title
-    if effective is None:
-        return None
     wanted = sort_title(title)
-    return None if clean_spelling(effective) == wanted else wanted
+    if current is None:
+        if current_title is None or wanted == title:
+            return None
+        current = current_title
+    return None if clean_spelling(current) == wanted else wanted
 
 
 def stale_sort_title(title: str, sort: str | None, previous_title: str | None) -> bool:
@@ -801,16 +798,14 @@ def plan_repair(
     ``homes`` (spelling key -> items titled for it, :func:`title_homes`) decides whether the
     tracks are re-filed into an existing item or the item is renamed after them.
     ``title_locked`` and ``current_title_sort`` come from a fresh read of the item (preview);
-    ``title_sort_read`` says the sort title was read, so an absent one is the current title
-    (Plex omits a sort title equal to the title). ``stale_sort`` (0.7.63) is the previous title
+    ``title_sort_read`` distinguishes an absent sort from one not read yet.
+    ``stale_sort`` (0.7.63) is the previous title
     an earlier retitle of this tool left as the sort title (:func:`stale_sort_title`): an item
     that agrees with its tags then has its sort title set to its title's sort form.
     """
 
     homes = homes or {}
     item_class = classification.item_class
-    if title_sort_read and current_title_sort is None:
-        current_title_sort = item.title
     if item_class == "ok":
         if stale_sort is not None and not item.generic and not title_locked:
             return RepairPlan(
@@ -842,6 +837,7 @@ def plan_repair(
             homes=homes,
             title_locked=title_locked,
             current_title_sort=current_title_sort,
+            title_sort_read=title_sort_read,
         )
     group = classification.groups[0]
     relation = group.relation
@@ -873,6 +869,7 @@ def plan_repair(
         unmatch=relation == "none" and item.agent_guid is not None,
         title_locked=title_locked,
         current_title_sort=current_title_sort,
+        title_sort_read=title_sort_read,
     )
 
 
@@ -889,6 +886,7 @@ def _mixed_plan(
     homes: Mapping[str, Sequence[str]],
     title_locked: bool,
     current_title_sort: str | None,
+    title_sort_read: bool,
 ) -> RepairPlan:
     home = classification.home
     if home is None:
@@ -941,7 +939,11 @@ def _mixed_plan(
                 RepairStep(
                     "retitle",
                     title=canonical,
-                    title_sort=planned_sort_title(current_title_sort, canonical),
+                    title_sort=planned_sort_title(
+                        current_title_sort,
+                        canonical,
+                        current_title=item.title if title_sort_read else None,
+                    ),
                     lock=settings.lock_titles,
                 )
             )
@@ -964,6 +966,7 @@ def _retitle_plan(
     unmatch: bool,
     title_locked: bool,
     current_title_sort: str | None,
+    title_sort_read: bool,
 ) -> RepairPlan:
     canonical = _canonical_for(group)
     if canonical is None:
@@ -992,7 +995,9 @@ def _retitle_plan(
         RepairStep(
             "retitle",
             title=canonical,
-            title_sort=planned_sort_title(current_title_sort, canonical),
+            title_sort=planned_sort_title(
+                current_title_sort, canonical, current_title=item.title if title_sort_read else None
+            ),
             lock=settings.lock_titles,
         )
     )

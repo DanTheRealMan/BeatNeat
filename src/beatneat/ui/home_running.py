@@ -70,6 +70,7 @@ from beatneat.db.operation_run_repository import RunCard
 from beatneat.messages import inline_field, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, action_icon, icon_key, set_action_icon
+from beatneat.ui.activity_jobs import live_detail
 from beatneat.ui.deferred_layout import (
     DeferredSteps,
     deferred_layout_timer,
@@ -77,6 +78,7 @@ from beatneat.ui.deferred_layout import (
     width_with_scrollbar_room,
 )
 from beatneat.ui.journal_time import short_time_text
+from beatneat.ui.path_words import path_end
 from beatneat.ui.theme import THEME_TOKENS
 from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.widget_paint import widget_painter
@@ -173,6 +175,7 @@ class JobView:
     # 0.8.59: a paused run that can't be cancelled offers Dismiss,
     # which hides it from Home only (the run is untouched).
     can_dismiss: bool = False
+    waiting: bool = False
 
     @property
     def lane(self) -> str:
@@ -180,7 +183,11 @@ class JobView:
 
     @property
     def percent(self) -> int | None:
-        return None if self.done is None else percent_of(self.done, self.total)
+        return (
+            None
+            if self.done is None or self.waiting
+            else percent_of(self.done, self.total, live=self.state in ACTIVE_STATES)
+        )
 
 
 def clock_text(at: datetime) -> str:
@@ -314,16 +321,20 @@ def _unit(unit: str) -> str:
     return inline_field(names[unit]()) if viewing_draft() and unit in names else unit
 
 
-def _progress(done: int, total: int | None, unit: str) -> str:
+def _progress(
+    done: int, total: int | None, unit: str, *, live: bool = True, waiting: bool = False
+) -> str:
+    if waiting and total is not None:
+        return msg.WORK_COUNT(done=done, total=total, unit=_unit(unit))
     if not viewing_draft():
-        return progress_text(done, total, unit)
+        return progress_text(done, total, unit, live=live)
     if total is None:
         return msg.HOME_COUNTING(done=max(0, done), unit=_unit(unit))
     return msg.HOME_PROGRESS(
         done=max(0, done),
         total=max(0, total),
         unit=_unit(unit),
-        percent=percent_of(done, total) or 0,
+        percent=percent_of(done, total, live=live) or 0,
     )
 
 
@@ -334,17 +345,35 @@ def count_line(view: JobView, now: datetime | None = None) -> str:
     shared words of ``application/job_progress``)."""
 
     parts: list[str] = []
+    quiet = 0
+    if view.since and view.state in {*ACTIVE_STATES, "queued"} and view.where == "server":
+        quiet = max(0, int(((now or datetime.now(UTC)) - view.since).total_seconds()))
     if view.state == "queued" and not view.done and view.total is not None:
         parts.append(f"{msg.HOME_NUMBER(value=view.total)} {_unit(view.unit)}")
     elif view.done is not None and view.total is not None:
-        parts.append(_progress(view.done, view.total, view.unit))
+        parts.append(
+            _progress(
+                view.done,
+                view.total,
+                view.unit,
+                live=view.state in ACTIVE_STATES,
+                waiting=view.waiting,
+            )
+        )
         if view.state not in ACTIVE_STATES and view.state != "queued":
             parts.append(msg.HOME_REMAINING(left=max(0, view.total - view.done)))
     elif view.done is not None and view.state in ACTIVE_STATES:
         parts.append(_progress(view.done, None, view.unit))
     elif view.total is not None and view.state == "queued":
         parts.append(f"{msg.HOME_NUMBER(value=view.total)} {_unit(view.unit)}")
-    if view.state == "running" and view.total is not None and (view.done or 0) < view.total:
+    if quiet >= 15:
+        parts.append(msg.WORK_QUIET(n=quiet))
+    elif (
+        not view.waiting
+        and view.state == "running"
+        and view.total is not None
+        and (view.done or 0) < view.total
+    ):
         parts.append(
             eta_words(view.eta_seconds, now)
             or (msg.HOME_ESTIMATING() if viewing_draft() else ESTIMATING_TEXT)
@@ -465,7 +494,6 @@ _LOCAL_ICONS: Final = {
     "library_processing": "cohort",
     "full_auto": "spark",
     "exact_duplicate": "duplicate",
-    "duplicate_recycle": "duplicate",
     "library_delete": "delete",
     "auto_deduplicate": "duplicate",
     "duplicate_pattern_removal": "duplicate",
@@ -488,7 +516,6 @@ _LOCAL_WRITES: Final = frozenset(
         "file_mutation",
         "artwork_mutation",
         "filename_mutation",
-        "duplicate_recycle",
         "library_delete",
         "auto_deduplicate",
         "duplicate_pattern_removal",
@@ -534,6 +561,8 @@ def local_view(job: Any, *, operation: str = "", now: datetime | None = None) ->
         total=progress.total if started else None,
         unit=str(job.unit or "files"),
         eta_seconds=eta,
+        detail=_local_step(progress) if started and state in ACTIVE_STATES else "",
+        waiting=bool(started and state in ACTIVE_STATES and progress.snapshot().waiting),
         can_pause=job.can_pause(),
         can_cancel=job.can_cancel(),
         can_continue=job.can_continue(),
@@ -542,6 +571,12 @@ def local_view(job: Any, *, operation: str = "", now: datetime | None = None) ->
         continue_tip=continue_tip,
         continue_opens=True,
     )
+
+
+def _local_step(progress: Any) -> str:
+    snapshot = progress.snapshot()
+    detail = live_detail(snapshot) if viewing_draft() else snapshot.detail()
+    return " · ".join(part for part in (snapshot.current, detail) if part)
 
 
 def other_view(key: str, label: str, detail: str, done: int | None, total: int | None) -> JobView:
@@ -713,6 +748,14 @@ class ElidedLabel(QLabel):
         self.setToolTip(text if text else "")
         self.updateGeometry()
         self._fit()
+
+    def set_path(self, path: str) -> None:
+        """Show the end of a path (0.9.10: its start is the same in every row); the whole path
+        is the tooltip and the accessible name."""
+
+        self.set_full_text(path_end(path))
+        self.setToolTip(path)
+        self.setAccessibleName(path)
 
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
@@ -1710,7 +1753,9 @@ class RunningPanel(QFrame):
         """Refresh what moves with the clock: ages, countdowns and the time left."""
 
         for card in self._cards.values():
-            if card.view.state == "running" and card.view.eta_seconds is not None:
+            if card.view.state in {*ACTIVE_STATES, "queued"} and (
+                card.view.eta_seconds is not None or card.view.since is not None
+            ):
                 card.update_view(card.view, now=now)
         self._render_header(now)
 

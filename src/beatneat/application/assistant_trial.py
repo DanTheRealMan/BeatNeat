@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Final, Literal
 
 from beatneat.application.assistant_setup import build_provider
 from beatneat.config import UserSettings
 from beatneat.domain.assistant import AssistantError, ChatMessage, ToolSpec
 from beatneat.providers.assistant_clients import AssistantProvider, ProviderRequest
+from beatneat.providers.outgoing import open_transport
 
 # no_answer: nothing came back. problem: the service said why, for example no credit.
 type TrialState = Literal["works", "refused", "no_answer", "problem", "stopped"]
@@ -58,13 +60,19 @@ def choice_updates(choice: AssistantChoice) -> dict[str, object]:
     }
 
 
+def _pressed(settings: UserSettings, key: str | None) -> AssistantProvider:
+    """A person pressed Try it: the fixed question may go out before the choice is saved."""
+
+    return build_provider(settings, key, connect=partial(open_transport, "key_test", None))
+
+
 def try_assistant(
     settings: UserSettings,
     choice: AssistantChoice,
     *,
     stored_key: Callable[[str], str | None],
     is_cancelled: Callable[[], bool] | None = None,
-    build: Callable[[UserSettings, str | None], AssistantProvider] = build_provider,
+    build: Callable[[UserSettings, str | None], AssistantProvider] = _pressed,
 ) -> Trial:
     """Ask the fixed question (on a worker). Nothing is saved."""
 

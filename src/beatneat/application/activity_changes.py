@@ -37,7 +37,13 @@ OTHER_TABLES: Final[dict[str, str]] = {
     "operation_runs": (
         "SELECT count(*), max(updated_at) FROM operation_runs WHERE status = 'interrupted'"
     ),
-    "app_settings": "SELECT count(*), max(updated_at) FROM app_settings",
+    # Without the old tags kept for Undo: up to 8 MB for each song, and never changed. SQLite
+    # would read them all to reach ``updated_at`` (1 s for 5,000 songs, each time).
+    "app_settings": (
+        "SELECT count(*), max(updated_at) FROM ("
+        "SELECT updated_at FROM app_settings WHERE key < 'review.tags.' UNION ALL "
+        "SELECT updated_at FROM app_settings WHERE key >= 'review.tags/')"
+    ),
     "audio_repair_receipts": (
         "SELECT count(*), max(undone_at), sum(state = 'pending'), sum(state = 'undo_pending'), "
         "sum(projection_pending), sum(backup_path IS NULL) FROM audio_repair_receipts"

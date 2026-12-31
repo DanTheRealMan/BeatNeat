@@ -300,7 +300,7 @@
     numbers; one title by several album artists is one album; folding errs toward keeping an
     image). Configured intake folders, per-call `excluded_roots` and their subfolders stay put.
     With an empty Intake folders list, no folder is held back.
-  - Quarantine (1-256 folders, at most 4,096 images) moves images of mixed-album folders to
+  - Quarantine (all selected folders in one batch) moves images of mixed-album folders to
     verified managed recovery (`<backup>/folder-art-recovery/...`, SHA-256 receipts) on a share or
     to the Recycle Bin locally, recording attributes, one journaled operation per folder;
     `library.folder_art.restore` restores exact bytes and attributes, refusing an occupied name.
@@ -309,7 +309,7 @@
     (`full_auto_quarantine_compilation_folder_art`, on; bound by every preview;
     `folder_art_quarantine`, event `folder_art_quarantined`), judged by the written tracks' former
     album and the embedded covers of at most 64 tracks; images an album still embeds stay; without
-    a backup folder nothing moves.
+    a recovery folder nothing moves.
   - The separate `plex.folder_art.repair.preview` / `.execute` give each Plex album with tracks in
     the folders the cover its tracks consistently embed (perceptual hash within 8 bits, largest
     uploaded through the poster route, verified by content) or a refresh verified to no longer

@@ -30,6 +30,18 @@ def first_look(shown: Any) -> dict[str, Any]:
     }
 
 
+def artist_hint() -> str:
+    """What the empty field of Plex artist items says."""
+
+    from PySide6.QtWidgets import QLineEdit
+
+    from beatneat.ui import review_messages as words
+
+    field = QLineEdit()
+    field.setPlaceholderText(words.PLEX_ARTISTS_NAMES_HINT())
+    return field.placeholderText()
+
+
 def rehearse(data: Path, *, low: bool) -> int:
     seen: dict[str, Any] = {}
 
@@ -38,7 +50,7 @@ def rehearse(data: Path, *, low: bool) -> int:
 
         def look() -> None:
             try:
-                seen.update(first_look(shown))
+                seen.update(first_look(shown), artist_hint=artist_hint())
                 shown.grab().save(str(data / "logs" / "window.png"))
             except Exception:
                 seen["error"] = traceback.format_exc()

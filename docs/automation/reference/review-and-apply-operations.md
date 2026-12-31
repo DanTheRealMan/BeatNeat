@@ -10,8 +10,8 @@ The 78 operations of this area, generated from the code like the rest of the [op
 |---|---|---|---|---|
 | [`review.mood.list`](#op-review-mood-list) | read-only |  | — | List local mood observations by `after` track ID and `limit` (1-100). |
 | [`review.mood.get`](#op-review-mood-get) | read-only |  | — | Read the local mood observation for `track_id`. |
-| [`review.mood.confirm`](#op-review-mood-confirm) | writes database |  | — | Record an explicit Energy or Valence choice for `track_id` and current `review_id`. |
-| [`library.rename.batch.preview`](#op-library-rename-batch-preview) | writes database |  | — | Preview the saved naming pattern across all saved Library folders. |
+| [`review.mood.confirm`](#op-review-mood-confirm) | writes database |  | — | Record an explicit Energy or Feel choice for `track_id` and current `review_id`. |
+| [`library.rename.batch.preview`](#op-library-rename-batch-preview) | writes database |  | — | Preview the saved naming pattern across saved Library folders or `selected_paths`. |
 | [`library.rename.batch.items`](#op-library-rename-batch-items) | read-only |  | — | Read one page of a whole-library Rename preview. |
 | [`library.rename.batch.execute`](#op-library-rename-batch-execute) | writes media and database | yes | `confirmation_id` | Rename the confirmed library one album at a time. |
 | [`library.rename.preview`](#op-library-rename-preview) | preview |  | — | Preview filename-only updates of the given files from the saved naming settings. |
@@ -51,7 +51,7 @@ The 78 operations of this area, generated from the code like the rest of the [op
 | [`review.rolled_back_approvals.undo`](#op-review-rolled_back_approvals-undo) | writes database |  | `operation_id` | Undo one give-back run: each approval it gave back is marked as used again and its record gets back exactly the values the journal kept, while nothing about the file changed since (its whole record, its candidates, its bytes, and every later decision, approval, Apply or research); otherwise it is left as it is, with the reason, and a fresh approval is never lost. |
 | [`review.approve_as_is`](#op-review-approve_as_is) | writes database |  | — | Approve as is: the file is right as it is, and nothing is written to it. |
 | [`review.approve`](#op-review-approve) | writes database |  | — | Approve a candidate's exact proposed values, or explicitly kept-current filename and tag values, for one track. |
-| [`review.approvals.batch.preview`](#op-review-approvals-batch-preview) | preview |  | `preview_id` | Preview exact approvals for up to 256 selected proposals without changing records. |
+| [`review.approvals.batch.preview`](#op-review-approvals-batch-preview) | preview |  | `preview_id` | Preview exact approvals for selected proposals without changing records. |
 | [`review.approvals.batch.record`](#op-review-approvals-batch-record) | writes database |  | `preview_id` | Record the exact previewed Review approvals in one transaction. |
 | [`review.letters.preview`](#op-review-letters-preview) | writes database |  | — | Check up to 256 proposed songs for misread UTF-8 against saved MusicBrainz research. |
 | [`review.letters.execute`](#op-review-letters-execute) | writes media and database |  | `preview_id` | Fix the selected fields from one garbled letters preview. |
@@ -63,7 +63,7 @@ The 78 operations of this area, generated from the code like the rest of the [op
 | [`review.proposal_quality.audit`](#op-review-proposal_quality-audit) | read-only |  | — | Report privacy-filtered aggregate filename agreement and original-album risk for the Ready proposals. |
 | [`review.proposal_quality.recheck`](#op-review-proposal_quality-recheck) | writes database | yes | — | Deep Research every Ready proposal with a filename conflict or original-album risk again, using filename identity and song length as strong evidence. |
 | [`review.reject`](#op-review-reject) | writes database |  | — | Reject a candidate and keep the track unresolved. |
-| [`review.reject.batch`](#op-review-reject-batch) | writes database |  | — | Keep up to 50 selected proposals as they are (reject each candidate and keep the track's tags) in one transaction. |
+| [`review.reject.batch`](#op-review-reject-batch) | writes database |  | — | Keep selected proposals as they are (reject each candidate and keep the track's tags) in one transaction. |
 | [`review.unapprove`](#op-review-unapprove) | writes database |  | — | Withdraw an approval that has not been applied yet, so the proposal waits for a decision again (the desktop's Undo the decision, key U). |
 | [`review.keep`](#op-review-keep) | writes database |  | — | Accept a track's current tags as reviewed with a durable keep decision. |
 | [`review.decisions.record`](#op-review-decisions-record) | writes database |  | — | Record a durable reviewer decision for a track, by its current or a former path. |
@@ -76,14 +76,14 @@ The 78 operations of this area, generated from the code like the rest of the [op
 | [`review.lyrics.execute`](#op-review-lyrics-execute) | writes media and database |  | `preview_id` | Write the plain lyrics from the exact confirmed lyrics preview, leaving other tags and audio intact. |
 | [`review.apply.preview`](#op-review-apply-preview) | preview |  | — | Build the exact tag and path manifest one Apply would write for an approved candidate, and its confirmation identifier. |
 | [`review.apply.execute`](#op-review-apply-execute) | writes media and database |  | `manifest_id` | Write a confirmed Apply manifest through a verified staged copy, backup and journal. |
-| [`review.apply.bulk_preview`](#op-review-apply-bulk_preview) | preview |  | — | Build one exact plan for 2-256 approved selections, including classified filename and folder changes. |
+| [`review.apply.bulk_preview`](#op-review-apply-bulk_preview) | preview |  | — | Preview two or more approved songs together. |
 | [`review.album.inspect`](#op-review-album-inspect) | read-only |  | — | Show proposals and exceptions for the current album and album artist in one physical album folder, including recognized disc subfolders. |
 | [`review.album.approve`](#op-review-album-approve) | writes database |  | `preview_id` | Approve the agreeing proposals together. |
 | [`review.album.apply.preview`](#op-review-album-apply-preview) | preview |  | — | Show an exact, all-or-restored Apply plan for the approved album proposals, including backup space, any path changes and companions. |
 | [`review.album.apply.execute`](#op-review-album-apply-execute) | writes media and database |  | `preview_id` | Apply the confirmed album changes together. |
-| [`review.apply.bulk_execute`](#op-review-apply-bulk_execute) | writes media and database |  | `bulk_plan_id` | Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of `review.apply.execute`. |
+| [`review.apply.bulk_execute`](#op-review-apply-bulk_execute) | writes media and database |  | `bulk_plan_id` | Execute a confirmed plan with any number of approved songs. |
 | [`review.undo`](#op-review-undo) | writes media and database |  | `operation_id` | Undo committed metadata and companion moves from verified backups. |
-| [`review.bulk_undo`](#op-review-bulk_undo) | writes media and database |  | `operation_id` | Undo a committed bulk metadata transaction, member by member, from its verified backups. |
+| [`review.bulk_undo`](#op-review-bulk_undo) | writes media and database |  | `operation_id` | Undo a confirmed run or one committed transaction from its verified backups. |
 | [`review.stopped_batch_undo.preview`](#op-review-stopped_batch_undo-preview) | preview |  | `preview_id` | Preview Undo for a stopped Bulk Apply (also one that moved songs and never updated their playlists) or a group of individual Review writes. |
 | [`review.stopped_batch_undo.execute`](#op-review-stopped_batch_undo-execute) | writes media and database |  | `preview_id` | Restore the offered files of a stopped Bulk Apply or Review group, newest first, each through its own Undo (`review.undo`: verified backup, old path, Plex playlist entries, Library). |
 
@@ -119,7 +119,7 @@ Settings.
 
 <a id="op-review-mood-confirm"></a>
 <details>
-<summary><code>review.mood.confirm</code>: Record an explicit Energy or Valence choice for <code>track_id</code> and current <code>review_id</code>.</summary>
+<summary><code>review.mood.confirm</code>: Record an explicit Energy or Feel choice for <code>track_id</code> and current <code>review_id</code>.</summary>
 
 Choose `energy` Low or High, `valence` Negative or Positive, or one of each. Choose Unknown to clear
 a previously confirmed band for that axis.
@@ -135,17 +135,17 @@ a previously confirmed band for that axis.
 
 <a id="op-library-rename-batch-preview"></a>
 <details>
-<summary><code>library.rename.batch.preview</code>: Preview the saved naming pattern across all saved Library folders.</summary>
+<summary><code>library.rename.batch.preview</code>: Preview the saved naming pattern across saved Library folders or <code>selected_paths</code>.</summary>
 
-- **Arguments:** none.
+- **Arguments:** *`selected_paths`*.
 - **Result:** a run whose result counts songs and albums that would move, already match, are held or
   are unavailable. Check `playlist_count`, `recovery` and `copy_recovery`. Use `preview_id` to page
   through `library.rename.batch.items`. `confirmation_id` covers the previewed moves and required
   copies. `copy_confirmation_id` covers keeping a copy of every moving song. A missing ID means that
   choice cannot run.
-- **Safety:** stores a plan and changes no music. To rename selected songs only, use
-  `library.rename.preview`. Albums that share a playlist file move one by one: each changes only its
-  own lines.
+- **Safety:** stores a plan and changes no music. Partial albums stay in place. Use
+  `library.rename.preview` for individual songs. Albums that share a playlist file move one by one:
+  each changes only its own lines.
 - **Limits:** unused confirmations expire after `operation_run_retention_days`.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_rename_batch_preview` · HTTP `POST /v1/library/rename/batch/preview`
@@ -277,10 +277,11 @@ a retired key.
 <summary><code>library.rename.undo.preview</code>: Show the earlier song names, returning companions and any lyrics that stay where they are.</summary>
 
 - **Arguments:** `operation_id`. operation_id from a committed Rename.
-- **Result:** restored_paths, restored_companion_paths and lyrics_notes. Optional
-  `folder_image_notes` warns of other songs or a cover in another format beside a returning cover.
-  It also names songs that would lose their folder cover when Undo recovers a copy or moves a moved
-  cover back, also for an album move of a whole-library Rename.
+- **Result:** restored_paths, restored_companion_paths and lyrics_notes. `restored_playlist_paths`
+  get their lines back; `playlists_left` (`path`, `code`, `message`) have none any more and stay.
+  Optional `folder_image_notes` warns of other songs or a cover in another format beside a returning
+  cover. It also names songs that would lose their folder cover when Undo recovers a copy or moves a
+  moved cover back, also for an album move of a whole-library Rename.
 - **Safety:** read only. Undo checks again.
 - **Effect:** preview.
 - **Interfaces:** MCP `library_rename_undo_preview` · HTTP `POST
@@ -295,10 +296,11 @@ a retired key.
 
 - **Arguments:** `operation_id`. `operation_id`.
 - **Result:** restored paths, `restored_companion_paths`, `recovered_companion_copy_paths`,
-  `restored_playlist_paths`, `folder_image_notes` when a cover goes back beside songs of another
-  album or a cover in another format, or when songs lose their folder cover as Undo recovers a copy
-  or moves a moved cover back (also in a whole-library album move's result), and `playlist_carry`
-  when applicable.
+  `restored_playlist_paths`, `playlists_left` (`path`, `code`, `message`: it has none of these lines
+  any more, so it stays as it is), `folder_image_notes` when a cover goes back beside songs of
+  another album or a cover in another format, or when songs lose their folder cover as Undo recovers
+  a copy or moves a moved cover back (also in a whole-library album move's result), and
+  `playlist_carry` when applicable.
 - **Safety:** writes media (names) and database.
 - **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
 - **Interfaces:** MCP `library_rename_undo` · HTTP `POST /v1/library/rename/undo/{operation_id}` ·
@@ -320,8 +322,9 @@ a retired key.
   `duration_delta_percent`, `duration_kind` such as `truncated`, `extended`, `edit`, `medley` or
   `header`, with a `reason`; null when not applicable). `include_why` (default false) adds each
   item's structured `why` (the document `review.why.get` returns). Each item includes
-  `recording_check_pending`. When true, a person must listen to the current file before approving it
-  individually.
+  `approval_warnings` (reasons to check a proposal individually, even at high confidence) and
+  `undone_at` (time of a verified Undo, otherwise null). When `recording_check_pending` is true, a
+  person must listen to the current file before approving it individually.
 - **Safety:** read-only.
 - **Limits:** no row proposes a candidate of a release a reviewer rejected.
 - **Effect:** read-only.
@@ -345,8 +348,9 @@ a retired key.
   `evidence` and the `precondition` a decision may carry), `cursor` (null on the last page),
   `revision`, `revision_changed`, `loading` (true while the index the filters, search and other
   orders need is built; a plain state never waits) and, with `include_counts`, `counts`. Each row
-  includes `recording_check_pending`. When true, a person must listen to the current file before
-  approving it individually.
+  includes `approval_warnings` (reasons to check individually), `undone_at` and
+  `recording_check_pending`. When true, a person must listen to the current file before approving it
+  individually.
 - **Safety:** read-only.
 - **Limits:** at most 100 rows a page; no offset paging.
 - **Effect:** read-only.
@@ -790,7 +794,7 @@ the bytes from before them).
 <summary><code>review.saved_covers.preview</code>: Check the covers approvals saved in Review whose approved tags a write applied and that no write embedded yet.</summary>
 
 Every Apply embeds the cover its approval saved; one is left owed when embedding was off or no
-backup folder was chosen, the window closed first, or a file failed.
+recovery folder was chosen, the window closed first, or a file failed.
 
 - **Arguments:** none.
 - **Result:** `covers` (each `path`, `name`, `candidate_id`, `picture_sha256` and `problem` when it
@@ -938,7 +942,7 @@ the file's diacritics keeps the file's spelling.
 
 <a id="op-review-approvals-batch-preview"></a>
 <details>
-<summary><code>review.approvals.batch.preview</code>: Preview exact approvals for up to 256 selected proposals without changing records.</summary>
+<summary><code>review.approvals.batch.preview</code>: Preview exact approvals for selected proposals without changing records.</summary>
 
 - **Arguments:** *`selections`*. `selections` (ordered `path`, `candidate_id`, `needs_approval` and
   optional `review.approve` Keep choices).
@@ -1048,7 +1052,12 @@ and damaged sources (`skipped_damaged_sources`) stay pending, as do tracks gover
 decision. Approvals include date-only proposals.
 
 `date_change_count` counts proposals with a different date and `date_choice` names the starting
-choice used. A researched value that only drops the file's diacritics keeps the file's spelling.
+choice used. A researched value that only drops the file's diacritics keeps the file's spelling. The
+artist is written as Review shows it: your own pick, a preferred spelling and the Library's spelling
+come before research's.
+
+A track whose artist changed since it was read stays in Review (`left_out`: `path`, `reason`
+`artist_pick_reapproval`, `message`).
 
 - **Arguments:** none.
 - **Result:** the approved count and the skipped groups.
@@ -1064,7 +1073,9 @@ choice used. A researched value that only drops the file's diacritics keeps the 
 <summary><code>review.approve_all.preview</code>: Preview the exact eligible Review proposals for Approve all.</summary>
 
 - **Arguments:** none.
-- **Result:** one confirmation ID and proposal counts.
+- **Result:** one confirmation ID and proposal counts. `own_edit_count` counts songs that keep
+  fields the user changed. `respelled_artist` and `respelled_artist_count` name one artist written
+  as Review shows it, in another spelling than research's, and its tracks.
 - **Safety:** Review decisions and audio stay unchanged.
 - **Limits:** the preview expires after ten minutes or when the writer restarts.
 - **Effect:** preview.
@@ -1078,7 +1089,8 @@ choice used. A researched value that only drops the file's diacritics keeps the 
 <summary><code>review.approve_all.confirmed</code>: Record approvals for the unchanged proposals in the exact confirmed set.</summary>
 
 - **Arguments:** `confirmation_id`. confirmation_id.
-- **Result:** approved count and changed Library track IDs.
+- **Result:** approved count, changed Library track IDs and `left_out` (`path`, `reason`
+  `artist_pick_reapproval`, `message`) for tracks whose artist would now be written otherwise.
 - **Safety:** checks the writer and the proposals again for each group of up to 500. Stopping
   between groups keeps the approvals already recorded and reports their count. Audio stays
   unchanged.
@@ -1152,7 +1164,7 @@ original-album proof marker.
 
 <a id="op-review-reject-batch"></a>
 <details>
-<summary><code>review.reject.batch</code>: Keep up to 50 selected proposals as they are (reject each candidate and keep the track's tags) in one transaction.</summary>
+<summary><code>review.reject.batch</code>: Keep selected proposals as they are (reject each candidate and keep the track's tags) in one transaction.</summary>
 
 - **Arguments:** `reason`, *`selections`*. `selections` (each `path`, `candidate_id` and optional
   `precondition` from `review.queue.page`), `reason`.
@@ -1423,7 +1435,7 @@ album. MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`,
   `folders_changed`, with `plex_note`) or refused under `skip` (HTTP 400, "Skipped: the path is too
   long (setting)."). `saved_covers` lists each cover an approval saved that this Apply writes after
   the tags (`path`, `name`, `decision_id`, `picture_sha256`, `width`, `height`), bound into the
-  `confirmation_id`; `saved_covers_note` says why none is written now (embedding off, no backup
+  `confirmation_id`; `saved_covers_note` says why none is written now (embedding off, no recovery
   folder). `album_years` names the album whose new folder gets the year most of its songs carry, not
   all, or none because another album has that name. For `{edition}` or `{release_type}`,
   `album_years` may also contain a `release_note` and a `message` about an omitted label or versions
@@ -1533,12 +1545,22 @@ album is written as the real character (`lookalike_punctuation_repaired`).
 
 <a id="op-review-apply-bulk_preview"></a>
 <details>
-<summary><code>review.apply.bulk_preview</code>: Build one exact plan for 2-256 approved selections, including classified filename and folder changes.</summary>
+<summary><code>review.apply.bulk_preview</code>: Preview two or more approved songs together.</summary>
 
-Songs taking shared images out of a folder precede arrivals there.
+Above 256 check `songs_fit`, `kept_files`, `kept_bytes`, `temporary_bytes` and `raise_limits` before
+confirming. A confirmation accepts the listed recovery limits for this run. To use history instead
+pass `use_history: true` at preview and execution.
 
-- **Arguments:** *`navidrome_write_now`*, *`selections`*. `selections` (each `path` and
-  `candidate_id`, with optional locks).
+History keeps verified copies for approved covers. One confirmation binds the ordered selection and
+every part. The result lists total, planned, refused, path_changes, folders, saved_covers and
+warnings.
+
+Use the same selections and confirmation IDs to continue an interrupted run. For one transaction,
+build one exact plan including classified filename and folder changes. Songs taking shared images
+out of a folder precede arrivals there.
+
+- **Arguments:** *`navidrome_write_now`*, *`selections`*, *`use_history`*. `selections` (each `path`
+  and `candidate_id`, with optional locks).
 - **Result:** the plan, canonical `confirmation_manifests`, and `path_changes` (every affected
   source, target and kind), exact `companions` with `copy: true` for created album images,
   `path_change_holds` for files whose paths must stay, `folder_image_notes` when a cover may belong
@@ -1568,7 +1590,7 @@ Songs taking shared images out of a folder precede arrivals there.
   (`not_writable_codec_mismatch`, naming the conversion). `saved_covers` lists each cover an
   approval saved that this Apply writes after the tags (`path`, `name`, `decision_id`,
   `picture_sha256`, `width`, `height`), bound into the `confirmation_id`; `saved_covers_note` says
-  why none is written now (embedding off, no backup folder). `album_years` names the albums whose
+  why none is written now (embedding off, no recovery folder). `album_years` names the albums whose
   new folder gets the year most of their songs carry, not all, or none because another album has
   that name. For `{edition}` or `{release_type}`, `album_years` may also contain a `release_note`
   and a `message` about an omitted label or versions sharing a folder.
@@ -1669,20 +1691,24 @@ and `soloists` for the confirmed recording credits.
 
 <a id="op-review-apply-bulk_execute"></a>
 <details>
-<summary><code>review.apply.bulk_execute</code>: Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of <code>review.apply.execute</code>.</summary>
+<summary><code>review.apply.bulk_execute</code>: Execute a confirmed plan with any number of approved songs.</summary>
 
-When enabled, `song_artists` shows each song's list. See `conductors`, `orchestras` and `soloists`
-for the confirmed recording credits. Rechecks the recordings and requires a fresh preview if the
-confirmed selection changes.
+Above 256, the result gives written, total, cancelled and one operation_id for Undo. Each part keeps
+the source and staged-copy guard of `review.apply.execute`. When enabled, `song_artists` shows each
+song's list.
 
-A stopped batch keeps completed writes with individual Undo when safe. Writes that need a shared
-Undo are put back.
+See `conductors`, `orchestras` and `soloists` for the confirmed recording credits. Rechecks the
+recordings and requires a fresh preview if the confirmed selection changes. A stopped batch keeps
+completed writes with individual Undo when safe.
+
+Writes that need a shared Undo are put back.
 
 - **Arguments:** `confirmation_id`, *`navidrome_unread`*, *`navidrome_write_now`*,
   *`playlist_exception_confirmation_id`*, *`saved_cover_decisions`*, *`selections`*,
-  *`source_removal_confirmation_id`*, *`withdraw_saved_cover_decisions`*. `confirmation_id`;
-  `selections` (as previewed); `source_removal_confirmation_id` (when files move). Pass the
-  `playlist_exception_confirmation_id` after choosing Leave these playlists unchanged.
+  *`source_removal_confirmation_id`*, *`use_history`*, *`withdraw_saved_cover_decisions`*.
+  `confirmation_id`; `selections` (as previewed); `source_removal_confirmation_id` (when files
+  move). Pass the `playlist_exception_confirmation_id` after choosing Leave these playlists
+  unchanged.
 - **Result:** the `operation_id`, per-member results, `skipped_occupied_destinations`,
   `filename_collisions`, `companions`, `path_change_holds`, `renamed_to_fit`, `refused`, warnings,
   `playlist_carry` and `repairs` (each repair run first, with its `undo`). Each cover an approval
@@ -1728,8 +1754,10 @@ without waiting for Navidrome.
   its own Undo).
 - **Result:** the restored file, `saved_covers_undone` (the saved cover this Apply embedded, undone
   first), `saved_covers_note` when a saved cover stays with the song (nothing writes it; it is used
-  only if a new approval chooses it), `playlist_carry` when a moved file was in a static Plex
-  playlist, and with `with_repairs` the `repairs_undone` (or `repairs_undo_problems`).
+  only if a new approval chooses it), `restored_playlist_paths`, `playlists_left` (`path`, `code`,
+  `message`: it has no line of this song any more, so it stays as it is), `playlist_carry` when a
+  moved file was in a static Plex playlist, and with `with_repairs` the `repairs_undone` (or
+  `repairs_undo_problems`).
 - **Safety:** writes media and database; confirmed by the `operation_id` it undoes.
 - **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
 - **Interfaces:** MCP `review_undo` · HTTP `POST /v1/review/undo/{operation_id}` · terminal
@@ -1739,16 +1767,19 @@ without waiting for Navidrome.
 
 <a id="op-review-bulk_undo"></a>
 <details>
-<summary><code>review.bulk_undo</code>: Undo a committed bulk metadata transaction, member by member, from its verified backups.</summary>
+<summary><code>review.bulk_undo</code>: Undo a confirmed run or one committed transaction from its verified backups.</summary>
 
-If Navidrome stops answering after the files return, repeat Undo with the same operation ID once it
-answers. Only set `navidrome_write_now` (default false) if the user accepts losing plays to finish
-this Undo without waiting for Navidrome.
+For a Review or Full Auto run, restore its written parts in reverse order and return undone_count.
+Full Auto also names any files it could not restore in left_out. If Navidrome stops answering after
+the files return, repeat Undo with the same operation ID once it answers. Only set
+`navidrome_write_now` (default false) if the user accepts losing plays to finish this Undo without
+waiting for Navidrome.
 
 - **Arguments:** `operation_id`, *`navidrome_write_now`*, *`with_repairs`*. `operation_id`;
   `with_repairs` (true: then also each member's repairs Apply ran before the batch, newest first).
-- **Result:** the restored members, `saved_covers_undone` and `saved_covers_note` (as
-  `review.undo`), `playlist_carry` and with `with_repairs` the `repairs_undone`.
+- **Result:** the restored members, `saved_covers_undone`, `saved_covers_note`,
+  `restored_playlist_paths` and `playlists_left` (as `review.undo`), `playlist_carry` and with
+  `with_repairs` the `repairs_undone`.
 - **Safety:** writes media and database; confirmed by the `operation_id` it undoes.
 - **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
 - **Interfaces:** MCP `review_bulk_undo` · HTTP `POST /v1/review/bulk-undo/{operation_id}` ·
@@ -1772,7 +1803,7 @@ preview or result to both operations.
   fully written, whose own Undo applies; fully put back; that wrote nothing; that did not keep its
   files; whose files all changed since, have no backup to go back to or whose backups could not be
   reached; or whose Undo is running), `refused_kind` per file (`changed`, `no_backup` or
-  `backup_unreachable`: its backup folder does not answer), `no_backup_count`,
+  `backup_unreachable`: its recovery folder does not answer), `no_backup_count`,
   `backup_unreachable_count`, `repair_count` per file and in all with a `repairs_note` (what stays
   unless the repairs are undone too) and the `confirmation_id` (it binds the files offered).
 - **Safety:** read-only; reads each still-written file the way its own Undo will.

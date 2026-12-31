@@ -297,3 +297,35 @@ def test_full_auto_renames_a_track_refused_for_its_content(
     assert outcome["content_mismatch_rename"]["target_path"] == str(song.with_suffix(".m4a"))
     assert "run Full Auto on the renamed file" in outcome["message"]
     assert song.with_suffix(".m4a").exists()
+
+
+@needs_ffmpeg
+def test_a_file_that_left_the_library_is_left_out_and_the_others_go_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.10: one file that was renamed since the check stopped the whole set."""
+
+    song = _aac_under_mp3(tmp_path / "Music" / "27 Don't Cry Joni.mp3")
+    service, _playlists, _synced = _service(tmp_path, monkeypatch)
+    try:
+        gone = song.with_name("Renamed since.mp3")
+        paths = {"paths": [str(gone), str(song)]}
+        preview = service.invoke("library.content_mismatch.rename.preview", paths)
+        assert [item["status"] for item in preview["items"]] == ["refused", "ready"]
+        [left] = preview["refused"]
+        assert left == {
+            "path": str(gone),
+            "status": "refused",
+            "reason": "not_in_library",
+            "message": "The file is no longer in the Library.",
+        }
+        service.invoke(
+            "library.content_mismatch.rename.execute",
+            {**paths, "confirmation_id": preview["confirmation_id"]},
+        )
+        assert song.with_suffix(".m4a").exists() and not song.exists()
+        # Nothing but files that left: there is nothing to confirm.
+        only = service.invoke("library.content_mismatch.rename.preview", {"paths": [str(gone)]})
+        assert only["confirmation_id"] is None and only["executable"] is False
+    finally:
+        service.close()

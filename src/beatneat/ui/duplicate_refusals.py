@@ -23,6 +23,8 @@ _REASONS = {
     "kept_copy_lossy": msg.DUP_REFUSAL_KEPT_COPY_LOSSY,
     "kept_copy_origin_unclear": msg.DUP_REFUSAL_KEPT_COPY_ORIGIN_UNCLEAR,
     "kept_copy_detail_unproven": msg.DUP_REFUSAL_KEPT_COPY_DETAIL_UNPROVEN,
+    "kept_copy_flawed": msg.DUP_REFUSAL_KEPT_COPY_FLAWED,
+    "kept_copy_unmeasured": msg.DUP_REFUSAL_KEPT_COPY_UNMEASURED,
     "fingerprint_differs": msg.DUP_REFUSAL_FINGERPRINT_DIFFERS,
     "other_mix": msg.DUP_REFUSAL_OTHER_MIX,
     "recording_unconfirmed": msg.DUP_REFUSAL_RECORDING_UNCONFIRMED,
@@ -50,7 +52,7 @@ _REASONS = {
     "group_changed": msg.DUP_REFUSAL_GROUP_CHANGED,
     "changed_since_scan": msg.DUP_REFUSAL_CHANGED_SINCE_SCAN,
     "unavailable": msg.DUP_REFUSAL_UNAVAILABLE,
-    "backup_directory_required": msg.DUP_REFUSAL_BACKUP_DIRECTORY_REQUIRED,
+    "backup_directory_required": msg.DUP_RECOVERY_FOR_UNDO,
     "playlist_carry_off": msg.DUP_REFUSAL_PLAYLIST_CARRY_OFF,
     "playlists_unreadable": msg.DUP_REFUSAL_PLAYLISTS_UNREADABLE,
     "kept_copy_outside_plex": msg.DUP_REFUSAL_KEPT_COPY_OUTSIDE_PLEX,
@@ -62,6 +64,7 @@ _REASONS = {
     "user_data_file_unreadable": msg.DUP_REFUSAL_USER_DATA_FILE_UNREADABLE,
     "user_data_write_refused": msg.DUP_REFUSAL_USER_DATA_WRITE_REFUSED,
     "user_data_carry_failed": msg.DUP_REFUSAL_USER_DATA_CARRY_FAILED,
+    "kept_copy_gone": msg.LOOK_ALIKES_KEPT_GONE,
 }
 
 
@@ -79,3 +82,10 @@ class _DisplayReasons(Mapping[str, str]):
 
 
 display_reasons: Mapping[str, str] = _DisplayReasons()
+
+
+def refusal_text(message: str) -> str:
+    """A built-in reason that a result holds as its English text, in the viewer's language."""
+
+    code = next((code for code, text in REFUSAL_MESSAGES.items() if text == message), "")
+    return display_reasons.get(code, message)

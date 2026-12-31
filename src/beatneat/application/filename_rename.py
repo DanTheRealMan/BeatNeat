@@ -98,6 +98,7 @@ from beatneat.application.mutation_plan import (
     matching_pictures_from_document,
 )
 from beatneat.application.path_readiness import filename_limits
+from beatneat.application.playlist_turns import playlist_turn
 from beatneat.application.removal_settling import settle_removal
 from beatneat.audio.media import inspect_media
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
@@ -130,9 +131,17 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from beatneat.application.playlist_file_updates import PlaylistEdit, PlaylistProblem
+    from beatneat.application.playlists_left import PlaylistLeft
 
 
 _NEW_PREVIEW: Final = "The filename preview changed; review the current plan again."
+
+
+# 0.9.10: with "The renamed file changed before BeatNeat recorded it." after it, the window shows
+# the text ``joinalbum.restored`` in its language (ui/album_notes.rename_failure).
+RENAME_ROLLED_BACK: Final = (
+    "The rename failed, and the files moved so far are back in their places."
+)
 
 
 class FilenameRenameError(RuntimeError):
@@ -336,6 +345,8 @@ class FilenameRenameReceipt:
     left_lyrics: frozenset[str] = frozenset()
     plain_image_notes: tuple[str, ...] = ()
     recovered_covers: tuple[RecoveredCover, ...] = ()
+    # 0.9.10: for an Undo, the playlists that something else changed since. They stay as they are.
+    playlists_left: tuple[PlaylistLeft, ...] = ()
 
     @property
     def folder_image_notes(self) -> tuple[str, ...]:
@@ -831,7 +842,7 @@ class FilenameRenameService:
         from beatneat.application.recovery_availability import running
 
         operation_id = uuid4().hex
-        with running(operation_id):
+        with running(operation_id), playlist_turn(plan.playlist_edits, error=FilenameRenameError):
             _require_full_sources(plan)
             if confirmation_id != plan.plan_id:
                 raise FilenameRenameError(_NEW_PREVIEW)
@@ -874,7 +885,7 @@ class FilenameRenameService:
             require_filename_playlist_paths,
         )
         from beatneat.application.playlist_file_transactions import (
-            PlaylistSwap,
+            PlaylistSwaps,
             discard_prepared_playlist_swaps,
             settle_review_playlist_swaps,
         )
@@ -943,7 +954,7 @@ class FilenameRenameService:
                     )
                     on_intent(session, operation_id)
         completed: list[CompletedMove] = []
-        playlist_swaps: tuple[PlaylistSwap, ...] = ()
+        playlist_swaps = PlaylistSwaps()
         playlists_started = False
         try:
             album_folders = self._preflight_current(plan)
@@ -1073,7 +1084,7 @@ class FilenameRenameService:
             if not completed and recovered and isinstance(exc, FilenameRenameError):
                 raise
             message = (
-                "Filename update failed safely; completed moves were restored."
+                RENAME_ROLLED_BACK
                 if recovered
                 else "Filename update requires recovery. Transaction evidence was preserved."
             )
@@ -1169,7 +1180,11 @@ class FilenameRenameService:
 
         undo_id = uuid4().hex
         plan = self.committed_receipt(operation_id).plan
-        with running(undo_id), self._folder_rest.back_with(operation_id, plan.folder_rest):
+        with (
+            running(undo_id),
+            playlist_turn(plan.playlist_edits, error=FilenameRenameError),
+            self._folder_rest.back_with(operation_id, plan.folder_rest),
+        ):
             return self._undo(operation_id, undo_id)
 
     def _undo(self, operation_id: str, undo_id: str) -> FilenameRenameReceipt:
@@ -1181,8 +1196,9 @@ class FilenameRenameService:
             require_filename_playlist_paths,
         )
         from beatneat.application.playlist_file_transactions import (
-            PlaylistSwap,
+            PlaylistSwaps,
             discard_prepared_playlist_swaps,
+            leave_changed_playlists,
             settle_review_playlist_swaps,
         )
         from beatneat.application.playlist_file_updates import require_playlist_roots
@@ -1226,10 +1242,10 @@ class FilenameRenameService:
                 payload=payload,
             )
         restored: list[CompanionMove] = []
-        playlist_swaps: tuple[PlaylistSwap, ...] = ()
+        playlist_swaps = PlaylistSwaps()
         playlists_started = False
         try:
-            gone = self.require_undo_layout(committed)
+            gone, _left = self.require_undo_layout(committed)
             result = replace(committed, operation_id=undo_id, left_lyrics=gone)
             from beatneat.application.filename_recovery import (
                 incoming_snapshot,
@@ -1265,16 +1281,21 @@ class FilenameRenameService:
                     event_type="MEMBER_RESTORED",
                     payload={**payload, "member_index": len(plan.members) - reverse_index - 1},
                 )
-            if playlist_swaps:
+            if plan.playlist_edits:
                 playlists_started = True
-                publish_filename_playlists(
+                settled = publish_filename_playlists(
                     plan, checkpoint, playlist_swaps, self._events, self._session_factory
                 )
                 commit_filename_playlists(
-                    plan, checkpoint, self._events, self._session_factory, preflight=preflight
+                    plan,
+                    checkpoint,
+                    self._events,
+                    self._session_factory,
+                    preflight=preflight,
+                    playlists_left=settled.named,
                 )
                 discard_prepared_playlist_swaps(playlist_swaps, undo_id)
-                return result
+                return replace(result, playlists_left=settled.named)
             with self._session_factory.begin() as session:
                 inventory = InventoryRepository(session)
                 for index, member in enumerate(plan.members):
@@ -1289,7 +1310,7 @@ class FilenameRenameService:
                     )
         except Exception as exc:
             playlist_restored = not playlists_started or settle_review_playlist_swaps(
-                playlist_swaps, undo_id, commit=False
+                leave_changed_playlists(playlist_swaps, commit=False), undo_id, commit=False
             )
             problems: list[Exception] = [exc]
             recovered = playlist_restored and self._restore_moves(
@@ -1320,8 +1341,11 @@ class FilenameRenameService:
         self._close(plan, checkpoint, "COMMITTED", payload)
         return result
 
-    def require_undo_layout(self, committed: FilenameRenameReceipt) -> frozenset[str]:
-        """Check the current files, destinations and backups without recording intent."""
+    def require_undo_layout(
+        self, committed: FilenameRenameReceipt
+    ) -> tuple[frozenset[str], tuple[PlaylistLeft, ...]]:
+        """Check the current files, destinations and backups without recording intent. Returns the
+        exported lyrics and (0.9.10) the playlists that stay as they are."""
         plan = committed.plan
         try:
             with self._session_factory() as session:
@@ -1368,32 +1392,36 @@ class FilenameRenameService:
                 )
             if not _matches(platform_paths.managed_path(backup), item.source):
                 raise FilenameRenameError("Undo refused because a verified backup changed.")
+        return gone, self._undo_playlists_left(committed)
+
+    def _undo_playlists_left(self, committed: FilenameRenameReceipt) -> tuple[PlaylistLeft, ...]:
+        """0.9.10: the playlists that an Undo leaves as they are now. It refuses when one can't be
+        read, or has no whole copy of its first lines."""
+
+        from beatneat.application.playlists_left import worth_naming
+
+        plan = committed.plan
+        left: list[PlaylistLeft] = []
         if plan.playlist_edits:
+            from beatneat.application.filename_playlist_recovery import returning_songs
             from beatneat.application.playlist_file_transactions import (
                 playlist_backup,
-                require_playlist_backup,
-                require_written_playlist,
-                undo_shared_playlist,
+                undo_leaves_playlist,
             )
 
             for edit in plan.playlist_edits:
                 backup = platform_paths.managed_path(
                     playlist_backup(committed.backup_paths[0].parent, edit)
                 )
+                # 0.9.8: or only its own entries can be put back.
+                others = partial(self._events.shared_playlist_lines, committed.operation_id, edit)
                 try:
-                    if edit.shared:
-                        # 0.9.8: or only its own entries can be put back.
-                        others = partial(
-                            self._events.shared_playlist_lines, committed.operation_id, edit
-                        )
-                        undo_shared_playlist(edit, backup, others)
-                    else:
-                        require_written_playlist(edit)
-                    require_playlist_backup(edit, backup)
+                    stays = undo_leaves_playlist(edit, backup, others, returning_songs(plan))
                 except CompanionFileError as exc:
                     raise FilenameRenameError(str(exc)) from exc
-
-        return gone
+                if stays is not None:
+                    left.append(stays)
+        return worth_naming(left)
 
     def preview_undo(self, operation_id: str) -> FilenameRenameReceipt:
         """Name edited or missing exports before the person confirms the song's return."""
@@ -1407,6 +1435,7 @@ class FilenameRenameService:
             recovered_covers=recovered_cover_notes(
                 {member.source.path: member.target_path for member in receipt.plan.members}, moves
             ),
+            playlists_left=self._undo_playlists_left(receipt),
         )
         if not any(isinstance(move, ExportMove) for move in moves):
             return receipt
@@ -1444,7 +1473,12 @@ class FilenameRenameService:
         ):
             raise FilenameRenameError("Filename transaction backup evidence is incomplete.")
         return FilenameRenameReceipt(
-            operation_id, plan, backup_paths, companion_backups, plan.lyrics_notes
+            operation_id,
+            plan,
+            backup_paths,
+            companion_backups,
+            plan.lyrics_notes,
+            playlists_left=self._events.playlists_left(operation_id) if undo_of else (),
         )
 
     def _preflight_current(self, plan: FilenameRenamePlan) -> tuple[AlbumFolder, ...]:
@@ -2687,7 +2721,7 @@ def _verified_destination(path: Path, expected: PathIdentity) -> SourceIdentity:
     """Bind the Library update to the bytes authorized for Rename or Undo."""
     current = capture_source_identity(path)
     if not _same_bytes(current, expected):
-        raise FilenameRenameError("The renamed file changed before its receipt was recorded.")
+        raise FilenameRenameError("The renamed file changed before BeatNeat recorded it.")
     return current
 
 

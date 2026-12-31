@@ -73,7 +73,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -81,9 +81,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import and_, or_, select, text
 
 from beatneat.application import move_warnings, phase_timing
+from beatneat.application import recovery_availability as availability
 from beatneat.application.batch_planning import (
     CutLink,
     PlanItem,
@@ -100,14 +101,21 @@ from beatneat.application.batch_planning import (
 from beatneat.application.duplicate_albums import AlbumIndex, album_track
 from beatneat.application.duplicate_copies import AuditSettings, candidate_clusters, load_rows
 from beatneat.application.home_overview import plural
+from beatneat.application.interrupted_restores import RestoreUnfinishedError, plain_failure
+from beatneat.application.mutation_plan import _playlists_from_document
 from beatneat.application.plex_check import fold_name
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
+from beatneat.application.removal_playlist_undo import (
+    PlaylistUndoWaits,
+    PlaylistWait,
+    RemovalPlaylistUndo,
+)
 from beatneat.application.removal_playlists import (
     PlaylistRemovalPreviewRequired,
-    require_playlist_restore_order,
 )
 from beatneat.application.restored_file import restore_notice
 from beatneat.application.review_recording import FPCALC_MISSING, RECORDING_INCONCLUSIVE
+from beatneat.application.unfinished_carries import said_unfinished, takes_back
 from beatneat.application.video_tracks import VideoTrackIndex
 from beatneat.application.volume_reachability import volume_answers_cached, volume_root
 from beatneat.automation.duplicate_receipts import (
@@ -117,14 +125,20 @@ from beatneat.automation.duplicate_receipts import (
     standing_summary,
 )
 from beatneat.automation.plex_batch_memory import DEFERRED_PLEX_RECHECKS
+from beatneat.automation.restore_undo import (
+    carry_undo_id,
+    restore_run_context,
+    restore_undo_document,
+)
 from beatneat.automation.serialization import jsonable
 from beatneat.db.duplicate_recovery_repository import payload_path
-from beatneat.db.models import DuplicateRecoveryEventModel
+from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
 from beatneat.db.recording_notice import FullAutoRecordingNotice
-from beatneat.db.repositories import normalize_path
+from beatneat.db.repositories import RETIRED_PATH_KEY_MARKER, normalize_path
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain import duplicate_albums as albums
 from beatneat.domain.transient_errors import is_transient_message
+from beatneat.platform_paths import managed_path
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -132,10 +146,6 @@ if TYPE_CHECKING:
 DUPLICATES: Final = "library.duplicates.remove"
 FULL_AUTO: Final = "library.full_auto"
 RESTORE: Final = "library.recovery.restore"
-MAX_PLANNED_PATHS: Final = 100_000
-MAX_BATCHES: Final = 10_000
-MAX_RESTORE_RUNS: Final = 256
-MAX_RESTORE_OPERATIONS: Final = 100_000
 DUPLICATES_HARD_MAX_GROUPS: Final = 256
 DUPLICATES_HARD_MAX_FILES: Final = 1_024
 FULL_AUTO_HARD_MAX: Final = 256
@@ -519,10 +529,9 @@ def bound_batches(value: object) -> list[BoundBatch]:
     """``batches`` of an execute: a list of ``{"paths": [...], "confirmation_id": "..."}``
     (0.7.87: with ``held_paths``, ``split_component`` and ``plan_oversized`` as returned)."""
 
-    if not isinstance(value, list) or not 1 <= len(value) <= MAX_BATCHES:
-        raise ValueError(f"batches is the preview's list of 1-{MAX_BATCHES:,} batches.")
+    if not isinstance(value, list) or not value:
+        raise ValueError("Include all the batches from the preview.")
     found: list[BoundBatch] = []
-    total = 0
     for entry in value:
         if not isinstance(entry, Mapping):
             raise ValueError("Each batch is an object with paths and confirmation_id.")
@@ -555,7 +564,6 @@ def bound_batches(value: object) -> list[BoundBatch]:
             normalize_path(Path(path)) for path in absolute
         }:
             raise ValueError("A batch's held_paths are paths of the batch.")
-        total += len(paths)
         found.append(
             BoundBatch(
                 absolute,
@@ -566,8 +574,6 @@ def bound_batches(value: object) -> list[BoundBatch]:
                 recovery_need=_recovery_need(entry.get("recovery_need")),
             )
         )
-    if total > MAX_PLANNED_PATHS:
-        raise ValueError(f"A plan holds at most {MAX_PLANNED_PATHS:,} paths.")
     return found
 
 
@@ -746,8 +752,8 @@ class BatchedOperations:
 
         from beatneat.automation.duplicate_copy_operations import DuplicateGroupLimitExceeded
 
-        if not 2 <= len(paths) <= MAX_PLANNED_PATHS:
-            raise ValueError(f"A planned duplicates removal names 2-{MAX_PLANNED_PATHS:,} files.")
+        if len(paths) < 2:
+            raise ValueError("Choose at least two files.")
         split_settings = self._split_settings(oversized_components, split_groups)
         started = time.monotonic()
         user_settings = self._settings()
@@ -977,6 +983,7 @@ class BatchedOperations:
                 "confirmation_id": preview["confirmation_id"],
                 "group_count": preview.get("group_count"),
                 "files_removed": preview.get("files_removed"),
+                "proposals_removed": preview.get("proposals_removed", 0),
                 "bytes_freed": preview.get("bytes_freed"),
                 "carry_count": preview.get("carry_count"),
                 "refused_count": preview.get("refused_count"),
@@ -1080,6 +1087,7 @@ class BatchedOperations:
             "batch_count": len(batches),
             "group_count": sum(int(item.get("group_count") or 0) for item in batches),
             "files_removed": sum(int(item.get("files_removed") or 0) for item in batches),
+            "proposals_removed": sum(int(item.get("proposals_removed") or 0) for item in batches),
             "bytes_freed": sum(int(item.get("bytes_freed") or 0) for item in batches),
             "named_count": len(requested),
             "not_current_inventory": not_current,
@@ -1433,6 +1441,7 @@ class BatchedOperations:
                 result_status=result.get("status"),
                 group_count=result.get("group_count"),
                 files_removed=result.get("files_removed"),
+                proposals_removed=result.get("proposals_removed", 0),
                 files_failed=result.get("files_failed"),
                 bytes_freed=result.get("bytes_freed"),
                 plex_sync=result.get("plex_sync"),
@@ -1514,6 +1523,11 @@ class BatchedOperations:
             ),
             "recovery_capacity": None if capacity is None else capacity.document(),
             "files_removed": removed,
+            "proposals_removed": sum(
+                int(batch.get("proposals_removed") or 0)
+                for batch in outcomes.batches
+                if batch.get("status") == "completed"
+            ),
             "files_failed": failed,
             "bytes_freed": bytes_freed,
             "user_data_journal": {
@@ -1638,12 +1652,18 @@ class BatchedOperations:
     ) -> dict[str, Any]:
         """Plan and preview Full Auto for any number of files (read-only)."""
 
-        if not 1 <= len(paths) <= MAX_PLANNED_PATHS:
-            raise ValueError(f"A planned Full Auto run names 1-{MAX_PLANNED_PATHS:,} files.")
+        if not paths:
+            raise ValueError("Choose at least one file.")
         started = time.monotonic()
         settings = self._full_auto_settings()
-        rows = self._inventory(paths)
-        requested = list(dict.fromkeys(normalize_path(_absolute(path)) for path in paths))
+        requested: dict[str, None] = {}
+        rows: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(paths), _CHUNK):
+            if _cancelled(is_cancelled):
+                return {"cancelled": True, "read_only": True}
+            part = paths[start : start + _CHUNK]
+            requested.update(dict.fromkeys(normalize_path(_absolute(path)) for path in part))
+            rows.update(self._inventory(part))
         not_current = [key for key in requested if key not in rows]
         identities = {
             key: f"{rows[key]['size_bytes']}:{rows[key]['modified_time_ns']}"
@@ -1660,6 +1680,8 @@ class BatchedOperations:
             for key in requested
             if key in rows and key not in standing
         ]
+        sizes = {key: int(row["size_bytes"]) for key, row in rows.items()}
+        del rows
         plan = plan_batches(
             items,
             max_weight=int(settings["full_auto_batch_size"]),
@@ -1732,11 +1754,7 @@ class BatchedOperations:
                     "recovery_need": _need_document(
                         (
                             len(batch.items) + len(companion_sizes),
-                            sum(
-                                int(rows[normalize_path(_absolute(path))]["size_bytes"])
-                                for path in batch.items
-                                if normalize_path(_absolute(path)) in rows
-                            )
+                            sum(sizes[normalize_path(_absolute(path))] for path in batch.items)
                             + sum(companion_sizes.values()),
                         )
                     ),
@@ -2205,8 +2223,8 @@ class BatchedOperations:
             model.transaction_kind.in_(kinds), model.event_type == "COMPLETED"
         )
         with self._service.session_factory() as session:
-            if run_ids:
-                runs = list(run_ids)
+            for first in range(0, len(run_ids), _CHUNK):
+                runs = run_ids[first : first + _CHUNK]
                 statement = base.where(
                     or_(
                         payload_path("$.details.duplicate_run_id").in_(runs),
@@ -2271,6 +2289,25 @@ class BatchedOperations:
                 restored.update(str(value) for (value,) in session.execute(statement) if value)
         return restored
 
+    def _record_refusal(self, path: str) -> str | None:
+        """Why the Library's records keep a removed file from coming back (None: they don't). The
+        restore gives the file its own record back, and it checks this again."""
+
+        key = normalize_path(Path(path))
+        retired = key + RETIRED_PATH_KEY_MARKER
+        name = InventoryRecordModel.normalized_path
+        with self._service.session_factory() as session:
+            found = session.execute(
+                select(name, InventoryRecordModel.status).where(
+                    # The marker is followed by the record's number.
+                    or_(name == key, and_(name >= retired, name < f"{retired}:"))
+                )
+            )
+            records = {str(path_key): str(status) for path_key, status in found}
+        if records.get(key, "unavailable") != "unavailable":
+            return "path_held_by_another_record"
+        return None if "unavailable" in records.values() else "no_inventory_record"
+
     def _restore_plan(
         self,
         *,
@@ -2284,11 +2321,6 @@ class BatchedOperations:
         operations = [_hex32(value, "operation_ids") for value in (operation_ids or [])]
         if not runs and not operations:
             raise ValueError("Name the removals to restore: run_ids and/or operation_ids.")
-        if len(runs) > MAX_RESTORE_RUNS or len(operations) > MAX_RESTORE_OPERATIONS:
-            raise ValueError(
-                f"A restore names at most {MAX_RESTORE_RUNS} run_ids and "
-                f"{MAX_RESTORE_OPERATIONS:,} operation_ids."
-            )
         settings = self._restore_settings()
         removals = self._removals(runs, operations)
         unknown = [value for value in operations if value not in removals]
@@ -2305,10 +2337,17 @@ class BatchedOperations:
             "refused": [],
         }
         identities: dict[str, str] = {}
+        away: dict[Path, bool] = {}
         for operation_id, removal in sorted(
             removals.items(), key=lambda pair: (str(pair[1]["path"]).casefold(), pair[0])
         ):
             state = _restore_state(removal, restored)
+            if (
+                state["code"] == "restorable"
+                and removal.get("artifact") != "companion_file"
+                and (code := self._record_refusal(str(removal["path"]))) is not None
+            ):
+                state = {**state, "code": code, "message": _RESTORE_MESSAGES[code]}
             removal["state"] = state["code"]
             identities[operation_id] = state["identity"]
             short = {
@@ -2319,6 +2358,9 @@ class BatchedOperations:
                 "message": state["message"],
                 "companion": operation_id in companions,
             }
+            if state["code"] == "recovery_missing" and _recovery_away(removal, away):
+                # 0.9.10: a drive or share that is away is no lost copy.
+                short |= {"recovery_away": True, "message": _RECOVERY_AWAY}
             if state["code"] == "restorable":
                 entries.append({**removal, "companion": operation_id in companions})
             elif state["code"] in listed:
@@ -2353,7 +2395,7 @@ class BatchedOperations:
         plan = plan_batches(
             plan_items,
             max_weight=int(settings["recovery_restore_batch_size"]),
-            hard_max_weight=MAX_RESTORE_OPERATIONS,
+            hard_max_weight=max(len(plan_items), int(settings["recovery_restore_batch_size"])),
         )
         by_id = {entry["operation_id"]: entry for entry in entries}
         batches = [[by_id[operation_id] for operation_id in batch.items] for batch in plan.batches]
@@ -2363,9 +2405,10 @@ class BatchedOperations:
                 batch.sort(
                     key=lambda entry: (not bool(entry.get("playlist_edits")), -entry["sequence"])
                 )
-        require_playlist_restore_order(
-            (entry for batch in batches for entry in batch), self._service.session_factory
-        )
+        waits = self._plan_playlists(entry for batch in batches for entry in batch)
+        if waits:
+            # 0.9.10: a playlist that can't be opened now would lose its lines for good.
+            entries, batches = [], []
         synchronize = (
             self._settings().recovery_restore_plex_sync
             if synchronize_plex is None
@@ -2379,6 +2422,8 @@ class BatchedOperations:
             "undo_metadata_carry": bool(undo_metadata_carry),
             "synchronize_plex": synchronize,
             "settings": settings,
+            # 0.9.10: only when there is one, so every other preview keeps its ID.
+            **({"playlists_left": left} if (left := _playlists_left(entries)) else {}),
         }
         return {
             "runs": runs,
@@ -2393,7 +2438,31 @@ class BatchedOperations:
             "confirmation_id": plan_digest(authority) if entries else None,
             "synchronize_plex": synchronize,
             "settings": settings,
+            "playlists_waiting": waits,
         }
+
+    def _plan_playlists(self, entries: Iterable[dict[str, Any]]) -> tuple[PlaylistWait, ...]:
+        """0.9.10: what each Undo, in this order, does to the playlists of its song: the changes
+        it takes back (``playlist_edits``) and the playlists it leaves (``playlists_left``). The
+        answer: the playlists that the whole restore has to wait for."""
+
+        changed = [entry for entry in entries if entry["playlist_edits"]]
+        if not changed:
+            return ()
+        playlists = RemovalPlaylistUndo(self._service.session_factory, simulate=True)
+        if waits := playlists.waiting(
+            edit for each in changed for edit in _playlists_from_document(each["playlist_edits"])
+        ):
+            return waits
+        try:
+            for entry in changed:
+                undo = playlists.plan(str(entry["operation_id"]), Path(str(entry["path"])), entry)
+                entry["playlist_edits"] = [edit.document() for edit in undo.edits]
+                if left := undo.left_documents():
+                    entry["playlists_left"] = left
+        except PlaylistUndoWaits as error:
+            return error.waits
+        return ()
 
     def preview_restore(
         self,
@@ -2426,9 +2495,24 @@ class BatchedOperations:
                     "operation_id": entry["operation_id"],
                     "path": entry["path"],
                     "run_id": entry.get("run_id"),
+                    "whole_album_unit_id": (
+                        entry.get("album_unit_id")
+                        if plan["settings"]["recovery_restore_whole_albums"]
+                        else None
+                    ),
                     "size_bytes": entry.get("size_bytes"),
                     "companion": entry.get("companion", False),
                     "playlist_edits": entry.get("playlist_edits", []),
+                    **_left_of(entry),
+                    # 0.9.10: what the kept copy of this duplicate gives back, once every copy
+                    # that shares the carry is restored.
+                    "kept_path": entry.get("kept_path"),
+                    "gives_back_tags": bool(
+                        undo_metadata_carry and entry.get("carry_operation_id")
+                    ),
+                    "gives_back_ratings": bool(
+                        undo_metadata_carry and entry.get("user_data_carry_id")
+                    ),
                 }
                 for entry in entries
             ],
@@ -2442,7 +2526,9 @@ class BatchedOperations:
                 for position, batch in enumerate(cast(list[list[dict[str, Any]]], plan["batches"]))
             ],
             "batch_count": len(plan["batches"]),
-            "already_restored": listed["already_restored"],
+            "already_restored": said_unfinished(
+                self._service.session_factory, listed["already_restored"]
+            ),
             "already_restored_count": len(listed["already_restored"]),
             "recycle_bin": listed["recycle_bin"],
             "folder_art": listed["folder_art"],
@@ -2456,9 +2542,16 @@ class BatchedOperations:
             "undo_metadata_carry": undo_metadata_carry,
             "synchronize_plex": plan["synchronize_plex"],
             "settings": plan["settings"],
+            **(
+                {"playlists_waiting": [each.document() for each in waits]}
+                if (waits := plan["playlists_waiting"])
+                else {}
+            ),
             "next_step": (
                 "Confirm this recovery preview for the same runs, operations and options."
                 if plan["confirmation_id"]
+                else f"Nothing was restored. {PlaylistUndoWaits(*waits)}"
+                if waits
                 else None
             ),
         }
@@ -2484,6 +2577,8 @@ class BatchedOperations:
             synchronize_plex=synchronize_plex,
             retry_refused=retry_refused,
         )
+        if plan["playlists_waiting"]:
+            raise PlaylistUndoWaits(*plan["playlists_waiting"])
         if plan["confirmation_id"] is None:
             raise ValueError("Nothing to restore; no file changed.")
         if plan["confirmation_id"] != confirmation_id:
@@ -2492,10 +2587,26 @@ class BatchedOperations:
                 "preview; nothing was restored. Preview again."
             )
         started = time.monotonic()
+        # 0.9.10: every restore of this run names it, so the run can be undone as one.
+        restore_run_id = uuid4().hex
+        context = restore_run_context(restore_run_id)
+        # 0.9.10: each restore also names what it takes back from its kept copy, in case it breaks
+        # off before that.
+        promised = self._carries_to_take_back(plan) if undo_metadata_carry else frozenset()
         stop_on_failure = self._settings().batch_failure_policy == "stop"
         batches = cast(list[list[dict[str, Any]]], plan["batches"])
         total = sum(len(batch) for batch in batches)
         done = 0
+        playlists = RemovalPlaylistUndo(
+            self._service.session_factory,
+            leave=(
+                Path(left["path"])
+                for batch in batches
+                for entry in batch
+                for left in entry.get("playlists_left", ())
+                if left["code"] == "playlist_changed"
+            ),
+        )
         restored: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         refusals: list[Refusal] = []
@@ -2512,26 +2623,51 @@ class BatchedOperations:
                     break
                 operation_id = str(entry["operation_id"])
                 try:
-                    result = self._service.restore_duplicate(operation_id)
+                    result = self._service.restore_duplicate(
+                        operation_id,
+                        playlists=playlists,
+                        _context=context
+                        | takes_back(each for each in _carries(entry) if each in promised),
+                        _plex_run=restore_run_id,
+                    )
                 except Exception as exc:
-                    message = str(exc) or type(exc).__name__
-                    code = _restore_failure_code(message)
+                    # The next song's playlists are planned from what is really there.
+                    playlists = playlists.replanned()
+                    message = plain_failure(exc)
+                    waits = exc.waits if isinstance(exc, PlaylistUndoWaits) else ()
+                    code = waits[0].code if waits else _restore_failure_code(message)
                     failed.append(
                         {
                             "operation_id": operation_id,
                             "path": entry["path"],
                             "code": code,
                             "message": message,
+                            **(
+                                {"playlists_waiting": [each.document() for each in waits]}
+                                if waits
+                                else {}
+                            ),
+                            # 0.9.10: its bytes are there all the same: its record or its
+                            # playlists broke off after it. Nobody may say that nothing was
+                            # written, or that another program's file may be the restored one.
+                            **(
+                                {"recovery_required": True}
+                                if isinstance(exc, RestoreUnfinishedError)
+                                or code == "playlist_unfinished"
+                                else {}
+                            ),
                         }
                     )
-                    refusals.append(
-                        Refusal(
-                            item=operation_id,
-                            code=code,
-                            identity=_restore_state(entry, set())["identity"],
-                            message=message,
+                    # 0.9.10: a file in use or a drive that is away passes: asked again next time.
+                    if not waits and not availability.unavailable(exc):
+                        refusals.append(
+                            Refusal(
+                                item=operation_id,
+                                code=code,
+                                identity=_restore_state(entry, set())["identity"],
+                                message=message,
+                            )
                         )
-                    )
                     batch_failed += 1
                 else:
                     restored.append(
@@ -2545,6 +2681,7 @@ class BatchedOperations:
                                 if result.get("restored_playlist_paths")
                                 else {}
                             ),
+                            **_left_of(result),
                             "run_id": entry.get("run_id"),
                             **(
                                 {"artifact": "companion_file"}
@@ -2578,8 +2715,12 @@ class BatchedOperations:
         if refusals or cleared:
             self.memory.record(RESTORE, refusals, cleared=cleared, max_age_days=self._memory_days())
         # 0.7.98 part A: the user-data carries first (Plex, frames-only writes).
-        user_data_undo = self._undo_user_data(plan, restored) if undo_metadata_carry else []
-        carry_undo = self._undo_carries(plan, restored) if undo_metadata_carry else []
+        user_data_undo = (
+            self._undo_user_data(plan, restored, restore_run_id) if undo_metadata_carry else []
+        )
+        carry_undo = (
+            self._undo_carries(plan, restored, restore_run_id) if undo_metadata_carry else []
+        )
         plex_sync: dict[str, Any] | None = None
         plex_rescan: dict[str, Any] | None = None
         restored_paths = [
@@ -2620,6 +2761,16 @@ class BatchedOperations:
                         "arguments": {"paths": restored_paths[:1_000]},
                     },
                 }
+        # 0.9.10: then their own stars, plays and playlist places; Plex has read the folders.
+        in_plex = self._service._restored_songs().finish(
+            restore_run_id,
+            restored_paths,
+            origin="library.recovery.restore.execute",
+            told=not plan["synchronize_plex"]
+            or (plex_rescan or {}).get("status", "unavailable") not in {"failed", "unavailable"},
+            patient=False,
+            is_cancelled=is_cancelled,
+        )
         return {
             "status": outcomes.status() if restored or failed else "failed",
             "stop_reason": outcomes.stop_reason,
@@ -2633,12 +2784,55 @@ class BatchedOperations:
             "user_data_carry_undo": user_data_undo,
             "plex_sync": plex_sync,
             "plex_rescan": plex_rescan,
+            **in_plex,
             "recycle_bin": cast(dict[str, Any], plan["listed"])["recycle_bin"],
+            "restore_run_id": restore_run_id,
+            "undo": restore_undo_document(restore_run_id, bool(restored)),
             "elapsed_seconds": round(time.monotonic() - started, 3),
         }
 
+    def _carries_to_take_back(self, plan: Mapping[str, Any]) -> frozenset[str]:
+        """0.9.10: the carries whose every removal this plan reverses, or an earlier restore did.
+        Only those are taken back."""
+
+        entries = cast(list[dict[str, Any]], plan["entries"])
+        coming = {str(entry["operation_id"]) for entry in entries}
+        carries = list(dict.fromkeys(each for entry in entries for each in _carries(entry)))
+        removals = [
+            removal
+            for name in ("duplicate_user_data_carry_id", "duplicate_carry_operation_id")
+            for removal in self._removals_of_carries(name, carries)
+        ]
+        away = {operation_id for operation_id, _carry in removals} - coming
+        away -= self._restored(list(away))
+        return frozenset(carries) - {
+            carry for operation_id, carry in removals if operation_id in away
+        }
+
+    def _removals_of_carries(self, name: str, carry_ids: Sequence[str]) -> list[tuple[str, str]]:
+        """Each completed removal that names one of these carries, with the carry."""
+
+        if not carry_ids:
+            return []
+        model = DuplicateRecoveryEventModel
+        named = payload_path(f"$.details.{name}")
+        with self._service.session_factory() as session:
+            return [
+                (str(operation_id), str(carry))
+                for operation_id, carry in session.execute(
+                    select(model.operation_id, named).where(
+                        model.transaction_kind.in_(("duplicate_remove", "library_delete")),
+                        model.event_type == "COMPLETED",
+                        named.in_(carry_ids),
+                    )
+                )
+            ]
+
     def _undo_user_data(
-        self, plan: Mapping[str, Any], restored: Sequence[Mapping[str, Any]]
+        self,
+        plan: Mapping[str, Any],
+        restored: Sequence[Mapping[str, Any]],
+        restore_run_id: str,
     ) -> list[dict[str, Any]]:
         """0.7.98 part A: undo each user-data carry whose removed copies are all
         back now (a carry gives one retained copy the data of every copy removed for it)."""
@@ -2653,18 +2847,7 @@ class BatchedOperations:
         )
         if not carry_ids:
             return []
-        model = DuplicateRecoveryEventModel
-        with self._service.session_factory() as session:
-            removals = [
-                (str(operation_id), _payload_details(payload).get("duplicate_user_data_carry_id"))
-                for operation_id, payload in session.execute(
-                    select(model.operation_id, model.payload_document).where(
-                        model.transaction_kind.in_(("duplicate_remove", "library_delete")),
-                        model.event_type == "COMPLETED",
-                        payload_path("$.details.duplicate_user_data_carry_id").in_(carry_ids),
-                    )
-                )
-            ]
+        removals = self._removals_of_carries("duplicate_user_data_carry_id", carry_ids)
         back = self._restored([operation_id for operation_id, _carry in removals])
         ready: list[str] = []
         results: list[dict[str, Any]] = []
@@ -2685,11 +2868,18 @@ class BatchedOperations:
                 DuplicateUserDataOperations,
             )
 
-            results.extend(DuplicateUserDataOperations(self._service).undo_entries(ready))
+            results.extend(
+                DuplicateUserDataOperations(self._service).undo_entries(
+                    ready, restore_run_id=restore_run_id
+                )
+            )
         return results
 
     def _undo_carries(
-        self, plan: Mapping[str, Any], restored: Sequence[Mapping[str, Any]]
+        self,
+        plan: Mapping[str, Any],
+        restored: Sequence[Mapping[str, Any]],
+        restore_run_id: str,
     ) -> list[dict[str, Any]]:
         """Undo each metadata carry whose removed copies are all back now."""
 
@@ -2703,25 +2893,18 @@ class BatchedOperations:
         )
         if not carry_ids:
             return []
-        model = DuplicateRecoveryEventModel
-        with self._service.session_factory() as session:
-            removals = [
-                (str(operation_id), _payload_details(payload).get("duplicate_carry_operation_id"))
-                for operation_id, payload in session.execute(
-                    select(model.operation_id, model.payload_document).where(
-                        model.transaction_kind.in_(("duplicate_remove", "library_delete")),
-                        model.event_type == "COMPLETED",
-                        payload_path("$.details.duplicate_carry_operation_id").in_(carry_ids),
-                    )
-                )
-            ]
+        removals = self._removals_of_carries("duplicate_carry_operation_id", carry_ids)
         back = self._restored([operation_id for operation_id, _carry in removals])
         results: list[dict[str, Any]] = []
         operations = self._service._duplicate_copies()
         for carry_id in carry_ids:
             members = [operation_id for operation_id, carry in removals if carry == carry_id]
             if members and all(member in back for member in members):
-                results.append(operations._undo_carry(carry_id))
+                results.append(
+                    operations._undo_carry(
+                        carry_id, undo_operation_id=carry_undo_id(restore_run_id, carry_id)
+                    )
+                )
             else:
                 results.append(
                     {
@@ -2991,6 +3174,7 @@ def _removal(operation_id: str, sequence: int, payload: object) -> dict[str, Any
         "path": str(details.get("path") or ""),
         "destination": details.get("destination"),
         "recovery_path": details.get("recovery_path"),
+        "recovery_root": details.get("recovery_root"),
         "size_bytes": details.get("size_bytes"),
         "artifact": details.get("artifact"),
         "run_id": details.get("duplicate_run_id") or details.get("library_delete_run_id"),
@@ -3000,8 +3184,25 @@ def _removal(operation_id: str, sequence: int, payload: object) -> dict[str, Any
         "carry_operation_id": details.get("duplicate_carry_operation_id"),
         # 0.7.98 part A: the user-data carry this removal's copy gave its data to.
         "user_data_carry_id": details.get("duplicate_user_data_carry_id"),
+        "kept_path": details.get("duplicate_kept_path"),
         "playlist_edits": details.get("playlist_edits", []),
+        "playlist_successor": details.get("playlist_successor"),
     }
+
+
+def _left_of(result: Mapping[str, Any]) -> dict[str, Any]:
+    """0.9.10: the playlists that a restore leaves as they are, when there are any."""
+
+    left = result.get("playlists_left")
+    return {"playlists_left": left} if left else {}
+
+
+def _playlists_left(entries: Iterable[Mapping[str, Any]]) -> list[list[Any]]:
+    return sorted(
+        [entry["operation_id"], entry["playlists_left"]]
+        for entry in entries
+        if entry.get("playlists_left")
+    )
 
 
 def _removal_playlist_paths(entry: Mapping[str, Any]) -> tuple[str, ...]:
@@ -3017,7 +3218,34 @@ _RESTORE_MESSAGES: Final[Mapping[str, str]] = {
     "recovery_missing": "The managed-recovery copy is missing.",
     "recovery_changed": "The managed-recovery copy no longer has its recorded size.",
     "no_receipt": "The removal predates durable restore receipts.",
+    "no_inventory_record": "Another song has taken over this file's Library record, so BeatNeat "
+    "can't bring the file back. Copy it from your backup, then scan its folder.",
+    "path_held_by_another_record": "The Library still lists another song at the original path. "
+    "Scan its folder first.",
 }
+
+
+_RECOVERY_AWAY: Final = "The recovery folder can't be reached now."
+
+
+def _carries(entry: Mapping[str, Any]) -> list[str]:
+    """What this removal's kept copy received for it: the rating carry and the tag write."""
+
+    names = (entry.get("user_data_carry_id"), entry.get("carry_operation_id"))
+    return [str(name) for name in names if name]
+
+
+def _recovery_away(removal: Mapping[str, Any], known: dict[Path, bool]) -> bool:
+    """0.9.10: whether the recovery folder that this removal used is away, whatever folder the
+    settings name now. Each folder is asked once."""
+
+    copy = Path(str(removal["recovery_path"]))
+    named = removal.get("recovery_root")
+    # The copy lies in <recovery folder>/<kind of removal>/<operation>/.
+    root = Path(str(named)) if named else copy.parents[min(2, len(copy.parents) - 1)]
+    if root not in known:
+        known[root] = not managed_path(root).is_dir()
+    return known[root]
 
 
 def _stat_identity(path: str | None) -> list[Any]:

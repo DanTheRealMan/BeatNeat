@@ -217,15 +217,15 @@ AcoustID tests use the built-in application key if available and no override is 
   (`midnight`, `light`, or `system`, which follows the Windows light or dark mode), `font_size` (the
   Text size, which scales every type style and row) and `table_row_height_mode` (the Row height);
   the desktop's Windows notifications for long jobs that finish in the background:
-  `windows_notifications`; whether Review's evidence drawer opens by itself:
-  `review_evidence_drawer` (`on_demand` or `always`); how its Why pane starts:
-  `review_why_pane_start` (`collapsed`, `expanded` or `last`); what hovering a Review row shows:
-  `review_row_hover` (`card`, `short_text` or `off`); what the K key does in Review: `review_k_key`
-  (`keep` or `previous`); the state Review opens on: `review_start_state` (`decide` or `all`);
-  whether folder-scoped Album mode is available: `review_album_mode` (`off` or `on`); when Review
-  reads its whole queue again after changes: `review_queue_reread_seconds` (5-600, 30); how the
-  database stores its large documents: `database_compression` (`on`, compressed and each fingerprint
-  once, or `off`; reads never depend on it); the library statistics history:
+  `windows_notifications`; alert sounds: `notification_sounds` (attention or never); whether
+  Review's evidence drawer opens by itself: `review_evidence_drawer` (`on_demand` or `always`); how
+  its Why pane starts: `review_why_pane_start` (`collapsed`, `expanded` or `last`); what hovering a
+  Review row shows: `review_row_hover` (`card`, `short_text` or `off`); what the K key does in
+  Review: `review_k_key` (`keep` or `previous`); the state Review opens on: `review_start_state`
+  (`decide` or `all`); whether folder-scoped Album mode is available: `review_album_mode` (`off` or
+  `on`); when Review reads its whole queue again after changes: `review_queue_reread_seconds`
+  (5-600, 30); how the database stores its large documents: `database_compression` (`on`, compressed
+  and each fingerprint once, or `off`; reads never depend on it); the library statistics history:
   `library_statistics_retention`; the cover facts behind the Albums view: `cover_facts_read_workers`
   (files the Read cover facts job reads at once, 1-4), `cover_facts_at_scan` (`record` or `off`) and
   `cover_facts_at_write` (`record` or `skip`: whether the cover facts a write left stale are read
@@ -479,8 +479,8 @@ space.
 
 - **Arguments:** `confirmation_id`, `source`. `source`, `confirmation_id`.
 - **Result:** the applied settings.
-- **Safety:** writes the database (settings); refuses a stale `confirmation_id` (the file changed
-  since the preview).
+- **Safety:** writes the database (settings); refuses a stale `confirmation_id` (the file or the
+  saved settings changed since the preview).
 - **Limits:** no typed MCP tool or HTTP route; `settings.update` changes settings directly. If the
   profile would turn Last.fm covers on, BeatNeat leaves them off and explains why in `warnings`.
 - **Effect:** writes database; an execute echoes its preview's `preview_id`.

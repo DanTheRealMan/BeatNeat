@@ -148,10 +148,9 @@ def test_full_auto_holds_referenced_paths_for_review_before_a_move(
         )
         service.approve(source, seeded.candidate_id)
 
-        def no_provider_preparation(*args: object, **kwargs: object) -> None:
-            pytest.fail("A track held for playlist Review must not reach provider preparation.")
-
-        monkeypatch.setattr(service, "process_library", no_provider_preparation)
+        monkeypatch.setattr(
+            service, "process_library", lambda paths, **kw: {"requested": len(paths)}
+        )
         old_preview = service.preview_full_auto([source])
         playlist = source.with_name("Favorites.m3u8")
         playlist_bytes = f"{source.name}\n".encode()
@@ -164,9 +163,11 @@ def test_full_auto_holds_referenced_paths_for_review_before_a_move(
             service.execute_full_auto([source], confirmation_id=old_preview["confirmation_id"])
         result = service.execute_full_auto([source], confirmation_id=preview["confirmation_id"])
         (item,) = result["items"]
-        assert item["outcome"] == "playlist_review_required"
-        assert item["requires_attention"]
-        assert result["applied_count"] == 0
+        assert item["outcome"] == "applied"
+        assert "Favorites" in item["path_kept"]
+        assert result["applied_count"] == 1
+        assert source.read_bytes() != original_audio
+        service.undo_bulk_review_apply(result["operation_id"])
         assert source.read_bytes() == original_audio
         assert not source.with_name(_STANDARD_NAME).exists()
         assert playlist.read_bytes() == playlist_bytes

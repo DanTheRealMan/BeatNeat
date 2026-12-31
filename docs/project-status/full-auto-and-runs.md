@@ -4,7 +4,7 @@
 
 | Capability | Current behavior |
 |---|---|
-| Full Auto | Opt-in and off by default: `library.full_auto.preview` / `.execute` process an exact 1-256 selection, approve the best proven proposal and apply it per file with backup, History and Undo (`library.full_auto.item_undo.preview` / `.execute`). Companion moves require an exact destination in the confirmed preview. |
+| Full Auto | Opt-in and off by default: `library.full_auto.preview` / `.execute` process the exact selection, approve the best proven proposal and apply it per file with backup, History and run Undo through `review.bulk_undo`. Individual Undo remains available (`library.full_auto.item_undo.preview` / `.execute`). Companion moves require an exact destination in the confirmed preview. |
 | [Album folder choices](../user-guide/full-auto.md#how-full-auto-chooses-an-album-folder) | Completed writes count toward the next folder choice. An unresolved song holds its neighbors only in the album’s own folder. A complete album can take its cover out of intake with Full Auto enabled and the exact move confirmed. |
 | Partial album move images | On by default through `copy_shared_album_images`. Rename, Apply, Bulk Apply and Full Auto can preview and copy shared images into one folder for the same album. Undo sends the copies to recovery. |
 | Other files of an album | On by default through `move_folder_rest`. Scans, logs and playlists in an album's own folder follow its last track, and the empty folder goes. Undo of that track brings them back. |
@@ -23,10 +23,17 @@
 <details>
 <summary>Full Auto routes, holds and gates</summary>
 
-- **Scope and controls.** Full Auto processes an exact 1-256 selection, chooses the strongest safe
+- **Scope and controls.** Full Auto processes the exact selection, chooses the strongest safe
   artwork, approves the best current proposal and applies verified changes with per-file isolation,
-  backup and recovery checks, transaction History and Undo. The desktop confirmation defaults on;
-  the Auto Processing Studio shows the exact setup blocker with a Settings link, a live queue,
+  backup and recovery checks, transaction History and Undo. For a larger local selection,
+  `automation/full_auto_selection.py` checks parts before asking once. It keeps the original
+  confirmation for each part, runs them under one workflow ID and uses Review's temporary
+  limit allowance. Tag writes use Review's verified history when selected. Cover writes keep
+  their originals and pass the run ID into the artwork writer. Conversions keep separate Undo.
+  Space figures include known cover choices. Research can discover additional covers at write
+  time, so the normal per-write capacity checks can still stop a run. The desktop reports
+  split folders among selected songs. Moves across songs are not atomic.
+  The Full Auto page shows the exact setup blocker with a Settings link, a live queue,
   proposal-style current/chosen detail, confidence, evidence and activity; pending choices are indigo
   and approved/applied green, with state words. Pause holds at a safe per-track boundary, Rewind
   navigates completed decisions, Undo selected restores one item's verified writes in reverse order

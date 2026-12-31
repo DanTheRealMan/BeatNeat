@@ -74,8 +74,10 @@ def test_add_action_hint_and_clear_only_on_success(qtbot: Any) -> None:
     dialog = tag_editor_dialog.TagEditorDialog(((3, Path("clip.mp3")),), lambda: service)
     qtbot.addWidget(dialog)
     dialog.show()
+    assert not dialog.action_hint.isVisible()
+    dialog.more.click()
     assert dialog.action_hint.isVisible()
-    assert dialog.action_hint.text() == "Choose Add action, then Preview changes."
+    assert dialog.action_hint.text() == "Add actions to run after the changes above."
     assert dialog.add_action.accessibleDescription() == dialog.action_hint.text()
     assert not dialog.preview.isEnabled()
     dialog.action.setCurrentIndex(dialog.action.findData("replace"))
@@ -93,3 +95,27 @@ def test_add_action_hint_and_clear_only_on_success(qtbot: Any) -> None:
     assert dialog.argument.toPlainText() == dialog.replacement.toPlainText() == ""
     dialog.names_button.click()
     assert not dialog.action_hint.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("field", "bad", "good"),
+    [
+        ("date", "20o8", "2009"),
+        ("date", "2009-02-29", "2008-02-29"),
+        ("track_number", "2a", "2"),
+        ("disc_total", "0", "3"),
+    ],
+)
+def test_edit_marks_bad_value_at_once_and_clears_on_correction(qtbot, field, bad, good):
+    dialog = tag_editor_dialog.TagEditorDialog(((3, Path("clip.mp3")),), _Service)
+    qtbot.addWidget(dialog, before_close_func=lambda d: d.form.load({}))
+    dialog.show()
+    edit = dialog.form.inputs[field]
+    edit.setText(bad)
+    assert edit.accessibleDescription() and not dialog.preview.isEnabled()
+    assert dialog.form.errors[field].isVisible()
+    assert dialog.form.errors[field].text() == edit.accessibleDescription()
+    edit.setText(good)
+    assert dialog.preview.isEnabled() and not edit.accessibleDescription()
+    assert not dialog.form.errors[field].isVisible()
+    assert not dialog.status.text()

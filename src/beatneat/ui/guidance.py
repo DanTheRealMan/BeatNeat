@@ -68,7 +68,6 @@ from beatneat.ui.help_topics import (
     CONTROL_TOPICS,
     FULL_GUIDE_KEY,
     STATE_BADGES_TOPIC_ID,
-    TOOL_PAGE_TOPICS,
     WORKSPACE_TOPICS,
     setting_references_by_control,
 )
@@ -342,8 +341,6 @@ class GuidanceController(QObject):
             name = node.objectName()
             if name in CONTROL_TOPICS:
                 return CONTROL_TOPICS[name]
-            if name in TOOL_PAGE_TOPICS:
-                return TOOL_PAGE_TOPICS[name]
             if name == "toolPage" and (topic := getattr(node, "help_topic", "")):
                 return str(topic)  # 0.9.9: a redesigned tool page names its own help
             if name in WORKSPACE_TOPICS and node.parentWidget() is self._stack:
@@ -521,7 +518,7 @@ class GuidanceController(QObject):
         if scan_now:
             self._start_scan()
         if start_tour:
-            QTimer.singleShot(0, self, self.start_tour)
+            QTimer.singleShot(0, self, lambda: self.tour.start(short=True))
 
 
 __all__ = ["HELP_KEYS", "GuidanceController"]

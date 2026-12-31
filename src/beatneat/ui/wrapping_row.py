@@ -22,11 +22,17 @@ class WrappingRowLayout(QLayout):
     0.9.9: a widget whose size policy has a horizontal stretch (a text field) takes its line's
     spare width, and an item that is wider than the line and wraps itself (a named field) gets
     the height it then needs.
+
+    0.9.10: before a line breaks, a widget named with ``let_shrink`` gets narrower, down to its
+    minimum; and in a row that still needs more than one line, a widget named with
+    ``let_move_down`` stands on the last line, so the buttons beside the title stay there.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._items: list[QLayoutItem] = []
+        self._shrinking: list[QWidget] = []
+        self._moving_down: list[QWidget] = []
         self._spacing = 8
         self._line_spacing: int | None = None
         # 0.8.34 (part SB): heights already worked out, per width, until the layout changes
@@ -49,6 +55,19 @@ class WrappingRowLayout(QLayout):
         """Add a stretch: the items after it sit at the right end of their line."""
 
         self.addItem(QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum))
+
+    def insertWidget(self, index: int, widget: QWidget) -> None:
+        self.addWidget(widget)
+        self._items.insert(index, self._items.pop())
+        self.invalidate()
+
+    def let_shrink(self, widget: QWidget) -> None:
+        self._shrinking.append(widget)
+        self.invalidate()
+
+    def let_move_down(self, widget: QWidget) -> None:
+        self._moving_down.append(widget)
+        self.invalidate()
 
     def count(self) -> int:
         return len(self._items)
@@ -144,7 +163,8 @@ class WrappingRowLayout(QLayout):
         width = max(1, area.width())
         lines: list[list[tuple[QLayoutItem, QSize]]] = [[]]
         used: list[int] = [0]
-        for item, hint in self._visible():
+        slack = 0  # what the current line's shrinking widgets can give
+        for item, hint in self._in_order(width):
             spacer = item.spacerItem() is not None
             size = hint
             if hint.width() > width and item.hasHeightForWidth():
@@ -152,13 +172,16 @@ class WrappingRowLayout(QLayout):
             line = lines[-1]
             solid = [entry for entry in line if entry[0].spacerItem() is None]
             needed = size.width() + (self._spacing if solid and not spacer else 0)
-            if solid and not spacer and used[-1] + needed > width:
+            gives = self._slack(item, size)
+            if solid and not spacer and used[-1] + needed > width + slack + gives:
                 lines.append([])
                 used.append(0)
+                slack = 0
                 line = lines[-1]
                 needed = size.width()
             line.append((item, size))
             used[-1] += needed
+            slack += gives
         top = area.top()
         between = self._spacing if self._line_spacing is None else self._line_spacing
         for line, line_used in zip(lines, used, strict=True):
@@ -167,6 +190,7 @@ class WrappingRowLayout(QLayout):
                 continue
             height = max(size.height() for size in solid_sizes)
             if apply:
+                line, line_used = self._shrunk(line, line_used, width)
                 spacers = sum(1 for item, _size in line if item.spacerItem() is not None)
                 spare = max(0, width - line_used)
                 growing = sum(1 for item, _size in line if _grows(item))
@@ -194,6 +218,38 @@ class WrappingRowLayout(QLayout):
             top += height + between
         total = top - between - area.top() if top > area.top() else 0
         return total + margins.top() + margins.bottom()
+
+    def _in_order(self, width: int) -> list[tuple[QLayoutItem, QSize]]:
+        """The items as added; the widgets that move down come last when one line is too short."""
+
+        visible = self._visible()
+        if not self._moving_down:
+            return visible
+        solid = [(item, size) for item, size in visible if item.spacerItem() is None]
+        least = sum(size.width() - self._slack(item, size) for item, size in solid)
+        if least + self._spacing * (len(solid) - 1) <= width:
+            return visible
+        down = [entry for entry in visible if entry[0].widget() in self._moving_down]
+        return [entry for entry in visible if entry not in down] + down
+
+    def _slack(self, item: QLayoutItem, size: QSize) -> int:
+        """How much narrower the item may get before its line breaks."""
+
+        if item.widget() not in self._shrinking:
+            return 0
+        return max(0, size.width() - item.minimumSize().width())
+
+    def _shrunk(
+        self, line: list[tuple[QLayoutItem, QSize]], used: int, width: int
+    ) -> tuple[list[tuple[QLayoutItem, QSize]], int]:
+        """The line with its shrinking widgets as narrow as ``width`` asks for."""
+
+        shrunk = []
+        for item, size in line:
+            taken = min(self._slack(item, size), max(0, used - width))
+            used -= taken
+            shrunk.append((item, QSize(size.width() - taken, size.height())))
+        return shrunk, used
 
 
 def _grows(item: QLayoutItem) -> bool:

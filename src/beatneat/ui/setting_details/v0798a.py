@@ -11,8 +11,8 @@ from __future__ import annotations
 from beatneat.ui.setting_details.model import SettingDetails, choice
 
 _SAFE = (
-    "Nothing is ever deleted: removed copies go to the Windows Recycle Bin or verified "
-    "managed recovery. Every carry is journaled (`duplicate_user_data_events`) with what the "
+    "Nothing is ever deleted: removed copies go to the Windows Recycle Bin or the recovery "
+    "folder. Every carry is journaled (`duplicate_user_data_events`) with what the "
     "removed copy and the retained copy held, and undone by Undo duplicate removal and "
     "Restore files; a rating-frame write goes through the metadata transaction (verified "
     "backup, staged copy, verification, preservation invariant)."
@@ -74,7 +74,7 @@ DETAILS: dict[str, SettingDetails] = {
             "ratings, plays, tags and frames merge: Duplicate copies: ratings, Duplicate "
             "copies: play counts, Duplicate copies: Plex tags, Duplicate copies: rating "
             "frames. Plex must be enabled and mapped (Plex integration, Windows music root, "
-            "Plex server root) for Plex user data; file frames need a backup folder. A "
+            "Plex server root) for Plex user data; file frames need a recovery folder. A "
             "frames-only write keeps its backup under Frames-only write backups. Past "
             "removals: Finding lost ratings and plays. JRiver and Kodi follow it for their own "
             "ratings and plays after a removal: their changes wait, the removal never does."
@@ -266,7 +266,7 @@ DETAILS: dict[str, SettingDetails] = {
             "The write is merged into the group's metadata carry when it writes the same "
             "copy, else it is a frames-only write whose backup is kept under Frames-only "
             "write backups set to Keep the backup for Undo (Undo restores the file). Past "
-            "removals read the removed copy's frames from managed recovery."
+            "removals read the removed copy's frames from the recovery folder."
         ),
         when_to_change="Choose Off when no player stores ratings in the files.",
         safety=_SAFE,

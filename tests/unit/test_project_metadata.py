@@ -39,13 +39,24 @@ CI_SELF_HOSTED = (
     """fromJSON(format('["self-hosted", "Linux", "X64", "{0}"]', """ + CI_RUNNER_POOL + "))"
 )
 CI_RUNS_ON = "${{ " + CI_PRIVATE + " && " + CI_SELF_HOSTED + " || 'ubuntu-22.04' }}"
+DUAL = (
+    "github.event.repository.visibility == 'private' && "
+    "toJSON(github.event.repository.fork) == 'false' && "
+    "vars.CI_RUNNER_POOL == 'docker-laptop' && github.event_name == 'push' && "
+    "github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && "
+    "contains(github.event.head_commit.message, '[dual-qt]')"
+)
+SPLIT_RUNNER = (
+    "${{ " + DUAL + " && matrix.remote && "
+    """fromJSON('["self-hosted", "Linux", "X64", "docker"]') || """ + CI_RUNS_ON[4:]
+)
 CI_ATTEST = (
     "github.event_name == 'push' && github.event.repository.visibility == 'public' && "
     "toJSON(github.event.repository.fork) == 'false' && "
     "github.repository == 'DanTheRealMan/BeatNeat'"
 )
 CI_SHARD_JOBS = ["test-shards", "test-unit", "test-stateful"]
-CI_POOLED_JOBS = ["already-tested", *CI_SHARD_JOBS, "quality"]
+CI_POOLED_JOBS = ["already-tested", "test-unit", "test-stateful", "quality"]
 
 
 def _jobs_running_on(workflow: str, runs_on: object) -> list[str]:
@@ -214,12 +225,45 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert "ci-test-durations-next.json" in workflow
 
 
-def test_only_the_private_runner_pool_serializes_each_matrix() -> None:
+def test_only_the_private_push_can_split_qt_and_the_other_matrices_stay_serial() -> None:
     jobs = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))["jobs"]
     for name in CI_SHARD_JOBS:
-        # Use the very same opt-in as runs-on. A hosted runner gets its own machine.
-        assert jobs[name]["runs-on"] == CI_RUNS_ON
-        assert jobs[name]["strategy"]["max-parallel"] == "${{ " + CI_PRIVATE + " && 1 || 8 }}"
+        split = name == "test-shards"
+        assert jobs[name]["runs-on"] == (SPLIT_RUNNER if split else CI_RUNS_ON)
+        special = DUAL + " && 6 || " if split else ""
+        assert jobs[name]["strategy"]["max-parallel"] == (
+            "${{ " + special + CI_PRIVATE + " && 1 || 8 }}"
+        )
+        assert jobs[name]["concurrency"] == {
+            "group": "${{ " + DUAL + " && format('dual-{0}-{1}', "
+            "(matrix.remote && 'pc' || 'laptop'), "
+            "(matrix.second && vars.CI_QT_TWO_SLOTS == 'verified' && 'b' || 'a')) || "
+            "format('single-{0}-{1}', github.run_id, matrix.shard) }}",
+            "queue": "max",
+        }
+    entries = jobs["test-shards"]["strategy"]["matrix"]["include"]
+    for job in CI_SHARD_JOBS:
+        for row in jobs[job]["strategy"]["matrix"]["include"]:
+            assert type(row["remote"]) is bool and type(row["second"]) is bool
+            if job != "test-shards":
+                assert not row["remote"] and not row["second"]
+    assert [e["shard"] for e in entries if e.get("remote")] == ["qt-1", "qt-3", "qt-5"]
+    assert [e["shard"] for e in entries if e.get("second")] == ["qt-2", "qt-3", "qt-4"]
+    assert all(e["lane"] == "serial-qt" for e in entries if e.get("remote") or e.get("second"))
+
+
+def test_only_serial_qt_gets_the_longer_job_budget() -> None:
+    jobs = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))["jobs"]
+    # A shared runner completed only 68% in two hours, and the slowest part took 110 minutes on
+    # GitHub's own runners for 0.9.9. Keep every per-test watchdog.
+    for name in CI_SHARD_JOBS:
+        job = jobs[name]
+        assert job["timeout-minutes"] == "${{ matrix.lane == 'serial-qt' && 240 || 120 }}"
+        lane = next(
+            step["run"] for step in job["steps"] if "--ci-shard-index=" in step.get("run", "")
+        )
+        assert '"--timeout=180"' in lane
+        assert '"--timeout-method=thread"' in lane
 
 
 def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them() -> None:
@@ -241,7 +285,7 @@ def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them
         assert job["if"] == base["if"]
         assert "!cancelled() && needs.already-tested.outputs.tested != 'true'" in job["if"]
         assert "needs.test-unit.result" not in job["if"] and "success()" not in job["if"]
-        for key in ("name", "steps", "env", "runs-on", "timeout-minutes"):
+        for key in ("name", "steps", "env", "timeout-minutes"):
             assert job[key] == base[key]
 
     for consumer in ("quality", "linux-desktop-smoke"):
@@ -439,7 +483,9 @@ def test_every_workflow_is_safe_for_public_copies_and_untrusted_pull_requests() 
         for name, job in workflow["jobs"].items():
             identity = (path.name, name)
             runner = job["runs-on"]
-            if path.name == "ci.yml" and name in CI_POOLED_JOBS:
+            if identity == ("ci.yml", "test-shards"):
+                assert runner == SPLIT_RUNNER, identity
+            elif path.name == "ci.yml" and name in CI_POOLED_JOBS:
                 assert runner == CI_RUNS_ON, identity
             elif identity == ("ci.yml", "linux-desktop-smoke"):
                 assert job["if"] == (
@@ -558,11 +604,7 @@ def test_ci_hands_shard_evidence_through_the_runners_shared_volume() -> None:
     ]
 
 
-def test_ci_keeps_each_run_in_one_self_hosted_runner_pool() -> None:
-    """Two PCs each host a pool of eight runners ("docker" on the primary PC, "docker-laptop"
-    on the second PC). A run's lanes hand their evidence to the quality job through one PC's
-    ci-evidence volume, so every self-hosted job of a run must choose the same pool.
-    With CI_RUNNER_POOL set to "both", whole runs alternate by run number, which a rerun keeps."""
+def test_ci_keeps_the_same_primary_pool_for_reruns() -> None:
 
     workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     jobs = yaml.safe_load(workflow)["jobs"]
@@ -573,9 +615,38 @@ def test_ci_keeps_each_run_in_one_self_hosted_runner_pool() -> None:
     assert self_hosted == ["already-tested", *CI_SHARD_JOBS, "linux-desktop-smoke", "quality"]
     for name in self_hosted:
         assert str(jobs[name]["runs-on"]).count(CI_RUNNER_POOL) == 1, name
-    assert "github.run_attempt" not in workflow
+        assert "github.run_attempt" not in jobs[name]["runs-on"]
     assert "vars.CI_RUNNER_POOL || 'docker'" not in workflow
     assert "CI_RUNNER_POOL" in _document("docs/testing-ci-release.md")
+
+
+def test_distributed_evidence_has_a_private_attempt_and_cannot_overwrite_other_lanes() -> None:
+    workflow = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
+    assert workflow["env"]["CI_DUAL_QT"] == "${{ " + DUAL + " && 'true' || 'false' }}"
+    shard = workflow["jobs"]["test-shards"]["steps"]
+    seal = next(s for s in shard if "ci_shard_evidence seal" in s.get("run", ""))
+    keep = next(s for s in shard if s.get("id") == "keep")
+    upload = next(s for s in shard if "actions/upload-artifact" in s.get("uses", ""))
+    assert shard.index(seal) < shard.index(keep) < shard.index(upload)
+    assert seal["if"] == "env.CI_DUAL_QT == 'true'"
+    assert "matrix.remote" in keep["run"]
+    assert "dual-{0}-{1}" in upload["with"]["name"]
+    assert "evidence-${{ matrix.shard }}.json" in upload["with"]["path"]
+    quality = workflow["jobs"]["quality"]["steps"]
+    collect = next(s for s in quality if s.get("id") == "evidence")
+    download = next(s for s in quality if "actions/download-artifact" in s.get("uses", ""))
+    verify = next(s for s in quality if "ci_shard_evidence verify" in s.get("run", ""))
+    combine = next(s for s in quality if "coverage combine" in s.get("run", ""))
+    assert (
+        quality.index(collect)
+        < quality.index(download)
+        < quality.index(verify)
+        < quality.index(combine)
+    )
+    for step in (keep, collect):
+        assert "attempt-$env:GITHUB_RUN_ATTEMPT" in step["run"]
+    assert "dual-{0}-*" in download["with"]["pattern"]
+    assert download["with"]["merge-multiple"] == "${{ env.CI_DUAL_QT != 'true' }}"
 
 
 def test_ci_runs_one_test_run_per_self_hosted_pool_at_a_time() -> None:
@@ -593,8 +664,8 @@ def test_ci_runs_one_test_run_per_self_hosted_pool_at_a_time() -> None:
         "github.event.pull_request.number || github.ref) }}"
     )
     assert concurrency["cancel-in-progress"] == "${{ !(" + CI_PRIVATE + ") }}"
-    for job in yaml.safe_load(workflow)["jobs"].values():
-        assert "concurrency" not in job  # a job-level group would serialize every shard
+    for name, job in yaml.safe_load(workflow)["jobs"].items():
+        assert ("concurrency" in job) == (name in CI_SHARD_JOBS)
     assert "tests-<pool>" in _document("docs/testing-ci-release.md")
 
 

@@ -13,7 +13,8 @@ stops between files) and the shared journal and Undo:
   may correct an existing TLEN frame. Every other tag stays.
 * ``audio.rebuild_flac.*`` (D2): a FLAC whose frames don't verify is decoded and encoded again with
   the same rate, depth and channels (``audio/flac_rebuild``), keeping its Vorbis comments and
-  pictures; the preview says how many samples the decoder already dropped. Never automatic.
+  pictures; the preview says how many samples the decoder already dropped. Never automatic. 0.9.10:
+  a file whose own checksum does not confirm its audio waits for the person's choice.
 * ``audio.replace_from_backup.*`` (D3): a file a copy in a ``genre_restore_mirror_roots`` folder
   holds better (the same recording: the same sound and not shorter, and fewer
   decode errors) gets the copy's audio under its own tags (``audio/backup_audio``). Never automatic.
@@ -43,7 +44,7 @@ import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from beatneat.application.audio_trim import done_message
 from beatneat.application.filename_playlist_recovery import guard_rename_paths
@@ -58,12 +59,16 @@ from beatneat.automation.media_repairs import (
 )
 from beatneat.automation.recovery_transaction import discard, hidden_name, not_registered, words
 from beatneat.db.media_repair_journal import AUDIO_REPAIR_SPEC
+from beatneat.db.repositories import normalize_path
 from beatneat.db.trimmed_audio import (
     TrimmedAudio,
     before_trim,
     follow_audio,
     put_back_outdated,
 )
+
+if TYPE_CHECKING:
+    from beatneat.audio.flac_rebuild import FlacSourceFacts
 
 Kind = Literal[
     "duration_header", "flac_rebuild", "backup_replacement", "mp4_container", "edge_trim"
@@ -140,11 +145,9 @@ class AudioRepairOperations(MediaRepairs):
     # -- shared ----------------------------------------------------------------------------------
 
     def _paths(self, paths: Sequence[Path], operation: str) -> list[Path]:
-        if not 1 <= len(paths) <= MAX_PATHS:
-            raise ValueError(f"{operation} takes 1-{MAX_PATHS} paths.")
-        records = self._service._inventory_records(
-            [Path(path) for path in paths], maximum=MAX_PATHS
-        )
+        if not paths:
+            raise ValueError(f"{operation} requires at least one path.")
+        records = self._service._inventory_records([Path(path) for path in paths], maximum=None)
         return [Path(record.path) for record in records]
 
     def _identity(self, path: Path) -> dict[str, Any]:
@@ -312,6 +315,14 @@ class AudioRepairOperations(MediaRepairs):
             if diagnosis.length_message:
                 item["messages"].remove(diagnosis.length_message)
             item["messages"].append(rebuilt.tlen_warning)
+        if rebuilt.other_audio_seconds:
+            item["messages"].append(
+                f"The file holds about {rebuilt.other_audio_seconds} seconds of audio in another "
+                "format, which the header would not count."
+            )
+            if not manual:
+                # Nobody is asked here: the song keeps its header.
+                return {**item, "status": "refused", "reason": "header_claims_shorter_stream"}
         item.update(plan=rebuilt.document(), reader_after=check["reader_after"])
         if not check["verified"]:
             return {**item, "status": "refused", "reason": "rebuild_unverified", "check": check}
@@ -476,14 +487,27 @@ class AudioRepairOperations(MediaRepairs):
 
     # -- D2: the FLAC rebuild ----------------------------------------------------------------------
 
-    def flac_rebuild_preview(self, paths: Sequence[Path]) -> dict[str, Any]:
-        """Each FLAC's structure, decode errors and dropped samples, bound into a confirmation."""
+    def flac_rebuild_preview(
+        self, paths: Sequence[Path], *, accept_possible_loss: Sequence[Path] = ()
+    ) -> dict[str, Any]:
+        """Each FLAC's structure, decode errors and dropped samples, bound into a confirmation.
+        0.9.10: a file that may lose audio waits until ``accept_possible_loss`` names it."""
 
         files = self._paths(paths, "audio.rebuild_flac")
+        chosen = accepted_paths(accept_possible_loss, files)
         backup, ffmpeg = self._backup(), self._ffmpeg()
         items = [self._flac_item(path, ffmpeg) for path in files]
         for item in items:
             self._prerequisites(item, backup, ffmpeg)
+            accepted = normalize_path(Path(item["path"])) in chosen
+            if item["status"] == "ready" and flac_may_lose_audio(item["plan"]):
+                item["may_lose_audio"] = True
+                if not accepted:
+                    item.update(status="needs_choice", reason="may_lose_audio")
+            elif accepted and item["status"] != "not_needed":
+                raise ValueError(
+                    "The songs with possible audio loss have changed. Preview the songs again."
+                )
         settings = self._service._settings()
         bound = {"flac_compression_level": settings.flac_compression_level}
         return self._previewed("flac_rebuild", items, bound, backup, ffmpeg)
@@ -527,7 +551,7 @@ class AudioRepairOperations(MediaRepairs):
             "dropped_samples": facts.dropped_samples,
             "dropped_seconds": item["facts"]["dropped_seconds"],
             "streaminfo_md5_matches": facts.md5_matches,
-            "message": _flac_plan_message(facts.method, facts.dropped_samples, item["facts"]),
+            "message": _flac_plan_message(facts),
         }
         return {**item, "status": "ready", "action": "rebuild_flac"}
 
@@ -536,10 +560,11 @@ class AudioRepairOperations(MediaRepairs):
         paths: Sequence[Path],
         *,
         confirmation_id: str,
+        accept_possible_loss: Sequence[Path] = (),
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
-        current = self.flac_rebuild_preview(paths)
+        current = self.flac_rebuild_preview(paths, accept_possible_loss=accept_possible_loss)
         return self._execute(current, confirmation_id, self._stage_flac, is_cancelled, progress)
 
     def _stage_flac(self, path: Path, staged: Path, item: Mapping[str, Any]) -> dict[str, Any]:
@@ -978,7 +1003,11 @@ class AudioRepairOperations(MediaRepairs):
             current,
             confirmation_id,
             lambda item, run, backup: self.repair_one(
-                kind, item, run=run, backup=backup, stage=stage
+                kind,
+                {**item, "selection_id": run} if len(current["items"]) > 1 else item,
+                run=run,
+                backup=backup,
+                stage=stage,
             ),
             is_cancelled,
             progress,
@@ -1006,6 +1035,7 @@ class AudioRepairOperations(MediaRepairs):
             message=f"{KIND_LABELS.get(kind, kind)} of {path.name}.",
             kind=kind,
             plan=item.get("plan"),
+            **({"selection_id": run} if item.get("selection_id") == run else {}),
             **({"library_before": before} if before else {}),
         ) as entry:
             named = {"path": entry.scope, "repair_id": entry.entry_id, "kind": kind}
@@ -1239,29 +1269,54 @@ class AudioRepairOperations(MediaRepairs):
         )
 
 
-def _flac_plan_message(method: str, dropped: int, facts: Mapping[str, Any]) -> str:
-    if method == "metadata_block_repair":
+def flac_may_lose_audio(plan: Mapping[str, Any]) -> bool:
+    """Whether a rebuilt FLAC can hold other audio than the person expects: its own checksum does
+    not confirm what decodes now. The number of samples says nothing: a changed byte can decode to
+    as many wrong ones, and the new file gets a checksum that fits them."""
+
+    return plan.get("method") == "re_encode" and plan.get("streaminfo_md5_matches") is not True
+
+
+def accepted_paths(accepted: Sequence[Path], files: Sequence[Path]) -> set[str]:
+    """The songs whose possible audio loss the person accepted, each one named once."""
+
+    chosen = {normalize_path(Path(path).absolute()) for path in accepted}
+    if len(chosen) != len(accepted) or not chosen <= set(map(normalize_path, files)):
+        raise ValueError("Accept possible audio loss only once for each of the chosen songs.")
+    return chosen
+
+
+def _flac_plan_message(facts: FlacSourceFacts) -> str:
+    if facts.method == "metadata_block_repair":
         return (
             "A forgotten padding block sits between the tags and the first frame: the repair "
             "joins it to the tags (one flag changes). Every frame and tag stays byte for byte; "
             "nothing is re-encoded and no sample is lost."
         )
-    if dropped == 0 and not facts["streaminfo_md5_matches"]:
+    again = "The file is encoded again with the same sample rate, bit depth and channels. "
+    if facts.md5_matches:
         return (
-            "The file is encoded again with the same sample rate, bit depth and channels. Its "
-            "audio does not match the checksum stored in the file (or it has none), so some of "
-            "the audio may already be damaged, and the new file would hold it as it decodes now. "
-            "Listen to the file or compare it with a backup first."
+            again + "The audio decodes exactly as the file's own checksum says, and the new file "
+            "holds all of it."
         )
-    if dropped == 0:
+    if dropped := facts.dropped_samples:
         return (
-            "The file is encoded again with the same sample rate, bit depth and channels; every "
-            "sample STREAMINFO declares decodes, and the new file holds them all."
+            f"{again}The decoder already drops {dropped:,} sample(s) "
+            f"({facts.document()['dropped_seconds']} s); the new file holds every sample that "
+            "decodes."
+        )
+    # A full count proves nothing: one changed byte can decode to as many wrong samples. The new
+    # file's checksum is made from them, so afterwards nothing shows the damage any more.
+    if not facts.streaminfo_md5.strip("0"):
+        return (
+            again + "It has no checksum of its audio, so BeatNeat can't tell whether the audio is "
+            "still right: some of it may already be damaged. The new file holds what decodes now, "
+            "with a new checksum. Listen to the file or compare it with a backup first."
         )
     return (
-        f"The file is encoded again with the same sample rate, bit depth and channels. The "
-        f"decoder already drops {dropped:,} sample(s) ({facts['dropped_seconds']} s); the new "
-        "file holds every sample that decodes."
+        again + "The audio does not match the file's own checksum, so some of it may already be "
+        "damaged and sound wrong. The new file holds what decodes now, with a new checksum that no "
+        "longer shows this. Listen to the file or compare it with a backup first."
     )
 
 

@@ -175,11 +175,11 @@ def test_cancel_asks_first_and_leaves_no_continue(qtbot: Any, tmp_path: Path) ->
     assert dialog.findChild(QPushButton, "makeDatabaseSmallerStopButton") is None
     assert dialog.cancel_button.text() == "Cancel…"
     qtbot.waitUntil(lambda: dialog.preview is not None, timeout=20_000)
-    # The progress line: "X of Y records done · N%" and "Estimating…" at first.
+    # The progress line: "X of Y records done · N%" and "Working out the time" at first.
     dialog._scope.start(300)
     dialog._on_progress("compress", 3, 300, "Provider cache")
     assert dialog.progress_text.text() == (
-        "3 of 300 records done · 1% · Provider cache · Estimating…"
+        "3 of 300 records done · 1% · Provider cache · Working out the time"
     )
     # Cancel while a compression runs: it asks first, then ends after the current step.
     runner = dialog._runner

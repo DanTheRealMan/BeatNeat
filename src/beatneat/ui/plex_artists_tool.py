@@ -10,6 +10,10 @@ artist more than once.
   result and folds them into one item (``plex.artists.merge.*``, no Undo). Every other chip lists
   repairs: the title, the online match, tracks of other acts (``plex.artists.repair.*``, with
   Undo). Repairs start ticked; a merge is ticked by a person.
+* Whoever types names gets an answer for each (0.9.10): the artist with what it needs, with a
+  green check mark when all is right, or the name with "Not in Plex" and what else is known of it:
+  artists of Plex that look like it, and your own tracks by that name. The whole library lists
+  repairs first.
 * After Apply and Undo only the items it was about are read again (``recheck``). A result that
   comes back after an Apply is never ticked and says why (``LookAgain``).
 
@@ -21,6 +25,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import PureWindowsPath
 from typing import Any, ClassVar, Final
 
@@ -28,11 +33,11 @@ from beatneat.domain.plex_artist_merge import MAX_MERGE_ITEMS, MERGE_UNDO_NOTE
 from beatneat.domain.plex_artist_repair import CLASSES, MAX_REPAIR_ITEMS
 from beatneat.messages import Message, display_number
 from beatneat.ui import review_messages as words
+from beatneat.ui.absent_names import absent_row, instead, why_absent
 from beatneat.ui.audit_controls import AuditInterrupted
-from beatneat.ui.change_undo import artists_back, artists_question
+from beatneat.ui.change_undo import artist_difference, artists_back, artists_question
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.plex_details import (
-    CONFIRMATION_ROWS,
     LookAgain,
     artist_names,
     forget_plex_lists,
@@ -55,16 +60,23 @@ from beatneat.ui.tool_model import (
     ToolRow,
     Why,
 )
+from beatneat.ui.tool_status_line import ago
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 # The column that says what is wrong with an artist, and why it came back after a change.
 _WHY: Final = 1
-# The chips above the results.
+# The chips above the results. The first holds every answer after a check of typed names.
+_NAMED: Final = "named"
 _ALL: Final = "repairs"
 _MERGE: Final = "merge"
+# Repairs and merges ticked together.
+_BOTH: Final = "both"
 _LEFT: Final = "left"
 _AGREE: Final = "agree"
+# A typed name that no artist has: it stands in the first chip only.
+_ABSENT: Final = "absent"
 _CHIPS: Final[tuple[tuple[str, Message], ...]] = (
+    (_NAMED, words.TOOL_ANSWERS_ALL),
     (_ALL, words.PLEX_ARTISTS_ALL),
     (_MERGE, words.PLEX_ARTISTS_MERGES),
     ("title", words.PLEX_ARTISTS_TITLE),
@@ -120,15 +132,14 @@ _REASONS: Final[dict[str, Message]] = {
 _UNKNOWN: Final = frozenset(
     {"no_inventory_tracks", "unknown_tracks_present", "membership_unreadable"}
 )
-# Why the check has no answer: artists with such tracks, and typed names that no artist has.
+# Why the check has no answer: artists with such tracks.
 _PARTLY: Final = "tracks"
-_NAMES: Final = "names"
 # One page of the audit, read from what BeatNeat keeps of Plex for ten minutes.
 _PAGE: Final = 500
 # A check counts every item that agrees and lists the first of them.
 _AGREE_LISTED: Final = 1_000
 # The detail pane names at most this many tracks and spellings.
-_NAMED: Final = 5
+_SHOWN: Final = 5
 
 
 def _kind(row: ToolRow) -> str:
@@ -137,10 +148,14 @@ def _kind(row: ToolRow) -> str:
 
 def _in_chip(row: ToolRow, value: str) -> bool:
     kind = _kind(row)
+    if value == _NAMED:
+        return True
+    if kind == _MERGE and not row.selectable:
+        return value == _LEFT
     return kind in _REPAIRS.values() if value == _ALL else kind == value
 
 
-def _named(row: ToolRow, text: str) -> bool:
+def _found_by(row: ToolRow, text: str) -> bool:
     needle = " ".join(text.split()).casefold()
     return not needle or needle in row.cells[0].casefold()
 
@@ -189,6 +204,20 @@ def _merge_codes(merge: Mapping[str, Any]) -> list[str]:
     """Why an artist's items are not merged: the group's own reasons, then its items'."""
 
     return [*_codes(merge.get("blockers")), *_codes(merge.get("refused"))]
+
+
+def _name_steps(name: str, codes: Sequence[str]) -> tuple[NextStep, ...]:
+    if name and not {
+        "title_is_alias",
+        "partial_name",
+        "title_is_musicbrainz_name",
+        "identity_needs_decision",
+        "foreign_tracks_are_aliases",
+        "canonical_has_lookalike",
+        "tags_still_differ",
+    }.isdisjoint(codes):
+        return (NextStep(words.PLEX_ARTISTS_OPEN_NAMES(), "artist_names", filters={"query": name}),)
+    return ()
 
 
 def _not_compared(item: Mapping[str, Any]) -> str:
@@ -254,8 +283,8 @@ class _Catalog:
         self.total = 0
         # The most items that one listing had: a name can have more than a check lists.
         self.most = 0
-        # The typed names that no item has.
-        self.missing: list[str] = []
+        # The typed names that no item has, by how many items were read before each.
+        self.missing: list[tuple[int, str]] = []
 
     def _report(self, done: int, total: int | None, _phase: str) -> None:
         if self._is_cancelled():
@@ -313,7 +342,7 @@ class _Catalog:
         self.agree += max(0, listed - stale - partly)
         self.most = max(self.most, wrong + listed)
         if name and not wrong + listed:
-            self.missing.append(name)
+            self.missing.append((len(self.items), name))
 
     def members(self, keys: Sequence[str]) -> list[Mapping[str, Any]]:
         """The items of one artist. A typed name can match only some of them."""
@@ -335,6 +364,7 @@ class PlexArtistsTool:
     # A merge can't be undone at all (``undo_kind``), so the header says what is true of the chosen
     # chip.
     touches = ("plex", "can_undo")
+    read_includes_partial = True
     apply_kind = "change"
     apply_style = "write"
     apply_progress = words.PLEX_ARTISTS_RUNNING.text
@@ -352,13 +382,13 @@ class PlexArtistsTool:
     )
     column_widths = (170, 175, 225, 60)
     change_column = words.PLEX_ARTISTS_COL_CHANGE.text
+    right_column = words.PLEX_ARTISTS_COL_WRONG.text
     item_heading = words.PLEX_ARTISTS_COL_ARTIST.text
     why_column = ""  # the detail pane says why
     reason_words: ClassVar[Mapping[str, Message]] = {
         _PARTLY: words.PLEX_ARTISTS_PARTLY,
-        _NAMES: words.PLEX_TOOLS_NAMES_NONE,
     }
-    noun = "artist item"
+    noun = "artist"
     # One plan holds at most this many items, or this many artists to merge.
     preview_limit = min(MAX_REPAIR_ITEMS, MAX_MERGE_ITEMS)
     cancellable = True
@@ -379,7 +409,8 @@ class PlexArtistsTool:
             words.PLEX_ARTISTS_SHOW.text,
             kind="chips",
             choices=tuple((label.text, value) for value, label in _CHIPS),
-            notes=("", words.PLEX_ARTISTS_MERGES_TIP.text),
+            notes=("", "", words.PLEX_ARTISTS_MERGES_TIP.text),
+            named=_NAMED,
             match=_in_chip,
         ),
         ToolFilter(
@@ -387,7 +418,7 @@ class PlexArtistsTool:
             words.PLEX_ARTISTS_FIND.text,
             placeholder=words.PLEX_ARTISTS_FIND.text,
             live=True,
-            match=_named,
+            match=_found_by,
         ),
     )
 
@@ -404,8 +435,9 @@ class PlexArtistsTool:
         # The artists of the last merge, and those whose new title Plex refused after it.
         self._merging: dict[str, ToolRow] = {}
         self._untitled: set[str] = set()
-        # Whether the last check had an artist to look at.
+        # Whether the last check had an artist to look at, and when it was.
         self._any = True
+        self._checked_at: datetime | None = None
         self._again = LookAgain()
 
     # Scope and check ---------------------------------------------------------------------------
@@ -434,6 +466,8 @@ class PlexArtistsTool:
                 for name in names or (None,):
                     catalog.read(name)
                 rows = self._rows(catalog)
+                if catalog.missing:
+                    rows = self._with_absent(service, rows, catalog, names or (), is_cancelled)
         except AuditInterrupted:
             return AuditOutcome(rows=(), headline="", read_note="", found=0, cancelled=True)
         counts = {value: sum(_in_chip(row, value) for row in rows) for value, _label in _CHIPS}
@@ -446,35 +480,76 @@ class PlexArtistsTool:
             partly += unlisted
         read = max(len(catalog.items), catalog.most) if names else catalog.total
         self._any = bool(read or names)
+        self._checked_at = datetime.now(UTC)
         found = self.found_in(rows)
         note = words.PLEX_ARTISTS_READ(n=read) if read or not names else ""
-        if catalog.missing and read:
-            missing = words.PLEX_TOOLS_NAMES_WHICH(names=_short_list(catalog.missing))
-            note = " · ".join((note, missing))
+        if names:
+            counts[_NAMED] = len(rows) + max(0, counts[_AGREE] - _listed(rows, _AGREE))
+            counts[_NAMED] += max(0, counts[_LEFT] - _listed(rows, _LEFT))
+            looked_up = words.TOOL_ANSWERS_NAMES(n=len(names))
+            note = " · ".join(part for part in (looked_up, note) if part)
         return AuditOutcome(
             rows=rows,
             # The saved record of the last check stays in English.
             headline=(
                 f"{plural(found, 'artist')} to repair or merge"
                 if found
-                else "Every artist item agrees with its tags"
+                else "Every artist agrees with its tags"
                 if self._any
                 else "Plex has no artist to check"
             ),
-            read_note=note or words.PLEX_ARTISTS_NONE_NAMED(),
+            read_note=note,
             found=found,
-            # A name that no artist has counts as one more item without an answer.
-            read=read + len(catalog.missing),
-            total=read + len(catalog.missing),
+            read=read,
+            total=read,
             counts=counts,
-            unread_reasons={_PARTLY: partly, _NAMES: len(catalog.missing)},
+            unread_reasons={_PARTLY: partly},
             unsolved=sum(row.unsolved for row in rows),
             recent_undo=self._repaired,
+            named=bool(names),
+            names=len(names or ()),
         )
+
+    def _with_absent(
+        self,
+        service: Any,
+        rows: Sequence[ToolRow],
+        catalog: _Catalog,
+        names: Sequence[str],
+        is_cancelled: Callable[[], bool],
+    ) -> tuple[ToolRow, ...]:
+        """The results with a line for each typed name that no artist has, where it was typed."""
+
+        asked = [name for _before, name in catalog.missing]
+        known = service._plex_artists().names_not_found(asked, is_cancelled=is_cancelled)
+        if is_cancelled() or len(known) < len(asked):
+            raise AuditInterrupted
+        order = {key: at for at, key in enumerate(catalog.items)}
+        placed = [(min(map(order.__getitem__, self._keys_of(row, order))), 1, row) for row in rows]
+        placed += [
+            (before, 0, _absent_row(mapping(about), names))
+            for (before, _name), about in zip(catalog.missing, known, strict=True)
+        ]
+        return tuple(row for _at, _kind, row in sorted(placed, key=lambda one: one[:2]))
+
+    def _keys_of(self, row: ToolRow, known: Mapping[str, int]) -> list[str]:
+        """The Plex items of a row that the check read by a typed name."""
+
+        return [key for key in self._members.get(row.key, [row.key]) if key in known]
+
+    @staticmethod
+    def empty_undo_kind(query: Mapping[str, Any]) -> str | None:
+        return "no_undo" if query.get("show") == _MERGE else None
 
     @staticmethod
     def undo_kind(row: ToolRow) -> str | None:
-        return "no_undo" if _kind(row) == _MERGE else None
+        if _kind(row) == _MERGE:
+            return "no_undo"
+        steps = entries(mapping(_item(row).get("plan")).get("steps"))
+        kinds = {step.get("kind") for step in steps}
+        if "refile" in kinds:
+            return "some_undo" if kinds & {"retitle", "unmatch"} else "no_undo"
+        return None
 
     def found_in(self, rows: Sequence[ToolRow]) -> int:
         return sum(row.selectable for row in rows)
@@ -483,6 +558,34 @@ class PlexArtistsTool:
         if found:
             return words.PLEX_ARTISTS_FOUND(n=found)
         return (words.PLEX_ARTISTS_NONE if self._any else words.PLEX_ARTISTS_NO_ARTIST)()
+
+    @staticmethod
+    def answers_text(rows: Sequence[ToolRow], counts: Mapping[str, int]) -> str:
+        """How the typed names came out: "3 artists checked: 1 to repair, 1 is right, 1 is not in
+        Plex.", or one sentence about the only one."""
+
+        every = max(len(rows), counts.get(_NAMED, 0))
+        if every == len(rows) == 1 and rows[0].answer == "right":
+            return words.TOOL_ANSWERS_ONE_RIGHT(name=rows[0].cells[0])
+        if every == len(rows) == 1 and rows[0].answer == "absent":
+            return words.PLEX_ARTISTS_ABSENT(name=rows[0].cells[0])
+        merges = sum(row.selectable for row in rows if _kind(row) == _MERGE)
+        repairs = sum(row.selectable for row in rows) - merges
+        unread = sum(row.unread for row in rows) + max(
+            0, counts.get(_LEFT, 0) - _listed(rows, _LEFT)
+        )
+        parts = (
+            (repairs, words.TOOL_ANSWERS_N_REPAIR),
+            (merges, words.PLEX_ARTISTS_N_MERGE),
+            (max(_listed(rows, _AGREE), counts.get(_AGREE, 0)), words.TOOL_ANSWERS_N_RIGHT),
+            (sum(row.unsolved for row in rows), words.TOOL_PAGE_UNSOLVED),
+            (unread, words.PLEX_ARTISTS_N_PARTLY),
+            (_listed(rows, _ABSENT), words.PLEX_ARTISTS_N_ABSENT),
+        )
+        return words.TOOL_ANSWERS_SUM(
+            checked=words.PLEX_ARTISTS_CHECKED(n=every),
+            parts=", ".join(message(n=n) for n, message in parts if n),
+        )
 
     # Results -----------------------------------------------------------------------------------
 
@@ -516,9 +619,10 @@ class PlexArtistsTool:
         After an Undo of repairs also its items: a merge can have come after them.
 
         What comes back after an Apply is not ticked: its second column says why. A merged artist
-        gives way to the item that is left, when a check would list that one."""
+        gives way to the item that is left, when a check would list that one: always when the
+        person typed names, for then an artist that is right stays listed."""
 
-        del query
+        named = bool(artist_names(mapping(query).get("artists")))
         keys = list(dict.fromkeys((*keys, *self._undone_keys)))
         self._undone_keys = ()
         progress(0, len(keys), words.PLEX_ARTISTS_READING())
@@ -542,7 +646,7 @@ class PlexArtistsTool:
                 self._members[row.key] = members
             else:
                 row = self._row(item)
-                if _kind(row) == _AGREE:
+                if _kind(row) == _AGREE and not named:
                     continue  # it agrees with its tracks now
             rows[row.key] = row
         found: dict[str, ToolRow] = {}
@@ -606,6 +710,11 @@ class PlexArtistsTool:
             ),
             why="",
             selectable=repairable,
+            starts_unchecked=any(
+                step.get("kind") == "refile"
+                for step in entries(mapping(item.get("plan")).get("steps"))
+            ),
+            answer="right" if kind == _AGREE else "",
             tooltip=_described(item),
             change=change,
             payload={"kind": kind, "item": item},
@@ -651,10 +760,11 @@ class PlexArtistsTool:
         )
 
     def why(self, row: ToolRow) -> Why:
+        if _kind(row) == _ABSENT:
+            return why_absent(row)
         return self._why_merge(row) if _kind(row) == _MERGE else self._why_item(row)
 
-    @staticmethod
-    def _why_item(row: ToolRow) -> Why:
+    def _why_item(self, row: ToolRow) -> Why:
         item = _item(row)
         steps = {
             str(step.get("kind")): step for step in entries(mapping(item.get("plan")).get("steps"))
@@ -674,6 +784,9 @@ class PlexArtistsTool:
             changes.append((words.PLEX_ARTISTS_MATCH(), Change(_match(item), None)))
         else:
             facts.append((words.PLEX_ARTISTS_MATCH(), _match(item)))
+        if row.answer == "right":
+            facts.append((words.PLEX_ARTISTS_COMPARED(), row.cells[3]))
+            facts.append((words.PLEX_ARTISTS_CHECKED_AT(), ago(self._checked_at)))
         if sort := str(retitle.get("title_sort") or ""):
             facts.append((words.PLEX_ARTISTS_SORT_TITLE(), sort))
         facts.extend(_moved(mapping(steps.get("refile"))))
@@ -683,6 +796,7 @@ class PlexArtistsTool:
             changes=tuple(changes),
             facts=tuple(facts),
             note=words.PLEX_ARTISTS_NOTE_LOCK() if retitle.get("lock") else "",
+            steps=_name_steps(title, _codes(mapping(item.get("plan")).get("blockers"))),
             technical=((words.PLEX_ARTISTS_ACCOUNT(), item_details_text(item)),),
         )
 
@@ -724,6 +838,7 @@ class PlexArtistsTool:
             changes=((words.PLEX_ARTISTS_NAME(), change),) if retitle else (),
             facts=(*keeps, *others),
             note=words.PLEX_ARTISTS_NOTE_MERGE() if row.selectable else "",
+            steps=_name_steps(row.cells[0], _merge_codes(merge)) if not row.selectable else (),
             technical=(
                 (
                     words.PLEX_ARTISTS_ACCOUNT(),
@@ -734,9 +849,12 @@ class PlexArtistsTool:
 
     # Apply -------------------------------------------------------------------------------------
 
-    def apply_label(self, count: int, query: Mapping[str, Any]) -> str:
-        merging = mapping(query).get("show") == _MERGE
-        label = words.PLEX_ARTISTS_APPLY_MERGE if merging else words.PLEX_ARTISTS_APPLY
+    def apply_label(self, count: int, query: Mapping[str, Any], rows: Sequence[ToolRow]) -> str:
+        del query
+        merges = sum(_kind(row) == _MERGE for row in rows[:count])
+        if 0 < merges < count:
+            return words.PLEX_ARTISTS_APPLY_BOTH(repairs=count - merges, merges=merges)
+        label = words.PLEX_ARTISTS_APPLY_MERGE if merges else words.PLEX_ARTISTS_APPLY
         return label(n=count)
 
     def preview(
@@ -747,15 +865,17 @@ class PlexArtistsTool:
         is_cancelled: Callable[[], bool] = lambda: False,
     ) -> PreviewOutcome:
         del query
-        chosen = [row for row in rows if row.selectable]
-        merges = [row for row in chosen if _kind(row) == _MERGE][:MAX_MERGE_ITEMS]
-        if merges:
-            return self._plan_merges(service, merges, is_cancelled)
-        keys = [row.key for row in chosen][:MAX_REPAIR_ITEMS]
-        self._again.expect(keys)
-        if not keys:
+        chosen = [row for row in rows if row.selectable][: self.preview_limit]
+        merges = [row for row in chosen if _kind(row) == _MERGE]
+        keys = [row.key for row in chosen if _kind(row) != _MERGE]
+        self._again.expect(row.key for row in chosen)
+        if not chosen:
             return PreviewOutcome(None, 0, words.PLEX_ARTISTS_NOT_HERE())
-        return repair_preview(mapping(service.preview_plex_artist_repair(keys)), keys)
+        merging = self._plan_merges(service, merges, is_cancelled) if merges else None
+        if not keys and merging is not None:
+            return merging
+        repair = repair_preview(mapping(service.preview_plex_artist_repair(keys)), keys)
+        return repair if merging is None else _both(repair, merging)
 
     def _plan_merges(
         self, service: Any, rows: Sequence[ToolRow], is_cancelled: Callable[[], bool]
@@ -764,7 +884,6 @@ class PlexArtistsTool:
         tracks aren't as the check showed them is left out and named."""
 
         self._merging = {row.key: row for row in rows}
-        self._again.expect(self._merging)
         # The plan is asked for by the item that stays.
         seen = {shown[0]: shown for row in rows if (shown := _seen(row))}
         named = {_seen(row)[0]: row.key for row in rows}
@@ -796,31 +915,89 @@ class PlexArtistsTool:
 
     def apply(self, service: Any, preview: PreviewOutcome, progress: Progress) -> ApplyOutcome:
         context = mapping(preview.context)
-        keys = [str(key) for key in context.get("rating_keys") or []]
-        confirmation = str(context["confirmation_id"])
-        merging = context.get("what") == _MERGE
+        if context.get("what") == _BOTH:
+            return self._apply_both(
+                service, mapping(context["repair"]), mapping(context["merge"]), progress
+            )
+        run = self._apply_merges if context.get("what") == _MERGE else self._apply_repairs
+        return run(service, context, progress)
+
+    def _apply_repairs(
+        self, service: Any, plan: Mapping[str, Any], progress: Progress
+    ) -> ApplyOutcome:
+        keys = [str(key) for key in plan.get("rating_keys") or []]
         try:
-            if merging:
-                result = service.execute_plex_artist_merge(
-                    keys, confirmation_id=confirmation, progress=progress
-                )
-                outcome = self._merged(mapping(result))
-                # An artist that is merged and still listed has an item that wasn't there before.
-                self._again.changed(outcome.written or ())
-                self._again.changed(_merges_with(result, _left_out_now))
-                self._untitled = set(_merges_with(result, _title_refused))
-                return replace(outcome, left_out=self._again.reasons())
             result = service.execute_plex_artist_repair(
-                keys, confirmation_id=confirmation, progress=progress
+                keys, confirmation_id=str(plan["confirmation_id"]), progress=progress
             )
         finally:
-            forget_plex_lists(names=merging)
+            forget_plex_lists(names=False)
         outcome = self._repairs(mapping(result))
         if outcome.undo_operation_id is not None:
             self._repaired = outcome
             self._repaired_keys = tuple(keys)
             self._back = set()
+        self._again.forget(outcome.written or ())
         return replace(outcome, left_out=self._again.reasons())
+
+    def _apply_merges(
+        self, service: Any, plan: Mapping[str, Any], progress: Progress
+    ) -> ApplyOutcome:
+        keys = [str(key) for key in plan.get("rating_keys") or []]
+        try:
+            result = service.execute_plex_artist_merge(
+                keys, confirmation_id=str(plan["confirmation_id"]), progress=progress
+            )
+            outcome = self._merged(mapping(result))
+        finally:
+            forget_plex_lists(names=True)
+        # An artist that is merged and still listed has an item that wasn't there before.
+        self._again.changed(outcome.written or ())
+        self._again.changed(_merges_with(result, _left_out_now))
+        self._untitled = set(_merges_with(result, _title_refused))
+        return replace(outcome, left_out=self._again.reasons())
+
+    def _apply_both(
+        self,
+        service: Any,
+        repair: Mapping[str, Any],
+        merge: Mapping[str, Any],
+        progress: Progress,
+    ) -> ApplyOutcome:
+        """The repairs, which have an Undo, and then the merges, which have none: they only start
+        when Plex shows every repair."""
+
+        repairs, merges = _count(repair.get("count")), _count(merge.get("count"))
+        waits = words.PLEX_ARTISTS_MERGE_WAITS()
+
+        def part(before: int) -> Progress:
+            return lambda done, _total, text: progress(before + done, repairs + merges, text)
+
+        try:
+            first = self._apply_repairs(service, repair, part(0))
+        except Exception as error:
+            raise RuntimeError(f"{error} {waits}") from error
+        if first.problems or first.count < repairs:
+            self._again.forget(self._merging)
+            return replace(
+                first,
+                problems=(*first.problems, waits),
+                left_out=self._again.reasons(),
+                not_reached=tuple(self._merging),
+            )
+        try:
+            second = self._apply_merges(service, merge, part(repairs))
+        except Exception as error:  # the repairs are done and keep their Undo
+            broke = words.PLEX_ARTISTS_MERGE_BROKE(reason=str(error) or type(error).__name__)
+            return replace(first, problems=(broke,))
+        return replace(
+            second,
+            message=f"{first.message} {second.message}",
+            count=first.count + second.count,
+            lines=(*first.lines, *second.lines),
+            written=(*(first.written or ()), *(second.written or ())),
+            next_step=first.next_step,
+        )
 
     @staticmethod
     def _repairs(result: Mapping[str, Any]) -> ApplyOutcome:
@@ -835,7 +1012,7 @@ class PlexArtistsTool:
         if moved:
             said.append(words.PLEX_ARTISTS_DONE_MOVED(n=moved))
         lines = [
-            f"Repaired {plural(verified, 'artist item')} (verified) · {unseen:,} not verified · "
+            f"Repaired {plural(verified, 'artist')} (verified) · {unseen:,} not verified · "
             f"{failed:,} failed{status_note(result.get('status'))}",
             *(
                 f"  {outcome.get('title_before')} ({outcome.get('rating_key')}): "
@@ -935,7 +1112,8 @@ class PlexArtistsTool:
         return ActionOutcome(
             " ".join(said),
             tuple(
-                f"  {outcome.get('rating_key')}: {outcome.get('outcome')}"
+                artist_difference(outcome)
+                or f"  {outcome.get('rating_key')}: {outcome.get('outcome')}"
                 + (f" · {outcome.get('message')}" if outcome.get("message") else "")
                 for outcome in entries(result.get("items"))
             ),
@@ -948,6 +1126,17 @@ class PlexArtistsTool:
     def choose(self, service: Any, row: ToolRow, value: str) -> str:
         del service, row, value
         return ""  # nothing here is chosen by hand
+
+
+def _listed(rows: Sequence[ToolRow], kind: str) -> int:
+    return sum(_in_chip(row, kind) for row in rows)
+
+
+def _absent_row(about: Mapping[str, Any], names: Sequence[str]) -> ToolRow:
+    """A typed name that Plex doesn't have, with what else is known of it in a few words."""
+
+    cells = (str(about.get("name") or ""), words.PLEX_ARTISTS_ABSENT_SHORT(), instead(about), "")
+    return absent_row(about, names, cells, kind=_ABSENT)
 
 
 def _verified(outcomes: Any, key: str) -> tuple[str, ...]:
@@ -983,7 +1172,7 @@ def _merges_with(result: Any, state: Callable[[Mapping[str, Any]], bool]) -> lis
 
 
 def _short_list(values: Sequence[str]) -> str:
-    named = list(values[:_NAMED])
+    named = list(values[:_SHOWN])
     if (more := len(values) - len(named)) > 0:
         named.append(words.PLEX_ARTISTS_MORE(n=more))
     return ", ".join(named)
@@ -1038,7 +1227,7 @@ def _spellings(identities: Sequence[Mapping[str, Any]]) -> str:
 def _moved(step: Mapping[str, Any]) -> list[tuple[str, str]]:
     """The tracks that go to their own artist, by file name."""
 
-    tracks = entries(step.get("tracks"))[:_NAMED]
+    tracks = entries(step.get("tracks"))[:_SHOWN]
     more = _count(step.get("track_count")) - len(tracks) if tracks else 0
     facts = [
         (
@@ -1099,8 +1288,45 @@ def _refused_lines(refused: Sequence[Mapping[str, Any]], what: str) -> list[str]
     ]
 
 
+def _group_name(group: Mapping[str, Any]) -> str:
+    return str(group.get("canonical") or mapping(group.get("primary")).get("title") or "")
+
+
 def _item_name(item: Mapping[str, Any]) -> str:
     return f"{item.get('title')} ({item.get('rating_key')})"
+
+
+def _title_rows(now: Mapping[str, Any], step: Mapping[str, Any], whole: str) -> list[ChangeRow]:
+    """Mirror the fields and locks sent together by the artist edit request."""
+    name = str(now.get("title") or now.get("rating_key") or "")
+
+    def lock(value: object) -> str:
+        return words.PLEX_ARTISTS_LOCKED() if value else words.PLEX_ARTISTS_UNLOCKED()
+
+    after = lock(step.get("lock"))
+    rows = [
+        ChangeRow(name, words.PLEX_ARTISTS_NAME(), name, str(step["title"]), whole),
+        ChangeRow(
+            name, words.PLEX_ARTISTS_TITLE_LOCK(), lock(now.get("title_locked")), after, whole
+        ),
+    ]
+    if step.get("title_sort") is not None:
+        old = str(now.get("title_sort") or "") or None
+        rows.extend(
+            (
+                ChangeRow(
+                    name, words.PLEX_ARTISTS_SORT_TITLE(), old, str(step["title_sort"]), whole
+                ),
+                ChangeRow(
+                    name,
+                    words.PLEX_ARTISTS_SORT_LOCK(),
+                    lock(now.get("title_sort_locked")),
+                    after,
+                    whole,
+                ),
+            )
+        )
+    return rows
 
 
 def _repair_rows(item: Mapping[str, Any]) -> list[ChangeRow]:
@@ -1113,15 +1339,10 @@ def _repair_rows(item: Mapping[str, Any]) -> list[ChangeRow]:
     now = mapping(item.get("before")) or item
     for step in entries(mapping(item.get("plan")).get("steps")):
         kind = step.get("kind")
-        title = str(step.get("title") or name)
         if kind == "unmatch":
             rows.append(ChangeRow(name, words.PLEX_ARTISTS_MATCH(), _match(now), None, whole))
-        elif kind == "retitle" and title != name:
-            rows.append(ChangeRow(name, words.PLEX_ARTISTS_NAME(), name, title, whole))
         elif kind == "retitle":
-            sort = str(step.get("title_sort") or title)
-            old = str(now.get("title_sort") or "") or None
-            rows.append(ChangeRow(name, words.PLEX_ARTISTS_SORT_TITLE(), old, sort, whole))
+            rows.extend(_title_rows(now, step, whole))
         elif kind == "refile":
             field = words.PLEX_ARTISTS_COL_TRACKS()
             rows.append(ChangeRow(name, field, None, _moves(step), whole))
@@ -1152,23 +1373,17 @@ def repair_preview(preview: Mapping[str, Any], keys: Sequence[str]) -> PreviewOu
             matches=_count(steps.get("unmatch")),
             tracks=_count(preview.get("refile_track_count")),
         ),
-        rows=tuple(row for item in items[:CONFIRMATION_ROWS] for row in _repair_rows(item)),
+        rows=tuple(row for item in items for row in _repair_rows(item)),
         steps=(
             words.TOOL_PLEXPLAN_VERIFY(),
             words.TOOL_PLEXPLAN_UNLOCK(),
             words.TOOL_PLEXPLAN_REFILE(),
             words.TOOL_PLEXPLAN_JOURNAL(),
         ),
-        problems=(
-            *left_out,
-            *(
-                (words.TOOL_PLEXPLAN_LIMIT(limit=CONFIRMATION_ROWS),)
-                if count > CONFIRMATION_ROWS
-                else ()
-            ),
-        ),
+        problems=left_out,
         unchanged=unchanged(),
         reversibility=undo_note(preview),
+        no_undo=mapping(preview.get("undo")).get("available") is False,
         confirm_label=title,
     )
     return PreviewOutcome(
@@ -1179,6 +1394,8 @@ def repair_preview(preview: Mapping[str, Any], keys: Sequence[str]) -> PreviewOu
             "what": "repair",
             "confirmation_id": str(preview["confirmation_id"]),
             "rating_keys": list(keys),
+            "count": count,
+            "names": [str(item.get("title") or "") for item in items],
         },
         lines=(
             f"Repair plan: {plural(count, 'item')}; confirmation "
@@ -1186,6 +1403,41 @@ def repair_preview(preview: Mapping[str, Any], keys: Sequence[str]) -> PreviewOu
             *(f"  {item.get('title')}: {plan_text(item)}" for item in items),
             *lines,
         ),
+    )
+
+
+def _both(repair: PreviewOutcome, merge: PreviewOutcome) -> PreviewOutcome:
+    """One question for repairs and merges: which of them can be undone stands in it by name.
+    When nothing is left of one plan, the question is the other's and says why."""
+
+    lines = (*repair.lines, *merge.lines)
+    if repair.spec is None or merge.spec is None:
+        left, gone = (merge, repair) if repair.spec is None else (repair, merge)
+        if left.spec is None:
+            return replace(left, message=f"{gone.message} {left.message}".strip(), lines=lines)
+        problems = (*filter(None, (gone.message,)), *left.spec.problems)
+        return replace(left, spec=replace(left.spec, problems=problems), lines=lines)
+    title = words.PLEX_ARTISTS_BOTH_TITLE(repairs=repair.count, merges=merge.count)
+    undo = words.PLEX_ARTISTS_BOTH_UNDO(
+        repairs=_short_list(mapping(repair.context)["names"]),
+        merges=_short_list(mapping(merge.context)["names"]),
+    )
+    spec = replace(
+        merge.spec,  # its acknowledgement and "No Undo" stay
+        title=title,
+        confirm_label=title,
+        summary=f"{repair.spec.summary} {merge.spec.summary}",
+        rows=(*repair.spec.rows, *merge.spec.rows),
+        steps=(*repair.spec.steps, *merge.spec.steps),
+        problems=(*repair.spec.problems, *merge.spec.problems),
+        reversibility=f"{undo} {merge.spec.reversibility}",
+    )
+    return PreviewOutcome(
+        spec,
+        repair.count + merge.count,
+        f"{repair.message} {merge.message}",
+        context={"what": _BOTH, "repair": repair.context, "merge": merge.context},
+        lines=lines,
     )
 
 
@@ -1228,6 +1480,8 @@ def merge_preview(
                     tooltip=f"{duplicate.get('rating_key')} → {primary.get('rating_key')}",
                 )
             )
+        if new_title:
+            rows.extend(_title_rows(primary, mapping(group.get("retitle")), target))
     title = words.TOOL_PLEXPLAN_MERGE_TITLE(n=len(groups))
     spec = WriteConfirmationSpec(
         title=title,
@@ -1259,13 +1513,15 @@ def merge_preview(
             "what": _MERGE,
             "confirmation_id": str(preview["confirmation_id"]),
             "rating_keys": list(keys),
+            "count": len(groups),
+            "names": [_group_name(group) for group in groups],
         },
         lines=(
             f"Merge plan: {plural(len(groups), 'artist')}; confirmation "
             f"{short_id(preview.get('confirmation_id'))}…",
             # Every merge by name, before Plex gets the first one: there is no Undo.
             *(
-                f"  {group.get('canonical') or mapping(group.get('primary')).get('title')}: "
+                f"  {_group_name(group)}: "
                 f"{', '.join(_item_name(item) for item in entries(group.get('duplicates')))} "
                 f"into {_item_name(mapping(group.get('primary')))}"
                 for group in groups

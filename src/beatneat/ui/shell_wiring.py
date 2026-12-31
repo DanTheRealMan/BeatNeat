@@ -110,6 +110,7 @@ from beatneat.ui.library_delete_controller import read_restorable_removals
 from beatneat.ui.navigation_history import BACK_SHORTCUT, FORWARD_SHORTCUT
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.needs_you_messages import FailureMessages
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.shell_banners import split_detail
 from beatneat.ui.toast import FOCUS_SHORTCUT, CompletionMessage, Toast, ToastHost
@@ -147,6 +148,10 @@ _HOME_SETTINGS_FIELDS: Final = {
     "mirror": "musicbrainz_mirror_url",
     "plex": "plex_server_url",
     "media_servers": "media_server_jellyfin",
+    **{
+        kind: f"media_server_{kind}"
+        for kind in ("jellyfin", "emby", "navidrome", "jriver", "kodi", "lidarr")
+    },
     "acoustid": "fingerprint_executable",
     "acoustid_key": "acoustid_credential_ref",
     "assistant": "assistant_provider",
@@ -184,7 +189,6 @@ _JOBS: Final[tuple[tuple[str, str], ...]] = (
     ("library_processing", "Processing the library"),
     ("full_auto", "Full Auto"),
     ("exact_duplicate", "Comparing duplicate files byte for byte"),
-    ("duplicate_recycle", "Moving a duplicate copy"),
     ("library_delete", "Moving files to the Recycle Bin"),
     ("auto_deduplicate", "Removing duplicate copies"),
     ("cover_art", "Looking up covers"),
@@ -345,6 +349,7 @@ class ShellWiring(QObject):
         self.apply_home_settings(window._user_settings, refresh=False)
         home.next_step_requested.connect(self._next_step)
         home.refresh_requested.connect(self.refresh_home)
+        home.refresh_requested.connect(lambda: window.library_page.refresh_summary_for_table())
         home.trend_period_changed.connect(self._refresh_home_trends)
         home.destination_requested.connect(self._home_destination)
         home.figure_requested.connect(self._home_figure)
@@ -361,8 +366,8 @@ class ShellWiring(QObject):
         # 0.8.x (unreleased; part Y): the fingerprint lines' Retry and Show files.
         home.retry_fingerprints_requested.connect(self._retry_fingerprints)
         home.unreadable_requested.connect(self.open_unreadable_files)
-        # 0.8.37 (part RP): the full-decode line opens the Full decode check.
-        home.decode_verify_requested.connect(self.open_decode_verify)
+        # Home reports all findings, even while songs are checked in Library.
+        home.decode_verify_requested.connect(lambda: self.open_decode_verify(named=()))
         self._decode_page: DecodeVerifyPage | None = None
         home.split_albums_requested.connect(self._open_duplicate_albums)
         # 0.8.37 (part LE): the recovery folder line's Open Settings (Current backup usage).
@@ -573,7 +578,7 @@ class ShellWiring(QObject):
         if self._window._reject_start_while_busy():
             return
         scope = tuple(Path(path) for path in facts.outdated_paths)
-        message = QMessageBox(self._window)
+        message = show_notice("box", self._window)
         message.setWindowTitle("Preview fingerprint retry")
         message.setTextFormat(Qt.TextFormat.PlainText)
         message.setText(f"Fingerprint {len(scope):,} files that failed on an older version?")
@@ -624,16 +629,27 @@ class ShellWiring(QObject):
             dialog.refresh()
         return dialog.continue_swaps(saved)
 
-    def open_decode_verify(self) -> None:
-        """Show the Full decode check on the Tools page, keeping its current run."""
+    def open_decode_verify(self, *, named: tuple[Path, ...] | None = None) -> None:
+        """Keep the current run. Only an unspecified scope inherits the Library selection."""
 
         page = self._decode_page
         if page is None:
             from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
+            from beatneat.ui.tools_open_audio import open_flagged_repairs
 
             page = DecodeVerifyPage(self._window)
+            page.repair_requested.connect(
+                lambda songs: open_flagged_repairs(self._window.tools_wiring, songs)
+            )
             page.activity_requested.connect(lambda: self.open_workspace(Workspace.ACTIVITY))
             self._decode_page = page
+        page.open_selection(
+            *(
+                (named, len(named))
+                if named is not None
+                else self._window.tools_wiring._selected_audio_scope()
+            )
+        )
         self._window.tools_wiring.show_tool_form(page)
 
     def show_past_removals_tab(self, workspace: DuplicatesWorkspace) -> None:
@@ -643,7 +659,9 @@ class ShellWiring(QObject):
             dialog = DuplicateSwapsDialog(
                 self._window, parent=workspace.past_removals, embedded=True
             )
-            workspace.past_removals_layout.addWidget(dialog)
+            workspace.past_removals_layout.addWidget(dialog, 1)
+            workspace.recheck.toggled.connect(dialog.setVisible)
+            dialog.setVisible(workspace.recheck.isChecked())
             dialog.pending_count_changed.connect(
                 self._window.tools_wiring.update_duplicate_past_count
             )
@@ -833,7 +851,7 @@ class ShellWiring(QObject):
         return _StatusRead(
             None,
             configuration,
-            read_home_provider_health(settings, database.parent),
+            read_home_provider_health(settings, database.parent, session_factory=session_factory),
             past_removals=past_removals_to_review(session_factory),
             oldest_proposal_at=proposal_at,
             decision_weeks=weeks,
@@ -1052,6 +1070,8 @@ class ShellWiring(QObject):
 
         window = self._window
         self._home_stale = False
+        if window._defer_startup_work:
+            self.home.clear_library_totals(msg.HOME_UPDATING_TOTALS())
         self._request_status(providers=True)
         if not window._defer_startup_work:
             for phase, work in self._plan_home_reads():
@@ -1126,9 +1146,14 @@ class ShellWiring(QObject):
 
     @staticmethod
     def _read_home_trends(factory: SessionFactory, days: int) -> _HomeTrendsRead:
+        from beatneat.application.home_files import written_songs
+
         health = None
         with suppress(Exception):  # the panel reports a read failure
-            health = read_home_health(factory, trend_days=days)
+            health = replace(
+                read_home_health(factory, trend_days=days),
+                recent_changes=written_songs(factory, days),
+            )
         return _HomeTrendsRead(days, health)
 
     @staticmethod
@@ -1232,7 +1257,7 @@ class ShellWiring(QObject):
     def _on_home_read_failed(self, phase: str, message: str) -> None:
         if not self._home_wanted:
             if phase == "library":
-                self.home.status_label.setText(msg.HOME_READ_ERROR())
+                self.home.clear_library_totals(msg.HOME_READ_ERROR())
                 self.home.status_label.setToolTip(message[:500])
                 self._home_stale = True
                 self._initial_library_read_done = True
@@ -1380,14 +1405,16 @@ class ShellWiring(QObject):
         # its estimated time left (0.8.61: "54,321 of 147,907 files done · 37% · about 1 h 20
         # min left").
         lines = {
-            job.key: job.line()
-            for job in controller_jobs
-            if job.active() and job.progress.started and job.progress.total is not None
+            job.key: job.line() for job in controller_jobs if job.active() and job.progress.started
         }
         for attribute, label in _JOBS:
-            if window.job_thread(attribute) is None:
+            thread = window.job_thread(attribute)
+            if thread is None:
                 continue
-            job_line = lines.get(attribute, "")
+            known = lines.get(attribute, "")
+            elapsed = None if known else job_seconds(thread)
+            timed = bool(known) or elapsed is not None
+            job_line = known if elapsed is None else msg.WORK_ELAPSED(n=int(elapsed))
             if attribute == "maintenance":
                 maintenance = window.maintenance_controller
                 detail = " · ".join(
@@ -1427,7 +1454,7 @@ class ShellWiring(QObject):
                     )
                 )
                 continue
-            if job_line:
+            if timed:
                 jobs.append(RunningJob(label, job_line, key=attribute))
                 strip_used = True
                 continue
@@ -1442,9 +1469,15 @@ class ShellWiring(QObject):
                 total = bar.maximum() or 0
                 done = bar.value() if total else 0
             jobs.append(RunningJob(label, window.status_label.text(), done, total, key=attribute))
+        # Jobs using a task runner, and jobs with their own page, can lack a
+        # named thread in _JOBS. Keep them in step with their controls.
+        shown = {item.key for item in jobs}
         for job in controller_jobs:
-            if job.key in {"backup_clear", "backup_retention", "playlist_check"} and job.active():
-                jobs.append(RunningJob(job.label, job.line(), key=job.key))
+            if job.key not in shown and job.active():
+                detail = job.line()
+                if not detail and (elapsed := job_seconds(job.thread)) is not None:
+                    detail = msg.WORK_ELAPSED(n=int(elapsed))
+                jobs.append(RunningJob(job.label, detail, key=job.key))
         # 0.8.22: the tool windows' long jobs (the genre repair), with their line.
         for tool_job in getattr(window, "tool_jobs", list)():
             if tool_job.active():
@@ -1453,7 +1486,10 @@ class ShellWiring(QObject):
         for running, label in (
             (_flag(getattr(window, "albums_controller", None), "writing"), "Writing album covers"),
             (
-                _flag(getattr(window, "tools_workspace", None), "writing"),
+                _flag(getattr(window, "tools_workspace", None), "writing")
+                and not _flag(
+                    getattr(window.plex_sync_controller, "_tool_sync_form", None), "writing"
+                ),
                 "Writing a tool's changes",
             ),
             (_flag(getattr(window, "activity_controller", None), "busy"), "Undoing a change"),
@@ -1578,8 +1614,8 @@ class ShellWiring(QObject):
             if run_id:
                 self._window.tools_wiring.open_tempo_key_run(run_id)
         elif destination == "integrity_recheck":
-            # 0.8.63: Check again: the Check files again page, started (a paused check asks
-            # Continue or Start over).
+            # 0.8.63: Check again: Integrity check on the files an older version checked,
+            # started (a paused check has its own Continue).
             self._window.open_integrity_recheck(start=True)
         elif destination in {"server", "server_runs", "writer"}:
             self.open_history("jobs")
@@ -1625,6 +1661,11 @@ class ShellWiring(QObject):
             return
         if window.lazy_pages.is_built(Workspace.TOOLS) and window.tools_workspace.show_job(job):
             self.open_workspace(Workspace.TOOLS)
+            return
+        look_alikes = window.look_alikes_controller
+        if job in look_alikes.jobs():
+            # A removal that a restart left paused: its page was not opened yet.
+            look_alikes.open_tool()
             return
         if job.key == "musicbrainz_recheck":
             # 0.9.9: its page was not open yet (a check an earlier session paused).
@@ -1682,11 +1723,35 @@ class ShellWiring(QObject):
 
     def _next_step(self, action: str) -> None:
         window = self._window
-        if action not in {"open_review", "open_applied"}:
-            # The Library shows the scope, the scan and the queues these actions work on.
-            self.open_workspace(Workspace.LIBRARY)
-        if action != "scan":
-            window.library_page.handle_pipeline_action(action)
+        if action == "progress":
+            self.home.reveal_progress()
+            return
+        if action == "setup_lookup":
+            dialog = window.guidance.show_first_run()
+            if dialog is not None:
+                dialog.show_identification()
+            return
+        if action in {"open_review", "open_applied"}:
+            self.open_workspace(Workspace.REVIEW)
+            queue = window.review_queue_controller
+            queue.clear_review_filters()
+            if action == "open_applied":
+                window.library_page.handle_pipeline_stage(6)
+            else:
+                approved = self.home.approvals_next
+                queue.set_review_state_filter("approved" if approved else "decide")
+                if approved:
+                    window.review_workspace.reveal_apply_destination()
+            return
+        if action == "process":
+            window.library_processing_controller.process_home_scope()
+            return
+        if action == "scan":
+            window.library_page.scope_view.clearSelection()
+            window.scan_controller.start_scan()
+            return
+        # The folder chooser itself is the action. Keep Home in view for Scan now.
+        window.library_page.handle_pipeline_action(action)
 
     # Back and Forward: the mouse's back and forward buttons (XButton1, XButton2) --------------
 

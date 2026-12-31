@@ -26,18 +26,28 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final, Literal, cast
 
-from sqlalchemy import ColumnElement, case, func, or_, select, text
+from sqlalchemy import ColumnElement, case, func, literal, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
+from beatneat.application.playlists_left import (
+    PLAYLISTS_LEFT,
+    PlaylistLeft,
+    playlists_left_from,
+    worth_naming,
+)
 from beatneat.db.compressed_text import journal_document_sql
+from beatneat.db.duplicate_recovery_repository import payload_path
+from beatneat.db.filename_rename_repository import REPORT
 from beatneat.db.models import (
     ArtworkTransactionEventModel,
     BulkFileTransactionEventModel,
     DuplicateRecoveryEventModel,
+    FilenameRecoveryEventModel,
     FilenameRenameEventModel,
     FileTransactionEventModel,
     InventoryRecordModel,
@@ -158,6 +168,9 @@ class JournalStep:
     event_index: int
     event_type: str
     occurred_at: datetime
+    recovery_kind: str = ""
+    source_path: str = ""
+    parent: str = ""
 
 
 def _kept_written(payload: dict[str, object]) -> bool:
@@ -287,6 +300,37 @@ class ActivityRepository:
                 (operation, path) for operation, path in rows if isinstance(path, str) and path
             )
         return paths
+
+    def rename_documents(self, operations: Sequence[str]) -> dict[str, str]:
+        model = FilenameRenameEventModel
+        return {
+            op: document
+            for chunk in _chunks(operations)
+            for op, document in self._session.execute(
+                select(model.operation_id, model.payload_document).where(
+                    model.operation_id.in_(chunk), _by_operation(model.event_type) == "COMMITTED"
+                )
+            )
+        }
+
+    def cover_parents(self, operations: Sequence[str]) -> dict[str, str]:
+        """A saved cover's explicit Apply link survives a newer decision or Undo."""
+        if not operations:
+            return {}
+        from beatneat.db.reviewer_decision_repository import reviewer_decisions
+
+        column = reviewer_decisions.c
+        embedded = func.json_extract(column.document, "$.embedded_by.operation_id")
+        parent = func.json_extract(column.document, "$.embedded_by.apply_operation_id")
+        return {
+            cover: apply
+            for cover, apply in self._session.execute(
+                select(embedded, parent).where(
+                    column.kind == "cover", embedded.in_(operations), parent.is_not(None)
+                )
+            )
+            if isinstance(cover, str) and isinstance(apply, str)
+        }
 
     def cover_writes(self, operation_ids: Iterable[str]) -> dict[str, tuple[str, str]]:
         """0.9.9: each cover write's song and backup, by operation."""
@@ -620,9 +664,28 @@ class ActivityRepository:
         for journal, identifiers in by_journal.items():
             model = _STEP_MODELS[journal]
             for chunk in _chunks(identifiers):
-                for operation_id, event_index, event_type, occurred_at in self._session.execute(
+                recovery = journal == "recovery"
+                for (
+                    operation_id,
+                    event_index,
+                    event_type,
+                    occurred_at,
+                    kind,
+                    path,
+                    parent,
+                ) in self._session.execute(
                     select(
-                        model.operation_id, model.event_index, model.event_type, model.occurred_at
+                        model.operation_id,
+                        model.event_index,
+                        model.event_type,
+                        model.occurred_at,
+                        model.transaction_kind if recovery else literal(""),
+                        func.json_extract(model.payload_document, "$.source_path")
+                        if recovery
+                        else literal(""),
+                        func.json_extract(model.payload_document, "$.details.parent_operation_id")
+                        if recovery
+                        else literal(""),
                     )
                     .where(model.operation_id.in_(chunk))
                     .order_by(model.operation_id, model.event_index)
@@ -634,9 +697,82 @@ class ActivityRepository:
                             event_index=int(event_index),
                             event_type=str(event_type),
                             occurred_at=_required_time(occurred_at),
+                            recovery_kind=_text(kind) or "",
+                            source_path=_text(path) or "",
+                            parent=_text(parent) or "",
                         )
                     )
         return tuple(steps)
+
+    def playlists_left(
+        self, journal: StepJournal, operation_ids: Iterable[str]
+    ) -> tuple[PlaylistLeft, ...]:
+        """0.9.10: the playlists that these Undos left as they are, once each."""
+
+        found: dict[Path, PlaylistLeft] = {}
+        if journal == "bulk":
+            group = BulkFileTransactionEventModel
+            members: dict[str, None] = {}
+            for chunk in _chunks(operation_ids):
+                for planned, undone in self._session.execute(
+                    select(
+                        func.json_extract(group.payload_document, "$.undo_operation_ids"),
+                        func.json_extract(group.payload_document, "$.undo_operation_id"),
+                    ).where(
+                        group.operation_id.in_(chunk),
+                        _by_operation(group.event_type).in_(("INTENT_RECORDED", "MEMBER_UNDONE")),
+                    )
+                ):
+                    # 0.9.10: a song that startup had to try again has another Undo than planned.
+                    members.update(dict.fromkeys([undone] if undone else _strings(planned)))
+            return self.playlists_left("file", members)
+        for chunk in _chunks(operation_ids):
+            if journal == "file":
+                files = FileTransactionEventModel
+                left = func.json_extract(files.payload_document, f"$.{PLAYLISTS_LEFT}")
+                query = select(left).where(
+                    files.operation_id.in_(chunk),
+                    _by_operation(files.event_type).in_(_TERMINAL_FILE_EVENTS),
+                    left.is_not(None),
+                )
+            elif journal == "filename":
+                report = FilenameRecoveryEventModel
+                query = select(func.json_extract(report.evidence_document, "$.items")).where(
+                    report.operation_id.in_(chunk), report.position == REPORT
+                )
+            elif journal == "recovery":
+                moves = DuplicateRecoveryEventModel
+                query = select(
+                    func.json_array(
+                        func.json(payload_path("$.details.playlist_undo.left")),
+                        func.json(payload_path(f"$.details.{PLAYLISTS_LEFT}")),
+                        payload_path("$.source_path"),
+                        payload_path("$.details.playlist_successor.path"),
+                    )
+                ).where(
+                    moves.operation_id.in_(chunk),
+                    _by_operation(moves.event_type) == "COMPLETED",
+                )
+            else:
+                return ()
+            for document in self._session.scalars(query):
+                rows = json.loads(document or "[]")
+                songs = ""
+                successor = ""
+                if journal == "recovery":
+                    rows, source, successor = rows[:2], rows[2], rows[3]
+                    if source and successor:
+                        songs = f'"{source}", "{successor}"'
+                    rows = [each for part in rows for each in part or ()]
+                # A Rename that stopped has a report of another kind in the same place.
+                named = [each for each in rows if isinstance(each, str) or "code" in each]
+                for each in playlists_left_from(named):
+                    if songs and each.code == "playlist_changed":
+                        prior = found.get(each.path)
+                        paths = f"{prior.songs}, {songs}" if prior and prior.songs else songs
+                        each = replace(each, songs=paths, kept_copy=successor)
+                    found[each.path] = each
+        return worth_naming(found.values())
 
     def shared_album_move_targets(
         self, journal: Literal["file", "filename"], operation_ids: Iterable[str]
@@ -689,6 +825,8 @@ class ActivityRepository:
                 size,
                 destination,
                 path,
+                kept,
+                labels,
                 batch,
                 occurred_at,
             ) in self._session.execute(
@@ -698,6 +836,18 @@ class ActivityRepository:
                     func.json_extract(model.payload_document, "$.details.size_bytes"),
                     func.json_extract(model.payload_document, "$.details.destination"),
                     func.json_extract(model.payload_document, "$.source_path"),
+                    func.json_extract(model.payload_document, "$.details.duplicate_kept_path"),
+                    func.json_extract(
+                        model.payload_document,
+                        "$.details.duplicate_removed_song",
+                        "$.details.duplicate_kept_song",
+                        "$.details.recovery_path",
+                        "$.details.playlist_edits",
+                        "$.details.duplicate_proof_kind",
+                        "$.details.duplicate_kept_by",
+                        "$.details.duplicate_retained_paths",
+                        "$.details.duplicate_user_data_carry_id",
+                    ),
                     func.json_extract(model.payload_document, "$.details.batch_operation_id"),
                     model.occurred_at,
                 ).where(
@@ -705,15 +855,92 @@ class ActivityRepository:
                     _by_operation(model.event_type) == "COMPLETED",
                 )
             ):
+                removed_song, kept_song, recovery, playlists, proof, by, copies, carry = json.loads(
+                    labels
+                )
+                primary, replacement = _removal_paths(_text(kept), proof, by, copies)
                 details[str(operation_id)] = {
+                    "removed_song": _song(removed_song),
+                    "kept_song": _song(kept_song),
+                    "recovery": _text(recovery),
+                    "playlists": playlists,
                     "message": _text(message),
                     "size_bytes": size if isinstance(size, int) else None,
                     "destination": _text(destination),
                     "path": _text(path),
+                    "kept": primary,
+                    "replacement": replacement,
+                    "carry": _text(carry),
                     "batch": _text(batch),
                     "occurred_at": _required_time(occurred_at),
                 }
+        # A retained path alone does not prove a Plex transfer. Only a completed
+        # carry with verified added plays can name the recipient in history.
+        recipients: dict[str, str] = {}
+        for chunk in _chunks(item["carry"] for item in details.values() if item["carry"]):
+            recipients.update(
+                self._session.execute(
+                    text(
+                        "SELECT carry_id, target_path FROM duplicate_user_data_events "
+                        "WHERE carry_id IN (SELECT value FROM json_each(:ids)) "
+                        "AND event_type = 'CARRIED' "
+                        "AND json_type(payload_document, '$.details.applied.plays_added') "
+                        "= 'integer' "
+                        "AND json_extract(payload_document, '$.details.applied.plays_added') > 0"
+                    ),
+                    {"ids": json.dumps(chunk)},
+                )
+                .tuples()
+                .all()
+            )
+        for item in details.values():
+            item["plays_to"] = recipients.get(item.pop("carry"))
         return details
+
+    def library_names(self, paths: Iterable[str]) -> dict[str, str]:
+        """Current Library labels only. A path can have been reused since the write."""
+        from beatneat.db.inventory_scope import normalize_path
+
+        keys = {path: normalize_path(path) for path in paths if path and "\x00" not in path}
+        model = InventoryRecordModel
+        labels: dict[str, str] = {}
+        for chunk in _chunks(keys.values()):
+            for key, title, artist, album in self._session.execute(
+                select(model.normalized_path, model.title, model.artist, model.album).where(
+                    model.normalized_path.in_(chunk)
+                )
+            ):
+                labels[key] = " · ".join(value for value in (title, artist, album) if value)
+        return {path: labels[key] for path, key in keys.items() if labels.get(key)}
+
+
+def _removal_paths(
+    successor: str | None, proof: object, by: object, copies: object
+) -> tuple[str | None, str | None]:
+    """Look-alikes labels the first staying song, even with a different format match."""
+    if (
+        successor
+        and proof == "same_fingerprint"
+        and by == "you"
+        and isinstance(copies, list)
+        and len(copies) > 1
+        and isinstance(copies[0], dict)
+        and copies[0].get("rank") == 1
+    ):
+        primary = _text(copies[0].get("path"))
+        if (
+            primary
+            and primary != successor
+            and any(isinstance(copy, dict) and copy.get("path") == successor for copy in copies[1:])
+        ):
+            return primary, successor
+    return successor, None
+
+
+def _song(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or len(value) != 3:
+        return ()
+    return tuple(item if isinstance(item, str) else "" for item in value)
 
 
 def _fact_columns(model: Any, manifest: Any) -> tuple[Any, ...]:

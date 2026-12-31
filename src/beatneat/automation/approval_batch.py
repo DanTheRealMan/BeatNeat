@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.mutation_plan import SourceIdentity
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.application.source_revision import (
     Revision,
     SourceChangedError,
@@ -66,7 +67,7 @@ class ApprovalBatchTrack(BaseModel):
 class ApprovalBatchPreview(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    selections: list[ApprovalBatchTrack] = Field(min_length=1, max_length=256)
+    selections: list[ApprovalBatchTrack] = Field(min_length=1)
 
 
 class ApprovalBatchRecord(ApprovalBatchPreview):
@@ -140,6 +141,15 @@ def _selected_proposals(
         )
         if candidate is None:
             raise ValueError("The selected Review proposal changed. Review it again.")
+        if len(selections) > 1 and selection.needs_approval:
+            item = repository.get_queue_item(path)
+            if (
+                item is None
+                or item.top_candidate_id != candidate.id
+                or approval_warnings(item)
+                or item.apply_undone
+            ):
+                raise ValueError("Review this track on its own before approving it.")
         proposals.append(_SelectedProposal(path, selection, record.id, candidate))
     return tuple(proposals)
 
@@ -232,14 +242,20 @@ class ReviewApprovalBatch:
                 for target, item in zip(targets, items, strict=True)
                 if item.values is not None
             }
-            repository.approve_candidates(
-                tuple(pending),
-                values_by_candidate={
-                    target.candidate_id: values for target, values in pending.items()
-                },
-            )
-            approvals = repository.get_approved_decisions(targets)
-            clears = decision_clears_for(session, [approval.id for approval in approvals.values()])
+            # Recheck the one whole confirmation above, then keep the repository's
+            # bounded decisions and SQLite membership tests in this same transaction.
+            pending_targets = tuple(pending)
+            for start in range(0, len(pending_targets), 500):
+                batch = pending_targets[start : start + 500]
+                repository.approve_candidates(
+                    batch, values_by_candidate={t.candidate_id: pending[t] for t in batch}
+                )
+            approvals = {}
+            clears = {}
+            for start in range(0, len(targets), 500):
+                saved = repository.get_approved_decisions(targets[start : start + 500])
+                approvals.update(saved)
+                clears.update(decision_clears_for(session, [a.id for a in saved.values()]))
             for item, selection, source in zip(items, request.selections, sources, strict=True):
                 identity = source.identity
                 recorded = approvals.get(selection.candidate_id)
@@ -338,14 +354,19 @@ class ReviewApprovalBatch:
     def _confirmation(
         selections: Sequence[ApprovalBatchTrack], items: Sequence[_ApprovalItem]
     ) -> str:
-        document = json.dumps(
-            [
-                [request.model_dump(mode="json"), item.snapshot]
-                for request, item in zip(selections, items, strict=True)
-            ],
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-        return hashlib.sha256(("exact Review approval:" + document).encode()).hexdigest()
+        # Same canonical array as before, without a second copy of the entire plan.
+        digest = hashlib.sha256(b"exact Review approval:[")
+        for index, (request, item) in enumerate(zip(selections, items, strict=True)):
+            if index:
+                digest.update(b",")
+            digest.update(
+                json.dumps(
+                    [request.model_dump(mode="json"), item.snapshot],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode()
+            )
+        digest.update(b"]")
+        return digest.hexdigest()

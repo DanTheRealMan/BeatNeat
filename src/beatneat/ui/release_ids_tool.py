@@ -28,6 +28,7 @@ from typing import Any, Final
 from beatneat.application.release_id_audit import AUDIT_STATUSES
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
+from beatneat.ui.named_files import NAMED, with_all
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, mapping, plural
 from beatneat.ui.tool_left_open import CHANGED
@@ -135,8 +136,9 @@ class ReleaseIdsTool(WholeCheckTool):
             "show",
             words.RELEASE_IDS_SHOW.text,
             kind="chips",
-            choices=tuple((label.text, value) for value, label, _statuses in _CHIPS),
+            choices=with_all([(label.text, value) for value, label, _statuses in _CHIPS]),
             match=_in_chip,
+            named=NAMED,
         ),
     )
     options = (
@@ -169,6 +171,7 @@ class ReleaseIdsTool(WholeCheckTool):
             for value, _words, statuses in _CHIPS
         }
         return self._outcome(
+            service,
             result,
             self.adjust_rows(rows, query),
             query,
@@ -228,8 +231,13 @@ class ReleaseIdsTool(WholeCheckTool):
             for row in rows
         )
 
+    def _is_right(self, row: ToolRow) -> bool:
+        return _in_chip(row, "right")
+
     def why(self, row: ToolRow) -> Why:
         item = mapping(row.payload)
+        if row.answer and not item:
+            return self._why_answer(row)
         repairable = _in_chip(row, _REPAIR)
         shared = " " + words.RELEASE_IDS_SHARED() if item.get("conflict_group") else ""
         return Why(
@@ -367,6 +375,27 @@ class ReleaseIdsTool(WholeCheckTool):
 
     def _summary(self, count: int) -> str:
         return words.RELEASE_IDS_CONFIRM(n=count)
+
+    def _repair_confirmation(
+        self, files: Sequence[Mapping[str, Any]], rows: Sequence[ToolRow]
+    ) -> tuple[tuple[ChangeRow, ...], str]:
+        """Lead with the albums after the preview has verified the changes in the list."""
+        shown = {PureWindowsPath(row.key): mapping(row.payload) for row in rows}
+        songs: list[ChangeRow] = []
+        details: list[str] = []
+        for item in files:
+            path = PureWindowsPath(str(item.get("path") or ""))
+            raw = self._confirm_rows([item])
+            changes = self._changes(shown.get(path, {}))
+            if not changes or not raw:
+                songs.extend(raw)
+                continue
+            field, album = changes[0]
+            songs.append(ChangeRow(path.name, field, album.now, album.after, str(path)))
+            songs.extend(row for row in raw if row.kind == "names")
+            details.append(str(path))
+            details.extend(f"{row.field} · {row.before or '—'} → {row.after or '—'}" for row in raw)
+        return tuple(songs), "\n".join(details)
 
     def _confirm_rows(self, files: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...]:
         named = [

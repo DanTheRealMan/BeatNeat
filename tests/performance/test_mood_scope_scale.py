@@ -12,7 +12,7 @@ from sqlalchemy import text
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation.mood_batch import MOOD_BATCH_MEASURE, MoodBatchOperations
 from beatneat.automation.service import AutomationService
-from beatneat.automation.tempo_key_batch import TempoKeyScope, _scope_query
+from beatneat.automation.tempo_key_batch import TempoKeyScope
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.operation_run_repository import OperationRunRepository, utc_now
 from beatneat.db.tempo_key_batch_repository import TrackCheckpoint
@@ -55,8 +55,13 @@ def test_freeze_and_continue_mood_scope_at_library_scale(tmp_path: Path) -> None
             )
         batch = MoodBatchOperations(service)
         scope = TempoKeyScope(folder=root)
-        assert batch.plan(scope) == {"total": 300_000, "potential_count": 300_000}
-        query = _scope_query(scope, batch._roots(service._settings()))
+        assert batch.plan(scope) == {
+            "total": 300_000,
+            "potential_count": 300_000,
+            "out_of_reach_count": 0,
+            "gone_count": 0,
+        }
+        query = batch._query(scope, batch._roots(service._settings()))
         run_id, successor = "1" * 32, "2" * 32
         args = {"scope": scope.model_dump(mode="json")}
         with service.session_factory.begin() as session:

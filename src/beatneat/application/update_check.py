@@ -61,8 +61,8 @@ from beatneat.providers.http import (
     ProviderResponseError,
     RateLimiter,
     RetryPolicy,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import open_transport
 
 type UpdateReleaseChannel = Literal["prerelease", "final"]
 # 0.7.72 part C: resolves the GitHub token at check time (None: an anonymous check).
@@ -251,7 +251,9 @@ class ReleaseUpdateChecker:
         # No redirect policy: the transport refuses every redirect (so a token is never sent
         # on), and the client accepts an answer only from the exact URL it asked.
         self._requester = requester or JsonHttpClient(
-            transport=UrllibTransport(maximum_body_bytes=RELEASE_LIST_MAXIMUM_BYTES),
+            transport=open_transport(
+                "updates", None, maximum_body_bytes=RELEASE_LIST_MAXIMUM_BYTES
+            ),
             rate_limiter=RateLimiter(requests_per_second=1.0),
             retry_policy=RetryPolicy(max_attempts=2, base_delay_seconds=0.25),
         )

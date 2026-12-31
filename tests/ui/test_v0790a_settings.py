@@ -85,8 +85,8 @@ def test_the_rows_follow_the_0784_rulings_save_and_reload(qtbot: Any, tmp_path: 
         placed = _form_row(control)
         assert placed is not None and placed[1] == row.label
         control.setCurrentIndex(control.findData(_COMBOS[row.field]))
-    assert isinstance(group.charity_names, QLineEdit)
-    group.charity_names.setText("Northern Lights")
+    assert isinstance(group.charity_names, QPlainTextEdit)
+    group.charity_names.setPlainText("Northern Lights")
     group.date_order.setText("wikidata, musicbrainz")
     assert isinstance(group.preferred, QPlainTextEdit)
     assert group.preferred.toPlainText() == "98 Degrees = 98°"
@@ -107,7 +107,7 @@ def test_the_rows_follow_the_0784_rulings_save_and_reload(qtbot: Any, tmp_path: 
     window.settings_controls.plex_check_settings.va_scope.setCurrentIndex(
         window.settings_controls.plex_check_settings.va_scope.findData("all")
     )
-    window.settings_controls.plex_check_settings.va_convention.setText("Comedy")
+    window.settings_controls.plex_check_settings.va_convention.setPlainText("Comedy")
     window.settings_controls.duplicate_copies_settings.reaudit_skip_tie_break.setChecked(False)
     window.settings_controls.duplicate_copies_settings.reaudit_skip_truncated.setChecked(False)
 

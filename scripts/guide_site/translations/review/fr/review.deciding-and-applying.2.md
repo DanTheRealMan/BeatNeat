@@ -13,8 +13,8 @@ réponse se ferme avec sa fenêtre. Rouvrez l’outil pour obtenir un aperçu à
 
 **Une confirmation.** Par défaut, **Appliquer**, **Approuver et appliquer maintenant…** et
 **Rename only… (Renommer uniquement…)** ouvrent la fenêtre **Appliquer les modifications**.
-Si vous activez **Apply approved changes immediately (no confirmation window) (Appliquer immédiatement
-les modifications approuvées sans fenêtre de confirmation)**, l’application de bureau peut effectuer
+Si vous activez **Appliquer immédiatement
+les modifications approuvées (sans fenêtre de confirmation)**, l’application de bureau peut effectuer
 une écriture courante sans vous redemander votre accord, même avec `Ctrl+Enter`. BeatNeat vous demande
 toujours de confirmer la suppression d’un champ ou de faire un choix, par exemple si l’espace manque
 pour les sauvegardes. L’[intégration des pochettes](#embedding-artwork) a sa propre option.
@@ -29,11 +29,7 @@ Quand la fenêtre s’ouvre, elle présente d’abord un récapitulatif.
    ou si son approbation n’est plus à jour, le morceau est écarté et reste dans Vérification.
    Si la destination existe déjà, le fichier conserve son nom. Le manque d’espace pour les
    sauvegardes est également signalé ici.
-3. Le bandeau d’écriture indique le nombre de fichiers et de modifications et précise ce qui
-   sera écrit. BeatNeat sauvegarde et vérifie d’abord chaque fichier. Sans sauvegardes conservées,
-   Activité garde une trace de l’opération mais ne permet pas d’annuler les modifications des fichiers.
-   La fenêtre compte les pochettes enregistrées que BeatNeat peut intégrer. Pour chacune, elle indique
-   le morceau, la source, les dimensions et la taille en kB.
+3. Le bandeau d’écriture indique le nombre de fichiers et de modifications et précise ce qui sera écrit. BeatNeat sauvegarde et vérifie d’abord chaque fichier. La fenêtre compte les pochettes enregistrées que BeatNeat peut intégrer. Pour chacune, elle indique le morceau, la source, les dimensions et la taille en kB.
 4. À partir de deux fichiers, vous voyez **Changes by kind (Modifications par type)** (les
    fichiers concernés par de nouveaux tags, noms de fichiers, dossiers, pochettes, genres ou
    retraits) et **Fields changed most (Champs les plus modifiés)** (le nombre de modifications

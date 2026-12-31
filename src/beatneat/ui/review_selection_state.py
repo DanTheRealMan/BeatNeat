@@ -28,9 +28,12 @@ class ReviewSelectionState:
     # The proposal: its file, the candidate shown, every candidate, the file's current tags.
     review_path: Path | None = None
     candidate_id: str | None = None
+    applied_summary: str = ""
+    applied_operation: str | None = None
     candidates: list[CandidateRecord] = field(default_factory=list)
     current_tags: ID3Metadata | None = None
     album_artist_keeps: dict[str, str | None] = field(default_factory=dict)
+    artist_spelling: str | None = None
     candidate_has_metadata_changes: bool = False
     links: ReviewExternalLinks | None = None
     cover_art_release_id: str | None = None

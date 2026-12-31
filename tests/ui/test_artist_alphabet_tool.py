@@ -43,6 +43,7 @@ def test_the_lookup_is_counted_confirmed_and_reports_progress() -> None:
     )
     preview = tool.run_action(service, "alphabet_lookup", (), {})
     assert preview.spec is not None and preview.spec.kind == "change"  # type: ignore[union-attr]
+    assert preview.spec.eyebrow == "Reads only"
     assert preview.count == 2 and preview.context == "alphabet-lookup:synthetic"  # type: ignore[union-attr]
     assert any(URL in line for line in preview.lines)  # type: ignore[union-attr]
     steps: list[tuple[int, int, str]] = []

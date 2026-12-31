@@ -22,7 +22,7 @@ GUI thread (``TaskRunner``). The server records Pause, Continue and Cancel on th
 run. Leaving the page hides it; a running check goes on. ``shutdown`` (the main window's close)
 pauses it (a server run keeps its progress for Continue).
 
-The check changes no file, so the page has the three steps of a tool that only reads. It stores
+The check changes no file. Replace from backup has its own confirmation and Undo. It stores
 its results, and Replace writes files: a window that only reads asks at the click whether to
 switch to writing (``ToolShell.on_write``).
 """
@@ -33,8 +33,9 @@ import re
 import threading
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
+from itertools import batched
 from ntpath import basename
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final, Literal, NamedTuple
@@ -53,13 +54,15 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.job_progress import ScopeProgress, job_line
+from beatneat.automation.decode_verify_runs import AUDIO_SUFFIXES
 from beatneat.automation.desktop_server import DesktopServer
 from beatneat.db.decode_verify_repository import without_result
-from beatneat.domain.decode_verify import GLITCH_CODE, VERDICT_LABELS
+from beatneat.domain.decode_verify import GLITCH_CODE, STREAM_UNCHECKED_CODE, VERDICT_LABELS
 from beatneat.messages import Catalog, Message, display_time, using_catalog, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import report_blocker
 from beatneat.ui.activity_jobs import job_progress
+from beatneat.ui.audio_problems import audio_problem
 from beatneat.ui.job_choices import confirm_cancel
 from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
@@ -71,7 +74,7 @@ from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
 from beatneat.ui.tool_server_service import NoAnswer, ToolWritePreview, ToolWriteRoute
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import Tone
-from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
+from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
 from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
@@ -88,12 +91,13 @@ HEADERS: Final = ("File", "Verdict", FINDINGS, "Verified")
 _CHOICES: Final = (
     ("missing", words.DECODE_CHOICE_MISSING, words.DECODE_CHOICE_MISSING_NOTE),
     ("not_verified_since", words.DECODE_CHOICE_SINCE, words.DECODE_CHOICE_SINCE_NOTE),
-    ("all", words.DECODE_ALL, words.DECODE_CHOICE_ALL_NOTE),
+    ("all", words.DECODE_ALL, words.DECODE_ALL_BRIEF),
     ("stream_only", words.DECODE_CHOICE_STREAM, words.DECODE_CHOICE_STREAM_NOTE),
 )
 _CHOICE_TITLES: Final = {value: title for value, title, _note in _CHOICES}
 _GLITCH: Final = "glitch"
 _VERDICT_NAMES: Final = {
+    "skipped": words.DECODE_NOT_READ,
     "verified": words.DECODE_VERIFIED,
     "attention": words.DECODE_ATTENTION,
     _GLITCH: words.DECODE_GLITCH,
@@ -779,22 +783,31 @@ def _verdict(item: Mapping[str, Any], kind: str) -> str:
 
 
 def _findings(item: Mapping[str, Any]) -> list[str]:
-    found = [str(entry.get("text") or "") for entry in item.get("findings") or []]
+    found = [
+        words.DECODE_PARTIAL_GLITCH()
+        if entry.get("code") == STREAM_UNCHECKED_CODE and "frame" in str(entry.get("text"))
+        else words.SOUND_REPAIR_LENGTH()
+        if entry.get("code") == "decoded_short" and item.get("repair_length")
+        else str(entry.get("text") or "")
+        for entry in item.get("findings") or []
+    ]
     if item.get("header_recheck"):
         found.append(str(item.get("header_recheck_note") or ""))
-    return [text for text in found if text]
+    return [audio_problem(text) for text in found if text]
 
 
 def _can_replace(item: Mapping[str, Any]) -> bool:
     suffix = PureWindowsPath(str(item.get("path") or "")).suffix.casefold()
-    return item.get("status") in _DAMAGE and suffix in REPLACEABLE
+    return not item.get("repair_length") and item.get("status") in _DAMAGE and suffix in REPLACEABLE
 
 
 def _why(item: Mapping[str, Any]) -> Why:
     """The selected file in full, and what can be done about it."""
 
     path, kind = str(item.get("path") or ""), _kind(item)
-    if kind in _DAMAGE:
+    if item.get("repair_length"):
+        note = words.DECODE_TRY_REPAIR()
+    elif kind in _DAMAGE:
         note = words.DECODE_CAN_REPLACE() if _can_replace(item) else words.DECODE_CANNOT_REPLACE()
     else:
         note = next((tip() for value, _text, tip in _VERDICT_CHIPS if value == kind), "")
@@ -808,6 +821,26 @@ def _why(item: Mapping[str, Any]) -> Why:
         ),
         note=note,
     )
+
+
+def _with_repairs(
+    result: object, check: Callable[[list[Path]], Mapping[str, tuple[str, ...]]] | None
+) -> object:
+    """A short decode alone cannot distinguish lost sound from a wrong playing time."""
+    if not isinstance(result, Mapping) or check is None:
+        return result
+    items = [dict(item) for item in result.get("items") or ()]
+    short = [
+        Path(item["path"])
+        for item in items
+        if str(item.get("path")).lower().endswith(".mp3")
+        and any(entry.get("code") == "decoded_short" for entry in item.get("findings") or ())
+    ]
+    if short:
+        repairs = check(short)
+        for item in items:
+            item["repair_length"] = "duration_header" in repairs.get(str(Path(item["path"])), ())
+    return {**result, "items": items}
 
 
 def _read_findings(read: Callable[[list[str]], Any]) -> object:
@@ -830,6 +863,48 @@ def _read_findings(read: Callable[[list[str]], Any]) -> object:
         if item.get("status") not in _DAMAGE and str(item.get("path")) not in known
     ]
     return {**result, "items": [*first, *rest]}
+
+
+def _skipped(path: Path, reason: str) -> dict[str, Any]:
+    if path.suffix.lower() not in AUDIO_SUFFIXES:
+        reason = words.DECODE_UNSUPPORTED()
+    return dict(path=str(path), status="skipped", findings=[dict(text=reason)])
+
+
+def _selected_findings(
+    read: Callable[[list[str], tuple[Path, ...]], Any],
+    paths: tuple[Path, ...],
+    failed: Mapping[Path, str],
+    started: datetime,
+) -> dict[str, Any]:
+    """Fetch one bounded page per batch, preserving selection order and the first summary."""
+    found: dict[Path, dict[str, Any]] = {}
+    summary = None
+    for index, batch in enumerate(batched(paths, 1_000)):
+        wanted = set(batch)
+        page = read(list(VERDICT_LABELS), batch)
+        if index == 0:
+            summary = page.get("summary")
+        items = page.get("items") or []
+        for item in items:
+            path = Path(item["path"])
+            if path in wanted and path not in failed and path.suffix.lower() in AUDIO_SUFFIXES:
+                # Findings also include prior runs. A skipped or cancelled song can
+                # still have an old result, which must not enable replacement here.
+                try:
+                    fresh = datetime.fromisoformat(str(item.get("verified_at"))) >= started
+                except (TypeError, ValueError):
+                    fresh = False
+                if fresh:
+                    found[path] = dict(item)
+    for path in paths:
+        if path not in found:
+            found[path] = _skipped(path, failed.get(path) or words.DECODE_NO_RESULT())
+    return {
+        "summary": summary,
+        "items": [found[p] for p in paths if p in found],
+        "total": len(found),
+    }
 
 
 def _with_undone(result: object, run_id: str | None, journal: Callable[[str], Any]) -> object:
@@ -902,7 +977,10 @@ def _errors(entries: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
     """Why files of a finished step were left as they were, one line each."""
 
     return tuple(
-        f"{PureWindowsPath(str(item.get('path') or '')).name}: {item['error']}".removeprefix(": ")
+        (
+            f"{PureWindowsPath(str(item.get('path') or '')).name}: "
+            f"{audio_problem(str(item['error']))}"
+        ).removeprefix(": ")
         for item in entries
         if item.get("error")
     )
@@ -921,6 +999,7 @@ class DecodeVerifyPage(ToolShell):
 
     # "View in Activity" beside a finished replacement or Undo.
     activity_requested = Signal()
+    repair_requested = Signal(object)
 
     def __init__(self, window: Any) -> None:
         super().__init__(
@@ -928,14 +1007,20 @@ class DecodeVerifyPage(ToolShell):
             "audio-integrity",
             description=words.DECODE_SUBTITLE(),
             # The check changes no file. Its one repair asks by itself, below.
-            touches=("reads",),
+            touches=("files", "undo"),
             actions=True,
             writing=lambda: self._runner.phase in _WRITES,
             running=lambda: self._runner.busy,
         )
-        self.header.touches.set_tip("reads", words.DECODE_READS_TIP())
+        self.header.touches.set_tip("files", words.DECODE_READS_TIP())
         # The check stores its results, and Replace writes files: both need writing.
         self.check_writes = True
+        self._selection: tuple[Path, ...] = ()
+        self._selection_count = 0
+        self._eligible: int | None = None
+        self._selection_started: datetime | None = None
+        self._pending_result: Mapping[str, Any] | None = None
+        self._failures: dict[Path, str] = {}
         self._window = window
         self._service: Any = None
         self._closed = False
@@ -976,6 +1061,7 @@ class DecodeVerifyPage(ToolShell):
         self._reader = TaskRunner(self)
         self._reader.succeeded.connect(self._on_read)
         self._reader.failed.connect(self._on_read_failed)
+        self._reader.busy_changed.connect(self.focus_later)
         self._ticker = QTimer(self)
         self._ticker.setInterval(REFRESH_MS)
         self._ticker.timeout.connect(self._show_progress)
@@ -984,6 +1070,40 @@ class DecodeVerifyPage(ToolShell):
         self._build_results()
         self._show_summary(None)
         self._update()
+
+    def open_selection(self, paths: Sequence[Path], count: int) -> None:
+        """A new invocation snapshots the selection. Never retarget an active or paused run."""
+        if self._runner.busy or self._paused_run is not None or self._closed:
+            return
+        if paths or self._selection:
+            # Activity retains Undo for the previous scope.
+            self._receipts = ()
+        self._selection = tuple(dict.fromkeys(paths))
+        self._selection_count = max(count, len(paths))
+        choices = [ScopeChoice(value, title(), note()) for value, title, note in _CHOICES]
+        if self._selection_count:
+            choices.insert(
+                0,
+                ScopeChoice(
+                    "selected", self._selection_title(), words.INTEGRITY_CHECK_SELECTED_NOTE()
+                ),
+            )
+        self.mode.set_choices(choices)
+        self.mode.set_value(choices[0].value)
+        self._show_summary(self._summary)
+        if len(self._selection) != self._selection_count:
+            self._refused(words.DECODE_NO_RESULT())
+
+    def _selection_title(self) -> str:
+        return words.LIBRARY_SCOPE_NAMED(count=self._selection_count)
+
+    def _valid_selection(self) -> bool:
+        return self.mode.value() != "selected" or (
+            bool(self._eligible)
+            and self._pending_result is None
+            and len(self._selection) == self._selection_count
+            and any(path.suffix.lower() in AUDIO_SUFFIXES for path in self._selection)
+        )
 
     def _build_scope(self) -> None:
         self.coverage = CoverageLine()
@@ -1008,6 +1128,7 @@ class DecodeVerifyPage(ToolShell):
         self.since.setCalendarPopup(True)
         self.since.setDisplayFormat("yyyy-MM-dd")
         self.since.setDate(QDate.currentDate().addMonths(-6))
+        self.since.dateChanged.connect(self._since_changed)
         row.addWidget(self.since)
         # 0.8.64: the files the glitch check alone reads at once (gentle on a network share).
         self.workers = QSpinBox()
@@ -1114,6 +1235,37 @@ class DecodeVerifyPage(ToolShell):
         lease = getattr(self._window, "writer_lease_controller", None)
         holder = lease.tool_server_holder() if lease is not None else None
         run_id = self._replace_run if self._receipts else None
+        recheck = getattr(self._window, "integrity_recheck", None)
+        check = recheck().fitting_repairs if recheck is not None else None
+
+        selected = self.mode.value() == "selected"
+        selection = self._selection if selected else ()
+        complete = bool(selection) and len(selection) == self._selection_count
+        failed = dict(self._failures)
+        started = self._selection_started if self._finished else None
+
+        def findings(fetch: Callable[[dict[str, Any]], Any], count: Callable[[], Any]) -> object:
+            first = True
+
+            def read(statuses: list[str], paths: tuple[Path, ...] = ()) -> Any:
+                nonlocal first
+                options: dict[str, Any] = {"statuses": statuses, "limit": 1_000}
+                if paths:
+                    options["paths"] = paths
+                if not first:
+                    options["include_summary"] = False
+                first = False
+                return fetch(options)
+
+            if selected:
+                if not complete or started is None:
+                    # Historical results are not evidence of a fresh check of these files.
+                    eligible = int(count().get("selected") or 0) if complete else 0
+                    page = read(list(LISTED), selection[:1]) if selection else {}
+                    return {"summary": page.get("summary"), "eligible": eligible}
+                return _with_repairs(_selected_findings(read, selection, failed, started), check)
+            return _with_repairs(_read_findings(read), check)
+
         if holder is None:
             if lease is not None and (reason := lease.unrouted_tool_reason()):
                 self._on_read_failed("findings", reason)
@@ -1123,8 +1275,11 @@ class DecodeVerifyPage(ToolShell):
             def read_local(_progress: Progress) -> object:
                 service = saved if saved is not None else create_service()
                 return _with_undone(
-                    _read_findings(
-                        lambda statuses: service.decode_findings(statuses=statuses, limit=1_000)
+                    findings(
+                        lambda options: service.decode_findings(**options),
+                        lambda: service.audit_decodes(
+                            mode="all", paths=selection, count_only=True, include_failed=True
+                        ),
                     ),
                     run_id,
                     lambda run: service.lossless_repairs_journal(run_id=run, limit=MAX_REPLACED),
@@ -1141,9 +1296,24 @@ class DecodeVerifyPage(ToolShell):
             server = route.connect_server()
             if server is None:
                 raise RuntimeError(changed_message)
+
+            def fetch(options: dict[str, Any]) -> Any:
+                if "paths" in options:
+                    options["paths"] = [str(path) for path in options["paths"]]
+                return server.call(_FINDINGS, options)
+
             return _with_undone(
-                _read_findings(
-                    lambda statuses: server.call(_FINDINGS, {"statuses": statuses, "limit": 1_000})
+                findings(
+                    fetch,
+                    lambda: server.call(
+                        _AUDIT,
+                        {
+                            "mode": "all",
+                            "paths": [str(p) for p in selection],
+                            "count_only": True,
+                            "include_failed": True,
+                        },
+                    ),
                 ),
                 run_id,
                 lambda run: server.call(_JOURNAL, {"run_id": run, "limit": MAX_REPLACED}),
@@ -1155,9 +1325,27 @@ class DecodeVerifyPage(ToolShell):
         if self._closed or not isinstance(result, Mapping):
             return
         self._listed = True
+        items = [dict(item) for item in result.get("items") or []]
+        if "eligible" in result:
+            self._eligible = int(result["eligible"])
+            if not self._valid_selection():
+                self._refused(words.DECODE_NO_RESULT())
+                items = [_skipped(path, words.DECODE_NO_RESULT()) for path in self._selection]
         summary = result.get("summary")
         self._show_summary(summary if isinstance(summary, Mapping) else None)
-        items = [dict(item) for item in result.get("items") or []]
+        if self._pending_result is not None:
+            # The audit counts saved results. A fresh finding can already have disappeared
+            # (for example after a rescan). Only claim completion once every row agrees.
+            checked = self._pending_result
+            self._pending_result = None
+            skipped = sum(item.get("status") == "skipped" for item in items)
+            complete = self._check_ended(checked)
+            if checked.get("status") == "completed" and skipped > self._left:
+                self._left = skipped
+                self._ended = "part"
+                self._say(words.TOOL_PAGE_UNREAD(n=skipped))
+            else:
+                self._say(result_text(checked), "ok" if complete else "neutral")
         self.show_items(items, total=int(result.get("total") or 0))
         self._drop_undone(result.get("undone") or ())
 
@@ -1175,16 +1363,31 @@ class DecodeVerifyPage(ToolShell):
 
     def _on_read_failed(self, _phase: str, message: str) -> None:
         if not self._closed:
-            self.coverage.show_text(words.DECODE_READ_FAILED(message=message[:300]))
+            self._listed = False
+            self._coverage_text = words.DECODE_READ_FAILED(message=audio_problem(message)[:300])
+            self.coverage.show_text(self._coverage_text)
+            if self.mode.value() == "selected" and self._finished:
+                self._pending_result = None
+                self._ended, self._left = "part", len(self._selection)
+                self._say(self._coverage_text, "danger")
+                self.show_items([_skipped(path, self._coverage_text) for path in self._selection])
             if not self._rows:  # an empty list says nothing about files nobody could list
                 self.list_note.hide()
 
     def _show_summary(self, summary: Mapping[str, Any] | None) -> None:
         self._summary = summary
-        self.coverage.show_text(coverage_text(summary))
+        self._coverage_text = coverage_text(summary)
+        self.coverage.show_text(self._coverage_text)
         self.coverage.setToolTip(summary_text(summary))  # with the verdicts of the chips
         whole = int((summary or {}).get("in_scope") or 0)
         # Only the whole Library's count is known before a check selects its files.
+        # A broad warning only, at 100 times playback speed plus 20 ms per file.
+        # Once running, the actual pace supplies the estimate.
+        seconds = float((summary or {}).get("duration_seconds") or 0)
+        long_check = seconds / 100 + whole * 0.02 >= 2 * 86400
+        card = self.mode.cards["all"]
+        note = words.DECODE_CHOICE_ALL_NOTE if long_check else words.DECODE_ALL_BRIEF
+        card.choice = replace(card.choice, note=note())
         self.mode.set_counts({"all": whole} if whole else {})
 
     def show_items(self, items: list[dict[str, Any]], *, total: int | None = None) -> None:
@@ -1239,7 +1442,7 @@ class DecodeVerifyPage(ToolShell):
         if any_listed:
             hidden = self._total > len(self._rows)
             note = words.DECODE_LISTED(shown=len(self._rows), total=self._total) if hidden else ""
-        elif self._summary is None:
+        elif self._summary is None or self.mode.value() == "selected":
             note = ""
         else:
             seen = int(self._summary.get("current_results") or 0) or int(
@@ -1271,11 +1474,18 @@ class DecodeVerifyPage(ToolShell):
 
     def _row_actions(self, item: Mapping[str, Any]) -> tuple[InspectorAction, ...]:
         menus = getattr(self._window, "track_menu_controller", None)
-        if menus is None:
-            return ()
         path = Path(str(item.get("path") or ""))
+        actions: tuple[InspectorAction, ...] = ()
+        if item.get("repair_length"):
+            actions = (
+                InspectorAction(
+                    words.REPAIR_FILES_NAME(), lambda: self.repair_requested.emit((path,))
+                ),
+            )
+        if menus is None:
+            return actions
         offered = (menus.play_item((path,)), menus.show_in_library_item((path,), source="Tools"))
-        return tuple(
+        return actions + tuple(
             InspectorAction(entry.text, entry.trigger, entry.tooltip, entry.enabled)
             for entry in offered
         )
@@ -1309,12 +1519,22 @@ class DecodeVerifyPage(ToolShell):
 
     # -- the run -----------------------------------------------------------------------------
 
+    def _since_changed(self) -> None:
+        if self.mode.value() == "not_verified_since":
+            self._mode_changed()
+
     def _mode_changed(self) -> None:
         # Choosing other files starts over at the first step; the last run's summary is about
         # other files (0.9.8: it stayed).
-        if self._finished:
-            self._say("")
-        self._finished = False
+        self._say("")
+        self._finished = self._listed = False
+        self._eligible = self._selection_started = None
+        self._pending_result = None
+        self._failures.clear()
+        self.chips.set_value("")
+        self.show_items([])
+        if self.isVisible():
+            self.refresh()
         self._update()
 
     def _chosen(self) -> tuple[str, QDate, int]:
@@ -1323,7 +1543,7 @@ class DecodeVerifyPage(ToolShell):
     def start(self) -> bool:
         """Start the check (False while one runs or after shutdown)."""
 
-        if self._closed:
+        if self._closed or not self._valid_selection():
             return False
         if self._runner.busy:
             self._refused(words.DECODE_WAIT())
@@ -1337,6 +1557,14 @@ class DecodeVerifyPage(ToolShell):
             return False
         token = RunToken()
         mode = self.mode.value()
+        selected = mode == "selected"
+        if selected:
+            mode = "all"
+            self._pending_result = None
+            self._selection_started = datetime.now(UTC)
+            self._failures.clear()
+            self._finished = self._listed = False
+            self.show_items([])
         since = (
             datetime(
                 self.since.date().year(),
@@ -1351,6 +1579,8 @@ class DecodeVerifyPage(ToolShell):
         self._stream_only = mode == "stream_only"
         if route.holder is not None:
             arguments: dict[str, Any] = {"mode": mode}
+            if selected:
+                arguments.update(paths=[str(path) for path in self._selection], include_failed=True)
             if since is not None:
                 arguments["since"] = since
             if workers is not None:
@@ -1368,6 +1598,8 @@ class DecodeVerifyPage(ToolShell):
 
         # Review T1008k: the key the check's saved results carry, kept by its Continue.
         local: dict[str, Any] = {"mode": mode, "since": since, "run_key": uuid4().hex}
+        if selected:
+            local.update(paths=self._selection, include_failed=True)
         if workers is not None:
             local["workers"] = workers
         return self._start_local(local, token, datetime.now(UTC).isoformat(), 0, None, {})
@@ -1597,6 +1829,10 @@ class DecodeVerifyPage(ToolShell):
             ):
                 self._on_failed(phase, words.DECODE_SEE_ACTIVITY())  # it said nothing
                 return
+            if self.mode.value() == "selected":
+                for failure in value.get("failures") or ():
+                    if isinstance(failure, Mapping) and failure.get("path"):
+                        self._failures[Path(str(failure["path"]))] = words.DECODE_NO_RESULT()
             self._finished, self._ended, self._listed = True, "early", False
             local, self._local_run = self._local_run, None
             if isinstance(result, _PausedDecode):
@@ -1633,8 +1869,26 @@ class DecodeVerifyPage(ToolShell):
                 self._say(result_text({**saved, "status": "stopped"}))
             else:
                 whole = _with_earlier(local[3] if local is not None else {}, value)
-                # Green only when every file has a result (0.9.9).
-                self._say(result_text(whole), "ok" if self._check_ended(whole) else "neutral")
+                if self.mode.value() == "selected":
+                    # A file gone from inventory still belongs to the requested selection.
+                    short = self._selection_count - _in_run(whole)
+                    excluded = _int(whole, "not_found") + _int(whole, "scan_errors")
+                    other = max(
+                        0,
+                        _int(whole, "not_current_inventory")
+                        - _int(whole, "gone")
+                        - _int(whole, "not_found"),
+                    )
+                    if short > excluded + other:
+                        whole = {
+                            **whole,
+                            "not_found": _int(whole, "not_found") + short - excluded - other,
+                        }
+                    # Green only when every file has a result (0.9.9).
+                    self._pending_result = whole
+                    self._say(words.DECODE_RESULT_LOADING())
+                else:
+                    self._say(result_text(whole), "ok" if self._check_ended(whole) else "neutral")
             self._verify_on_server = isinstance(self._paused_run, _PausedDecode)
             self.refresh()
             shell = getattr(self._window, "shell", None)
@@ -1680,7 +1934,7 @@ class DecodeVerifyPage(ToolShell):
             "replace": words.DECODE_REPLACE_ENDED(),
             "undo": words.DECODE_UNDO_ENDED(),
         }.get(phase, words.DECODE_OTHER_ENDED())
-        self._say(f"{prefix}: {message[:300]}", "danger", activity=phase in _WRITES)
+        self._say(f"{prefix}: {audio_problem(message)[:300]}", "danger", activity=phase in _WRITES)
         if phase in _WRITES:
             self._after_write()  # it can have written files before it ended
         else:
@@ -1920,16 +2174,30 @@ class DecodeVerifyPage(ToolShell):
         else:
             self._show_start(mode)
         # Off as well as hidden: a shortcut or a program can still press them.
-        self.start_button.setEnabled(ready)
+        self.start_button.setEnabled(ready and self._valid_selection())
         self._show_bar(ready=ready)
         self._show_said()
 
+    def reading_results(self) -> bool:
+        return self._reader.busy
+
     def _show_steps(self, phase: str) -> None:
         checking = phase in {"verify", "stop_paused"} or self._paused_run is not None
+        if self._summary is not None:
+            self.coverage.show_text(
+                words.DECODE_BEFORE(results=self._coverage_text)
+                if checking
+                else self._coverage_text
+            )
+        self.list_note.setVisible(bool(self.list_note.text()) and not checking and self._listed)
         # 0.9.8: a paused check is still on Check (it showed the results).
         if checking:
             step = PAGE_CHECK
-        elif phase or self._finished or self._receipts:
+        elif phase in _WRITES:
+            step = PAGE_APPLY
+        elif self._receipts and not phase:
+            step = PAGE_DONE
+        elif phase or self._finished:
             step = PAGE_REVIEW
         else:
             step = PAGE_SCOPE
@@ -1949,7 +2217,11 @@ class DecodeVerifyPage(ToolShell):
         chosen = _CHOICE_TITLES.get(self.mode.value())
         self.steps.set_facts(
             {
-                PAGE_SCOPE: chosen() if chosen is not None else "",
+                PAGE_SCOPE: self._selection_title()
+                if self.mode.value() == "selected"
+                else chosen()
+                if chosen is not None
+                else "",
                 PAGE_CHECK: check(),
                 PAGE_REVIEW: review,
             }
@@ -1977,12 +2249,16 @@ class DecodeVerifyPage(ToolShell):
 
         whole = int((self._summary or {}).get("in_scope") or 0)
         self.start_button.setText(
-            words.DECODE_CHECK_COUNT(n=whole)
+            words.DECODE_CHECK_COUNT(n=self._selection_count)
+            if mode == "selected"
+            else words.DECODE_CHECK_COUNT(n=whole)
             if mode == "all" and whole
             else words.TOOL_PAGE_CHECK()
         )
         title = _CHOICE_TITLES.get(mode)
-        self.summary.headline_label.setText(title() if title is not None else "")
+        self.summary.headline_label.setText(
+            self._selection_title() if mode == "selected" else title() if title is not None else ""
+        )
         self.summary.note_label.setText(self._reading_note(mode == "stream_only"))
 
     def _reading_note(self, stream_only: bool) -> str:

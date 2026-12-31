@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Tag and name operations](tag-and-name-operations.md) · Next: [Playback operations](playback-operations.md)
 
-The 43 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 46 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -35,18 +35,21 @@ The 43 operations of this area, generated from the code like the rest of the [op
 | [`library.riff_wrapped_mp3.execute`](#op-library-riff_wrapped_mp3-execute) | writes media and database |  | `preview_id` | Remux each ready file of an unchanged `library.riff_wrapped_mp3.preview` into a plain MP3. |
 | [`library.riff_wrapped_mp3.undo`](#op-library-riff_wrapped_mp3-undo) | writes media and database |  | `operation_id` | Undo RIFF-wrapped MP3 repairs by their ids or by run. |
 | [`library.riff_wrapped_mp3.journal`](#op-library-riff_wrapped_mp3-journal) | read-only |  | — | Read the RIFF-wrapped MP3 repair journal. |
-| [`audio.repair_truncated_frames.preview`](#op-audio-repair_truncated_frames-preview) | preview |  | — | Find which of up to 256 exact sources end in a truncated final MPEG frame and bind their current size and modification time into a `preview_id`. |
+| [`audio.repair_truncated_frames.preview`](#op-audio-repair_truncated_frames-preview) | preview |  | — | Find truncated final MPEG frames in the selected files and bind their current size and modification time into a `preview_id`. |
 | [`audio.repair_truncated_frames.execute`](#op-audio-repair_truncated_frames-execute) | writes media and database |  | `preview_id` | Trim the truncated final MPEG frame of the previewed sources through a verified staged copy, then audit them again. |
 | [`audio.repair.undo`](#op-audio-repair-undo) | writes media and database |  | `operation_id` | Restore the exact original of one truncated-frame repair from the trimmed bytes its receipt keeps (or its kept full-file backup). |
-| [`audio.repair_duration_header.preview`](#op-audio-repair_duration_header-preview) | preview |  | — | Find which of 1-256 MP3 files need a lossless repair for a wrong playing-time header, mismatched Xing/Info or VBRI counts, a wrong VBRI seek table, incorrect frame checksums, or stray bytes after the ID3 tag. |
+| [`audio.repair_duration_header.preview`](#op-audio-repair_duration_header-preview) | preview |  | — | Find which selected MP3 files need a lossless repair for a wrong playing-time header, mismatched Xing/Info or VBRI counts, a wrong VBRI seek table, incorrect frame checksums, or stray bytes after the ID3 tag. |
 | [`audio.repair_duration_header.execute`](#op-audio-repair_duration_header-execute) | writes media and database |  | `preview_id` | Apply the listed MP3 repairs for each ready file of an unchanged `audio.repair_duration_header.preview`. |
-| [`audio.rebuild_flac.preview`](#op-audio-rebuild_flac-preview) | preview |  | — | Find which of 1-256 FLAC files fail the structure checks or decode with errors, and plan a rebuild with the same sample rate, bit depth and channels. |
+| [`audio.rebuild_flac.preview`](#op-audio-rebuild_flac-preview) | preview |  | — | Find which selected FLAC files fail the structure checks or decode with errors, and plan a rebuild with the same sample rate, bit depth and channels. |
 | [`audio.rebuild_flac.execute`](#op-audio-rebuild_flac-execute) | writes media and database |  | `preview_id` | Rebuild each ready FLAC of an unchanged `audio.rebuild_flac.preview`: one decode feeds a new FLAC (bit-exact, same rate, depth and channels) and a PCM hash; the new STREAMINFO must give the decoded total and MD5, the new file must decode to the same PCM with no error and pass the structure audit; every Vorbis comment (order and vendor), picture, application and cue sheet block is carried; the original moves to managed recovery and the new file takes the name, keeping the inventory row's evidence and decisions. |
-| [`audio.replace_from_backup.preview`](#op-audio-replace_from_backup-preview) | preview |  | — | Look for copies of 1-256 MP3 or FLAC files in the folders that mirror their Library root (`genre_restore_mirror_roots`, machine-local): the copy at the same relative path, or a file of the same format whose name has the same title in the mirrored folder. |
+| [`audio.replace_from_backup.preview`](#op-audio-replace_from_backup-preview) | preview |  | — | Look for copies of selected MP3 or FLAC files in the folders that mirror their Library root (`genre_restore_mirror_roots`, machine-local): the copy at the same relative path, or a file of the same format whose name has the same title in the mirrored folder. |
 | [`audio.replace_from_backup.execute`](#op-audio-replace_from_backup-execute) | writes media and database |  | `preview_id` | Give each ready file of an unchanged `audio.replace_from_backup.preview` the chosen copy's audio under its own tags (an MP3's ID3v2 tag and trailer, a FLAC's metadata blocks): the new file must keep every tag, decode to the copy's PCM and decode with fewer errors than the original; the original moves to managed recovery and the new file takes the name, keeping the inventory row's evidence and decisions. |
-| [`audio.repair_mp4_container.preview`](#op-audio-repair_mp4_container-preview) | preview |  | — | Find which of 1-256 MP4 or M4A files have a media-data (`mdat`) box that declares more bytes than the file holds while every audio sample the sample tables list lies inside the file (audio taken out of a video download often keeps the video's size; the integrity audit notes it as `mp4_media_size_stale`). |
+| [`audio.repair_mp4_container.preview`](#op-audio-repair_mp4_container-preview) | preview |  | — | Find which selected MP4 or M4A files have a media-data (`mdat`) box that declares more bytes than the file holds while every audio sample the sample tables list lies inside the file (audio taken out of a video download often keeps the video's size; the integrity audit notes it as `mp4_media_size_stale`). |
 | [`audio.repair_mp4_container.execute`](#op-audio-repair_mp4_container-execute) | writes media and database |  | `preview_id` | Correct the media-data size of each ready file of an unchanged `audio.repair_mp4_container.preview`: the corrected copy is staged beside the original with only that size field changed (every other byte, so each audio sample, tag and cover, is checked equal), its boxes must end with the file and every audio sample must lie inside it, and both files must decode to identical PCM (SHA-256) with no more errors. |
-| [`audio.trim.preview`](#op-audio-trim-preview) | preview |  | — | Say what trimming the start and end of 1-256 songs would do, without writing anything: silence, or the end of the song before and the start of the song after on a radio recording. |
+| [`audio.repair_files.preview`](#op-audio-repair_files-preview) | preview |  | — | Look at the songs for everything the four audio repairs can fix, in one step: a cut-short last frame (`final_frames`) and a wrong playing-time header (`duration_header`) of an MP3, a damaged FLAC (`flac_rebuild`), and a wrong size field in an MP4 or M4A (`mp4_container`). |
+| [`audio.repair_files.execute`](#op-audio-repair_files-execute) | writes media and database |  | `preview_id` | Repair each ready song of an unchanged `audio.repair_files.preview`. |
+| [`audio.repair_files.undo`](#op-audio-repair_files-undo) | writes media and database |  | `operation_id` | Undo audio repairs by receipt, newest first. |
+| [`audio.trim.preview`](#op-audio-trim-preview) | preview |  | — | Say what trimming the start and end of songs would do, without writing anything: silence, or the end of the song before and the start of the song after on a radio recording. |
 | [`audio.trim.execute`](#op-audio-trim-execute) | writes media and database |  | `preview_id` | Trim each ready song of an unchanged `audio.trim.preview`. |
 | [`audio.trim.undo`](#op-audio-trim-undo) | writes media and database |  | `operation_id` | Undo trims by their ids or by run: the original's recovery copy is checked (SHA-256) and copied beside the song first, so a missing or changed copy changes nothing; then the trimmed song (unchanged since, by SHA-256) goes to managed recovery and the original takes its name again. |
 | [`audio.lossless_repairs.undo`](#op-audio-lossless_repairs-undo) | writes media and database |  | `operation_id` | Undo duration-header repairs, FLAC rebuilds, MP4 container repairs and audio taken from backup copies by their ids or by run: the original's recovery copy is checked (SHA-256) and copied beside the file first, so a missing or changed copy changes nothing; then the repaired file (unchanged since, by SHA-256) goes to managed recovery and the original takes the free name (verified); the inventory row follows. |
@@ -57,6 +60,10 @@ The 43 operations of this area, generated from the code like the rest of the [op
 <summary><code>library.leveling.plan</code>: Count a leveling scope without reading audio.</summary>
 
 - **Arguments:** `request`. `request` with `scope`, method, mode and target.
+- **Result:** `total`, `potential_count` (the tracks it can measure), `out_of_reach_count` (songs of
+  the scope that the last scan could not reach, in no other number: never report the scope as done
+  while there are any), `gone_count` (files that are no longer there) and `notice`. No drive is
+  asked.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_leveling_plan` · HTTP `POST /v1/library/leveling/plan` · terminal
@@ -68,7 +75,8 @@ The 43 operations of this area, generated from the code like the rest of the [op
 <details>
 <summary><code>library.leveling.measure</code>: Measure full-track loudness and true peaks without changing audio or tags.</summary>
 
-- **Arguments:** `request`. `request`. Pause, Continue and Cancel work between tracks.
+- **Arguments:** `request`. `request`. Pause, Continue and Cancel work between tracks. The result
+  repeats `out_of_reach_count` and `gone_count` of `library.leveling.plan`.
 - **Safety:** stores measurement checkpoints only.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_leveling_measure` · HTTP `POST /v1/library/leveling/measure` ·
@@ -80,7 +88,13 @@ The 43 operations of this area, generated from the code like the rest of the [op
 <details>
 <summary><code>library.leveling.preview</code>: Preview the audio and tag changes for a completed <code>measurement_run_id</code> and return one-use <code>confirmation_id</code>.</summary>
 
-- **Arguments:** `measurement_run_id`.
+Optional `method`, `mode` and `target_lufs` use the same measurement for another choice, and
+`missing_only` leaves out tracks that have loudness tags. `chosen` maps the wanted paths to the
+`change` listed for each; a track whose change is another one now is in `left_out` with the reason.
+As a run it has progress and Cancel.
+
+- **Arguments:** `measurement_run_id`, *`chosen`*, *`method`*, *`missing_only`*, *`mode`*,
+  *`target_lufs`*.
 - **Safety:** reads exact source identities and saves a plan.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_leveling_preview` · HTTP `POST /v1/library/leveling/preview` ·
@@ -108,8 +122,8 @@ The run preserves a verified original, decodes the stage, and supports Pause, Co
 <summary><code>library.leveling.undo</code>: Restore the original bytes from a verified audio leveling write by <code>operation_id</code>.</summary>
 
 - **Arguments:** `operation_id`.
-- **Result:** `state` is `UNDONE`, or `FAILED` with the original at its place when the write had
-  stopped in the middle; `message` says where the files are otherwise.
+- **Result:** `state` is `UNDONE`, or `FAILED` when the write had stopped in the middle and is taken
+  back; `message` says where the original is, or that nothing changed it.
 - **Safety:** checks both file identities and preserves an Undo recovery copy.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `operation_id`.
@@ -121,6 +135,10 @@ The run preserves a verified original, decodes the stage, and supports Pause, Co
 <a id="op-library-convert_formats-plan"></a>
 <details>
 <summary><code>library.convert_formats.plan</code>: Count selected tracks, one album, a folder tree or a filtered Library before conversion.</summary>
+
+Result `extensions` counts the files of each extension. For the whole Library the counts come from
+the last scan, and `out_of_reach_count` (files of any kind that it could not reach) and `gone_count`
+(files that are no longer there) are in none of them.
 
 - **Arguments:** `request`. `request` with `scope`, format, quality and destination.
 - **Safety:** read-only.
@@ -138,13 +156,18 @@ The run preserves a verified original, decodes the stage, and supports Pause, Co
   beside-original or replace-original candidates, the confirmation binds only the first 50
   candidates. Preview `pilot.remaining_paths` separately for the rest.
 - **Result:** a one-use `confirmation_id` and a preview of the exact sources, targets, verification
-  and unmapped fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`. When
-  conversion leaves out ARTISTS, the row includes `song_artists_note`. The WAV and SHN preset lists
-  untouched companion files. Result `playlist_edits` shows exact local entries that follow a
-  replaced path. `playlist_problems` lists exceptions and `playlist_exception_confirmation_id` binds
-  the choice to leave those playlists unchanged. A library folder the search could not look in
-  (`kind` `folder`) asks for no choice: with only those the id is null. `playlist_notes` holds plain
-  lines that need no confirmation, such as a Kodi device whose playlist files weren't checked.
+  and unmapped fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`.
+  `quality_loss` says what the sound loses for good: empty, `reduced` (fewer bits or a lower rate),
+  `lossy` or `lossy_again`; `quality_note` says it in words. A lossless file of a loud lossy song is
+  made quieter so that it doesn't clip: `audio` has the decibels as `headroom_db`. `named_in` lists
+  cue and checksum files that go on naming a replaced file. When conversion leaves out ARTISTS, the
+  row includes `song_artists_note`. The WAV and SHN preset lists untouched companion files. Result
+  `playlist_edits` shows exact local entries that follow a replaced path. `playlist_problems` lists
+  exceptions and `playlist_exception_confirmation_id` binds the choice to leave those playlists
+  unchanged. A library folder the search could not look in (`kind` `folder`) asks for no choice:
+  with only those the id is null. `playlist_notes` holds plain lines that need no confirmation, such
+  as a Kodi device whose playlist files weren't checked. Matching format and quality are left out
+  and counted in `already_count`. Set `request.convert_matching` to true to include them.
 - **Safety:** reads media and stores a bounded plan in SQLite. When mapped songs move,
   `media_server_warning` and `media_server_risks` report playlist entries at risk in Jellyfin or
   Emby.
@@ -159,7 +182,8 @@ The run preserves a verified original, decodes the stage, and supports Pause, Co
 <summary><code>library.convert_formats.execute</code>: Submit the conversion matching <code>confirmation_id</code>.</summary>
 
 The run verifies the stage before no-overwrite publication. Original bytes are held for Undo. Pause,
-Continue and Cancel work between files.
+Continue and Cancel work between files. Continue (`operations.runs.resume`) also takes up an
+interrupted run: it converts only the files that are left.
 
 - **Arguments:** `confirmation_id`, *`playlist_exception_confirmation_id`*. `confirmation_id` and
   `playlist_exception_confirmation_id` when explicitly leaving the listed playlists.
@@ -189,11 +213,16 @@ Continue and Cancel work between files.
 <summary><code>library.convert_formats.undo</code>: Undo a format conversion by its <code>operation_id</code>.</summary>
 
 The converted file goes to managed recovery and restores the verified original and playlist bytes if
-changed.
+changed. In a playlist changed since, only this song's lines go back; one that has none any more
+stays as it is (`playlists_left`: `path`, `code`, `message`).
 
 - **Arguments:** `operation_id`.
-- **Result:** `state` is `UNDONE`, or `FAILED` with the original at its place when the conversion
-  had stopped in the middle; `message` says where the files are otherwise.
+- **Result:** `state` is `UNDONE`, or `FAILED` when the conversion had stopped in the middle and is
+  taken back; `message` says where the original is, or that nothing changed it. `new_file_missed`:
+  the converted file was not at its place, so the song can be there twice; `new_file` is where it is
+  now, if its folder has it, and `new_file_note` says so in a sentence. `undone_count` counts only a
+  reversal made by this call. A repeated receipt returns `already_undone` and zero. `complete` is
+  true only for a new reversal with no missing output or outstanding playlist changes.
 - **Safety:** writes media after checking recorded file identities.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `operation_id`.
@@ -273,7 +302,9 @@ recovery. A source that fails to decode is reported as damaged and kept.
 <summary><code>library.convert_lossless.undo</code>: Undo one lossless conversion: restore the original from recovery and move the FLAC to recovery.</summary>
 
 - **Arguments:** `operation_id`. `operation_id`.
-- **Result:** the restored original and the FLAC's recovery path.
+- **Result:** the restored original, the FLAC's recovery path, `restored_playlist_paths` and
+  `playlists_left` (`path`, `code`, `message`: it has no line of this song any more, so it stays as
+  it is), and `new_file_missed` with `new_file_note` when the FLAC was not at its place.
 - **Safety:** writes media and database; the original is verified and never restored over an
   existing file.
 - **Limits:** refused when the FLAC changed since the conversion.
@@ -314,8 +345,12 @@ recovery. A source that fails to decode is reported as damaged and kept.
   `not_checked` (songs whose details are damaged, or whose album could not be read in full),
   `problems` (the first 50 of both by path, with the reason; one never stops the others),
   `changed_or_unavailable`, `unreachable` (the files of these that could not be reached; the next
-  look reads them), `not_supported`, `radio_check` (`needs_addon` without the audio-analysis add-on:
-  then only silence is looked for) and `cancelled`.
+  look reads them), `not_supported`, `unread` (the files that got no answer, by reason:
+  `unreadable`, `scan` when the last scan could not read them, `unreachable`, `changed`,
+  `not_checked`, and `not_reached` after Cancel; empty when every file was checked), `radio_check`
+  (`needs_addon` without the audio-analysis add-on: then only silence is looked for), `cancelled`,
+  `out_of_reach_count` (files of the scope that the last scan could not reach, in no other number)
+  and `gone_count` (files that are no longer there).
 - **Safety:** files are only read; it keeps measurements and proposals. Full Auto never runs it. An
   operation run gives Pause, Continue, Cancel, progress and time left.
 - **Settings:** `audio_trim_silence_seconds`, `audio_trim_keep_seconds`,
@@ -340,8 +375,9 @@ recovery. A source that fails to decode is reported as damaged and kept.
   `other_copy` (the path of another copy of the song), `offer` (`trim`; `compare`: a person compares
   the two copies first, and the file is trimmed only when that person asks for it), `problem` (why a
   stored finding can't be read) and `request`, which `audio.trim.preview` takes unchanged (null when
-  nothing is cut, also with `compare`); `total`, `counts` by reason and confidence, `measured_files`
-  and `unreadable_files`.
+  nothing is cut, also with `compare`); `total`, `counts` by reason and confidence,
+  `measured_files`, `unreadable_files`, and of the whole Library `out_of_reach_count` and
+  `gone_count` (as `audio.trim.find` has them).
 - **Safety:** reads stored evidence only; a file that changed since, or whose other copy is gone, is
   not offered.
 - **Effect:** read-only.
@@ -539,10 +575,11 @@ that stopped is settled from what its files show.
 
 <a id="op-audio-repair_truncated_frames-preview"></a>
 <details>
-<summary><code>audio.repair_truncated_frames.preview</code>: Find which of up to 256 exact sources end in a truncated final MPEG frame and bind their current size and modification time into a <code>preview_id</code>.</summary>
+<summary><code>audio.repair_truncated_frames.preview</code>: Find truncated final MPEG frames in the selected files and bind their current size and modification time into a <code>preview_id</code>.</summary>
 
-- **Arguments:** `paths`. `paths` (at most 256).
-- **Result:** the repairable files and the `preview_id`.
+- **Arguments:** `paths`. `paths`.
+- **Result:** the selection's `preview_id` and a separate `preview_id` on each repairable file for
+  individual execution.
 - **Safety:** preview; no media changes.
 - **Settings:** Full Auto follows `truncated_frame_handling` (`repair` (default): trim only a file
   Full Auto writes, immediately before the write; `write_as_is`; `skip`) and binds it into its own
@@ -597,7 +634,7 @@ Other audio is unchanged.
 
 <a id="op-audio-repair_duration_header-preview"></a>
 <details>
-<summary><code>audio.repair_duration_header.preview</code>: Find which of 1-256 MP3 files need a lossless repair for a wrong playing-time header, mismatched Xing/Info or VBRI counts, a wrong VBRI seek table, incorrect frame checksums, or stray bytes after the ID3 tag.</summary>
+<summary><code>audio.repair_duration_header.preview</code>: Find which selected MP3 files need a lossless repair for a wrong playing-time header, mismatched Xing/Info or VBRI counts, a wrong VBRI seek table, incorrect frame checksums, or stray bytes after the ID3 tag.</summary>
 
 The manual tool can replace a damaged VBRI header with Xing or Info, remove a first frame the
 decoder skips, or remove zero bytes before or between complete frames and repair the header in the
@@ -663,16 +700,19 @@ are read again and it is audited again.
 
 <a id="op-audio-rebuild_flac-preview"></a>
 <details>
-<summary><code>audio.rebuild_flac.preview</code>: Find which of 1-256 FLAC files fail the structure checks or decode with errors, and plan a rebuild with the same sample rate, bit depth and channels.</summary>
+<summary><code>audio.rebuild_flac.preview</code>: Find which selected FLAC files fail the structure checks or decode with errors, and plan a rebuild with the same sample rate, bit depth and channels.</summary>
 
 Each file is decoded (error-tolerant): the samples it gives, the samples the decoder already drops
 (STREAMINFO's total minus the decoded count), whether they still match STREAMINFO's MD5 and the
 bytes before the first valid frame. A file that decodes cleanly is `not_needed` only when the MD5 or
 the checksum of every frame proves its audio; else it is `refused` (`damaged_audio_frames`).
 
-- **Arguments:** `paths`. `paths`.
+- **Arguments:** `paths`, *`accept_possible_loss`*. `paths`; optional `accept_possible_loss`, the
+  files whose possible audio loss the person accepted one by one.
 - **Result:** per file its `status`, these facts and the plan, `recovery_capacity` and the
-  `confirmation_id`.
+  `confirmation_id`. `needs_choice`: the file must be encoded again, and its audio does not match
+  its own checksum (MD5) or it has none; `plan.dropped_seconds` is the time that no longer decodes.
+  It is left out until its path is in `accept_possible_loss`.
 - **Safety:** preview; changes nothing.
 - **Settings:** `flac_compression_level` (default 8) is bound.
 - **Limits:** never run automatically.
@@ -686,7 +726,8 @@ the checksum of every frame proves its audio; else it is `refused` (`damaged_aud
 <details>
 <summary><code>audio.rebuild_flac.execute</code>: Rebuild each ready FLAC of an unchanged <code>audio.rebuild_flac.preview</code>: one decode feeds a new FLAC (bit-exact, same rate, depth and channels) and a PCM hash; the new STREAMINFO must give the decoded total and MD5, the new file must decode to the same PCM with no error and pass the structure audit; every Vorbis comment (order and vendor), picture, application and cue sheet block is carried; the original moves to managed recovery and the new file takes the name, keeping the inventory row's evidence and decisions.</summary>
 
-- **Arguments:** `confirmation_id`, `paths`. `paths`, `confirmation_id`.
+- **Arguments:** `confirmation_id`, `paths`, *`accept_possible_loss`*. `paths`, `confirmation_id`
+  and the same `accept_possible_loss` as the preview.
 - **Result:** per file its state (journaled in `audio_repair_events`) with the samples dropped, the
   run id and the next steps.
 - **Safety:** writes media and database; undoable (`audio.lossless_repairs.undo`); an operation run
@@ -699,7 +740,7 @@ the checksum of every frame proves its audio; else it is `refused` (`damaged_aud
 
 <a id="op-audio-replace_from_backup-preview"></a>
 <details>
-<summary><code>audio.replace_from_backup.preview</code>: Look for copies of 1-256 MP3 or FLAC files in the folders that mirror their Library root (<code>genre_restore_mirror_roots</code>, machine-local): the copy at the same relative path, or a file of the same format whose name has the same title in the mirrored folder.</summary>
+<summary><code>audio.replace_from_backup.preview</code>: Look for copies of selected MP3 or FLAC files in the folders that mirror their Library root (<code>genre_restore_mirror_roots</code>, machine-local): the copy at the same relative path, or a file of the same format whose name has the same title in the mirrored folder.</summary>
 
 Each copy is decoded and compared with the Library file: the same recording (the same encoded audio
 or matching fingerprints, and not over 1 s shorter) and fewer decode errors.
@@ -735,7 +776,7 @@ or matching fingerprints, and not over 1 s shorter) and fewer decode errors.
 
 <a id="op-audio-repair_mp4_container-preview"></a>
 <details>
-<summary><code>audio.repair_mp4_container.preview</code>: Find which of 1-256 MP4 or M4A files have a media-data (<code>mdat</code>) box that declares more bytes than the file holds while every audio sample the sample tables list lies inside the file (audio taken out of a video download often keeps the video's size; the integrity audit notes it as <code>mp4_media_size_stale</code>).</summary>
+<summary><code>audio.repair_mp4_container.preview</code>: Find which selected MP4 or M4A files have a media-data (<code>mdat</code>) box that declares more bytes than the file holds while every audio sample the sample tables list lies inside the file (audio taken out of a video download often keeps the video's size; the integrity audit notes it as <code>mp4_media_size_stale</code>).</summary>
 
 The MP4 writer refuses such a file until the size is corrected.
 
@@ -771,9 +812,75 @@ the name, the inventory row keeps its evidence and decisions and the file is aud
 
 </details>
 
+<a id="op-audio-repair_files-preview"></a>
+<details>
+<summary><code>audio.repair_files.preview</code>: Look at the songs for everything the four audio repairs can fix, in one step: a cut-short last frame (<code>final_frames</code>) and a wrong playing-time header (<code>duration_header</code>) of an MP3, a damaged FLAC (<code>flac_rebuild</code>), and a wrong size field in an MP4 or M4A (<code>mp4_container</code>).</summary>
+
+An MP3 can need both of its repairs; the second one is planned for the file as the first one leaves
+it.
+
+- **Arguments:** `paths`, *`accept_possible_loss`*, *`repairs`*. `paths`; optional `repairs` (only
+  these of the four); optional `accept_possible_loss`, the songs whose possible audio loss the
+  person accepted one by one.
+- **Result:** per song its `status` (`ready`, `needs_choice`, `not_needed`, `refused` with a
+  `reason`, or `skipped` for another format) and its `repairs` in the order they run, each with its
+  own status, `plan` and `messages`; `needs_choice_count`, `repair_count`, `recovery_capacity` and
+  the `confirmation_id`. A song waits as `needs_choice` when a gap in an MP3 may once have been
+  audio, or when a FLAC to encode again does not match its own audio checksum (MD5) or has none; it
+  is left out whole until its path is in `accept_possible_loss`.
+- **Safety:** preview; changes nothing. Each song is read whole, so many songs are best as a run.
+  The older previews of the single repairs stay available.
+- **Effect:** preview.
+- **Interfaces:** MCP `audio_repair_files_preview` · HTTP `POST /v1/audio/repair-files/preview` ·
+  terminal `automation call audio.repair_files.preview`.
+
+</details>
+
+<a id="op-audio-repair_files-execute"></a>
+<details>
+<summary><code>audio.repair_files.execute</code>: Repair each ready song of an unchanged <code>audio.repair_files.preview</code>.</summary>
+
+The repairs of a song run one after the other, each through its own existing transaction with its
+own backup, checks and receipt.
+
+- **Arguments:** `confirmation_id`, `paths`, *`accept_possible_loss`*, *`repairs`*. `paths`,
+  `confirmation_id`, and the same `repairs` and `accept_possible_loss` as the preview.
+- **Result:** per song its state (`repaired`, `partly_repaired`, `stopped`, `failed`, `unfinished`,
+  `not_started`) and each repair with its `operation_id`; `not_ready` lists the songs left out and
+  why; `undo` holds the receipts for `audio.repair_files.undo`, newest first; `plex.check.resync` is
+  the next step.
+- **Safety:** writes media and database. The confirmation works once and any change refuses it. When
+  one repair of a song fails, its later repairs do not run, the finished ones stay and can be
+  undone, and the other songs go on. An operation run stops between songs and between two repairs of
+  one song; continue it with a new preview. A song that ends `unfinished` may have changed: its
+  receipt is in `undo`, and Undo or the next start settles it.
+- **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `audio_repair_files_execute` · HTTP `POST /v1/audio/repair-files/execute` ·
+  terminal `automation call audio.repair_files.execute`.
+
+</details>
+
+<a id="op-audio-repair_files-undo"></a>
+<details>
+<summary><code>audio.repair_files.undo</code>: Undo audio repairs by receipt, newest first.</summary>
+
+- **Arguments:** `operation_ids`. `operation_ids` (receipts), as `audio.repair_files.execute`
+  returns them in `undo`; receipts of the single repair operations work, too.
+- **Result:** each repair with its state (`undone`, `already_undone`, `failed` with the reason,
+  `not_started`) and the counts.
+- **Safety:** writes media and database. Each repair goes back through its own existing Undo, which
+  checks the backup and the file first. A repair already undone is skipped. When a newer repair of a
+  song cannot be undone, its older ones stay as they are; other songs go on. An identifier that is
+  no such repair refuses the whole request before anything changes.
+- **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
+- **Interfaces:** MCP `audio_repair_files_undo` · HTTP `POST /v1/audio/repair-files/undo` · terminal
+  `automation call audio.repair_files.undo`.
+
+</details>
+
 <a id="op-audio-trim-preview"></a>
 <details>
-<summary><code>audio.trim.preview</code>: Say what trimming the start and end of 1-256 songs would do, without writing anything: silence, or the end of the song before and the start of the song after on a radio recording.</summary>
+<summary><code>audio.trim.preview</code>: Say what trimming the start and end of songs would do, without writing anything: silence, or the end of the song before and the start of the song after on a radio recording.</summary>
 
 - **Arguments:** *`requests`*. `requests`, each an object with `path`, `size_bytes` and
   `modified_time_ns` (the file the cut was planned for), `sample_rate`, `total_samples` (the decoded
@@ -786,9 +893,10 @@ the name, the inventory row keeps its evidence and decisions and the file is aud
   header differs, `recovery_capacity` and the `confirmation_id`. MP3 (whole frames, nothing is
   encoded again), FLAC (encoded again without loss), WAV and AIFF are trimmed to the sample.
   Refused: other formats, chapters, cue sheets, cue points and beat grids of DJ programs,
-  synchronized lyrics the cut would move, damaged files, and a file that changed since the plan; one
-  refused file does not stop the others. `library_note` says when a proposal waiting in Review goes
-  because it was made from the old audio, or an approval because the file has changed after it.
+  synchronized lyrics the cut would move, damaged files, and a file that changed since the plan or
+  left the Library (`not_in_library`); one refused file does not stop the others. `library_note`
+  says when a proposal waiting in Review goes because it was made from the old audio, or an approval
+  because the file has changed after it.
 - **Safety:** preview; changes nothing.
 - **Settings:** `flac_compression_level` is bound.
 - **Limits:** never run automatically.
@@ -863,9 +971,10 @@ its files show.
 <details>
 <summary><code>audio.lossless_repairs.journal</code>: Read the lossless audio repair journal (<code>audio_repair_events</code>).</summary>
 
-- **Arguments:** *`limit`*, *`run_id`*. `run_id` (one run's entries), `limit`.
-- **Result:** entries newest first with their `kind`, state and details, the runs and `interrupted`
-  entries.
+- **Arguments:** *`before`*, *`limit`*, *`run_id`*. `run_id` (one run's entries), `limit`, `before`
+  (the previous page's `next_before`).
+- **Result:** entries newest first with their `kind`, state and details, the runs on the first page,
+  `interrupted` entries and `next_before` on a full page.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `audio_lossless_repairs_journal` · HTTP `POST

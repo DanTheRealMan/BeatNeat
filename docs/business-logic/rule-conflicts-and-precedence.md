@@ -17,10 +17,20 @@ Evidence stored before keeps its old text; the desktop shows rule names for both
 | Decision | Precedence (the first wins) |
 |---|---|
 | The release | Identity, then the recording's own first release (*Longer take*, *Ruled edition with another recording*), then the edition rules (*Song only on a foreign edition*, *B-side first on a bonus disc*, *Hits collection's bonus disc*, *Song only on an edition*), then the narrower album rules (*Single and VA compilation, unorderable*, *Single before a soundtrack of edits*, *Single and soundtrack the same day* ...), then the general ones |
-| The artist spelling | The preferred spelling (*Band's preferred spellings*), then a user override, the release billing (*Act billed shorter than Plex*) and the Plex name (*Artist name spelling*); the plain album artist (*Orchestra in the album artist*) is spelled by them |
+| The artist spelling | Your own pick (Tools > Artist names), then the preferred spelling (*Band's preferred spellings*), the name in your alphabet, the release billing (*Act billed shorter than Plex*) and the Plex name (*Artist name spelling*); the plain album artist (*Orchestra in the album artist*) is spelled by them |
 | The album artist | Cast albums, then *Title song on a composer's soundtrack* over the film composer (*Film soundtrack by one composer*) |
 | The date | The LP year (*Only a later CD catalogued*) over a precise uncontradicted date (*Fuller date no source contradicts*) over the source order (*Release date sources*) |
 | Non-music content | Its own decisions: `content_album`, `content_credit`, `content_date`, `genre` |
+
+Every place that spells an artist (Artist names, approvals, the album's spelling and the check of
+approved copies) takes your own pick, else the preferred spelling, else the name in your alphabet
+(only while that setting is on), else Plex's name and the rest: an artist with the pair "Тихий Лис =
+Quiet Fox Collective" and the alphabet name "Tikhiy Lis" is written "Quiet Fox Collective", and
+"Тихий Лис" when that is your own pick. With *The spelling most copies use* for an album's artist,
+the copies decide instead of these rules, except for an artist whose spelling you picked yourself.
+
+An approval recorded with the preferred spelling before you picked another one is not written: it
+says so, and you approve the track again.
 
 | What | Behaviour | Setting |
 |---|---|---|

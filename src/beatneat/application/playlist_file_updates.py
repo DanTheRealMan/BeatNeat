@@ -1188,8 +1188,11 @@ def bind_review_playlist_updates(
     progress: Callable[[int], None] | None = None,
     search: PlaylistSearch | None = None,
     notes: list[PlaylistProblem] | None = None,
+    factory: SessionFactory | None = None,
 ) -> tuple[MutationManifest, tuple[PlaylistProblem, ...]]:
-    """0.8.64: the review's plain notes are added to ``notes`` when it is given."""
+    """0.8.64: the review's plain notes are added to ``notes`` when it is given. 0.9.10:
+    ``factory`` in Review, whose song can be a part of a longer Apply (``apply_parts``)."""
+    from beatneat.application.apply_parts import part_playlists
 
     if not enabled or not manifest.requires_source_removal:
         return manifest, ()
@@ -1201,6 +1204,7 @@ def bind_review_playlist_updates(
             progress=progress,
             search=search,
         )
+        review = part_playlists(review, [manifest], factory) if factory else review
         if notes is not None:
             notes.extend(review.notes)
         return bind_mutation_playlists(manifest, review.edits), review.problems
@@ -1208,21 +1212,17 @@ def bind_review_playlist_updates(
         raise MetadataMutationError(str(exc)) from exc
 
 
-def require_playlist_roots(
-    edits: tuple[PlaylistEdit, ...],
-    factory: SessionFactory,
-    *,
-    require_resolved_removals: bool = False,
-    exclude_conversion_id: str = "",
+def require_playlist_folders(
+    edits: tuple[PlaylistEdit, ...], factory: SessionFactory, *, away: bool = False
 ) -> None:
-    if not edits:
-        return
+    """Each playlist is in a saved library folder that is there (``away``: or is away now)."""
+
     kodi_folders: set[str] = set()
     with factory() as session:
         allowed = {
             root.path.absolute(): root.recursive
             for root in RootRepository(session).list_roots()
-            if root.available
+            if root.available or away
         }
         if any(edit.kodi is not None for edit in edits):
             from beatneat.db.settings_repository import UserSettingsRepository
@@ -1249,6 +1249,19 @@ def require_playlist_roots(
             raise MetadataMutationError(
                 "A reviewed playlist is no longer in a saved library folder."
             )
+
+
+def require_playlist_roots(
+    edits: tuple[PlaylistEdit, ...],
+    factory: SessionFactory,
+    *,
+    require_resolved_removals: bool = False,
+    exclude_conversion_id: str = "",
+) -> None:
+    if not edits:
+        return
+    require_playlist_folders(edits, factory)
+    for edit in edits:
         _assert_no_reparse_components(edit.path)
         try:
             require_safe_streams(edit.path)

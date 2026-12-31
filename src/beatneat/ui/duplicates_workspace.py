@@ -4,8 +4,7 @@
 artist · N copies · size), the selected group's copies in a stack (the kept copy first) or
 one at a time for large groups, why the
 copy is kept, and the actions Keep a different copy, Check the bytes match and Remove N copies….
-More opens the fingerprint look-alikes tool. It uses the same fingerprint, byte verification,
-playback and recoverable removal operations.
+More opens Fingerprint look-alikes, a tool of its own (``ui/look_alikes_page.py``).
 """
 
 from __future__ import annotations
@@ -54,7 +53,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMenu,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -76,13 +74,13 @@ from beatneat.db.engine import SessionFactory
 from beatneat.messages import display_number, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
-from beatneat.ui.action_overflow import ActionOverflowBar
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
+from beatneat.ui.duplicate_history_view import RemovalHistory
 from beatneat.ui.duplicate_patterns_view import DuplicatePatternsView
-from beatneat.ui.duplicate_ranking_view import DuplicateRankingView
 from beatneat.ui.duplicate_step_keys import step_sequences
+from beatneat.ui.duplicate_why_panel import DuplicateWhyPanel
 from beatneat.ui.duplicates_presenter import (
     CopyView,
     GroupView,
@@ -96,425 +94,25 @@ from beatneat.ui.duplicates_presenter import (
 )
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.page_controls import PageControls
-from beatneat.ui.removal_wording import duplicate_safety_text
-from beatneat.ui.table_fit import TableFit, TableFitter, install_fit_menu
+from beatneat.ui.pane_scroll import PaneScroll
+from beatneat.ui.table_fit import TableFit, TableFitter
 from beatneat.ui.table_widgets import (
-    CheckableHeaderView,
     PersistentTableBehavior,
-    SelectionCheckBoxTableView,
     SortableHeaderView,
     save_duplicates_preferences,
 )
 from beatneat.ui.theme import SPACE, table_row_height
-from beatneat.ui.tool_run import STEP_PREVIEW, StepIndicator, bind_tool_keys
 from beatneat.ui.widget_paint import widget_painter
 
 
 @dataclass(frozen=True, slots=True)
 class DuplicatesCallbacks:
-    """Controller operations used by the evidence-only Duplicates surface."""
+    """What the workspace asks of the window."""
 
-    verify_exact: Callable[[], None]
-    auto_deduplicate: Callable[[], None]
-    auto_deduplicate_all: Callable[[], None]
-    refresh: Callable[[], None]
-    sort_groups: Callable[[int, bool], None]
-    play_selected: Callable[[], None]
-    recycle_selected: Callable[[], None]
-    undo_recycle: Callable[[], None]
     # 0.7.47: Play uses the built-in player (one track at a time); Stop stops it.
     stop_playback: Callable[[], None] = lambda: None
 
 
-# 0.8.15: the look-alikes tables' columns fit the width (ui/table_fit.py): paths, sources
-# and reasons share it; counts, durations and sizes keep their content width.
-EXACT_GROUPS_FIT: Final = TableFit(elastic={1: 10, 3: 14}, compact={0: "000", 2: "000,000,000"})
-GROUPS_FIT: Final = TableFit(elastic={1: 14, 2: 10, 4: 10}, compact={0: "000", 3: "00:00"})
-MEMBERS_FIT: Final = TableFit(
-    elastic={0: 10, 1: 14, 2: 9, 3: 9, 4: 9, 6: 8, 12: 8, 13: 14, 14: 8},
-    compact={
-        5: "100%",
-        7: "000.0 MB",
-        8: "00:00",
-        9: "000 kbps",
-        10: "00,000 Hz",
-        11: "0",
-    },
-)
-
-
-class LookAlikesView(QWidget):
-    """Audit, compare and recoverably remove fingerprint look-alikes."""
-
-    documentation_requested = Signal(str)
-    back_requested = Signal()
-    apply_requested = Signal()
-    preview_cancelled = Signal()
-
-    def __init__(
-        self,
-        session_factory: SessionFactory,
-        callbacks: DuplicatesCallbacks,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._session_factory = session_factory
-        self._callbacks = callbacks
-        self.setObjectName("duplicatesLookAlikesView")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
-
-        title_row = QHBoxLayout()
-        self.back_button = QPushButton(msg.LOOK_BACK())
-        self.back_button.setObjectName("duplicatesLookAlikesBackButton")
-        self.back_button.setProperty("kind", "quiet")
-        self.back_button.setToolTip(msg.LOOK_BACK_HINT())
-        self.back_button.clicked.connect(self.back_requested)
-        # 0.9.8: Esc goes back, as on the Tools pages.
-        bind_tool_keys(self, self.back_button)
-        title_row.addWidget(self.back_button)
-        title_row.addStretch(1)
-        title_row.addWidget(
-            DocumentationLinkButton(
-                "duplicates", lambda section: self.documentation_requested.emit(section)
-            )
-        )
-        layout.addLayout(title_row)
-
-        title = QLabel(msg.LOOK_TITLE())
-        title.setObjectName("toolRunTitle")
-        title.setAccessibleName(msg.LOOK_TITLE())
-        layout.addWidget(title)
-        self.steps = StepIndicator(write_step="Apply")
-        layout.addWidget(self.steps)
-        # 0.8.36 (part RD, V-04): the actions fit the width; what does not fit is in More
-        # (the row ran off the window's edge at 1366 px).
-        actions_bar = ActionOverflowBar(
-            object_name="duplicatesLookAlikesActions", accessible_name=msg.LOOK_ACTIONS()
-        )
-        layout.addWidget(actions_bar)
-        self.audit_button = QPushButton(msg.LOOK_AUDIT())
-        self.audit_button.setObjectName("refreshDuplicatesButton")
-        self.audit_button.setToolTip(msg.LOOK_READ())
-        self.audit_button.clicked.connect(callbacks.refresh)
-        actions_bar.addWidget(self.audit_button)
-        self.verify_exact_duplicates_button = QPushButton(msg.LOOK_VERIFY())
-        self.verify_exact_duplicates_button.setObjectName("verifyExactDuplicatesButton")
-        self.verify_exact_duplicates_button.setAccessibleName(msg.LOOK_VERIFY_NAME())
-        self.verify_exact_duplicates_button.setToolTip(msg.LOOK_VERIFY_HELP())
-        self.verify_exact_duplicates_button.setEnabled(False)
-        self.verify_exact_duplicates_button.clicked.connect(callbacks.verify_exact)
-        actions_bar.addWidget(self.verify_exact_duplicates_button)
-        self.auto_deduplicate_button = QPushButton(msg.LOOK_AUTO())
-        self.auto_deduplicate_button.setObjectName("autoDeduplicateButton")
-        self.auto_deduplicate_button.setAccessibleName(msg.LOOK_AUTO_NAME())
-        self.auto_deduplicate_button.setToolTip(msg.LOOK_AUTO_HELP())
-        self.auto_deduplicate_button.setEnabled(False)
-        self.auto_deduplicate_button.clicked.connect(callbacks.auto_deduplicate)
-        actions_bar.addWidget(self.auto_deduplicate_button)
-        self.auto_deduplicate_all_button = QPushButton(msg.LOOK_ALL())
-        self.auto_deduplicate_all_button.setObjectName("autoDeduplicateAllButton")
-        self.auto_deduplicate_all_button.setAccessibleName(msg.LOOK_ALL_NAME())
-        self.auto_deduplicate_all_button.setToolTip(msg.LOOK_ALL_HELP())
-        self.auto_deduplicate_all_button.setEnabled(False)
-        self.auto_deduplicate_all_button.clicked.connect(callbacks.auto_deduplicate_all)
-        actions_bar.addWidget(self.auto_deduplicate_all_button)
-        self.selected_removal_blocked = QLabel()
-        self.selected_removal_blocked.setObjectName("selectedDuplicateRemovalBlocked")
-        self.selected_removal_blocked.setAccessibleName(msg.LOOK_BLOCKED())
-        self.selected_removal_blocked.setTextFormat(Qt.TextFormat.PlainText)
-        self.selected_removal_blocked.setWordWrap(True)
-        self.selected_removal_blocked.hide()
-        layout.addWidget(self.selected_removal_blocked)
-        # The words follow Where removed local files go (the controller sets them).
-        self.duplicate_safety_label = QLabel(duplicate_safety_text("managed_recovery"))
-        self.duplicate_safety_label.setObjectName("duplicateSafetyLabel")
-        self.duplicate_safety_label.setWordWrap(True)
-        layout.addWidget(self.duplicate_safety_label)
-        self.duplicate_status_label = QLabel(msg.LOOK_OPEN())
-        self.duplicate_status_label.setObjectName("duplicateStatusLabel")
-        if viewing_draft():
-            self.duplicate_status_label.setWordWrap(True)
-        layout.addWidget(self.duplicate_status_label)
-        self.exact_duplicate_status = QLabel(msg.LOOK_INSPECT())
-        self.exact_duplicate_status.setObjectName("exactDuplicateStatus")
-        self.exact_duplicate_status.setWordWrap(True)
-        layout.addWidget(self.exact_duplicate_status)
-
-        self.preview_panel = QFrame()
-        self.preview_panel.setObjectName("lookAlikesPreview")
-        preview_layout = QVBoxLayout(self.preview_panel)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
-        preview_heading = QLabel(msg.LOOK_PREVIEW())
-        preview_heading.setProperty("typeStyle", "bodyStrong")
-        preview_layout.addWidget(preview_heading)
-        self.preview_text = QPlainTextEdit()
-        self.preview_text.setObjectName("lookAlikesPreviewText")
-        self.preview_text.setAccessibleName(msg.LOOK_PLANNED())
-        self.preview_text.setReadOnly(True)
-        self.preview_text.setMaximumHeight(144)
-        preview_layout.addWidget(self.preview_text)
-        self.apply_button = QPushButton(msg.LOOK_APPLY())
-        self.apply_button.setObjectName("lookAlikesApplyButton")
-        self.apply_button.setProperty("kind", "remove")
-        self.apply_button.setToolTip(msg.LOOK_CONFIRM())
-        self.apply_button.setEnabled(False)
-        self.apply_button.clicked.connect(self.apply_requested)
-        clear = QPushButton(msg.LOOK_CLEAR())
-        clear.setProperty("kind", "quiet")
-        clear.clicked.connect(self.preview_cancelled)
-        self.preview_panel.hide()
-        layout.addWidget(self.preview_panel)
-
-        self.duplicate_groups_model = QStandardItemModel(0, 5, self)
-        self.duplicate_groups_model.setHorizontalHeaderLabels(
-            [
-                msg.LOOK_FILES(),
-                msg.LOOK_SAMPLES(),
-                msg.LOOK_FINGERPRINT(),
-                msg.LOOK_DURATION(),
-                msg.LOOK_BYTES_CHECK(),
-            ]
-        )
-        self.duplicate_groups_table = SelectionCheckBoxTableView()
-        self.duplicate_groups_table.setObjectName("duplicateGroupsTable")
-        self.duplicate_groups_table.setAccessibleName(msg.LOOK_GROUPS())
-        self.duplicate_groups_table.setModel(self.duplicate_groups_model)
-        self.duplicate_groups_table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-        self.duplicate_groups_table.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
-        self.duplicate_groups_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.duplicate_groups_table.setAlternatingRowColors(True)
-        groups_header = CheckableHeaderView(self.duplicate_groups_table)
-        self.duplicate_groups_table.setHorizontalHeader(groups_header)
-        groups_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        groups_header.setStretchLastSection(False)
-        for column, width in enumerate((70, 420, 220, 90, 170)):
-            self.duplicate_groups_table.setColumnWidth(column, width)
-        evidence = QSplitter(Qt.Orientation.Horizontal)
-        evidence.setObjectName("lookAlikesEvidenceSplitter")
-        evidence.setAccessibleName(msg.LOOK_SPLITTER())
-        evidence.setChildrenCollapsible(False)
-        evidence.addWidget(self.duplicate_groups_table)
-        member_panel = QWidget()
-        member_layout = QVBoxLayout(member_panel)
-        member_layout.setContentsMargins(0, 0, 0, 0)
-        evidence.addWidget(member_panel)
-        evidence.setSizes([450, 550])
-        # 0.8.64: the groups and the selected group's files take the height left under the
-        # actions (each table scrolls inside itself); they were capped at 224 and 250 px with an
-        # empty band under them.
-        layout.addWidget(evidence, 1)
-
-        member_title_row = QHBoxLayout()
-        member_title = QLabel(msg.LOOK_SELECTED())
-        member_title.setObjectName("duplicateMemberTitle")
-        member_title.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        member_layout.addWidget(member_title)
-        member_title_row.addStretch(1)
-        self.play_duplicate_member_button = QPushButton(msg.LOOK_PLAY())
-        self.play_duplicate_member_button.setObjectName("playDuplicateMemberButton")
-        self.play_duplicate_member_button.setAccessibleName(msg.LOOK_PLAY_NAME())
-        self.play_duplicate_member_button.setToolTip(msg.LOOK_PLAY_HELP())
-        self.play_duplicate_member_button.setEnabled(False)
-        self.play_duplicate_member_button.clicked.connect(callbacks.play_selected)
-        member_title_row.addWidget(self.play_duplicate_member_button)
-        self.stop_duplicate_playback_button = QPushButton(msg.LOOK_STOP())
-        self.stop_duplicate_playback_button.setObjectName("stopDuplicatePlaybackButton")
-        self.stop_duplicate_playback_button.setAccessibleName(msg.LOOK_STOP_NAME())
-        self.stop_duplicate_playback_button.setToolTip(msg.LOOK_STOP_HINT())
-        self.stop_duplicate_playback_button.setEnabled(False)
-        self.stop_duplicate_playback_button.clicked.connect(callbacks.stop_playback)
-        member_title_row.addWidget(self.stop_duplicate_playback_button)
-        self.recycle_duplicate_member_button = QPushButton(msg.LOOK_RECOVER())
-        self.recycle_duplicate_member_button.setObjectName("recycleDuplicateMemberButton")
-        self.recycle_duplicate_member_button.setToolTip(msg.LOOK_RECOVER_HINT())
-        self.recycle_duplicate_member_button.setEnabled(False)
-        self.recycle_duplicate_member_button.clicked.connect(callbacks.recycle_selected)
-        member_title_row.addWidget(self.recycle_duplicate_member_button)
-        self.undo_duplicate_recovery_button = QPushButton(msg.LOOK_UNDO())
-        self.undo_duplicate_recovery_button.setObjectName("undoDuplicateRecoveryButton")
-        self.undo_duplicate_recovery_button.setProperty("kind", "write")
-        self.undo_duplicate_recovery_button.setToolTip(msg.LOOK_UNDO_HINT())
-        self.undo_duplicate_recovery_button.setEnabled(False)
-        self.undo_duplicate_recovery_button.clicked.connect(callbacks.undo_recycle)
-        member_title_row.addWidget(self.undo_duplicate_recovery_button)
-        layout.addLayout(member_title_row)
-
-        self.duplicate_member_help = QLabel(msg.LOOK_SELECT())
-        self.duplicate_member_help.setObjectName("duplicateMemberHelp")
-        self.duplicate_member_help.setAccessibleName(msg.LOOK_HELP())
-        self.duplicate_member_help.setWordWrap(True)
-        # Without a selected group the help takes the panel's height: its words stay at the top.
-        self.duplicate_member_help.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
-        member_layout.addWidget(self.duplicate_member_help)
-
-        self.duplicate_member_model = QStandardItemModel(0, 15, self)
-        self.duplicate_member_model.setHorizontalHeaderLabels(
-            [
-                msg.LOOK_FILE(),
-                msg.LOOK_PATH(),
-                msg.LOOK_TITLE_FOUND(),
-                msg.LOOK_ARTIST(),
-                msg.LOOK_ALBUM(),
-                msg.LOOK_CONFIDENCE(),
-                msg.LOOK_IDENTIFICATION(),
-                msg.LOOK_SIZE(),
-                msg.LOOK_DURATION(),
-                msg.LOOK_RATE(),
-                msg.LOOK_FREQUENCY(),
-                msg.LOOK_CHANNELS(),
-                msg.LOOK_KEEP(),
-                msg.LOOK_WHY(),
-                msg.LOOK_BYTES_CHECK(),
-            ]
-        )
-        self.duplicate_member_table = SelectionCheckBoxTableView()
-        self.duplicate_member_table.setObjectName("duplicateMemberTable")
-        self.duplicate_member_table.setAccessibleName(msg.LOOK_MEMBERS())
-        self.duplicate_member_table.setModel(self.duplicate_member_model)
-        self.duplicate_member_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.duplicate_member_table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-        self.duplicate_member_table.setSelectionMode(
-            QAbstractItemView.SelectionMode.SingleSelection
-        )
-        member_header = CheckableHeaderView(self.duplicate_member_table)
-        self.duplicate_member_table.setHorizontalHeader(member_header)
-        member_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        member_header.setStretchLastSection(False)
-        for column, width in enumerate(
-            (180, 340, 190, 170, 190, 110, 180, 100, 90, 100, 110, 80, 180, 440, 250)
-        ):
-            self.duplicate_member_table.setColumnWidth(column, width)
-        self.duplicate_member_table.setVisible(False)
-        member_layout.addWidget(self.duplicate_member_table, 1)
-        self.duplicate_keep_explanation = QLabel(msg.LOOK_SCORE())
-        self.duplicate_keep_explanation.setObjectName("duplicateKeepExplanation")
-        self.duplicate_keep_explanation.setAccessibleName(msg.LOOK_EXPLAIN())
-        self.duplicate_keep_explanation.setWordWrap(True)
-        self.duplicate_keep_explanation.setTextFormat(Qt.TextFormat.PlainText)
-        self.duplicate_keep_explanation.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
-        self.duplicate_keep_explanation.setToolTip(msg.LOOK_LIMITS())
-        self.duplicate_keep_explanation.setVisible(False)
-        member_layout.addWidget(self.duplicate_keep_explanation)
-
-        self.exact_duplicate_model = QStandardItemModel(0, 4, self)
-        self.exact_duplicate_model.setHorizontalHeaderLabels(
-            [msg.LOOK_FILES(), "SHA-256", msg.LOOK_BYTES(), msg.LOOK_PATHS()]
-        )
-        self.exact_duplicate_table = QTableView()
-        self.exact_duplicate_table.setObjectName("exactDuplicateGroupsTable")
-        self.exact_duplicate_table.setAccessibleName(msg.LOOK_IDENTICAL())
-        self.exact_duplicate_table.setModel(self.exact_duplicate_model)
-        self.exact_duplicate_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.exact_duplicate_table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
-        )
-        exact_header = SortableHeaderView(self.exact_duplicate_table)
-        self.exact_duplicate_table.setHorizontalHeader(exact_header)
-        exact_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        exact_header.setStretchLastSection(False)
-        for column, width in enumerate((70, 180, 100, 420)):
-            self.exact_duplicate_table.setColumnWidth(column, width)
-        self.exact_duplicate_table.hide()
-        layout.addWidget(self.exact_duplicate_table)
-        self.preview_footer = QFrame()
-        self.preview_footer.setObjectName("toolRunFooter")
-        preview_buttons = QHBoxLayout(self.preview_footer)
-        preview_buttons.setContentsMargins(0, 8, 0, 0)
-        preview_buttons.addStretch(1)
-        preview_buttons.addWidget(clear)
-        preview_buttons.addWidget(self.apply_button)
-        self.preview_footer.hide()
-        layout.addWidget(self.preview_footer)
-
-    def fit_evidence_tables(self) -> None:
-        """Fit the verified exact groups to their rows (at most 190 px) under the evidence.
-
-        0.8.64: the groups and the selected group's files are no longer capped: they fill the
-        height left under the actions and scroll inside themselves."""
-
-        table = self.exact_duplicate_table
-        rows = max(1, table.model().rowCount())
-        header = table.horizontalHeader()
-        chrome = 2 * table.frameWidth() + table.horizontalScrollBar().sizeHint().height()
-        height = max(header.height(), header.sizeHint().height()) + chrome
-        height += rows * table.verticalHeader().defaultSectionSize()
-        table.setMaximumHeight(min(190, height))
-        self.exact_duplicate_table.setVisible(self.exact_duplicate_model.rowCount() > 0)
-
-    def show_preview(self, text: str) -> None:
-        self.preview_text.setPlainText(text)
-        self.preview_panel.setVisible(bool(text))
-        self.preview_footer.setVisible(bool(text))
-        self.apply_button.setEnabled(bool(text))
-        if text:
-            self.steps.set_current(STEP_PREVIEW)
-            self.preview_text.setFocus(Qt.FocusReason.OtherFocusReason)
-
-    def install_table_behaviors(self) -> None:
-        """Attach persisted sorting after the controller has bound public models."""
-
-        PersistentTableBehavior(
-            self.exact_duplicate_table,
-            self._session_factory,
-            table_id="exact-duplicate-groups",
-            default_widths=(70, 180, 100, 420),
-            default_descending=True,
-            fit=EXACT_GROUPS_FIT,
-        )
-        PersistentTableBehavior(
-            self.duplicate_groups_table,
-            self._session_factory,
-            table_id="duplicate-groups",
-            default_widths=(70, 420, 220, 90, 170),
-            default_descending=True,
-            server_sort=self._callbacks.sort_groups,
-            fit=GROUPS_FIT,
-        )
-        PersistentTableBehavior(
-            self.duplicate_member_table,
-            self._session_factory,
-            table_id="duplicate-members",
-            default_widths=(
-                180,
-                340,
-                190,
-                170,
-                190,
-                110,
-                180,
-                100,
-                90,
-                100,
-                110,
-                80,
-                180,
-                440,
-                250,
-            ),
-            fit=MEMBERS_FIT,
-        )
-        for table in (
-            self.exact_duplicate_table,
-            self.duplicate_groups_table,
-            self.duplicate_member_table,
-        ):
-            install_fit_menu(table)
-
-
-# -- 0.8.10: the refreshed Duplicates workspace ------------------------------------------
-
-# The reasons pane can scroll at a small window height.
 _REASONS_MINIMUM_HEIGHT = 64
 # Qt's largest widget size (QWIDGETSIZE_MAX): no fixed or maximum size.
 _UNBOUNDED = 16_777_215
@@ -581,6 +179,8 @@ class _GroupListDelegate(QStyledItemDelegate):
             if style is not None
             else option.rect.adjusted(7, 2, -7, -2)
         )
+        rect.setTop(option.rect.top())
+        rect.setHeight(option.rect.height())
         return group_row_text(
             option.font,
             rect,
@@ -662,38 +262,6 @@ class _Waveform(QWidget):
                 painter.drawLine(QLineF(x, middle - height, x, middle + height))
 
 
-class _PaneScroll(QScrollArea):
-    """A pane's own scroll area (0.8.64): it takes the height its pane is given, and its content
-    scrolls inside it when longer. Its size hint is its content's, so a pane with room shows all
-    of it; its minimum is ``minimum_height``, so a long content never pushes the panes taller
-    than the space below the drag bar."""
-
-    def __init__(self, object_name: str, parent: QWidget, *, minimum_height: int) -> None:
-        super().__init__(parent)
-        self.setObjectName(object_name)
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._minimum_height = minimum_height
-
-    def sizeHint(self) -> QSize:
-        content = self.widget()
-        if content is None:
-            return super().sizeHint()
-        hint = content.sizeHint()
-        frame = 2 * self.frameWidth()
-        return QSize(hint.width() + frame, hint.height() + frame)
-
-    def minimumSizeHint(self) -> QSize:
-        content = self.widget()
-        # The content is as wide as the viewport (no horizontal scrolling): never narrower than
-        # its own minimum, with room for the vertical scroll bar.
-        width = 0 if content is None else content.minimumSizeHint().width()
-        bar = self.verticalScrollBar().sizeHint().width()
-        return QSize(width + bar + 2 * self.frameWidth(), self._minimum_height)
-
-
 # 0.8.64: a copy's details scroll inside its pane below this height (about two lines).
 _CARD_BODY_MINIMUM = 44
 
@@ -739,6 +307,20 @@ _COPY_FIELDS = {
 }
 
 
+# What ``CopyCard.build`` makes.
+_CARD_PARTS = frozenset(
+    {
+        "artwork",
+        "body",
+        "play_button",
+        "remove_check",
+        "tag_label",
+        "values",
+        "_cover_difference",
+    }
+)
+
+
 class CopyCard(QFrame):
     """One copy: Keep or Remove, its place, file, quality, length, tags, cover, Plex, Play.
 
@@ -753,15 +335,42 @@ class CopyCard(QFrame):
     FIELDS: Final = ("File", "Quality", "Length", "Tags", "Cover", "Plex")
 
     def __init__(
-        self, copy: CopyView, parent: QWidget | None = None, *, cover_led: bool = False
+        self,
+        copy: CopyView,
+        parent: QWidget | None = None,
+        *,
+        cover_led: bool = False,
+        deferred: bool = False,
     ) -> None:
         super().__init__(parent)
         self.copy = copy
+        self.built = False
+        self._cover_led = cover_led
+        self._cover_loaded = False
+        self._selected = False
+        self._step = 0
         self.setObjectName("duplicateCopyCard")
         self.setProperty("keep", copy.keep)
         self.setAccessibleName(f"{copy.tag}: {copy.heading}, {copy.file}")
         self.setMinimumWidth(220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        if not deferred:
+            self.build()
+
+    def __getattr__(self, name: str) -> Any:
+        # A large group shows one card at a time: a card's parts are made when they are needed.
+        if name in _CARD_PARTS and not self.__dict__.get("built", True):
+            self.build()
+            return self.__dict__[name]
+        raise AttributeError(name)
+
+    def build(self) -> None:
+        """Make what the card shows (once)."""
+
+        if self.built:
+            return
+        self.built = True
+        copy, cover_led = self.copy, self._cover_led
         layout = QVBoxLayout(self)
         vertical_margin = SPACE[2] if cover_led else SPACE[3]
         layout.setContentsMargins(14, vertical_margin, 14, vertical_margin)
@@ -774,7 +383,6 @@ class CopyCard(QFrame):
         # Word wrap enables height-for-width. Set it after the policy so Selected stays visible.
         self.tag_label.setWordWrap(True)
         self.artwork: QLabel | None = None
-        self._cover_loaded = False
         self._cover_difference: QLabel | None = None
         self.values: dict[str, QLabel] = {}
 
@@ -784,7 +392,7 @@ class CopyCard(QFrame):
         self.play_button.setToolTip(msg.DUP_CARD_PLAY_TIP())
         self.play_button.clicked.connect(lambda: self.play_requested.emit(copy.path))
 
-        self.body = _PaneScroll("duplicateCopyCardBody", self, minimum_height=_CARD_BODY_MINIMUM)
+        self.body = PaneScroll("duplicateCopyCardBody", self, minimum_height=_CARD_BODY_MINIMUM)
         self.body.setAccessibleName(msg.DUP_CARD_DETAILS(file=copy.file))
         content = QWidget(self.body.viewport())
         content.setObjectName("duplicateCopyCardContent")
@@ -846,11 +454,8 @@ class CopyCard(QFrame):
             grid.addLayout(cell, row, 1)
             self.values[name] = text
         details.addLayout(grid)
-        if cover_led:
-            use_fact = bool(copy.deciding_fact and not copy.deciding_field)
-            if use_fact or copy.reason:
-                reason = msg.DUP_CARD_REASON(fact=copy.deciding_fact) if use_fact else copy.reason
-                details.addWidget(self._detail(reason, "duplicateCopyReason", "caption"))
+        if cover_led and copy.reason:
+            details.addWidget(self._detail(copy.reason, "duplicateCopyReason", "caption"))
         details.addStretch(1)
         self.body.setWidget(content)
         layout.addWidget(self.body, 1)
@@ -870,8 +475,22 @@ class CopyCard(QFrame):
             footer.addWidget(self.remove_check)
         if footer.count() > 1:
             layout.addLayout(footer)
+        self.mark_selected(self._selected)
+        self.set_step(self._step)
+
+    def set_step(self, number: int) -> None:
+        """The copy's key in Step through (0: none), in the words of its Play button."""
+
+        self._step = number
+        if self.built:
+            text = msg.DUP_CARD_PLAY_N(index=number) if number else msg.DUP_CARD_PLAY()
+            self.play_button.setText(text)
+            self.play_button.setAccessibleName(f"{text}: {self.copy.file}")
 
     def mark_selected(self, selected: bool) -> None:
+        self._selected = selected
+        if not self.built:
+            return
         self.tag_label.setText(
             msg.DUP_CARD_SELECTED_TAG(tag=self.copy.tag) if selected else self.copy.tag
         )
@@ -965,7 +584,7 @@ class CopyCard(QFrame):
 
     def set_cover(self, image: QImage | None, words: str) -> None:
         artwork = self.artwork
-        if artwork is None or self._cover_loaded:
+        if self._cover_loaded or artwork is None:
             return
         self._cover_loaded = True
         if image is not None and not image.isNull():
@@ -1061,7 +680,13 @@ class DuplicateComparison(QFrame):
         self.empty_label = QLabel(msg.DUP_CARD_EMPTY(), self)
         self.empty_label.setObjectName("duplicatesEmpty")
         self.empty_label.setWordWrap(True)
+        self.empty_label.setTextFormat(Qt.TextFormat.PlainText)
         outer.addWidget(self.empty_label)
+        self.clear_filters = QPushButton(msg.DUP_FILTER_CLEAR(), self)
+        self.clear_filters.setAccessibleName(msg.DUP_FILTER_CLEAR_TIP())
+        self.clear_filters.setMinimumHeight(24)
+        self.clear_filters.hide()
+        outer.addWidget(self.clear_filters)
 
         self.title_label = QLabel(self)
         self.title_label.setObjectName("duplicateComparisonTitle")
@@ -1089,7 +714,7 @@ class DuplicateComparison(QFrame):
         self.cards_layout = QVBoxLayout(self.cards_host)
         self.cards_layout.setContentsMargins(0, 0, 0, 0)
         self.cards_layout.setSpacing(SPACE[3])
-        self.reasons_scroll = _PaneScroll(
+        self.reasons_scroll = PaneScroll(
             "duplicatesReasonsScroll",
             reasons_parent or self,
             minimum_height=_REASONS_MINIMUM_HEIGHT,
@@ -1108,43 +733,9 @@ class DuplicateComparison(QFrame):
         outer.addStretch(0)
         self.cards: list[CopyCard] = []
 
-        self.why_box = QFrame(reasons)
-        self.why_box.setObjectName("duplicatesWhyKept")
-        why_layout = QVBoxLayout(self.why_box)
-        why_layout.setContentsMargins(14, 10, 14, 10)
-        why_layout.setSpacing(4)
-        why_caption = QLabel(msg.DUP_CARD_WHY(), self.why_box)
-        why_caption.setObjectName("duplicatesWhyKeptCaption")
-        why_caption.setProperty("typeStyle", "heading")
-        why_caption.setWordWrap(True)
-        why_layout.addWidget(why_caption)
-        self.why_label = QLabel(self.why_box)
-        self.why_label.setObjectName("duplicatesWhyKeptText")
-        self.why_label.setWordWrap(True)
-        self.why_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        why_layout.addWidget(self.why_label)
-        self.settings_link = QPushButton(msg.DUP_CARD_RANKING(), self.why_box)
-        self.settings_link.setObjectName("duplicatesOrderSettingButton")
-        self.settings_link.setProperty("kind", "quiet")
-        self.settings_link.setProperty("actionIcon", NO_ACTION_ICON)
-        self.settings_link.setToolTip(msg.DUP_CARD_RANKING_TIP())
-        self.settings_link.clicked.connect(self.settings_requested)
-        # A narrow window clips the link instead of widening the comparison.
-        self.settings_link.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.settings_link.setMinimumWidth(min(220, self.settings_link.sizeHint().width()))
-        why_layout.addWidget(self.settings_link, 0, Qt.AlignmentFlag.AlignLeft)
-        reasons_layout.addWidget(self.why_box)
-        self.ranking = DuplicateRankingView(reasons, ladder=True)
-        reasons_layout.addWidget(self.ranking)
-        self.encoding_label = QLabel(msg.DUP_CARD_ENCODING(), reasons)
-        self.encoding_label.setProperty("typeStyle", "label")
-        self.encoding = QLabel(reasons)
-        self.encoding.setProperty("typeStyle", "caption")
-        self.encoding.setTextFormat(Qt.TextFormat.PlainText)
-        self.encoding.setWordWrap(True)
-        for widget in (self.encoding_label, self.encoding):
-            widget.hide()
-            reasons_layout.addWidget(widget)
+        self.why = DuplicateWhyPanel(reasons)
+        self.why.settings_requested.connect(self.settings_requested)
+        reasons_layout.addWidget(self.why)
         self.analyse_button = QPushButton(msg.DUP_CARD_ANALYSE(), reasons)
         self.analyse_button.setObjectName("duplicateAnalyseAudioButton")
         self.analyse_button.setMinimumHeight(24)
@@ -1185,6 +776,9 @@ class DuplicateComparison(QFrame):
         self.byte_check_button.setToolTip(msg.DUP_CARD_BYTES_TIP())
         self.byte_check_button.clicked.connect(self.byte_check_requested)
         actions.addWidget(self.byte_check_button)
+        self.album_settings = QPushButton(msg.DUP_FORMAT_SETTINGS(), self.footer)
+        self.album_settings.hide()
+        actions.addWidget(self.album_settings)
         self._byte_result = ""
         self.byte_result_label = QLabel(self.footer)
         self.byte_result_label.setObjectName("duplicatesByteCheckResult")
@@ -1219,10 +813,6 @@ class DuplicateComparison(QFrame):
     def fit_reasons(self, narrow: bool) -> None:
         """Wrap long controls so the reasons leave room for the selected copy."""
 
-        self.settings_link.setText(
-            msg.DUP_CARD_RANKING_NARROW(br="\n") if narrow else msg.DUP_CARD_RANKING()
-        )
-        self.settings_link.setMinimumWidth(min(220, self.settings_link.sizeHint().width()))
         self.waveforms_button.setText(
             msg.DUP_CARD_WAVES_NARROW(br="\n") if narrow else msg.DUP_CARD_WAVES()
         )
@@ -1333,9 +923,16 @@ class DuplicateComparison(QFrame):
             bar.setValue(0)
 
     def _display_selected_copy(self, selected: int) -> None:
+        made = False
         for row, card in enumerate(self.cards):
-            card.setVisible(not self._compact or row == selected)
+            shown = not self._compact or row == selected
+            if shown and not card.built:
+                card.build()
+                made = True
+            card.setVisible(shown)
             card.mark_selected(not self._compact and row == selected)
+        if made:
+            self._order_copy_controls()
         path = self.cards[selected].copy.path if self.cards else None
         self._set_selected_path(path)
         self._set_copy_summary(selected)
@@ -1357,10 +954,8 @@ class DuplicateComparison(QFrame):
                     saving=saving,
                 )
             )
-        facts = view.copies[index].encoding_facts if view and view.copies else ()
-        self.encoding.setText("\n".join(f"{name} — {value}" for name, value in facts))
-        self.encoding.setVisible(bool(facts))
-        self.encoding_label.setVisible(bool(facts))
+        copy = view.copies[index] if view and view.copies else None
+        self.why.set_encoding(copy.file if copy else "", copy.encoding_facts if copy else ())
 
     def _set_selected_path(self, path: str | None) -> None:
         self._selected_path = path
@@ -1399,20 +994,19 @@ class DuplicateComparison(QFrame):
             card.deleteLater()
         self.cards = []
         empty = view is None
+        self.clear_filters.hide()
         self.empty_label.setVisible(empty)
-        for widget in (self.title_label, self.proof_label, self.cards_scroll, self.why_box):
+        for widget in (self.title_label, self.proof_label, self.cards_scroll):
             widget.setVisible(not empty)
         self._comparison_layout.setStretch(self._empty_stretch, int(empty))
         self.byte_result_label.setVisible(not empty and bool(self._byte_result))
+        self.album_settings.setVisible(bool(view and view.album_decided and not view.removable))
         self.note_label.setVisible(bool(view and view.note))
         override = bool(view and view.open_album_override)
         self.remove_anyway_button.setVisible(override)
         self.remove_button.setVisible(not override)
         self.remove_anyway_button.setEnabled(not busy)
-        self.ranking.set_ranking(
-            () if view is None else view.ranking_rules,
-            () if view is None or view.user_chose else view.ranking_rounds,
-        )
+        self.why.show_view(None if view is None else view.why, same_group=not changed_group)
         self.analyse_button.setVisible(
             view is not None and any(copy.needs_analysis for copy in view.copies)
         )
@@ -1431,7 +1025,7 @@ class DuplicateComparison(QFrame):
             self.remove_button.setText(msg.DUP_CARD_REMOVE())
             return
         for copy in view.copies:
-            card = CopyCard(copy, self.cards_host, cover_led=True)
+            card = CopyCard(copy, self.cards_host, cover_led=True, deferred=True)
             card.play_requested.connect(self.play_requested)
             card.remove_toggled.connect(self.remove_toggled)
             if self.card_menu_hook is not None:
@@ -1442,9 +1036,7 @@ class DuplicateComparison(QFrame):
             self.cards.append(card)
         self.set_step_mode(self._step_mode)
         self._show_copy_table(selected_path, scroll_position=scroll_position)
-        self._order_copy_controls()
         self.cards_scroll.updateGeometry()
-        self.why_label.setText(view.why)
         self.note_label.setText(view.note)
         self._fill_keep_menu(view)
         count = sum(1 for copy in view.copies if not copy.keep)
@@ -1461,13 +1053,15 @@ class DuplicateComparison(QFrame):
     def _order_copy_controls(self) -> None:
         order: list[QWidget] = [self.copy_table, self.cards_scroll]
         for card in self.cards:
+            if not card.built:
+                continue
             order.extend((card.play_button, card.body))
             if card.remove_check is not None:
                 order.append(card.remove_check)
         order.extend(
             (
                 self.reasons_scroll,
-                self.settings_link,
+                *self.why.focus_order(),
                 self.analyse_button,
                 self.waveforms_button,
                 self.keep_other_button,
@@ -1495,9 +1089,7 @@ class DuplicateComparison(QFrame):
         # the Play buttons' words (each copy's number is its key).
         self._step_mode = enabled
         for index, card in enumerate(self.cards, start=1):
-            text = msg.DUP_CARD_PLAY_N(index=index) if enabled else msg.DUP_CARD_PLAY()
-            card.play_button.setText(text)
-            card.play_button.setAccessibleName(f"{text}: {card.copy.file}")
+            card.set_step(index if enabled else 0)
 
     def _fill_keep_menu(self, view: GroupView) -> None:
         self.keep_menu.clear()
@@ -1598,8 +1190,7 @@ class DuplicatesWorkspace(QWidget):
 
     The groups come from the duplicate-copies audit (``library.duplicates.audit``); a removal goes
     through ``library.duplicates.remove`` unchanged (the ranking, the Plex carry, the Recycle Bin
-    or managed recovery, Undo by run). The fingerprint look-alikes of earlier releases (Auto
-    Deduplicate, one-file recycle, Undo managed removal) stay one click away under More.
+    or managed recovery, Undo by run). Fingerprint look-alikes stay one click away under More.
     """
 
     documentation_requested = Signal(str)
@@ -1608,7 +1199,7 @@ class DuplicatesWorkspace(QWidget):
     compare_previous_requested = Signal()
     refresh_requested = Signal()
     tool_requested = Signal(str)
-    look_alikes_requested = Signal(bool)
+    look_alikes_requested = Signal()
     past_removals_requested = Signal()
     step_action_requested = Signal(str)
     # 0.8.61: Show in Library: the files the comparison left out because they hold a video track.
@@ -1663,12 +1254,16 @@ class DuplicatesWorkspace(QWidget):
         header_lines = QVBoxLayout(self.header_text)
         header_lines.setContentsMargins(0, 0, 0, 0)
         header_lines.setSpacing(0)
-        self.summary_label = QLabel(summary_text(()), self.header_text)
+        # 0.9.10: before a comparison there is nothing to count; "0 groups" stood beside the tab's
+        # number of groups.
+        self.summary_label = QLabel(self.header_text)
+        self.summary_label.hide()
         self.summary_label.setObjectName("duplicatesSummary")
         self.summary_label.setWordWrap(True)
         self.summary_label.setMinimumWidth(0)
         header_lines.addWidget(self.summary_label)
         self.status_label = QLabel(msg.DUP_PAGE_NOT_YET(), self.header_text)
+        self._not_compared = True  # the status still says that nothing was compared
         self.status_label.setObjectName("duplicatesStatus")
         self.status_label.setWordWrap(True)
         self.status_label.setMinimumWidth(0)
@@ -1698,12 +1293,36 @@ class DuplicatesWorkspace(QWidget):
         self.more_menu.setToolTipsVisible(True)
         self.more_button.setMenu(self.more_menu)
         self._fill_more_menu()
+        self.more_menu.aboutToShow.connect(self._fill_more_menu)
         header.addWidget(self.more_button)
         heading.addLayout(header)
         self._summary_row = QHBoxLayout()
         self._summary_row.setSpacing(SPACE[2])
         heading.addLayout(self._summary_row)
         layout.addLayout(heading)
+        self.print_row = QWidget(self)
+        prints = QHBoxLayout(self.print_row)
+        prints.setContentsMargins(0, 0, 0, 0)
+        self.print_note = QLabel(self.print_row)
+        self.print_note.setWordWrap(True)
+        self.print_note.setMinimumWidth(0)
+        self.print_button = QPushButton(self.print_row)
+        self.print_button.setObjectName("duplicatesMissingPrints")
+        prints.addWidget(self.print_note, 1)
+        prints.addWidget(self.print_button)
+        self.print_row.hide()
+        layout.addWidget(self.print_row)
+        self.last_row = QWidget(self)
+        last = QHBoxLayout(self.last_row)
+        last.setContentsMargins(0, 0, 0, 0)
+        self.last_removal = QLabel(self.last_row)
+        self.last_removal.setMinimumWidth(0)
+        last.addWidget(self.last_removal)
+        self.last_undo = QPushButton(msg.DUP_HISTORY_UNDO(), self.last_row)
+        last.addWidget(self.last_undo)
+        last.addStretch()
+        self.last_row.hide()
+        layout.addWidget(self.last_row)
 
         # 0.8.61: the files left out because they hold a video track, and where to see them
         # (never dropped silently; Files with a video track in Duplicates).
@@ -1764,6 +1383,12 @@ class DuplicatesWorkspace(QWidget):
         self.past_removals = QWidget(self.decision_pages)
         self.past_removals_layout = QVBoxLayout(self.past_removals)
         self.past_removals_layout.setContentsMargins(0, 0, 0, 0)
+        self.recheck = QPushButton(msg.DUP_HISTORY_RECHECK(), self.past_removals)
+        self.recheck.setCheckable(True)
+        self.recheck.toggled.connect(self._toggle_removals)
+        self.removals = RemovalHistory(self.past_removals)
+        self.past_removals_layout.addWidget(self.removals, 1)
+        self.past_removals_layout.addWidget(self.recheck, 0, Qt.AlignmentFlag.AlignLeft)
         self.decision_pages.addWidget(self.past_removals)
         self.tabs.currentChanged.connect(self._decision_page)
         layout.addWidget(self.decision_pages, 1)
@@ -1807,34 +1432,38 @@ class DuplicatesWorkspace(QWidget):
             source.removeWidget(self._columns_button)
             target.addWidget(self._columns_button)
             self._columns_button.show()
-            previous = self.more_button if beside_summary else self.patterns.action_bar.more_button
+            previous = self.more_button if beside_summary else self.patterns.search
             QWidget.setTabOrder(previous, self._columns_button)
 
-    def build_look_alikes(self) -> LookAlikesView:
-        """Build the fingerprint tables once, separately from the copies workspace."""
+    @property
+    def session_factory(self) -> SessionFactory:
+        return self._session_factory
 
-        self.look_alikes_scroll = QScrollArea(self)
-        self.look_alikes_scroll.hide()
-        view = self.look_alikes = LookAlikesView(
-            self._session_factory, self._callbacks, parent=self.look_alikes_scroll.viewport()
-        )
-        view.back_requested.connect(lambda: self.show_look_alikes(False))
-        view.documentation_requested.connect(self.documentation_requested)
-        self.look_alikes_scroll.setObjectName("duplicatesLookAlikesScroll")
-        self.look_alikes_scroll.setWidgetResizable(True)
-        self.look_alikes_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.look_alikes_scroll.setWidget(view)
-        return view
+    def _toggle_removals(self, checked: bool) -> None:
+        self.removals.setVisible(not checked)
+        self.recheck.setText(msg.DUP_HISTORY_BACK() if checked else msg.DUP_HISTORY_RECHECK())
+        if not checked:
+            self.removals.requested.emit(0)
 
     def _decision_page(self, index: int) -> None:
         self.decision_pages.setCurrentIndex(index)
-        for widget in (self.summary_label, self.status_label, self.compare_again_button):
+        for widget in (self.status_label, self.compare_again_button):
             widget.setVisible(index == 0)
+        self.summary_label.setVisible(index == 0 and bool(self.summary_label.text()))
         self.video_note_row.setVisible(index == 0 and bool(self.video_note.text()))
         if index == 1:
+            self.recheck.setChecked(False)
+            self.removals.requested.emit(0)
             self.past_removals_requested.emit()
 
     def set_tab_count(self, index: int, count: int) -> None:
+        if (
+            index == 0
+            and self.copies_pages.currentWidget() == self.empty_state
+            and count
+            and self._not_compared
+        ):
+            self.status_label.setText(msg.DUP_CHECK_FIRST(n=count))
         label = msg.DUP_PAGE_GROUPS() if index == 0 else msg.DUP_PAGE_PAST()
         self.tabs.setTabText(index, f"{label}  {display_number(count)}" if count else label)
 
@@ -1873,11 +1502,15 @@ class DuplicatesWorkspace(QWidget):
             action.setObjectName(name)
             action.setToolTip(tooltip)
             if key == "look_alikes":
-                action.triggered.connect(lambda: self.show_look_alikes(True))
+                action.triggered.connect(lambda: self.look_alikes_requested.emit())
             else:
                 action.triggered.connect(
                     lambda _checked=False, chosen=key: self.tool_requested.emit(chosen)
                 )
+
+        if hasattr(self, "patterns") and self.patterns.isVisibleTo(self):
+            menu.addSeparator()
+            self.patterns.action_bar.add_overflow_actions(menu)
 
     def _build_empty_state(self, parent: QWidget) -> QWidget:
         """Before the first comparison of the session: what Compare does and how long it takes."""
@@ -1925,6 +1558,7 @@ class DuplicatesWorkspace(QWidget):
         self.copies_splitter.setObjectName("duplicatesSplitter")
         self.copies_splitter.setChildrenCollapsible(False)
         self.patterns = DuplicatePatternsView(compared)
+        self.patterns.action_bar.external_menu = True
         self.patterns.hide()
         layout.addWidget(self.patterns)
         self.group_splitter = QSplitter(Qt.Orientation.Vertical, self.copies_splitter)
@@ -2086,7 +1720,10 @@ class DuplicatesWorkspace(QWidget):
             reasons_parent=self.copies_splitter,
             footer_parent=compared,
         )
+        self.comparison.clear_filters.clicked.connect(self.patterns.clear_filters)
         self.comparison.copy_selected.connect(self._describe_copy_list)
+        self.comparison.why.set_steps_open(self._view_state.steps_open)
+        self.comparison.why.steps_toggled.connect(self._remember_steps)
         selected_layout.addWidget(self.comparison, 1)
         copy_layout.addWidget(self.comparison.copy_table, 1)
         self._step_shortcuts = []
@@ -2146,6 +1783,10 @@ class DuplicatesWorkspace(QWidget):
             self._view_state = replace(self._view_state, vertical=sizes)
             self._view_state_timer.start()
 
+    def _remember_steps(self, opened: bool) -> None:
+        self._view_state = replace(self._view_state, steps_open=opened)
+        self._view_state_timer.start()
+
     def _save_view_state(self) -> None:
         save_duplicates_preferences(self._session_factory, self._view_state)
 
@@ -2186,9 +1827,6 @@ class DuplicatesWorkspace(QWidget):
         self.step_apply.setText(msg.DUP_PAGE_PREVIEW(n=decisions))
         self.step_apply.setEnabled(decisions > 0)
 
-    def show_look_alikes(self, shown: bool) -> None:
-        self.look_alikes_requested.emit(shown)
-
     def show_compared(self, compared: bool) -> None:
         """The groups and their comparison once a comparison finished; else the empty state."""
 
@@ -2225,6 +1863,7 @@ class DuplicatesWorkspace(QWidget):
         """List the groups (the summary line too); select ``keep_selection`` or the first."""
 
         self.summary_label.setText(summary_text(items))
+        self.summary_label.setVisible(self.tabs.currentIndex() == 0)
         self.group_list.selectionModel().blockSignals(True)
         self.group_model.removeRows(0, self.group_model.rowCount())
         selected_row = 0
@@ -2287,9 +1926,21 @@ class DuplicatesWorkspace(QWidget):
         self.playback_row.setVisible(active)
 
     def set_status(self, text: str, *, error: str | None = None) -> None:
+        self._not_compared = False
         self.status_label.setText(text)
         self.error_banner.setText(error or "")
         self.error_banner.setVisible(bool(error))
+
+    def set_missing_prints(self, waiting: int, seconds: float | None) -> None:
+        from beatneat.ui.review_handoff_card import time_text
+
+        self.print_row.setVisible(waiting > 0)
+        note = msg.DUP_PRINT_GAP(n=waiting) if waiting else ""
+        if waiting and seconds:
+            note += " " + msg.DUP_PRINT_TIME(time=time_text(seconds * waiting))
+        self.print_note.setText(note)
+        self.print_button.setText(msg.DUP_MISSING_PRINTS(n=waiting))
+        self.print_button.setAccessibleDescription(note)
 
     def set_video_note(self, count: int, unknown: int = 0) -> None:
         """0.8.61: say how many files the comparison left out because they hold a video

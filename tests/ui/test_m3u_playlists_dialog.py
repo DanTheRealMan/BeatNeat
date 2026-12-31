@@ -181,6 +181,8 @@ def test_preview_choices_pages_and_undo_reuse_existing_plex_page(qtbot, tmp_path
     assert not dialog.apply_button.isEnabled()
     assert panel.table.item(0, 0).text() == "2"
     assert "UTF-8" in panel.summary.text() or "UTF-8" in panel.details.text()
+    assert dialog.bar.buttons.isAncestorOf(panel.only_matches)
+    assert panel.only_matches.isVisible() and not panel.only_matches.isChecked()
     panel.only_matches.click()
     qtbot.waitUntil(dialog.apply_button.isEnabled)
     assert calls[-1][1]["allow_missing"] is True
@@ -192,6 +194,7 @@ def test_preview_choices_pages_and_undo_reuse_existing_plex_page(qtbot, tmp_path
     qtbot.waitUntil(
         lambda: dialog.bar.undo_button.isVisible() and dialog.bar.undo_button.isEnabled()
     )
+    assert not dialog.apply_button.isEnabled()
     assert len(confirmations) == 1 and "Moonlight" in confirmations[0].summary
     assert len(formatted) == 1 and formatted[0] != get_ident()
     assert ("plex.playlists.m3u.execute", {"confirmation_id": "approved"}) in calls

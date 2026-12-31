@@ -300,10 +300,9 @@ DETAILS: dict[str, SettingDetails] = {
                 "Five generic names for the folders many libraries keep above their artists.",
             ),
             level(
-                "Folder names",
-                "Comma- or semicolon-separated folder names (never paths), 1-120 characters "
-                "each, each named once, at most 32; compared ignoring case, accents and "
-                "punctuation.",
+                "One folder name per line",
+                "Never a path, 1-120 characters each, each named once, at most 32; compared "
+                "ignoring case, accents and punctuation.",
             ),
             level(
                 "Empty",
@@ -472,7 +471,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "Offer the lossless remux · Recommended",
                 "The MPEG frames are copied byte for byte into a plain MP3 (no re-encode) "
                 "with the file's tags, checked (the same frames and duration, a clean ffmpeg "
-                "decode), the original moved to managed recovery, every step journaled; RIFF "
+                "decode), the original moved to the recovery folder, every step journaled; RIFF "
                 "wrapped MP3 undo puts the original back. A preview, a confirmation and an "
                 "execute, never automatic.",
             ),
@@ -504,8 +503,8 @@ DETAILS: dict[str, SettingDetails] = {
             "Choose Off to keep such files as they are or to repair them with another tool."
         ),
         safety=(
-            "Nothing is deleted: the original stays in managed recovery (byte-verified) after the "
-            "repair and the MP3 after an Undo; a failed check changes nothing."
+            "Nothing is deleted: the original stays in the recovery folder (byte-verified) after "
+            "the repair and the MP3 after an Undo; a failed check changes nothing."
         ),
     ),
     "joint_credit_non_act_tails": SettingDetails(

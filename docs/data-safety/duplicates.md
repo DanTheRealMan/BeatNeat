@@ -65,6 +65,14 @@ A damaged kept copy, a file changed since the scan, a proof weaker than
 `duplicates.restore` (never over an occupied path) and undoes its carries from their verified
 backups. The journal shapes and transaction kinds are the existing ones.
 
+A recovery copy that is gone keeps no other one back. A restore changes a playlist file only when it
+is exactly as BeatNeat's own changes left it. Otherwise the playlist stays untouched, the songs come
+back, and the result names the playlist and the reason.
+
+A playlist that can't be opened at that moment is not left alone: its lines would be lost for good.
+The whole restore refuses, changes nothing and names the playlist. It works once the playlist can be
+opened.
+
 ## Which copy is kept
 
 Each of these rules changes only which proven copy is kept, and every removal still goes through the
@@ -105,15 +113,22 @@ removal path above.
   nothing measured proves, removes nothing until you choose the copy to keep or analyse the audio.
   The same holds for two lossy copies when BeatNeat made one of them and only a measured cutoff
   speaks for the one with the lower known bit rate.
-  Auto Deduplicate in Find look-alikes leaves out the same copies. The check reads the conversion
-  journal and the inventory; it opens only a FLAC file that may be one of these, for its header, and
-  writes nothing.
+  Fingerprint look-alikes suggests nothing in such a group, and the automatic plan of the API leaves
+  out the same copies. The check reads the conversion
+  journal and the inventory. It opens a file only for its header: a FLAC file that may be one of
+  these, or an `.m4a`, `.wma` or `.wv` file whose codec was never measured. It writes nothing. A file
+  whose header can't be read counts as unproven.
 - **The detailed quality model** changes only which proven copy of a format class is kept. The
   confirmation binds every copy's identity, the album decisions and the settings, including the
   quality and analysis settings. A preview never stores a profile; the execute ranks with the same
   profiles (a process memo), and a changed decision changes the confirmation, so the execute refuses
   it. The removal journal's details add the model, the kept copy's quality summary and why the copy
   lost.
+- **Known damage** (0.9.10). A copy known to be whole never goes for one known to be damaged without
+  your own choice. With the *Detailed* model, an analysed, whole copy never goes for one that nobody
+  analysed either. Every interface holds such a group (`kept_copy_flawed`,
+  `kept_copy_unmeasured`). What was measured of one copy counts, whether or not the others were
+  measured.
 - **The copy you choose** (`keep` of `library.duplicates.remove.preview` and `.execute`;
   Duplicates' **Keep a different copy**) replaces the ranked kept copy of its own
   format class in one group. With one copy per format class the other class's kept copy stays kept
@@ -144,6 +159,9 @@ default `carry_or_refuse`):
   the rating back, the play count set back (`/:/unscrobble`, then one scrobble per play the copy had
   of its own; plays made since are kept), and the added tags removed with the field's lock as it
   was. A carry that fails during a removal is undone at once.
+- The Undo of a restore (`library.recovery.restore.undo`) carries the same data again, journaled
+  the same way, before the song goes back to recovery. If a later step fails while the song is
+  still at its path, what was given is taken back. Once the song has left, the kept copy keeps it.
 - Plex has no setter for a play count or a last-played time, so a carried or undone play count is
   reached by scrobbles, and the last-played time becomes that moment's (the journal keeps the
   original times).

@@ -8,6 +8,7 @@ from typing import cast
 from PySide6.QtWidgets import QAbstractSpinBox, QFormLayout, QHBoxLayout, QLabel, QSpinBox, QWidget
 
 from beatneat.config import UserSettings
+from beatneat.ui import messages_pages as words
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.settings_deferred import DeferredDisplayRow
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
@@ -23,7 +24,7 @@ _SIZE_GUIDANCE = DeferredDisplayRow(
 _CAPABILITY = DeferredDisplayRow(
     "artworkAvailabilityLabel",
     "Current capability",
-    "Status · Available when a backup directory is configured; Apply remains explicit.",
+    words.SETTINGS_COVER_STATUS.text,
     advanced=False,
 )
 _MAX_DIMENSION = "artwork_max_dimension"

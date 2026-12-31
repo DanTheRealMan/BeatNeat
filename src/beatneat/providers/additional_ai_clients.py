@@ -47,7 +47,8 @@ from beatneat.providers.assistant_clients import (
     _post,
     _server_sent_events,
 )
-from beatneat.providers.http import HttpTransport, UrllibTransport
+from beatneat.providers.http import HttpTransport
+from beatneat.providers.outgoing import NOT_CONNECTED, Connect
 
 
 def _objects(value: object) -> Iterator[dict[str, Any]]:
@@ -90,14 +91,20 @@ class ResponsesEvidenceClient:
     """OpenAI and xAI Responses for hosted research and vision."""
 
     def __init__(
-        self, provider: str, model: str, api_key: str, *, transport: HttpTransport | None = None
+        self,
+        provider: str,
+        model: str,
+        api_key: str,
+        *,
+        transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
     ) -> None:
         self.provider_id = provider
         self.model = model
         self.web_search = provider in {"openai", "xai"}
         self.url = f"{CLOUD_BASES[provider]}/responses"
         self._key = api_key
-        self._transport = transport or UrllibTransport(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
+        self._transport = transport or connect(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
 
     def _send(
         self, body: Mapping[str, Any], *, deadline: float, is_cancelled: Callable[[], bool] | None
@@ -238,8 +245,15 @@ class ResponsesEvidenceClient:
 class GrokAssistantProvider(ResponsesEvidenceClient):
     """Grok's function calling keeps encrypted reasoning in memory between rounds."""
 
-    def __init__(self, model: str, api_key: str, *, transport: HttpTransport | None = None) -> None:
-        super().__init__("xai", model, api_key, transport=transport)
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        *,
+        transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
+    ) -> None:
+        super().__init__("xai", model, api_key, transport=transport, connect=connect)
 
     def send(
         self, request: ProviderRequest, *, is_cancelled: Callable[[], bool] | None = None
@@ -312,10 +326,17 @@ class GeminiCoverClient:
     provider_id = "gemini"
     web_search = False
 
-    def __init__(self, model: str, api_key: str, *, transport: HttpTransport | None = None) -> None:
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        *,
+        transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
+    ) -> None:
         self.model = model
         self._key = api_key
-        self._transport = transport or UrllibTransport(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
+        self._transport = transport or connect(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
 
     def research(
         self,
@@ -476,6 +497,7 @@ class OpenAICompatibleEvidenceClient:
         *,
         api_key: str | None = None,
         transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
     ) -> None:
         self.model = model
         base = endpoint.strip().rstrip("/")
@@ -493,7 +515,7 @@ class OpenAICompatibleEvidenceClient:
         self._name = (
             "LM Studio" if self.provider_id == "lm_studio" else provider_label(self.provider_id)
         )
-        self._transport = transport or UrllibTransport(
+        self._transport = transport or connect(
             maximum_body_bytes=MAXIMUM_RESPONSE_BYTES, mirror=origin
         )
 
@@ -589,6 +611,13 @@ class LMStudioEvidenceClient(OpenAICompatibleEvidenceClient):
     provider_id = "lm_studio"
 
     def __init__(
-        self, model: str, endpoint: str, *, transport: HttpTransport | None = None
+        self,
+        model: str,
+        endpoint: str,
+        *,
+        transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
     ) -> None:
-        super().__init__(model, endpoint.strip() or LM_STUDIO_BASE, transport=transport)
+        super().__init__(
+            model, endpoint.strip() or LM_STUDIO_BASE, transport=transport, connect=connect
+        )

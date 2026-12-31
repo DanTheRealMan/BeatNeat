@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import exact_files
 from beatneat.application.album_review import AlbumReview, AlbumReviewTrack, inspect_album
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.automation.serialization import document
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.rehearsal import active_rehearsal
@@ -155,6 +156,7 @@ class AlbumReviewOperations:
         view = _view(album)
         for row, track in zip(view["tracks"], album.tracks, strict=True):
             if track.proposal is not None:
+                row["proposal"]["approval_warnings"] = list(approval_warnings(track.proposal))
                 row["proposal"]["recording_check_pending"] = track.proposal.recording_check_pending
         return view
 

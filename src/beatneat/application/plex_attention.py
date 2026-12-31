@@ -105,7 +105,7 @@ _ARTIST_REASONS: Final[dict[str, tuple[str, bool]]] = {
         False,
     ),
     "container_has_unknown_tracks": (
-        "That Plex artist also holds songs that are not in your Library, so BeatNeat leaves it.",
+        "That Plex artist also holds songs that are not in your library, so BeatNeat leaves it.",
         False,
     ),
     "container_membership_unavailable": (
@@ -170,8 +170,8 @@ def artist_mismatch(
         ), OTHER_FIELDS_ARTIST_STEPS
     return (
         f"Plex lists {filename} under \u201c{plex_artist}\u201d, but its tags say "
-        f"\u201c{expected}\u201d. {words} Fix the song's artist tags in Review or the "
-        "match in Plex, or keep Plex's artist."
+        f"\u201c{expected}\u201d. {words} Fix the song's artist tags in Review, repair the artist "
+        "with Plex artist items in Tools, or keep Plex's artist."
     ), (RETRY_ARTIST_STEPS if retry else ARTIST_STEPS)
 
 

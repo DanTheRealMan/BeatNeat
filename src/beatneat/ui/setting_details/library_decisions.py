@@ -347,8 +347,8 @@ DETAILS: dict[str, SettingDetails] = {
             on(
                 "In each such mixed-album folder outside the configured intake folders and "
                 "their subfolders, the folder images whose perceptual hash is within 8 bits "
-                "of no track's embedded front cover (at most 64 tracks read) move to verified "
-                "managed recovery in the backup folder, one journaled operation per folder "
+                "of no track's embedded front cover (at most 64 tracks read) move to the recovery "
+                "folder, one change per folder "
                 "(`origin` `full_auto_compilation_sleeve`). The result adds "
                 "`folder_art_quarantine` (its `undo` is folder art restore with the batch id; "
                 "Library > Folder Artwork restores them) and the event "
@@ -367,10 +367,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Bound into every Full Auto preview, so changing it invalidates a pending "
-            "confirmation ID. Needs a Backup directory (Backup directory; without one nothing "
-            "moves, `no_backup_directory`) and room under the recovery limits, Maximum "
-            "recovery files and Maximum recovery space; a folder over them is skipped "
-            "(`recovery_capacity_required`). Check posters twice adds the second delayed "
+            "confirmation. A folder is skipped if there is no Recovery folder or the pictures "
+            "would exceed its limits. Check posters twice adds the second delayed "
             "poster check those albums join."
         ),
         when_to_change=(
@@ -380,14 +378,14 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "Images are never deleted or sent to the Recycle Bin: each is a verified copy in "
-            "managed recovery that folder art restore puts back. An image an album of the "
+            "the recovery folder that folder art restore puts back. An image an album of the "
             "folder still embeds, an unreadable image and the configured intake folders are "
             "never touched, and the track writes are already committed: a failure here is "
             "reported and undoes nothing."
         ),
         example=(
             "After the last track in an eligible mixed folder moves off a chart set, Full Auto "
-            "can put its old sleeve in managed recovery. Undo can restore it."
+            "can put its old sleeve in the recovery folder. Undo can restore it."
         ),
     ),
     "full_auto_keep_live_remix_sources": SettingDetails(
@@ -849,8 +847,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "Neither choice writes without a preview and its confirmation, every write keeps a "
-            "verified backup with Undo, a conversion keeps the original in managed recovery, and "
-            "the audio data of a WAV that is tagged in place never changes."
+            "verified backup with Undo, a conversion keeps the original in the recovery folder, "
+            "and the audio data of a WAV that is tagged in place never changes."
         ),
     ),
     "matroska_ffmpeg_names": SettingDetails(
@@ -959,7 +957,7 @@ DETAILS: dict[str, SettingDetails] = {
             "follow the new name while Update playlist files when BeatNeat moves or removes "
             "files is on. A renamed WebM file is still WebM inside, so it still takes no cover. "
             "A file with a video track stays out of Duplicates either way. Backups go to the "
-            "Backup directory."
+            "Recovery folder."
         ),
         when_to_change=(
             "Turn it on when Plex, Jellyfin, Emby or Navidrome serves the music and leaves "
@@ -981,12 +979,12 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         options=(
             on(
-                "The original moves to verified managed recovery in the backup folder "
+                "The original moves to the Recovery folder "
                 "(`lossless-conversion-recovery/<id>/<name>` there): a byte-verified copy "
                 "first, then the source is removed, and its Plex playlist entries follow it "
                 "to the FLAC. Undo (convert lossless undo) restores the original and moves "
                 "the FLAC to recovery. A move that is refused keeps the original next to the "
-                "FLAC. The preview is refused without a backup folder, and the batch is "
+                "FLAC. The preview is refused without a Recovery folder, and the batch is "
                 "checked against the recovery limits before any file changes."
             ),
             off(
@@ -997,10 +995,10 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         default=(
             "On (move to the recovery folder): the FLAC takes the original's place in the "
-            "folder, while managed recovery keeps the original restorable."
+            "folder, while the recovery folder keeps the original restorable."
         ),
         interactions=(
-            "Read only while Lossless conversion is on. Needs a Backup directory and room "
+            "Read only while Lossless conversion is on. Needs a Recovery folder and room "
             "under the recovery limits (Recovery capacity limit, Recovery capacity limit). "
             "The conversion preview binds the value, as does a Full Auto preview with WAV or "
             "SHN files, so changing it invalidates those pending confirmation IDs."
@@ -1012,11 +1010,11 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "An original is never deleted: it moves only after its FLAC is verified, as a "
-            "verified copy in managed recovery that Undo brings back. Sidecar files (.txt, "
+            "verified copy in the recovery folder that Undo brings back. Sidecar files (.txt, "
             ".md5, .ffp, .cue ...) are never touched."
         ),
         example=(
-            "Once a new FLAC is verified, this option moves the WAV to managed recovery. Undo "
+            "Once a new FLAC is verified, this option moves the WAV to the recovery folder. Undo "
             "can restore its exact bytes."
         ),
     ),
@@ -1059,7 +1057,9 @@ DETAILS: dict[str, SettingDetails] = {
                 "Keep the Library folder layout under a folder you choose.",
             ),
             choice(
-                "replace", "Replace the original", "Keep exact original bytes in managed recovery."
+                "replace",
+                "Replace the original",
+                "Keep exact original bytes in the recovery folder.",
             ),
             choice(
                 "export_only",
@@ -1075,7 +1075,7 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change="Set the location you use most often. You can change it for each run.",
         safety=(
             "The preview names every destination. Existing destinations are kept. An "
-            "in-place replacement stores the exact original in managed recovery first."
+            "in-place replacement stores the exact original in the recovery folder first."
         ),
         example=(
             "Choose Mirror tree to make converted copies in a separate folder while preserving "

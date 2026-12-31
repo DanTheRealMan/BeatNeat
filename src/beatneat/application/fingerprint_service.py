@@ -234,12 +234,12 @@ class FingerprintService:
         if current.metadata_state == MetadataState.FAILED:
             reason = current.error_message or "Metadata inspection failed."
             return self._persist_blocked(
-                path,
+                current,
                 f"Fingerprinting was blocked because media inspection failed: {reason}",
             )
         availability = self._adapter.availability()
         if not availability.available:
-            return self._persist_blocked(path, availability.reason)
+            return self._persist_blocked(current, availability.reason)
         with self._session_factory() as session:
             claimed = InventoryRepository(session).mark_fingerprint_running(path)
             session.commit()
@@ -458,10 +458,10 @@ class FingerprintService:
             session.commit()
             return record
 
-    def _persist_blocked(self, path: Path, reason: str) -> InventoryRecord:
+    def _persist_blocked(self, expected: InventoryRecord, reason: str) -> InventoryRecord:
         with self._session_factory() as session:
             record = InventoryRepository(session).mark_fingerprint_blocked(
-                path, reason=_safe_reason(reason)
+                expected.path, reason=_safe_reason(reason), expected=expected
             )
             session.commit()
             return record

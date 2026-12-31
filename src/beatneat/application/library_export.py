@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, TextIO
 
+from beatneat.application.playlist_index import playlist_written
 from beatneat.db.engine import SessionFactory
 from beatneat.db.plex_plays import PlexPlaysUnreadable
 from beatneat.db.repositories import InventoryRecord, InventoryRepository, pin_plex_read
@@ -125,6 +126,8 @@ class LibraryExportService:
                         "The destination filesystem could not promote the report safely."
                     ) from exc
                 temporary.unlink()
+            if export_format == "m3u8":
+                playlist_written(destination)
         except (LibraryExportError, OSError):
             with suppress(OSError):
                 temporary.unlink(missing_ok=True)

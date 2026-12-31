@@ -32,6 +32,57 @@ def _rows(folder: Path) -> list:
     return rows
 
 
+def test_a_fingerprint_does_not_settle_a_different_title(tmp_path: Path) -> None:
+    from beatneat.application.review_facets import BITS
+    from beatneat.application.review_warnings import approval_warnings
+    from beatneat.messages import load_catalog, using_catalog
+    from beatneat.ui import messages_review
+    from beatneat.ui.review_bulk import SUMMARY_DETAIL_LIMIT, summarise_selection
+    from beatneat.ui.review_confidence import review_confidence
+    from beatneat.ui.review_why_panel import review_why_extras
+
+    item = _item(
+        tmp_path,
+        1,
+        current_title="hay loft",
+        proposed_title="Ashore",
+        current_artist="Vale",
+        proposed_artist="Vale",
+        provider="acoustid+musicbrainz",
+        confidence_score=0.87,
+        evidence_confidence=0.99,
+        why_warnings=(),
+    )
+    for mode in ("score", "calibrated"):
+        settings = UserSettings(research_confidence_routing=mode)
+        meter, why = review_confidence(item, settings)
+        assert meter.word == "Needs a look"
+        assert "titles" in why
+        row = build_review_queue_index([item], settings=settings, roots=(tmp_path,))
+        assert row.facet_masks[0] & (1 << BITS["issue:warning"])
+        assert "Needs a look" in row.cells[0][CELL_TEXTS][_CONFIDENCE_COLUMN]
+        undone = replace(item, candidate_status="applied", apply_undone=True)
+        reopened = build_review_queue_index([undone], settings=settings, roots=(tmp_path,))
+        confidence = reopened.cells[0][CELL_TEXTS][_CONFIDENCE_COLUMN]
+        assert "%" in confidence and "Needs a look" in confidence
+        summary = summarise_selection([item], row.facet_masks, threshold_percent=80)
+        assert summary.confident == 0
+        assert "titles" in summary.look[0][1]
+        for language in ("de", "fr", "es"):
+            with using_catalog(load_catalog(language)):
+                translated = summarise_selection([item], row.facet_masks, threshold_percent=80)
+                assert translated.look[0][1] == messages_review.TITLE_WARNING()
+        size = SUMMARY_DETAIL_LIMIT + 1
+        assert not summarise_selection(
+            [], [row.facet_masks[0]] * size, threshold_percent=80, count=size
+        ).confident
+        assert "titles" in review_why_extras(item)[0][0].text
+        assert approval_warnings(item)
+    for title in ("Ashore", "Track 07", None):
+        assert not approval_warnings(replace(item, current_title=title))
+    assert approval_warnings(replace(item, provider="musicbrainz-deep-research"))
+
+
 def test_review_shows_the_evidence_confidence_under_calibrated_routing(tmp_path: Path) -> None:
     items = _rows(tmp_path / "lib")
     roots = (tmp_path / "lib",)

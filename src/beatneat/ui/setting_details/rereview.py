@@ -334,7 +334,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Xing/Info/VBRI frame count, a bogus first frame) has its frames counted when it "
             "is inspected: the inventory's length is the counted one, the estimate is kept "
             "beside it (`header_duration_seconds`), research compares the counted length, and "
-            "the file is not held here. The integrity audit reports the header problem "
+            "the file is not held here. The integrity check reports the header problem "
             "separately; a repaired file is researched again."
         ),
         when_to_change=(

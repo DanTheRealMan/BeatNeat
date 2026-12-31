@@ -26,9 +26,13 @@ _ABSOLUTE_GATE: Final = -70_000
 _RELATIVE_GATE_RATIO: Final = 0.1
 _FRAME = re.compile(rb"^frame:\s*([0-9]{1,10})\s+pts:")
 _MOMENTARY: Final = b"lavfi.r128.M="
-_TRUE_PEAK: Final = b"lavfi.r128.true_peak="
-_SAMPLE_PEAK = re.compile(r"Peak level dB:\s+(-?\d+(?:\.\d+)?)")
-_TRUE_PEAK_DB = re.compile(r"Peak:\s+(-?\d+(?:\.\d+)?) dBFS")
+_RMS: Final = b"lavfi.astats.Overall.RMS_level="
+_SAMPLES = re.compile(rb"lavfi\.astats\.Overall\.Number_of_samples=([0-9]{1,8})(?:\.0+)?")
+_SAMPLE_PEAK = re.compile(r"Peak level dB:\s+(-?\d+(?:\.\d+)?|-inf)")
+# Change only the clock after measuring loudness. This forces the same four
+# interpolation phases even at 96/192 kHz. Flush the sinc kernel with silence.
+PEAK_CLOCK: Final = "asetrate=48000,apad=pad_len=9600"
+INTERPOLATE: Final = "aresample=192000:filter_size=96:cutoff=1:osf=dblp"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,15 +44,23 @@ class LoudnessMeasurement:
 
     @property
     def integrated_lufs(self) -> float:
-        if not self.blocks:
+        return self.after_gain(0)
+
+    def after_gain(self, gain_db: float) -> float:
+        """Apply both gates to the blocks audible at this gain."""
+        energies = [
+            (10 ** (lufs / 10_000), count)
+            for lufs, count in self.blocks
+            if lufs + 1000 * gain_db >= _ABSOLUTE_GATE
+        ]
+        if not energies:
             raise ValueError("The audio has no measurable loudness above the EBU R128 gate.")
-        energies = [(10 ** (lufs / 10_000), count) for lufs, count in self.blocks]
         mean = sum(energy * count for energy, count in energies) / sum(
             count for _, count in energies
         )
         threshold = mean * _RELATIVE_GATE_RATIO
         gated = [(energy, count) for energy, count in energies if energy > threshold]
-        return 10 * math.log10(
+        return gain_db + 10 * math.log10(
             sum(energy * count for energy, count in gated) / sum(count for _, count in gated)
         )
 
@@ -71,16 +83,28 @@ class R128Meter:
         self._remainder = b""
         self._frame = -1
         self._frames = 0
+        self._silent_intervals = 0
+        self._rms_frame = -1
+        self._interval_samples = 0
+        self._samples: int | None = None
+        self._needs_silence = False
         self._invalid = False
         self.blocks: Counter[int] = Counter()
-        self.peak = 0.0
 
     def output(self, fd: int) -> list[str]:
         stats = "astats=measure_perchannel=none:measure_overall=Peak_level"
-        peak = ":peak=true" if self._true_peak else ""
-        loudness = f"ebur128=metadata=1:framelog=verbose{peak}"
+        loudness = "ebur128=metadata=1:framelog=verbose"
         metadata = rf"ametadata=mode=print:file='pipe\:{fd}':direct=1"
-        return ["-map", "0:a:0", "-af", f"{stats},{loudness},{metadata}", "-f", "null", "-"]
+        # FFmpeg 8.1 can report NaN after subtracting the last sound from its
+        # rolling sum. Independently check each 100 ms interval for digital silence.
+        silence = (
+            "astats=metadata=1:reset=1:measure_perchannel=none:"
+            "measure_overall=RMS_level+Number_of_samples"
+        )
+        filters = f"{stats},{loudness},{silence},{metadata}"
+        if self._true_peak:
+            filters += f",{PEAK_CLOCK},{INTERPOLATE},{stats}"
+        return ["-map", "0:a:0", "-af", filters, "-f", "null", "-"]
 
     def feed(self, chunk: bytes) -> None:
         *lines, self._remainder = (self._remainder + chunk).split(b"\n")
@@ -88,30 +112,41 @@ class R128Meter:
             line = line.rstrip(b"\r")
             frame = _FRAME.match(line)
             if frame is not None:
+                self._finish_interval()
+                self._samples = None
                 number = int(frame[1])
                 self._invalid |= number != self._frame + 1
                 self._frame = number
             elif line.startswith(_MOMENTARY):
                 self._read_window(line[len(_MOMENTARY) :])
-            elif line.startswith(_TRUE_PEAK):
-                try:
-                    peak = float(line[len(_TRUE_PEAK) :])
-                    if not 0 <= peak <= 10_000 or self._frame != self._frames - 1:
-                        raise ValueError
-                    self.peak = max(self.peak, peak)
-                except ValueError:
-                    self._invalid = True
+            elif line.startswith(_RMS):
+                self._invalid |= self._rms_frame == self._frame
+                self._rms_frame = self._frame
+                self._silent_intervals = self._silent_intervals + 1 if line == _RMS + b"-inf" else 0
+            elif match := _SAMPLES.fullmatch(line):
+                self._invalid |= self._samples is not None
+                self._samples = int(match[1])
+                if self._frame == 0:
+                    self._interval_samples = self._samples
+
+    def _finish_interval(self) -> None:
+        if self._rms_frame != self._frame:
+            self._silent_intervals = 0
+        if self._needs_silence:
+            self._invalid |= self._silent_intervals < 4
+            self._needs_silence = False
 
     def _read_window(self, value: bytes) -> None:
         try:
-            reading = round(float(value) * 1000)
+            self._needs_silence = value in {b"nan", b"-nan"}
+            reading = -120_000 if self._needs_silence else round(float(value) * 1000)
             if self._frame != self._frames or not -1_000_000 <= reading <= 100_000:
                 raise ValueError
         except (ValueError, OverflowError):
             self._invalid = True
             return
         self._frames += 1
-        if self._frames >= 4 and reading >= _ABSOLUTE_GATE:
+        if self._frames >= 4 and reading > -120_000:
             self.blocks[reading] += 1
 
     def result(self, run: _Run) -> LoudnessMeasurement:
@@ -119,18 +154,24 @@ class R128Meter:
             raise AnalysisCancelled("Cancelled while measuring loudness.")
         if run.timed_out:
             raise ValueError("FFmpeg did not finish measuring loudness in time.")
-        if self._invalid or self._frames != self._frame + 1:
+        self._finish_interval()
+        # astats also labels a final fraction of an interval. EBU emits no
+        # reading for it. It still contributes to the full-stream peak.
+        partial = (
+            self._frames == self._frame
+            and self._samples is not None
+            and 0 < self._samples < self._interval_samples
+        )
+        if self._invalid or (self._frames != self._frame + 1 and not partial):
             raise ValueError("FFmpeg returned an invalid loudness measurement stream.")
         if run.returncode != 0 or run.errors:
             raise ValueError("FFmpeg could not decode the full audio stream without errors.")
-        if self._true_peak and self.peak >= 0.01:
-            peak = self.peak
-        else:
-            # The metadata rounds true peaks at 0.001. The log has more precision
-            # for quiet audio and astats measures the original samples.
-            pattern = _TRUE_PEAK_DB if self._true_peak else _SAMPLE_PEAK
-            readings = pattern.findall("\n".join(run.tail))
-            peak = 10 ** (float(readings[-1]) / 20) if readings else 0.0
+        readings = _SAMPLE_PEAK.findall("\n".join(run.tail))
+        if len(readings) < (2 if self._true_peak else 1):
+            raise ValueError("FFmpeg did not return a usable peak measurement.")
+        peak = 10 ** (max(map(float, readings)) / 20)
+        if not any(level >= _ABSOLUTE_GATE for level in self.blocks):
+            self.blocks.clear()
         if self.blocks and (not math.isfinite(peak) or peak <= 0):
             raise ValueError("FFmpeg did not return a usable peak measurement.")
         return LoudnessMeasurement(tuple(sorted(self.blocks.items())), peak)

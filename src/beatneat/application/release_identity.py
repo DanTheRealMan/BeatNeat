@@ -31,7 +31,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, column, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.elements import TextClause
@@ -571,12 +571,50 @@ def candidate_joint_album_credit(
     return payload_joint_album_artist(document.payload, document.entry)
 
 
+def recording_evidence(
+    session: Session, candidates: Sequence[IdentificationCandidateModel]
+) -> dict[str, CandidateReleaseDocument]:
+    """Fetch the same own-run and newest fallback recording as recording_payload."""
+    wanted = [
+        (c, recording) for c in candidates if (recording := musicbrainz_id(c.provider_recording_id))
+    ]
+    result = {c.id: CandidateReleaseDocument(c, None) for c in candidates}
+    if not wanted:
+        return result
+    rows = session.execute(
+        text("""
+        SELECT json_extract(wanted.value,'$[0]'),
+          (SELECT payload FROM provider_results
+             WHERE provider='musicbrainz' AND result_kind='recording'
+               AND external_id=json_extract(wanted.value,'$[1]')
+               AND identification_run_id=json_extract(wanted.value,'$[2]') LIMIT 1),
+          (SELECT payload FROM provider_results
+             WHERE provider='musicbrainz' AND result_kind='recording'
+               AND external_id=json_extract(wanted.value,'$[1]')
+             ORDER BY retrieved_at DESC LIMIT 1)
+        FROM json_each(:items) AS wanted
+    """).columns(
+            column("candidate_id"),
+            column("own", ProviderResultModel.payload.type),
+            column("fallback", ProviderResultModel.payload.type),
+        ),
+        {"items": json.dumps([(c.id, r, c.identification_run_id or None) for c, r in wanted])},
+    )
+    for cid, own, fallback in rows:
+        payload = _loads(own)
+        result[cid] = CandidateReleaseDocument(
+            result[cid].candidate, payload if payload is not None else _loads(fallback)
+        )
+    return result
+
+
 def candidate_release_context(
     session: Session,
     candidate_id: str,
     *,
     written_artist: str | None = None,
     written_album_artist: str | None = None,
+    evidence: CandidateReleaseDocument | None = None,
 ) -> tuple[ReleaseContext | None, bool]:
     """The candidate's MusicBrainz release context and whether the written artist is its credit.
 
@@ -584,7 +622,11 @@ def candidate_release_context(
     Apple, Deezer, Discogs or Wikidata candidate, reviewer values without a release candidate).
     """
 
-    candidate = session.get(IdentificationCandidateModel, candidate_id)
+    candidate = (
+        evidence.candidate
+        if evidence is not None
+        else session.get(IdentificationCandidateModel, candidate_id)
+    )
     if candidate is None:
         return None, False
     release_id = musicbrainz_id(candidate.provider_release_id)
@@ -593,10 +635,14 @@ def candidate_release_context(
     if release_id is None and release_group_id is None and recording_id is None:
         return None, False
     payload = (
-        None
-        if recording_id is None
-        else recording_payload(
-            session, run_id=candidate.identification_run_id, recording_id=recording_id
+        evidence.payload
+        if evidence is not None
+        else (
+            None
+            if recording_id is None
+            else recording_payload(
+                session, run_id=candidate.identification_run_id, recording_id=recording_id
+            )
         )
     )
     entry = release_entry(payload, release_id)
@@ -694,6 +740,7 @@ def plan_write_release_identity(
     written_artist: str | None,
     album_kept: bool,
     reader: IdentifierReader = read_musicbrainz_identifiers,
+    evidence: CandidateReleaseDocument | None = None,
 ) -> ReleaseIdentityPlan:
     """Plan the MusicBrainz identifiers of one metadata write (read-only).
 
@@ -712,6 +759,7 @@ def plan_write_release_identity(
                 candidate_id,
                 written_artist=written_artist,
                 written_album_artist=written_album_artist,
+                evidence=evidence,
             )
     return plan_release_identity(
         current,

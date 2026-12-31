@@ -19,6 +19,7 @@ from beatneat.automation.standing_decision_contract import standing_candidate_di
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.reviewer_artwork import ReviewerArtworkError, file_url_path
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.cover_only_dialog import CoverOnlyTrack, CoverPrefill
 from beatneat.ui.desktop_writer import review_status_words
@@ -423,6 +424,13 @@ class ReviewerDecisionsController(WindowController):
             prepared_check=prepared_check,
             written=written,
         )
+
+        def choose_songs() -> None:
+            window.navigation.setCurrentRow(Workspace.LIBRARY)
+            window.status_label.setText(words.COVER_LIBRARY_HELP())
+            window.library_page.inventory_table.setFocus()
+
+        tool.choose_library = choose_songs
         source = None
         if origin != Workspace.TOOLS:
             name = origin_name or next(

@@ -51,6 +51,28 @@ def _write(window: MainWindow, title: str, rows: int = 1) -> None:
     window._flush_live_list_refreshes()
 
 
+def test_closed_library_drops_pending_and_late_refreshes(library: MainWindow) -> None:
+    model = library.inventory_model
+    original = model.record_at(0)
+    with library._session_factory.begin() as session:
+        session.execute(
+            update(InventoryRecordModel)
+            .where(InventoryRecordModel.id == original.id)
+            .values(title="Committed just before close")
+        )
+    library._queue_live_list_refresh(original.path, review=True, history=True)
+    assert library._live_list_refresh_timer.isActive()
+    assert library.close()
+    # A queued timeout may already be in transit; emulate its delivery without sleeping.
+    library._flush_live_list_refreshes()
+    assert model.record_at(0).title == "Original"
+    assert not library._live_list_refresh_timer.isActive()
+    library._queue_live_list_refresh(original.path, duplicates=True)
+    assert not library._live_list_refresh_timer.isActive()
+    assert not library._live_list_refresh_paths
+    assert not library._live_list_refresh_surfaces
+
+
 def test_edit_and_undo_keep_the_inspector_and_needs_current(library: MainWindow) -> None:
     model = library.inventory_model
     table = library.library_page.inventory_table

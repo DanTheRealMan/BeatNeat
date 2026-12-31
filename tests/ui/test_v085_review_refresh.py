@@ -321,6 +321,8 @@ def test_an_apply_that_renames_the_file_asks_once(
     )
     window.review_page.review_table.selectRow(0)
     window.review_page.approve_button.click()
+    window.review_queue_controller.set_review_state_filter("approved")
+    assert window.review_queue_controller.select_review_path(song)
     assert window.review_page.apply_file_changes_button.isEnabled()
     window.review_page.apply_file_changes_button.click()
     try:
@@ -359,6 +361,8 @@ def test_approve_then_apply_records_one_approved_decision(
     window.review_page.review_table.selectRow(0)
     window.review_page.approve_button.click()
     assert _approved_decisions(session_factory) == 1
+    window.review_queue_controller.set_review_state_filter("approved")
+    assert window.review_queue_controller.select_review_path(song)
     window.review_page.apply_file_changes_button.click()
     qtbot.waitUntil(lambda: bool(asked), timeout=_WAIT_MS)
     _wait_idle(qtbot, window)
@@ -494,7 +498,7 @@ def test_the_apply_bar_applies_every_approved_change_as_one_batch(
     assert not bar.isHidden()
     assert bar.summary_label.text() == "2 approved and ready to write"
     assert bar.show_button.text() == "Review the 2"
-    assert bar.apply_button.text() == "Apply 2 changes…"
+    assert bar.apply_button.text() == "Write 2 files…"
     assert bar.apply_button.property("kind") == "write"
     assert chips["approved"].text() == "Approved 2" and chips["decide"].text() == "To decide 1"
     # The rail counts a proposal until it is decided and written.
@@ -516,11 +520,34 @@ def test_the_apply_bar_applies_every_approved_change_as_one_batch(
         timeout=_WAIT_MS,
     )
 
-    assert [title for title, _message in asked] == ["Apply 2 changes"]
+    assert [title for title, _message in asked] == ["Write 2 files"]
     assert "Title: Old title → Reviewed title 1" in asked[0][1]
     assert ID3(songs[2]).getall("TIT2")[0].text == ["Old title"]
     assert _approved_decisions(session_factory) == 2
     qtbot.waitUntil(lambda: bar.isHidden(), timeout=_WAIT_MS)
+
+
+def test_apply_bar_names_the_missing_recovery_folder_and_opens_settings(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, songs = _library(tmp_path, count=1)
+    window = _window(qtbot, factory, path_update_mode="keep_current", backup_directory=None)
+    queue = window.review_queue_controller
+    assert queue.select_review_path(songs[0])
+    window.review_page.approve_button.click()
+    bar = window.review_workspace.apply_bar
+    assert "ready to write" not in bar.summary_label.text()
+    assert "recovery folder" in bar.detail_label.text()
+    assert not bar.apply_button.isEnabled()
+    opened = []
+    monkeypatch.setattr(window.navigation_controller, "setup_open_settings", opened.append)
+    bar.recovery_button.click()
+    assert opened == ["backup_directory"]
+    window._user_settings = window._user_settings.model_copy(
+        update={"backup_directory": str(tmp_path / "Recovery")}
+    )
+    queue.render_review_apply_bar()
+    assert bar.recovery_button.isHidden() and bar.apply_button.isEnabled()
 
 
 def test_the_apply_bar_waits_in_safe_mode(qtbot: Any, tmp_path: Path) -> None:
@@ -535,6 +562,7 @@ def test_the_apply_bar_waits_in_safe_mode(qtbot: Any, tmp_path: Path) -> None:
     bar = window.review_workspace.apply_bar
     assert not bar.isHidden() and not bar.apply_button.isEnabled()
     assert "Safe Mode" in bar.apply_button.toolTip()
+    assert "Safe Mode" in bar.detail_label.text()
 
 
 # -- keyboard-first ----------------------------------------------------------------------------
@@ -568,23 +596,29 @@ def test_review_keys_act_in_review_only_and_never_in_a_text_field(
     # A approves; U undoes the decision; S skips to the next proposal that needs one.
     approved_path = Path(window.review_queue_controller.review_item_at_row(0).path)
     assert keyboard.trigger("approve")
-    window.review_queue_controller.select_review_path(approved_path)
+    window.review_queue_controller.set_review_state_filter("approved")
+    assert window.review_queue_controller.select_review_path(approved_path)
     assert window.review_queue_controller.review_item_at_row(
         window.review_page.review_table.selectionModel().selectedRows()[0].row()
     ).review_state == (ReviewState.APPROVED.value)
     assert keyboard.trigger("undo_decision")
-    window.review_queue_controller.select_review_path(approved_path)
+    assert window.review_page.review_action_status.text() == (
+        "Decision undone. It waits under To decide. No file was changed."
+    )
+    window.review_queue_controller.set_review_state_filter("decide")
+    assert window.review_queue_controller.select_review_path(approved_path)
     row = window.review_page.review_table.selectionModel().selectedRows()[0].row()
     assert (
         window.review_queue_controller.review_item_at_row(row).review_state
         == ReviewState.REQUIRED.value
     )
-    assert "no file was changed" in window.review_page.review_action_status.text()
     window.review_queue_controller._select_review_row(0)
+    next_path = window.review_queue_controller.review_item_at_row(1).path
     assert keyboard.trigger("skip")
     assert [
         index.row() for index in window.review_page.review_table.selectionModel().selectedRows()
-    ] == [1]
+    ] == [0]
+    assert window.review_queue_controller.review_item_at_row(0).path == next_path
 
     # E opens and closes the evidence.
     drawer = window.review_workspace

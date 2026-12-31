@@ -80,6 +80,8 @@ if TYPE_CHECKING:
     from beatneat.application.filename_recovery import _Move
     from beatneat.db.engine import SessionFactory
 
+_CONVERSION_KINDS = frozenset({"format_conversion", "audio_leveling", "lossless_conversion"})
+
 RecoveryCategory = Literal["file", "artwork", "batch", "filename"]
 RecoverySeverity = Literal["attention", "failure"]
 RecoveryResolution = Literal["reconcile_inventory", "open_in_review"]
@@ -124,6 +126,12 @@ class RecoveryAttention:
         """The album journal owns recovery. File checks cannot settle it."""
         return self.transaction_kind in {"album_move", "album_move_undo"}
 
+    @property
+    def journal_settles(self) -> bool:
+        """0.9.10: a journal of its own owns recovery, as for an album move. File checks can't
+        settle it: ``detail`` says what a person can do."""
+        return self.album_move or self.transaction_kind in _CONVERSION_KINDS
+
 
 @dataclass(frozen=True, slots=True)
 class RecoveryAttentionReport:
@@ -143,7 +151,7 @@ class RecoveryAttentionReport:
 
     @property
     def projection_blocked(self) -> int:
-        return sum(item.severity == "attention" and not item.album_move for item in self.items)
+        return sum(item.severity == "attention" and not item.journal_settles for item in self.items)
 
     @property
     def recovery_required(self) -> int:
@@ -282,6 +290,55 @@ def album_move_notices(factory: SessionFactory, *, limit: int) -> list[RecoveryA
     return items
 
 
+def conversion_notices(factory: SessionFactory, *, limit: int) -> list[RecoveryAttention]:
+    """0.9.10: the conversions and levelings that no start can settle by itself. What their journal
+    says names the files and what a person can do."""
+    from beatneat.application.format_conversion_transactions import waits_for_a_person
+    from beatneat.application.lossless_conversion import conversions_to_settle
+
+    with factory() as session:
+        # Activity can also read an older, read-only library before its next upgrade.
+        found = session.connection().exec_driver_sql(
+            "SELECT count(*) FROM sqlite_master "
+            "WHERE name IN ('format_conversion_events', 'lossless_conversion_events')"
+        )
+        if found.scalar() != 2:
+            return []
+    items = [
+        RecoveryAttention(
+            category="file",
+            operation_id=entry.entry_id,
+            transaction_kind=(
+                "audio_leveling"
+                if entry.started.get("write_kind") == "audio_leveling"
+                else "format_conversion"
+            ),
+            event_type=entry.state,
+            stage="Recovery required",
+            severity="failure",
+            occurred_at=entry.updated_at,
+            path=entry.scope,
+            detail=entry.message,
+        )
+        for entry in waits_for_a_person(factory, limit=limit)
+    ]
+    items.extend(
+        RecoveryAttention(
+            category="file",
+            operation_id=event.operation_id,
+            transaction_kind="lossless_conversion",
+            event_type=event.event_type,
+            stage="Recovery required",
+            severity="failure",
+            occurred_at=event.occurred_at,
+            path=event.source_path,
+            detail=said,
+        )
+        for event, said in conversions_to_settle(factory, limit=limit)
+    )
+    return items
+
+
 _FILES_NAMED = 5
 _SAME = "same bytes"
 
@@ -413,6 +470,7 @@ class RecoveryAttentionService:
         resolved = self._given_up()
         if self._factory is not None:
             items.extend(album_move_notices(self._factory, limit=limit))
+            items.extend(conversion_notices(self._factory, limit=limit))
         if self._renames is not None:
             items.extend(
                 _waiting_rename(event)
@@ -692,7 +750,7 @@ class RecoveryAttentionService:
                     )
                 )
                 continue
-            if attention.album_move:
+            if attention.journal_settles:
                 results.append(
                     RecoveryReconciliationItem(
                         operation_id=operation_id,

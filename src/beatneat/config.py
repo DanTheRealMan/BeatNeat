@@ -50,6 +50,7 @@ from beatneat.domain.library import (
     LIBRARY_RECENT_CHANGES_DEFAULT_DAYS,
     LIBRARY_RECENT_CHANGES_MAX_DAYS,
 )
+from beatneat.domain.name_lists import join_names, split_names
 from beatneat.domain.placeholder_tags import DEFAULT_LIBRARY_CONTAINER_FOLDERS
 from beatneat.domain.representative_cover import DEFAULT_SEARCHED_KINDS, searched_kinds
 from beatneat.domain.review_album_agreement import AlbumAgreement
@@ -173,12 +174,12 @@ def discogs_country_names(value: str) -> tuple[str, ...]:
 def composer_name_list(value: str) -> tuple[str, ...]:
     """The extra composer names of ``credit_model_composer_names`` (0.7.79).
 
-    Comma- or semicolon-separated names, at most 64, each 1-80 characters without control
-    characters and named once (case ignored); empty adds none.
+    Names separated by commas or semicolons, or one per line (``name_lists``): at most 64, each
+    1-80 characters without control characters and named once (case ignored); empty adds none.
     """
 
     names: list[str] = []
-    for part in value.replace(";", ",").split(","):
+    for part in split_names(value):
         name = " ".join(part.split())
         if not name:
             continue
@@ -844,6 +845,8 @@ class UserSettings(BaseModel):
     # bounded by the provider's own limit; MusicBrainz's documented limit is 1 request per
     # second.
     musicbrainz_requests_per_second: float = Field(default=1.0, ge=0.1, le=1.0)
+    # 0.9.10: whether Deezer is asked at all (covers, artist pictures, Deep Research).
+    deezer_enabled: bool = True
     deezer_requests_per_second: float = Field(default=2.0, ge=0.1, le=2.0)
     # 0.8.36 (part RC): Apple documents about 20 searches a minute for its public catalog, so the
     # default is 0.3 a second (18 a minute); up to 2.0 stays allowed for a saved choice.
@@ -1158,8 +1161,8 @@ class UserSettings(BaseModel):
     # is evidence (on); off by default.
     research_fingerprint_release_evidence: Literal["off", "on"] = "off"
     # The speech add-on's transcript of the file (content_speech_recognition local_whisper)
-    # compared with LRCLIB's lyrics of the candidates (lrclib); off by default. Words and
-    # candidate names leave the computer, never audio. Costs minutes of CPU per track.
+    # compared here with LRCLIB's lyrics of the candidates (lrclib); off by default. Only the
+    # candidates' names and length leave the computer. Costs minutes of CPU per track.
     research_lyrics_evidence: Literal["off", "lrclib"] = "off"
     lyrics_lookup: Literal["off", "fill_empty"] = "off"
     lyrics_write_lrc: bool = False
@@ -2589,6 +2592,7 @@ class UserSettings(BaseModel):
     # message's title and detail; clicking it brings the window forward on the job's result
     # (long_jobs, default), or no notification is sent (off). In-window completion messages and
     # error banners are unaffected; only the desktop application reads it.
+    notification_sounds: Literal["attention", "never"] = "attention"
     windows_notifications: Literal["long_jobs", "off"] = "long_jobs"
     # 0.8.5: Review's evidence drawer (the match, releases, candidates, covers and the rules that
     # decided a proposal): closed until E or a click opens it (on_demand, default), or open
@@ -2892,10 +2896,10 @@ class UserSettings(BaseModel):
     # title (album_title, which can turn MC Hammer into 'hammer' or Brandy and Monica into
     # Brandy).
     album_artist_convergence_scope: Literal["same_act", "album_title"] = "same_act"
-    # Which spelling of that act is written: the preferred-spelling order (the preferred
-    # spelling, the recorded name authority with the Plex name, the release's billing; nothing
+    # Which spelling of that act is written: the preferred-spelling order (your own pick, the
+    # preferred spelling, the release's billing, the recorded Plex name; nothing
     # converges without one of them; owner_order, default), or the spelling most copies use
-    # (library_majority).
+    # (library_majority; your own pick for an artist still comes first).
     album_artist_convergence_spelling: Literal["owner_order", "library_majority"] = "owner_order"
     # A write that changes only the (cl) frames (a tranche frames_only row, Full Auto on a
     # frames-only approval) keeps its verified backup whatever backup_strategy says, so
@@ -3603,6 +3607,16 @@ class UserSettings(BaseModel):
     # labelled with the plugin's name), or stays out of it (off).
     plugin_evidence_in_deep_research: bool = True
 
+    @field_validator("notification_sounds", mode="before")
+    @classmethod
+    def _saved_notification_sounds(cls, value: object) -> object:
+        """Read earlier choices without adding them to the two public options."""
+        if value == "off":
+            return "never"
+        if value == "warnings":
+            return "attention"
+        return value
+
     @field_validator("plugin_folder")
     @classmethod
     def _validate_plugin_folder(cls, value: str | None) -> str | None:
@@ -3736,40 +3750,40 @@ class UserSettings(BaseModel):
     @field_validator("album_choice_charity_ensemble_names")
     @classmethod
     def _validate_charity_names(cls, value: str) -> str:
-        """0.7.90, rule (ag): at most 64 comma-separated ensemble names, each once."""
+        """0.7.90, rule (ag): at most 64 ensemble names, each once."""
 
-        return ", ".join(name_list(value, label="charity ensemble name"))
+        return join_names(name_list(value, label="charity ensemble name"))
 
     @field_validator("plex_various_artists_convention_albums")
     @classmethod
     def _validate_convention_albums(cls, value: str) -> str:
-        """0.7.90: at most 64 comma-separated album titles, each once."""
+        """0.7.90: at most 64 album titles, each once."""
 
-        return ", ".join(name_list(value, label="convention album"))
+        return join_names(name_list(value, label="convention album"))
 
     @field_validator("library_container_folders")
     @classmethod
     def _validate_library_container_folders(cls, value: str) -> str:
-        """0.8.59: at most 32 comma-separated folder names (not paths), each once."""
+        """0.8.59: at most 32 folder names (not paths), each once."""
 
         names = name_list(value, label="library container folder", maximum=32)
         if any("\\" in name or "/" in name or ":" in name for name in names):
             raise ValueError("A library container folder is a folder name, not a path.")
-        return ", ".join(names)
+        return join_names(names)
 
     @field_validator("jriver_own_fields")
     @classmethod
     def _validate_jriver_own_fields(cls, value: str) -> str:
-        """0.8.64: at most 16 comma-separated JRiver field names, each once."""
+        """0.8.64: at most 16 JRiver field names, each once."""
 
-        return ", ".join(name_list(value, label="JRiver field", maximum=16))
+        return join_names(name_list(value, label="JRiver field", maximum=16))
 
     @field_validator("credit_model_composer_names")
     @classmethod
     def _validate_composer_names(cls, value: str) -> str:
-        """0.7.79: at most 64 comma-separated composer names, each once."""
+        """0.7.79: at most 64 composer names, each once."""
 
-        return ", ".join(composer_name_list(value))
+        return join_names(composer_name_list(value))
 
     @field_validator("media_server_trusted_certificates")
     @classmethod

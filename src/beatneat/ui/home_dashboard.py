@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.library_analytics import HomeHealth
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_home as first
 from beatneat.ui import review_messages as msg
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.home_health import trend_text
@@ -164,6 +165,7 @@ class LibraryFigures(QWidget):
         self._columns = 0
         self._tracks: tuple[int, int] | None = None
         self._health: HomeHealth | None = None
+        self._pipeline: tuple[int, int, int] | None = None
         self._received_health = False
         self._pending_render = False
         # 0.8.60: the cards a hidden Home deferred are built after the show event (a layout
@@ -203,6 +205,35 @@ class LibraryFigures(QWidget):
         for index in range(len(self._cards)):
             self._grid.setColumnStretch(index, int(index < columns))
 
+    def clear_totals(self, message: str) -> None:
+        self._tracks = None
+        self._health = None
+        self._received_health = False
+        self._pending_render = False
+        self._loading.setText(message)
+        for card in self._cards.values():
+            card.set_figure("—", message)
+
+    def set_pipeline(self, total: int, fingerprints: int | None, identified: int | None) -> None:
+        if fingerprints is None or identified is None:
+            return
+        self._pipeline = total, fingerprints, identified
+        if not self._defer_render():
+            self._render_pipeline()
+
+    def _render_pipeline(self) -> None:
+        if self._pipeline is None:
+            return
+        self._ensure_cards()
+        total, fingerprints, identified = self._pipeline
+        for key, count in (("fingerprinted", fingerprints), ("identified", identified)):
+            percent = count * 100 / total if total else None
+            self._cards[key].set_figure(
+                "—" if percent is None else msg.HOME_PERCENT(value=round(percent, 1)),
+                first.TOTAL(done=count, total=total),
+                percent=percent,
+            )
+
     def set_tracks(self, count: int, intake: int) -> None:
         self._tracks = (count, intake)
         if not self._defer_render():
@@ -227,6 +258,7 @@ class LibraryFigures(QWidget):
             self._render_health()
         else:
             self._render_tracks()
+            self._render_pipeline()
 
     def _render_tracks(self) -> None:
         if self._tracks is None:
@@ -236,7 +268,7 @@ class LibraryFigures(QWidget):
         detail = msg.HOME_INTAKE(count=intake) if intake else msg.HOME_INDEXED()
         health = self._health
         if health is not None and health.baseline_tracks is not None:
-            change = health.tracks - health.baseline_tracks
+            change = count - health.baseline_tracks
             if change:
                 span = (
                     msg.HOME_SPAN_DAYS(days=health.trend_days)
@@ -261,10 +293,13 @@ class LibraryFigures(QWidget):
         if health is None or not health.has_snapshot:
             for key in ("identified", "with_cover", "fingerprinted", "lossless"):
                 self._cards[key].set_figure("—", msg.HOME_WAITING_SNAPSHOT())
+        self._render_pipeline()
         if health is None:
             self._cards["changes"].set_figure("—", msg.HOME_JOURNAL_ERROR())
             return
         for share in health.shares:
+            if self._pipeline is not None and share.key in {"identified", "fingerprinted"}:
+                continue
             percent = share.percent
             self._cards[share.key].set_figure(
                 "—" if percent is None else msg.HOME_PERCENT(value=round(percent, 1)),

@@ -443,7 +443,7 @@ class AssistantHooks(WindowController):
     def show_assistant_tracks_in_library(self, paths: tuple[str, ...], _label: str) -> None:
         """A result link: exactly the Assistant's tracks in Library (Clear filters ends it)."""
 
-        chosen = tuple(paths[:500])
+        chosen = tuple(paths)
         if not chosen:
             return
         # 0.8.10: the search, State and Format filters show none of their own.

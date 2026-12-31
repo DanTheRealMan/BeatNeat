@@ -177,10 +177,9 @@ def test_a_later_name_needs_the_same_record_and_original_bytes(album, same_recor
     assert closed is same_record
 
 
-def test_previous_failure_names_the_unavailable_restore_without_restarting_it(album):
-    cut, groups, files, original, targets, service = album
+def _failed_before(cut, groups, files):
+    """An Undo that an earlier version gave up in the middle, for the group and its second song."""
     group, member = cut("PREPARED")
-    first, second, *_ = original
     for store, event in ((files, member), (groups, group)):
         store.append(
             operation_id=event.operation_id,
@@ -192,9 +191,32 @@ def test_previous_failure_names_the_unavailable_restore_without_restarting_it(al
     recover_media_transactions(groups.session_factory)
     old = groups.load_transaction(group.operation_id)[-1]
     assert old.event_type == "RECOVERY_REQUIRED"
+    return group, old
+
+
+def test_each_song_of_a_previous_failure_can_be_put_back(album):
+    """0.9.10: every Apply has an Undo. The kept tags give the second song back as well. (Judging
+    an old failure again repeats no file step, so its hidden temporary copy stays.)"""
+    cut, groups, files, original, targets, service = album
+    group, _ = _failed_before(cut, groups, files)
+    for member in reversed(group.payload["member_operation_ids"]):
+        service.undo_review_apply(member)
+    assert not any(target.exists() for target in targets)
+    recover_media_transactions(groups.session_factory)
+    assert groups.load_transaction(group.operation_id)[-1].event_type == "RECOVERED_COMMITTED"
+    assert {path: path.read_bytes() for path in original} == original
+
+
+def test_previous_failure_names_the_unavailable_restore_without_restarting_it(album):
+    cut, groups, files, original, targets, service = album
+    group, old = _failed_before(cut, groups, files)
+    first, second, *_ = original
     assert targets[0].exists() and targets[1].exists()
+    changed = targets[1].read_bytes() + b"changed by another program"
+    targets[1].write_bytes(changed)
     with pytest.raises((ValueError, RuntimeError)):
         service.undo_review_apply(group.payload["member_operation_ids"][1])
+    assert targets[1].read_bytes() == changed
     service.undo_review_apply(group.payload["member_operation_ids"][0])
     assert first.read_bytes() == original[first] and not second.exists()
     detail = _from_bulk(old, files).detail

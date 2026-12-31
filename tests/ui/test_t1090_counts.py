@@ -46,15 +46,17 @@ def test_tag_editor_counts(qtbot) -> None:
         assert dialog.run_text.text() == f"Updated {count} {noun} in 1 chunk."
         assert dialog.status.text().startswith(f"Updated {count} {noun}.")
     dialog._finished("apply", (service, {"written": 1}))
-    assert dialog.status.text() == "Updated 1 track. Undo is in History."
+    assert dialog.status.text() == "Updated 1 track. Undo is in Activity."
 
 
 def test_conversion_counts(qtbot) -> None:
     page = FormatConversionPage(lambda: None)
     qtbot.addWidget(page)
-    for count, noun in ((0, "tracks"), (1, "track"), (2, "tracks")):
-        page._finished("plan", (None, {"total": count}, ()))
-        assert page.status.text() == f"{count} {noun} in this scope."
-    result = {"total": 1, "ready_count": 1, "pilot": {"remaining_paths": ["clip.wav"]}}
-    page._finished("preview", (None, result, ()))
-    assert page.status.text() == "1 ready out of 1 track. Preview the remaining 1 track separately."
+    for count, noun in ((0, "files"), (1, "file"), (2, "files")):
+        page._counted("count", (None, page.recipe.scope(), {"total": count, "extensions": {}}))
+        assert page.recipe.what.count_label.text() == f"{count} music {noun} by the last scan."
+    page._rest, page._converted = {"scope": {"paths": ["clip.wav"]}}, True
+    page._plan_key = page._key()
+    page._update()
+    assert page.summary.headline_label.text() == "1 file is left to convert"
+    assert page.plan_button.text() == "Plan the other 1 file"

@@ -8,6 +8,7 @@ at again. A file that is in the way is never replaced.
 from __future__ import annotations
 
 import errno
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ from beatneat.application.scan_service import ScanService
 from beatneat.application.transaction_recovery import recover_media_transactions
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.plex_repair_journal import NewJournalEvent, RepairJournal
+from beatneat.domain.format_conversion import left_as_changed
 from beatneat.domain.scope import OperationScope
 
 ENTRY, RUN = "e" * 32, "d" * 32
@@ -315,32 +317,36 @@ def test_undo_puts_the_song_back_that_a_conversion_left_out(
     assert library.is_original()
 
 
-def test_undo_says_where_the_original_is_when_it_still_cannot_go_back(
-    library: Library, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("old", [False, True], ids=["0.9.9", "0.9.8"])
+@pytest.mark.parametrize("way", ["Undo", "a start"])
+def test_a_file_that_another_program_put_there_stays_and_the_conversion_ends(
+    library: Library, monkeypatch: pytest.MonkeyPatch, old: bool, way: str
 ) -> None:
-    _stuck(library, monkeypatch)
+    """0.9.10: the original waits in the recovery folder, and its hidden copy goes."""
+
+    _stuck(library, monkeypatch, old=old)
     library.source.write_bytes(OTHER_FILE)
-    with pytest.raises(ValueError) as refused:
-        library.journaled.undo(ENTRY)
-    assert f'"{library.backup}"' in str(refused.value)
-    assert library.source.read_bytes() == OTHER_FILE
+    copy = library.backup.read_bytes()
+    if way == "Undo":
+        assert left_as_changed(library.journaled.undo(ENTRY).document())
+    else:
+        library.start()
+    entry = library.entry()
+    assert entry.state == "FAILED" and left_as_changed(entry.document())
+    assert f'The original is in recovery at "{library.backup}".' in entry.message
+    assert "hidden copy" not in entry.message
+    assert library.files() == {library.source.name: OTHER_FILE}
+    assert library.backup.read_bytes() == copy
+    assert library.start() == 0
 
 
 @pytest.mark.parametrize("old", [False, True], ids=["0.9.9", "0.9.8"])
-@pytest.mark.parametrize("case", ["another file", "taken away since"])
 def test_a_start_that_cannot_settle_names_the_copy_and_changes_nothing(
-    library: Library,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    old: bool,
-    case: str,
+    library: Library, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, old: bool
 ) -> None:
     _stuck(library, monkeypatch, old=old)
     (hidden,) = [path for path in library.drive.rglob("*.flac") if path.parent != library.drive]
-    if case == "another file":
-        library.source.write_bytes(OTHER_FILE)
-    else:
-        hidden.unlink()
+    hidden.unlink()
     before, copy = library.files(), library.backup.read_bytes()
     memo_file = tmp_path / "judged.json"
     seen = []
@@ -355,10 +361,6 @@ def test_a_start_that_cannot_settle_names_the_copy_and_changes_nothing(
     # One start says it. The later ones add nothing, and don't read the files again.
     assert seen[1][0] == seen[2][0] == seen[0][0]
     assert [row[1:] for row in seen] == [(1, 0), (0, 1), (0, 1)]
-    if case == "another file":  # it is moved away: the next start puts the original back
-        library.source.unlink()
-        library.start(RecoveryMemo(memo_file))
-        assert library.is_original() and library.entry().state == "FAILED"
 
 
 def test_a_song_that_the_person_put_back_is_not_missing_any_more(
@@ -575,3 +577,21 @@ def test_the_journal_refuses_what_it_did_not_allow_before(library: Library) -> N
             library.journaled.journal.append(
                 NewJournalEvent(ENTRY, state, RUN, entry.scope, "Synthetic.", entry.outcome)
             )
+
+
+@pytest.mark.parametrize("name", ["Song.wav", "Song.flac"])
+def test_an_undo_without_the_songs_folder_says_which_folder_to_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """0.9.10: the window showed "[Errno 2] No such file or directory" with a hidden name."""
+
+    library = Library(tmp_path, monkeypatch, name)
+    library.convert()
+    shutil.rmtree(library.drive)
+    assert library.journaled.undo(ENTRY).state == "UNDO_FAILED"
+    said = library.entry().message
+    assert "Errno" not in said and "conversion-restore" not in said
+    assert f'"{library.drive}"' in said
+    library.drive.mkdir()
+    assert library.journaled.undo(ENTRY).state == "UNDONE"
+    assert library.source.read_bytes() == ORIGINAL

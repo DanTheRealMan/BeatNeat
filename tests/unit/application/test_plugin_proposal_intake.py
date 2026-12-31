@@ -326,7 +326,10 @@ def test_also_in_bulk_allows_selected_rows_but_never_approve_all(
 
 def test_album_mode_holds_a_plugin_proposal_for_its_own_review() -> None:
     item = SimpleNamespace(
-        provider="plugin:example-tag-tidy", candidate_status="proposed", damaged_source=False
+        provider="plugin:example-tag-tidy",
+        candidate_status="proposed",
+        damaged_source=False,
+        review_state="approved",  # a waiting one with a warning says the warning instead
     )
     # 0.8.61 reads the file's stored integrity audit first (none here).
     record = SimpleNamespace(

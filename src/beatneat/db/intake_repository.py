@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import batched
 from pathlib import Path
 from typing import Any, Literal
 
@@ -61,8 +62,9 @@ class IntakeRepository:
             row.normalized_path: IntakeEntry(
                 row.size_bytes, row.modified_time_ns, row.verdict, row.library_path
             )
+            for part in batched(paths, 500)
             for row in self._session.execute(
-                sa.select(_entries).where(_entries.c.normalized_path.in_(paths))
+                sa.select(_entries).where(_entries.c.normalized_path.in_(part))
             )
         }
 

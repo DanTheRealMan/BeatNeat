@@ -131,7 +131,7 @@ def test_the_switch_opens_albums_on_needs_attention_and_is_remembered(
         assert controller.state.filter == "needs_attention"
         assert view.chips["needs_attention"].isChecked()
         assert set(_titles(view)) == {"Glasshouse", "Live at the Orpheum", "Hymns for Low Water"}
-        assert view.count_line.text().startswith("3 albums need attention · of 7")
+        assert view.count_line.text().startswith("3 of 7 albums · Needs attention")
         assert "1 track without an album tag is only in Tracks" in view.count_line.text()
         assert view.stack.currentWidget() is view.grid
     finally:
@@ -264,7 +264,7 @@ def test_every_filter_is_present_and_the_facts_filters_say_why_they_are_disabled
         assert [chip.text() for chip in view.chips.values()] == [
             "Needs attention 3",
             "No cover 2",
-            "Some missing 1",
+            "Some songs lack covers 1",
             "All 7",
         ]
         actions = view.more_filters_actions
@@ -392,6 +392,65 @@ def test_the_details_panel_says_why_and_offers_the_actions(
         window.close()
 
 
+def test_restored_album_without_pictures_has_no_cover_badge(
+    qtbot: Any, session_factory: SessionFactory, seeded: list[Path]
+) -> None:
+    window = _window(qtbot, session_factory)
+    try:
+        controller = _open_albums(qtbot, window)
+        view = window.albums_view
+        title = "Live at the Orpheum"
+        _select(controller, title)
+        key = next(album.key for album in controller.index.albums if album.title == title)
+        # A write is remembered for the session. After Undo the refreshed inventory
+        # once again has two songs with no embedded pictures.
+        controller._cover_written(key)
+        _wait_read(qtbot, controller)
+        _select(controller, title)
+        if not view.details_toggle.isChecked():
+            view.details_toggle.click()
+        qtbot.waitUntil(lambda: bool(view.details.track_lines))
+        assert key in controller.applied
+        assert view.details.badge.property("stateKey") == "no_cover"
+        index = view.model.index(view.grid.currentIndex().row(), 5)
+        assert index.data(STATE_KEY_ROLE) == "no_cover"
+        assert "Applied" not in index.data(Qt.ItemDataRole.AccessibleTextRole)
+    finally:
+        window.close()
+
+
+def test_one_album_box_edits_the_whole_selection(
+    qtbot: Any, session_factory: SessionFactory, seeded: list[Path]
+) -> None:
+    window = _window(qtbot, session_factory)
+    window.show()
+    try:
+        controller = _open_albums(qtbot, window)
+        view = controller.view
+        grid = view.grid
+        qtbot.waitUntil(grid.isVisible)
+        qtbot.keyClick(grid, Qt.Key_A, Qt.ControlModifier)
+        keys = controller.selected_keys()
+        assert len(keys) == view.model.rowCount() > 2
+        index = view.model.index(1, 0)
+        point = grid.tile_delegate.check_rect(grid.visualRect(index)).center()
+        assert grid.indexAt(point) == index
+        qtbot.mouseClick(grid.viewport(), Qt.LeftButton, pos=point)
+        assert controller.selected_keys() == keys[:1] + keys[2:]
+        qtbot.mouseClick(grid.viewport(), Qt.LeftButton, pos=point)
+        assert controller.selected_keys() == keys
+        qtbot.keyClick(grid, Qt.Key_Space)
+        assert controller.selected_keys() == keys[:1] + keys[2:]
+        first = view.model.index(0, 0)
+        start = grid.tile_delegate.check_rect(grid.visualRect(first)).center()
+        qtbot.mouseClick(grid.viewport(), Qt.LeftButton, Qt.ShiftModifier, start)
+        assert controller.selected_keys() == keys[2:]
+        qtbot.mouseClick(grid.viewport(), Qt.LeftButton, pos=grid.visualRect(index).center())
+        assert controller.selected_keys() == keys[1:2]
+    finally:
+        window.close()
+
+
 def test_the_selection_bar_counts_tracks_and_recycles_through_the_tracks_path(
     qtbot: Any, session_factory: SessionFactory, seeded: list[Path], monkeypatch: Any
 ) -> None:
@@ -417,7 +476,7 @@ def test_the_selection_bar_counts_tracks_and_recycles_through_the_tracks_path(
         assert "review each album's front cover" in view.choose_cover_button.toolTip()
         assert not view.show_in_review_button.isEnabled()
         view.recycle_button.click()
-        assert len(removed) == 1
+        qtbot.waitUntil(lambda: len(removed) == 1)
         assert {path.name for path in removed[0]} == {
             seeded[0].name,
             seeded[1].name,
@@ -468,6 +527,45 @@ def test_album_card_counts_tagged_positions_and_shows_tracks_below(
         window.close()
 
 
+def test_same_album_refreshes_song_lines_after_cover_write_and_undo(
+    qtbot: Any, session_factory: SessionFactory, seeded: list[Path]
+) -> None:
+    from sqlalchemy import update
+
+    from beatneat.db.models import InventoryRecordModel
+
+    window = _window(qtbot, session_factory)
+    try:
+        controller = _open_albums(qtbot, window)
+        controller.set_filter("all")
+        _select(controller, "Live at the Orpheum")
+        view = controller.view
+        view.details_toggle.setChecked(True)
+        qtbot.waitUntil(lambda: view.album_track_list.count() == 2)
+        entry = controller._details_entry()
+        assert entry is not None and entry.with_cover == 0
+        for count, label in ((1, "cover"), (0, "no cover")):
+            with session_factory.begin() as session:
+                session.execute(
+                    update(InventoryRecordModel)
+                    .where(InventoryRecordModel.id.in_(entry.record_ids))
+                    .values(artwork_count=count)
+                )
+            if count:
+                controller._cover_written(entry.key)
+            else:
+                controller.mark_stale()
+            controller.on_shown()
+            _wait_read(qtbot, controller)
+            qtbot.waitUntil(lambda: not controller.details_runner.busy)
+            assert controller._details_entry().with_cover == 2 * count
+            lines = [view.album_track_list.item(i).text() for i in range(2)]
+            assert lines == view.details.track_lines
+            assert [line.split(" · ")[-1] for line in lines] == [label, label]
+    finally:
+        window.close()
+
+
 def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
     qtbot: Any, session_factory: SessionFactory, seeded: list[Path], monkeypatch: Any
 ) -> None:
@@ -506,6 +604,7 @@ def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
             "operation_id": "receipt",
             "backup_retained": False,
         }
+        tool._parts, tool._part = [[{"cohort_paths": [str(seeded[0])], "cohort_count": 1}]], 0
         outcome = tool._wait_for_apply(
             _HeldWrite(tool.service(), (), False),
             {"run_id": "covers", "status": "completed", "result": {"receipts": [receipt]}},
@@ -531,7 +630,7 @@ def test_show_tracks_lists_the_albums_tracks_in_tracks(
         controller = _open_albums(qtbot, window)
         _select(controller, "Glasshouse")
         window.albums_view.show_tracks_button.click()
-        assert window.library_workspace.library_view == "tracks"
+        qtbot.waitUntil(lambda: window.library_workspace.library_view == "tracks")
         assert window.inventory_model.rowCount() == 2
         assert window.library_workspace.analytics_filter_label.text() == (
             "From Albums: Glasshouse · Juniper Vale"
@@ -858,6 +957,39 @@ def _picture(width: int, sha: str, fingerprint: str) -> CoverFacts:
         sha256=sha * 64,
         fingerprint=fingerprint,
     )
+
+
+@pytest.mark.parametrize("choice", ["mixed_covers", "small_cover"])
+def test_result_link_waits_for_album_facts_and_clears_an_old_search(
+    qtbot: Any, session_factory: SessionFactory, seeded: list[Path], choice: str
+) -> None:
+    window = _window(qtbot, session_factory)
+    try:
+        controller = _open_albums(qtbot, window)
+        controller.set_filter("all")
+        controller.view.search_box.setText("Box")
+        window.open_cover_facts_dialog()
+        album = next(a for a in controller.index.albums if a.title == "Northern Line")
+        CoverFactsStore(session_factory).put_many(
+            [
+                FactEntry(
+                    record_id=track.record_id,
+                    size_bytes=track.size_bytes,
+                    modified_time_ns=track.modified_time_ns,
+                    facts=_picture(240, sha, sha * 16),
+                )
+                for track, sha in zip(
+                    album_tracks(session_factory, album.record_ids), "0f", strict=True
+                )
+            ]
+        )
+        window.cover_facts_changed.emit()
+        window._cover_facts_page.albums_requested.emit(choice)
+        _wait_read(qtbot, controller)
+        assert controller.state.filter == choice
+        assert _titles(controller.view) == ["Northern Line"]
+    finally:
+        window.close()
 
 
 def test_cover_facts_enable_small_and_mixed_covers(

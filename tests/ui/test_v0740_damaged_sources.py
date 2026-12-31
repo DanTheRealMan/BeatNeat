@@ -150,7 +150,7 @@ def test_library_filter_offers_damaged_and_repairable(qtbot: object, library) ->
 
     damaged_index = pipeline.findData("damaged_source")
     assert pipeline.itemText(damaged_index) == "Damaged sources (manual review)"
-    assert "Never written automatically" in pipeline.itemData(
+    assert "BeatNeat never writes them automatically" in pipeline.itemData(
         damaged_index, Qt.ItemDataRole.ToolTipRole
     )
     assert pipeline.itemText(pipeline.findData("integrity_repairable")) == (
@@ -317,7 +317,8 @@ def test_multi_row_approval_skips_and_approve_and_apply_stops_for_damaged(
     select_both()
     window.approve_selected_candidate()
     assert window.review_page.review_action_status.text() == (
-        "Approved 1 proposal · current tags unchanged · 1 damaged source skipped for manual review"
+        "Approved 1 proposal. It waits under Approved for Apply."
+        " · 1 damaged source skipped for manual review"
     )
     with session_factory() as session:
         states = {

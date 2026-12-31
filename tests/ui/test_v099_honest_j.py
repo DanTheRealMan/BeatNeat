@@ -388,9 +388,13 @@ def test_a_folder_that_is_gone_is_not_answered_by_the_one_above_it(
     try:
         page, _specs = open_page(qtbot, service, FolderArtworkTool())
         page.set_filter_values({"folder": str(music / "Gone"), "recursive": False})
-        words = _said(qtbot, page)
-        assert _ALL_CLEAR not in words and _heading(page) == "1 could not be read"
-        assert [row.key for row in page.rows] == [str(music / "Gone")]
+        page.audit_button.click()
+        idle(qtbot, page)
+        # 0.9.10: the check stops at once and says why, before it reads anything.
+        shell = page._view.shell  # type: ignore[union-attr]
+        assert f"{music / 'Gone'} isn't there." in shell.outcome.message_label.text()
+        assert _ALL_CLEAR not in _heading(page) and not page.rows
+        assert page.steps.fact(PAGE_REVIEW) != "Nothing found"
     finally:
         service.close()
 

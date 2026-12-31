@@ -24,15 +24,26 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
 
-from beatneat.db.left_out_files import GONE, SCAN_FAILED, UNREACHABLE
+from beatneat.application.write_history_progress import watching_history
+from beatneat.db.left_out_files import GONE, SCAN_FAILED, UNREACHABLE, left_out_files
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
 from beatneat.ui.gui_thread_priority import long_lived_build
+from beatneat.ui.messages_pages import LIBRARY_SCOPE_NAMED
+from beatneat.ui.named_files import (
+    MOST_LISTED,
+    all_listed,
+    files_text,
+    folder_answers,
+    folder_is_gone,
+    why_answer,
+)
+from beatneat.ui.selection_tools import FileSelection
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_adapters_tags import RepairTool, undo_offered
 from beatneat.ui.tool_common import entries, mapping, plural
-from beatneat.ui.tool_left_open import SCAN, UNREADABLE
-from beatneat.ui.tool_model import ApplyOutcome, AuditOutcome, ToolRow
+from beatneat.ui.tool_left_open import SCAN, UNREADABLE, files_left_out
+from beatneat.ui.tool_model import ApplyOutcome, AuditOutcome, ToolRow, Why
 from beatneat.ui.tool_server_service import undo_with_backups
 from beatneat.ui.write_results import files_in_doubt, write_problems
 
@@ -91,6 +102,24 @@ def with_gone(said: str, left_out: object) -> str:
     return " ".join(part for part in (said, words.TAGS_GONE(n=gone) if gone else "") if part)
 
 
+def away_text(answer: object) -> str:
+    """The files that no check of saved facts compares, in sentences (0.9.10): those that the last
+    scan could not reach, and quietly those that are no longer there. ``answer`` has the numbers
+    of ``LeftOutFiles.document``."""
+
+    away, gone = (
+        int(mapping(answer).get(name) or 0) for name in ("out_of_reach_count", "gone_count")
+    )
+    return files_left_out(away, gone, named=words.TAGS_NOT_AT_SCAN)
+
+
+def library_coverage(service: Any) -> str:
+    """The same before a check of the whole Library. It only reads the inventory."""
+
+    with service.session_factory() as session:
+        return away_text(left_out_files(session).document())
+
+
 def left_out_badge(item: Mapping[str, Any]) -> str:
     """Why a file is not part of the change, in a word or two; "" when the item does not say."""
 
@@ -126,7 +155,11 @@ def folder_of(query: Mapping[str, Any] | None) -> str:
     return str(mapping(query).get("folder") or "").strip()
 
 
-class WholeCheckTool(RepairTool):
+class _HistoryStopped(Exception):
+    """The check stopped before it knew which files to compare."""
+
+
+class WholeCheckTool(FileSelection, RepairTool):
     """A repair whose check reads every written file of its scope (see the module)."""
 
     page_style = "scope"
@@ -141,6 +174,10 @@ class WholeCheckTool(RepairTool):
     reason_words = REASON_WORDS
     # The check asks for every status, so a file that does not come back was not read.
     recheck_names_all = True
+    change_column = ""
+    # What the list says of a file in a chosen folder that the check has no answer for; None: it
+    # is right.
+    unlisted: Message | None = words.TAGS_NOT_WRITTEN
 
     def __init__(self) -> None:
         # Which list of files a paused check stopped in, and whether what the last check found
@@ -154,6 +191,8 @@ class WholeCheckTool(RepairTool):
         self._missed: Mapping[str, Any] = {}
 
     def scope_text(self, query: Mapping[str, Any]) -> str:
+        if paths := self.named_files(query):
+            return LIBRARY_SCOPE_NAMED(count=len(paths))
         return folder_of(query) or words.RELEASE_IDS_LOOK_IN_HINT()
 
     def _read(self, service: Any) -> Callable[..., Any]:
@@ -190,16 +229,37 @@ class WholeCheckTool(RepairTool):
     ) -> Mapping[str, Any]:
         """Every file of the scope, from ``offset`` on."""
 
-        folder = folder_of(query)
+        paths = self.named_files(query)
+        folder = "" if paths else folder_of(query)
         known, self._stopped_in = self._stopped_in if offset else None, None
-        result = self._ask(
-            service,
-            progress,
-            is_cancelled,
-            folder=Path(folder) if folder else None,
-            offset=offset,
-            known_scope=known,
-        )
+
+        last = -1
+
+        def history(records: int) -> None:
+            nonlocal last
+            if last != records:
+                progress(0, 0, words.TAGS_HISTORY(n=records))
+                last = records
+            if is_cancelled():
+                raise _HistoryStopped
+
+        try:
+            with watching_history(history):
+                result = (
+                    {"missing_folder": True}
+                    if folder and folder_is_gone(folder)
+                    else self._ask(
+                        service,
+                        progress,
+                        is_cancelled,
+                        **({"paths": paths} if paths else {}),
+                        folder=Path(folder) if folder else None,
+                        offset=offset,
+                        known_scope=known,
+                    )
+                )
+        except _HistoryStopped:
+            result = {"cancelled": True, "next_offset": 0}
         self._stopped_in = str(result.get("scope_id") or "") or None
         self.stopped_early = bool(result.get("cancelled"))
         self.continue_replaces = int(result.get("offset") or 0) != offset
@@ -236,6 +296,7 @@ class WholeCheckTool(RepairTool):
 
     def _outcome(
         self,
+        service: Any,
         result: Mapping[str, Any],
         rows: Sequence[ToolRow],
         query: Mapping[str, Any] | None,
@@ -257,7 +318,7 @@ class WholeCheckTool(RepairTool):
         reasons = named_reasons({**left_out, UNREADABLE: self._unreadable(result), **unread})
         # A check that ended without a stop has read every file; one it did not get to is open.
         missed = 0 if result.get("cancelled") else max(0, self._scope_files - read)
-        return AuditOutcome(
+        outcome = AuditOutcome(
             rows=tuple(rows),
             # The saved record of the last check stays in English.
             headline=f"{plural(found, 'file')} to repair"
@@ -276,6 +337,56 @@ class WholeCheckTool(RepairTool):
             unread_reasons=reasons,
             unsolved_reasons=named_reasons(unsolved),
         )
+        paths = self.named_files(query)
+        if (
+            paths
+            and result.get("written_files_total") == 0
+            and not (self._scope_files or self._missed.get(GONE) or rows or outcome.cancelled)
+        ):
+            # A copied-comment check can omit files it read. Only an empty write history
+            # proves that none of these songs was written, even when its list is empty.
+            note = words.TAGS_NO_SELECTED_WRITES()
+            column = self.columns.index(self.change_column)
+            answers = []
+            for path in paths[:MOST_LISTED]:
+                cells = [""] * len(self.columns)
+                cells[0], cells[column] = path.name, words.TAGS_NOT_WRITTEN()
+                answers.append(
+                    ToolRow(
+                        str(path),
+                        tuple(cells),
+                        "",
+                        selectable=False,
+                        tooltip=str(path),
+                        answer="other",
+                    )
+                )
+            return all_listed(replace(outcome, rows=tuple(answers), read_note=note))
+        return folder_answers(
+            outcome,
+            service,
+            "" if result.get("offset") else folder_of(query),
+            is_right=self._is_right,
+            columns=len(self.columns),
+            column=self.columns.index(self.change_column),
+            rest=self.unlisted,
+            missing=bool(result.get("missing_folder")),
+        )
+
+    def _is_right(self, row: ToolRow) -> bool:
+        """Whether a listed file has nothing to put right."""
+
+        raise NotImplementedError
+
+    def answers_text(self, rows: Sequence[ToolRow], _counts: Mapping[str, int]) -> str:
+        """How the files of a chosen folder came out (0.9.10)."""
+
+        if not self._scope_files and rows[0].answer != "absent":
+            return ""  # "BeatNeat wrote no file here"
+        return files_text(rows, rest=words.TAGS_N_NOT_WRITTEN)
+
+    def _why_answer(self, row: ToolRow) -> Why:
+        return why_answer(row, words.TAGS_WHY_NOT_WRITTEN())
 
     def found_text(self, found: int) -> str:
         if found or self.stopped_early or self._scope_files:
@@ -320,9 +431,12 @@ class WholeCheckTool(RepairTool):
     def _read_note(self, result: Mapping[str, Any], query: Mapping[str, Any] | None) -> str:
         """How many files the check read, of how many, and without Undo why none is ticked."""
 
-        if not self._scope_files:
-            return with_gone("", self._missed)
         folder = bool(folder_of(query))
+        if result.get("missing_folder"):
+            return words.TAGS_MISSING_FOLDER(folder=folder_of(query))
+        if not self._scope_files:
+            whole = words.RELEASE_IDS_READ_FOLDER if folder else words.RELEASE_IDS_READ
+            return with_gone("" if result.get("cancelled") else whole(n=0), self._missed)
         if self._read_files < self._scope_files:
             part = words.RELEASE_IDS_READ_PART_FOLDER if folder else words.RELEASE_IDS_READ_PART
             said = part(read=self._read_files, n=self._scope_files)

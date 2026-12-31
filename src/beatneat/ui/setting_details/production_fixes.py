@@ -141,7 +141,7 @@ DETAILS: dict[str, SettingDetails] = {
                 'names" and evidence naming the conflict; Full Auto holds it on every route, '
                 "and research never settles the track as already correct. A file name of no "
                 'evidence ("Track 03", only digits) and generic folders (Music, CD1, a letter '
-                "range, and your Library container folders and intake folders) never count as a "
+                "range, and your library container folders and intake folders) never count as a "
                 "conflict.",
             ),
             choice(
@@ -352,7 +352,7 @@ DETAILS: dict[str, SettingDetails] = {
             "MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and "
             "Opus can hold both names. Other formats are not supported."
         ),
-        when_to_change="Turn it on if your player uses sort names to alphabetize your Library.",
+        when_to_change="Turn it on if your player uses sort names to alphabetize your library.",
         safety=(
             "A change of artist can remove that artist's old sort name, including one you "
             "entered. A spelling change keeps it. The preview shows the replacement or an "
@@ -412,7 +412,7 @@ DETAILS: dict[str, SettingDetails] = {
             "write's preview, backup, verification and Undo are unchanged."
         ),
         example=(
-            "Your Library already uses Alder Lane and the candidate says ALDER LANE. The "
+            "Your library already uses Alder Lane and the candidate says ALDER LANE. The "
             "Library's spelling keeps the approved credit consistent."
         ),
     ),

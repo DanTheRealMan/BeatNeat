@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QElapsedTimer, QObject, QTimer
 
 from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import TaskRunner
@@ -28,7 +28,7 @@ ACTIVITY: Final = "kodi_playlist_activity"
 _POLL_MS: Final = 1_000
 # A server that starts again answers within a minute; after that the page stops asking.
 _MISSED: Final = 60
-_WORKING: Final = frozenset({"queued", "running"})
+_WORKING: Final = frozenset({"queued", "running", "pausing", "cancelling"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +66,9 @@ class JobWatch(QObject):
         self._job: _Followed | None = None
         self._told = ""  # the state the card shows: a paused job is told once
         self._missed = 0
+        self._elapsed = QElapsedTimer()
+        self._last_answer = 0
+        self._line = ""
         self._runner = TaskRunner(page, asked=False)
         self._runner.succeeded.connect(self._read)
         self._runner.failed.connect(self._no_answer)
@@ -74,8 +77,16 @@ class JobWatch(QObject):
         self._timer.timeout.connect(self._ask)
 
     def follow(self, run_id: str) -> None:
+        self._runner.leave_read()
         self._job = _Followed(run_id, self._page.adapter, self._page._check_number)
         self._told, self._missed = "", 0
+        self._elapsed.start()
+        self._line, self._last_answer = "", 0
+        view = cast("ToolPageView", self._page._view)
+        view.done = False
+        view.following_check = self._job.check
+        view.shell.outcome.set_tone("neutral")
+        self._page._update()
         self._timer.start()
 
     def _current(self) -> _Followed | None:
@@ -87,7 +98,19 @@ class JobWatch(QObject):
 
     def _ask(self) -> None:
         job = self._current()
-        if job is None or self._runner.busy:
+        if job is None:
+            return
+        if not (self._told or self._page.busy or self._page.confirming):
+            elapsed = self._elapsed.elapsed() // 1000
+            if elapsed >= 2:
+                view = cast("ToolPageView", self._page._view)
+                card = view.shell.outcome
+                line = self._line if elapsed - self._last_answer < 3 else ""
+                text = f"{line or words.WORK_SERVER()} · {words.WORK_ELAPSED(n=elapsed)}"
+                card.message_label.setText(text)
+                card.message_label.keep_room()
+                card.setAccessibleName(text)
+        if self._runner.busy:
             return
         factory, told = self._page.service_factory, self._told
         self._runner.start(job.run_id, lambda _progress: job.look(factory(), told))
@@ -96,6 +119,10 @@ class JobWatch(QObject):
         self._missed += 1
         if self._missed >= _MISSED:
             self._timer.stop()
+            if self._current() is not None and not self._page.busy:
+                cast("ToolPageView", self._page._view).following_check = None
+                self._page._set_message(words.WORK_SERVER_LOST(), "neutral")
+                self._page._update()
 
     def _read(self, run_id: str, answer: object) -> None:
         job, run = self._current(), mapping(cast("Mapping[str, Any]", answer))
@@ -104,6 +131,12 @@ class JobWatch(QObject):
             return
         self._missed = 0
         if status in _WORKING:
+            self._last_answer = self._elapsed.elapsed() // 1000
+            progress = mapping(run.get("progress"))
+            describe = getattr(job.tool, "job_progress", None)
+            self._line = (
+                describe(progress) if callable(describe) else str(progress.get("line") or "")
+            )
             self._told = ""
             return
         page = self._page
@@ -113,9 +146,16 @@ class JobWatch(QObject):
         if status != "paused":
             self._job = None
             self._timer.stop()
-        end: JobEnd = job.tool.job_ended(page, run)
+        cancelled = status == "cancelled"
+        end: JobEnd = job_end(page, run) if cancelled else job.tool.job_ended(page, run)
         view = cast("ToolPageView", page._view)
+        view.following_check = None
+        view.done = end.tone == "ok" and status == "completed"
         view.shell.outcome.show_outcome(end.text, end.tone, end.ways)
+        if status == "completed" and page.whole_list:
+            page.refresh_after_change()
+        else:
+            page._update()
 
 
 def _all_done(run: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
@@ -132,6 +172,8 @@ def job_end(page: ToolRunPage, run: Mapping[str, Any]) -> JobEnd:
     own words first. Red only when something is left to look at."""
 
     activity = (words.SERVERS_OPEN_ACTIVITY(), lambda: page.open_requested.emit(ACTIVITY))
+    if run.get("status") == "cancelled":
+        return JobEnd(words.WORK_CANCELLED_CHANGE(), "neutral", (activity,))
     if run.get("status") == "paused":
         return JobEnd(words.SERVERS_JOB_PAUSED(), "neutral", (activity,))
     from beatneat.ui.tool_page_view import check_again_words

@@ -26,8 +26,6 @@ from beatneat.domain.duplicate_copies import compilation_series, is_various_arti
 
 FolderArtKind = Literal["plex_poster", "plex_background", "wmp_album_art"]
 FolderClassification = Literal["mixed_album", "single_album", "no_album_tags", "no_audio"]
-MAX_QUARANTINE_FOLDERS: Final = 256
-MAX_REPAIR_FOLDERS: Final = 256
 
 # Plex "Local Media Assets - Music": an album poster is album/cover/default/folder/poster.<ext>;
 # the legacy local-media agent also takes front/albumart/thumb. Backgrounds are art, backdrop,

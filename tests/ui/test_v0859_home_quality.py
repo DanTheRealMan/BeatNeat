@@ -321,7 +321,7 @@ def test_unfolding_refits_recent_activity_beside_the_card(qtbot: Any) -> None:
 
 def test_with_nothing_to_do_one_quiet_line_says_so(qtbot: Any) -> None:
     panel = _panel(qtbot)
-    panel.quality.set_snapshot("Snapshot today 9:10 AM")
+    panel.quality.set_snapshot("Statistics from today 9:10 AM")
     panel.set_checkup_line("0 findings · 3 h ago")
     panel.set_albums_line("Every album has a cover (2,431 albums)", counts=(0, 0, 2_431))
     panel.set_paths_line(None, checked=True)
@@ -333,7 +333,7 @@ def test_with_nothing_to_do_one_quiet_line_says_so(qtbot: Any) -> None:
     assert quality.needs() == ()
     assert quality.good() == GOOD_ORDER
     assert quality.empty.isVisible() and quality.empty_title.text() == "Nothing below needs you"
-    assert quality.empty_caption.text() == "Snapshot today 9:10 AM · check-up 3 h ago"
+    assert quality.empty_caption.text() == "Statistics from today 9:10 AM · check-up 3 h ago"
     assert quality.needs_count.text() == "0" and quality.needs_count.property("tone") == "none"
     assert quality.toggle.text() == "Show 8"
     assert not quality.snapshot_label.isVisible()  # the time is in the quiet line instead
@@ -418,8 +418,8 @@ def test_the_snapshot_time_sits_on_the_needs_you_heading(qtbot: Any) -> None:
     share = HealthShare("identified", "Identified", 64, 100, None)
     panel.set_health(HomeHealth(taken, 100, (share,), (("mp3", 100),), ()), taken="yesterday")
     assert panel.snapshot_label.isVisible()
-    assert panel.snapshot_label.text() == "Snapshot yesterday"
-    assert "statistics snapshot of yesterday" in panel.snapshot_label.toolTip()
+    assert panel.snapshot_label.text() == "Statistics from yesterday"
+    assert "statistics saved yesterday" in panel.snapshot_label.toolTip()
     assert not panel.note.isVisible()
     panel.set_health(None)
     assert panel.note.isVisible() and "could not be read" in panel.note.text()

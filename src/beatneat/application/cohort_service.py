@@ -5,12 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_filter
 from beatneat.db.repositories import InventoryRepository
 from beatneat.domain.cohort import AlbumCohort, CohortTrack, infer_album_cohorts
 from beatneat.domain.pipeline import MetadataState
-
-_MAX_INVENTORY_ROWS = 100_000
-_MAX_REVIEW_COHORT_SCOPE = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,8 +19,8 @@ class AlbumCohortScope:
 
     def __post_init__(self) -> None:
         ids = self.inventory_record_ids
-        if not isinstance(ids, tuple) or not 2 <= len(ids) <= _MAX_REVIEW_COHORT_SCOPE:
-            raise ValueError("Album cohort scope requires 2-500 inventory record IDs.")
+        if not isinstance(ids, tuple) or len(ids) < 2:
+            raise ValueError("Choose at least two tracks.")
         if any(
             isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in ids
         ):
@@ -42,7 +40,7 @@ class AlbumCohortAnalysis:
 
 
 class CollectionCohortService:
-    """Build immutable album proposals from a bounded inventory snapshot."""
+    """Build immutable album proposals from a streamed inventory snapshot."""
 
     def __init__(self, session_factory: SessionFactory, *, page_size: int = 1000) -> None:
         if (
@@ -65,27 +63,25 @@ class CollectionCohortService:
         tracks: list[CohortTrack] = []
         with self._session_factory() as session:
             repository = InventoryRepository(session)
-            count = repository.count()
-            if count > _MAX_INVENTORY_ROWS:
-                raise ValueError("Cohort inference accepts at most 100000 inventory rows per run.")
-            for offset in range(0, count, self._page_size):
-                for record in repository.list_page(limit=self._page_size, offset=offset):
-                    if record.metadata_state is not MetadataState.READ:
-                        continue
-                    tracks.append(
-                        CohortTrack(
-                            path=record.path,
-                            album_artist=record.album_artist,
-                            album=record.album,
-                            artist=record.artist,
-                            track_number=record.track_number,
-                            track_total=record.track_total,
-                            disc_number=record.disc_number,
-                            disc_total=record.disc_total,
-                            date=record.date,
-                            genre=record.genre,
-                        )
+            for record in repository.iter_cohort_inputs(
+                page_size=self._page_size, inventory_filter=library_filter(session)
+            ):
+                if record.metadata_state is not MetadataState.READ:
+                    continue
+                tracks.append(
+                    CohortTrack(
+                        path=record.path,
+                        album_artist=record.album_artist,
+                        album=record.album,
+                        artist=record.artist,
+                        track_number=record.track_number,
+                        track_total=record.track_total,
+                        disc_number=record.disc_number,
+                        disc_total=record.disc_total,
+                        date=record.date,
+                        genre=record.genre,
                     )
+                )
         return infer_album_cohorts(
             tuple(tracks),
             minimum_members=minimum_members,
@@ -99,7 +95,7 @@ class CollectionCohortService:
         minimum_members: int = 2,
         minimum_confidence: float = 0.6,
     ) -> AlbumCohortAnalysis:
-        """Infer only from one explicit, current, bounded inventory-ID scope."""
+        """Infer only from one explicit, current, inventory-ID scope."""
 
         with self._session_factory() as session:
             records = InventoryRepository(session).list_cohort_inputs(

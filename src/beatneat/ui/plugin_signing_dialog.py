@@ -54,6 +54,7 @@ from beatneat.application.plugin_signing import (
     preview_list,
     read_public_key,
 )
+from beatneat.ui.notices import show_notice
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.table_widgets import remember_table_layout
 from beatneat.ui.thread_lifetime import release_worker, start_worker
@@ -440,12 +441,13 @@ class ReviewerSigningRow:
         return self._keys
 
     def _refused(self, title: str, exc: Exception) -> None:
-        QMessageBox.warning(self.actions, title, str(exc))
+        show_notice("warning", self.actions, title, str(exc))
 
     def _show_public(self, title: str, public: PublicKey, saved: Path | None = None) -> None:
         document = public.document()
         where = f"\n\nSaved to {saved}." if saved is not None else ""
-        QMessageBox.information(
+        show_notice(
+            "information",
             self.actions,
             title,
             f"Reviewer key {public.key_id}.\n\nTo pin it in the release, add this line to "
@@ -453,7 +455,8 @@ class ReviewerSigningRow:
         )
 
     def create_key(self) -> PublicKey | None:
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self.actions,
             "Create the reviewer key",
             CREATE_QUESTION,

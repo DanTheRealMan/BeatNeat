@@ -60,7 +60,7 @@
   - [Eliminar archivos](user-guide/scanning-and-the-library.md#delete-files)
   - [Exportar un informe o una lista de reproducción](user-guide/scanning-and-the-library.md#export-a-report-or-playlist)
   - [Formatos compatibles](user-guide/scanning-and-the-library.md#supported-formats)
-  - [La comprobación de integridad](user-guide/scanning-and-the-library.md#the-integrity-audit)
+  - [La comprobación de integridad](user-guide/scanning-and-the-library.md#the-integrity-check)
   - [Reparar una última trama truncada](user-guide/scanning-and-the-library.md#repairing-a-truncated-final-frame)
   - [Archivos cuyo contenido no coincide con el nombre](user-guide/scanning-and-the-library.md#files-whose-content-does-not-match-their-name)
   - [Archivos de audio que la biblioteca no lee](user-guide/scanning-and-the-library.md#audio-files-the-library-does-not-read)

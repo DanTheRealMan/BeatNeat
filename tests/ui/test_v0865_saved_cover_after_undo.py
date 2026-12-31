@@ -50,10 +50,15 @@ def test_the_row_and_the_status_line_say_the_cover_is_kept(
         ),
         timeout=10_000,
     )
-    assert _state(window, song) == "Undone · Cover kept"
+    row = window.review_queue_controller.review_item_at_row(_row_of(window, song))
+    assert row.apply_undone and row.undone_at is not None
+    undone_at = f"{row.undone_at.astimezone():%H:%M}"
+    assert _state(window, song) == f"Undone at {undone_at} · Cover kept"
     _select(window, (_row_of(window, song),))
     status = window.review_page.cover_art_metadata_status
     qtbot.waitUntil(lambda: status.text() == kept_after_undo_sentence(), timeout=10_000)
+    assert window.review_selection.artwork_candidate is None
+    assert not row.saved_cover
     assert _embedded(song) != _ONE_PIXEL_PNG
 
     announced: list[tuple[str, str]] = []

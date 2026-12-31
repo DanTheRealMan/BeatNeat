@@ -33,7 +33,7 @@ from sqlalchemy import and_, column, func, or_, select, table, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
-from beatneat.db.inventory_scope import scope_expressions
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.left_out_files import (
     LeftOutFiles,
     left_out_files,
@@ -41,10 +41,7 @@ from beatneat.db.left_out_files import (
     left_out_sql,
 )
 from beatneat.db.models import InventoryRecordModel
-from beatneat.db.repositories import RootRepository
 from beatneat.domain.cover_facts import FACTS_VERSION, PictureFact, summarize_pictures
-from beatneat.domain.library import InventoryFilter
-from beatneat.domain.scope import ScanRoot
 
 # Above this many distinct record ids the facts are read in one pass over the table (and the
 # ids picked in memory) instead of bounded IN chunks.
@@ -90,26 +87,19 @@ class AlbumCoverSummary:
 # 0.8.15: a record whose inspection failed (status ``error``: for example a zero-filled
 # file whose audio and tag are gone) has no picture to read; the cover facts leave it out, as
 # the duplicates audit does, so the coverage never waits for it and no read selects it again.
-FACTS_EXCLUDED_STATUSES: Final = ("error",)
+# 0.9.10: nor from one the last scan did not find there (``missing``): it is out of reach, and is
+# counted as that.
+FACTS_EXCLUDED_STATUSES: Final = ("error", "missing")
 # The facts of a file whose tag or picture could not be read (``domain/cover_facts``).
 UNREADABLE_STATUSES: Final = ("tag_unreadable", "picture_unreadable")
 
 
 def library_scope(session: Session) -> list[ColumnElement[bool]]:
-    """The cover facts' scope over ``inventory_records``: the saved roots (every available row
-    when none is saved), available and not hidden, as ``library.albums.list`` reads it, without
-    the records whose inspection failed (``FACTS_EXCLUDED_STATUSES``, 0.8.15)."""
+    """The cover facts' scope over ``inventory_records``: ``db/inventory_scope.library_files``
+    without the records whose inspection failed (``FACTS_EXCLUDED_STATUSES``, 0.8.15)."""
 
-    roots = tuple(
-        ScanRoot(root.path, recursive=root.recursive)
-        for root in RootRepository(session).list_roots()
-    )
     return [
-        *scope_expressions(
-            InventoryFilter(
-                scope_roots=roots, scope_required=bool(roots), include_unavailable=False
-            )
-        ),
+        *library_files(session),
         InventoryRecordModel.status.not_in(FACTS_EXCLUDED_STATUSES),
     ]
 

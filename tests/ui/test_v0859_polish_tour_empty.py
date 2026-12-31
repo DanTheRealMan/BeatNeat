@@ -110,7 +110,10 @@ def test_home_takes_the_tour_again_and_offers_to_resume(qtbot: Any, window: Main
     button.click()
     assert tour.running and tour.current_step is not None
     assert tour.current_step.key == "navigation"
+    assert tour.total <= 7
     tour.next()
+    stopped_at = tour.current_step
+    assert stopped_at is not None and stopped_at.key == "library-counts"
     tour.skip()
 
     # A stopped tour: Home offers to resume, as Help's Take the tour again does.
@@ -118,7 +121,8 @@ def test_home_takes_the_tour_again_and_offers_to_resume(qtbot: Any, window: Main
     button.click()
     assert tour.offer_visible and not tour.running
     tour.offer.findChild(QPushButton, "tourResumeButton").click()
-    assert tour.current_step is not None and tour.current_step.key == "home"
+    assert tour.current_step == stopped_at
+    assert tour.total <= 7
     tour.skip()
 
 
@@ -248,8 +252,10 @@ def test_the_inbox_offers_to_choose_intake_folders(qtbot: Any) -> None:
     qtbot.waitUntil(view.empty_state.showing)
 
     state = view.empty_state.state
-    assert state.heading() == "No intake files yet"
+    assert state.heading() == "No intake results yet"
     assert "Choose intake folders in Settings" in state.message()
+    assert "server" in state.message()
+    assert "Refresh" in state.message()
     assert state.action.text() == "Choose intake folders"
     state.action.click()
     assert opened == ["settings"]
@@ -655,7 +661,7 @@ def test_one_files_undo_confirmation_says_what_comes_back() -> None:
         )
         spec = tool_undo_spec(entry)
         assert spec.button_label == label and spec.kind == "write"
-        assert "managed recovery" in spec.summary
+        assert "recovery folder" in spec.summary
 
 
 # -- 4. Duplicates' Step through keys -------------------------------------------------------
@@ -669,10 +675,10 @@ def test_step_through_uses_reviews_keys_for_the_same_actions() -> None:
     assert pairs["U"] == pairs["Ctrl+Z"] == "undo"
     assert pairs["K"] == "k_key"
     assert pairs["1"] == "1" and pairs["9"] == "9"
-    # Help's Duplicates topic lists them.
-    hints = {spec.keys: spec.action for spec in TOPIC_KEYS["duplicates"]}
-    for key in STEP_KEYS:
-        assert hints[key.keys] == key.action
+    # Help's Duplicates topic lists them. 0.9.10: some keys do the like in Look-alikes, too.
+    listed = {(spec.keys, spec.action) for spec in TOPIC_KEYS["duplicates"]}
+    assert {(key.keys, key.action) for key in STEP_KEYS} <= listed
+    hints = {key.keys: key.action for key in STEP_KEYS}
     assert "next group" in hints[("J",)] and "previous group" in hints[("P",)]
     # The K key setting's informational says Step through follows it.
     assert "Step through" in SETTING_DETAILS["review_k_key"].interactions

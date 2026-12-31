@@ -15,7 +15,6 @@ def test_album_cohort_scope_accepts_two_and_five_hundred_unique_ids() -> None:
     [
         (),
         (1,),
-        tuple(range(1, 502)),
         (1, 1),
         (True, 2),
         (0, 2),

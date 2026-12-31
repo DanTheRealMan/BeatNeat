@@ -94,7 +94,7 @@ Les invites en texte simple proposent les mêmes choix.
    d’octets du modèle déjà téléchargés et le temps restant estimé. Un arrêt abandonne le
    téléchargement inachevé de Whisper et conserve les modèles existants. L’installation du module
    d’analyse de l’ambiance télécharge et vérifie les [versions précises des modèles](user-guide/tools.md#set-up-local-mood-analysis).
-   Pendant le téléchargement d’un modèle d’ambiance, **Suspendre le téléchargement**
+   Pendant le téléchargement d’un modèle d’ambiance, **Mettre le téléchargement en pause**
    enregistre les octets que le programme peut vérifier. **Reprendre le téléchargement**
    affiche le nombre d’octets et le pourcentage, puis une estimation du temps restant dès que
    de nouveaux octets arrivent. **Arrêter et annuler les modifications**

@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Final, Protocol
 
-from PySide6.QtCore import QCoreApplication, QObject, QSize, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QSignalBlocker, QSize, Signal
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from beatneat.messages import Message, current_catalog, using_catalog
@@ -184,6 +184,7 @@ class RelationExplorerView(QWidget):
     """One relationship view as a Genre explorer view (see the module)."""
 
     selection_changed = Signal(object)
+    picks_invalidated = Signal(object)
     activated = Signal(object)
 
     def __init__(
@@ -202,6 +203,7 @@ class RelationExplorerView(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.view = self.panel.view
+        self.view.picks_invalidated.connect(self.picks_invalidated)
         self.panel.selection_changed.connect(self.selection_changed)
         self.panel.activated.connect(self.activated)
         self._loader = loader or shared_loader()
@@ -210,6 +212,16 @@ class RelationExplorerView(QWidget):
         self._wanted: tuple[int, str] | None = None
         # 0.8.64: why the wanted figures could not be read ("" when they could, or still read).
         self._problem = ""
+
+    def sync_selection(self, keys: list[tuple[str, ...]]) -> None:
+        """Show the last remaining pick in this view without sending another toggle."""
+        key = next(
+            (k[2] for k in reversed(keys) if k[:2] == ("external", self.name)),
+            None,
+        )
+        if self.view.selected_key() != key:
+            with QSignalBlocker(self):
+                self.view.select_key(key)
 
     # The explorer's Table button shows the panel's own table (its figures: the shown range's).
     def show_own_table(self, shown: bool) -> None:

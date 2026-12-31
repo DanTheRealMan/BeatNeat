@@ -51,7 +51,7 @@ credentials, ceilings, timeouts and governing settings is in
 | [MusicBrainz](#musicbrainz) | recordings, releases, release groups, dates, credits, genres; editions and links for artwork | none | 1 (a mirror: 1-50) | MusicBrainz requests per second (`musicbrainz_requests_per_second`, 1.0); a mirror: `musicbrainz_mirror_requests_per_second` (10) |
 | Wikidata ([original-album research](#structured-original-album-research)) | structured original-album statements; representative cover images | none | 1 | Requests per second (`provider_requests_per_second`, 1.0) |
 | Wikidata ([Review release evidence](#wikidata-release-evidence)) | structured release type, title and sourced performer statements | none | 1 shared | Requests per second (`provider_requests_per_second`, 1.0) |
-| [Apple public catalog](#apple-public-catalog) (iTunes) | original-album search, album artwork | none | 2 | Apple requests per second (`itunes_requests_per_second`, 2.0) |
+| [Apple public catalog](#apple-public-catalog) (iTunes) | original-album search, album artwork | none | 2 | Apple requests per second (`itunes_requests_per_second`, 0.3) |
 | Deezer ([album-art sources](#additional-album-art-sources)) | album artwork, representative covers | none | 2 | Deezer requests per second (`deezer_requests_per_second`, 2.0) |
 | [Cover Art Archive](#cover-art-archive) | release and release-group covers | none | 1 | Requests per second (`provider_requests_per_second`, 1.0) |
 | [Discogs](#discogs) | exact linked-release artwork (no token); keyword artwork searches, master search and release proof (token) | personal access token for the searches | 1 with a token, 0.4 without | Requests per second (`provider_requests_per_second`, 1.0) |
@@ -559,6 +559,9 @@ The credential-free first wave also queries Deezer.
   candidate label.
 - Image bytes are restricted to Deezer's cover CDN and keep the same download, decode, dimension
   and immutable-selection safeguards as every other source.
+- **Ask Deezer** (`deezer_enabled`, on by default) turns every Deezer request off, images included.
+- If Deezer refuses everything for 7 days, searches [go on without
+  it](business-logic/operations-providers-and-performance.md#provider-rates-0769).
 
 ### Optional keyed sources
 
@@ -761,7 +764,7 @@ suggestion counts as corroborated only when two independent sources agree on it.
 | Internet Archive's Live Music Archive (`providers/internet_archive.py`) | `research_live_music_archive` | artist and show date | 1/s, cached | the show (date, venue) and the matching track |
 | Every fingerprint match's releases (stored AcoustID results, MusicBrainz lookups) | `research_fingerprint_release_evidence` | recording ids (to MusicBrainz or the mirror) | MusicBrainz's rate | the earliest official album among them |
 | A backup copy's tags | `research_backup_tags` | nothing (read from `genre_restore_mirror_roots`) | none | the copy's title, artist, album and year |
-| LRCLIB lyrics (`providers/lrclib.py`) with the speech add-on | `research_lyrics_evidence` | the transcript's words and candidate names, never audio | 0.75/s | candidates whose lyrics match the words sung |
+| LRCLIB lyrics (`providers/lrclib.py`) with the speech add-on | `research_lyrics_evidence` | the candidate's artist, title and length; the words are compared on this computer | 0.75/s | candidates whose lyrics match the words sung |
 | Stored AI answers (0.8.37 part AI; [AI evidence](#ai-evidence-the-research-report-and-cover-reading)) | `ai_evidence_in_research` | nothing (read from the database) | none | the AI research report's lead when it cites a source its search returned (an uncited one is never added), and the album and artist the cover reading found |
 
 Deezer is never asked to identify a song, because of Deezer's terms:

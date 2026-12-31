@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QLabel, QStyle, QWidget
 from tests.ui.test_v08xw_review_why_panel import _library, _select, _window
 
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.ui import design_system
 from beatneat.ui.review_fields_controller import (
     KEEP_COLUMN,
@@ -173,6 +174,9 @@ def test_adjacent_click_paints_only_changed_rows(
     click(1)
     qtbot.waitUntil(lambda: any(row == 1 for row, _ in painted))
     qtbot.wait(30)
+    # A pending window update can coalesce with the next click's dirty rows.
+    # Finish setup paints before counting every paint caused by click(2).
+    QCoreApplication.sendPostedEvents(window, QEvent.Type.UpdateRequest)
     painted.clear()
     bodies.clear()
 
@@ -332,9 +336,16 @@ def test_select_all_finishes_input_before_painting_queue(
         QTest.keyClick(checkbox, Qt.Key.Key_Space)
     else:
         QTest.mouseClick(checkbox, Qt.MouseButton.LeftButton, pos=checkbox.rect().center())
-    total = page.review_model.rowCount()
-    assert window.review_selection_controller.selected_count() == total
-    assert checkbox.checkState() == Qt.CheckState.Checked
+    # Tick all leaves the two proposals with warnings for individual review.
+    expected = {
+        row
+        for row in range(page.review_model.rowCount())
+        if not approval_warnings(window.review_queue_controller.review_item_at_row(row))
+    }
+    assert len(expected) == 2
+    assert {index.row() for index in table.selectionModel().selectedRows()} == expected
+    assert window.review_selection_controller.selected_count() == len(expected)
+    assert checkbox.checkState() == Qt.CheckState.PartiallyChecked
     assert checkbox.hasFocus()
     assert observed == []
-    qtbot.waitUntil(lambda: bool(observed) and observed[-1] == total)
+    qtbot.waitUntil(lambda: bool(observed) and observed[-1] == len(expected))

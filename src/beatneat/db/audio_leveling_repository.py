@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from typing import Final
 from uuid import uuid4
 
 from sqlalchemy import text
 
+from beatneat.audio.loudness import LoudnessMeasurement
 from beatneat.db.engine import SessionFactory
 
 _PREVIEW_TTL: Final = timedelta(hours=1)
@@ -31,18 +34,145 @@ class AudioLevelingStore:
     def __init__(self, sessions: SessionFactory) -> None:
         self._sessions = sessions
 
-    def measurements(self, run_id: str) -> dict[str, str]:
+    def measurements(self, run_id: str, sources: Sequence[str]) -> dict[str, str]:
         with self._sessions() as session:
             rows = session.execute(
                 text(
                     "SELECT source_path, measurement_document FROM audio_leveling_measurements "
-                    "WHERE run_id = :run ORDER BY source_path"
+                    "WHERE run_id = :run AND source_path IN (SELECT value FROM json_each(:keys))"
                 ),
-                {"run": run_id},
+                {"run": run_id, "keys": json.dumps(list(sources))},
             )
             return {str(path): str(document) for path, document in rows}
 
+    def sources_match(self, run_id: str, expected: set[str]) -> bool:
+        """Compare every checkpoint key without opening the measurement documents."""
+        with self._sessions() as session:
+            keys = session.scalars(
+                text("SELECT source_path FROM audio_leveling_measurements WHERE run_id = :run"),
+                {"run": run_id},
+            )
+            return all(key in expected for key in keys) and session.scalar(
+                text("SELECT count(*) FROM audio_leveling_measurements WHERE run_id = :run"),
+                {"run": run_id},
+            ) == len(expected)
+
+    def readings(
+        self,
+        run_id: str,
+        *,
+        sources: Sequence[str] | None = None,
+        summary: bool = False,
+        offset: int = 0,
+        limit: int | None = None,
+    ) -> Iterator[tuple[str, str]]:
+        """Stream a page or bounded batches of exact keys. Never fetch all blocks at once."""
+        column = (
+            "json_replace(measurement_document, '$.loudness.blocks', json('[]'))"
+            if summary
+            else "measurement_document"
+        )
+        query = (
+            # The projection above is one of two literals, never user-supplied SQL.
+            "SELECT source_path, "  # nosec B608
+            + column
+            + " FROM audio_leveling_measurements WHERE run_id = :run "
+        )
+        with self._sessions() as session:
+            if sources is None:
+                rows = session.execute(
+                    text(query + "ORDER BY source_path LIMIT :limit OFFSET :offset"),
+                    {"run": run_id, "limit": -1 if limit is None else limit, "offset": offset},
+                )
+                for path, document in rows:
+                    yield str(path), str(document)
+                return
+            statement = text(
+                query
+                + "AND source_path IN (SELECT value FROM json_each(:keys)) ORDER BY source_path"  # nosec B608
+            )
+            for start in range(0, len(sources), 256):
+                rows = session.execute(
+                    statement, {"run": run_id, "keys": json.dumps(sources[start : start + 256])}
+                )
+                for path, document in rows:
+                    yield str(path), str(document)
+
+    def levels(self, run_id: str, *, after: int = 0) -> tuple[int, list[float]]:
+        """How loud the tracks are that were measured since the row ``after``, and the last row.
+        A measurement saved before 0.9.10 has no such number."""
+
+        with self._sessions() as session:
+            rows = session.execute(
+                text(
+                    "SELECT rowid, json_extract(measurement_document, '$.integrated_lufs') "
+                    "FROM audio_leveling_measurements WHERE run_id = :run AND rowid > :after "
+                    "ORDER BY rowid"
+                ),
+                {"run": run_id, "after": after},
+            ).all()
+        last = int(rows[-1][0]) if rows else after
+        return last, [float(level) for _row, level in rows if level is not None]
+
+    def histograms(self, run_id: str, sources: Sequence[str]) -> list[LoudnessMeasurement]:
+        """The full loudness of these tracks, for the one gain of their album."""
+
+        found = []
+        with self._sessions() as session:
+            for source in sources:
+                document = session.execute(
+                    text(
+                        "SELECT json_extract(measurement_document, '$.loudness') "
+                        "FROM audio_leveling_measurements "
+                        "WHERE run_id = :run AND source_path = :source"
+                    ),
+                    {"run": run_id, "source": source},
+                ).scalar_one_or_none()
+                if document is None:
+                    continue
+                loudness = json.loads(document)
+                found.append(
+                    LoudnessMeasurement(
+                        tuple((int(level), int(count)) for level, count in loudness["blocks"]),
+                        float(loudness["peak"]),
+                    )
+                )
+        return found
+
+    def library_files(
+        self, run_id: str, sources: Sequence[str] | None = None
+    ) -> dict[str, tuple[int, int]]:
+        """The size and modification time of each measured file as the Library knows it now. A
+        file that is gone is left out."""
+
+        with self._sessions() as session:
+            query = (
+                "SELECT m.source_path, r.size_bytes, r.modified_time_ns "
+                "FROM audio_leveling_measurements AS m "
+                "JOIN inventory_records AS r ON r.normalized_path = m.source_path "
+                "WHERE m.run_id = :run AND r.status <> 'unavailable'"
+            )
+            if sources is None:
+                rows = session.execute(text(query), {"run": run_id})
+                return {str(path): (int(size), int(modified)) for path, size, modified in rows}
+            # Fixed query and suffix; paths are bound as the JSON parameter, not SQL.
+            statement = text(
+                query + " AND m.source_path IN (SELECT value FROM json_each(:keys))"  # nosec B608
+            )
+            found: dict[str, tuple[int, int]] = {}
+            for start in range(0, len(sources), 256):
+                rows = session.execute(
+                    statement, {"run": run_id, "keys": json.dumps(sources[start : start + 256])}
+                )
+                found.update(
+                    (str(path), (int(size), int(modified))) for path, size, modified in rows
+                )
+            return found
+
     def save_measurement(self, run_id: str, source: str, document: str) -> None:
+        self.save_measurements(run_id, {source: document})
+
+    def save_measurements(self, run_id: str, documents: dict[str, str]) -> None:
         with self._sessions.begin() as session:
             session.execute(
                 text(
@@ -50,11 +180,14 @@ class AudioLevelingStore:
                     "(run_id, source_path, measurement_document) VALUES (:run, :source, :doc) "
                     "ON CONFLICT(run_id, source_path) DO NOTHING"
                 ),
-                {"run": run_id, "source": source, "doc": document},
+                [{"run": run_id, "source": key, "doc": doc} for key, doc in documents.items()],
             )
 
     def retain_plan(self, document: str) -> str:
-        confirmation = uuid4().hex + uuid4().hex
+        # Preserve the exact ordered document, including unknown fields. Two identical
+        # previews remain independently single-use.
+        document = json.dumps([uuid4().hex, document], ensure_ascii=False)
+        confirmation = sha256(document.encode()).hexdigest()
         now = datetime.now(UTC)
         with self._sessions.begin() as session:
             session.execute(
@@ -93,9 +226,19 @@ class AudioLevelingStore:
                     ),
                     {"id": confirmation, "cutoff": cutoff, "run": run_id},
                 ).scalar_one_or_none()
-        if document is None:
-            raise ValueError("The leveling preview expired or was already used. Preview again.")
-        return str(document)
+            if document is None or sha256(document.encode()).hexdigest() != confirmation:
+                raise ValueError("The leveling preview expired or was already used. Preview again.")
+            return str(json.loads(document)[1])
+
+    def claimed_by(self, confirmation: str) -> str | None:
+        """The run that took this plan, or None."""
+
+        with self._sessions() as session:
+            run = session.execute(
+                text("SELECT claimed_run FROM audio_leveling_plans WHERE confirmation_id = :id"),
+                {"id": confirmation},
+            ).scalar_one_or_none()
+        return None if run is None else str(run)
 
     def album_batch(self, album_id: str) -> LevelingAlbumBatch | None:
         with self._sessions() as session:

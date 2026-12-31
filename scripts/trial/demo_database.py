@@ -12,6 +12,7 @@ import contextlib
 import json
 import os
 import shutil
+import sys
 import traceback
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -122,21 +123,31 @@ class Seeder:
         result = self.service.scan(roots=[self.music])
         self.progress(f"{result['files_seen']} files scanned")
 
-    def fingerprint(self) -> None:
+    def fingerprint(self, *, index: bool = True) -> None:
         """The songs' real fingerprints (fpcalc), and which made-up recording each one is."""
 
         from beatneat.application.fingerprint_service import FingerprintService
         from beatneat.audio.fingerprint import ChromaprintAdapter
 
-        prints = FingerprintService(self.service.session_factory, ChromaprintAdapter())
+        reader = ChromaprintAdapter()
+        prints = FingerprintService(self.service.session_factory, reader) if index else None
         known: dict[str, str] = {}
+        research: set[str] = set()
         for song in workshop.ALL_FILES:
             if song.kind or song.note == "damaged":
                 continue
-            result = prints.fingerprint_file(self.path(song))
-            if song.known is not None and song.note != "research":
+            result = (
+                prints.fingerprint_file(self.path(song))
+                if prints
+                else reader.fingerprint(self.path(song))
+            )
+            if song.note == "research":
+                research.add(result.fingerprint)
+            elif song.known is not None:
                 album = demo_music.BY_KEY[song.known[0]]
                 known[result.fingerprint] = album.recording_id(song.known[1])
+        if research.intersection(known):
+            raise ValueError("A research example shares a fingerprint with a known recording.")
         path = servers.folder_of(self.data) / answers.FINGERPRINTS
         path.write_text(json.dumps(known), encoding="utf-8", newline="\n")
         self.progress(f"{len(known)} songs known to the made-up AcoustID")
@@ -473,6 +484,30 @@ class Seeder:
                 self.path(song).unlink()
         self.scan()
 
+    def first_start(self) -> None:
+        """Make local answers without creating a single inventory row or a scan root."""
+        from beatneat.config import AppPaths, UserSettings
+        from beatneat.db.engine import create_database, create_session_factory
+        from beatneat.db.settings_repository import UserSettingsRepository
+        from beatneat.db.ui_state_repository import FirstStartRepository
+
+        engine = create_database(AppPaths.from_platform().database_path)
+        try:
+            with create_session_factory(engine).begin() as session:
+                UserSettingsRepository(session).save(
+                    UserSettings(
+                        update_check_schedule="on_request",
+                        backup_directory=str(recovery_folder(self.data)),
+                        acoustid_credential_ref=demo_keys.reference(demo_keys.ACOUSTID),
+                    )
+                )
+                FirstStartRepository(session).expect()
+        finally:
+            engine.dispose()
+        servers.folder_of(self.data).mkdir(parents=True, exist_ok=True)
+        self.fingerprint(index=False)
+        servers.Servers(self.music, servers.folder_of(self.data)).set_up({})
+
     def seed(self) -> None:
         self.open()
         try:
@@ -509,9 +544,10 @@ CHECKED_EARLIER: Final = "The Brass Tortoise/Slow Parade"
 MATCHED: Final = "The Velvet Anchors/Undertow"
 # Looked up and waiting in Review (the first also tells the artist's name in another alphabet).
 COVER_WAITING: Final = "Old player/Juniper Vale - Glasshouse"
-# The third has no genre of its own, but MusicBrainz knows one.
+# Both spellings need file-by-file evidence. The last album has no genre of its own.
 IDENTIFIED: Final = (
     "Vera Luneva/Winter Garden",
+    "Vera Luneva/Paper Boats",
     COVER_WAITING,
     "Saltmarsh Choir/Evensong for Gulls",
 )
@@ -526,7 +562,10 @@ def main() -> int:
             with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
                 make_library(music_folder(data), sounds_folder(data))
                 make_backup(music_folder(data), backup_folder(data), sounds_folder(data))
-                Seeder(data).seed()
+                if "--empty" in sys.argv:
+                    Seeder(data).first_start()
+                else:
+                    Seeder(data).seed()
                 shutil.rmtree(sounds_folder(data))
         except Exception:
             traceback.print_exc(file=log)

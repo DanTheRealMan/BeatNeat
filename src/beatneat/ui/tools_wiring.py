@@ -24,15 +24,10 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.navigation_places import restore_place
 from beatneat.ui.plugin_run_dialog import PluginRunWiring
 from beatneat.ui.service_task import TaskRunner
-from beatneat.ui.tool_adapters_audio_repairs import (
-    MAX_AUDIO_TOOL_TRACKS,
-    AudioIntegrityTool,
-    AudioRepairTool,
-)
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
-from beatneat.ui.tool_catalog import TOOLS_BY_KEY, resolve_tool
+from beatneat.ui.tool_catalog import ADAPTERS, resolve_tool
 from beatneat.ui.tool_server_service import ToolWriteRoute
-from beatneat.ui.tools_open_audio import AUDIO_OPENERS
+from beatneat.ui.tools_open_audio import AUDIO_OPENERS, SCOPED_AUDIO_TOOLS
 from beatneat.ui.tools_open_plex import PLEX_OPENERS
 from beatneat.ui.tools_open_tags import TAG_OPENERS
 from beatneat.ui.tools_workspace import ToolsCallbacks, ToolsWorkspace
@@ -53,15 +48,10 @@ if TYPE_CHECKING:
     from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
     from beatneat.ui.plex_sync_form import PlexSyncForm
     from beatneat.ui.tool_form_page import ToolFormPage
-    from beatneat.ui.tool_run import ToolAdapter
     from beatneat.ui.tool_server_service import ToolService
     from beatneat.ui.tool_shell import ToolShell
     from beatneat.ui.writer_lease_controller import WriterLeaseController
 
-
-_SCOPED_AUDIO_TOOLS: Final = frozenset(
-    {"integrity", "final_frames", "duration_header", "flac_rebuild", "mp4_container"}
-)
 
 # 0.9.7: Fingerprint look-alikes, Read cover facts, Loudness tags, Check matched tracks against
 # MusicBrainz and Research used to refuse to open while another program wrote (a status-bar line
@@ -70,7 +60,9 @@ _SCOPED_AUDIO_TOOLS: Final = frozenset(
 
 
 # What each key of Tools opens when it is not on the shared tool page (0.9.9: one file a group).
-OPENERS: Final[dict[str, Callable[[ToolsWiring], object]]] = {
+# 0.9.10: a tool that a retired key opens with filters (``TOOL_ALIASES``) takes ``filters``, and
+# one that Library > More opens takes ``origin`` (the workspace Back returns to).
+OPENERS: Final[dict[str, Callable[..., object]]] = {
     **PLEX_OPENERS,
     **TAG_OPENERS,
     **AUDIO_OPENERS,
@@ -161,7 +153,7 @@ class ToolsWiring(WindowController):
                 else {}
             )
             groups = (
-                int(comparison["matching"])
+                int(comparison.get("summary", {}).get("removable_groups", comparison["matching"]))
                 if comparison.get("compared")
                 else DuplicateAnalysisService.for_settings(
                     factory, window._user_settings
@@ -318,6 +310,14 @@ class ToolsWiring(WindowController):
 
     _loudness_dialog: LoudnessDialog | None = None
 
+    def find_tool(self) -> None:
+        """Ctrl+K from anywhere in the window: the Tools list with the keys in its search."""
+
+        navigation = self._window.navigation
+        navigation.setCurrentRow(Workspace.TOOLS)
+        if navigation.currentRow() == Workspace.TOOLS:  # else Settings kept its page
+            self._window.tools_workspace.find_tool()
+
     def show_genres_page(self) -> GenresPage:
         return tools_open_tags.show_genres_page(self)
 
@@ -440,6 +440,78 @@ class ToolsWiring(WindowController):
         """Show a view of the window, as Back and Forward do: it starts and changes nothing."""
 
         restore_place(self._window, place, self._window.navigation.setCurrentRow)
+        paths = place.value("paths")
+        if place.workspace == Workspace.REVIEW and isinstance(paths, tuple) and paths:
+            queue = self._window.review_queue_controller
+            queue.show_research(
+                tuple(Path(path) for path in paths), state=str(place.value("state"))
+            )
+            queue.reload_review_queue_in_background()
+
+    def tool_origin(self) -> tuple[str, Callable[[], None]] | None:
+        navigation = self._window.navigation
+        current = navigation.currentRow()
+        if current < 0 or current == Workspace.TOOLS:
+            return None
+        return navigation.item(current).text(), lambda: navigation.setCurrentRow(current)
+
+    def open_for_files(self, key: str, paths: tuple[Path, ...]) -> None:
+        """0.9.10: a tool's detail pane leads on to another tool for these files."""
+
+        from beatneat.ui.selection_tools import FILE_AUDITS, for_tracks
+
+        if not paths:
+            return
+        window = self._window
+        origin = Workspace(window.navigation.currentRow())
+        back = self.tool_origin()
+        if key in FILE_AUDITS:
+            window.navigation.setCurrentRow(Workspace.TOOLS)
+            window.lazy_pages.ensure(Workspace.TOOLS)
+            window.tools_workspace.open_tool(
+                key,
+                adapter=for_tracks(ADAPTERS[key], paths),
+                origin=back,
+                filters={"target": "selected"},
+            )
+        elif key == "plex_sync":
+            tools_open_plex.open_plex_sync_scope(self, paths=paths)
+        elif key == "plex_playlists":
+            self.open_plex_playlists(paths=paths)
+        elif key == "plex_sidecars" and len(paths) == 1:
+            self.open_plex_sidecars_for_track(paths[0], origin=origin)
+        elif key == "research":
+            window.identification_controller.open_research_for_paths(paths, start=False)
+        elif key == "cover_only":
+            window.reviewer_decisions_controller.open_cover_tool(paths=paths, origin=origin)
+        elif key == "cover_facts":
+            window.open_cover_facts_dialog(named=paths)
+        elif key == "genres":
+            window.lazy_pages.ensure(Workspace.TOOLS)
+            window.navigation.setCurrentRow(Workspace.TOOLS)
+            window.tools_workspace.show_genres(origin=back).open_selection(paths)
+        elif key == "musicbrainz_recheck":
+            tools_open_tags.open_musicbrainz_recheck(self, named=paths)
+        elif key == "look_alikes":
+            window.look_alikes_controller.open_tool(named=paths)
+        elif key == "integrity":
+            window.open_integrity_check(named=paths)
+        elif key == "decode_verify":
+            window.shell.open_decode_verify(named=paths)
+        elif key == "audio_leveling":
+            tools_open_audio.open_audio_leveling(self, named=paths)
+        elif key == "audio_trim":
+            tools_open_audio.open_audio_trim(self, named=paths)
+        elif key == "tempo_key":
+            tools_open_audio.open_tempo_key(self, named=paths)
+        elif key == "mood":
+            tools_open_audio.open_mood(self, named=paths)
+        elif key == "repair_files":
+            self._open_scoped_audio_tool(
+                key, origin=back, filters={"scope": "selected", "integrity_paths": paths}
+            )
+        elif key == "lossless":
+            tools_open_audio.open_format_conversion(self, origin, named=paths)
 
     def open_duplicate_copies_tool(self) -> None:
         """Open Duplicates from the Library shortcut or Tools."""
@@ -541,6 +613,10 @@ class ToolsWiring(WindowController):
                 stop_playback=self._window._stop_playback,
                 show_in_library=self.show_trim_copies,
                 open_place=self.open_place,
+                open_for_files=self.open_for_files,
+                selected_files=lambda: (
+                    self._window.library_actions_controller.selected_inventory_paths()
+                ),
                 review_past_removals=lambda: self._window.shell.open_duplicate_swaps(),
                 register_job=self._window.register_tool_job,
                 make_folder_art=lambda: FolderArtworkTool(
@@ -577,6 +653,9 @@ class ToolsWiring(WindowController):
         # 0.8.34 (part SB): a group or the five-step page built after the page gets what every
         # page's widgets get (icons, hover help, the row height), and the page its track menu.
         workspace.widgets_built.connect(self._tools_widgets_built)
+        workspace.list_page.selection_count = lambda: (
+            self._window.library_actions_controller.inventory_selection_count()
+        )
         self._window.tools_workspace = workspace
         if self._duplicate_counts is not None:
             workspace.show_duplicate_checkup_counts(*self._duplicate_counts)
@@ -664,11 +743,9 @@ class ToolsWiring(WindowController):
         tools_open_audio.open_format_conversion(self, origin)
 
     def _selected_audio_scope(self) -> tuple[tuple[Path, ...], int]:
-        from beatneat.automation.format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS
-
         selection = self._window.library_actions_controller
         count = selection.inventory_selection_count()
-        paths = selection.selected_inventory_paths() if count <= MAX_EXPLICIT_SCOPE_TRACKS else ()
+        paths = selection.selected_inventory_paths()
         return paths, count
 
     def show_tool_form(self, page: ToolFormPage | ToolShell) -> None:
@@ -690,7 +767,7 @@ class ToolsWiring(WindowController):
         Library."""
 
         window = self._window
-        self._open_scoped_audio_tool(
+        self.open_tool_window(
             key,
             origin=("Library", lambda: window.navigation.setCurrentRow(Workspace.LIBRARY)),
         )
@@ -712,48 +789,12 @@ class ToolsWiring(WindowController):
         def service() -> ToolService:
             return route.current.service(window._create_ui_automation_service())
 
-        selection = window.library_actions_controller
-        count = selection.inventory_selection_count()
-        paths = (
-            tuple(selection.selected_inventory_paths()) if count <= MAX_AUDIO_TOOL_TRACKS else ()
-        )
-        adapter: ToolAdapter = (
-            AudioIntegrityTool(
-                paths,
-                count,
-                service_factory=service,
-                audit_blocker=lambda: self._scoped_audit_blocker(route, "check audio"),
-            )
-            if key == "integrity"
-            else AudioRepairTool(
-                key,
-                TOOLS_BY_KEY[key].name,
-                paths,
-                count,
-                service_factory=service,
-                blocker=lambda: self._audio_repair_write_blocker(route.current),
-                audit_blocker=lambda: self._scoped_audit_blocker(route, "check files to repair"),
-            )
+        adapter, start = tools_open_audio.scoped_audio_tool(
+            self, key, route, service, filters=filters or {}, from_library=origin is not None
         )
         window.navigation.setCurrentRow(Workspace.TOOLS)
         window.lazy_pages.ensure(Workspace.TOOLS)
-        window.tools_workspace.open_tool(
-            key, adapter=adapter, origin=origin, filters=filters or None
-        )
-
-    def _scoped_audit_blocker(self, route: _ScopedRoute, action: str) -> str | None:
-        """Why the Check of an integrity audit or a repair may not start (it stores what it
-        finds). When it may, the writer it uses is taken now: its preview and Apply use the
-        same one."""
-
-        window = self._window
-        if window._has_active_job():
-            return "Wait for the running job before checking audio."
-        reason = window.track_menu_controller.server_change_blocker("records")
-        if reason is None:
-            route.restart()
-            return None
-        return window.writer_lease_controller.read_only_reason_for(action) or reason
+        window.tools_workspace.open_tool(key, adapter=adapter, origin=origin, filters=start or None)
 
     def _audio_repair_write_blocker(self, route: ToolWriteRoute) -> str | None:
         """Recheck the desktop writer just before confirming and applying a repair."""
@@ -766,19 +807,36 @@ class ToolsWiring(WindowController):
         route.allows_apply(refusal.append)
         return refusal[0] if refusal else None
 
-    def open_tool_window(self, key: str) -> None:
+    def open_tool_window(
+        self, key: str, *, origin: tuple[str, Callable[[], None]] | None = None
+    ) -> None:
         """Open a tool with its own scope or controls, or follow a workspace shortcut. 0.9.9:
-        the key of a tool that became part of another opens that one, at its scope."""
+        the key of a tool that became part of another opens that one, at its scope.
 
-        key, filters = resolve_tool(key)
-        if key in _SCOPED_AUDIO_TOOLS:
-            self._open_scoped_audio_tool(key, filters=filters)
+        0.9.10: the one place where such a key and its starting filters are resolved, whatever
+        the tool is: on the shared page, over Library's selection, or with a page of its own."""
+
+        asked = key
+        key, filters = resolve_tool(asked)
+        start: dict[str, Any] = {}
+        if filters:
+            start["filters"] = filters
+        if origin is not None:
+            start["origin"] = origin
+        if key in SCOPED_AUDIO_TOOLS:
+            self._open_scoped_audio_tool(key, **start)
+            return
+        if key in ADAPTERS:
+            window = self._window
+            window.navigation.setCurrentRow(Workspace.TOOLS)
+            window.lazy_pages.ensure(Workspace.TOOLS)
+            window.tools_workspace.open_tool(key, **start)
             return
         opener = OPENERS.get(key)
         if opener is None:
             return
         if key in {"cover_only", "decode_verify"} and self._refuse_routed_tool(
-            retry=lambda: self.open_tool_window(key)
+            retry=lambda: self.open_tool_window(asked, origin=origin)
         ):
             return
         hint = self._window._SELECTION_TOOLS.get(key)
@@ -788,7 +846,7 @@ class ToolsWiring(WindowController):
             if not self._window.library_actions_controller.inventory_selection_count():
                 self._window.status_label.setText(hint)
                 return
-        opener(self)
+        opener(self, **start)
 
     def open_plex_sync_scope(self) -> None:
         tools_open_plex.open_plex_sync_scope(self)
@@ -848,14 +906,11 @@ class ToolsWiring(WindowController):
     def open_tempo_key_from_library(self) -> None:
         self.open_tempo_key(Workspace.LIBRARY)
 
-    def open_tempo_key(self, origin: Workspace = Workspace.TOOLS, *, mood: bool = False) -> None:
-        tools_open_audio.open_tempo_key(self, origin, mood=mood)
+    def open_tempo_key(self, origin: Workspace = Workspace.TOOLS) -> None:
+        tools_open_audio.open_tempo_key(self, origin)
 
     def open_tempo_key_run(self, run_id: str) -> None:
         tools_open_audio.open_tempo_key_run(self, run_id)
-
-    def open_mood_review_preview(self, path: Path, sha256: str) -> None:
-        tools_open_audio.open_mood_review_preview(self, path, sha256)
 
     def after_tool_write(self, _key: str) -> None:
         """A tool of Tools (or Activity's Undo of a tool's write) wrote or undid files: Library,
@@ -865,7 +920,7 @@ class ToolsWiring(WindowController):
         if _key == "cover_only":
             self._window.reviewer_decisions_controller.on_cover_only_changed(None)
         else:
-            self._window.inventory_model.reload()
+            self._window.library_page.reload_after_tool_write()
             self._window.review_queue_controller.reload_review_queue()
         self._window.shell.mark_home_stale()
         self._window.activity_controller.mark_stale()
@@ -876,6 +931,10 @@ class ToolsWiring(WindowController):
             self._window._restore_restart_safe_artwork_undo()
             self._window._restore_restart_safe_file_undo()
             self._window._restore_restart_safe_bulk_file_undo()
+
+    def conversion_failed_in_activity(self, operation: str, reason: str) -> None:
+        if self._window.lazy_pages.is_built(Workspace.TOOLS):
+            self._window.tools_workspace.conversion_failed_in_activity(operation, reason)
 
     def undone_in_activity(self, operations: Collection[str]) -> None:
         """0.9.9: a tool page that wrote these changes does not offer their Undo a second time."""

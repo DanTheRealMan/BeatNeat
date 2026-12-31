@@ -428,7 +428,10 @@ def decode_item(
     if checked:
         detail = msg.HOME_NO_DECODE_FAILED()
         if in_scope:
-            detail += " · " + msg.HOME_VERIFIED_COUNT(count=verified, total=in_scope)
+            note = msg.HOME_VERIFIED_COUNT(count=verified, total=in_scope)
+            if verified < in_scope:
+                return QualityItem("unknown", detail=note, note=note)
+            detail += " · " + note
         return QualityItem("ok", detail=detail)
     return QualityItem()
 
@@ -827,7 +830,9 @@ class _ChipFlow(QLayout):
         return y + line - rect.y() + margins.bottom()
 
 
-def _group_heading(name: str, label: str, accessible: str) -> tuple[QFrame, QHBoxLayout, QLabel]:
+def _group_heading(
+    name: str, label: str, accessible: str
+) -> tuple[QFrame, QHBoxLayout, QLabel, QLabel]:
     heading = QFrame()
     heading.setObjectName(name)
     heading.setProperty("qualityHeading", True)
@@ -843,7 +848,7 @@ def _group_heading(name: str, label: str, accessible: str) -> tuple[QFrame, QHBo
     count.setAlignment(Qt.AlignmentFlag.AlignCenter)
     layout.addWidget(count, 0, Qt.AlignmentFlag.AlignVCenter)
     layout.addStretch(1)
-    return heading, layout, count
+    return heading, layout, count, caption
 
 
 class QualityLines(QWidget):
@@ -874,7 +879,7 @@ class QualityLines(QWidget):
     def build_widgets(self) -> Generator[None, None, None]:
         """Build the headings and each check's widgets in separate steps."""
 
-        self.needs_heading, needs_layout, self.needs_count = _group_heading(
+        self.needs_heading, needs_layout, self.needs_count, _ = _group_heading(
             "homeNeedsYouHeading", msg.HOME_NEEDS_LABEL().upper(), msg.HOME_NEEDS_LABEL()
         )
         self.snapshot_label = QLabel(self.needs_heading)
@@ -886,6 +891,7 @@ class QualityLines(QWidget):
         needs_layout.addWidget(self.snapshot_label, 0)
 
         self.empty = QFrame(self)
+        self.empty.hide()
         self.empty.setObjectName("homeNeedsYouEmpty")
         empty_layout = QGridLayout(self.empty)
         empty_layout.setContentsMargins(12, 8, 0, 6)
@@ -905,7 +911,7 @@ class QualityLines(QWidget):
         empty_layout.addWidget(self.empty_caption, 1, 1)
         empty_layout.setColumnStretch(1, 1)
 
-        self.good_heading, good_layout, self.good_count = _group_heading(
+        self.good_heading, good_layout, self.good_count, self.good_caption = _group_heading(
             "homeAllGoodHeading", msg.HOME_ALL_GOOD().upper(), msg.HOME_ALL_GOOD()
         )
         self.good_count.setProperty("tone", "ok")
@@ -1001,7 +1007,8 @@ class QualityLines(QWidget):
         good = self.good()
         sequence: list[QWidget] = [self.needs_heading]
         sequence.extend(self.rows[key] for key in needs)
-        if not needs:
+        pending = any(self._items[key].state == "unknown" for key in good)
+        if good and not needs and not pending:
             sequence.append(self.empty)
         if good:
             sequence.append(self.good_heading)
@@ -1018,7 +1025,7 @@ class QualityLines(QWidget):
             if shown:
                 chip.show_item(self._items[key])
             chip.setVisible(shown)
-        self._show_headings(len(needs), good)
+        self._show_headings(len(needs), good, pending=pending)
         placed = set(map(id, sequence))
         for widget in reversed(layout_widgets(self._layout)):
             if id(widget) not in placed:
@@ -1044,7 +1051,7 @@ class QualityLines(QWidget):
         for before, after in pairwise(chain):
             QWidget.setTabOrder(before, after)
 
-    def _show_headings(self, needs: int, good: tuple[str, ...]) -> None:
+    def _show_headings(self, needs: int, good: tuple[str, ...], *, pending: bool) -> None:
         self.needs_count.setText(msg.HOME_NUMBER(value=needs))
         _restyle(self.needs_count, "tone", "needs" if needs else "none")
         self.needs_heading.setAccessibleName(
@@ -1061,6 +1068,9 @@ class QualityLines(QWidget):
         self.empty_caption.setText(caption)
         self.empty_caption.setVisible(bool(caption))
         self.empty.setAccessibleName(msg.HOME_NONE_BELOW() + (f". {caption}" if caption else ""))
+        heading = msg.HOME_OTHER_CHECKS() if pending else msg.HOME_ALL_GOOD()
+        self.good_caption.setText(heading.upper())
+        _restyle(self.good_count, "tone", "none" if pending else "ok")
         self.good_count.setText(msg.HOME_NUMBER(value=len(good)))
         if self._details_open:
             self.toggle.setText(msg.HOME_HIDE_DETAILS())
@@ -1068,13 +1078,13 @@ class QualityLines(QWidget):
         else:
             self.toggle.setText(msg.HOME_SHOW(count=len(good)))
             self.toggle.setAccessibleName(msg.HOME_SHOW_HEALTHY(n=len(good)))
+        if pending:
+            self.toggle.setAccessibleName(f"{heading} · {self.toggle.text()}")
         caret = "caret-up" if self._details_open else "caret-down"
         if self.toggle.property("actionIcon") != caret:
             self.toggle.setProperty("actionIcon", caret)
             set_action_icon(self.toggle, caret, size=14)
-        self.good_heading.setAccessibleName(
-            f"{msg.HOME_ALL_GOOD()}: {msg.HOME_NUMBER(value=len(good))}"
-        )
+        self.good_heading.setAccessibleName(f"{heading}: {msg.HOME_NUMBER(value=len(good))}")
 
 
 __all__ = [

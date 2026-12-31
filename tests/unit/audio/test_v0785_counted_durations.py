@@ -286,7 +286,7 @@ def test_a_scan_stores_the_counted_length_and_reads_old_mp3_rows_again(tmp_path:
     ScanService(session_factory, inspector=inspect_media).scan(scope)
     with session_factory() as session:
         record = InventoryRepository(session).get_by_path(vbr)
-    assert record is not None and record.metadata_inspection_version == 5
+    assert record is not None and record.metadata_inspection_version == 6
     assert record.duration_seconds == pytest.approx(_seconds(3_000), abs=0.05)
     assert record.header_duration_seconds is not None
     assert record.header_duration_seconds > 4 * record.duration_seconds

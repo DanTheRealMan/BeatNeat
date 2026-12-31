@@ -35,10 +35,9 @@ except ModuleNotFoundError:  # Direct ``python scripts/run_test_matrix.py`` exec
 # Scale proofs (pytest marker ``performance``) are slow and time-bound. The concurrent shards
 # deselect them and the full tier runs them on their own, so each test still runs exactly once
 # while the million-entry proof never competes with the parallel (xdist) shards for CPU.
-# 0.7.78 (part B): they start once the parallel shards have passed, beside the serial stateful
-# and Qt tail (one process each), instead of after every shard: the proofs bound memory, not
-# time (each measures its peak in its own interpreter), and the 210 s they took after the
-# slowest Qt shard was the matrix's last stage.
+# They start beside the serial tail. Collect only tests/performance: importing every ordinary
+# test first inflates the process peak before the scale fixtures have even run. The shard
+# plugin rejects misplaced performance markers before the ordinary groups deselect them.
 PERFORMANCE_SHARD = TestShard("performance", "performance", 0)
 CONCURRENT_MARKER = "not performance"
 PERFORMANCE_MARKER = "performance"
@@ -352,7 +351,7 @@ def main() -> int:
             root,
             evidence,
             PERFORMANCE_SHARD,
-            ["tests"],
+            ["tests/performance"],
             coverage=coverage,
             marker=PERFORMANCE_MARKER,
         )

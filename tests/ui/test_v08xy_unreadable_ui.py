@@ -221,7 +221,7 @@ def test_the_words_of_the_list_and_the_confirmation_show_no_codes() -> None:
         }
     )
     text = spec.plain_text()
-    assert "Recycle Bin" in text and "managed recovery" in text
+    assert "Recycle Bin" in text and "recovery folder" in text
     assert "its name names another song than its tags" in text
     for code in ("drm_protected", "name_tags_disagree", "not_audio", "_"):
         assert code not in spec.title and code not in spec.summary

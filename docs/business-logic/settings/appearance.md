@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Backups and recovery](safety.md) · Next: [Updates and diagnostics](updates.md)
 
-How the window looks, what shows on Home and which notifications appear. This page explains the 28 settings of **Settings > Appearance**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+How the window looks, what shows on Home and which notifications appear. This page explains the 29 settings of **Settings > Appearance**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 28 Appearance settings at a glance</summary>
+<summary>The 29 Appearance settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -26,6 +26,7 @@ How the window looks, what shows on Home and which notifications appear. This pa
 | `home_sections` | [Appearance → Home → Home sections](#setting-home-sections) | All sections in dashboard order | Checked sections · Unchecked sections | Which Home sections to show, in the order you choose. | yes |
 | `home_show_approval_pace` | [Appearance → Home → Approval pace](#setting-home-show-approval-pace) | On | On · Off | Show the usual pace of single and bulk decisions on Home when enough history exists. | machine-local |
 | `windows_notifications` | [Appearance → Notifications → Windows notifications](#setting-windows-notifications) | When a long job finishes in the background | `long_jobs` · `off` | Notify in Windows when a longer job finishes while the app is inactive. | yes |
+| `notification_sounds` | [Appearance → Notifications → Sounds](#setting-notification-sounds) | Only when something needs me | `attention` · `never` | Silence alerts without hiding notices. Music playback stays the same. | yes |
 | `review_pace_min_decisions` | [Appearance → Home → Advanced → Minimum individual decisions](#setting-review-pace-min-decisions) | 50 | 2-10,000 decisions · Larger counts | How many decisions made one at a time must qualify to show their pace. | machine-local |
 | `review_pace_min_bulk_actions` | [Appearance → Home → Advanced → Minimum bulk actions](#setting-review-pace-min-bulk-actions) | 10 | 1-10,000 actions · Larger counts | How many bulk actions must qualify to show the pace of bulk decisions. | machine-local |
 | `review_pace_break_seconds` | [Appearance → Home → Advanced → Approval pace break](#setting-review-pace-break-seconds) | 120 seconds | 1-3,600 seconds · Longer gaps | The longest gap counted as part of the same Review sitting. | machine-local |
@@ -427,6 +428,31 @@ The notification-area icon that carries it is shown only while a notification wa
 **What never changes.** A notification only reports a result: clicking it opens a view and never starts, confirms or undoes a write. It never changes files, tags, decisions or how a job runs.
 
 *Settings → Appearance → Notifications → Windows notifications · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-notification-sounds"></a>
+<details>
+<summary><b>Sounds</b> · <code>notification_sounds</code> · default: Only when something needs me</summary>
+
+**What it decides.** Choose when BeatNeat can play an alert. Your music and the volume stay the same.
+
+**Choices and their effect**
+
+- **Only when something needs me** (`attention`): An alert can sound once if work has to wait for your answer or a job fails after at least 30 seconds.
+- **Off** (`never`): BeatNeat keeps all alerts silent. Messages still appear.
+
+**Default.** Only when something needs me keeps everyday work quiet, including questions you open yourself.
+
+**Example.** You start a long scan and switch to another window. If Windows shows a notice when the scan succeeds, it makes no sound.
+
+**Works with other settings.** The Windows notifications setting controls whether you see a notice outside BeatNeat after a long job.
+
+**When to change it.** Choose Off to work without alert sounds.
+
+**What never changes.** You still see every question and decide whether to go ahead.
+
+*Settings → Appearance → Notifications → Sounds · exported and imported with settings profiles.*
 
 </details>
 

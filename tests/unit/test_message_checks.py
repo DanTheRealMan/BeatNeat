@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+from gettext import GNUTranslations
+from io import BytesIO
+
 import pytest
 
 
@@ -69,6 +73,13 @@ def test_data_roles_are_stable_and_literal_display_text_is_accounted_for() -> No
     found = findings('if menu.currentData() == "yes": button.setText("Yes")')
     assert [(item.kind, item.line) for item in found] == [("literal", 1)]
     assert not findings("button.setText(words.WELCOME())")
+    assert [item.purpose for item in findings('show_notice("question", owner, title, "Go?")')] == [
+        "question"
+    ]
+    assert [item.purpose for item in findings('show_notice("tray", icon, title, "Ready")')] == [
+        "showMessage"
+    ]
+    assert not findings('show_notice("information", owner, title, words.WELCOME())')
 
 
 @pytest.mark.parametrize(
@@ -193,6 +204,48 @@ def test_no_tool_text_waits_for_its_translation() -> None:
     from scripts import message_catalog as checker
 
     assert checker.waiting() == ()
+
+
+# Names, and words a language shares with English. A new entry needs such a reason.
+_SAME_IN = {
+    "tools.list.servers_note": "de fr es",  # four products
+    "tools.artist_names.field_album": "de",
+    "analytics.label.various": "fr",
+}
+
+
+def _words(text: str) -> int:
+    """How many real words a text has: no {field}, no number and no single letter."""
+
+    return len(re.findall(r"[^\W\d_]{2,}", re.sub(r"\{\w+\}", " ", text)))
+
+
+@pytest.mark.parametrize("language", ["de", "fr", "es"])
+def test_no_draft_repeats_the_english_sentence(language: str) -> None:
+    """A placeholder in English counts as translated, so nothing else would ask for its words.
+    A text that waits for its translation has no draft yet and is left out."""
+
+    from scripts import message_catalog as checker
+
+    entries = checker.extract()  # without the waiting ones
+    source = (checker.SOURCES / f"{language}.po").read_text(encoding="utf-8")
+    draft = GNUTranslations(BytesIO(checker.compile_po(language, source, entries)))
+    same = []
+    for context, (_name, message) in entries.items():
+        english = message.plural or message.text
+        if message.plural:
+            words = draft.npgettext(context, message.text, message.plural, 2)
+        else:
+            words = draft.pgettext(context, message.text)
+        if words == english and _words(english) >= 3 and language not in _SAME_IN.get(context, ""):
+            same.append(context)
+    assert same == []
+
+
+def test_every_text_that_may_equal_the_english_still_exists() -> None:
+    from scripts import message_catalog as checker
+
+    assert set(_SAME_IN) <= set(checker.extract(everything=True))
 
 
 def test_the_tool_files_are_message_files_for_the_inventory() -> None:

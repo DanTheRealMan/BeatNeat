@@ -17,13 +17,17 @@ from sqlalchemy.orm import Session
 from beatneat.application.decode_damage import held_keys
 from beatneat.application.evidence_confidence import KNOWN_PROPOSAL_PROVIDERS
 from beatneat.application.review_rows import (
+    respelled_artist,
     review_item_can_approve_in_bulk,
     review_item_has_date_change,
 )
+from beatneat.application.review_warnings import approval_warnings
+from beatneat.application.write_readiness import approvals_left_out
 from beatneat.automation.writer_permit import WriterPermit
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository, ReviewDecisionTarget
+from beatneat.domain.artist_names import approval_artist_changed
 from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.plugin_provider import is_plugin_provider
 
@@ -41,6 +45,7 @@ class _ApprovedSet:
     expires: float
     writer: WriterPermit
     members: dict[int, bytes]
+    artists: dict[int, str]  # 0.9.10: as Review showed them
 
 
 def _continue(_message: str) -> bool:
@@ -84,7 +89,9 @@ class ReviewBulkApproval:
             and (not damaged or normalize_path(Path(item.path)) not in damaged)
             and item.field_policy_hold is None
         ]
-        return eligible, len(changing) - len(eligible)
+        return eligible, len(changing) - len(eligible) + sum(
+            bool(approval_warnings(item)) for item in queue
+        )
 
     @staticmethod
     def _member_evidence(session: Session, items: list[ReviewQueueItem]) -> dict[int, bytes]:
@@ -125,12 +132,21 @@ class ReviewBulkApproval:
             }
             if len(self._previews) >= _PREVIEW_LIMIT:
                 self._previews.pop(next(iter(self._previews)))
-            self._previews[confirmation] = _ApprovedSet(expires, writer, members)
+            self._previews[confirmation] = _ApprovedSet(
+                expires,
+                writer,
+                members,
+                {item.inventory_record_id: item.proposed_artist for item in eligible},
+            )
+        example = respelled_artist(eligible)
         return {
             "confirmation_id": confirmation,
             "proposal_count": len(members),
+            "own_edit_count": sum(bool(item.own_edits) for item in eligible),
             "skipped_count": skipped,
             "date_change_count": sum(review_item_has_date_change(item) for item in eligible),
+            "respelled_artist": None if example is None else example[0],
+            "respelled_artist_count": 0 if example is None else example[1],
             "expires_in_seconds": _PREVIEW_SECONDS,
         }
 
@@ -158,6 +174,7 @@ class ReviewBulkApproval:
         approved = 0
         changed_ids: list[int] = []
         changed_paths: dict[int, str] = {}
+        left_out: list[tuple[Path, str]] = []
         stop_reason = ""
         for start in range(0, len(identifiers), _CHUNK):
             if start:
@@ -191,6 +208,11 @@ class ReviewBulkApproval:
                 if targets:
                     approved += IdentificationReviewRepository(session).approve_candidates(targets)
                 changed = [key for key in group if fresh.get(key) != preview.members[key]]
+                left_out.extend(
+                    (Path(item.path), approval_artist_changed(shown, item.proposed_artist))
+                    for item in confirmed
+                    if (shown := preview.artists[item.inventory_record_id]) != item.proposed_artist
+                )
                 if changed:
                     changed_ids.extend(changed)
                     track = InventoryRecordModel
@@ -208,6 +230,7 @@ class ReviewBulkApproval:
                 changed_paths.get(identifier, f"Track #{identifier} has left the Library.")
                 for identifier in changed_ids
             ],
+            "left_out": approvals_left_out(left_out),
         }
         if stop_reason:
             result["message"] = (

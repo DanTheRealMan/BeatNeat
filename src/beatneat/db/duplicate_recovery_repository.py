@@ -118,6 +118,25 @@ class DuplicateRecoveryEventStore:
                 )
             )
 
+    def playlist_changes(self) -> tuple[DuplicateRecoveryEvent, ...]:
+        """0.9.10: every finished removal and restore that changed playlist files, the oldest
+        first. Each one has its evidence row, so the rest of the journal is not read."""
+
+        model = DuplicateRecoveryEventModel
+        evidence = RemovalPlaylistCheckpointModel
+        with self._session_factory() as session:
+            return tuple(
+                _event(row)
+                for row in session.scalars(
+                    select(model)
+                    .where(
+                        model.operation_id.in_(select(evidence.operation_id)),
+                        model.event_type == "COMPLETED",
+                    )
+                    .order_by(model.sequence)
+                )
+            )
+
     def append(
         self,
         *,
@@ -480,9 +499,16 @@ def validate_removal_playlist_evidence(
         not all(edit.matches_change(entry, path, target) for entry in edit.entries) for edit in plan
     ):
         raise ValueError("Playlist entries do not correspond to the exact removed track.")
+    evidence = _playlist_checkpoint_document(proof)
+    if kind == "duplicate_restore" and "undo" in evidence:
+        # 0.9.10: other removals of these playlists still stand, or one was left as it is.
+        from beatneat.application.removal_playlist_undo import undo_swaps
+
+        undo_swaps(plan, path, evidence, operation_id=operation_id)
+        return
     playlist_swaps_from_evidence(
         plan,
-        _playlist_checkpoint_document(proof),
+        evidence,
         undo=kind == "duplicate_restore",
         operation_id=operation_id,
     )

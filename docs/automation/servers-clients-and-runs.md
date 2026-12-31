@@ -529,7 +529,7 @@ before the drain), a cancelled run, an interrupted one (a process that ended wit
 crash, a kill, a power cut; the next start reports it `interrupted`, and `operations.runs.resume`
 starts it as a new run with `resumed_from`, the tranche job continuing where it stopped), a run
 whose resume needs a new preview (Full Auto, `plex.sync.execute`, the duplicate removals, the
-recovery restore: preview the paths left and `automation runs resume <run_id> --input-file
+recovery restore and its Undo: preview the paths left and `automation runs resume <run_id> --input-file
 resume.json` with its `confirmation_id`), runs on the MCP server (a stdio MCP server lives only as
 long as its client; resume them there yourself), and every run when
 `operation_runs_resume_after_restart` is `manual` (then step 4 is `automation runs resume

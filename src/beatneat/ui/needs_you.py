@@ -71,6 +71,7 @@ from beatneat.ui.home_dashboard import StatusRow, ordered_needs
 from beatneat.ui.home_health_icons import HealthIcon, icon_pixmap
 from beatneat.ui.layout_items import layout_entries, layout_widgets, nested_layouts
 from beatneat.ui.shell_banners import Banner, BannerArea
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 NeedsLevel = Literal["none", "notice", "attention", "failed"]
 
@@ -284,8 +285,9 @@ class NeedsYouButton(QPushButton):
         self._full_text = ""
         self._short_text = ""
         self._full_hint = QSize()
-        self._short_hint = QSize()
         self._icon_hint = QSize()
+        # The words from the longest to none, each with the width it needs.
+        self._fits: tuple[tuple[str, int], ...] = ()
         self.setObjectName("needsYouButton")
         # The button draws its level's icon itself (decorate_action_buttons leaves it alone).
         self.setProperty("actionIcon", NO_ACTION_ICON)
@@ -328,29 +330,28 @@ class NeedsYouButton(QPushButton):
         self.setVisible(level != "none")
 
     def _measure(self) -> None:
-        """The sizes of the whole sentence, of the count and of the icon alone (the Text size
-        and theme decide)."""
+        """The sizes of the whole sentence, of its first part ("3 need you"), of the count and
+        of the icon alone (the Text size and theme decide)."""
 
+        texts = (self._full_text, self._full_text.split(" · ")[0], self._short_text, "")
         hints = []
-        for text in (self._full_text, self._short_text, ""):
+        for text in texts:
             super().setText(text)
             hints.append(super().sizeHint())
-        self._full_hint, self._short_hint, self._icon_hint = hints
+        self._full_hint, self._icon_hint = hints[0], hints[-1]
+        self._fits = tuple((t, hint.width()) for t, hint in zip(texts, hints, strict=True))
         self.updateGeometry()
         self._fit_text()
 
     def _fit_text(self) -> None:
-        """The sentence when the row has room for it, else the count, else the icon alone (a
-        title row full at Large text: its tooltip and screen-reader name keep the sentence)."""
+        """As much of the sentence as the row has room for, down to the count and the icon alone
+        (a title row full at Large text: its tooltip and screen-reader name keep the
+        sentence)."""
 
-        width = self.width()
-        unmeasured = not self._full_hint.isValid() or not self.isVisible()
-        if unmeasured or width >= self._full_hint.width():
-            text = self._full_text
-        elif width >= self._short_hint.width():
-            text = self._short_text
-        else:
-            text = ""
+        text = self._full_text
+        if self._fits and self.isVisible():
+            width = self.width()
+            text = next((part for part, needed in self._fits if width >= needed), "")
         if self.text() != text:
             super().setText(text)
 
@@ -876,7 +877,15 @@ class NeedsYouHub(QObject):
             return None
         row, index = found
         button = NeedsYouButton()
-        if row.direction() in {QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.RightToLeft}:
+        if isinstance(row, WrappingRowLayout):
+            at = _insert_index(row, index)
+            row.insertWidget(at, button)
+            row.let_shrink(button)
+            anchor = _widget_before(row, at)
+        elif row.direction() in {
+            QBoxLayout.Direction.LeftToRight,
+            QBoxLayout.Direction.RightToLeft,
+        }:
             at = _insert_index(row, index)
             row.insertWidget(at, button, 0, Qt.AlignmentFlag.AlignVCenter)
             anchor = _widget_before(row, at)
@@ -1001,7 +1010,7 @@ class NeedsYouHub(QObject):
         self._shut_down = True
 
 
-def _row_of(widget: QWidget) -> tuple[QBoxLayout, int] | None:
+def _row_of(widget: QWidget) -> tuple[QBoxLayout | WrappingRowLayout, int] | None:
     """The box layout that holds ``widget`` and its index there."""
 
     parent = widget.parentWidget()
@@ -1009,17 +1018,17 @@ def _row_of(widget: QWidget) -> tuple[QBoxLayout, int] | None:
     return None if layout is None else _find_in(layout, widget)
 
 
-def _find_in(layout: QLayout, widget: QWidget) -> tuple[QBoxLayout, int] | None:
+def _find_in(layout: QLayout, widget: QWidget) -> tuple[QBoxLayout | WrappingRowLayout, int] | None:
     index = layout.indexOf(widget)
     if index >= 0:
-        return (layout, index) if isinstance(layout, QBoxLayout) else None
+        return (layout, index) if isinstance(layout, QBoxLayout | WrappingRowLayout) else None
     for nested in nested_layouts(layout):
         if (found := _find_in(nested, widget)) is not None:
             return found
     return None
 
 
-def _insert_index(row: QBoxLayout, title: int) -> int:
+def _insert_index(row: QBoxLayout | WrappingRowLayout, title: int) -> int:
     """Where the button goes in a title row: after the first stretch after the title, else
     after the last item that takes the row's spare room (the title's words), else at the end."""
 
@@ -1027,6 +1036,8 @@ def _insert_index(row: QBoxLayout, title: int) -> int:
     for index in range(title + 1, row.count()):
         if index not in filled:  # only room: the stretch
             return index + 1
+    if isinstance(row, WrappingRowLayout):
+        return row.count()
     stretched = [index for index in range(title, row.count()) if row.stretch(index) > 0]
     return stretched[-1] + 1 if stretched else row.count()
 

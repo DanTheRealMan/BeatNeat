@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -49,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from beatneat import __version__
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import (
     NO_ACTION_ICON,
@@ -140,6 +142,15 @@ STATE_VOCABULARY: tuple[StatePresentation, ...] = (
         "solid",
         "✓",
         "Written and verified. File Undo requires a kept backup or recovery copy.",
+    ),
+    # 0.9.10: before, a song stayed Applied after its change was undone.
+    StatePresentation(
+        "undone",
+        "Undone",
+        "neutral",
+        "solid",
+        "↻",
+        "A written change was undone. The file is as it was before.",
     ),
     StatePresentation(
         "blocked",
@@ -610,8 +621,12 @@ _REVIEW_STATE_KEYS: dict[str, str] = {
     "approved": "approved",
     "applied": "applied",
     "artwork updated": "applied",
+    "undone": "undone",
     "no changes": "up_to_date",
 }
+
+
+_UNDONE_AT = re.compile(r"undone at (\d\d:\d\d)")
 
 
 def _sentence(text: str) -> str:
@@ -625,7 +640,7 @@ _REVIEW_DETAILS = {
     message.text: message
     for message in (
         words.QUEUE_NAME_DISAGREES,
-        words.QUEUE_UNDONE_COVER,
+        words.QUEUE_COVER_KEPT,
         words.QUEUE_COVER_WAITING,
         words.AUDIO_LEVEL_UNDONE,
         words.QUEUE_UNDO_AVAILABLE,
@@ -653,7 +668,9 @@ def review_state_parts(text: str) -> tuple[StatePresentation, str | None, str]:
         return state, word, detail
     if word is not None:
         return state, _review_detail(word), ""
-    return replace(state, word=badge_word(state.key)), None, _review_detail(detail)
+    undone_at = _UNDONE_AT.fullmatch(state.word.casefold())
+    shown = messages_review.UNDONE_AT(time=undone_at[1]) if undone_at else badge_word(state.key)
+    return replace(state, word=shown), None, _review_detail(detail)
 
 
 @lru_cache(maxsize=512)
@@ -666,6 +683,8 @@ def _review_state_parts(text: str) -> tuple[StatePresentation, str | None, str]:
 
     head, _separator, rest = text.partition(" · ")
     folded = head.strip().casefold()
+    if _UNDONE_AT.fullmatch(folded):  # the pill keeps its sign and names the time
+        return replace(STATE_BY_KEY["undone"], word=_sentence(head)), None, _sentence(rest)
     key = _REVIEW_STATE_KEYS.get(folded)
     if key is None:
         return STATE_BY_KEY["unresolved"], _sentence(text) or "—", ""

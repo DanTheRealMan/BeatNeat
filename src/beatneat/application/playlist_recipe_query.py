@@ -188,8 +188,9 @@ def playlist_ordered_ids(
         )
         values = {
             track_id: value
+            for start in range(0, len(ids), 900)
             for track_id, value in session.execute(
-                select(inventory.id, expression).where(inventory.id.in_(ids))
+                select(inventory.id, expression).where(inventory.id.in_(ids[start : start + 900]))
             )
         }
     present = [track_id for track_id in ids if values.get(track_id) not in (None, "")]

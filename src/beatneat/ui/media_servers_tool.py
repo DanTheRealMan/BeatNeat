@@ -12,16 +12,26 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from types import MappingProxyType
 from typing import Any, Final
 
 from beatneat.application.server_checks import REFRESH_CHECK, REFRESH_PART_CHECK
 from beatneat.automation.media_server_operations import MAX_REFRESH_RECEIPTS
-from beatneat.messages import Message, display_number
+from beatneat.messages import Catalog, current_catalog, display_number, load_catalog
+from beatneat.ui import messages_tools_plex as notes
 from beatneat.ui import review_messages as words
-from beatneat.ui.media_servers_page import OUTSIDE, REFRESH, ServerTask, answer_words
+from beatneat.ui.media_servers_page import (
+    OUTSIDE,
+    REFRESH,
+    RefreshAnswers,
+    ServerTask,
+    answer_words,
+)
+from beatneat.ui.named_files import NAMED, all_listed, folder_is_gone, with_all
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import mapping, plural
-from beatneat.ui.tool_left_open import UNREADABLE
+from beatneat.ui.tool_left_open import LeftOpen
 from beatneat.ui.tool_model import (
     ApplyOutcome,
     AuditOutcome,
@@ -35,30 +45,15 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 _RECEIPT_ID = re.compile(r"[0-9a-f]{32}")
 _PREVIEW = "media_servers.refresh.preview"
-# The answers that mean a server did not take the request.
-_PROBLEMS: Final = frozenset(
-    {
-        "failed",
-        "unavailable",
-        "partial",
-        "refused",
-        "credential_missing",
-        "not_configured",
-        "warning",
-        "unknown",
-    }
+# Neither a request nor a failed attempt. A settings check cannot accept a refresh.
+_OTHER_REPLIES: Final = frozenset(
+    {"ok", "checked", "clear", "shared_library", "unmapped", "no_changes", "disabled"}
 )
 # The answers of a program whose changes wait for their own exact preview.
 _WAITS: Final = frozenset({"waiting", "already_waiting"})
 _CAN: Final = "can"
 _CANNOT: Final = "cannot"
 _SERVER_NAMES: Final = {"jriver": "JRiver", "kodi": "Kodi"}
-
-
-def _waits_for_exact_preview(name: str) -> bool:
-    """0.8.63: JRiver's and each Kodi device's changes wait for their exact preview."""
-
-    return name == "JRiver" or name == "Kodi" or name.startswith("Kodi (")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +64,7 @@ class _RefreshPlan:
     mapped: int
     folders: int
     folder: str | None
+    staged: tuple[str, ...]
     # Writes that a new look no longer finds as the list shows them. They are not sent.
     left: int = field(default=0, compare=False)
 
@@ -87,7 +83,23 @@ class _RefreshPlan:
             result["mapped_change_count"],
             result["folder_count"],
             folder,
+            tuple(
+                name
+                for name, target in result["targets"].items()
+                if target["status"] == "ready"
+                and (
+                    target.get("exact_preview")
+                    or name in {"JRiver", "Kodi"}
+                    or name.startswith("Kodi (")
+                )
+            ),
             left,
+        )
+
+    def lines(self, catalog: Catalog | None = None) -> tuple[str, ...]:
+        return tuple(
+            _plan_line(*target, staged=target[0] in self.staged, catalog=catalog)
+            for target in self.targets
         )
 
 
@@ -102,6 +114,11 @@ class MediaServersTool(ServerTask):
     start_text = words.SERVERS_REFRESH_START.text
     touches = ("server", "no_undo")
     has_undo = False
+    # We read these receipts to exclude them. Older receipts beyond the limit were never read.
+    read_exclusions = (OUTSIDE, "unverified")
+    reason_words = MappingProxyType(
+        {**ServerTask.reason_words, "unverified": words.TOOL_REFRESH_MISSING}
+    )
     columns: tuple[str, ...] = (
         words.SERVERS_WRITE.text,
         words.SERVERS_CHANGES.text,
@@ -111,7 +128,7 @@ class MediaServersTool(ServerTask):
     column_widths = (420, 80, 260)
     noun = "write"
     cancellable = False
-    # A refresh request is not a write: it needs no confirmation.
+    # A refresh cannot be recalled. Confirm the named targets before sending.
     apply_kind = "read"
     filters = (
         ToolFilter(
@@ -140,17 +157,17 @@ class MediaServersTool(ServerTask):
             "show",
             words.SERVERS_SHOW.text,
             kind="chips",
-            choices=(
-                (words.SERVERS_CAN.text, _CAN),
-                (words.SERVERS_CANNOT.text, _CANNOT),
+            choices=with_all(
+                ((words.SERVERS_CAN.text, _CAN), (words.SERVERS_CANNOT.text, _CANNOT))
             ),
             match=_in_chip,
+            named=NAMED,
         ),
     )
 
     def __init__(self) -> None:
         # Why the last check had nothing to look at (the heading says so).
-        self._nothing: Message | None = None
+        self._nothing: Callable[[], str] | None = None
         # Whether the last check was for one write or one folder.
         self._part = False
 
@@ -161,6 +178,13 @@ class MediaServersTool(ServerTask):
     @property
     def server_name(self) -> str:
         return words.SERVERS_TOUCHED()
+
+    def whole_scope(self, query: Mapping[str, Any]) -> bool:
+        return (
+            query.get("scope", "recent") == "recent"
+            and not self._part
+            and "older" not in self.unread
+        )
 
     def scope_text(self, query: Mapping[str, Any]) -> str:
         chosen = {
@@ -232,20 +256,28 @@ class MediaServersTool(ServerTask):
             note += " " + words.TOOL_REFRESH_MISSING(n=unread)
         elif not rows and elsewhere and not more:
             self._nothing = words.SERVERS_WRITES_ELSEWHERE
+        # Writes of a folder that was moved away since can still be sent, so it is asked last.
+        if folder is not None and not rows and folder_is_gone(folder):
+            self._nothing = partial(words.TOOL_ANSWERS_NO_FOLDER_AT, folder=folder.strip())
+        outcome = AuditOutcome(
+            rows,
+            # The saved record of the last check stays in English.
+            f"{plural(found, 'write')} can be sent" if found else "No write can be sent",
+            note,
+            found,
+            read=count + more,
+            total=count + more,
+            counts=_counts(rows),
+        )
         return self.ended(
-            AuditOutcome(
-                rows,
-                # The saved record of the last check stays in English.
-                f"{plural(found, 'write')} can be sent" if found else "No write can be sent",
-                note,
-                found,
-                read=count + more,
-                total=count + more,
-                counts=_counts(rows),
-            ),
-            unread={OUTSIDE: len(rows) - found, UNREADABLE: unread, "older": more},
+            # 0.9.10: who chose one write or a folder sees all of its writes at once.
+            all_listed(outcome) if self._part else outcome,
+            unread={OUTSIDE: len(rows) - found, "unverified": unread, "older": more},
             compared=bool(rows),
         )
+
+    def review_left(self, left: LeftOpen) -> str:
+        return left.words(self.reason_words)
 
     def found_text(self, found: int) -> str:
         if self._nothing is not None:
@@ -276,11 +308,18 @@ class MediaServersTool(ServerTask):
         for entry in entries:
             if not entry["writes_files"] or datetime.fromisoformat(entry["at"]) < since:
                 continue
-            for operation_id in entry["operation_ids"]:
+            when = datetime.fromisoformat(entry["at"]).astimezone().strftime("%x %H:%M:%S")
+            for index, operation_id in enumerate(entry["operation_ids"], 1):
                 if not _RECEIPT_ID.fullmatch(operation_id):
                     continue
                 if operation_id in receipts or len(receipts) < MAX_REFRESH_RECEIPTS:
-                    receipts.setdefault(operation_id, entry["title"])
+                    label = str(entry["title"])
+                    if len(entry["operation_ids"]) > 1:
+                        label = notes.SERVERS_WRITE_PART(n=index)
+                        tracks = entry.get("tracks") or []
+                        if len(tracks) == len(entry["operation_ids"]):
+                            label += " · " + str(tracks[index - 1].get("title") or "")
+                    receipts.setdefault(operation_id, f"{label} · {when}")
                 else:
                     more.add(operation_id)
         # Activity has more rows than it gave, and the last one is not older than the seven days.
@@ -322,11 +361,22 @@ class MediaServersTool(ServerTask):
                 None, 0, words.SERVERS_LEFT(n=left) if left else words.TOOL_REFRESH_NO_MATCHES()
             )
         return PreviewOutcome(
-            None,
+            WriteConfirmationSpec(
+                title=notes.SERVERS_SEND_QUESTION(),
+                eyebrow=words.SERVERS_REFRESH(),
+                summary=_plan_words(plan, int(result["left_out"])),
+                scope=", ".join(name for name, _, _ in plan.targets),
+                rows=(),
+                steps=plan.lines(),
+                no_undo=True,
+                kind="change",
+                reversibility=notes.SERVERS_SEND_NOTE(),
+                confirm_label=notes.SERVERS_SEND_BUTTON(),
+            ),
             len(plan.receipts),
             _plan_words(plan, int(result["left_out"])),
             context=plan,
-            lines=tuple(_plan_line(*target) for target in plan.targets),
+            lines=plan.lines(load_catalog("en")),
             refresh_operation="media_servers.refresh",
         )
 
@@ -338,19 +388,44 @@ class MediaServersTool(ServerTask):
         current = _RefreshPlan.from_result(service.invoke(_PREVIEW, arguments), plan.folder)
         if current != plan:
             return ApplyOutcome(words.SERVERS_CHECK_AGAIN(), None)
-        progress(0, len(plan.targets), "")
+        recipients = " · ".join(plan.lines())
+        progress(0, len(plan.targets), recipients)
         result = service.invoke("media_servers.refresh", arguments)
-        progress(len(plan.targets), len(plan.targets), "")
+        progress(len(plan.targets), len(plan.targets), recipients)
         if result.get("cancelled"):  # its run on the server was cancelled before it started
             return ApplyOutcome(words.SERVERS_CANCELLED(), None)
         count = int(result["receipt_count"])
         if not count:
             return ApplyOutcome(words.SERVERS_DONE_NONE(), None)
+        # The service returns one answer for Kodi as a whole. Keep the confirmed device
+        # names with it, without counting the same answer once per device.
+        devices = [name for name in plan.staged if name != "JRiver"]
+        names = {**_SERVER_NAMES, "kodi": ", ".join(devices) or "Kodi"}
         answers = [
-            (_SERVER_NAMES.get(key, key.capitalize()), str(outcome["status"]))
+            (names.get(key, key.capitalize()), str(outcome["status"]))
             for key, outcome in result["servers"].items()
         ]
-        message = words.SERVERS_DONE(n=count)
+        # Receipt count is the number considered, even if no server accepted a request.
+        accepted = sum(state == "accepted" for _, state in answers)
+        waiting = sum(state in _WAITS for _, state in answers)
+        problems = tuple(
+            words.SERVERS_PROBLEM(server=name, answer=answer_words(name, state))
+            for name, state in answers
+            if state not in _OTHER_REPLIES
+            and state not in _WAITS
+            and state not in {"accepted", "deferred"}
+        )
+        waiting += sum(state == "deferred" for _, state in answers)
+        message = notes.SERVERS_LATEST(accepted=accepted, queued=waiting, failed=len(problems))
+        if accepted:
+            message += " " + words.SERVERS_DONE(n=count)
+        replies = {name: _reply(name, state) for name, state in answers}
+        if devices and "kodi" in result["servers"]:
+            replies.update({name: replies[names["kodi"]] for name in devices})
+        details = tuple(
+            f"{name} · {replies.get(name, words.SERVERS_NO_ANSWER_YET())}"
+            for name, _, _ in plan.targets
+        )
         if waits := [name for name, state in answers if name != "Navidrome" and state in _WAITS]:
             message += " " + words.SERVERS_DONE_WAITS(servers=", ".join(waits))
         if left := len(plan.receipts) - count:
@@ -358,15 +433,12 @@ class MediaServersTool(ServerTask):
         if plan.left:
             message += " " + words.SERVERS_LEFT(n=plan.left)
         return ApplyOutcome(
-            message,
+            " ".join((message, *details)),
             None,
-            count,
-            problems=tuple(
-                words.SERVERS_PROBLEM(server=name, answer=answer_words(name, state))
-                for name, state in answers
-                if state in _PROBLEMS
-            ),
-            lines=tuple(f"{name} · {_reply(name, state)}" for name, state in answers),
+            count if accepted else 0,
+            context=RefreshAnswers(plan.receipts, replies),
+            problems=problems,
+            lines=details,
         )
 
     def undo(self, _service: Any, _operation_id: str) -> str:
@@ -407,7 +479,7 @@ def _plan_words(plan: _RefreshPlan, left_out: int) -> str:
     told = [
         (name, requests)
         for name, requests, _changes in plan.targets
-        if name not in {"Lidarr", "Navidrome"} and not _waits_for_exact_preview(name)
+        if name not in {"Lidarr", "Navidrome"} and name not in plan.staged
     ]
     requests = sum(count for _name, count in told)
     sentences = []
@@ -417,10 +489,8 @@ def _plan_words(plan: _RefreshPlan, left_out: int) -> str:
         )
     if "Lidarr" in names:
         sentences.append(words.TOOL_REFRESH_LIDARR())
-    if "JRiver" in names:
-        sentences.append(words.TOOL_REFRESH_JRIVER())
-    if any(name.startswith("Kodi") for name in names):
-        sentences.append(words.TOOL_REFRESH_KODI())
+    if plan.staged:
+        sentences.append(notes.SERVERS_STAGED(servers=", ".join(plan.staged)))
     if "Navidrome" in names:
         sentences.append(words.TOOL_REFRESH_NAVIDROME())
     sentences.append(
@@ -433,19 +503,22 @@ def _plan_words(plan: _RefreshPlan, left_out: int) -> str:
     return " ".join(sentences)
 
 
-def _plan_line(name: str, requests: int, changes: int) -> str:
-    """One server in the steps' log, in English like the rest of it."""
+def _plan_line(
+    name: str, requests: int, changes: int, *, staged: bool, catalog: Catalog | None = None
+) -> str:
+    """Translate the confirmation step. The log supplies its own English catalog."""
 
+    render = (catalog or current_catalog()).render
     what = (
-        "Tag-writing check"
+        render(notes.SERVERS_PLAN_TAGS)
         if name == "Lidarr"
-        else "Read with the next scan"
+        else render(notes.SERVERS_PLAN_SCAN)
         if name == "Navidrome"
-        else "Waits for its exact preview"
-        if _waits_for_exact_preview(name)
-        else plural(requests, "request")
+        else render(notes.SERVERS_PLAN_WAIT)
+        if staged
+        else render(notes.SERVERS_PLAN_REQUESTS, n=requests)
     )
-    return f"{name} · {plural(changes, 'mapped change')} · {what}"
+    return f"{name} · {render(notes.SERVERS_PLAN_CHANGES, n=changes)} · {what}"
 
 
 def _selected_folder(query: Mapping[str, Any]) -> str | None:

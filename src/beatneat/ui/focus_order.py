@@ -15,13 +15,18 @@ put back afterwards.
 
 0.9.9: ``order_focus`` puts a page whose parts come and go (``ui/tool_shell.py``) into the order in
 which it is read, from its layouts. ``one_tab_stop`` and ``stop_while_it_scrolls`` keep Tab short.
+
+0.9.10: ``leave_arrows_to_page`` is for buttons on a page that reads the arrow keys itself, and
+``show_in_view`` scrolls to the control that has the focus.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from typing import Final
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -149,6 +154,56 @@ def one_tab_stop(buttons: Iterable[QAbstractButton]) -> None:
         button.setFocusPolicy(policy)
 
 
+_ARROWS: Final = frozenset({Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down})
+
+
+class _ArrowsGoOn(QObject):
+    """An ignored key goes on to the widgets around the button, as if the button had no use."""
+
+    def eventFilter(self, _watched: QObject, event: QEvent) -> bool:
+        if (
+            event.type() != QEvent.Type.KeyPress
+            or not isinstance(event, QKeyEvent)
+            or event.key() not in _ARROWS
+        ):
+            return False
+        event.ignore()
+        return True
+
+
+_ARROWS_GO_ON: _ArrowsGoOn | None = None
+
+
+def leave_arrows_to_page(*buttons: QAbstractButton) -> None:
+    """The arrow keys pass these buttons by and reach the page. Qt's own button moves the focus to
+    its neighbor with them, and in a group of which one is chosen it chooses that neighbor: on a
+    page where an arrow means "the copy to the right" that made a decision nobody took."""
+
+    global _ARROWS_GO_ON
+    if _ARROWS_GO_ON is None:
+        _ARROWS_GO_ON = _ArrowsGoOn()
+    for button in buttons:
+        button.installEventFilter(_ARROWS_GO_ON)
+
+
+def show_in_view(widget: QWidget) -> None:
+    """Scroll until ``widget`` can be seen, in every scroll area around it from the inside out. Qt
+    looks only at those that hold the control Tab comes from, so a control in another pane had the
+    focus where nobody saw it. Of a widget higher than the area its top is shown."""
+
+    area = widget.parentWidget()
+    while area is not None and not area.isWindow():
+        held = area.widget() if isinstance(area, QScrollArea) else None
+        if isinstance(area, QScrollArea) and held is not None and held.isAncestorOf(widget):
+            top = widget.mapTo(held, QPoint(0, 0))
+            height = min(widget.height(), area.viewport().height())
+            seen = QRect(-held.pos(), area.viewport().size())
+            if not seen.contains(QRect(top.x(), top.y(), 1, max(1, height))):
+                area.ensureVisible(top.x(), top.y() + height, 0, 8)
+                area.ensureVisible(top.x(), top.y(), 0, 8)
+        area = area.parentWidget()
+
+
 def stop_while_it_scrolls(area: QScrollArea) -> None:
     """Tab stops at ``area`` only while there is something to scroll (with the arrow keys). Give
     it an accessible name: a stop without one says nothing to a screen reader."""
@@ -166,8 +221,10 @@ def stop_while_it_scrolls(area: QScrollArea) -> None:
 __all__ = [
     "first_focus_widget",
     "focus_run",
+    "leave_arrows_to_page",
     "one_tab_stop",
     "order_focus",
     "place_in_tab_order",
+    "show_in_view",
     "stop_while_it_scrolls",
 ]

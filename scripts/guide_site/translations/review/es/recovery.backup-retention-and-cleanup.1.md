@@ -52,19 +52,19 @@ La lectura del registro de 241 000 transacciones tardó entre 17 y 20 s. Comprob
 página de carpetas (hasta 10 000) llevó unos segundos más en un disco local y más tiempo
 en un recurso compartido de red.
 
-- **Pausar** detiene la simulación antes de la siguiente carpeta de copias, una vez leído
+- **Pausar** detiene la simulación antes de la siguiente grupo de copias, una vez leído
   el registro. Las listas de carpetas comprobadas y pendientes se guardan en disco
   incluso si cierras BeatNeat. La barra de actividad muestra la simulación en pausa con
-  el mensaje «N de M carpetas de copias de seguridad procesados».
+  el mensaje «N de M carpetas de recuperación procesadas».
 - **Reanudar** vuelve a leer el registro para actualizar el plan y comprueba solo las
   carpetas pendientes. También puedes elegir **Revisar copias que se pueden eliminar…**,
-  que te permite elegir entre **Reanudar desde N de M** y **Empezar de nuevo**. Al reanudar,
+  que te permite elegir entre **Reanudar desde N de M** y **Volver a empezar**. Al reanudar,
   obtienes el mismo plan que si no hubieras pausado la simulación. La limpieza sigue
   requiriendo tu confirmación.
 - **Cancelar…** pide confirmación antes de descartar la lista de carpetas comprobadas.
   La simulación no modifica nada, así que no hay nada que deshacer.
-- Si desde la pausa cambió la carpeta de copias o el valor de **Conservación en días**,
-  Reanudar te lo indica y la simulación sigue en pausa. **Empezar de nuevo** repite la
+- Si desde la pausa cambió la carpeta de recuperación o el valor de **Conservación en días**,
+  Reanudar te lo indica y la simulación sigue en pausa. **Volver a empezar** repite la
   revisión con el nuevo ajuste.
 
 Cuando ninguna copia ha superado el plazo de conservación, el estado distingue ese

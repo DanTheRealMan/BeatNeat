@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from beatneat.application import provider_runtime, release_fill
+from beatneat.application.lookup_consent import SettingsUnreadableError
 from beatneat.automation.tag_editor import TagTrackReference, _require_record
 from beatneat.automation.tag_editor_batches import CHUNK_TRACKS, MAX_BATCH_TRACKS
 from beatneat.config import UserSettings
@@ -287,6 +288,10 @@ def research(
         except ProviderHttpError as exc:
             if exc.failure_kind == "cancelled" or stopped():
                 result["cancelled"] = True
+                break
+            if exc.failure_kind == "not_sent":
+                unreadable = isinstance(exc, SettingsUnreadableError)
+                result["stop_reason"] = "settings_unreadable" if unreadable else "settings_changed"
                 break
             # A retired recording says nothing about the next ID. Stop on an outage,
             # a rate limit or a policy refusal without sending the rest of the batch.

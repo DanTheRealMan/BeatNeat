@@ -79,8 +79,7 @@ def test_the_original_stays_when_the_question_or_the_setting_keeps_it(
                 assert backup.read_bytes() == before[Path(member["source_path"])]
             else:
                 assert not backup.exists()
-        if not keep:
-            return
+        # 0.9.10: without the original, the old tags bring the song back.
         if bulk:
             service.undo_bulk_review_apply(result["operation_id"])
         else:
@@ -118,7 +117,6 @@ def test_retention_is_bound_to_each_preview_even_across_restart(tmp_path: Path, 
 def test_confirmed_picture_and_tags_share_the_promise(
     tmp_path: Path, asked: bool, later: bool
 ) -> None:
-    keep = asked or later
     seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-picture-undo")
     with closing(AutomationService.open(seed.app_paths)) as service:
         service.update_settings({"backup_directory": str(seed.backup_directory)})
@@ -128,7 +126,8 @@ def test_confirmed_picture_and_tags_share_the_promise(
         if not asked:
             service.update_settings({"backup_strategy": "database_history"})
         preview = service.preview_review_apply(path, candidate)
-        assert preview["backup_retained"] is asked and preview["saved_covers"]
+        assert preview["backup_retained"] and preview["saved_covers"]
+        assert preview["recovery_capacity"]["planned_file_count"] == 2
         service.update_settings({"backup_strategy": "full_file" if later else "database_history"})
         result = service.execute_review_apply(
             path,
@@ -137,15 +136,14 @@ def test_confirmed_picture_and_tags_share_the_promise(
             source_removal_confirmation_id=preview["source_removal_confirmation_id"],
             saved_cover_decisions=[decision],
         )
-        assert result["backup_retained"] is keep
+        assert result["backup_retained"]
         assert result["saved_covers"]["embedded_count"] == 1
         receipt = ArtworkTransactionEventStore(service.session_factory).committed_apply(
             result["saved_covers"]["embedded"][0]["operation_id"]
         )
-        assert receipt is not None and Path(str(receipt.payload["backup_path"])).exists() is keep
-        if keep:
-            service.undo_review_apply(result["operation_id"])
-            assert path.read_bytes() == original
+        assert receipt is not None and Path(str(receipt.payload["backup_path"])).exists()
+        service.undo_review_apply(result["operation_id"])
+        assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize("keep", [True, False])
@@ -181,7 +179,7 @@ def test_saved_picture_uses_its_own_confirmed_backup_choice(
         )
         assert receipt is not None
         backup = Path(str(receipt.payload["backup_path"]))
-        if keep:
+        if keep or not manual:
             assert backup.read_bytes() == tagged
         else:
             assert not backup.exists()
@@ -220,7 +218,6 @@ def test_fresh_cover_confirmation_only_raises_protection(
 def test_stopped_cover_waits_for_a_click_and_keeps_its_apply_promise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: bool, later: bool
 ) -> None:
-    keep = asked or later
     from tests.unit.automation.test_v0861_repair_on_apply import _second_track
 
     from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationExecutor
@@ -271,7 +268,7 @@ def test_stopped_cover_waits_for_a_click_and_keeps_its_apply_promise(
         assert seed.source_path.read_bytes() == tagged
         with restarted.session_factory() as session:
             (waiting,) = owed_saved_covers(session)
-            assert not waiting.sealed and waiting.backup_retained is keep
+            assert not waiting.sealed and waiting.backup_retained
         now = restarted.preview_saved_covers()
         written = restarted.execute_saved_covers(now["confirmation_id"])
         receipt = ArtworkTransactionEventStore(restarted.session_factory).committed_apply(
@@ -279,6 +276,4 @@ def test_stopped_cover_waits_for_a_click_and_keeps_its_apply_promise(
         )
         assert receipt is not None
         backup = Path(str(receipt.payload["backup_path"]))
-        assert backup.exists() is keep
-        if keep:
-            assert backup.read_bytes() == tagged
+        assert backup.read_bytes() == tagged

@@ -36,6 +36,8 @@ from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from sqlalchemy import func, select
+
 from beatneat.application.metadata_mutation import MetadataMutationError, checked_source_status
 from beatneat.application.overnight_measure import SCHEDULE_NAME
 from beatneat.application.parallel_work import (
@@ -50,6 +52,7 @@ from beatneat.application.source_revision import (
 )
 from beatneat.audio.mood_detector import load_calibrated_mood_detector
 from beatneat.audio.mood_signal import MoodDecoderUnavailable
+from beatneat.automation.measure_left_out import LEFT_OUT_ARGUMENT
 from beatneat.automation.mood_operations import (
     MeasuredMood,
     MoodTagReadError,
@@ -87,6 +90,9 @@ from beatneat.automation.tempo_key_batch import (
     stop_file_in,
     tell_to_stop,
 )
+from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.left_out_files import GONE, UNREACHABLE, LeftOut
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.mood_observations import MoodObservations, StaleMoodSource
 from beatneat.db.tempo_key_batch_repository import (
     MOOD_BATCH_MEASURE as MOOD_BATCH_MEASURE,
@@ -150,17 +156,66 @@ class MoodBatchOperations(TempoKeyBatchOperations):
     def __init__(self, service: AutomationService) -> None:
         super().__init__(service, operation=MOOD_BATCH_MEASURE)
 
-    def arguments_for_measurement(self, scope: TempoKeyScope) -> dict[str, object]:
+    def arguments_for_measurement(
+        self, scope: TempoKeyScope, *, for_nightly: bool = False
+    ) -> dict[str, object]:
         settings = self.service._settings()
         require_mood_enabled()
         self._query(scope, self._roots(settings))
+        taken = self._roots(settings, continuing=for_nightly)
+        left_out = self._left_out(scope, taken, for_nightly=for_nightly)
         return {
             "scope": scope.model_dump(mode="json"),
             "_mood_settings": _bound_settings(settings, mood_profile()),
+            LEFT_OUT_ARGUMENT: left_out.document(),
         }
 
-    def plan(self, scope: TempoKeyScope) -> dict[str, int]:
-        return self._plan(scope, self.service._settings(), candidates_enabled=True)
+    def plan(self, scope: TempoKeyScope) -> dict[str, Any]:
+        settings = self.service._settings()
+        return self._plan(scope, settings, candidates_enabled=True) | self._not_measured(
+            scope, self._roots(settings)
+        )
+
+    def _not_measured(self, scope: TempoKeyScope, roots: tuple[Path, ...]) -> dict[str, Any]:
+        """The chosen files that no measurement reads, each with its reason. Only a selection
+        names its files: a folder or an album holds what the Library knows."""
+
+        if scope.paths is None:
+            return {}
+        with self.sessions() as session:
+            chosen = [normalize_path(path) for path in scope.paths]
+            names = func.json_each(json.dumps(chosen)).table_valued("value")
+            song, rule = InventoryRecordModel, LeftOut.of(session)
+            # Why the last scan left a file out; None: it is there, or BeatNeat removed it.
+            states = {
+                str(key): (str(status), rule.reason(path, status, message))
+                for key, path, status, message in session.execute(
+                    select(song.normalized_path, song.path, song.status, song.error_message).where(
+                        song.normalized_path.in_(select(names.c.value))
+                    )
+                )
+            }
+            query = self._query(scope, roots, check_selection=False)
+            measured = set(
+                session.scalars(
+                    select(InventoryRecordModel.normalized_path).where(
+                        InventoryRecordModel.id.in_(query.where(_suffixes(_TAG_SUFFIXES)))
+                    )
+                )
+            )
+        left = []
+        for path in dict.fromkeys(scope.paths):
+            if (key := normalize_path(path)) in measured:
+                continue
+            status, lost = states.get(key, ("unavailable", None))
+            if status == "unavailable":
+                reason = {GONE: "gone", UNREACHABLE: "unavailable"}.get(str(lost), "not_in_library")
+            elif path.suffix.lower() not in _TAG_SUFFIXES:
+                reason = "unsupported_format"
+            else:
+                reason = "measured_already" if scope.unmeasured_only else "not_in_library"
+            left.append({"path": str(path), "status": reason})
+        return {"not_measured": left} if left else {}
 
     def measure(self, scope: TempoKeyScope, controls: BatchControls) -> dict[str, Any]:
         # T1013f: its commits (and the run's progress and end) under the writer permit.
@@ -184,6 +239,7 @@ class MoodBatchOperations(TempoKeyBatchOperations):
         query = self._measurement_query(
             scope, roots, missing, for_nightly=controls.arguments.get(SCHEDULED_BY) == SCHEDULE_NAME
         )
+        never_taken = self._never_taken(scope, roots + missing, controls, continuing=continuing)
         run_id = controls.run_id
         self.store.prepare(
             run_id,
@@ -258,7 +314,7 @@ class MoodBatchOperations(TempoKeyBatchOperations):
             scheduled=controls.arguments.get("_scheduled_by") == SCHEDULE_NAME,
             roots=roots,
             answered=answered,
-        )
+        ) | {**never_taken, **self._not_measured(scope, roots)}
 
     def _measure_segment(
         self,

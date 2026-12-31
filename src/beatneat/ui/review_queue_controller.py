@@ -33,7 +33,7 @@ import os
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from itertools import compress, islice, repeat
+from itertools import compress, repeat
 from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any, cast
@@ -50,6 +50,7 @@ from beatneat.application.review_queue_paths import path_change_kinds
 from beatneat.application.review_queue_rows import MAX_ROWS as ROWS_REFRESH_LIMIT
 from beatneat.application.review_queue_rows import read_queue_rows
 from beatneat.application.review_rows import review_item_approved_not_written
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.db.repositories import InventoryRecord, InventoryRepository, normalize_path
 from beatneat.db.review_read_observer import ReviewReadObserver
 from beatneat.db.review_repository import IdentificationReviewRepository, ReviewDecisionTarget
@@ -61,12 +62,16 @@ from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.playlist_source_filters import PlaylistReviewScope
 from beatneat.domain.scope import ScanRoot
 from beatneat.domain.source_damage import classify_source_integrity
+from beatneat.ui import messages_review
+from beatneat.ui import messages_review as decisions
 from beatneat.ui import review_messages as words
 from beatneat.ui.damaged_sources_panel import DamagedSourceRow
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.review_confidence import review_confidence_threshold
+from beatneat.ui.notices import show_notice
+from beatneat.ui.review_confidence import review_confidence_threshold, warning_text
 from beatneat.ui.review_facets import (
+    BITS,
     ReviewDynamic,
     ReviewFacets,
     ReviewQuery,
@@ -111,7 +116,6 @@ from beatneat.ui.review_records import (
     ReviewReloadRequest,
     ReviewSelection,
 )
-from beatneat.ui.review_workspace import APPLY_BATCH_LIMIT
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import first_selected_row, selected_row_count
 from beatneat.ui.table_widgets import selected_rows as selected_table_rows
@@ -373,27 +377,29 @@ def _differing_columns(
 @dataclass(frozen=True, slots=True)
 class _ReviewFilter:
     """What the visible rows depend on besides the index (0.8.58): the state, the search
-    terms, the rail's chosen facets, the rows you skipped (their path keys), the tracks held by
+    terms, the rail's chosen facets, the rows you skipped (their record ids), the tracks held by
     you (their inventory record ids) and the confidence threshold (a whole percent)."""
 
     state: str = "all"
     terms: tuple[str, ...] = ()
     facets: frozenset[str] = frozenset()
-    skipped: frozenset[str] = frozenset()
+    skipped: frozenset[int] = frozenset()
     held: frozenset[int] = frozenset()
     threshold: int = 85
     letters: int = 0
     letter_index: int | None = None
-    # The rows that stay listed until the view changes (their path keys): the selected rows a
-    # refresh found, so a proposal decided in To decide stays where it was until you change the
-    # state, a filter or the search.
-    sticky: frozenset[str] = frozenset()
+    research: tuple[Path, ...] = ()
 
     @property
     def simple(self) -> bool:
         """A state of the index's own lists and no facet: the lists filter (as before 0.8.58)."""
 
-        return not self.facets and self.state in {"all", "decide", "approved", "applied"}
+        return (
+            not self.research
+            and not self.facets
+            and self.state in {"all", "decide", "applied"}
+            and not (self.state == "decide" and self.skipped)
+        )
 
 
 def _search_sources(index: ReviewQueueIndex, terms: tuple[str, ...]) -> list[int] | None:
@@ -404,12 +410,15 @@ def _search_sources(index: ReviewQueueIndex, terms: tuple[str, ...]) -> list[int
     candidates: list[int] | range = range(len(index.items))
     texts = index.search_texts
     for term in terms:
-        candidates = list(
-            compress(
-                candidates,
-                map(operator.contains, map(texts.__getitem__, candidates), repeat(term)),
+        found: list[int] = []
+        for offset in range(0, len(candidates), 4096):
+            group = candidates[offset : offset + 4096]
+            found.extend(
+                compress(group, map(operator.contains, map(texts.__getitem__, group), repeat(term)))
             )
-        )
+            if offset:
+                pause_for_gui()
+        candidates = found
     return list(candidates)
 
 
@@ -425,8 +434,15 @@ def _review_dynamic(
         held = bits_at((by_record[record] for record in spec.held if record in by_record), rows)
     skipped = 0
     if spec.skipped:
-        by_key = index.source_by_key()
+        by_key = index.position_by_record()
         skipped = bits_at((by_key[key] for key in spec.skipped if key in by_key), rows)
+    if spec.research:
+        scoped = index.sources_at_absolute(spec.research)
+        if search is None:
+            search = list(scoped)
+        else:
+            wanted = set(scoped)
+            search = [i for i in search if i in wanted]
     return ReviewDynamic(
         threshold_percent=spec.threshold,
         held=held,
@@ -457,11 +473,7 @@ def _filter_review_rows(
             else _search_sources(index, terms)
         )
         dynamic = _review_dynamic(index, spec, search)
-        return _with_sticky(
-            index,
-            sources_of(query_bits(facets, ReviewQuery(state, spec.facets, terms), dynamic)),
-            frozenset() if "issue:letters" in spec.facets else spec.sticky,
-        )
+        return sources_of(query_bits(facets, ReviewQuery(state, spec.facets, terms), dynamic))
     if previous_matches is None:
         candidates: list[int] | range = range(len(index.items))
         wanted = {
@@ -481,23 +493,7 @@ def _filter_review_rows(
                 map(operator.contains, map(texts.__getitem__, candidates), repeat(term)),
             )
         )
-    return _with_sticky(index, list(candidates), spec.sticky) if spec.sticky else list(candidates)
-
-
-def _with_sticky(
-    index: ReviewQueueIndex, visible: Sequence[int], sticky: frozenset[str]
-) -> list[int]:
-    """``visible`` with the rows of ``sticky`` (path keys) the index still lists, in queue
-    order."""
-
-    rows = visible if isinstance(visible, list) else list(visible)
-    if not sticky:
-        return rows
-    by_key = index.source_by_key()
-    extra = {by_key[key] for key in sticky if key in by_key}
-    if not extra or extra.issubset(rows):
-        return rows
-    return sorted(set(rows) | extra)
+    return list(candidates)
 
 
 def _in_worker() -> bool:
@@ -826,11 +822,10 @@ class ReviewQueueController(WindowController):
         # (their path keys), the Kept count and the holds a queue read found, your approval pace
         # (Home's figure), and the last search's every matching row (narrowed as typing grows).
         self._facet_filters: frozenset[str] = frozenset()
-        self._skipped: set[str] = set()
-        # The selected rows a refresh found stay listed until the view changes (``_ReviewFilter
-        # .sticky``); a filter change starts afresh.
-        self._sticky_keys: set[str] = set()
-        self._filter_changing = False
+        self._research: tuple[Path, ...] = ()
+        self._research_state = "decide"
+        self._skipped_ids: set[int] = set()
+        self._last_skip: tuple[int, ...] = ()
         # The view (state, rail filters, search terms) the rows shown were filtered for.
         self._shown_view: tuple[object, ...] | None = None
         self._list_facts = ReviewListFacts()
@@ -865,6 +860,9 @@ class ReviewQueueController(WindowController):
         self._review_rows_runner = TaskRunner(self._window)
         self._review_rows_runner.succeeded.connect(self._on_review_rows_read)
         self._review_rows_runner.failed.connect(self._on_review_rows_failed)
+        self._filter_runner = TaskRunner(self._window, asked=False)
+        self._filter_runner.succeeded.connect(self._filter_ready)
+        self._filter_runner.failed.connect(self._filter_failed)
         self._review_draw_runner = TaskRunner(self._window)
         self._review_draw_runner.succeeded.connect(self._on_review_draw_ready)
         self._review_draw_runner.failed.connect(self._on_review_draw_failed)
@@ -895,6 +893,7 @@ class ReviewQueueController(WindowController):
             self._review_sort_runner,
             self._review_rows_runner,
             self._review_draw_runner,
+            self._filter_runner,
         ):
             runner.discard()
         # 0.8.64: a list facts read still running reports nowhere, and the window waits briefly
@@ -914,6 +913,26 @@ class ReviewQueueController(WindowController):
     def _review_rows_predate_write(self, value: bool) -> None:
         self._write_hold = value
 
+    def show_research(self, paths: tuple[Path, ...], *, state: str = "decide") -> None:
+        """A removable path filter, also applied to rows that arrive after the handoff."""
+        self.clear_review_filters()
+        self._window.review_workspace.reveal_proposals()
+        self._research = paths
+        self._research_state = state
+        self._show_filter_chips()
+        self.set_review_state_filter(state)
+
+    def _show_filter_chips(self) -> None:
+        chips = list(displayed_facets(self._facet_filters))
+        if self._research:
+            name = (
+                words.LOST_APPROVALS_NAME
+                if self._research_state == "approved"
+                else words.TOOLS_CATALOG_RESEARCH_NAME
+            )
+            chips.insert(0, ("research", name()))
+        self._window.review_page.review_filter_chip_row.set_filters(chips)
+
     def set_review_state_filter(self, key: str) -> None:
         """Show the proposals of one state (0.8.58: the state segment's To decide, Approved,
         Applied, Kept and Skipped; ``all``: none chosen). Kept shows its own list: the kept
@@ -921,6 +940,10 @@ class ReviewQueueController(WindowController):
 
         if key not in {"all", "decide", "approved", "applied", "kept", "skipped"}:
             return
+        if key != self._research_state and self._research:
+            self._research = ()
+            self._show_filter_chips()
+        returning = self._window._review_state_filter == "kept" and key != "kept"
         self._window._review_state_filter = cast(ReviewStateFilter, key)
         self._window.review_workspace.filter_chips.set_current(key)
         page = self._window.review_page
@@ -931,7 +954,42 @@ class ReviewQueueController(WindowController):
             wanted = KEPT_PAGE if key == "kept" else PROPOSALS_PAGE
             if tabs.currentIndex() != wanted:
                 tabs.setCurrentIndex(wanted)
-        self._apply_review_filter()
+        if returning:
+            self.show_review_filter_change()
+        else:
+            self._apply_review_filter()
+
+    @Slot(str, str)
+    def undo_keep(self, name: str, decision_id: str) -> None:
+        window = self._window
+        status = window.review_page.review_kept_view.status_label
+        path = Path(name)
+        if self.review_refresh_holds(status):
+            return
+        if window._background_processing_conflicts((path,)) or window._has_active_job(
+            ignore_identification=True, ignore_library_processing=True
+        ):
+            status.setText(decisions.KEEP_BUSY())
+            return
+        if window.writer_lease_controller.refuse_review_change(
+            decisions.UNDO_KEEP(), decisions.UNDO_KEEP(), status.setText, ask=True
+        ):
+            return
+        try:
+            with window._session_factory.begin() as session:
+                if not IdentificationReviewRepository(session).withdraw_keep(path, decision_id):
+                    status.setText(decisions.KEEP_CHANGED())
+                    return
+        except (ValueError, WriterLeaseUnavailableError):
+            status.setText(decisions.KEEP_CHANGED())
+            return
+        # A one-row refresh defers the full list counts. The committed withdrawal
+        # removed exactly one keep, so show that change with the returning proposal.
+        self._list_facts = replace(self._list_facts, kept=max(0, self._list_facts.kept - 1))
+        window.inventory_model.reload()
+        self.set_review_state_filter("decide")
+        self.reload_review_queue(changed_paths=(path,), then=lambda: self.select_review_path(path))
+        window.review_page.review_action_status.setText(decisions.DECISION_UNDONE())
 
     # -- the filters rail (0.8.58) ------------------------------------------------------------
 
@@ -954,6 +1012,8 @@ class ReviewQueueController(WindowController):
     def toggle_review_facet(self, key: str, chosen: bool) -> None:
         """Choose or drop one rail entry (a chip's ✕ drops it)."""
 
+        if key == "research":
+            self._research = ()
         facets = set(self._facet_filters)
         if chosen:
             facets.add(key)
@@ -969,7 +1029,7 @@ class ReviewQueueController(WindowController):
             self._facet_filters -= {"issue:letters"}
         page = self._window.review_page
         page.review_filters_rail.set_active(self._facet_filters)
-        page.review_filter_chip_row.set_filters(displayed_facets(self._facet_filters))
+        self._show_filter_chips()
         if page.review_queue_tabs.currentIndex() != 0:
             page.show_proposals_list()
         self.show_review_filter_change()
@@ -994,7 +1054,7 @@ class ReviewQueueController(WindowController):
             state=self._window._review_state_filter,
             terms=tuple(self._window.review_page.review_search_box.text().casefold().split()),
             facets=self._facet_filters,
-            skipped=frozenset(self._skipped),
+            skipped=frozenset(self._skipped_ids),
             held=self._list_facts.held,
             letter_index=id(self._index) if "issue:letters" in self._facet_filters else None,
             letters=(
@@ -1006,7 +1066,7 @@ class ReviewQueueController(WindowController):
             if "issue:letters" in self._facet_filters
             else 0,
             threshold=self.confidence_threshold_percent(),
-            sticky=frozenset(self._sticky_keys),
+            research=self._research,
         )
 
     def playlist_filter(self) -> PlaylistReviewScope:
@@ -1016,7 +1076,7 @@ class ReviewQueueController(WindowController):
             tuple(
                 item.inventory_record_id
                 for item in self.review_queue_index().items
-                if os.path.normcase(item.path) in self._skipped
+                if item.inventory_record_id in self._skipped_ids
             )
             if state == "skipped"
             else ()
@@ -1036,34 +1096,12 @@ class ReviewQueueController(WindowController):
             }
         )
 
-    def _keep_selection_in_view(self) -> None:
-        """A refresh is about to show: the selected rows stay listed until the view changes
-        (an approval in To decide leaves its row where it was, now Approved)."""
-
-        view = self._view_inputs()
-        if view != self._shown_view:
-            # The view changed since the rows were shown: nothing of it stays.
-            self._sticky_keys.clear()
-            return
-        if self._filter_changing or (view[0] == "all" and not view[1] and not view[2]):
-            return
-        selected, current = self.review_selection_snapshot()
-        keys = {os.path.normcase(path) for path in selected}
-        if current is not None:
-            keys.add(os.path.normcase(current))
-        self._sticky_keys |= keys
-
     def _view_inputs(self) -> tuple[object, ...]:
         return (
             self._window._review_state_filter,
             self._facet_filters,
             tuple(self._window.review_page.review_search_box.text().casefold().split()),
         )
-
-    def _view_changes(self) -> None:
-        """The state, a filter or the search changed: the rows kept in view go."""
-
-        self._sticky_keys.clear()
 
     def _facets_for(self, index: ReviewQueueIndex) -> ReviewFacets:
         return index.facets()
@@ -1144,7 +1182,7 @@ class ReviewQueueController(WindowController):
         if not settings.review_garbled_letters and "issue:letters" in self._facet_filters:
             self._facet_filters -= {"issue:letters"}
             rail.set_active(self._facet_filters)
-            page.review_filter_chip_row.set_filters(displayed_facets(self._facet_filters))
+            self._show_filter_chips()
             self._review_filter_typing.start()
         counts, totals = self._rail_counts()
         rail.set_counts(counts, totals)
@@ -1179,7 +1217,7 @@ class ReviewQueueController(WindowController):
         if progress is None:
             return
         counts = self.review_state_counts()
-        total = int(counts.get("all", 0))
+        total = int(counts.get("all", 0)) + self._list_facts.kept
         decided = total - int(counts.get("decide", 0))
         pace, bulk = self._pace, self._bulk_pace
         home = getattr(self._window, "home_workspace", None)
@@ -1195,11 +1233,44 @@ class ReviewQueueController(WindowController):
             bulk if shown else None,
         )
 
+    @property
+    def _skipped(self) -> set[str]:
+        """Current paths of the skipped records, including after Rename and Undo."""
+        index = self.review_queue_index()
+        positions = index.position_by_record()
+        return {index.keys[positions[key]] for key in self._skipped_ids if key in positions}
+
     def mark_skipped(self, paths: Sequence[Path]) -> None:
         """Paths skipped in this session (the state segment's Skipped)."""
 
-        for path in paths:
-            self._skipped.add(os.path.normcase(str(path)))
+        index = self.review_queue_index()
+        self._last_skip = tuple(
+            index.items[position].inventory_record_id
+            for position in index.sources_at_absolute(paths)
+        )
+        self._skipped_ids.update(self._last_skip)
+
+    def _take_skip_back(self, items: Sequence[ReviewQueueItem]) -> bool:
+        """U after S: the selected skipped proposals, else those skipped last, wait again."""
+
+        index = self.review_queue_index()
+        positions = index.position_by_record()
+        chosen = [
+            Path(item.path) for item in items if item.inventory_record_id in self._skipped_ids
+        ] or [Path(index.items[positions[key]].path) for key in self._last_skip if key in positions]
+        self._last_skip = ()
+        if not chosen:
+            return False
+        self._skipped_ids.difference_update(
+            index.items[position].inventory_record_id
+            for position in index.sources_at_absolute(chosen)
+        )
+        self._after_skip(0)
+        self.select_review_paths(tuple(path.absolute() for path in chosen))
+        self._window.review_page.review_action_status.setText(
+            words.REVIEW_SKIP_TAKEN_BACK(n=len(chosen))
+        )
+        return True
 
     @Slot()
     def skip_selected_proposals(self) -> None:
@@ -1253,11 +1324,13 @@ class ReviewQueueController(WindowController):
         )
 
     def _after_skip(self, skipped: int) -> None:
-        if self._window._review_state_filter == "skipped":
+        if self._window._review_state_filter in {"skipped", "decide"}:
             self._apply_review_filter()
         else:
             self._show_rail_counts()
-        if skipped > 1:
+        if skipped == 1:
+            self._window.review_page.review_action_status.setText(decisions.SKIPPED_ONE())
+        elif skipped > 1:
             self._window.review_page.review_action_status.setText(
                 f"Skipped {skipped:,} · they wait under Skipped"
             )
@@ -1267,6 +1340,8 @@ class ReviewQueueController(WindowController):
 
         if item.review_state != ReviewState.APPROVED.value or item.candidate_status == "applied":
             return False
+        if item.saved_cover:
+            return True
         if item.effective_change_state == "no_changes":
             return False
         has_changes, has_path_change = self.review_item_flags(item)
@@ -1626,6 +1701,13 @@ class ReviewQueueController(WindowController):
         waiting = self.review_queue_index().waiting_count(scope_key(roots, files))
         self._window.navigation_rail.set_count(Workspace.REVIEW, waiting)
 
+    @property
+    def apply_count(self) -> int:
+        """Home offers only the current Review batch, never inventory flags."""
+        if self._review_rows_predate_write:
+            return 0
+        return self._review_pending_counts.get("approved", 0)
+
     def render_review_apply_bar(self) -> None:
         counts = getattr(self, "_review_pending_counts", None) or {}
         held = (
@@ -1641,22 +1723,29 @@ class ReviewQueueController(WindowController):
             )
             else ""
         )
+        home = getattr(self._window, "home_workspace", None)
+        if home is not None:
+            home.set_review_apply_count(self.apply_count)
+        hint = review_apply_hint(self._window.writer_lease_controller)
         self._window.review_workspace.apply_bar.set_pending(
             counts.get("approved", 0),
             renames=counts.get("renames", 0),
             moves=counts.get("moves", 0),
             held_reason=held,
-            note=review_apply_hint(self._window.writer_lease_controller),
+            note=hint,
+            needs_recovery=not hint and not self._window._user_settings.backup_directory,
         )
 
     @Slot()
     def apply_approved_from_bar(self) -> None:
-        """The apply bar (and Ctrl+Enter): apply every approved change not written yet, up to
-        one batch, through the one confirmation. One change goes through the one-track Apply."""
+        """Apply all waiting approvals through one confirmation."""
 
         page = self._window.review_page
         bar = self._window.review_workspace.apply_bar
         if bar.sample:
+            return
+        if bar.recovery_button.isVisible():
+            bar.recovery_button.setFocus()
             return
         if self.review_refresh_holds():
             return
@@ -1681,29 +1770,34 @@ class ReviewQueueController(WindowController):
             and index is not None
             and index.draws_with(self._window._user_settings, self._window._review_root_paths)
         ):
+            if (
+                bar.batch_count > 256
+                and not self._window.writer_lease_controller.tool_server_connected()
+            ):
+                self._window.review_apply_controller.preview_positions(
+                    (i for i, waiting in enumerate(index.awaits_apply) if waiting), bar.batch_count
+                )
+                return
             candidates = (
                 items[position] for position, waiting in enumerate(index.awaits_apply) if waiting
             )
-        batch = list(
-            islice(
-                (item for item in candidates if self.review_item_awaits_apply(item)),
-                APPLY_BATCH_LIMIT,
-            )
-        )
+        batch = [item for item in candidates if self.review_item_awaits_apply(item)]
         if not batch:
             page.review_action_status.setText("Nothing is approved and waiting to be written")
             return
         if len(batch) == 1:
             # One change: the one-track Apply (it also writes the approved cover).
+            # The To decide view drops a proposal as soon as it is approved. Reveal
+            # the approved row, still requiring selection of this exact path.
+            if self._window._review_state_filter == "decide":
+                self.set_review_state_filter("approved")
             if not self.select_review_path(Path(batch[0].path)):
                 page.review_action_status.setText("The approved row is no longer in the queue")
                 return
             self.capture_review_continuation()
-            # 0.8.33: Apply writes the shown candidate: it starts once the row is shown.
+            # Start while this exact row is shown. A timer could pick up the next selection.
             self._window.review_selection_controller.after_selection_shown(
-                lambda: QTimer.singleShot(
-                    0, self._window.review_apply_controller.apply_selected_file_changes
-                )
+                self._window.review_apply_controller.apply_selected_file_changes
             )
             return
         self.capture_review_continuation()
@@ -1809,6 +1903,13 @@ class ReviewQueueController(WindowController):
                 item = self.review_item_at_row(start)
                 if item.review_state == ReviewState.REQUIRED.value:
                     self.mark_skipped([Path(item.path)])
+                    if self._window._review_state_filter == "decide":
+                        continuation = self.make_review_continuation()
+                        self._after_skip(0)
+                        if continuation is not None:
+                            self.continue_after_decision(continuation)
+                        page.review_action_status.setText(decisions.SKIPPED_ONE())
+                        return
         for row in range(start + 1, rows):
             item = self.review_item_at_row(row)
             if item.review_state == ReviewState.REQUIRED.value and item.candidate_status != (
@@ -1825,7 +1926,8 @@ class ReviewQueueController(WindowController):
         the next Apply (Undo the decision); otherwise it stays approved and selected."""
 
         page = self._window.review_page
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self._window,
             "Skip an approved proposal",
             SKIP_APPROVED_QUESTION,
@@ -1853,6 +1955,8 @@ class ReviewQueueController(WindowController):
             and item.candidate_status != "applied"
         ]
         if not approved:
+            if self._take_skip_back(items):
+                return
             page.review_action_status.setText(
                 "Nothing to undo · select an approved proposal that is not written yet"
                 if items
@@ -1914,14 +2018,18 @@ class ReviewQueueController(WindowController):
         page = self._window.review_page
         self._window.inventory_model.reload()
         status = (
-            "Decision undone · the proposal waits again; no file was changed"
+            decisions.DECISION_UNDONE()
             if withdrawn == 1
-            else f"{withdrawn} decisions undone · the proposals wait again; no file was changed"
+            else decisions.DECISIONS_UNDONE(n=withdrawn)
         )
+        continuation = self.make_review_continuation()
         first = paths[0]
 
         def show_again() -> None:
-            self.select_review_path(first)
+            if continuation is not None and self._window._review_state_filter == "approved":
+                self.continue_after_decision(continuation)
+            else:
+                self.select_review_path(first)
             page.review_action_status.setText(status)
 
         self.reload_review_queue(then=show_again, changed_paths=paths)
@@ -2040,12 +2148,77 @@ class ReviewQueueController(WindowController):
         """
 
         self._review_filter_typing.stop()
-        self._view_changes()
         # 0.8.36 (part RA): the selected proposals stay selected when they
         # are still in the rows (``show_review_queue`` restores them); otherwise none is (the
         # first row was selected). The same list: a copy made a read started before it look
         # like other rows (its rows were matched again one by one on the GUI thread).
-        self.show_review_queue(self._window._review_items)
+        if not self._request_filter(select_first=False):
+            self.show_review_queue(self._window._review_items)
+
+    def _request_filter(self, *, select_first: bool) -> bool:
+        items = self._window._review_items
+        if not self._window._defer_startup_work or len(items) <= _SYNC_INDEX_ROWS:
+            return False
+        index = self.review_queue_index()
+        basis = self._review_draw_basis()
+        self._window.review_page.review_filter_count.setText(messages_review.FILTERING())
+
+        def work(_progress: object) -> object:
+            with long_lived_build():
+                spec = basis.filter_state
+                search = _search_sources(index, spec.terms)
+                facets = index.facets(yield_gil=pause_for_gui)
+                dynamic = _review_dynamic(index, spec, search)
+                query = ReviewQuery(spec.state, spec.facets, spec.terms)
+                visible = (
+                    [] if spec.state == "kept" else sources_of(query_bits(facets, query, dynamic))
+                )
+                draw = _prepare_review_draw(
+                    index,
+                    visible=visible,
+                    old_rows=basis.rows,
+                    previous_cells=basis.cells,
+                    previous_list=basis.previous_items,
+                    previous_index=basis.previous_index,
+                    unchanged_draw=basis.unchanged_draw,
+                    previous_sort=basis.previous_sort,
+                    sort=basis.sort,
+                    in_worker=True,
+                )
+                return basis, index, draw, search, select_first
+
+        def start() -> None:
+            self._filter_runner.start("filter", work)
+
+        self._filter_runner.replace_when_idle(start)
+        return True
+
+    @Slot(str, str)
+    def _filter_failed(self, _phase: str, message: str) -> None:
+        self._window.review_page.review_filter_count.setText(safe_status_error(message))
+
+    @Slot(str, object)
+    def _filter_ready(self, _phase: str, result: object) -> None:
+        basis, index, draw, search, select_first = cast(
+            "tuple[_ReviewDrawBasis, ReviewQueueIndex, _ReviewDraw, list[int] | None, bool]", result
+        )
+        if (
+            basis.previous_items is not self._window._review_items
+            or index is not self._index
+            or (basis.filter_state, basis.terms) != self._review_filter_inputs()
+        ):
+            return
+        if (
+            basis.revision != self._window.review_page.review_model.presentation_revision
+            or basis.stamp != self._review_draw_stamp()
+            or basis.sort != self._review_sort()
+        ):
+            self._request_filter(select_first=select_first)
+            return
+        self._search_found = (index, basis.terms, search)
+        self.show_review_queue(basis.previous_items, index=index, prepared=draw)
+        if select_first:
+            self._select_first_match()
 
     def _visible_sources(self, index: ReviewQueueIndex) -> list[int]:
         """The rows the state, the rail and the filter box show, in queue order (0.8.33: from
@@ -2073,7 +2246,7 @@ class ReviewQueueController(WindowController):
         if state == "all" and terms:
             # Every row the terms match: the rail's counts start from it (no second search).
             self._search_found = (index, terms, visible)
-        return _with_sticky(index, visible, spec.sticky)
+        return visible
 
     def _review_filter_inputs(self) -> tuple[_ReviewFilter, tuple[str, ...]]:
         spec = self._review_filter_spec()
@@ -2123,7 +2296,6 @@ class ReviewQueueController(WindowController):
             self._window.artwork_apply_controller.note_written_paths(changed_paths)
         if not self._window._defer_startup_work:
             self._review_queue_generation += 1
-            self._keep_selection_in_view()
             settings = self._window._user_settings
             with self._window._session_factory() as session:
                 fresh_items = IdentificationReviewRepository(session).list_full_queue()
@@ -2595,8 +2767,6 @@ class ReviewQueueController(WindowController):
     ) -> None:
         """Show current data, then finish the requests whose selection still matches."""
 
-        self._keep_selection_in_view()
-
         def show(prepared_index: ReviewQueueIndex | None, draw: _ReviewDraw | None) -> None:
             # Newer writes invalidate the read until the prepared rows have actually appeared.
             requests, self._review_reload_requests = self._review_reload_requests, []
@@ -3017,7 +3187,10 @@ class ReviewQueueController(WindowController):
         page.clear_review_filter_button.setEnabled(active_filter)
         # 0.8.58: shown only while something is filtered (the search box gets the room).
         page.clear_review_filter_button.setVisible(active_filter)
-        page.review_empty_state.setVisible(visible_count == 0 and not self._showing_opening_page)
+        opened = not self._showing_opening_page
+        if visible_count == 0 and opened:
+            page.refresh_empty_detail()
+        page.review_empty_state.setVisible(not self._window._review_items and opened)
         # 0.8.5: the state chips and the apply bar follow the loaded rows.
         self.update_review_apply_bar()
 
@@ -3120,6 +3293,7 @@ class ReviewQueueController(WindowController):
         page.review_search_box.blockSignals(True)
         page.review_search_box.clear()
         page.review_search_box.blockSignals(False)
+        self._research = ()
         # 0.8.58: and every rail filter.
         self._facet_filters = frozenset()
         page.review_filters_rail.set_active(())
@@ -3136,15 +3310,22 @@ class ReviewQueueController(WindowController):
         read again, as before.
         """
 
-        self._view_changes()
         if self._window._defer_startup_work:
+            if self._request_filter(select_first=True):
+                return
             self.show_review_queue(self._window._review_items)
         else:
-            self._filter_changing = True
-            try:
-                self.reload_review_queue()
-            finally:
-                self._filter_changing = False
+            self.reload_review_queue()
+        self._select_first_match()
+
+    def _select_first_match(self) -> None:
+        page = self._window.review_page
+        if (
+            page.review_queue_tabs.currentIndex() == 0
+            and page.review_model.rowCount()
+            and not page.review_table.selectionModel().hasSelection()
+        ):
+            self._select_review_row(0)
 
     def review_item_at_row(self, row: int) -> ReviewQueueItem:
         """Resolve a visible Review row after user sorting."""
@@ -3173,13 +3354,57 @@ class ReviewQueueController(WindowController):
             None,
         )
 
+    @Slot()
+    def show_warning_rows(self) -> None:
+        page = self._window.review_page
+        page.warning_notice.hide()
+        page.review_search_box.blockSignals(True)
+        page.review_search_box.clear()
+        page.review_search_box.blockSignals(False)
+        self._window._review_state_filter = "all"
+        self._window.review_workspace.filter_chips.set_current("all")
+        self.set_review_facets({"issue:warning"})
+
+    def report_warnings(self, count: int, reason: str) -> None:
+        page = self._window.review_page
+        page.warning_count.setText(words.LEFT_OUT(n=count, reason=warning_text(reason)))
+        page.warning_notice.setVisible(count > 0)
+
     @Slot(bool)
     def toggle_all_review_rows(self, checked: bool) -> None:
         """Select or clear every currently loaded Review proposal via the header checkbox."""
+        page = self._window.review_page
         if checked:
-            self._window.review_page.review_table.selectAll()
+            index = self.review_queue_index()
+            masks = index.facet_masks
+            warning = 1 << BITS["issue:warning"]
+            excluded = [
+                row
+                for row in range(page.review_model.rowCount())
+                if masks[page.review_model.source_index(row)] & warning
+            ]
+            if not excluded:
+                page.review_table.selectAll()
+            else:
+                selection = QItemSelection()
+                start = 0
+                for end in [*excluded, page.review_model.rowCount()]:
+                    if start < end:
+                        selection.select(
+                            page.review_model.index(start, 0), page.review_model.index(end - 1, 0)
+                        )
+                    start = end + 1
+                page.review_table.selectionModel().select(
+                    selection,
+                    QItemSelectionModel.SelectionFlag.ClearAndSelect
+                    | QItemSelectionModel.SelectionFlag.Rows,
+                )
+                self.report_warnings(
+                    len(excluded), approval_warnings(self.review_item_at_row(excluded[0]))[0]
+                )
         else:
-            self._window.review_page.review_table.clearSelection()
+            page.review_table.clearSelection()
+            page.warning_notice.hide()
         self.sync_review_header_checkbox()
 
     def sync_review_header_checkbox(self) -> None:
@@ -3397,6 +3622,16 @@ class ReviewQueueController(WindowController):
             changed_paths=changed_paths,
             follow_saved_covers=follow_saved_covers,
         )
+
+    def continue_after_decision(self, continuation: ReviewQueueContinuation) -> None:
+        """Keep the next visible song and the keyboard together as decided rows leave."""
+        page = self._window.review_page
+        if page.review_model.rowCount():
+            self._continue_review_with(continuation)
+        else:
+            self._window.review_selection_controller.on_review_selection_changed()
+        if page.review_table.isVisible():
+            page.review_table.setFocus()
 
     def _continue_review_with(self, continuation: ReviewQueueContinuation | None) -> None:
         page = self._window.review_page

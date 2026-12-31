@@ -279,8 +279,9 @@ def test_a_repairable_copy_wins_only_when_it_really_has_more() -> None:
     clean = _copy("genuine", 8_000.0)
     for cutoff, wins in ((8_000.0, False), (FULL, True)):
         noisy = replace(_copy("noisier", cutoff, folder="A"), integrity="repairable")
-        ranked = rules.rank_copies([clean, noisy], quality=quality)
-        assert (ranked[0].facts.path == noisy.path) is wins
+        for copies in permutations([clean, noisy]):
+            ranked = rules.rank_copies(copies, quality=quality)
+            assert (ranked[0].facts.path == noisy.path) is wins
 
 
 # -- two lossy copies, one of them a file BeatNeat made ------------------------------------------

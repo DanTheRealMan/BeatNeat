@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from beatneat.ui.notices import show_notice
+
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QPushButton
 
@@ -123,7 +125,7 @@ class InstallOffers:
         if count > 1:
             number = "Two" if count == 2 else str(count)
             title = f"{number} AI apps still start the old command."
-        dialog = QMessageBox(self._window)
+        dialog = show_notice("box", self._window)
         dialog.setWindowTitle("BeatNeat")
         dialog.setText(title)
         dialog.setInformativeText(
@@ -316,7 +318,7 @@ class InstallOffers:
     def _confirm(self) -> bool:
         from PySide6.QtWidgets import QMessageBox
 
-        dialog = QMessageBox(self._window)
+        dialog = show_notice("box", self._window)
         dialog.setWindowTitle("BeatNeat")
         dialog.setText(_TITLE)
         dialog.setInformativeText(_DETAILS)
@@ -351,7 +353,6 @@ class InstallOffers:
             # A first-start read is optional. Settings can retry with an explicit review.
             return
         from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QMessageBox
 
         from beatneat.ui.window_text import safe_status_error
 
@@ -361,7 +362,7 @@ class InstallOffers:
         if _phase.startswith("sign-in-"):
             title = "BeatNeat couldn't verify your sign-in choices."
         self._window.status_label.setText(title)
-        dialog = QMessageBox(self._window)
+        dialog = show_notice("box", self._window)
         dialog.setWindowTitle("BeatNeat")
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setText(title)

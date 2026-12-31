@@ -33,6 +33,8 @@ class CheckupRecord:
     generation: int
     audit: ToolAuditRecord
     scope: str = ""
+    # 0.9.10: the files' clock when it was counted.
+    files: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +69,7 @@ class CheckupRepository:
                 raw = json.loads(value)
                 generation, found, summary = raw["generation"], raw["found"], raw["summary"]
                 unread, never = raw.get("unread", 0), raw.get("never", 0)
+                files = raw.get("files", 0)
             except (TypeError, KeyError, json.JSONDecodeError):
                 continue
             if (
@@ -77,6 +80,7 @@ class CheckupRepository:
                 and unread >= 0
                 and type(never) is int
                 and never >= 0
+                and type(files) is int
                 and isinstance(summary, str)
             ):
                 result[key.removeprefix(_PREFIX)] = CheckupRecord(
@@ -90,6 +94,7 @@ class CheckupRepository:
                         never=never,
                     ),
                     raw.get("scope") if isinstance(raw.get("scope"), str) else "",
+                    files,
                 )
         return result
 
@@ -103,6 +108,7 @@ class CheckupRepository:
                     "found": record.audit.found,
                     "summary": record.audit.summary,
                     "scope": record.scope,
+                    "files": record.files,
                     "revision": uuid4().hex,
                     **({"unread": record.audit.unread} if record.audit.unread else {}),
                     **({"never": record.audit.never} if record.audit.never else {}),
@@ -206,6 +212,29 @@ class CheckupRepository:
                     "WHERE tool = :tool AND dirty = 1 ORDER BY partition LIMIT :limit"
                 ),
                 {"tool": tool, "limit": MAX_RANGES_TO_REFRESH + 1},
+            )
+        }
+
+    def changed_ranges(self, tool: str, since: int) -> dict[int, int]:
+        """0.9.10: like :meth:`dirty_ranges`, the ranges of the files that changed after the files'
+        clock said ``since``. A file that got another place or another genre can come under a check
+        or leave it, and only the clock of the files says so."""
+
+        return {
+            int(partition): int(found or 0)
+            for partition, found in self._session.execute(
+                text(
+                    "SELECT moved.part, counted.found FROM (SELECT DISTINCT inventory_id >> :bits "
+                    "AS part FROM library_checkup_changed_files WHERE generation > :since "
+                    "LIMIT :limit) AS moved LEFT JOIN library_checkup_ranges AS counted "
+                    "ON counted.tool = :tool AND counted.partition = moved.part"
+                ),
+                {
+                    "bits": RANGE_BITS,
+                    "since": since,
+                    "limit": MAX_RANGES_TO_REFRESH + 1,
+                    "tool": tool,
+                },
             )
         }
 

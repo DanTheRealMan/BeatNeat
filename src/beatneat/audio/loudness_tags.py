@@ -27,7 +27,14 @@ from beatneat.audio.id3_writer import (
 )
 from beatneat.audio.media import media_audio_payload_digest
 from beatneat.audio.tag_preservation import TagSnapshot, WriteScope
-from beatneat.domain.loudness import R128_TAGS, TAG_NAMES, LoudnessTags
+from beatneat.domain.loudness import (
+    ALBUM_MEMBERSHIP,
+    LEGACY_MEMBERSHIP,
+    R128_TAGS,
+    TAG_NAMES,
+    LoudnessTags,
+    managed_name,
+)
 
 _MP4_PREFIX = "----:com.apple.iTunes:"
 _MP4_HANDLER = "MP4:meta/hdlr"
@@ -59,8 +66,7 @@ def replaygain_write_format(path: Path) -> MediaFormat | None:
 def _name_from_key(key: str) -> str | None:
     for prefix in _SNAPSHOT_PREFIXES:
         if key.startswith(prefix):
-            name = key[len(prefix) :].upper()
-            return name if name in TAG_NAMES else None
+            return managed_name(key[len(prefix) :])
     return None
 
 
@@ -169,6 +175,8 @@ def stage_loudness_copy(
         raise ID3WriteError("Only managed loudness fields can be cleared.")
     values = {} if tags is None else tags.document()
     names = frozenset(values) | clear
+    if ALBUM_MEMBERSHIP in names:
+        names = names | {LEGACY_MEMBERSHIP}
     if not names:
         raise ID3WriteError("Choose managed loudness fields to write or clear.")
     media_format = replaygain_write_format(source)

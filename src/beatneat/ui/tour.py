@@ -301,6 +301,7 @@ class GuidedTour(QObject):
         super().__init__(window)
         self._window = window
         self._steps = tuple(steps)
+        self._short = False
         self._store = store
         self._reveal = reveal
         self._anchor_name = anchor_name
@@ -374,7 +375,7 @@ class GuidedTour(QObject):
 
     # -- entry points -------------------------------------------------------------------------
 
-    def request(self) -> None:
+    def request(self, *, short: bool = False) -> None:
         """The user asked for the tour: offer to resume a stopped one, else start it."""
 
         state = self._store.load()
@@ -382,7 +383,7 @@ class GuidedTour(QObject):
         if stopped_at > 0:
             self._show_offer(stopped_at)
             return
-        self.start()
+        self.start(short=short)
 
     def offer_resume_at_start(self) -> bool:
         """At start: offer to resume a stopped tour unless "Don't show again" was chosen."""
@@ -396,13 +397,14 @@ class GuidedTour(QObject):
         self._show_offer(stopped_at)
         return True
 
-    def start(self, step_key: str | None = None) -> bool:
+    def start(self, step_key: str | None = None, *, short: bool = False) -> bool:
         """Start at ``step_key`` (default: the first stop); False when no stop can be shown."""
 
         self._hide_offer()
         if self.running:
             # Started again while it runs (Help, the first-run setup): one tour at a time.
             self._end("stopped")
+        self._short = short
         self._active = self._available_steps()
         if not self._active:
             self._position = -1
@@ -448,10 +450,20 @@ class GuidedTour(QObject):
     def _available_steps(self) -> tuple[TourStep, ...]:
         if self._prepare is not None:
             self._prepare()
+        steps = self._steps
+        if self._short:
+            order = (
+                "navigation",
+                "library-counts",
+                "review-decide",
+                "review-confirmation",
+                "activity-undo",
+                "home",
+            )
+            by_key = {step.key: step for step in steps}
+            steps = tuple(by_key[key] for key in order if key in by_key)
         return tuple(
-            step
-            for step in self._steps
-            if any(self._find(name) is not None for name in _targets(step))
+            step for step in steps if any(self._find(name) is not None for name in _targets(step))
         )
 
     def _find(self, name: str) -> QWidget | None:
@@ -465,8 +477,10 @@ class GuidedTour(QObject):
 
         if state.status != "stopped" or not state.step:
             return -1
+        self._short = state.step.startswith("intro-")
+        key = state.step.removeprefix("intro-")
         keys = [step.key for step in self._available_steps()]
-        return keys.index(state.step) if state.step in keys else -1
+        return keys.index(key) if key in keys else -1
 
     def _show(self, index: int, *, forward: bool) -> bool:
         """Show the stop at ``index``, or the nearest one in the direction of travel whose
@@ -530,7 +544,7 @@ class GuidedTour(QObject):
         previous = self._store.load()
         state = TourProgressState(
             status="finished" if status == "finished" else "stopped",
-            step=step,
+            step=f"intro-{step}" if self._short and step else step,
             dont_show_again=previous.dont_show_again,
         )
         if state != previous:
@@ -642,11 +656,11 @@ class GuidedTour(QObject):
     def _resume_from_offer(self) -> None:
         step = self._store.load().step
         self._hide_offer()
-        self.start(step or None)
+        self.start(step.removeprefix("intro-") or None, short=self._short)
 
     def _start_over_from_offer(self) -> None:
         self._hide_offer()
-        self.start()
+        self.start(short=self._short)
 
     def _dismiss_offer(self) -> None:
         self._hide_offer()

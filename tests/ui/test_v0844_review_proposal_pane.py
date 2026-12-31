@@ -318,11 +318,10 @@ def test_long_title_can_expand_from_the_keyboard_and_fold_again(
     assert toggle is not None and toggle.isVisible()
     assert toggle.text() == f"Show the whole title ({len(LONG_TITLE.strip())} characters)"
     assert value.text().endswith("…")
-    initial_height = value.height()
     toggle.setFocus()
     qtbot.keyClick(toggle, Qt.Key.Key_Space)
     assert value.text() == LONG_TITLE.strip()
-    qtbot.waitUntil(lambda: value.height() > initial_height)
+    qtbot.waitUntil(lambda: value.height() >= value.heightForWidth(value.width()))
     qtbot.keyClick(toggle, Qt.Key.Key_Space)
     assert value.text().endswith("…")
 
@@ -379,7 +378,8 @@ def test_release_keeps_are_independent_and_survive_a_selection_reload(
             "track_total": 12,
         }
     page.review_table.clearSelection()
-    page.review_table.selectRow(0)
+    pane_window.review_queue_controller.set_review_state_filter("approved")
+    assert pane_window.review_queue_controller.select_review_path(path)
     assert page.lock_album_artist_field_checkbox.isChecked()
     assert page.lock_track_field_checkbox.isChecked()
     assert not page.lock_disc_field_checkbox.isChecked()
@@ -499,7 +499,9 @@ def test_inline_manual_approval_requires_a_note_and_keeps_the_chosen_proposal(
         title.selectAll()
         qtbot.keyClicks(title, "Confirmed version")
         assert not page.approve_button.isEnabled()
+        assert "Evidence note" in page.review_operator_guidance.text()
         qtbot.keyClicks(note, "The printed sleeve credits this version.")
+        assert "Evidence note" not in page.review_operator_guidance.text()
     finally:
         event.remove(engine, "before_cursor_execute", remember)
     assert not statements

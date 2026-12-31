@@ -21,7 +21,7 @@ user's value wins and the Save bar says so. After this window takes over writing
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
@@ -76,6 +76,7 @@ from beatneat.ui.curation_rule_0790_settings import PREFERRED_SPELLINGS_FIELD
 from beatneat.ui.motion import apply_reduced_motion
 from beatneat.ui.naming_errors import naming_error_text
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.notices import show_notice
 from beatneat.ui.recognition_settings import (
     confirm_recognition_settings,
     recognition_consent_values,
@@ -420,9 +421,6 @@ class SettingsForm(WindowController):
             controls.recovery_limit_mode_setting.findData(settings.recovery_limit_mode)
         )
         controls.recovery_max_file_count_setting.setValue(settings.recovery_max_file_count)
-        controls.recovery_max_gib_setting.setValue(
-            max(1, round(settings.recovery_max_bytes / 1024**3))
-        )
         controls.recovery_min_free_percent_setting.setValue(settings.recovery_min_free_percent)
         controls.recovery_limit_settings.set_values(settings)
         controls.recovery_usage_settings.set_values(settings)
@@ -516,7 +514,8 @@ class SettingsForm(WindowController):
         Only these settings (and any others this window changed since it last read or saved)
         are applied, onto the document committed now. Settings saved elsewhere meanwhile are
         kept, and the window shows them. Raises ``WriterLeaseUnavailableError`` when the window
-        is read-only (nothing saved or applied).
+        is read-only, ``ValueError`` when the change leaves rules without a winner (nothing
+        saved or applied).
 
         Safe Mode saves nothing (T1019: the window's copy holds Safe Mode's session-only values,
         such as online lookups turned off): the change applies for this session, and ``None``
@@ -536,9 +535,16 @@ class SettingsForm(WindowController):
             field: value for field, value in self._controls_behind().items() if field not in changes
         }
         with window._session_factory() as session:
-            merge = UserSettingsRepository(session).save_changes(
+            repository = UserSettingsRepository(session)
+            repository.lock_for_update()
+            committed = repository.read()
+            merge = repository.save_changes(
                 window._settings_base, edited.model_copy(update=behind) if behind else edited
             )
+            # 0.9.10: checked on what this save really leaves, as every other save is.
+            check = rule_conflicts.check_update(committed, merge.settings)
+            if check.refused:
+                raise ValueError(check.refusal_message())
             session.commit()
         window._user_settings = merge.settings
         if merge.replaced:
@@ -675,11 +681,18 @@ class SettingsForm(WindowController):
             self._window.settings_change_tracker.refresh()
         return shown
 
+    def show_saved_setup(self, previous: UserSettings, fields: Iterable[str]) -> None:
+        """The setup window saved ``fields`` (0.9.10): Settings shows them, in editors that open
+        later too. Its other edits, not saved yet, stay."""
+
+        self._show_in_controls(previous, self._window._user_settings, decided=fields)
+        self._window.settings_change_tracker.schedule()
+
     def _show_in_controls(
-        self, previous: UserSettings, current: UserSettings
+        self, previous: UserSettings, current: UserSettings, *, decided: Iterable[str] = ()
     ) -> tuple[set[str], set[str]]:
         """The controls show ``current``; each edit not saved yet (a control that differs from
-        ``previous``) stays as it is.
+        ``previous``) stays as it is, except in the ``decided`` settings.
 
         Returns the settings whose control kept an edit, and those whose control could not be
         read or was left as it was (T1019b: the window's base copy keeps their older value).
@@ -706,10 +719,11 @@ class SettingsForm(WindowController):
         if restore is None:
             diagnostic_event("settings_controls_kept", fields=sorted(unreadable))
             return set(), _differing(previous, current)
+        replaced = {*unreadable, *decided}
         edits = {
             field: getattr(shown, field)
             for field in UserSettings.model_fields
-            if field not in unreadable and getattr(shown, field) != getattr(previous, field)
+            if field not in replaced and getattr(shown, field) != getattr(previous, field)
         }
         target = current.model_copy(update=edits) if edits else current
         if target != shown:
@@ -1034,16 +1048,10 @@ class SettingsForm(WindowController):
         controls = self._window.settings_controls
         # 0.7.95: a change that leaves rules without a winner is not saved under
         # rule_conflict_updates = refuse_unresolvable (application/rule_conflicts.py).
-        conflict_check = rule_conflicts.check_update(self._window._user_settings, settings)
         controls.show_rule_conflicts(settings)
+        conflict_check = rule_conflicts.check_update(self._window._user_settings, settings)
         if conflict_check.refused:
-            reasons = " ".join(conflict.resolution for conflict in conflict_check.refused)
-            preferred = self._window.settings_workspace.open_field(PREFERRED_SPELLINGS_FIELD)
-            if isinstance(preferred, QPlainTextEdit):
-                mark_invalid(preferred, reasons)
-            self.set_settings_save_status(
-                "Not saved · rules without a winner", tone="danger", detail=reasons
-            )
+            self._refuse_rules_without_winner(conflict_check)
             return
         # 0.7.88 (part A): a recovery limit above the proposal is saved only when confirmed.
         decision = controls.recovery_limit_settings.confirm_limits(
@@ -1070,6 +1078,15 @@ class SettingsForm(WindowController):
             status="Saved just now",
         ):
             self._window.scan_controller.refresh_library_coverage()
+
+    def _refuse_rules_without_winner(self, check: rule_conflicts.UpdateCheck) -> None:
+        reasons = " ".join(conflict.resolution for conflict in check.refused)
+        preferred = self._window.settings_workspace.open_field(PREFERRED_SPELLINGS_FIELD)
+        if isinstance(preferred, QPlainTextEdit):
+            mark_invalid(preferred, reasons)
+        self.set_settings_save_status(
+            "Not saved · rules without a winner", tone="danger", detail=reasons
+        )
 
     def _settings_field_widgets(self) -> dict[str, QWidget]:
         """The editor of each setting a refused save can name (0.7.74)."""
@@ -1246,7 +1263,8 @@ class SettingsForm(WindowController):
         if browser_risk_confirmed:
             yes = QMessageBox.StandardButton.Yes
             no = QMessageBox.StandardButton.No
-            answer = QMessageBox.warning(
+            answer = show_notice(
+                "warning",
                 self._window,
                 "Use browser Apply with no check?",
                 "Anything running as you on this computer, including a browser extension, "
@@ -1285,6 +1303,16 @@ class SettingsForm(WindowController):
                     committed,
                 )
                 saved = merge.settings
+                # 0.9.10: the window's own check knew its copy only. A setting saved elsewhere
+                # meanwhile can leave rules without a winner, or be the choice that refuses them.
+                conflict_check = rule_conflicts.check_update(committed, saved)
+                if conflict_check.refused:
+                    session.rollback()
+                    self.refresh_from_database()
+                    controls = window.settings_controls
+                    controls.show_rule_conflicts(saved)
+                    self._refuse_rules_without_winner(conflict_check)
+                    return False
                 if saved.intake_folders and saved.intake_folders != previous.intake_folders:
                     intake_warning = intake_scope_warning(
                         saved, (root.path for root in RootRepository(session).list_roots())
@@ -1446,9 +1474,6 @@ class SettingsForm(WindowController):
         # The Albums view: its Small cover threshold, live shows and the Text size.
         if hasattr(self._window, "albums_controller"):
             self._window.albums_controller.settings_changed(settings)
-        # 0.8.58: the Duplicates texts name where removed local files go.
-        if "local_removal_destination" in changed:
-            self._window.look_alikes_controller.update_duplicate_member_actions()
         if {"backup_directory", "local_removal_destination"}.intersection(
             changed
         ) and self._window.lazy_pages.is_built(Workspace.DUPLICATES):
@@ -1499,7 +1524,7 @@ class SettingsForm(WindowController):
         ):
             self._window.review_queue_controller.refresh_letter_filter()
         if self._window.navigation.currentRow() == Workspace.DUPLICATES:
-            self._window.look_alikes_controller.reload_look_alikes_if_shown()
+            self._window.look_alikes_controller.library_changed()
         if "duplicate_copies_compact_threshold" in changed and self._window.lazy_pages.is_built(
             Workspace.DUPLICATES
         ):

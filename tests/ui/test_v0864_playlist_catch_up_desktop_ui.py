@@ -140,7 +140,8 @@ def test_the_catch_up_reads_and_writes_on_a_worker(
 
     assert threads == {"preview": False, "confirm": True, "apply": False}
     assert late.read_text(encoding="utf-8") == NEW
-    assert window.banners.area.banner(CATCH_UP_KEY) is None
+    # The list is read again off the window's thread, then the notice goes.
+    qtbot.waitUntil(lambda: window.banners.area.banner(CATCH_UP_KEY) is None, timeout=30_000)
 
 
 # -- Apply after repairs ---------------------------------------------------------------------------

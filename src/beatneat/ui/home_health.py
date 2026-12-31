@@ -398,6 +398,7 @@ class HomeHealthPanel(QFrame):
         self.recovery_button = self.recovery_line.button
         self.set_albums_line("Reading albums…")
         self._health: HomeHealth | None = None
+        self._live_shares: dict[str, HealthShare] = {}
         self._formats = formats_result(HomeHealth(None, 0, (), (), ()))
         self._weekly = weekly_result(HomeHealth(None, 0, (), (), ()))
         self._set_charts_visible(False)
@@ -455,7 +456,8 @@ class HomeHealthPanel(QFrame):
             facts.outdated_line,
             facts.unreadable_line,
             # With retries off, older failures are not offered: no line and no chip, as before.
-            retry_checked=facts.retry_offered or not facts.outdated,
+            retry_checked=not (facts.never or facts.unread)
+            and (facts.retry_offered or not facts.outdated),
             unreadable_checked=True,
             unreadable_detail=facts.unreadable_detail,
             unreadable_left=open_words(facts.unread, 0, facts.never),
@@ -638,13 +640,27 @@ class HomeHealthPanel(QFrame):
         ):
             widget.setVisible(visible)
 
+    def set_pipeline(self, total: int, fingerprints: int | None, identified: int | None) -> None:
+        if fingerprints is None or identified is None:
+            return
+        current = {
+            "fingerprinted": HealthShare("fingerprinted", "", fingerprints, total),
+            "identified": HealthShare("identified", "", identified, total),
+        }
+        if self._live_shares != current:
+            self._live_shares = current
+            if self._health is not None:
+                self._fill_table(self._health)
+
     def _fill_table(self, health: HomeHealth) -> None:
         rows: list[tuple[str, str, str]] = []
-        for share in health.shares:
+        for snapshot in health.shares:
+            # A historical trend is not a trend for today's live counts.
+            share = self._live_shares.get(snapshot.key, snapshot)
             value = "" if share.percent is None else _percent(share.percent)
             rows.append(
                 (
-                    _share_label(share),
+                    _share_label(snapshot),
                     msg.HOME_RATIO(amount=value, count=share.count, total=share.tracks),
                     short_trend(share),
                 )

@@ -210,9 +210,9 @@ def check_again_reason() -> str:
     the finding was and whatever the setting says."""
 
     return (
-        f"{CHECK_AGAIN_FIRST}. An older version of the integrity audit found a problem in this "
+        f"{CHECK_AGAIN_FIRST}. An older version of the integrity check found a problem in this "
         "file, and it could not be checked again just now, so Apply leaves it as it is. Use "
-        "Tools > Audio files > Check files again, then apply it again."
+        "Tools > Audio files > Integrity check, then apply it again."
     )
 
 

@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from beatneat.domain.why import WhyPrecedence, WhyRuleGroup, WhyRuleRef, WhyStep
 from beatneat.messages import Message
+from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
 
 # A stable ID can have more than one complete sentence, for example a date
@@ -43,6 +44,7 @@ _LABELS: dict[str, tuple[Message, ...]] = {
     "identity.fingerprint_disagrees": (words.WHY_RULE_NAME_IDENTITY_FINGERPRINT_DISAGREES,),
     "identity.other_version": (words.WHY_RULE_NAME_IDENTITY_OTHER_VERSION,),
     "identity.other_act_recording": (words.WHY_RULE_NAME_IDENTITY_OTHER_ACT_RECORDING,),
+    "identity.other_song_recording": (messages_review.OTHER_SONG_NAME,),
     "identity.later_remake": (words.WHY_RULE_NAME_IDENTITY_LATER_REMAKE,),
     "identity.live_source": (words.WHY_RULE_NAME_IDENTITY_LIVE_SOURCE,),
     "identity.remix_source": (words.WHY_RULE_NAME_IDENTITY_REMIX_SOURCE,),

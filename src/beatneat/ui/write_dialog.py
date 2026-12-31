@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui import review_messages as words
+from beatneat.ui.notices import show_notice
 
 _ORIGINAL_QUESTION = QMessageBox.question
 
@@ -141,7 +142,8 @@ class WriteConfirmationDialog(QDialog):
         """Show the design dialog, while preserving lightweight patched test adapters."""
 
         if QMessageBox.question is not _ORIGINAL_QUESTION:
-            answer = QMessageBox.question(
+            answer = show_notice(
+                "question",
                 parent,
                 spec.title,
                 spec.plain_text(),

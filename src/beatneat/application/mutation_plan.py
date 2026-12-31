@@ -12,6 +12,7 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass, fields, replace
+from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -644,7 +645,40 @@ def bind_folder_rest(manifest: MutationManifest, rest: FolderRestRef | None) -> 
     return manifest if rest == manifest.folder_rest else _rebuilt(manifest, folder_rest=rest)
 
 
-def _rebuilt(manifest: MutationManifest, **scope: Any) -> MutationManifest:
+def song_alone(
+    manifest: MutationManifest, target: PureWindowsPath | None = None
+) -> MutationManifest:
+    """0.9.10: the write of the song with nothing beside it: no pictures, playlists or other files.
+    ``target``: with this new name."""
+
+    if target is None and not (
+        manifest.companions
+        or manifest.matching_pictures
+        or manifest.retains_album_companions
+        or manifest.folder_departures
+        or manifest.playlist_edits
+        or manifest.playlist_departures
+        or manifest.playlist_bulk_undo
+        or manifest.folder_rest
+    ):
+        return manifest
+    return _rebuilt(
+        manifest,
+        target,
+        companions=(),
+        matching_pictures=(),
+        retains_album_companions=False,
+        folder_departures=(),
+        playlist_edits=(),
+        playlist_departures=(),
+        playlist_bulk_undo=False,
+        folder_rest=None,
+    )
+
+
+def _rebuilt(
+    manifest: MutationManifest, target: PureWindowsPath | None = None, **scope: Any
+) -> MutationManifest:
     """The manifest with another scope beside its song, under the identity that scope gives it."""
 
     kept = {
@@ -665,7 +699,7 @@ def _rebuilt(manifest: MutationManifest, **scope: Any) -> MutationManifest:
         source=manifest.source,
         managed_values=manifest.managed_values,
         library_root=manifest.library_root,
-        target_relative_path=manifest.target_relative_path,
+        target_relative_path=target or manifest.target_relative_path,
         backup_root=manifest.backup_path.parent.parent,
         artwork=manifest.artwork,
         **{**kept, **scope},
@@ -850,9 +884,21 @@ def serialize_mutation_manifest(manifest: MutationManifest) -> str:
 
 
 def deserialize_mutation_manifest(document: str) -> MutationManifest:
-    """Reconstruct and fully validate one canonical manifest document."""
+    """Reconstruct and fully validate one canonical manifest document.
+
+    0.9.10: a write reads its own manifest back about 25 times, because every journal event checks
+    it. The last few are kept: the same text is always the same immutable manifest. A text that is
+    refused is never kept."""
+
+    if not isinstance(document, str):
+        raise ValueError("Invalid or tampered mutation manifest document.")
+    return _checked_manifest(document)
+
+
+@lru_cache(maxsize=16)
+def _checked_manifest(document: str) -> MutationManifest:
     try:
-        if not isinstance(document, str) or not document or len(document) > 65_536:
+        if not document or len(document) > 65_536:
             raise ValueError
         payload = json.loads(document)
         root_keys = {

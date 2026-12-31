@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mutagen.id3 import ID3, TIT2
+from mutagen.id3 import APIC, ID3, TIT2
 from PIL import Image
 from tests.unit.audio import duration_header_fixtures as dh
 from tests.unit.audio import riff_fixtures as rf
@@ -41,7 +41,7 @@ from beatneat.db.models import FingerprintModel, IdentificationRunModel, Invento
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository, ReviewDecisionTarget
 from beatneat.domain.audit_currency import AUDIT_VERSION
-from beatneat.domain.pipeline import RECORDING_CHECK_REASONS
+from beatneat.domain.pipeline import RECORDING_CHECK_REASONS, recording_check_after_write
 
 
 @pytest.mark.parametrize("changed", [True, False])
@@ -61,6 +61,16 @@ def test_cover_cannot_change_the_approved_recording_evidence(
     if changed:
         _touch(source)
     reads = _sound(monkeypatch, _OTHER)
+    if changed:
+        with pytest.raises(ValueError, match="changed since the last scan"):
+            service.preview_artwork_embed(
+                source, seeded.candidate_id, scope="exact", image_path=picture
+            )
+        assert not reads and _row(service, source).artwork_count == record.artwork_count
+        with pytest.raises(WriteRefusedError, match="different recording"):
+            service.preview_review_apply(source, seeded.candidate_id)
+        assert reads == [source]
+        return
     preview = service.preview_artwork_embed(
         source, seeded.candidate_id, scope="exact", image_path=picture
     )
@@ -72,21 +82,34 @@ def test_cover_cannot_change_the_approved_recording_evidence(
         confirmation_id=preview["confirmation_id"],
         synchronize_plex=False,
     )
-    if changed:
-        with pytest.raises(WriteRefusedError, match="sounds different"):
-            service.preview_review_apply(source, seeded.candidate_id)
-        assert reads == [source]
-    else:
-        service.preview_review_apply(source, seeded.candidate_id)
-        assert not reads
+    service.preview_review_apply(source, seeded.candidate_id)
+    assert not reads
     projected = _row(service, source)
     assert projected.fingerprint == _PRINT
     assert projected.artwork_count == 1
     assert projected.modified_time_ns == source.stat().st_mtime_ns
-    if changed:
-        assert projected.duration_seconds == inspect_media(source).technical.duration_seconds
-    else:
-        assert (projected.duration_seconds, projected.header_duration_seconds) == (52.0, 51.5)
+    assert (projected.duration_seconds, projected.header_duration_seconds) == (52.0, 51.5)
+
+
+def _legacy_cover(
+    service: AutomationService, path: Path, tmp_path: Path, colour: str
+) -> dict[str, Any]:
+    """Exercise warnings saved by earlier versions, which allowed a cover before a scan."""
+    row = _row(service, path)
+    stat = path.stat()
+    if (stat.st_size, stat.st_mtime_ns) != (row.size_bytes, row.modified_time_ns):
+        inspection = inspect_media(path)
+        with service.session_factory.begin() as session:
+            song = session.get(InventoryRecordModel, row.id)
+            song.unresolved_reason = recording_check_after_write(
+                song.unresolved_reason,
+                approved=song.review_state == "approved",
+                changed=True,
+                retained=song.duration_seconds == inspection.technical.duration_seconds,
+            )
+            song.size_bytes, song.modified_time_ns = stat.st_size, stat.st_mtime_ns
+            InventoryRepository(session).mark_inspected(path=path, **inspection.to_record())
+    return _cover(service, path, tmp_path, colour)
 
 
 def _cover(service: AutomationService, path: Path, tmp_path: Path, colour: str) -> dict[str, Any]:
@@ -109,6 +132,14 @@ def _cover(service: AutomationService, path: Path, tmp_path: Path, colour: str) 
 def _outside_edit(path: Path) -> None:
     tags = ID3(path)
     tags.add(TIT2(encoding=3, text=["Other title"]))
+    tags.save(path)
+    _touch(path)
+
+
+def _outside_picture(path: Path) -> None:
+    """An outside edit that changes nothing under Now, so that the approval stands."""
+    tags = ID3(path)
+    tags.add(APIC(encoding=3, mime="image/png", type=4, desc="Back", data=b"\x89PNG\r\n\x1a\n"))
     tags.save(path)
     _touch(path)
 
@@ -141,7 +172,7 @@ def test_cover_keeps_only_a_length_already_known_at_approval(
             _outside_edit(path)
             reads = _sound(monkeypatch, _PRINT, seconds)
             for colour in ("green", "blue"):
-                _cover(service, path, tmp_path, colour)
+                _legacy_cover(service, path, tmp_path, colour)
             assert _row(service, path).duration_seconds == pytest.approx(seconds, abs=0.1)
             if seconds == 150:
                 with _writing(service):
@@ -183,8 +214,22 @@ def test_cover_after_an_outside_edit_updates_the_library_through_scan(
         service.execute_review_apply(
             path, seeded.candidate_id, confirmation_id=plan["confirmation_id"]
         )
+    from beatneat.application.file_checks import FileCheckMemory, identity_of
+    from beatneat.audio.media import media_audio_payload_digest
+
+    memory = FileCheckMemory(service.session_factory, may_store=True)
+    assert memory.remember(
+        str(path),
+        "audio_payload",
+        {"digest": media_audio_payload_digest(path).hex()},
+        identity_of(str(path)),
+    )
+    memory.flush()
     _outside_edit(path)
     reads = _sound(monkeypatch, _PRINT)
+    with pytest.raises(ValueError, match="changed since the last scan"):
+        _cover(service, path, tmp_path, "green")
+    service.scan(selected_files=[path])
     for colour in ("green", "blue"):
         _cover(service, path, tmp_path, colour)
         row = _row(service, path)
@@ -194,14 +239,12 @@ def test_cover_after_an_outside_edit_updates_the_library_through_scan(
             path.stat().st_mtime_ns,
         )
     service.scan(selected_files=[path])
+    assert not reads
     if pending:
-        with _writing(service):
-            for _ in range(2):
-                service.preview_review_apply(path, seeded.candidate_id)
-        assert reads == [path]
+        # The sound is proven, but the approved title changed outside BeatNeat.
+        assert _row(service, path).review_state == "required"
     else:
         assert _row(service, path).identification_state == "identified"
-        assert not reads
 
 
 def test_missing_fingerprint_tool_keeps_the_approval_and_explains_setup(
@@ -260,7 +303,7 @@ def _replace(kind: str, path: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize("kind", repair_bench.KINDS)
 @pytest.mark.parametrize("cover", [False, True])
 @pytest.mark.parametrize("replaced", [False, True])
-def test_repair_after_an_outside_edit_ends_the_approval_even_after_a_cover(
+def test_repair_after_an_outside_edit_never_writes_an_approval_to_another_recording(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, cover: bool, replaced: bool
 ) -> None:
     with repair_bench.opened(kind, tmp_path, monkeypatch) as bench:
@@ -282,14 +325,14 @@ def test_repair_after_an_outside_edit_ends_the_approval_even_after_a_cover(
             _replace(kind, path, tmp_path)
         else:
             _outside_edit(path)
-        _sound(monkeypatch, _OTHER if replaced else _PRINT)
+        reads = _sound(monkeypatch, _OTHER if replaced else _PRINT)
         if cover:
             if kind == "mp2":
                 # The cover writer refuses Layer II under an MP3 name. Check that
                 # refusal, then exercise the Library transition independently.
                 original = path.read_bytes()
                 with pytest.raises(ValueError, match="before commit"):
-                    _cover(service, path, tmp_path, "blue")
+                    _legacy_cover(service, path, tmp_path, "blue")
                 assert path.read_bytes() == original
                 stat = path.stat()
                 with service.session_factory.begin() as session:
@@ -302,27 +345,42 @@ def test_repair_after_an_outside_edit_ends_the_approval_even_after_a_cover(
                         inspection=inspect_media(path),
                     )
             else:
-                _cover(service, path, tmp_path, "blue")
+                _legacy_cover(service, path, tmp_path, "blue")
             assert _row(service, path).recording_check_pending
         before = path.read_bytes()
+        reads.clear()
         result = bench.repair()
         assert result["state"] in {"REPAIRED", "CONVERTED"}, result
         row = _row(service, path)
-        assert row.review_state != "approved"
-        assert not row.recording_check_pending
+        # The legacy cover recorded the edit. Even a matching scan after a Layer II
+        # conversion leaves that warning in place until Apply checks the sound.
+        waits = cover and not replaced
+        if kind == "mp2" and waits:
+            assert path in reads and row.fingerprint == _PRINT
+        assert (row.review_state == "approved") == waits
+        assert row.recording_check_pending == (cover or replaced)
         assert row.modified_time_ns == path.stat().st_mtime_ns
-        for _ in range(2):
+        if waits:
+            _sound(monkeypatch, _OTHER)
+            with pytest.raises(WriteRefusedError, match=r"sounds different|different recording"):
+                service.preview_review_apply(path, approval["candidate_id"])
+            _sound(monkeypatch, _PRINT)
+            service.preview_review_apply(path, approval["candidate_id"])
+        for _ in range(0 if waits else 2):
             with pytest.raises(ValueError, match=r"[Aa]pprove") as blocked:
                 service.preview_review_apply(path, approval["candidate_id"])
-            if kind in {"trim", "header"}:
+            if kind in {"trim", "header"} and not cover:
                 expected = "trimmed" if kind == "trim" else "repaired"
                 assert f"changed outside BeatNeat and was then {expected}" in str(blocked.value)
         assert bench.undo()["state"] == "UNDONE"
         assert path.read_bytes() == before
         restored = _row(service, path)
-        if kind in {"mp2", "riff"}:
+        # A conversion that ended the approval doesn't give it back over an outside edit.
+        if kind in {"mp2", "riff"} and not waits:
             assert restored.review_state != "approved"
-            assert not restored.recording_check_pending
+            assert restored.recording_check_pending == (cover or replaced)
+            with pytest.raises(ValueError, match=r"[Aa]pprove"):
+                service.preview_review_apply(path, approval["candidate_id"])
         else:
             assert restored.recording_check_pending == cover
             assert restored.fingerprint == _PRINT
@@ -364,13 +422,10 @@ def test_full_auto_does_not_fall_back_to_a_cover_for_another_recording(
             service.approve(source, candidate)
             service.discover_artwork(source, candidate)
             options = {"image_id": 7, "provider_key": "coverartarchive"}
-            cover = service._preview_artwork_embed(
-                source, candidate, scope_paths=(source,), **options
-            )
-            plan = service._take_confirmed_artwork_plan(
-                source, candidate, confirmation_id=cover["confirmation_id"], **options
-            )
-            assert plan is not None
+            with pytest.raises(ValueError, match="changed since the last scan"):
+                service._preview_artwork_embed(source, candidate, scope_paths=(source,), **options)
+            # A plan from before the preview guard still has to pass the execution guard.
+            plan = service._build_artwork_plan(source, candidate, scope_paths=(source,), **options)
             with pytest.raises(_FullAutoExpectedOutcome) as stopped:
                 service._execute_full_auto_single_rewrite(
                     source,
@@ -432,17 +487,20 @@ def test_proposals_still_need_a_recording_check_after_a_cover(
             with service.session_factory() as session:
                 assert IdentificationReviewRepository(session).get_latest_decision(source) is None
         _outside_edit(source)
-        _cover(service, source, tmp_path, "blue")
+        _legacy_cover(service, source, tmp_path, "blue")
         reads = _sound(monkeypatch, _OTHER)
         if withdraw:
             assert service.invoke("review.unapprove", {"path": str(source)})["withdrawn"]
         assert _row(service, source).recording_check_pending
         service.scan(selected_files=[source])
         before = source.read_bytes()
+        # Several at once and Full Auto take only songs without a warning (0.9.10).
         if route == "all":
-            assert service.invoke("review.approve_all", {})["approved"] == 1
+            assert service.invoke("review.approve_all", {})["approved"] == 0
         elif route == "automatic":
-            assert not service.approve(source, candidate, decision_origin="full_auto")["renewed"]
+            with pytest.raises(_FullAutoExpectedOutcome) as held:
+                service.approve(source, candidate, decision_origin="full_auto")
+            assert held.value.requires_attention and "outside BeatNeat" in held.value.message
         else:
             approval = service.approve(source, candidate)
             assert not approval["renewed"] and approval["recording_accepted"] is True
@@ -457,10 +515,10 @@ def test_proposals_still_need_a_recording_check_after_a_cover(
             assert reads == [source]
             return
         assert not reads and _row(service, source).recording_check_pending
-        with pytest.raises(WriteRefusedError, match="sounds different") as blocked:
+        assert _row(service, source).review_state == "required"
+        with pytest.raises(ValueError, match="Approve this exact Review proposal"):
             service.preview_review_apply(source, candidate)
-        assert blocked.value.refusal.reason == "source_changed"
-        assert reads == [source] and source.read_bytes() == before
+        assert not reads and source.read_bytes() == before
         assert _row(service, source).fingerprint == _PRINT
 
 
@@ -472,7 +530,7 @@ def test_cover_undo_preserves_only_an_outstanding_check(
     source, candidate = seeded.source_path, seeded.candidate_id
     _outside_edit(source)
     before = source.read_bytes()
-    receipt = _cover(service, source, tmp_path, "blue")
+    receipt = _legacy_cover(service, source, tmp_path, "blue")
     reads = _sound(monkeypatch, _OTHER)
     if accepted:
         service.approve(source, candidate)
@@ -480,13 +538,14 @@ def test_cover_undo_preserves_only_an_outstanding_check(
     service.undo_artwork(receipt["undo"]["operation_ids"][0])
     assert source.read_bytes() == before
     assert _row(service, source).recording_check_pending == (not accepted)
-    assert service.approve_all()["approved"] == 1
+    # A song that still needs the check is left to the person.
+    assert service.approve_all()["approved"] == int(accepted)
     if accepted:
         service.preview_review_apply(source, candidate)
     else:
-        with pytest.raises(WriteRefusedError, match="sounds different"):
+        with pytest.raises(ValueError, match="Approve this exact Review proposal"):
             service.preview_review_apply(source, candidate)
-    assert reads == [source]
+    assert reads == ([source] if accepted else [])
 
 
 @pytest.mark.parametrize("kind", ["candidate", "values"])
@@ -502,16 +561,14 @@ def test_replaying_a_standing_decision_cannot_accept_a_later_replacement(
     )
     assert recorded["materialized"]["action"] == "approved"
     _outside_edit(source)
-    _cover(service, source, tmp_path, "blue")
+    _legacy_cover(service, source, tmp_path, "blue")
     assert service.unapprove(source)["withdrawn"]
     reads = _sound(monkeypatch, _OTHER)
     (action,) = service.invoke("review.decisions.reconcile", {"paths": [str(source)]})["items"]
-    assert action["action"] == "approved"
-    assert "recording_accepted" not in action["approval"]
+    # The words are kept, but a song with a warning is approved by the person alone.
+    assert action["action"] == "not_approved" and "Check the recording" in action["message"]
     assert not reads and _row(service, source).recording_check_pending
-    with pytest.raises(WriteRefusedError, match="sounds different"):
-        service.preview_review_apply(source, action["approval"]["candidate_id"])
-    assert reads == [source]
+    assert _row(service, source).review_state == "required"
 
 
 @pytest.mark.parametrize("kind", ["candidate", "values"])
@@ -521,7 +578,7 @@ def test_standing_approval_names_and_keeps_the_new_recording(
     seeded, service = approved
     source = seeded.source_path
     _outside_edit(source)
-    _cover(service, source, tmp_path, "blue")
+    _legacy_cover(service, source, tmp_path, "blue")
     reads = _sound(monkeypatch, _OTHER)
     choice = {"release_id": _RELEASE_ID} if kind == "candidate" else {"values": {"title": "B"}}
     recorded = service.invoke(
@@ -548,7 +605,7 @@ def test_failed_standing_approval_cannot_clear_a_pending_check(
     seeded, service = approved
     source = seeded.source_path
     _outside_edit(source)
-    _cover(service, source, tmp_path, "blue")
+    _legacy_cover(service, source, tmp_path, "blue")
     before = _row(service, source)
     _sound(monkeypatch, _OTHER)
 
@@ -573,7 +630,7 @@ def test_another_cover_preserves_full_auto_attention_and_comparison(
     _outside_edit(source)
     reads = _sound(monkeypatch, sound)
     for colour in ("blue", "green"):
-        _cover(service, source, tmp_path, colour)
+        _legacy_cover(service, source, tmp_path, colour)
         hold = full_auto_recording_hold(
             service.session_factory, service._settings(), _row(service, source)
         )
@@ -595,7 +652,7 @@ def test_only_explicit_approval_can_accept_the_pending_file(
     if fresh != _OTHER:
         _forget_print(service, source)
     _outside_edit(source)
-    _cover(service, source, tmp_path, "blue")
+    _legacy_cover(service, source, tmp_path, "blue")
     _sound(monkeypatch, fresh)
     service.scan(selected_files=[source])
     target = ReviewDecisionTarget(path=source, candidate_id=candidate)
@@ -648,7 +705,7 @@ def test_new_approval_preserves_past_research_and_withdrawal_does_not_revive_the
     seeded, service = approved
     source = seeded.source_path
     _outside_edit(source)
-    _cover(service, source, tmp_path, "blue")
+    _legacy_cover(service, source, tmp_path, "blue")
     before = _row(service, source)
     with service.session_factory() as session:
         row = session.get(InventoryRecordModel, before.id)
@@ -705,7 +762,7 @@ def test_full_auto_leaves_a_pending_song_for_review_once(
             _forget_print(service, source)
         if case != "unmarked":
             _outside_edit(source)
-        _cover(service, source, tmp_path, "blue")
+        _legacy_cover(service, source, tmp_path, "blue")
         record = _row(service, source)
         assert record.recording_check_pending == (case != "unmarked")
         if case == "recovering":
@@ -772,7 +829,7 @@ def test_full_auto_retries_an_inconclusive_comparison_once_per_run(
             row.fingerprint = _PRINT
             row.fingerprint_duration_seconds = 52.0
         _outside_edit(source)
-        _cover(service, source, tmp_path, "blue")
+        _legacy_cover(service, source, tmp_path, "blue")
         before = source.read_bytes()
         selected = replace(
             review,

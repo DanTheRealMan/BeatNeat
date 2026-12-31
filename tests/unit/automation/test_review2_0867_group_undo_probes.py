@@ -24,7 +24,7 @@ from tests.unit.automation.test_v0865_saved_cover_server_writes import (
     seeded,  # noqa: F401 - the part's fixture
     service,  # noqa: F401 - the part's fixture
 )
-from tests.unit.automation.test_v0867_activity_group_undo import apply_one
+from tests.unit.automation.test_v0867_activity_group_undo import apply_one, without_old_tags
 
 from beatneat.application.activity_feed import read_activity
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
@@ -220,6 +220,7 @@ def test_the_detail_of_a_row_without_backups_says_the_same_as_the_list(tmp_path:
     try:
         service.update_settings({"backup_strategy": "database_history"})
         ids = [apply_one(service, item) for item in items]
+        without_old_tags(service)
         listed = service.invoke("history.activity", {})["entries"]
         row = next(entry for entry in listed if entry["operation_ids"] == ids[::-1])
         assert row["batch_undo_blocked"]

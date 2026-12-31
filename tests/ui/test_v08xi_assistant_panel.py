@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -402,6 +403,41 @@ def test_stop_cancels_a_running_question(
     )
     assert window.assistant_panel.stop_button.isHidden()
     _close(window)
+
+
+def test_stop_frees_the_assistant_when_a_reply_never_arrives(
+    qtbot: Any, tmp_path: Path, keys: MemoryAssistantKeys
+) -> None:
+    window = _ready(qtbot, tmp_path / "inventory.sqlite3", keys)
+    started, release, returned = threading.Event(), threading.Event(), threading.Event()
+
+    class Waiting:
+        provider_id = "claude"
+        model = "example"
+
+        def send(self, request: ProviderRequest, **options: Any) -> ProviderReply:
+            started.set()
+            release.wait(12)
+            returned.set()
+            return answer("Late reply")
+
+    panel = window.assistant_panel
+    window.assistant._provider_factory = lambda *_: Waiting()
+    try:
+        panel.input.setPlainText("Slow question")
+        panel.send_button.click()
+        qtbot.waitUntil(started.is_set)
+        pending = panel.findChild(QLabel, "assistantPendingText")
+        qtbot.waitUntil(lambda: "seconds" in pending.text(), timeout=2900)
+        panel.stop_button.click()
+        qtbot.waitUntil(lambda: not window.assistant.busy and not panel.busy, timeout=1900)
+        assert not returned.is_set()
+        assert panel.findChild(QLabel, "assistantStoppedNote") is not None
+    finally:
+        release.set()
+        qtbot.waitUntil(returned.is_set)
+        qtbot.wait(100)
+        _close(window)
 
 
 class _Research:

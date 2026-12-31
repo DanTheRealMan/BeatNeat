@@ -40,7 +40,8 @@ DETAILS: dict[str, SettingDetails] = {
             on(
                 "Each matched file's embedded cover and Plex's poster are compared; the item "
                 "reports `artwork_content_status` (`same_image`, `different_image`, "
-                "`folder_art_override`, `presence_only`).",
+                "`folder_art_override`, `presence_only`; `other_album_cover` for a file with "
+                "another cover than its album).",
             ),
             off(
                 "Only the tags are compared (title, artist, album artist, album, date) and the "
@@ -426,9 +427,8 @@ DETAILS: dict[str, SettingDetails] = {
                 "Two convention albums: one of comedy tracks and one of test tones.",
             ),
             level(
-                "Titles",
-                "Comma- or semicolon-separated album titles, 1-120 characters each, each named "
-                "once, at most 64.",
+                "One title per line",
+                "1-120 characters each, each named once, at most 64.",
             ),
             level("Empty", "No convention album: only written, researched or verified tags."),
         ),

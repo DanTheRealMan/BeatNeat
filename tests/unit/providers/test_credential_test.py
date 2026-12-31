@@ -613,14 +613,14 @@ def test_network_privacy_message_names_the_setting():
 def test_an_account_name_is_shown_only_when_it_is_safe():
     store = FakeCredentials()
     shown = verify(
-        UserSettings(**_ALL_REFERENCES),
+        UserSettings(discogs_search_enabled=True, **_ALL_REFERENCES),
         "discogs",
         resolver=store,
         transport=FakeTransport(payload={"username": "listener"}),
     )
     assert shown.message == "OK: the key works (account listener)."
     hidden = verify(
-        UserSettings(**_ALL_REFERENCES),
+        UserSettings(discogs_search_enabled=True, **_ALL_REFERENCES),
         "discogs",
         resolver=store,
         transport=FakeTransport(payload={"username": "synthetic-credential"}),

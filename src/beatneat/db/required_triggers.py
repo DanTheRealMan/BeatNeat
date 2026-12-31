@@ -190,6 +190,21 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
             "cover_companion_copy_authorizations_delete_guard",
         }
     ),
+    # 0.9.10 (migration 0202): "Use this file from now on" and its Undo.
+    "file_comparison_decisions": frozenset(
+        {
+            "file_comparison_decisions_delete_guard",
+            "file_comparison_decisions_insert_guard",
+            "file_comparison_decisions_update_guard",
+        }
+    ),
+    "file_comparison_undos": frozenset(
+        {
+            "file_comparison_undos_delete_guard",
+            "file_comparison_undos_insert_guard",
+            "file_comparison_undos_update_guard",
+        }
+    ),
     "duplicate_recovery_events": frozenset(
         {
             "duplicate_recovery_events_delete_guard",

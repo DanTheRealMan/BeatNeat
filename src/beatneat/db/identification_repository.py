@@ -20,7 +20,8 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.audio.fingerprint import MAX_FINGERPRINT_PAYLOAD_CHARS
 from beatneat.db.compressed_text import compression_enabled
-from beatneat.db.identification_carry import carried_state_survives, is_carried
+from beatneat.db.identification_carry import carried_state_survives, is_carried, is_settled
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import (
     FingerprintModel,
     IdentificationCandidateModel,
@@ -230,7 +231,7 @@ class IdentificationWorkRepository:
         for inventory in fingerprint_rows:
             inventory.fingerprint_state = "queued"
             inventory.provider_lookup_state = "not_started"
-            if not is_carried(inventory):
+            if not (is_carried(inventory) or is_settled(inventory)):
                 # 0.8.13 (part X): an identification carried through a write stays.
                 inventory.identification_state = "not_started"
             inventory.review_state = "not_ready"
@@ -474,6 +475,17 @@ class IdentificationWorkRepository:
             # 0.8.13 (part X): an identification carried through BeatNeat's own write stays
             # when the new fingerprint is the audio it was made on (db.identification_carry).
             keeps = carried_state_survives(self._session, inventory, model.id)
+            # A retry after an outside change still owes a proposal. A converted song
+            # needs new measurements even though its journal kept the recording.
+            review = inventory.review_state != "not_ready" and (
+                inventory.current_fingerprint_id is None
+                or inventory.current_fingerprint_id == model.id
+                or self.unavailable_fingerprint_reason(inventory.current_fingerprint_id) is not None
+            )
+            # The same audio again: what its research settled stays, with the run that did.
+            review = review or (
+                inventory.current_fingerprint_id == model.id and is_settled(inventory)
+            )
             attached = self._session.connection().execute(
                 update(InventoryRecordModel)
                 .where(
@@ -484,7 +496,9 @@ class IdentificationWorkRepository:
                 )
                 .values(
                     current_fingerprint_id=model.id,
-                    current_identification_run_id=None,
+                    current_identification_run_id=inventory.current_identification_run_id
+                    if review
+                    else None,
                     fingerprint_stored=stored,
                     fingerprint_shared=shared,
                     fingerprint_duration_seconds=duration_ms / 1000,
@@ -492,16 +506,20 @@ class IdentificationWorkRepository:
                     fingerprint_state="ready",
                     provider_lookup_state="not_started",
                     identification_state=(
-                        inventory.identification_state if keeps else "not_started"
+                        inventory.identification_state if keeps or review else "not_started"
                     ),
-                    confidence_score=None,
-                    recording_confidence_band="unmatched",
-                    release_confidence_score=None,
-                    release_confidence_band="unmatched",
-                    review_state="not_ready",
-                    unresolved_reason=None,
-                    candidate_count=0,
-                    identified_at=inventory.identified_at if keeps else None,
+                    confidence_score=inventory.confidence_score if review else None,
+                    recording_confidence_band=inventory.recording_confidence_band
+                    if review
+                    else "unmatched",
+                    release_confidence_score=inventory.release_confidence_score if review else None,
+                    release_confidence_band=inventory.release_confidence_band
+                    if review
+                    else "unmatched",
+                    review_state=inventory.review_state if review else "not_ready",
+                    unresolved_reason=inventory.unresolved_reason if review else None,
+                    candidate_count=inventory.candidate_count if review else 0,
+                    identified_at=inventory.identified_at if keeps or review else None,
                     pipeline_updated_at=timestamp,
                     fingerprint_failure_kind=None,
                     fingerprint_decoded_share=None,
@@ -642,7 +660,10 @@ class IdentificationWorkRepository:
             generated_at=timestamp,
         )
         # 0.8.13 (part X): a carried identification stays unless research ran on decoded audio.
+        from beatneat.db.proposal_continuity import has_live_proposal
+
         current = self._session.get(InventoryRecordModel, inventory_record_id)
+        review = current is not None and has_live_proposal(self._session, current)
         keeps = current is not None and carried_state_survives(self._session, current, anchor_id)
         attached = self._session.connection().execute(
             update(InventoryRecordModel)
@@ -654,24 +675,34 @@ class IdentificationWorkRepository:
             )
             .values(
                 current_fingerprint_id=anchor_id,
-                current_identification_run_id=None,
                 fingerprint_state=state,
                 fingerprint_stored=None,
                 fingerprint_shared=False,
                 fingerprint_duration_seconds=None,
                 fingerprinted_at=None,
-                provider_lookup_state="not_started",
-                identification_state=(
-                    current.identification_state if keeps and current is not None else "not_started"
+                **(
+                    {}
+                    if review
+                    else dict(
+                        current_identification_run_id=None,
+                        provider_lookup_state="not_started",
+                        identification_state=(
+                            current.identification_state
+                            if keeps and current is not None
+                            else "not_started"
+                        ),
+                        confidence_score=None,
+                        recording_confidence_band="unmatched",
+                        release_confidence_score=None,
+                        release_confidence_band="unmatched",
+                        review_state="not_ready",
+                        unresolved_reason=clean_reason,
+                        candidate_count=0,
+                        identified_at=current.identified_at
+                        if keeps and current is not None
+                        else None,
+                    )
                 ),
-                confidence_score=None,
-                recording_confidence_band="unmatched",
-                release_confidence_score=None,
-                release_confidence_band="unmatched",
-                review_state="not_ready",
-                unresolved_reason=clean_reason,
-                candidate_count=0,
-                identified_at=current.identified_at if keeps and current is not None else None,
                 pipeline_updated_at=timestamp,
                 # 0.8.x (unreleased; part Y, migration 0090): the attempt's engine and why.
                 fingerprint_engine_version=engine_version,
@@ -1166,6 +1197,8 @@ class IdentificationWorkRepository:
             statement = statement.where(
                 InventoryRecordModel.normalized_path.in_(tuple(dict.fromkeys(normalized_paths)))
             )
+        else:
+            statement = statement.where(*library_files(self._session, intake=True))
         if current_attempts_only:
             statement = statement.where(_current_inventory_retry_attempt())
         if exclude_settled_research:
@@ -1251,7 +1284,7 @@ class IdentificationWorkRepository:
         return tuple(str(provider) for provider in rows)
 
     def provider_retry_path_counts(self, *, now: datetime) -> tuple[int, int]:
-        """Count unique current paths with queued and currently due provider work."""
+        """Count the library's songs with queued and currently due provider work."""
 
         timestamp = _as_utc(now)
         retry_fingerprints = select(ProviderLookupJobModel.fingerprint_id).where(
@@ -1259,7 +1292,8 @@ class IdentificationWorkRepository:
             ProviderLookupJobModel.next_attempt_at.is_not(None),
         )
         base = select(func.count(InventoryRecordModel.id)).where(
-            InventoryRecordModel.current_fingerprint_id.in_(retry_fingerprints)
+            InventoryRecordModel.current_fingerprint_id.in_(retry_fingerprints),
+            *library_files(self._session, intake=True),
         )
         path_count = int(self._session.scalar(base) or 0)
         due_fingerprints = select(ProviderLookupJobModel.fingerprint_id).where(
@@ -1270,7 +1304,8 @@ class IdentificationWorkRepository:
         due_count = int(
             self._session.scalar(
                 select(func.count(InventoryRecordModel.id)).where(
-                    InventoryRecordModel.current_fingerprint_id.in_(due_fingerprints)
+                    InventoryRecordModel.current_fingerprint_id.in_(due_fingerprints),
+                    *library_files(self._session, intake=True),
                 )
             )
             or 0
@@ -1348,7 +1383,7 @@ class IdentificationWorkRepository:
         )
 
     def provider_retry_path_count_without_superseded(self) -> int:
-        """Count current paths that keep queued provider work once superseded jobs retire."""
+        """Count the library's songs that keep queued provider work once superseded jobs retire."""
 
         live_fingerprints = select(ProviderLookupJobModel.fingerprint_id).where(
             ProviderLookupJobModel.status == "failed_retryable",
@@ -1358,7 +1393,8 @@ class IdentificationWorkRepository:
         return int(
             self._session.scalar(
                 select(func.count(InventoryRecordModel.id)).where(
-                    InventoryRecordModel.current_fingerprint_id.in_(live_fingerprints)
+                    InventoryRecordModel.current_fingerprint_id.in_(live_fingerprints),
+                    *library_files(self._session, intake=True),
                 )
             )
             or 0

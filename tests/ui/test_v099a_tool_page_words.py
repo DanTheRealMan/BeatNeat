@@ -32,8 +32,8 @@ def _view(page: ToolRunPage) -> Any:
     ("said", "shown"),
     [
         (
-            "The database writer changed. Preview again.",
-            "The database writer changed. Check again.",
+            "The write access changed meanwhile. Preview again.",
+            "The write access changed meanwhile. Check again.",
         ),
         ("A file changed; preview again.", "A file changed; check again."),
         ("Close that program, then preview again.", "Close that program, then check again."),
@@ -54,7 +54,7 @@ class _Refuses(_LabelTool):
 
     def apply(self, service: _Service, preview: PreviewOutcome, progress: Any) -> ApplyOutcome:
         if service.fail == "server":
-            raise ValueError("The database writer changed. Preview again.")
+            raise ValueError("The write access changed meanwhile. Preview again.")
         return ApplyOutcome("Repaired 1.", "op-1", 1, problems=("1 changed; preview it again.",))
 
 

@@ -372,17 +372,25 @@ def test_every_convenience_route_delegates_to_the_shared_facade() -> None:
         ("POST", "/v1/plex/compare", {"paths": ["track.mp3"]}),
         ("POST", "/v1/plex/misfiled", {}),
         ("POST", "/v1/plex/misfiled", {"roots": ["."], "limit": 5}),
-        ("POST", "/v1/plex/sync/preview", {"paths": ["track.mp3"]}),
+        ("POST", "/v1/plex/sync/preview", {"paths": ["track.mp3"], "refresh_catalog": True}),
         (
             "POST",
             "/v1/plex/sync/execute",
-            {"paths": ["track.mp3"], "confirmation_id": "confirm"},
+            {
+                "paths": ["track.mp3"],
+                "confirmation_id": "confirm",
+                "leave_out": {"track.mp3": ["album_merge"]},
+            },
         ),
         ("POST", "/v1/plex/folder-sync/preview", {"roots": ["."]}),
         (
             "POST",
             "/v1/plex/folder-sync/execute",
-            {"roots": ["."], "confirmation_id": "confirm"},
+            {
+                "roots": ["."],
+                "confirmation_id": "confirm",
+                "leave_out": {"track.mp3": ["album_merge"]},
+            },
         ),
     )
     with TestClient(app) as client:

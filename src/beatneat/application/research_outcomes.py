@@ -306,7 +306,12 @@ def _scope_of(rows: Iterable[Any]) -> ResearchScope:
     )
 
 
-def read_scope(session_factory: SessionFactory, paths: Sequence[Path]) -> ResearchScope:
+def read_scope(
+    session_factory: SessionFactory,
+    paths: Sequence[Path],
+    *,
+    progress: Callable[[int], None] | None = None,
+) -> ResearchScope:
     """What research can do with exactly these tracks (``gone``: the ones the Library no longer
     has, or can't find)."""
 
@@ -314,7 +319,9 @@ def read_scope(session_factory: SessionFactory, paths: Sequence[Path]) -> Resear
     gone: list[Path] = []
     moved: list[tuple[Path, Path]] = []
     with session_factory() as session:
-        for chunk in _chunks(paths):
+        for number, chunk in enumerate(_chunks(paths)):
+            if progress is not None:
+                progress(number * CHUNK)
             found = _in_library(session, _SCOPE_COLUMNS, [key for _path, key in chunk])
             for path, key in chunk:
                 if (row := found.get(key)) is None:
@@ -353,6 +360,7 @@ def read_filtered_scope(
     inventory_filter: InventoryFilter,
     *,
     only_new: bool = False,
+    progress: Callable[[int], None] | None = None,
     leave_out: Callable[[Any], object] | None = None,
 ) -> ResearchScope:
     """The Library's tracks inside ``inventory_filter``: all of them, or ``only_new`` those
@@ -378,7 +386,9 @@ def read_filtered_scope(
 
     def researched(rows: Iterable[Any]) -> Iterator[Any]:
         nonlocal personal
-        for row in rows:
+        for count, row in enumerate(rows):
+            if progress is not None and not count % CHUNK:
+                progress(count)
             if leave_out is not None and leave_out(row):
                 personal += 1
             else:

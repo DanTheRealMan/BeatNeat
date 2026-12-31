@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.proposal_quality import proposal_has_filename_identity_conflict
 from beatneat.application.release_policy import proposal_requires_original_album_recheck
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.db.decode_verify_repository import current_damaged_ids_in
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import companion_filter, normalize_path, scope_expressions
 from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.db.reviewer_decision_repository import active_intent_exists
@@ -148,7 +149,7 @@ def _album_tracks(
             model.normalized_path < upper,
             model.album.is_not(None),
             separator_count <= 1,
-            ~model.filename.startswith(".", autoescape=True),
+            *scope_expressions(companion_filter(session, anchor.path, folder)),
         )
         .order_by(model.normalized_path),
         execution_options={"yield_per": MAX_ALBUM_TRACKS},
@@ -345,6 +346,8 @@ def _hold_reason(
     if item is None or item.candidate_status == "applied":
         return None
     # 0.8.62: Album mode never approves a plugin's proposal with the others.
+    if item.review_state == ReviewState.REQUIRED and (warnings := approval_warnings(item)):
+        return " ".join(warnings)
     if is_plugin_provider(item.provider):
         return "A plugin proposed this change. Review it on its own."
     if item.field_policy_hold:

@@ -280,6 +280,18 @@ def review_confidence_tone(score: float | None) -> str | None:
     return "failure"
 
 
+def set_counted_progress(bar: QProgressBar, done: int, total: int | None, *, live: bool) -> None:
+    """Keep both Qt's percentage and the separate rounded readout below 100 until done."""
+    if not total:
+        bar.setRange(0, 0)
+    elif live and done * 100 >= total * 99:
+        bar.setRange(0, 100)
+        bar.setValue(99)
+    else:
+        bar.setRange(0, total)
+        bar.setValue(min(done, total))
+
+
 class AccessibleProgressBar(QProgressBar):
     """Progress bar with a separate high-contrast textual readout."""
 

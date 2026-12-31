@@ -103,28 +103,24 @@ def _library(engine: Engine, base: Path) -> None:
             ],
         )
         # The journal's checks and guards validate real Applies; this database only needs the
-        # journal's columns and indexes (an unchecked copy of the table).
-        connection.execute(text("DROP TABLE file_transaction_events"))
-        connection.execute(
+        # journal's own columns and indexes (an unchecked copy of the table).
+        columns = connection.execute(text("PRAGMA table_info(file_transaction_events)")).all()
+        indexes = connection.execute(
             text(
-                "CREATE TABLE file_transaction_events (sequence INTEGER PRIMARY KEY, "
-                "operation_id TEXT NOT NULL, event_index INTEGER NOT NULL, parent_operation_id "
-                "TEXT, transaction_kind TEXT NOT NULL, payload_compressed BLOB, event_type TEXT "
-                "NOT NULL, payload_document TEXT NOT NULL, occurred_at TEXT NOT NULL)"
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL "
+                "AND tbl_name = 'file_transaction_events'"
             )
+        ).scalars()
+        statements = ["DROP TABLE file_transaction_events"]
+        definition = ", ".join(
+            f"{column.name} INTEGER PRIMARY KEY"
+            if column.name == "sequence"
+            else f"{column.name} {column.type}"
+            for column in columns
         )
-        connection.execute(
-            text(
-                "CREATE INDEX ix_file_event_operation_sequence ON file_transaction_events "
-                "(operation_id, event_index)"
-            )
-        )
-        connection.execute(
-            text(
-                "CREATE INDEX ix_file_event_type_sequence ON file_transaction_events "
-                "(event_type, sequence)"
-            )
-        )
+        statements.append(f"CREATE TABLE file_transaction_events ({definition})")
+        for statement in (*statements, *indexes.all()):
+            connection.exec_driver_sql(statement)
         payload = json.dumps({"manifest_document": json.dumps({"x": "y" * 2_000})})
         connection.execute(
             text(

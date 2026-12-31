@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import OperationalError
 from tests import trim_songs
+from tests.ui.test_audio_trim_page import _KEPT_SAFE, _idle, _mark, _said
 from tests.unit.audio import trim_fixtures
 from tests.unit.automation.audio_trim_support import fingerprints, open_library, record
 
@@ -90,34 +91,32 @@ def test_look_choose_trim_undo_and_look_again(
 
     def settle() -> None:
         qtbot.waitUntil(
-            lambda: (
-                not (page._working() or page._work.busy or page._reader.busy or page._sound.busy)
-            ),
+            lambda: _idle(page) and not page._working(),
             timeout=120_000,
         )
 
     def look() -> dict[str, TrimRequest]:
         settle()
         page.find_button.click()
-        qtbot.waitUntil(lambda: page.run_controls.isVisible() or "read" in page.status.text())
+        qtbot.waitUntil(lambda: page.run_line.isVisible() or "read" in _said(page))
         settle()
         return {
             Path(item["path"]).name: TrimRequest.from_document(item["request"])
-            for item in page._rows.items
+            for item in page._items
         }
 
     def trim() -> None:
-        page.songs.selectAll()
-        assert page.trim_button.text() == "Trim 4 selected…"
+        _mark(page, 1, 2, 3, 4)
+        assert page.trim_button.text() == "Trim 4 songs…"
         page.trim_button.click()
-        qtbot.waitUntil(lambda: "trimmed." in page.status.text(), timeout=120_000)
+        qtbot.waitUntil(lambda: "trimmed." in _said(page), timeout=120_000)
         settle()
-        assert page.status.text() == "4 songs trimmed.", asked[-1].problems
+        assert _said(page) == f"4 songs trimmed.{_KEPT_SAFE}", asked[-1].problems
 
     folder = tmp_path / "Music" / "Invented"
     originals = _bytes(folder)
     found = look()
-    assert page.status.text() == "4 files read, 4 songs to look at."
+    assert _said(page) == "This check · 4 files read, 4 songs to look at."
     assert sorted(found) == sorted(originals)
     for name, request in found.items():
         kept = MUSIC + PAUSE + (PAUSE if name != NO_HEADER else 0)
@@ -127,7 +126,8 @@ def test_look_choose_trim_undo_and_look_again(
 
     trim()
     assert (asked[0].title, asked[0].problems) == ("Trim 4 songs?", ())
-    assert page.songs.model().rowCount() == 0
+    assert asked[0].button_label == "Trim 4 songs"
+    assert page._total == 0
     for name, request in found.items():
         path = folder / name
         heard = read_whole(path, ffmpeg=trim_songs.ffmpeg())
@@ -135,20 +135,21 @@ def test_look_choose_trim_undo_and_look_again(
         # The Library knows the new file, so the list can say that it was trimmed.
         row = record(service, path)
         assert row.duration_seconds == pytest.approx(request.kept_samples / RATE, abs=0.1)
-    page.shown.setCurrentIndex(page.shown.findData("trimmed"))
+    page.listen()
+    page.chips.buttons["trimmed"].click()
     settle()
-    assert page.songs.model().rowCount() == 4
-    page.shown.setCurrentIndex(0)
+    assert page._total == 4
+    page.show_overview()
     settle()
     assert look() == {}
 
     page.undo_button.click()
-    qtbot.waitUntil(lambda: "back." in page.status.text(), timeout=120_000)
+    qtbot.waitUntil(lambda: "back." in _said(page), timeout=120_000)
     settle()
-    assert page.status.text() == "4 songs have their original files back."
+    assert _said(page) == "4 songs have their original files back."
     assert _bytes(folder) == originals
     # The proposals are back, and another look finds the same cuts.
-    assert page.songs.model().rowCount() == 4
+    assert page._total == 4
     again = look()
     assert {name: (one.keep_from, one.keep_to) for name, one in again.items()} == {
         name: (one.keep_from, one.keep_to) for name, one in found.items()
@@ -162,7 +163,7 @@ def test_look_choose_trim_undo_and_look_again(
     real = service.list_operation_runs
 
     def killed(*, operation: str, limit: int) -> dict[str, Any]:
-        (run,) = real(operation=operation, limit=limit)["runs"]
+        run = real(operation=operation, limit=limit)["runs"][0]
         return {"runs": [{**run, "status": "interrupted"}] if "execute" in operation else []}
 
     monkeypatch.setattr(service, "list_operation_runs", killed)
@@ -185,7 +186,7 @@ NAMES = (ONE, TWO, THREE)
 
 
 class _Desk:
-    """Three invented songs with silence at both ends, all three listed and chosen."""
+    """Three invented songs with silence at both ends, all three found and marked."""
 
     def __init__(self, root: Path, qtbot: Any) -> None:
         trim_songs.ffmpeg()
@@ -221,16 +222,14 @@ class _Desk:
 
     def settle(self, page: AudioTrimPage) -> None:
         self.qtbot.waitUntil(
-            lambda: (
-                not (page._working() or page._work.busy or page._reader.busy or page._sound.busy)
-            ),
+            lambda: _idle(page) and not page._working(),
             timeout=120_000,
         )
 
     def trim(self) -> AudioTrimPage:
         page = self.open()
-        page.songs.selectAll()
-        assert page.trim_button.text() == "Trim 3 selected…"
+        _mark(page, 1, 2, 3)
+        assert page.trim_button.text() == "Trim 3 songs…"
         page.trim_button.click()
         self.qtbot.waitUntil(lambda: not page._work.busy or page._trimming, timeout=120_000)
         self.settle(page)
@@ -324,10 +323,11 @@ def test_what_changed_while_the_question_was_open_is_named(
     page = desk.trim()
     run = desk.service.list_operation_runs(operation="audio.trim.execute", limit=1)["runs"][0]
     assert run["status"] == "refused"
-    assert page.status.text() == f"Nothing was trimmed. {words}"
+    assert _said(page) == f"Nothing was trimmed. {words}"
     assert desk.service.lossless_repairs_journal()["entries"] == []
     assert not page.stopped.isVisible() and not page.undo_button.isVisible()
-    assert page.trim_button.isEnabled()
+    # A refused song loses its mark; the others can be trimmed at once.
+    assert page.trim_button.isEnabled() is (meanwhile is not _all_changed)
 
 
 def _fails_at(patch: pytest.MonkeyPatch, event: str, song: str, error: BaseException) -> None:
@@ -354,10 +354,10 @@ def test_an_error_in_the_middle_says_what_was_trimmed(
     page = desk.trim()
     assert desk.changed() == list(NAMES[:trimmed])
     if not trimmed:
-        assert page.status.text() == "Nothing was trimmed. Database is locked."
+        assert _said(page) == "Nothing was trimmed. Database is locked."
         assert not page.stopped.isVisible()
         return
-    assert page.status.text() == "The trim stopped. Database is locked."
+    assert _said(page) == "The trim stopped. Database is locked."
     assert page.stopped_text.text() == (
         "2 songs were trimmed, and no other was changed. Undo is in Activity."
     )
@@ -373,7 +373,7 @@ def test_a_trim_that_could_not_be_recorded_is_open_until_it_is_settled(
     with monkeypatch.context() as patched:
         _fails_at(patched, "REPAIRED", TWO, _LOCKED)
         page = desk.trim()
-    assert page.status.text() == "2 songs trimmed. 1 song is not finished yet."
+    assert _said(page) == (f"2 songs trimmed. 1 song is not finished yet.{_KEPT_SAFE}")
     (said,) = desk.activity()
     assert said.startswith(f"{TWO} · Not finished.")
     assert page.stopped_text.text() == said == desk.open().stopped_text.text()
@@ -384,16 +384,16 @@ def test_a_trim_that_could_not_be_recorded_is_open_until_it_is_settled(
         assert desk.changed() == list(NAMES) and desk.activity() == []
         assert not desk.open().stopped.isVisible()
     page.undo_button.click()
-    desk.qtbot.waitUntil(lambda: "back." in page.status.text(), timeout=120_000)
+    desk.qtbot.waitUntil(lambda: "back." in _said(page), timeout=120_000)
     desk.settle(page)
-    assert page.status.text() == "3 songs have their original files back."
+    assert _said(page) == "3 songs have their original files back."
     assert desk.changed() == [] and desk.activity() == []
     assert not page.stopped.isVisible()
 
 
 def test_activity_undoes_one_song_of_the_trim_or_all(desk: _Desk) -> None:
     page = desk.trim()
-    assert page.status.text() == "3 songs trimmed."
+    assert _said(page) == f"3 songs trimmed.{_KEPT_SAFE}"
     row = desk.row()
     assert (row.title, row.count) == ("Trimmed 3 songs", 3)
     detail = read_activity_detail(desk.service.session_factory, row)
@@ -406,10 +406,10 @@ def test_activity_undoes_one_song_of_the_trim_or_all(desk: _Desk) -> None:
     page.hide()
     page.show()
     desk.settle(page)
-    assert page.status.text() == "1 song has its original file back. 2 songs are still trimmed."
+    assert _said(page) == "1 song has its original file back. 2 songs are still trimmed."
     assert page.undo_button.isVisible()
     # The song can be trimmed again.
-    assert [Path(item["path"]).name for item in page._rows.items] == [TWO]
+    assert [Path(item["path"]).name for item in page._items] == [TWO]
 
     row = desk.row()
     desk.service.invoke(row.undo_operation, {"run_id": row.undo_operation_id})
@@ -417,8 +417,8 @@ def test_activity_undoes_one_song_of_the_trim_or_all(desk: _Desk) -> None:
     page.hide()
     page.show()
     desk.settle(page)
-    assert page.status.text() == "3 songs have their original files back."
-    assert not page.undo_button.isVisible() and len(page._rows.items) == 3
+    assert _said(page) == "3 songs have their original files back."
+    assert not page.undo_button.isVisible() and len(page._items) == 3
 
 
 class _Killed(BaseException):

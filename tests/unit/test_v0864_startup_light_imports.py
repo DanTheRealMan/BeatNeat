@@ -41,6 +41,11 @@ ALLOWED = frozenset(
         "beatneat.application.startup_timings",
         # The update reservation, checked on the start-up window's thread (standard library only).
         "beatneat.application.upgrade_reservation",
+        # The words of a step that has said nothing for a while (plain strings, about 10 ms).
+        "beatneat.application.job_progress",
+        "beatneat.messages",
+        "beatneat.ui.messages_tools_shared",
+        "beatneat.work_wait",
         "beatneat.platform_paths",
         "beatneat.data_folders",
         "beatneat.file_locations",

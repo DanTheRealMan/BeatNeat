@@ -98,25 +98,26 @@ def test_two_written_songs_still_vote_when_a_third_arrives(
 
 
 @pytest.mark.parametrize(
-    ("pattern", "year", "folder", "follows"),
+    ("pattern", "year", "folder"),
     [
-        (YEAR_PATTERN, "1987", "Coastlines (1987)", False),
-        (YEAR_PATTERN, "1999", "Coastlines (1999)", True),
-        (NO_ARTIST, "1999", "Coastlines (1999) (2012 remaster)", False),
-        (PATTERN.replace("< ({edition})>", ""), "1999", "Coastlines [Album]", False),
+        (YEAR_PATTERN, "1987", "Coastlines (1987)"),
+        (YEAR_PATTERN, "1999", "Coastlines (1999)"),
+        (NO_ARTIST, "1999", "Coastlines (1999) (2012 remaster)"),
+        (PATTERN.replace("< ({edition})>", ""), "1999", "Coastlines [Album]"),
     ],
     ids=["different-year", "same-year", "edition", "type"],
 )
 @pytest.mark.parametrize("third_first", [False, True])
-def test_after_undo_a_path_only_move_must_match_the_restored_tags(
+def test_after_undo_full_auto_waits_and_a_third_song_moves_nothing_of_the_pair(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     pattern: str,
     year: str,
     folder: str,
-    follows: bool,
     third_first: bool,
 ) -> None:
+    """The person took the change back, so they decide again; not even the folder changes."""
+
     with named_library(tmp_path) as library:
         service = library.service
         pair = [_incoming(library, n) for n in (1, 2)]
@@ -142,20 +143,10 @@ def test_after_undo_a_path_only_move_must_match_the_restored_tags(
         assert destination.parent.name == folder
         assert destination.is_file()
         for song in pair:
-            target = Path(planned[song]["filename"]["target_path"])
-            assert target == Path(actual[song].get("target_path") or song)
-            assert target.read_bytes() == originals[song]
-            if follows:
-                assert target.parent == destination.parent
-                assert not song.exists()
-            else:
-                assert target == song
-                assert planned[song]["filename"]["rename"] is False
-                assert actual[song]["outcome"] == "no_changes"
-                assert actual[song]["filename_operation_id"] is None
-                message = f"{folder} comes from another song's research; this song's tags say 1999."
-                assert message in planned[song]["warnings"]
-                assert message in actual[song]["warnings"]
+            assert planned[song]["hold"]["outcome"] == "manual_release_review"
+            assert actual[song]["outcome"] == "manual_release_review"
+            assert "undone" in actual[song]["reason"]
+            assert song.read_bytes() == originals[song]
 
 
 def test_a_legacy_proposal_does_not_resurface_after_apply_or_an_outside_change(

@@ -3,6 +3,7 @@
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
 
@@ -39,6 +40,7 @@ from beatneat.db.format_conversion_repository import FORMAT_CONVERSION_SPEC
 from beatneat.db.lossless_conversion_repository import LosslessConversionEventStore
 from beatneat.db.media_repair_journal import AUDIO_REPAIR_SPEC
 from beatneat.db.media_server_receipts import (
+    active_format_changes,
     media_changes_for_operation,
     media_fields_set_for_operation,
 )
@@ -46,6 +48,12 @@ from beatneat.db.plex_repair_journal import NewJournalEvent, RepairJournal
 
 ENTRY = "a" * 32
 RUN = "b" * 32
+
+
+def _live_formats(database: SessionFactory) -> set[str]:
+    with database() as session:
+        cutoff = datetime.now(UTC) - timedelta(days=7)
+        return {path for path, _ in active_format_changes(session, cutoff)}
 
 
 @pytest.fixture
@@ -181,6 +189,7 @@ def test_format_conversion_rejects_unfinished_and_conflicting_journals(
     repair = RepairJournal(database, AUDIO_REPAIR_SPEC)
     repair.append(NewJournalEvent(ENTRY, "STARTED", RUN, str(source), "Conflicting identity"))
     assert media_changes_for_operation(database, ENTRY) == ()
+    assert not _live_formats(database)
 
 
 def test_format_conversion_rejects_output_in_the_managed_recovery_root(
@@ -408,7 +417,9 @@ def test_lossless_conversion_uses_completed_retirement_evidence(
 def test_repair_requires_projected_forward_proof_and_verified_undo(
     database: SessionFactory, tmp_path: Path
 ) -> None:
-    source = str(tmp_path / "Music" / "Track.mp3")
+    from beatneat.application.home_files import written_songs
+
+    source = str(_seed_track(database, tmp_path / "Music", "Track.mp3"))
     recovered = str(tmp_path / "Recovery" / "Track.mp3")
     journal = RepairJournal(database, AUDIO_REPAIR_SPEC)
     for state, details in [
@@ -436,6 +447,7 @@ def test_repair_requires_projected_forward_proof_and_verified_undo(
         )
     )
     assert media_changes_for_operation(database, ENTRY) == ((source, "modified"),)
+    assert written_songs(database, 7) == 1
     journal.append(
         NewJournalEvent(
             ENTRY,
@@ -451,6 +463,7 @@ def test_repair_requires_projected_forward_proof_and_verified_undo(
         )
     )
     assert media_changes_for_operation(database, ENTRY) == ((source, "modified"),)
+    assert written_songs(database, 7) == 0
 
 
 def test_truncated_frame_receipt_stays_on_the_projected_media_path(
@@ -494,6 +507,37 @@ def test_format_conversion_rejects_proof_changed_since_staging(
         )
     )
     assert media_changes_for_operation(database, ENTRY) == ()
+    assert not _live_formats(database)
+
+
+def test_in_place_leveling_validates_identical_song_path_once(
+    database: SessionFactory, tmp_path: Path
+) -> None:
+    from unittest.mock import patch
+
+    from beatneat.db import media_server_receipts as receipts
+
+    path = tmp_path / "Music" / "Long title.mp3"
+    recovery = tmp_path / "Recovery"
+    _conversion(database, path, path, recovery, retire_source=True, write_kind="audio_leveling")
+    with patch.object(receipts, "_media_path", wraps=receipts._media_path) as validate:
+        assert _live_formats(database) == {str(path)}
+    assert [call.args for call in validate.call_args_list if call.args[0] == str(path)] == [
+        (str(path), (str(recovery),))
+    ]
+
+
+def test_receipt_paths_reject_controls_and_staging_folders(tmp_path: Path) -> None:
+    from beatneat.db.media_server_receipts import _media_path
+
+    path = tmp_path / "Crème brûlée ①.mp3"
+    assert _media_path(str(path)) == str(path)
+    for code in range(32):
+        with pytest.raises(ValueError, match="invalid media path"):
+            _media_path(str(tmp_path / f"One{chr(code)}Two.mp3"))
+    for folder in (".CONVERT-" + "A" * 32, "$Recycle.Bin", ".."):
+        with pytest.raises(ValueError, match="outside the supported media scope"):
+            _media_path(str(tmp_path / folder / "Song.mp3"))
 
 
 def test_single_audio_leveling_and_undo_report_the_verified_path(
@@ -513,6 +557,7 @@ def test_single_audio_leveling_and_undo_report_the_verified_path(
     proof = {"size": 12, "sha256": "d" * 64}
     journal.append(NewJournalEvent(ENTRY, "UNDO_STARTED", RUN, str(path), "Undo started", proof))
     assert media_changes_for_operation(database, ENTRY) == ()
+    assert not _live_formats(database)
     journal.append(NewJournalEvent(ENTRY, "UNDONE", RUN, str(path), "Original restored", proof))
 
     assert media_changes_for_operation(database, ENTRY) == ((str(path), "modified"),)
@@ -543,8 +588,10 @@ def test_audio_leveling_members_wait_for_the_exact_album_to_settle(
     for identifier, path in zip(ids, paths, strict=True):
         journal.append(NewJournalEvent(identifier, "COMMITTED", RUN, str(path), "Published", proof))
         assert media_changes_for_operation(database, identifier) == ()
+        assert not _live_formats(database)
 
     album.advance_album(ENTRY, prior="pending", state="complete")
+    assert _live_formats(database) == set(map(str, paths))
 
     for identifier, path in zip(ids, paths, strict=True):
         assert media_changes_for_operation(database, identifier) == ((str(path), "modified"),)

@@ -558,3 +558,13 @@ def _stable_id(value: str) -> int:
 
 def _os_reason(exc: OSError) -> str:
     return exc.strerror or type(exc).__name__
+
+
+def refusal_kind(message: str) -> str:
+    """What a refused cover comes down to, from this service's own English message: "site" (its
+    address is on none of the artwork hosts), "picture" (it can't be read) or "" (as it says)."""
+
+    if "trusted artwork host" in message or "trusted hosts" in message:
+        return "site"
+    fields = ("image_url", "mp3gen", "image_path", "sha256", "provider_key")
+    return "picture" if any(field in message for field in fields) else ""

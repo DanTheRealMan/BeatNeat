@@ -233,6 +233,8 @@ def test_every_part_runs_after_earlier_failures_and_startup_cancel_still_escapes
         visits.clear()
         with pytest.raises(OSError) as raised:
             recovery.recover_media_transactions(factory, before_part=visits.append)
+        # The start of BeatNeat counts its steps with this list.
+        assert visits == list(recovery.MEDIA_RECOVERY_STEPS)
         assert len(visits) == recovery.MEDIA_RECOVERY_PARTS
         assert "while checking interrupted cover writes" in raised.value.__notes__
         with _server(tmp_path) as service:

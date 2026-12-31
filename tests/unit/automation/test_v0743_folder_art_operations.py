@@ -302,6 +302,51 @@ def test_quarantine_preview_execute_and_undo_through_the_service(tmp_path: Path)
         service.close()
 
 
+def test_preview_names_exact_recovery_files_and_cannot_be_redirected(tmp_path: Path) -> None:
+    service, _library, folder = _club(tmp_path)
+    try:
+        service.update_settings({"local_removal_destination": "managed_recovery"})
+        first = service.preview_folder_art_quarantine([folder])
+        preview = service.preview_folder_art_quarantine([folder])
+        destinations = preview["recovery_paths"]
+        assert set(destinations) == {member["path"] for member in preview["members"]}
+        assert not set(destinations.values()).intersection(first["recovery_paths"].values())
+        for source, target in destinations.items():
+            assert Path(target).is_relative_to(tmp_path / "Recovery" / "folder-art-recovery")
+            assert Path(target).name == Path(source).name
+            assert not Path(target).parent.exists()
+        assert not DuplicateRecoveryEventStore(service.session_factory).list_recent(limit=10)
+        for prefix in ("../", first["confirmation_id"][:32]):
+            with pytest.raises(ValueError, match="does not match"):
+                service.execute_folder_art_quarantine(
+                    [folder], confirmation_id=prefix + preview["confirmation_id"][32:]
+                )
+        assert all(Path(source).exists() for source in destinations)
+        occupied = Path(next(iter(first["recovery_paths"].values())))
+        occupied.parent.mkdir(parents=True)
+        occupied.write_bytes(b"keep")
+        with pytest.raises(ValueError, match="does not match"):
+            service.execute_folder_art_quarantine(
+                [folder], confirmation_id=first["confirmation_id"]
+            )
+        assert occupied.read_bytes() == b"keep" and all(Path(p).exists() for p in destinations)
+        result = service.execute_folder_art_quarantine(
+            [folder], confirmation_id=preview["confirmation_id"]
+        )
+        assert {
+            receipt["path"]: receipt["recovery_path"]
+            for operation in result["operations"]
+            for receipt in operation["receipts"]
+        } == destinations
+        assert service.restore_folder_art(result["batch_operation_id"])["status"] == "restored"
+        with pytest.raises(ValueError, match="does not match"):
+            service.execute_folder_art_quarantine(
+                [folder], confirmation_id=preview["confirmation_id"]
+            )
+    finally:
+        service.close()
+
+
 def test_quarantine_refuses_images_changed_after_the_preview(tmp_path: Path) -> None:
     service, _library, folder = _club(tmp_path)
     try:
@@ -383,8 +428,12 @@ def test_new_intake_location_invalidates_a_quarantine_confirmation(tmp_path: Pat
 def test_quarantine_limits_and_backup_folder_requirement(tmp_path: Path) -> None:
     service, library, folder = _club(tmp_path)
     try:
-        with pytest.raises(ValueError, match="between 1 and 256"):
-            service.preview_folder_art_quarantine([library / f"f{index}" for index in range(257)])
+        folders = [library / f"f{index}" for index in range(256)]
+        for empty in folders:
+            empty.mkdir()
+        selected = [*folders, folder]
+        plan = service.preview_folder_art_quarantine(selected)
+        assert plan["confirmation_id"] and len(plan["skipped"]) == 256
         with pytest.raises(ValueError, match="distinct"):
             service.preview_folder_art_quarantine([folder, folder])
         service.update_settings({"backup_directory": None})

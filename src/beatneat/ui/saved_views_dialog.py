@@ -50,6 +50,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.list_layout_store import layout_store
+from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.review_labels import displayed_facets
 from beatneat.ui.review_rail import state_label
@@ -517,7 +518,8 @@ class SavedViewsDialog(QDialog):
         item = self._item()
         if item is None:
             return
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self,
             "Remove saved view",
             f"Remove the saved view {item['name']}?",

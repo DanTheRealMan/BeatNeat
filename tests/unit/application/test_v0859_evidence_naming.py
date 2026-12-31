@@ -222,6 +222,7 @@ def test_an_older_profile_still_imports_and_converts() -> None:
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
         | settings_profile.V0990_PROFILE_FIELDS
+        | settings_profile.V09100_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["preserved_on_import"] = sorted(
@@ -313,7 +314,7 @@ def test_the_setting_has_a_settings_row_and_a_full_informational() -> None:
     from beatneat.ui.v0801_settings import CONTAINER_ROW, V0801SettingsGroup
 
     field = "library_container_folders"
-    assert CONTAINER_ROW in V0801SettingsGroup.rows and CONTAINER_ROW.kind == "text"
+    assert CONTAINER_ROW in V0801SettingsGroup.rows and CONTAINER_ROW.kind == "names"
     assert PLACEMENTS[field].section == "posters"
     reference = SETTINGS_BY_FIELD[field]
     details = SETTING_DETAILS[field]

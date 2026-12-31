@@ -56,7 +56,6 @@ from beatneat.providers.http import (
     LocalMirrorOrigin,
     ProviderDeadlineError,
     ProviderHttpError,
-    UrllibTransport,
 )
 from beatneat.providers.media_server_http import (
     MediaServerRequester,
@@ -65,6 +64,7 @@ from beatneat.providers.media_server_http import (
     navidrome_password_reference,
 )
 from beatneat.providers.media_server_navidrome import NavidromeClient
+from beatneat.providers.outgoing import SERVICES, open_transport
 from beatneat.providers.server_endpoint import parse_server_endpoint
 
 # Use the same limiter names and rates as the regular provider clients where they share a quota.
@@ -79,6 +79,17 @@ _RATE_LIMIT_KEYS = {
 _NETWORK_PRIVACY_PROVIDERS: frozenset[CredentialProvider] = frozenset(
     {"acoustid", "acoustid_user", "discogs", "fanarttv", "theaudiodb", "lastfm", "brave", "audd"}
 )
+# The lookup each of those keys is for, and with it the switch of its own.
+_LOOKUP_OF_KEY: dict[CredentialProvider, str] = {
+    "acoustid": "acoustid",
+    "acoustid_user": "acoustid",
+    "discogs": "discogs_search",
+    "fanarttv": "fanarttv",
+    "theaudiodb": "theaudiodb",
+    "lastfm": "lastfm",
+    "brave": "brave",
+    "audd": "audd",
+}
 _MEDIA_SERVERS: dict[CredentialProvider, str] = {
     "jellyfin": "Jellyfin",
     "emby": "Emby",
@@ -196,7 +207,12 @@ def test_stored_credential(
     resolver: CredentialResolver | None = None,
     transport: HttpTransport | None = None,
 ) -> CredentialTestResult:
-    """Test the stored credential only when the feature that uses it may go online."""
+    """Test the stored credential only when the feature that uses it may go online.
+
+    0.9.10: a lookup's key can be tested while its own switch is off (the person pressed Test);
+    the message then says that it is off."""
+
+    beside = ""
 
     def result(
         status: CredentialTestStatus,
@@ -210,7 +226,7 @@ def test_stored_credential(
         return CredentialTestResult(
             provider=provider,
             status=status,
-            message=message or _MESSAGES[status],
+            message=(message or _MESSAGES[status]) + beside,
             certificate_problem=certificate_problem,
         )
 
@@ -321,7 +337,11 @@ def test_stored_credential(
                 return result("cancelled" if cancelled() else "timeout")
             return result(status, message=message, certificate_problem=certificate_problem)
 
-        sender = transport if transport is not None else UrllibTransport(mirror=origin)
+        sender = (
+            transport if transport is not None else open_transport("key_test", None, mirror=origin)
+        )
+        if provider in _LOOKUP_OF_KEY and (off := SERVICES[_LOOKUP_OF_KEY[provider]].off(settings)):
+            beside = f" {off} Only this test was sent."
         response = sender.send(request)
         if response.final_url is not None and response.final_url != request.url:
             return result("unexpected_response")

@@ -680,7 +680,9 @@ def test_deep_backup_pause_preserves_an_isolated_cursor_for_the_same_listing(
         total = 4 if mirror_changes else 3
         assert finished["status"] == "completed"
         assert starts == [0, 0, 2]
-        assert finished["result"]["items"][0]["found"] == total
+        # BeatNeat never saw them: that is named beside what it knows to be missing.
+        (item,) = finished["result"]["items"]
+        assert (item["found"], item["unsolved"], item["removed_in_app"]) == (0, total, 0)
         assert (finished["progress"]["done"], finished["progress"]["total"]) == (total, total)
     finally:
         release.set()

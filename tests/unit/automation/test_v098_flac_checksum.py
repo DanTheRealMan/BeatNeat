@@ -52,9 +52,9 @@ def test_apply_leaves_a_flac_with_unproven_audio_alone(tmp_path: Path, checksum:
         preview = service.preview_review_apply(track, candidate)
         assert not (preview.get("repairs") or {}).get("steps")
         assert "does not match the checksum" in str(preview)
-        # The tool still offers it, and says what is wrong.
+        # The tool still offers it, says what is wrong, and waits for the person's choice.
         (item,) = service.preview_flac_rebuild([track])["items"]
-        assert item["status"] == "ready"
+        assert item["status"] == "needs_choice"
         assert "may already be damaged" in item["plan"]["message"]
     assert track.read_bytes() == before
 

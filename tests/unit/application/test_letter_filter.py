@@ -78,15 +78,13 @@ def test_count_is_batched_and_never_repairs_a_different_queue_song(researched):
 
 
 def test_playlist_review_scope_cannot_expand_proven_repairs_to_kept_tracks(researched, monkeypatch):
-    from types import SimpleNamespace
-
     from beatneat.application import playlist_review_scope as playlists
     from beatneat.domain.playlist_source_filters import PlaylistReviewScope
 
     service, _, selected = researched
     service.update_settings({"review_garbled_letters": True})
-    kept = SimpleNamespace(inventory_record_id=selected["inventory_id"] + 1)
-    monkeypatch.setattr(playlists, "read_kept_tracks", lambda _: [kept])
+    kept = selected["inventory_id"] + 1
+    monkeypatch.setattr(playlists, "kept_track_ids", lambda *_: (kept,))
     with service.session_factory() as session:
 
         def tracks(state):

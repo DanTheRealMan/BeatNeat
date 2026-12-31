@@ -14,7 +14,7 @@
 - Einen zulässigen Namen, den Sie beibehalten möchten, lehnt BeatNeat nie allein deshalb ab, weil das Muster eine andere Schreibweise ergäbe. So behält `09 F__k That.mp3` beide Unterstriche. Ist ein Name unter Windows unzulässig, lässt BeatNeat die Datei aus und nennt den Grund, etwa ein verbotenes Zeichen, einen reservierten Namen wie `CON` oder einen Punkt oder ein Leerzeichen am Ende.
 
 **Dateien umbenennen, ohne Tags zu ändern.** Speichern Sie ein Namensmuster statt
-**Pfad und Dateinamen beibehalten (nur Tags und Bilder)** und wählen Sie einen Sicherungsordner.
+**Pfad und Dateinamen beibehalten (nur Tags und Bilder)** und wählen Sie einen Wiederherstellungsordner.
 „Umbenennen“ braucht keine Freigabe und ändert weder Tags noch Audiodaten.
 
 1. Wählen Sie unter „Prüfen“ bis zu 256 Zeilen aus und dann **Mehr > Rename only… (Nur umbenennen…)**.

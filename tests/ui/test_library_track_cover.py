@@ -52,6 +52,8 @@ def test_library_track_cover_is_cached_after_an_off_thread_read(
     qtbot.addWidget(window)
     try:
         window.navigation.setCurrentRow(Workspace.LIBRARY)
+        # 0.9.10: in a narrow window the covers give way to Title, Artist and Album.
+        window.resize(1900, 900)
         window.show()
         model = window.inventory_model
 
@@ -65,6 +67,7 @@ def test_library_track_cover_is_cached_after_an_off_thread_read(
         assert ready()
         table = window.library_workspace.inventory_table
         table.clearSelection()
+        assert not table.isColumnHidden(INVENTORY_COVER_COLUMN)
         cover_cell = table.visualRect(model.index(0, INVENTORY_COVER_COLUMN))
         rendered = table.viewport().grab().toImage().pixelColor(cover_cell.center())
         assert rendered == QColor("#51362c")

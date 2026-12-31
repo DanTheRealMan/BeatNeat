@@ -72,11 +72,20 @@ def _setup() -> dict[str, str]:
         pages[group].append(name)
 
     english = {}
-    for node in _module("review_messages").body:
+    wanted = {name for names in pages.values() for name in names}
+    # A page's text can stand in any of these files.
+    for node in (
+        *_module("messages_tools_shared").body,
+        *_module("review_messages").body,
+        *_module("messages_pages").body,
+    ):
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
             call = node.value
-            if isinstance(call.func, ast.Name) and call.func.id == "Message":
-                english[ast.unparse(node.targets[0])] = [
+            name = ast.unparse(node.targets[0])
+            if name not in wanted:
+                continue
+            if isinstance(call.func, ast.Name) and call.func.id in {"Message", "DurationMessage"}:
+                english[name] = [
                     _text(call.args[1]),
                     *(_text(kw.value) for kw in call.keywords if kw.arg == "plural"),
                 ]

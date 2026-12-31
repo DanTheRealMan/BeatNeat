@@ -174,12 +174,12 @@ DETAILS: dict[str, SettingDetails] = {
             ),
             choice(
                 "on_audit",
-                "When the integrity audit runs",
+                "When the integrity check runs",
                 "Only the audio-integrity check records it.",
             ),
         ),
         default=(
-            "When a scan sees it: an empty file the integrity audit never reaches would otherwise "
+            "When a scan sees it: an empty file the integrity check never reaches would otherwise "
             "stay unseen."
         ),
         example=(
@@ -187,7 +187,7 @@ DETAILS: dict[str, SettingDetails] = {
             "sees it, the next scan lists each as lost audio with the guidance to restore it."
         ),
         interactions="Read by every library scan; Damaged sources: real container names the bytes.",
-        when_to_change="Choose When the integrity audit runs to keep scans free of audits.",
+        when_to_change="Choose When the integrity check runs to keep scans short.",
         safety="Only the stored audit changes; an empty file is never deleted or written.",
     ),
     "damaged_source_container": SettingDetails(
@@ -339,7 +339,7 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "library_recovery_and_recycle",
                 "Library, recovery and recycle bins · Recommended",
-                "Also the managed recovery folder (the backup folder) and the recycle bins at "
+                "Also the recovery folder and the recycle bins at "
                 "every folder level above it and the Library roots (QNAP @Recycle, Synology "
                 "#recycle, a Samba share's .recycle and a drive's Windows Recycle Bin, whose "
                 "renamed files are found by the names they had); each folder walked once "
@@ -348,13 +348,13 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "library_and_recovery",
                 "Library and recovery",
-                "The managed recovery folder too, no recycle bin.",
+                "The recovery folder too, no recycle bin.",
             ),
             choice("library_only", "Library only", "Library files only."),
         ),
         default=(
             "Library, recovery and recycle bins: the only clean copy of a damaged file can be in "
-            "managed recovery or a share's recycle bin."
+            "the recovery folder or a share's recycle bin."
         ),
         example=(
             "Johnnie Taylor 'Disco Lady' has a truncated final frame in every backup; a clean "

@@ -135,6 +135,30 @@ def test_a_continued_run_measures_its_own_pace() -> None:
     assert progress.eta_seconds() == 360.0
 
 
+def test_provider_wait_invalidates_the_old_pace_even_between_polls() -> None:
+    from beatneat.work_wait import LIMIT, waiting
+
+    clock = Clock()
+    progress = ScopeProgress(clock=clock)
+    progress.start(200)
+    for i in range(1, 21):
+        clock.now += 1
+        progress.advance(i)
+    assert progress.eta_seconds() == pytest.approx(180)
+    with progress.waits.observe(), waiting(LIMIT):
+        clock.now += 45
+        assert progress.eta_seconds() is None
+    progress.advance(21)
+    assert progress.eta_seconds() is None
+    for i in range(22, 29):
+        clock.now += 0.25
+        progress.advance(i)
+    assert progress.eta_seconds() == pytest.approx(43)
+    clock.now += 10
+    progress.report("Still busy")
+    assert progress.eta_seconds() is None
+
+
 def test_the_job_line_names_the_state() -> None:
     clock = Clock()
     now = datetime(2026, 11, 14, 14, 20)

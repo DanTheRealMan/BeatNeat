@@ -148,6 +148,25 @@ def _classified(
                 yield _FOLDER, Path(entry.path), None
 
 
+def scanned_entries(
+    directory: Path, *, include_hidden_folders: bool = False
+) -> Iterator[tuple[Path, bool]]:
+    """What a library scan takes from one folder: its media files (False) and the folders it
+    enters (True). Linked files, linked folders and a folder named like a song are neither.
+
+    OSError: the folder can't be listed. For checks that must agree with the scan (0.9.10)."""
+
+    for kind, path, _listed in _classified(
+        os.scandir(directory),
+        recursive=True,
+        unsupported=False,
+        cancellation_token=None,
+        include_hidden_folders=include_hidden_folders,
+        follow_junctions=True,
+    ):
+        yield path, kind == _FOLDER
+
+
 class _ListingAhead:
     """Folder listings read ahead of a walk by ``lanes`` threads (0.8.36, part RC).
 

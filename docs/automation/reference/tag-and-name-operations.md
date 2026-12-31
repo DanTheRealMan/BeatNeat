@@ -38,7 +38,7 @@ The 62 operations of this area, generated from the code like the rest of the [op
 | [`library.artist_names.alphabet_lookup.run`](#op-library-artist_names-alphabet_lookup-run) | writes database | yes | `preview_id` | Count, then look up, the artists whose name in your alphabet is not saved yet. |
 | [`library.artist_names.overrides.list`](#op-library-artist_names-overrides-list) | read-only |  | — | List the user's canonical artist spellings (overrides). |
 | [`library.artist_names.overrides.set`](#op-library-artist_names-overrides-set) | writes database |  | — | Choose the canonical spelling of one artist identity. |
-| [`library.artist_names.overrides.remove`](#op-library-artist_names-overrides-remove) | writes database |  | — | Remove one canonical-spelling override, so the computed canonical spelling applies again. |
+| [`library.artist_names.overrides.remove`](#op-library-artist_names-overrides-remove) | writes database |  | — | Remove one canonical-spelling override, so the preferred or computed canonical spelling applies again. |
 | [`library.artist_names.authority.list`](#op-library-artist_names-authority-list) | read-only |  | — | List every recorded canonical artist spelling that normal metadata writes converge to: the overrides and the spellings confirmed unifications wrote. |
 | [`library.artist_names.unify.preview`](#op-library-artist_names-unify-preview) | preview | yes | — | Plan the artist-name unification of 1-256 files and bind it into a confirmation identifier. |
 | [`library.artist_names.unify.execute`](#op-library-artist_names-unify-execute) | writes media and database | yes | `preview_id` | Write a confirmed artist-name unification, record the canonical spellings and bring Plex in line. |
@@ -661,7 +661,9 @@ alternative `original`.
   variant classified `auto`, `featured`, `review`, `needs_decision` or `keep_separate`; each artist
   written in another alphabet has `alphabet` (`status`, `message`, `name`, `original`, `artist_id`,
   `language`, `musicbrainz_url`) and the result has `alphabet` (counts, `needs_lookup`,
-  `without_name`).
+  `without_name`). `sources` counts what was read and what was not, with `out_of_reach_count` (files
+  that the last scan could not reach, in no other number) and `gone_count` (files that are no longer
+  there).
 - **Safety:** read-only; uses the network for Plex.
 - **Settings:** `artist_name_canonical_source` (approvals and Full Auto write the canonical
   spelling), `artist_name_preferred_spellings`, `artist_names_alphabet`.
@@ -714,11 +716,13 @@ alternative `original`.
 <details>
 <summary><code>library.artist_names.overrides.set</code>: Choose the canonical spelling of one artist identity.</summary>
 
-The spelling must be a spelling of the same identity, never a look-alike stand-in.
+The spelling must be a spelling of the same identity, or another name of the same artist in
+`artist_name_preferred_spellings`. With an explicit identity you can also choose an exact listed
+spelling or review alternative. Review changes still require the named identity and review class.
 
 - **Arguments:** `canonical`, *`identity_id`*, *`note`*. `canonical`, `identity_id`, `note`.
-- **Result:** the saved override.
-- **Safety:** writes the database only (journaled); no media is written.
+- **Result:** the saved override and its `identity_id`.
+- **Safety:** only the journaled database choice changes.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_artist_names_overrides_set` · HTTP `POST
   /v1/library/artist-names/overrides` · terminal `automation call
@@ -728,7 +732,7 @@ The spelling must be a spelling of the same identity, never a look-alike stand-i
 
 <a id="op-library-artist_names-overrides-remove"></a>
 <details>
-<summary><code>library.artist_names.overrides.remove</code>: Remove one canonical-spelling override, so the computed canonical spelling applies again.</summary>
+<summary><code>library.artist_names.overrides.remove</code>: Remove one canonical-spelling override, so the preferred or computed canonical spelling applies again.</summary>
 
 - **Arguments:** `identity_id`. `identity_id`.
 - **Result:** the removed override.
@@ -927,7 +931,9 @@ under the app's data folder: `plan_id` pages through it again.
   `compare_hierarchy` (audit more specific genres first using complete stored genre lists and the
   bundled MusicBrainz tree; requires `genre_hierarchy` set to `prefer_specific`).
 - **Result:** `counts` (by reason, source, reason and source, `several`, `more_genres_possible`,
-  `no_source`), `samples` per source, `rows`, `timings`, `stats`.
+  `no_source`), `samples` per source, `rows`, `timings`, `stats` (with `out_of_reach_count`: files
+  of the scope that the last scan could not reach, in no other number, and `gone_count`: files that
+  are no longer there).
 - **Safety:** read-only for media; reads mirror copies and journal-named backups, never writes them;
   asks the MusicBrainz mirror only when `musicbrainz_mirror_url` is set.
 - **Effect:** read-only; uses the network.
@@ -946,7 +952,9 @@ A file that changed since the scan is left for the next scan.
   `limit`, `workers` (1-16; default `nas_read_lanes`), `count_only` (only how many rows have no
   genres yet).
 - **Result:** `selected`, `stored`, `several_genres`, `by_outcome` (`read`, `unavailable`,
-  `changed_since_scan`, `unreadable`), `remaining`, `stopped`, `seconds_per_file`.
+  `changed_since_scan`, `unreadable`), `remaining`, `stopped`, `seconds_per_file`; with `count_only`
+  `remaining`, `out_of_reach_count` (files that the last scan could not reach) and `gone_count`
+  (files that are no longer there).
 - **Safety:** writes the database (one column) and reads media only; stores in transactions of 500
   rows and stops between them (best as an operation run: a resume selects the rows still missing).
 - **Effect:** writes database.
@@ -1258,7 +1266,7 @@ with `album_write_original_frames` = `align`.
 The album's count is the count of the release the file's own applied candidate names, else the count
 the applied candidates of the same album agree on.
 
-- **Arguments:** *`limit`*, *`offset`*, *`paths`*. `paths` (1-1,000), or a page (`limit`, `offset`).
+- **Arguments:** *`limit`*, *`offset`*, *`paths`*. `paths`, or a page (`limit`, `offset`).
 - **Result:** each item's `proposed` numbers (the album's count as total and the release's position
   as number; an item without a known position `needs_review`), and `tranche_items` (the proposals as
   reviewer values decisions for `library.tranche.preview` and `.execute`).

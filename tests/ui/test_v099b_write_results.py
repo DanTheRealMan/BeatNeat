@@ -17,7 +17,7 @@ from tests.ui import test_v099a_release_ids as release_ids
 from tests.ui import test_v099b_earlier_writes as written
 from tests.ui import test_v099b_other_format as other_format
 from tests.ui.test_v099b_earlier_writes import _credited_seed
-from tests.ui.tool_pages import apply, idle, open_page
+from tests.ui.tool_pages import apply, folder_holds, idle, open_page
 from tests.unit.automation import test_v0753_credits_repair as credits_library
 
 from beatneat.application.metadata_mutation import MetadataMutationError
@@ -259,7 +259,9 @@ def _not_offered(page: ToolRunPage) -> None:
 
 
 @pytest.mark.parametrize("tool", ["credits", "release_ids"])
-def test_a_check_paused_in_one_folder_never_vouches_for_another(qtbot: Any, tool: str) -> None:
+def test_a_check_paused_in_one_folder_never_vouches_for_another(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
     """The adapter itself: whatever a page asks, a place in A is no place in B."""
 
     if tool == "credits":
@@ -267,6 +269,7 @@ def test_a_check_paused_in_one_folder_never_vouches_for_another(qtbot: Any, tool
         adapter: Any = CreditsTool()
     else:
         service, adapter = release_ids._Service(release_ids._ALL, stop_at=2), ReleaseIdsTool()
+    folder_holds(monkeypatch, *(item["path"] for item in service.items))
     page, _specs = open_page(qtbot, service, adapter)
     _pause(qtbot, page, service, "M:/Music/A")
     place = page.audit_run.resume_offset
@@ -297,23 +300,27 @@ def test_a_format_check_paused_in_one_folder_starts_over_in_another(qtbot: Any) 
 
 
 def test_after_a_repair_of_all_a_paused_check_found_the_rest_is_not_called_right(
-    qtbot: Any,
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    checks: list[tuple[Any, Any, str, str]] = [
+    # 0.9.10: a check of a folder that ended says how each of its files came out.
+    checks: list[tuple[Any, Any, str, str, str]] = [
         (
             written._Service([written._ORCHARD, *[written._RIGHT] * 4], stop_at=2),
             CreditsTool(),
             written._ORCHARD["path"],
             "Nothing found so far",
+            "4 files checked: 4 are right.",
         ),
         (
             other_format._Service([other_format._AAC, other_format._TAKEN], pause_at=40),
             ContentMismatchTool(),
             other_format._AAC["path"],
             "Nothing found so far · 1 could not be read",
+            "1 file checked: 1 can't be put right here.",
         ),
     ]
-    for service, adapter, found, so_far in checks:
+    for service, adapter, found, so_far, ended in checks:
+        folder_holds(monkeypatch, *(item["path"] for item in service.items))
         page, _specs = open_page(qtbot, service, adapter)
         _pause(qtbot, page, service, "M:/Music/A")
         page.set_checked([found])
@@ -323,13 +330,16 @@ def test_after_a_repair_of_all_a_paused_check_found_the_rest_is_not_called_right
         assert heading.text() == so_far
         service.stop_at = service.pause_at = 0
         service.items = service.items[1:]  # the repaired file is right now
+        folder_holds(monkeypatch, *(item["path"] for item in service.items))
         page.audit_button.click()
         idle(qtbot, page, lambda heading=heading, so_far=so_far: heading.text() != so_far)
-        assert heading.text().startswith("No")  # "No credits are missing", "Nothing to change"
-        assert "so far" not in heading.text()
+        assert heading.text() == ended
 
 
-def test_a_check_goes_on_in_the_same_folder_and_adds_what_it_finds(qtbot: Any) -> None:
+def test_a_check_goes_on_in_the_same_folder_and_adds_what_it_finds(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder_holds(monkeypatch, *(item["path"] for item in written._CREDITS))
     service = written._Service(written._CREDITS, stop_at=3)
     page, _specs = open_page(qtbot, service, CreditsTool())
     _pause(qtbot, page, service, "M:/Music/A")

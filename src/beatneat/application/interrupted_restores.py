@@ -10,6 +10,10 @@ file at its own name and refused it as occupied. Now the next start lets the fil
 No recovery copy is removed here. That a file is back now says nothing about the next moment. A
 file that can't be read now, or whose folder or drive is away, waits. Home then shows the restore
 with its reason and Try again now (``waiting_restores``).
+
+0.9.10: a restore can also break off without a stop: the file is back, and the Library record or
+the journal can't be written (a full drive). ``settle_broken_restore`` lets the files decide at
+once. What it can't finish waits like the others, on Home and in Activity.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application import exact_files
 from beatneat.application import recovery_availability as availability
@@ -36,6 +41,7 @@ from beatneat.application.duplicate_recycle import (
     restore_staging,
 )
 from beatneat.application.folder_art import FOLDER_ART_ARTIFACT, FolderArtJournal
+from beatneat.application.removal_playlists import settle_playlist_restore
 from beatneat.application.restored_file import kept_copy_notice
 from beatneat.db.duplicate_recovery_repository import (
     DuplicateRecoveryEvent,
@@ -46,12 +52,36 @@ from beatneat.db.models import AppSettingModel
 from beatneat.platform_paths import managed_path
 
 _STOPPED = "BeatNeat stopped during this restore."
-# Only a start or a retry that left the restore open writes this. A restore that runs now has none.
+_BROKE_OFF: Final = "This restore broke off after the file was back."
+# Only a start or a retry that left the restore open writes this, or a restore that broke off. A
+# restore that runs now has none.
 _WAITING: Final = "interrupted_restore:"
+# The marks that could not be written (a full drive), for as long as BeatNeat runs.
+_UNWRITTEN: Final[dict[str, str]] = {}
 
 
 class _NotYet(Exception):
     """The files can't answer now. The text says why, and what to do."""
+
+
+class RestoreUnfinishedError(DuplicateRecycleError):
+    """The file is back, or can't be read now, and its restore still waits."""
+
+
+def _drive_full(error: BaseException) -> bool:
+    from beatneat.application import data_move  # only when something failed
+
+    return data_move._drive_full(error)
+
+
+def plain_failure(error: BaseException) -> str:
+    """Why a restore failed. A database error's own text is its SQL: nobody can use that."""
+    if isinstance(error, (OSError, SQLAlchemyError)):
+        if _drive_full(error):
+            return "The drive is full. Free some space, then try again."
+        if isinstance(error, SQLAlchemyError):
+            return "BeatNeat couldn't write its own records. Try again."
+    return str(error) or type(error).__name__
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,10 +115,11 @@ class _File:
         own = (folder.parent for folder in self.copy.parents if folder.name.endswith("-recovery"))
         return next(own, self.copy.parent)
 
-    def close(self, *, asked: bool) -> tuple[bool, str]:
+    def close(self, *, asked: bool, came_back: bool = False) -> tuple[bool, str]:
         """Whether the file is back, and what the person is told. Its hidden copy goes.
 
-        ``asked``: the person wants an answer now, also while the folder is away."""
+        ``asked``: the person wants an answer now, also while the folder is away. ``came_back``:
+        it was seen in its place after this restore, so only its bytes are others now."""
         folder = self.target.parent
         away = not path_present(folder)
         if away and not asked:
@@ -111,6 +142,14 @@ class _File:
                 )
             return True, f'"{self.target}" is back and verified. {notice}'.strip()
         what = "backup copy" if self.mirror else "recovery copy"
+        if there and came_back:
+            found = f'"{self.target}" is back, and it was changed since.'
+            if kept:
+                return False, (
+                    f'{found} The {what} is at "{self.copy}". If you want the file as it was, move '
+                    "the changed one away and restore again."
+                )
+            return False, f'{found} Scan "{folder}", so that the Library knows it.'
         if there:
             found, then = f'Another file is at "{self.target}".', "Move the other file away and "
         elif away:
@@ -125,6 +164,12 @@ class _File:
         state = "has changed" if path_present(self.copy) else "is missing"
         lost = f'The {what} at "{self.copy}" {state}, so BeatNeat can\'t restore it again.'
         if not self.has(self.staging):
+            if there:
+                # The recovery copy also goes when the file is back, just before the end.
+                return False, (
+                    f'A file is at "{self.target}". It was changed after this restore, or it is '
+                    f"another one. {lost} If it is the wrong one, look for another backup of it."
+                )
             return False, f"{found} {lost} Look for another backup of it."
         first = "Move the other file away first. " if there else ""
         return False, (
@@ -144,8 +189,10 @@ def waiting_restores(factory: SessionFactory) -> list[WaitingRestore]:
                 )
             )
         }
+    marks = {**_UNWRITTEN, **marks}
     if not marks:
         return []
+    store = DuplicateRecoveryEventStore(factory)
     return [
         WaitingRestore(
             event.operation_id,
@@ -153,7 +200,7 @@ def waiting_restores(factory: SessionFactory) -> list[WaitingRestore]:
             Path(str(event.payload["source_path"])),
             str(json.loads(marks[event.operation_id])["reason"]),
         )
-        for event in DuplicateRecoveryEventStore(factory).interrupted_restores()
+        for event in (*store.interrupted_restores(), *store.pending_playlist_changes())
         if event.operation_id in marks
     ]
 
@@ -162,6 +209,7 @@ def retry_waiting_restore(factory: SessionFactory, operation_id: str) -> dict[st
     """Try again now on Home. An empty answer: no such restore waits."""
     if operation_id not in {item.operation_id for item in waiting_restores(factory)}:
         return {}
+    settle_playlist_restore(factory, operation_id)
     recover_interrupted_restores(factory, asked=operation_id)
     last = DuplicateRecoveryEventStore(factory).load_operation(operation_id)[-1]
     outcome = {"COMPLETED": "committed", "FAILED": "recovery_required"}.get(last.event_type)
@@ -189,6 +237,74 @@ def finish_waiting_restore_of(factory: SessionFactory, removal_id: str) -> dict[
             with availability.settling, availability.recovery_run():
                 return retry_waiting_restore(factory, item.operation_id)
     return {}
+
+
+def settle_broken_restore(
+    factory: SessionFactory, operation_id: str, error: Exception, *, back: bool
+) -> str:
+    """A restore broke off just now. Its file decides, as at the next start.
+
+    The restored bytes are at the name: the restore is finished, and the text says what the person
+    needs to know. Otherwise it failed, and ``error`` is raised again. ``back``: whether the file
+    can be there at all (nothing had the name before)."""
+    store = DuplicateRecoveryEventStore(factory)
+    event = store.load_operation(operation_id)[0]
+    removal = _removal(store, event)
+    closed, unread = False, None
+    if back and removal is not None and path_present(Path(str(event.payload["source_path"]))):
+        try:
+            file = _file_of(event, removal)
+            if file.has(file.target):
+                _close_file(factory, store, event, removal, asked=True, opening=_BROKE_OFF)
+                closed = True
+        except _NotYet as reason:
+            unread = str(reason)
+        except (DuplicateRecycleError, OSError) as again:
+            if availability.unavailable(again):
+                unread = _cannot_read(event, again)
+        except (KeyError, TypeError, ValueError):
+            pass  # an incomplete record: the restore failed
+    if closed:
+        last = store.load_operation(operation_id)[-1]
+        if last.event_type == "COMPLETED":
+            return str(last.payload["message"])
+        raise error
+    if unread is not None:
+        _wait(factory, event, unread, opening=_BROKE_OFF)
+        raise RestoreUnfinishedError(unread) from error
+    with suppress(SQLAlchemyError):  # then the next start closes it
+        _finish(store, event, False, plain_failure(error), removal)
+    raise error
+
+
+def broken_playlist_restore(
+    factory: SessionFactory, removal_id: str, error: Exception
+) -> Exception:
+    """A restore with playlists broke off and still waits: list it, and say what helps. Any other
+    ``error`` is the answer as it is."""
+    store = DuplicateRecoveryEventStore(factory)
+    for event in store.pending_playlist_changes():
+        details: Any = event.payload["details"]
+        if (event.transaction_kind, details.get("parent_operation_id")) != (
+            "duplicate_restore",
+            removal_id,
+        ):
+            continue
+        target = Path(str(event.payload["source_path"]))
+        removal = _removal(store, event)
+        try:
+            back = removal is not None and _file_of(event, removal).has(target)
+        except (DuplicateRecycleError, OSError, KeyError, TypeError, ValueError):
+            back = True  # nobody can tell now
+        if back:
+            first = "Free some space on its drive. Then choose" if _drive_full(error) else "Choose"
+            reason = f'"{target}" is back, but its playlists or its Library record are not. {first}'
+        else:
+            reason = f'Another file is at "{target}". Move it away. Then choose'
+        reason += " Try again now."
+        _wait(factory, event, reason, opening=_BROKE_OFF)
+        return RestoreUnfinishedError(reason) if back else DuplicateRecycleError(reason)
+    return error
 
 
 def recover_interrupted_restores(factory: SessionFactory, *, asked: str | None = None) -> int:
@@ -241,15 +357,29 @@ def _cannot_read(event: DuplicateRecoveryEvent, error: BaseException) -> str:
     )
 
 
-def _wait(factory: SessionFactory, event: DuplicateRecoveryEvent, reason: str) -> None:
-    with factory.begin() as session:
-        session.merge(
-            AppSettingModel(
-                key=_WAITING + event.operation_id,
-                value=json.dumps({"reason": reason}),
-                updated_at=datetime.now(UTC),
+def _wait(
+    factory: SessionFactory, event: DuplicateRecoveryEvent, reason: str, *, opening: str = ""
+) -> None:
+    opening = opening or _opening(factory, event)
+    value = json.dumps({"reason": reason, "opening": opening})
+    _UNWRITTEN.pop(event.operation_id, None)
+    try:
+        with factory.begin() as session:
+            session.merge(
+                AppSettingModel(
+                    key=_WAITING + event.operation_id, value=value, updated_at=datetime.now(UTC)
+                )
             )
-        )
+    except SQLAlchemyError:
+        _UNWRITTEN[event.operation_id] = value
+
+
+def _opening(factory: SessionFactory, event: DuplicateRecoveryEvent) -> str:
+    """What ended this restore early: a stop, or something that broke while BeatNeat ran."""
+    with factory() as session:
+        mark = session.get(AppSettingModel, _WAITING + event.operation_id)
+        value = _UNWRITTEN.get(event.operation_id) if mark is None else mark.value
+    return str((json.loads(value) if value else {}).get("opening") or _STOPPED)
 
 
 def _forget_finished(factory: SessionFactory) -> None:
@@ -262,7 +392,10 @@ def _forget_finished(factory: SessionFactory) -> None:
                 )
             )
         )
-    marks -= {_WAITING + item.operation_id for item in waiting_restores(factory)}
+    waiting = {item.operation_id for item in waiting_restores(factory)}
+    for operation in set(_UNWRITTEN) - waiting:
+        _UNWRITTEN.pop(operation, None)
+    marks -= {_WAITING + operation for operation in waiting}
     if marks:
         with factory.begin() as session:
             for row in session.scalars(
@@ -302,16 +435,53 @@ def _close_file(
     removal: DuplicateRecoveryEvent,
     *,
     asked: bool,
+    opening: str = "",
 ) -> None:
     from beatneat.application.backup_copies import _restored_already, project_backup_restore
 
+    opening = opening or _opening(factory, event)
     details: Any = removal.payload["details"]
     own: Any = event.payload.get("details") or {}
-    target = Path(details["path"])
-    if _restored_already(factory, removal.operation_id):
-        message = f'{_STOPPED} A later restore brought "{target}" back.'
+    file = _file_of(event, removal)
+    target = file.target
+    if _restored_already(factory, removal.operation_id, after=event.sequence):
+        message = f'{opening} A later restore brought "{target}" back.'
         _finish(store, event, False, message, removal)
         return
+    back, message = file.close(asked=asked, came_back=opening == _BROKE_OFF)
+    facts_now: dict[str, object] = {}
+    if back:
+        size, modified, _digest = _stable_identity(target)
+    try:
+        if back and file.mirror:
+            project_backup_restore(factory, target, details, original=bool(own.get("original")))
+            facts_now["restored_modified_time_ns"] = modified  # for its Undo
+        elif back and details.get("artifact") != "companion_file":
+            try:
+                project_restored_removal(
+                    factory,
+                    target,
+                    details.get("prior_status"),
+                    details.get("prior_error_message"),
+                    identity=(size, modified),
+                    evidence=details.get("prior_evidence"),
+                )
+            except DuplicateRecycleError:  # only a scan can make a new record
+                message += f' The Library has no record of it. Scan "{target.parent}".'
+        _finish(store, event, back, f"{opening} {message}", removal, facts_now)
+    except (OSError, SQLAlchemyError) as error:
+        if not back:
+            raise
+        first = "Free some space on its drive. Then choose" if _drive_full(error) else "Choose"
+        raise _NotYet(
+            f'"{target}" is back, but BeatNeat couldn\'t record that in its library. {first} '
+            "Try again now."
+        ) from error
+
+
+def _file_of(event: DuplicateRecoveryEvent, removal: DuplicateRecoveryEvent) -> _File:
+    details: Any = removal.payload["details"]
+    own: Any = event.payload.get("details") or {}
     from_backup = own.get("source") == "backup_copy"
     facts = (
         (own["size_bytes"], own["sha256"], own["backup_path"])
@@ -320,27 +490,14 @@ def _close_file(
     )
     companion = details.get("artifact") == "companion_file"
     staging = companion_restore_staging if companion else restore_staging
-    back, message = _File(
+    target = Path(details["path"])
+    return _File(
         target,
         (int(facts[0]), str(facts[1])),
         managed_path(Path(str(facts[2]))),
         staging(target, event.operation_id),
         mirror=from_backup,
-    ).close(asked=asked)
-    facts_now: dict[str, object] = {}
-    if back and from_backup:
-        project_backup_restore(factory, target, details, original=bool(own.get("original")))
-        facts_now["restored_modified_time_ns"] = _stable_identity(target)[1]  # for its Undo
-    elif back and not companion:
-        size, modified, _digest = _stable_identity(target)
-        project_restored_removal(
-            factory,
-            target,
-            details.get("prior_status"),
-            details.get("prior_error_message"),
-            identity=(size, modified),
-        )
-    _finish(store, event, back, f"{_STOPPED} {message}", removal, facts_now)
+    )
 
 
 def _close_pictures(

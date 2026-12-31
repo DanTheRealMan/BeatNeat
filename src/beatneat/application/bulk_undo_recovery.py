@@ -44,14 +44,18 @@ from beatneat.application.mutation_plan import (
 )
 from beatneat.application.playlist_file_transactions import (
     clear_shared_undo_stages,
+    confirm_undo_playlists,
+    discard_undo_copies,
+    leave_changed_playlists,
+    manifest_songs,
     playlist_backup,
     playlist_stage,
     playlist_stage_is_intact,
+    require_own_lines_stage,
     require_playlist_backup,
-    require_playlist_publication,
     require_shared_undo_stage,
-    require_written_playlist,
     settle_review_playlist_swaps,
+    undo_leaves_playlist,
 )
 from beatneat.application.playlist_file_updates import require_playlist_roots
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
@@ -164,14 +168,17 @@ def _drop_stage_link(
 
 
 def _record(
-    files: FileTransactionEventStore, event: FileTransactionEvent, step: FileEventType
+    files: FileTransactionEventStore,
+    event: FileTransactionEvent,
+    step: FileEventType,
+    added: dict[str, object] | None = None,
 ) -> FileTransactionEvent:
     return files.append(
         operation_id=event.operation_id,
         transaction_kind="file_undo",
         parent_operation_id=event.parent_operation_id,
         event_type=step,
-        payload=event.payload,
+        payload={**event.payload, **(added or {})},
     )
 
 
@@ -191,7 +198,8 @@ def _finish_move(
         _require(source, after)
         event = _record(files, event, "TARGET_PROMOTED")
     require_playlist_roots(manifest.playlist_edits, files.session_factory)
-    swaps = recovery._playlist_checkpoint(event, manifest)
+    # 0.9.10: what something else saved since stays as it is, and is named.
+    swaps = leave_changed_playlists(recovery._playlist_checkpoint(event, manifest))
     for swap in swaps:
         require_playlist_backup(swap.edit, playlist_backup(backup.parent, swap.edit))
     if _present(target):
@@ -201,6 +209,12 @@ def _finish_move(
     for swap in swaps:
         # 0.9.9: an Undo that puts back only its own lines checks its staged bytes first.
         require_shared_undo_stage(swap)
+        require_own_lines_stage(
+            swap,
+            manifest_songs(manifest),
+            backup.parent,
+            partial(files.shared_playlist_lines, member.operation_id),
+        )
     # A kill between retiring the old playlist and publishing the new one leaves
     # both exact stages. A missing playlist by itself never authorizes a rewrite.
     if any(
@@ -224,9 +238,8 @@ def _finish_move(
     if _present(target):
         raise MetadataMutationError(f'Check the remaining copy at "{target}".')
     _require(source, after)
-    for swap in swaps:
-        require_playlist_publication(swap)
-    _record(files, event, "FILESYSTEM_COMMITTED")
+    confirm_undo_playlists(swaps)
+    _record(files, event, "FILESYSTEM_COMMITTED", recovery.undo_playlists_left(event))
     recovery._clear_playlist_stages(event, files)
 
 
@@ -313,17 +326,16 @@ def _clear_intent_playlists(
         edit = swap.edit
         saved = playlist_backup(backup.parent, edit)
         require_playlist_backup(edit, saved)
-        if edit.shared and clear_shared_undo_stages(
-            edit,
-            head.operation_id,
-            saved,
-            partial(files.shared_playlist_lines, member.operation_id, edit),
-        ):
+        others = partial(files.shared_playlist_lines, member.operation_id, edit)
+        songs = manifest_songs(member.manifest)
+        if undo_leaves_playlist(edit, saved, others, songs) is not None:
+            discard_undo_copies(edit, head.operation_id)  # 0.9.10: the playlist itself stays
             continue
-        # A fresh Undo checks the applied bytes. A new file object may
+        if clear_shared_undo_stages(edit, head.operation_id, saved, others, songs):
+            continue
+        # The playlist holds the applied bytes. A new file object may
         # already have held them when the listener requested this Undo.
         # Only its private duplicates are eligible here, never the playlist.
-        require_written_playlist(edit)
         for marker, kept, expected in (
             ("next", saved, edit.original.identity),
             ("prior", edit.path, swap.staged.identity),

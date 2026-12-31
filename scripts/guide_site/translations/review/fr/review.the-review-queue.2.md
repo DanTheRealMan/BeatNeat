@@ -9,7 +9,7 @@
   Menu) pour accéder à toutes les actions de la barre de décision, du menu Approuver et du
   menu **Plus** qui portent sur la sélection. Les commandes pour revérifier toute la liste ou
   annuler la dernière modification restent dans Plus. Les actions sont regroupées par fonction.
-  Vous trouverez aussi Lire, Ouvrir le dossier contenant le fichier, Voir dans Bibliothèque,
+  Vous trouverez aussi Lire, Ouvrir le dossier contenant le fichier, Voir dans la bibliothèque,
   Copier le chemin, Synchroniser avec Plex et les actions sur la pochette de la proposition.
   Voir [Menus contextuels](the-desktop-app.md#right-click-menus).
 - **Fiche de survol.** Laissez le pointeur environ une seconde sur une ligne. Une petite fiche
@@ -21,9 +21,9 @@
   motifs, en commençant par celui qui demande une écoute, puis les doutes sur le fichier ou
   le morceau et enfin les avertissements (et N de plus dans « Pourquoi cette proposition ? »). La fiche indique aussi les sources qui concordent, celles
   qui divergent ou celles qui ont servi, ainsi que les règles vérifiées. Elle reste ouverte tant
-  que le pointeur est dessus. Éloignez-le, faites défiler la liste ou appuyez sur `Esc` pour la
-  fermer. Si vous sélectionnez plusieurs lignes, le survol de l’une d’elles résume la sélection
-  (« 3 à vérifier · 1 à écouter »). La fiche ne
+  que le pointeur est dessus. Éloignez-le, faites défiler la liste ou appuyez sur n’importe quelle
+  touche pour la fermer. Si vous sélectionnez plusieurs lignes, le survol de l’une d’elles résume la sélection
+  (« 3 à vérifier · 1 à écouter »). Après une annulation, la fiche indique **Modification annulée** et compte ce morceau séparément des morceaux sous **Appliquées**. Si la fiche est longue, placez le pointeur dessus pour la faire défiler au-dessus ou au-dessous du morceau. La fiche ne
   prend jamais le focus clavier (sélectionnez la ligne et lisez **Pourquoi cette proposition ?**),
   n’écrit jamais rien et ne se crée que pour la ligne sur laquelle vous vous arrêtez.
   **Paramètres > Identification et recherche > Vérification > Survol d’une ligne de Vérification**
@@ -39,10 +39,10 @@
 | **Appliqué** ou **Annulé** | L’écriture dans le fichier par Appliquer a clos la proposition. Annuler la modification restaure le fichier et laisse la proposition close. **Approuver** et **Garder tel quel** restent donc indisponibles. Pour rechercher une nouvelle proposition, choisissez **Plus > Relancer la recherche**. |
 | **Rien à modifier** | Toutes les valeurs proposées correspondent déjà au fichier. Le bouton indique **Approuver tel quel** (voir [Approuver tel quel](#approve-as-is)). Vous pouvez tout de même choisir une pochette au préalable. |
 | **Prêt · Changement du nom ou du chemin** | Seul le nom ou le chemin du fichier diffère encore. La ligne reste dans cet état jusqu’à l’approbation. |
-| **Album à revérifier** | Une ancienne règle a attribué à l’album le titre d’une compilation. **Plus > Revérifier les albums sélectionnés** lance une recherche approfondie que vous pouvez interrompre. Pour les propositions en attente, vous pouvez aussi accepter les choix affichés avec **Approuver** ou **Approuver et appliquer maintenant…**. **Tout approuver** (Bibliothèque) ignore ces lignes. |
+| **Album à recontrôler** | Une ancienne règle a attribué à l’album le titre d’une compilation. **Plus > Recontrôler les albums sélectionnés** lance une recherche approfondie que vous pouvez interrompre. Pour les propositions en attente, vous pouvez aussi accepter les choix affichés avec **Approuver** ou **Approuver et appliquer maintenant…**. **Tout approuver** (Bibliothèque) ignore ces lignes. |
 | **Nom de fichier différent** (ligne d’avertissement) | Le morceau trouvé par la recherche ne correspond pas au nom du fichier. Vérification affiche les deux noms. Approuver enregistre vos choix pour la commande Appliquer. Cochez **Conserver** sur la ligne Nom du fichier pour conserver le nom actuel, ou choisissez **Relancer la recherche**. Si la recherche retrouve le même morceau, Vérification le signale. **Tout approuver** ignore ces lignes. |
 | Ligne rouge, badge *Source endommagée · ...* | Le fichier est une [source endommagée](#damaged-sources-manual-review). |
-| Badge *Vérifié par une version antérieure. Revérifier.* | Une ancienne version du contrôle d’intégrité a vérifié le fichier. Le résultat enregistré n’est plus fiable et n’est jamais comptabilisé comme un dommage. [Revérifier les fichiers](tools.md#check-files-again) permet de l’actualiser. Appliquer vérifie à nouveau le fichier avant d’y écrire. Si cette vérification est impossible, Appliquer l’écarte avec la mention *Vérifier à nouveau d’abord*. |
+| Badge *Contrôlé par une version antérieure. Recontrôler.* | Une ancienne version du contrôle d’intégrité a lu le fichier. Le résultat enregistré n’est plus fiable et n’est jamais comptabilisé comme un dommage. Le [contrôle d’intégrité](tools.md#integrity-check) permet de l’actualiser. Appliquer vérifie à nouveau le fichier avant d’y écrire. Si cette vérification est impossible, Appliquer l’écarte avec la mention *Recontrôler d’abord*. |
 
 Pour une même entrée de l’inventaire, une décision appliquée antérieurement ne prend jamais
 le pas sur une proposition plus récente en cours. Vérification n’affiche que la proposition
@@ -69,6 +69,18 @@ Si une approbation antérieure à la version 0.8.65 ne comporte que l’année 
 contient une date plus précise de cette même année, Vérification affiche cette date et vous
 demande une nouvelle approbation. Appliquer laisse ce morceau en attente jusqu’à ce que vous
 l’approuviez à nouveau.
+
+Une approbation peut aussi contenir un nom de **Band's preferred spellings** pour un artiste que
+vous écrivez autrement dans **Noms des artistes**. Votre choix passe en premier : Appliquer n’écrit
+pas cette approbation et indique pourquoi. Annulez l’approbation, puis approuvez à nouveau le
+morceau.
+
+Si vous choisissez une orthographe plus tard et que l’artiste approuvé reste le même, ce nom garde aussi l’orthographe approuvée dans les crédits de l’album. Le choix explicite de conserver un champ reste prioritaire.
+
+Vérification affiche un artiste tel qu’une approbation l’écrit : d’abord votre choix, puis une
+graphie préférée. Si vous choisissez une autre graphie après l’affichage des morceaux, ceux de cet
+artiste restent dans Vérification lorsque vous en approuvez plusieurs, et la raison est indiquée.
+Regardez-les à nouveau, puis approuvez-les.
 
 Le contrôle du nom du fichier reconnaît les pseudonymes vérifiés des artistes et les noms
 de fichiers au format `Artist - Album` ou `Album - Track number - Title` lorsqu’ils concordent

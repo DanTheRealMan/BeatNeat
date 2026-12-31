@@ -603,7 +603,14 @@ def test_a_syncs_split_merges_follow_the_setting(merge: bool) -> None:
     group = {
         "identity": {"artist_rating_key": "7", "album": "Buddha"},
         "parent_rating_keys": ("11", "12"),
-        "items": [{"rating_key": "101", "plex_path": "/music/a.mp3", "source_path": "a.mp3"}],
+        "items": [
+            {
+                "rating_key": "101",
+                "artwork_rating_key": "11",
+                "plex_path": "/music/a.mp3",
+                "source_path": "a.mp3",
+            }
+        ],
     }
     service: Any = SimpleNamespace(
         _plex_album_consolidation_groups=lambda _verification: [group],

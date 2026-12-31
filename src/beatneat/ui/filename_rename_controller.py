@@ -37,6 +37,7 @@ from beatneat.application.playlist_file_updates import (
     playlist_notice_line,
     problems_needing_choice,
 )
+from beatneat.application.playlists_left import PLAYLISTS_LEFT
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
 from beatneat.application.recovery_reservation import ApplyReservation
 from beatneat.automation.desktop_server import (
@@ -47,7 +48,7 @@ from beatneat.automation.desktop_server import (
 )
 from beatneat.automation.move_after_tags import MOVE_ANYWAY, WhenUnread
 from beatneat.db.filename_rename_repository import FilenameRenameEventStore
-from beatneat.ui import thread_lifetime
+from beatneat.ui import plex_undo, thread_lifetime
 from beatneat.ui.album_notes import (
     kept_folder_note,
     recovered_cover_note,
@@ -58,6 +59,7 @@ from beatneat.ui.album_notes import (
 from beatneat.ui.background_workers import FileMutationWorker, FilePreflightWorker
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
+from beatneat.ui.playlists_left_words import playlists_left_words
 from beatneat.ui.review_items import (
     KEEP_CURRENT_PATH_MODE,
     REVIEW_REFRESH_HOLD_TEXT,
@@ -173,6 +175,14 @@ class _ServerFilenamePlan:
     history: dict[str, object]
 
 
+def _playlists_left(receipt: FilenameRenameReceipt) -> str:
+    """0.9.10: the playlists that this Undo leaves as they are ("": none)."""
+
+    return playlists_left_words(
+        [{PLAYLISTS_LEFT: [each.document() for each in receipt.playlists_left]}]
+    )
+
+
 class FilenameRenameController(JobController):
     """Renames the selected files from their tags, and undoes the last rename."""
 
@@ -207,7 +217,7 @@ class FilenameRenameController(JobController):
         )
         self.mutation_job: WindowJob[FileMutationWorker] = WindowJob(
             "filename_mutation",
-            closing_status="Waiting for filename transaction before exit...",
+            closing_status="Waiting for the rename to finish before exit...",
             disables_cancel_button=False,
             label="Renaming files",
             controls=JobControls(
@@ -304,7 +314,7 @@ class FilenameRenameController(JobController):
         files whose path is too long to write, to their standard name shortened to fit; the
         other files stay as they are. Allowed under Keep current path too."""
 
-        self._rename(paths[:256], "Library health", over_long_only=True)
+        self._rename(paths, "Library health", over_long_only=True)
 
     def _remote_writer(self) -> DesktopServer:
         writer = self._window.writer_lease_controller.connect_tool_server()
@@ -353,6 +363,9 @@ class FilenameRenameController(JobController):
             return
         if rename_job_conflict(self._window):
             self._set_filename_rename_status("Rename is waiting for the active task to finish")
+            return
+        if len(selected) > 256 and not over_long_only:
+            self._window.library_page.show_whole_rename(selected=selected)
             return
         if not 1 <= len(selected) <= 256:
             self._set_filename_rename_status(
@@ -807,14 +820,15 @@ class FilenameRenameController(JobController):
         self._last_filename_receipt = result
         self._pending_filename_plan = None
         action = self._filename_mutation_action
-        if action is not None and not self._filename_mutation_remote:
+        plex_note, compare = "", None
+        if action == "undo" and not self._filename_mutation_remote:
+            plex_note, compare = plex_undo.after_restore(
+                self._window,
+                ((member.source.path, member.target_path) for member in result.plan.members),
+            )
+        elif action == "apply" and not self._filename_mutation_remote:
             # 0.9.2: after Undo too; the songs are back in the folder they came from.
-            moves = [
-                (member.target_path, member.source.path)
-                if action == "undo"
-                else (member.source.path, member.target_path)
-                for member in result.plan.members
-            ]
+            moves = [(member.source.path, member.target_path) for member in result.plan.members]
             targets = tuple(target for _source, target in moves)
             self._window.plex_sync_controller.queue_automatic_plex_sync(
                 targets,
@@ -838,6 +852,9 @@ class FilenameRenameController(JobController):
             detail = " ".join((*result.lyrics_notes, detail))
         if result.folder_image_notes:
             detail = " ".join((*result.folder_image_notes[:3], detail))
+        playlists = _playlists_left(result)
+        if playlists:
+            detail = f"{playlists} {detail}"
         undone, self._undoing = self._undoing, None
         along = moved_along_line(self._window._session_factory, undone or result.operation_id)
         if along:
@@ -846,6 +863,7 @@ class FilenameRenameController(JobController):
             # 0.8.64: the folders the playlist search could not look in, said here.
             detail = f"{self._unasked_folder_line} {detail}"
             self._unasked_folder_line = ""
+        detail += plex_note
         self._filename_terminal_status = (status, detail)
         self._set_filename_rename_status(
             status,
@@ -865,10 +883,11 @@ class FilenameRenameController(JobController):
             f"Restored {plural(renamed, 'file name')}."
             if action == "undo"
             else f"Renamed {plural(renamed, 'file')}.",
-            f"Every original path is back. {along}".strip()
+            " ".join(filter(None, ("Every original path is back.", along, playlists, plex_note)))
             if action == "undo"
             else f"Every file verified. {along} {self._immediate_history}".strip(),
-            view=self._window.shell.view_history("filename"),
+            view=compare or self._window.shell.view_history("filename"),
+            view_label=plex_undo.compare_label() if compare else "View",
             undo=partial(self._undo_filename_change, result.operation_id)
             if action == "apply"
             else None,
@@ -880,6 +899,7 @@ class FilenameRenameController(JobController):
         self._end_write_reservation(committed=False)
         self._pending_filename_plan = None
         detail = rename_failure(safe_status_error(message))
+        self.mutation_job.notify_failure(self._window)
         self._filename_terminal_status = ("Filename transaction failed closed", detail)
         self._set_filename_rename_status("Filename transaction failed closed", detail=detail)
         self._window._show_operation_warning(
@@ -962,16 +982,21 @@ class FilenameRenameController(JobController):
         )
         changes += receipt.lyrics_notes
         changes += receipt.plain_image_notes
+        stay = {each.path for each in receipt.playlists_left}
         changes += tuple(
-            f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
+            f"Restore the playlist at {edit.path}"
+            for edit in receipt.plan.playlist_edits
+            if edit.path not in stay
         )
+        if stay:
+            changes += (_playlists_left(receipt),)
         if not confirm_write(
             self._window,
             WriteDialogSpec(
                 title="Undo filename updates",
                 operation="The files get their earlier names and folders back.",
                 scope=_scope(len(receipt.plan.members), undo=True),
-                changes=changes,
+                changes=(*changes, *plex_undo.question(self._window)),
                 filename_paths=_relative_paths(receipt.plan, undo=True),
                 unchanged=("Audio and tag bytes", "Current naming settings"),
                 sequence=(

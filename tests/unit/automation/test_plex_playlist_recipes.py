@@ -57,6 +57,7 @@ class LocalPlex:
             for index, path in enumerate(paths, start=101)
         }
         self.lists: dict[str, tuple[str, list[PlexPlaylistItem]]] = {}
+        self.pages = []
         self.seq = 20
         self.failure = False
 
@@ -95,6 +96,13 @@ class LocalPlex:
 
     def delete_static_audio_playlist(self, key: str) -> None:
         del self.lists[key]
+
+    def add_playlist_items(self, key, page, **_):
+        self.pages.append(page)
+        self.lists[key][1].extend(self._item(track) for track in page)
+
+    def playlist_item_page(self, key, *, offset, limit):
+        return tuple(self.lists[key][1][offset : offset + limit])
 
     def add_playlist_item(self, key: str, rating_key: str, **_: Any) -> None:
         if self.failure:
@@ -304,6 +312,25 @@ def test_recipe_preview_delete_and_undo_leave_confirmation_and_history_on_cancel
     assert ops.delete(recipe_id, deletion["confirmation_id"])["status"] == "deleted"
 
 
+@pytest.mark.parametrize(
+    ("keys", "songs", "extras"),
+    [(("101", "101"), 1, 1), (("101", "101", "101"), 1, 2), (("101", "102", "102", "101"), 2, 2)],
+)
+def test_repeated_destination_is_blocked_before_confirmation(
+    playlist_fixture, keys, songs, extras
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    plex.lists["9"] = ("Sand Dunes", [plex._item(key) for key in keys])
+    ops = PlexPlaylistRecipes(service)
+    recipe = {"name": "Sunset", "track_ids": ids, "playlist_key": "9", "review_existing": True}
+    for result in (ops.preview(recipe=recipe), ops.preview(ops.save(recipe)["recipe_id"])):
+        assert result["status"] == "blocked" and result["confirmation_id"] is None
+        assert result["playlist_key"] == "9"
+        assert result["repeated_songs"] == songs
+        assert result["extra_entries"] == extras
+        assert [item.rating_key for item in plex.list_playlist_items("9")] == list(keys)
+
+
 def test_confirmed_refresh_of_existing_playlist_is_opt_in_and_stale_safe(playlist_fixture) -> None:
     service, plex, settings, ids, _ = playlist_fixture
     plex.lists["9"] = ("Personal", [plex._item("101")])
@@ -322,6 +349,114 @@ def test_confirmed_refresh_of_existing_playlist_is_opt_in_and_stale_safe(playlis
     assert [row.rating_key for row in plex.list_playlist_items("9")] == ["101", "102"]
     ops.undo(applied["change_id"])
     assert [row.rating_key for row in plex.list_playlist_items("9")] == ["101"]
+
+
+def test_leave_is_available_when_plex_cannot_be_reached(playlist_fixture, monkeypatch):
+    service, *_ = playlist_fixture
+    rows = [{"carry_id": "a" * 32, "choices": ["restore", "leave"]}]
+
+    def offline():
+        raise ValueError("offline")
+
+    monkeypatch.setattr(service, "_configured_plex", offline)
+    monkeypatch.setattr(
+        service, "_plex_playlists", lambda: SimpleNamespace(recovery_rows=lambda: rows)
+    )
+    listing = PlexPlaylistRecipes(service).listing(include_targets=True)
+    assert listing["plex_targets_unavailable"] and listing["recoveries"] == rows
+
+
+def test_destinations_include_smart_and_explicitly_reviewed_personal_playlist(playlist_fixture):
+    service, plex, _, ids, _ = playlist_fixture
+    plex.lists["8"] = ("Personal", [plex._item("101")])
+    plex.list_playlists = lambda: (
+        *plex.list_static_audio_playlists(),
+        PlexPlaylist("9", "Smart", True, 4),
+    )
+    ops = PlexPlaylistRecipes(service)
+    listing = ops.listing(include_targets=True)
+    assert [item["title"] for item in listing["targets"]] == ["Personal", "Smart"]
+    recipe = ops.save(
+        {"name": "Personal", "track_ids": ids, "playlist_key": "8", "review_existing": True}
+    )
+    preview = ops.preview(recipe["recipe_id"])
+    assert preview["name"] == "Personal" and len(preview["before"]) == 1
+    assert len(preview["after"]) == 2 and preview["confirmation_id"]
+    with pytest.raises(ValueError, match="no longer"):
+        ops.preview(
+            recipe={"name": "Smart", "track_ids": ids, "playlist_key": "9", "review_existing": True}
+        )
+
+
+def test_partial_playlist_names_skips_and_requires_the_same_answers(playlist_fixture):
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "Partial", "track_ids": ids})["recipe_id"]
+    path = next(iter(plex.by_path))
+    original = plex.by_path.pop(path)
+    preview = ops.preview(key)
+    assert preview["status"] == "ready" and len(preview["after"]) == 1
+    assert preview["skipped"][0]["path"].endswith(Path(path).name)
+    assert preview["skipped"][0]["reason"] == "missing"
+
+    def ambiguous(*args, **options):
+        options["ambiguous"].add(path)
+        return tuple(plex.by_path.values())
+
+    plex.list_tracks_for_paths = ambiguous
+    with pytest.raises(ValueError, match="stale"):
+        ops.execute(key, preview["confirmation_id"])
+    again = ops.preview(key)
+    assert again["skipped"][0]["reason"] == "ambiguous"
+    change = ops.execute(key, again["confirmation_id"])
+    assert len(plex.list_playlist_items("7")) == 1
+    ops.undo(change["change_id"])
+    plex.by_path.clear()
+    assert original.rating_key and ops.preview(key)["status"] == "blocked"
+
+
+def test_checked_removal_closes_the_intent_for_longer_prefixes(playlist_fixture):
+    from beatneat.application.playlist_pages import recorded_page, refill
+
+    _, plex, *_ = playlist_fixture
+    first, second = plex._item("101"), plex._item("102")
+    plex.lists["7"] = ("Night songs", [first, second])
+    parts = []
+    refill(
+        plex,
+        "7",
+        "synthetic",
+        (first, second),
+        ("101",),
+        record=parts.append,
+        check_count=lambda _: None,
+        position=None,
+        cancelled=lambda: False,
+    )
+    assert recorded_page(parts[-1], (first,))
+    assert not recorded_page(parts[-1], (first, second))
+    assert not recorded_page(parts[-1], (plex._item("101"),))
+
+
+def test_large_selected_list_keeps_every_identifier_on_save_and_bind(playlist_fixture):
+    service, *_ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    ids = list(range(1, 299938))
+    recipe = ops.save({"name": "Library selection", "track_ids": ids})
+    stored = ops.recipes.get(recipe["recipe_id"])
+    assert list(stored.data.track_ids) == ids
+    assert ops.recipes.bind_if_current(stored, "7")
+    assert list(ops.recipes.get(recipe["recipe_id"]).data.track_ids) == ids
+
+
+@pytest.mark.parametrize("runs", [[[1, 1000001]], [[1, 0]], [[True, 5]], [[1, 2], [2, 1]]])
+def test_invalid_playlist_ranges_cannot_expand_or_replace_a_selection(runs):
+    import json
+
+    from beatneat.db.plex_playlist_recipe_repository import _decode_recipe
+
+    with pytest.raises(ValueError):
+        _decode_recipe(json.dumps({"name": "Morning", "track_runs": runs}))
 
 
 def test_unindexed_rows_block_only_rules_they_can_change(playlist_fixture) -> None:
@@ -400,12 +535,13 @@ def test_interrupted_refresh_recovers_original_order_and_refuses_external_change
     plex.failure = False
     external = plex._item("101")
     plex.lists["9"][1].append(external)
-    with pytest.raises(ValueError, match="since changed"):
+    with pytest.raises(ValueError, match="couldn't confirm"):
         ops.undo(change["id"])
     assert plex.list_playlist_items("9") == (external,)
     plex.lists["9"][1].clear()
-    assert ops.undo(change["id"])["status"] == "undone"
-    assert [row.rating_key for row in plex.list_playlist_items("9")] == ["101"]
+    with pytest.raises(ValueError, match="couldn't confirm"):
+        ops.undo(change["id"])
+    assert not plex.list_playlist_items("9")
 
 
 def test_tag_read_job_resumes_after_a_stopped_chunk_without_writing_files(
@@ -920,7 +1056,7 @@ def test_harmonic_order_preview_binds_facts_and_undo_restores_exact_prior_order(
     assert [row.rating_key for row in plex.list_playlist_items("9")] == before
 
 
-def test_ordered_preview_keeps_first_500_after_ordering_and_counts_omissions(
+def test_ordered_preview_keeps_every_match_and_checks_each_page(
     playlist_fixture,
 ) -> None:
     service, plex, _, _, root = playlist_fixture
@@ -969,22 +1105,21 @@ def test_ordered_preview_keeps_first_500_after_ordering_and_counts_omissions(
         )
     ops = PlexPlaylistRecipes(service)
     recipe = ops.save({"name": "All matches", "rule": {"decade": 1970}})
-    blocked = ops.preview(recipe["recipe_id"])
-    assert blocked["status"] == "blocked"
-    assert blocked["match_count"] == 502
-    assert blocked["kept_count"] == 0
+    ready = ops.preview(recipe["recipe_id"])
+    assert ready["status"] == "ready"
+    assert ready["match_count"] == ready["kept_count"] == 502
     ordered = ops.save(
         {"name": "Ordered matches", "rule": {"decade": 1970, "order": "key_and_energy"}}
     )
     preview = ops.preview(ordered["recipe_id"])
     assert preview["status"] == "ready"
     assert preview["confirmation_id"]
-    assert preview["omitted_tracks"] == 2
+    assert preview["omitted_tracks"] == 0
     assert preview["match_count"] == 502
-    assert preview["kept_count"] == 500
-    assert [item["id"] for item in preview["after"]] == [last, *range(first, first + 499)]
+    assert preview["kept_count"] == 502
+    assert [item["id"] for item in preview["after"]] == [last, *range(first, last)]
     assert preview["after"][1]["energy"] is None  # Old model scores do not count.
-    assert preview["order_summary"]["missing_tracks"] == 499
+    assert preview["order_summary"]["missing_tracks"] == 501
     assert not plex.lists
 
     with service.session_factory.begin() as session:
@@ -992,6 +1127,42 @@ def test_ordered_preview_keeps_first_500_after_ordering_and_counts_omissions(
     with pytest.raises(ValueError, match="preview is stale"):
         ops.execute(ordered["recipe_id"], preview["confirmation_id"])
     assert not plex.lists
+    progress = []
+    preview = ops.preview(recipe["recipe_id"])
+    applied = ops.execute(
+        recipe["recipe_id"],
+        preview["confirmation_id"],
+        position=lambda n, total, _: progress.append((n, total)),
+    )
+    assert [len(page) for page in plex.pages] == [250, 250, 1]
+    assert (501, 501) in progress
+    creation = applied["change_id"]
+    original = [row.rating_key for row in plex.list_playlist_items("7")]
+    assert original == [row["rating_key"] for row in preview["after"]]
+    with service.session_factory.begin() as session:
+        session.get_one(InventoryRecordModel, last - 1).year = 1975
+    refresh = ops.preview(recipe["recipe_id"])
+    applied = ops.execute(recipe["recipe_id"], refresh["confirmation_id"])
+    assert len(plex.list_playlist_items("7")) == 502
+    ops.undo(applied["change_id"])
+    assert [row.rating_key for row in plex.list_playlist_items("7")] == original
+
+    recorded_ids = {
+        item for event in ops.journal.events(creation) for item, _ in event.details.get("added", ())
+    }
+    remaining = [
+        row for row in plex.list_playlist_items("7") if row.playlist_item_id not in recorded_ids
+    ]
+    assert remaining and ops.undo(creation)["kept_other_entries"]
+    assert list(plex.list_playlist_items("7")) == remaining
+    plex.lists["8"] = plex.lists.pop("7")
+    fresh = ops.preview(ordered["recipe_id"])
+    plex.pages.clear()
+    stopped = ops.execute(
+        ordered["recipe_id"], fresh["confirmation_id"], is_cancelled=lambda: bool(plex.pages)
+    )
+    assert stopped["status"] == "stopped" and len(plex.pages) == 1
+    assert ops.undo(stopped["change_id"])["status"] == "undone"
 
 
 def test_unordered_genre_preview_counts_in_sql_with_current_and_legacy_genres(
@@ -1009,6 +1180,11 @@ def test_unordered_genre_preview_counts_in_sql_with_current_and_legacy_genres(
     recipe = PlaylistRecipeInput.model_validate(
         {"name": "All rock", "rule": {"genre_branch": "rock"}}
     )
+    choices = PlexPlaylistRecipes(service).listing(include_targets=True)["rule_counts"]
+    assert choices["genre_branch"]["rock"] == choices["genre_branch"]["indie rock"] == 2
+    assert "jazz" not in choices["genre_branch"]
+    assert choices["musical_key"]["f#m"] == 1
+    assert choices["mood"]["quiet"] == 1
     statements: list[str] = []
     bind = service.session_factory.kw["bind"]
 
@@ -1272,8 +1448,6 @@ def test_recipe_keep_protects_personal_edits_and_requires_its_own_confirmation(
     plex.failure = False
     plex.add_playlist_item("7", "102")
     before = plex.list_playlist_items("7")
-    with pytest.raises(ValueError):
-        ops.undo(change)
     approval = ops.undo(change, mode="preview_keep")
     assert approval["status"] == "confirm_keep"
     token = approval["confirmation_id"]

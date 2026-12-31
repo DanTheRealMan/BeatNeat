@@ -108,8 +108,8 @@ def _inventory(database: Path, path: str, size: int, mtime: int, status: str = "
         connection.execute(
             "INSERT INTO inventory_records (path, normalized_path, filename, size_bytes, "
             "modified_time_ns, status, discovered_at, artwork_count, audio_integrity_state, "
-            "metadata_state, fingerprint_state) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'not_checked', "
-            "'read', 'not_started')",
+            "metadata_state, fingerprint_state, duration_seconds) VALUES "
+            "(?, ?, ?, ?, ?, ?, ?, 0, 'not_checked', 'read', 'not_started', 25)",
             (
                 path,
                 normalize_path(Path(path)),
@@ -163,6 +163,7 @@ def test_the_store_keeps_current_results_and_summarises_the_library(tmp_path: Pa
     assert not stored[verification_key(paths["changed"])].current_for(300, 4)
     summary = store.summary()
     assert summary["in_scope"] == 4
+    assert summary["duration_seconds"] == 100
     assert summary["verified_current"] == 2
     assert summary["by_status"] == {"damaged": 1, "verified": 1}
     assert summary["damaged"] == 1

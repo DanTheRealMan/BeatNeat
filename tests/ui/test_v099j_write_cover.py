@@ -658,8 +658,8 @@ def test_a_track_that_changed_since_the_check_is_left_out(album: Any, qtbot: Any
     apply(qtbot, album.page)
     # Each with the cover that it has now.
     assert [(row.track, row.before) for row in album.specs[0].rows] == [
-        (first.name, "Unreadable picture"),
-        (third.name, "Unreadable picture"),
+        (first.name, "Unreadable picture · 34 bytes"),
+        (third.name, "Unreadable picture · 34 bytes"),
     ]
     assert {
         "1 ticked track is left out:",
@@ -677,6 +677,7 @@ def test_a_cover_nobody_saw_is_never_written_over(album: Any, qtbot: Any, size: 
     page, second = album.page, album.paths[1]
     for path in album.paths:
         _embed(path, _png("green", size=300))
+    album.service.scan(selected_files=album.paths)
     page.audit()
     idle(qtbot, page, lambda: all(row.payload.cover_size == (300, 300) for row in page.rows))
     assert len(ticked(page)) == 3
@@ -695,11 +696,20 @@ def test_a_cover_nobody_saw_is_never_written_over(album: Any, qtbot: Any, size: 
     assert "02 Song.mp3: it changed since the check." in moons.tracks.item(1).text()
     kept = read_media_embedded_front_cover(second)
     assert kept is not None and kept.data == unseen
-    # The person looks at it and ticks it: now it is what they saw.
+    # A new tick alone cannot authorize a write after an outside edit.
     moons.tracks.item(1).setCheckState(Qt.CheckState.Checked)
     assert ticked(page) == [second.name] and "changed" not in moons.counts.text()
+    before = second.read_bytes()
     apply(qtbot, page)
-    assert [(row.track, row.before) for row in album.specs[1].rows] == [(second.name, px(size))]
+    assert len(album.specs) == 1 and second.read_bytes() == before
+    # Scan the edited file before confirming the exact picture now on it.
+    album.service.scan(selected_files=[second])
+    assert ticked(page) == [second.name]
+    apply(qtbot, page)
+    assert len(album.specs) == 2, page.message_label.text()
+    assert [(row.track, row.before) for row in album.specs[1].rows] == [
+        (second.name, f"{px(size)} · {len(unseen):,} bytes")
+    ]
 
 
 def test_a_tick_means_one_new_cover(make: Make, qtbot: Any) -> None:
@@ -722,7 +732,7 @@ def test_a_track_that_already_has_the_picture_starts_without_a_tick(make: Make, 
 
 
 @pytest.mark.parametrize("mode", ["automatic", "manual"])
-def test_the_poster_in_plex_follows_settings_and_is_named(
+def test_the_poster_in_plex_waits_for_a_tick_and_is_named(
     album: Any, qtbot: Any, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     service = album.service
@@ -756,9 +766,9 @@ def test_the_poster_in_plex_follows_settings_and_is_named(
         settle(qtbot, found)
         box = page.option_checkbox("plex")
         header = page._view.shell.header.touches
-        assert box.isChecked() == (mode == "automatic")
-        assert ("plex" in header.touches) == (mode == "automatic")
-        box.click()
+        assert not box.isChecked() and "plex" not in header.touches
+        if mode == "manual":
+            box.click()
         assert ("plex" in header.touches) == (mode == "manual")
         apply(qtbot, page)
         line = "Also updates 1 poster in Plex. Undo brings back the covers in your songs"
@@ -866,7 +876,7 @@ def test_an_album_without_a_checked_cover_is_refused_with_its_reason(
     said = page.message_label.text()
     assert "Paper Moons" in said and "The chosen cover changed." in said
     assert not album.specs and [path.read_bytes() for path in album.paths] == before
-    with pytest.raises(ValueError, match="must be ready to continue"):
+    with pytest.raises(ValueError, match="can't write to the library now"):
         tool.continue_apply(album.service, lambda *_args: None)
 
 
@@ -985,7 +995,7 @@ def test_a_track_that_was_not_checked_after_the_write_can_not_be_ticked(
     idle(qtbot, page, lambda: len(page.rows) == 3)
     assert not any(row.left_out for row in page.rows)
     assert moons.show_tracks.isVisibleTo(page) and moons.now_detail.text() == (
-        f"{px(640)}\n2 different covers"
+        f"{px(640)}\nMixed · 2 different covers"
     )
 
 
@@ -1092,15 +1102,20 @@ def test_apply_writes_exactly_the_ticked_tracks_and_undo_restores_them(
         found.use.click()
         settle(qtbot, found)
         moons = card(panel, "Paper Moons")
+        panel.boxes["folder_original"].setChecked(True)
         assert moons.counts.text() == "2 tracks get it"
         moons.show_tracks.click()
         moons.tracks.item(1).setCheckState(Qt.CheckState.Unchecked)
         assert ticked(page) == [others[0].name]
         apply(qtbot, page)
         assert len(specs) == 1 and [row.track for row in specs[0].rows] == [others[0].name]
+        assert "Paper Moons" in specs[0].scope and "new.png" in specs[0].scope
+        assert "bytes" in specs[0].rows[0].after
+        assert "No separate picture" in specs[0].summary
         assert all(path.read_bytes() == data for path, data in before.items())
         assert ticked(page) == [others[0].name]  # a declined confirmation keeps the ticks
         apply(qtbot, page)
+        assert "No separate picture" in page.message_label.text()
         written = read_media_embedded_front_cover(others[0])
         assert written is not None and written.data == image.read_bytes()
         assert first.read_bytes() == before[first]
@@ -1109,6 +1124,7 @@ def test_apply_writes_exactly_the_ticked_tracks_and_undo_restores_them(
         idle(qtbot, page, lambda: "already has it" in moons.counts.text())
         page.undo_button.click()
         idle(qtbot, page)
+        assert "Paper Moons" in specs[-1].scope
         assert all(path.read_bytes() == data for path, data in before.items())
     finally:
         page.shutdown()
@@ -1155,3 +1171,179 @@ def test_a_check_that_stopped_goes_on_with_the_next_track(
         release.set()
         page.shutdown()
         service.close()
+
+
+def test_choose_songs_first_and_list_the_selection(make: Make, tmp_path: Path) -> None:
+    page, panel, _ = make([], check=False)
+    assert not page.audit_button.isEnabled()
+    assert panel.browse.isVisible() and panel.choose_library.isVisible()
+    assert panel.song_list.acceptDrops()
+    assert panel.song_list.isVisible() and panel.song_list.window() == page.window()
+    panel.choose_songs([tmp_path / "One.mp3", tmp_path / "Two.mp3"])
+    assert page.audit_button.isEnabled()
+    assert [panel.song_list.item(i).text() for i in range(2)] == ["One.mp3", "Two.mp3"]
+    assert "2 tracks" in page.adapter.scope_text(page.query())
+    assert not panel._field.isVisible()
+    assert panel.browse.isVisible() and panel.song_list.isVisible()
+
+
+def test_cover_address_refused_in_plain_words(make: Make, qtbot: Any) -> None:
+    _page, panel, _service = make()
+    found = sources(panel, "Paper Moons")
+    found.show_source("url")
+    assert not found.picker.url_sha_edit.isVisible()
+    found.picker.url_edit.setText("https://invalid.example/pic.jpg")
+    found.use.click()
+    settle(qtbot, found)
+    assert "This site isn't allowed" in found.status.text()
+    assert found.status.property("tone") == "danger"
+    assert found.status.property("typeStyle") == "body"
+
+
+def test_substitute_cover_has_a_name_and_picture_size() -> None:
+    from beatneat.ui.cover_only_dialog import candidate_caption
+
+    candidate = _candidate(1)
+    for kind, text in [
+        ("artist_album", "Another picture of the artist"),
+        ("generated_text_cover", "Title as text"),
+    ]:
+        image = replace(candidate.image, types=("Representative", kind))
+        said = candidate_caption(replace(candidate, image=image))
+        assert kind not in said and text in said and "96" in said
+
+
+def test_saved_cover_shows_the_local_day() -> None:
+    from datetime import datetime
+
+    from PySide6.QtCore import QDate, QLocale
+
+    from beatneat.messages import display_locale
+    from beatneat.ui.write_cover_cards import saved_day
+
+    moment = "2026-12-26T01:00:00+00:00"
+    day = datetime.fromisoformat(moment).astimezone().date()
+    assert saved_day(moment) == display_locale().toString(
+        QDate(day), QLocale.FormatType.ShortFormat
+    )
+
+
+def test_cover_batches_keep_whole_plans_and_all_songs() -> None:
+    from beatneat.ui.write_cover_page import cover_batches
+
+    plans = tuple({"cohort_count": count} for count in [300, 200, 2, 500])
+    assert [list(batch) for batch in cover_batches(plans)] == [
+        list(plans[:2]),
+        [plans[2]],
+        [plans[3]],
+    ]
+
+
+def test_folder_choice_and_old_picture_size_are_explained() -> None:
+    from beatneat.ui.write_cover_page import folder_note, picture_bytes
+
+    old = picture_bytes("240 x 240 px", 1234)
+    assert "1,234 bytes" in old
+    new = {"companion_images": [{"path": "Folder.png", "kind": "cover_front"}]}
+    assert "Folder.png" in folder_note([new], done=False)
+    assert "Folder.png" in folder_note([new], done=True)
+    assert "already" in folder_note([{"preserved_original": {"paths": ["Folder.jpg"]}}], done=False)
+
+
+def test_one_question_and_one_undo_for_multiple_parts(
+    album: Any, qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = [p.read_bytes() for p in album.paths]
+    calls = []
+    execute = album.service.execute_cover_only_batch
+
+    def part(albums: Any, **kwargs: Any) -> Any:
+        calls.append(albums)
+        return execute(albums, **kwargs)
+
+    monkeypatch.setattr(album.service, "execute_cover_only_batch", part)
+    monkeypatch.setattr("beatneat.ui.write_cover_page._SCOPE_LIMIT", 2)
+    apply(qtbot, album.page)
+    assert len(album.specs) == 1 and len(calls) == 2
+    from beatneat.application.home_overview import _heads_and_members
+    from beatneat.db.home_overview_repository import HomeOverviewRepository
+
+    with album.service.session_factory() as session:
+        heads, _ = _heads_and_members(HomeOverviewRepository(session), 1)
+        covers = [h for h in heads if h.journal == "artwork"]
+        assert len(covers) == len(album.paths)
+        assert covers[0].selection_id and len({h.selection_id for h in covers}) == 1
+    assert all("Paper Moons" in row.track and "new.png" in row.track for row in album.specs[0].rows)
+    assert "1 album" in album.specs[0].scope
+    assert all(read_media_embedded_front_cover(p) is not None for p in album.paths)
+    album.page.undo_button.click()
+    idle(qtbot, album.page)
+    assert "Paper Moons" in album.specs[-1].scope
+    assert [p.read_bytes() for p in album.paths] == before
+
+
+def test_mixed_album_shows_each_picture_and_the_most_common(make: Make, qtbot: Any) -> None:
+    _page, panel, _service = make()
+    moons = card(panel, "Paper Moons")
+    moons.show_tracks.click()
+    assert "Mixed" in moons.now_detail.text()
+    qtbot.waitUntil(lambda: all(not moons.tracks.item(i).icon().isNull() for i in range(12)))
+    assert "Most common" in moons.tracks.item(0).text()
+    assert "Most common" not in moons.tracks.item(2).text()
+
+
+def test_web_address_and_single_file_undo_are_plain() -> None:
+    from beatneat.ui import review_messages as words
+
+    assert words.COVERS_PICKER_URL() == "Web address"
+    assert "is restored" in words.COVERS_PICKER_RESTORE(n=1)
+
+
+def test_later_part_refused_keeps_undo_for_completed_files(
+    album: Any, qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = [p.read_bytes() for p in album.paths]
+    calls = []
+    execute = album.service.execute_cover_only_batch
+
+    def part(albums: Any, **kwargs: Any) -> Any:
+        calls.append(albums)
+        if len(calls) == 2:
+            raise ValueError("The picture changed.")
+        return execute(albums, **kwargs)
+
+    monkeypatch.setattr(album.service, "execute_cover_only_batch", part)
+    monkeypatch.setattr("beatneat.ui.write_cover_page._SCOPE_LIMIT", 1)
+    apply(qtbot, album.page)
+    assert len(calls) == 2
+    assert sum(p.read_bytes() != old for p, old in zip(album.paths, before, strict=True)) == 1
+    album.page.undo_button.click()
+    idle(qtbot, album.page)
+    assert [p.read_bytes() for p in album.paths] == before
+
+
+def test_mixed_song_card_uses_the_verified_picture_only_after_confirmation(
+    album: Any, qtbot: Any
+) -> None:
+    page = album.page
+    common = _png("green", size=700)
+    for i, path in enumerate(album.paths):
+        _embed(path, common if i < 2 else _png("red", size=600))
+    album.service.scan(selected_files=album.paths)
+    before = [p.read_bytes() for p in album.paths]
+    page.audit()
+    idle(qtbot, page, lambda: page.rows[0].payload.cover_size == (700, 700))
+    panel = cards_of(page)
+    moons = card(panel, "Paper Moons")
+    moons.show_tracks.click()
+    assert moons.use_main.isVisible()
+    moons.use_main.click()
+    settle(qtbot, sources(panel, "Paper Moons"))
+    assert ticked(page) == [album.paths[2].name]
+    assert [p.read_bytes() for p in album.paths] == before
+    apply(qtbot, page)
+    assert len(album.specs) == 1
+    assert read_media_embedded_front_cover(album.paths[2]).data == common
+    page.undo_button.click()
+    idle(qtbot, page)
+    assert [p.read_bytes() for p in album.paths] == before

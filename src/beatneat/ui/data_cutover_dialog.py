@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QLabel,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -24,6 +23,7 @@ from beatneat.application.data_cutover import DataFolderCutover
 from beatneat.application.data_cutover_copy import CutoverCancelled
 from beatneat.application.data_cutover_launch import move_detail, retained_copy_detail
 from beatneat.application.data_cutover_state import CutoverBlocked
+from beatneat.ui.notices import show_notice
 
 
 def _application() -> QApplication:
@@ -32,7 +32,7 @@ def _application() -> QApplication:
 
 def show_cutover_error(text: str) -> None:
     application = _application()
-    QMessageBox.warning(None, APP_NAME, text)
+    show_notice("warning", None, APP_NAME, text)
     application.processEvents()
 
 

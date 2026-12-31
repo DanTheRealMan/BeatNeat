@@ -179,6 +179,8 @@ def test_full_runner_requires_fresh_pairs_for_every_part_and_performance(
         if fault == "none" and len(started) <= eight_started.parties:
             eight_started.wait()
         assert marker == (PERFORMANCE_MARKER if shard == PERFORMANCE_SHARD else CONCURRENT_MARKER)
+        if shard == PERFORMANCE_SHARD:
+            assert files == ["tests/performance"]
         log = evidence / "unused.log"
         if shard.name == "unit-automation-1" and fault == "failure":
             log.write_text("failed", encoding="utf-8")
@@ -244,6 +246,21 @@ def test_concurrent_shards_defer_performance_proofs_to_a_solo_run(tmp_path: Path
     assert "-n" not in solo
     assert "--cov=beatneat" in solo
     assert PERFORMANCE_SHARD not in TEST_SHARDS
+
+
+def test_performance_marks_outside_the_dedicated_directory_fail_before_deselection() -> None:
+    from types import SimpleNamespace
+
+    item = SimpleNamespace(
+        nodeid="tests/performance/test_scale.py::test_big",
+        get_closest_marker=lambda key: key == "performance" or None,
+    )
+    ci_shard_plugin.pytest_itemcollected(item)
+    item.nodeid = "tests/performance_extra/test_scale.py::test_big"
+    with pytest.raises(pytest.UsageError, match="tests/performance/"):
+        ci_shard_plugin.pytest_itemcollected(item)
+    item.get_closest_marker = lambda key: None
+    ci_shard_plugin.pytest_itemcollected(item)
 
 
 def test_every_performance_module_carries_the_registered_marker() -> None:

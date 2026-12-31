@@ -22,7 +22,7 @@ puedes revertir la escritura con Deshacer.
 |---|---|
 | **Incrustar portada elegida** (panel de pruebas, Portadas) | Está disponible cuando seleccionas una posible carátula. Esta acción solo escribe la imagen. No aprueba ni aplica ninguna propuesta de título, artista, álbum o ruta. |
 | **Deshacer el último cambio de etiquetas o de ruta** (Más) | Si se conservó la copia de seguridad, reconstruye la última escritura completada a partir de su registro, verifica el archivo actual y restaura la copia exacta, incluida la carátula. Si el archivo cambió o no se conoce con certeza su estado, Deshacer explica por qué se detuvo. Si reiniciaste la aplicación y al aplicar los cambios se escribió una carátula, usa **Deshacer…** en Actividad. |
-| **Undo the last bulk apply (Deshacer los últimos cambios aplicados en lote)** (Más) | Si se conservaron todas las copias de seguridad, la ventana que tiene el control de la escritura restaura los archivos, empezando por el último modificado. Actividad conserva el progreso del lote aunque reinicies la aplicación. Si el lote escribió carátulas, deshaz los cambios desde la fila del lote en Actividad para restaurar también las carátulas. Si hay varios cambios, el botón **Deshacer los N cambios…** indica cuántos son. |
+| **Undo the last bulk apply (Deshacer los últimos cambios aplicados en lote)** (Más) | La ventana que tiene el control de la escritura restaura los archivos, empezando por el último modificado. Actividad conserva el progreso del lote aunque reinicies la aplicación. Si el lote escribió carátulas, deshaz los cambios desde la fila del lote en Actividad para restaurar también las carátulas. Si hay varios cambios, el botón **Deshacer los N cambios…** indica cuántos son. |
 | **Abrir fuente** (panel de pruebas) | Solo se activa si la URL del proveedor usa HTTPS y figura en la lista de permitidas. Solo la abre cuando haces clic expresamente. |
 | **Buscar en MusicBrainz**, **Buscar en Discogs** (panel de pruebas) | Preparan búsquedas acotadas y codificadas a partir de la propuesta seleccionada y solo las abren cuando haces clic expresamente. |
 
@@ -36,7 +36,7 @@ edición vinculada. El enlace **Data provided by Discogs (Datos proporcionados p
 hay junto a cada estilo abre la edición exacta. Si un estilo coincide con un género de MusicBrainz,
 verás **Add (Añadir)** junto al nombre del género. Esta acción muestra los géneros actuales y los
 propuestos para la pista antes de pedirte que confirmes la escritura por separado. El resultado
-incluye un enlace al comprobante de la escritura en **Activity & Undo (Actividad y Deshacer)**.
+incluye un enlace al comprobante de la escritura en **Actividad y Deshacer**.
 
 Configura la consulta con **Offer genres from Discogs styles (Ofrecer géneros a partir de estilos de Discogs)**
 en **Ajustes > Etiquetas y nombres > Géneros**. Si el ajuste está

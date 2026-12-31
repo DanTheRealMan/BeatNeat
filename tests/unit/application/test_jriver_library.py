@@ -21,6 +21,7 @@ from beatneat.application.jriver_library import JRiverLibrary, inventory_folders
 from beatneat.application.media_server_settings import NetworkPathMapping, map_network_path
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.db.repositories import normalize_path
 from beatneat.providers.media_server_http import MediaServerRequestError
 
 pytestmark = [pytest.mark.allow_loopback, pytest.mark.usefixtures("jriver_verified_fake_build")]
@@ -74,7 +75,7 @@ def _inventory(engine: Any, paths: list[Path]) -> None:
                 ),
                 {
                     "path": str(path),
-                    "key": str(path).casefold(),
+                    "key": normalize_path(path),
                     "file": path.name,
                     "at": datetime.now(UTC),
                 },
@@ -177,7 +178,7 @@ def test_the_test_suggests_a_mapping_and_never_saves_it(tmp_path: Path, fake: Fa
                     "INSERT INTO scan_roots (path, normalized_path, recursive, available) "
                     "VALUES (:path, :key, 1, 1)"
                 ),
-                {"path": str(local), "key": str(local).casefold()},
+                {"path": str(local), "key": normalize_path(local)},
             )
         for n in range(1, 4):
             fake.add(rf"\\NAS\Share\Music\Artist\{n:02d} - Song {n}.mp3")

@@ -198,6 +198,7 @@ class ReviewDecidedProgress(QWidget):
         layout.addLayout(line)
         self.bar = QProgressBar()
         self.bar.setObjectName("reviewDecidedBar")
+        self.bar.setAccessibleName(words.QUEUE_PROGRESS())
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(6)
         self.bar.setRange(0, 1)
@@ -261,6 +262,7 @@ class ReviewRailEntry(QPushButton):
         self.key = key
         self.label_text = label
         self.setObjectName(f"reviewRail_{key.replace(':', '_')}")
+        self.setAccessibleName(label)
         self.setProperty("reviewRailEntry", True)
         self.setProperty("actionIcon", "none")
         self.setCheckable(True)
@@ -363,6 +365,8 @@ class ReviewFiltersRail(QScrollArea):
 
     def _entry(self, facet: Facet) -> ReviewRailEntry:
         tooltip = words.LETTERS_FILTER_TIP() if facet.key == "issue:letters" else facet.tooltip
+        if facet.key == "issue:warning":
+            tooltip = words.WARNING_TIP()
         entry = ReviewRailEntry(facet.key, facet_label(facet.key, facet.label), tooltip)
         if facet.key == "issue:letters":
             entry.hide()

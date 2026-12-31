@@ -476,6 +476,21 @@ def test_the_file_count_refusal_names_the_proposed_count() -> None:
     assert "Proposed file-count limit for this volume: 540,000" in assessment.message
 
 
+def test_one_more_backup_is_one_file() -> None:
+    assessment = evaluate_recovery_capacity(
+        _measurement(file_count=423),
+        mode="both",
+        maximum_file_count=423,
+        maximum_bytes=8 * TIB,
+        planned_file_count=1,
+        planned_bytes=GIB,
+        minimum_free_percent=5,
+        proposal_share_percent=50,
+    )
+    assert not assessment.allowed
+    assert "adds 1 file to the 423" in assessment.message
+
+
 def test_without_a_share_the_assessment_is_unchanged() -> None:
     assessment = evaluate_recovery_capacity(
         _measurement(),

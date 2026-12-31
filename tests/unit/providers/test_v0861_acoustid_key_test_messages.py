@@ -61,7 +61,11 @@ class Answer:
 
 
 def _settings() -> UserSettings:
-    return UserSettings(online_lookup_enabled=True, acoustid_credential_ref=APPLICATION_REFERENCE)
+    return UserSettings(
+        online_lookup_enabled=True,
+        acoustid_enabled=True,
+        acoustid_credential_ref=APPLICATION_REFERENCE,
+    )
 
 
 def _refused(code: int) -> dict[str, object]:

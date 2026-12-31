@@ -4,15 +4,15 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Library and inventory operations](library-and-inventory-operations.md) · Next: [Full Auto and tranche operations](full-auto-and-tranche-operations.md)
 
-The 73 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 82 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
 | [`library.plugins.run`](#op-library-plugins-run) | writes database | yes | — | Run one contribution (a check, a source or a report) of an enabled plugin over tracks. |
 | [`library.plugins.results`](#op-library-plugins-results) | read-only |  | — | Read a plugin run and a page of what it found. |
-| [`library.fingerprint`](#op-library-fingerprint) | writes database |  | — | Fingerprint 1-256 selected inventory files with fpcalc (Chromaprint). |
+| [`library.fingerprint`](#op-library-fingerprint) | writes database |  | — | Fingerprint selected inventory files with fpcalc (Chromaprint). |
 | [`library.fingerprint.missing`](#op-library-fingerprint-missing) | writes database |  | — | Fingerprint every current Library file that was never fingerprinted, or a named subset, in lane-admitted chunks. |
-| [`library.audio_quality.analyze`](#op-library-audio_quality-analyze) | writes database |  | — | Analyse 1-256 named audio files now and store their audio-quality profiles for the duplicate-quality model. |
+| [`library.audio_quality.analyze`](#op-library-audio_quality-analyze) | writes database |  | — | Analyse named audio files now and store their audio-quality profiles for the duplicate-quality model. |
 | [`library.audio_quality.missing`](#op-library-audio_quality-missing) | writes database |  | — | Analyse every file of a scope that has no current audio-quality profile, as `library.audio_quality.analyze` does. |
 | [`library.tempo_key.measure`](#op-library-tempo_key-measure) | read-only |  | — | Estimate the BPM and musical key of one Library file. |
 | [`library.tempo_key.preview`](#op-library-tempo_key-preview) | writes database |  | — | Measure and preview the policy-allowed BPM and key tags of one exact Library file. |
@@ -37,9 +37,16 @@ The 73 operations of this area, generated from the code like the rest of the [op
 | [`library.musicbrainz_recheck.start`](#op-library-musicbrainz_recheck-start) | writes database | yes | — | Start Check matched tracks against MusicBrainz: compare the tracks already matched to MusicBrainz with MusicBrainz's current data and send each difference to Review as a normal proposal. |
 | [`library.musicbrainz_recheck.status`](#op-library-musicbrainz_recheck-status) | read-only |  | — | Read the latest check of matched tracks against MusicBrainz, or the one named. |
 | [`library.mood.batch.results`](#op-library-mood-batch-results) | read-only |  | — | Read a page of local mood measurements. |
+| [`library.mood.readings`](#op-library-mood-readings) | read-only |  | — | Read the saved mood readings with their songs, for the whole Library or one measurement. |
 | [`library.tempo_key.batch.preview`](#op-library-tempo_key-batch-preview) | writes database |  | — | Preview BPM and key changes for selected tracks from one measurement run. |
 | [`library.tempo_key.batch.execute`](#op-library-tempo_key-batch-execute) | writes media and database |  | `preview_id` | Write the tag changes in one exact BPM and key preview. |
-| [`library.decode_verify.check`](#op-library-decode_verify-check) | writes database |  | — | Verify 1-256 named Library files now by decoding each from its first frame to its last with ffmpeg (`ffmpeg_executable`), the duplicate quality analysis's decoder, and store the results. |
+| [`library.tempo_key.batch.writes`](#op-library-tempo_key-batch-writes) | read-only |  | — | List the last batches of BPM and key tags that `library.tempo_key.batch.execute` wrote, newest first, with what can still be undone. |
+| [`library.tempo_key.batch.undo`](#op-library-tempo_key-batch-undo) | writes media and database |  | `operation_id` | Undo the BPM and key tags of one batch, newest first. |
+| [`library.mood.batch.preview`](#op-library-mood-batch-preview) | writes database |  | — | Preview the suggested mood tags for selected songs. |
+| [`library.mood.batch.execute`](#op-library-mood-batch-execute) | writes media and database |  | `preview_id` | Write the mood tags in one exact preview. |
+| [`library.mood.batch.writes`](#op-library-mood-batch-writes) | read-only |  | — | List the last batches of mood tags that `library.mood.batch.execute` wrote, newest first, with what can still be undone. |
+| [`library.mood.batch.undo`](#op-library-mood-batch-undo) | writes media and database |  | `operation_id` | Undo the mood tags of one batch, newest first. |
+| [`library.decode_verify.check`](#op-library-decode_verify-check) | writes database |  | — | Verify named Library files now by decoding each from its first frame to its last with ffmpeg (`ffmpeg_executable`), the duplicate quality analysis's decoder, and store the results. |
 | [`library.loudness_tags.audit`](#op-library-loudness_tags-audit) | read-only |  | — | Read ReplayGain tags and report missing values, inconsistent album tags and changed album membership. |
 | [`library.loudness_tags.preview`](#op-library-loudness_tags-preview) | preview |  | — | Preview ReplayGain tags for 1-256 Library `paths`: audit first, then measure with FFmpeg, reusing recent exact-file Full decode measurements in the same process. |
 | [`library.loudness_tags.execute`](#op-library-loudness_tags-execute) | writes media and database |  | `preview_id` | Apply an unchanged ReplayGain preview with the same `paths` and `confirmation_id`. |
@@ -60,8 +67,10 @@ The 73 operations of this area, generated from the code like the rest of the [op
 | [`library.integrity_audit`](#op-library-integrity_audit) | writes database |  | — | Run bounded read-only audio-integrity checks of the selected files and store their audits; a scan alone does not prove integrity. |
 | [`library.changed_files.preview`](#op-library-changed_files-preview) | preview |  | — | Files that changed by themselves. |
 | [`library.changed_files.run`](#op-library-changed_files-run) | writes database |  | — | Files that changed by themselves. |
+| [`library.changed_files.undo.preview`](#op-library-changed_files-undo-preview) | preview |  | `preview_id` | Files that changed by themselves. |
+| [`library.changed_files.undo.execute`](#op-library-changed_files-undo-execute) | writes database |  | `preview_id` | Files that changed by themselves. |
 | [`library.changed_files.results`](#op-library-changed_files-results) | read-only |  | — | Files that changed by themselves. |
-| [`library.integrity_recheck.run`](#op-library-integrity_recheck-run) | writes database |  | — | Audit again every Library track whose saved integrity verdict comes from an older audit version that today's audit does not stand behind (`integrity_class` `outdated`, Library filter `integrity_outdated`; such a verdict is never counted as damage and planners treat it as unknown), so its badge becomes current. |
+| [`library.integrity_recheck.run`](#op-library-integrity_recheck-run) | writes database |  | — | Audit again every Library track whose saved integrity verdict comes from an older audit version that today's audit does not stand behind (`integrity_class` `outdated`, Library filter `integrity_outdated`; such a verdict is never counted as damage and planners treat it as unknown), so its badge becomes current; with `which`, the tracks never checked or all of them instead. |
 | [`library.content_mismatch.audit`](#op-library-content_mismatch-audit) | read-only |  | — | List the Library files whose bytes are another format than their extension names, such as MP4/AAC, FLAC, Ogg, WMA or APE under an `.mp3` name, or MPEG audio under `.m4a`. |
 | [`library.content_mismatch.rename.preview`](#op-library-content_mismatch-rename-preview) | preview |  | — | Preview renaming Library files whose bytes are another format than their extension names to their content's extension in the same folder (`.m4a` for MP4/AAC under an `.mp3` name; FLAC, Ogg, WMA and APE likewise). |
 | [`library.content_mismatch.rename.execute`](#op-library-content_mismatch-rename-execute) | writes media and database |  | `preview_id` | Rename every ready file of an unchanged `library.content_mismatch.rename.preview` in one filename-only transaction (verified backup, journal, the inventory's path history, recovery, Undo), inside the Plex playlist carry's scope, so static playlist entries and (`plex_rename_user_data_carry`) Plex stars, plays, collections and labels follow each file to its new Plex item; each renamed file is scanned and audited again as its real container, and Plex is synchronized when its synchronization is automatic; Jellyfin, Emby and Navidrome are told the old and new paths. |
@@ -124,9 +133,9 @@ The 73 operations of this area, generated from the code like the rest of the [op
 
 <a id="op-library-fingerprint"></a>
 <details>
-<summary><code>library.fingerprint</code>: Fingerprint 1-256 selected inventory files with fpcalc (Chromaprint).</summary>
+<summary><code>library.fingerprint</code>: Fingerprint selected inventory files with fpcalc (Chromaprint).</summary>
 
-- **Arguments:** `paths`. `paths` (1-256).
+- **Arguments:** `paths`. `paths` (one or more).
 - **Result:** each file's fingerprint state and `scan_errors` for files the scan could not inspect.
 - **Safety:** writes the database (fingerprints); reads media only; runs in the research lane.
 - **Limits:** a call naming a file a media write is working on is refused with HTTP 409
@@ -144,9 +153,9 @@ The 73 operations of this area, generated from the code like the rest of the [op
 <summary><code>library.fingerprint.missing</code>: Fingerprint every current Library file that was never fingerprinted, or a named subset, in lane-admitted chunks.</summary>
 
 **Selection:** files whose `fingerprint_state` is `not_started` (`include_failed` adds `failed` and
-`blocked`), or only the named `paths` (up to 200,000), or the files below `roots`, leaving out the
-folders `fingerprint_skip_folders` names (a folder name such as Audio Books anywhere in the path, or
-a folder path), at most `limit` files. `deferred_stale` selects the rows
+`blocked`), or only the named `paths`, or the files below `roots`, leaving out the folders
+`fingerprint_skip_folders` names (a folder name such as Audio Books anywhere in the path, or a
+folder path), at most `limit` files. `deferred_stale` selects the rows
 `library.deep_research.deferred` lists for a stale or missing fingerprint (failed ones included);
 `va_first` takes the Various Artists rows first. Each chunk of `fingerprint_run_chunk_size` files is
 admitted to the research lane as a `library.fingerprint` of exactly its paths, so writes of other
@@ -179,7 +188,7 @@ fingerprinted from ffmpeg's error-tolerant decode.
 
 <a id="op-library-audio_quality-analyze"></a>
 <details>
-<summary><code>library.audio_quality.analyze</code>: Analyse 1-256 named audio files now and store their audio-quality profiles for the duplicate-quality model.</summary>
+<summary><code>library.audio_quality.analyze</code>: Analyse named audio files now and store their audio-quality profiles for the duplicate-quality model.</summary>
 
 Files may be Library files or removed copies waiting in managed recovery. The header facts are the
 codec, bit rate and VBR/CBR, the LAME/Xing encoder and preset and its lowpass, sample rate, bit
@@ -189,7 +198,7 @@ effective bit depth, upsampling, stereo, peak, EBU R128 loudness, dynamic range,
 offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 check, over
 `duplicate_copies_analysis_seconds` (0: the whole file).
 
-- **Arguments:** `paths`, *`decode`*, *`reanalyze`*. `paths` (1-256); `reanalyze` (ignore a current
+- **Arguments:** `paths`, *`decode`*, *`reanalyze`*. `paths`; `reanalyze` (ignore a current
   profile); `decode` (false reads only the headers).
 - **Result:** each profile with its summary and transcode verdict.
 - **Safety:** writes the profile cache only; files are only read; a cache-only operation, so it runs
@@ -282,7 +291,10 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 
 - **Arguments:** `scope`. `scope` with one of `paths`, `folder`, `album`, or `library`. Optional
   scope filters: `album_artist`, `suffixes` and `unmeasured_only` (only tracks without a current
-  measurement, including failures and abstentions on a manual run). One explicit path can return its
+  measurement, including failures and abstentions on a manual run).
+- **Result:** `total`, `potential_count`, `out_of_reach_count` (songs of the scope that the last
+  scan could not reach, in no other number: never report the scope as done while there are any) and
+  `gone_count` (files that are no longer there). No drive is asked. One explicit path can return its
   saved `current_measurement`, agreement and any earlier values marked unconfirmed.
 - **Safety:** read-only inventory query.
 - **Effect:** read-only.
@@ -427,8 +439,8 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
   `field_policy_initial_key`; `overnight_measure` starts it in a nightly window with
   `unmeasured_only` and revisits older tempo measurements. Unattended runs defer complete failures
   and abstentions until the file or rule changes. A manual run tries them again. Results include
-  `unreadable_count` and when applicable `retained_count` for tracks with an unconfirmed earlier
-  field.
+  `unreadable_count`, `out_of_reach_count` and `gone_count` as they were when the scope was chosen,
+  and when applicable `retained_count` for tracks with an unconfirmed earlier field.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_tempo_key_batch_measure` · HTTP `POST
   /v1/library/tempo-key/batch/measure` · terminal `automation call library.tempo_key.batch.measure`.
@@ -471,8 +483,8 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 
 - **Arguments:** `path`, *`expected_sha256`*. `path` and optional `expected_sha256` from a previous
   measurement.
-- **Result:** current and proposed mood, independent Energy and Valence, held-out accuracy and
-  coverage, and a single-use `confirmation_id` for an eligible tag.
+- **Result:** current and proposed mood, independent Energy and Feel (`valence`), held-out accuracy
+  and coverage, and a single-use `confirmation_id` for an eligible tag.
 - **Safety:** local-only measurement, abstains below the cutoff, no media changes.
 - **Settings:** `mood_model_directory`, `ffmpeg_executable`.
 - **Effect:** writes database.
@@ -502,6 +514,11 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 - **Arguments:** `scope`. `scope` with one of `paths`, `folder`, `album`, or `library`, plus
   optional `album_artist`, `suffixes` and `unmeasured_only` (only tracks without a current mood
   measurement).
+- **Result:** `total`, `potential_count`, `out_of_reach_count` (songs of the scope that the last
+  scan could not reach, in no other number: never report the scope as done while there are any),
+  `gone_count` (files that are no longer there), and for `paths` also `not_measured` when a chosen
+  file is left out (`path` and `status`: `not_in_library`, `unavailable`, which is out of reach,
+  `gone`, `unsupported_format` or `measured_already`). No drive is asked.
 - **Safety:** read-only inventory query.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_mood_batch_plan` · HTTP `POST /v1/library/mood/batch/plan` · terminal
@@ -521,7 +538,8 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
   free (half the read lanes while tempo and key measure).
 - **Settings:** `overnight_measure` starts it in a nightly window with `unmeasured_only`. A manual
   run retries complete decoder failures and abstentions that the schedule defers until the file or
-  rule changes.
+  rule changes. The result repeats `out_of_reach_count`, `gone_count` and `not_measured` of the
+  plan.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_mood_batch_measure` · HTTP `POST /v1/library/mood/batch/measure` ·
   terminal `automation call library.mood.batch.measure`.
@@ -560,7 +578,10 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
   fields MusicBrainz changed, how many Library tracks are matched and due now, how many it leaves
   out because their file can't be found (`unavailable_count`, `unavailable_due_count`), how many
   files somebody deleted or moved (`gone_count`: nothing is left to check), how many of the check's
-  tracks are gone since (`gone_since`), the match age setting and where requests go.
+  tracks are gone since (`gone_since`), the match age setting and where requests go. The
+  `proposed_only` page includes earlier proposals encountered by this check. `waiting_count` counts
+  those and new proposals still waiting for a decision. Only new proposals count towards
+  `proposed_count`.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_musicbrainz_recheck_status` · HTTP `POST
@@ -585,12 +606,39 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 
 </details>
 
+<a id="op-library-mood-readings"></a>
+<details>
+<summary><code>library.mood.readings</code>: Read the saved mood readings with their songs, for the whole Library or one measurement.</summary>
+
+- **Arguments:** *`after`*, *`group`*, *`include_counts`*, *`limit`*, *`run_id`*. optional `run_id`
+  (only the songs of this mood measurement, also those that could not be measured), `group`
+  (`suggested`, `to_confirm`, `confirmed`, `unknown` or `tagged`), `after` (the last answer's
+  `next_after`), `limit` (1-5000, default 500) and `include_counts` (default true).
+- **Result:** `items` (Energy and Feel, `valence`, with band, confidence and the confirmed band, the
+  suggested `mood`, the `review_id` for `review.mood.confirm`, the file's `mood_tag`), `next_after`,
+  `counts` for each group and `left_open`: how many songs were `read`, those without a reading by
+  reason (`unread`; for the whole Library also `not_measured`, `unavailable`, which the last scan
+  could not reach, and `unsupported_format`) and those read `without_mood` (no tag, no clear mood).
+  Every song is in one group: it has a mood tag, a mood is suggested, a band waits to be confirmed,
+  a band is confirmed, or nothing is known. With `mood_review_low_confidence` on, a band below the
+  confidence bar waits to be confirmed too.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_mood_readings` · HTTP `POST /v1/library/mood/readings` · terminal
+  `automation call library.mood.readings`.
+
+</details>
+
 <a id="op-library-tempo_key-batch-preview"></a>
 <details>
 <summary><code>library.tempo_key.batch.preview</code>: Preview BPM and key changes for selected tracks from one measurement run.</summary>
 
-- **Arguments:** `paths`, `run_id`. `run_id` and `paths` (1-10,000 exact measured paths).
+- **Arguments:** `paths`, `run_id`, *`existing`*, *`tags`*. `run_id` and `paths` (exact measured
+  paths). Optional `tags` (`bpm`, `initial_key`) chooses the tags to write. Optional `existing` says
+  what happens to a tag with a value: `settings` (default) follows the policies in Settings, `keep`
+  leaves it, `replace` writes the measured value. A tag that Settings protects stays protected.
 - **Result:** before and after values, paths left out, backup requirements and the confirmation ID.
+  For many tracks submit it as an operation run with progress and Cancel.
 - **Safety:** records the exact plan and leaves media untouched.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_tempo_key_batch_preview` · HTTP `POST
@@ -606,16 +654,121 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 - **Result:** resumable operation run with the per-track receipt or reason it was left out;
   `recovery_required` marks a track that may have changed and could not be put back.
 - **Safety:** consumes the preview once, verifies each original and backup before writing, and
-  returns one Undo operation ID per committed file for `review.undo`.
+  returns one Undo operation ID per committed file for `review.undo`. Without the recovery folder
+  the run pauses with its `message`; Continue goes on. `library.tempo_key.batch.undo` with this
+  `run_id` undoes the whole write.
 - **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `library_tempo_key_batch_execute` · HTTP `POST
   /v1/library/tempo-key/batch/execute` · terminal `automation call library.tempo_key.batch.execute`.
 
 </details>
 
+<a id="op-library-tempo_key-batch-writes"></a>
+<details>
+<summary><code>library.tempo_key.batch.writes</code>: List the last batches of BPM and key tags that <code>library.tempo_key.batch.execute</code> wrote, newest first, with what can still be undone.</summary>
+
+Arguments, result and safety are those of `library.mood.batch.writes`. Undo a batch with
+`library.tempo_key.batch.undo` and its `run_id`.
+
+- **Arguments:** *`limit`*, *`run_id`*, *`standing`*.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_tempo_key_batch_writes` · HTTP `POST
+  /v1/library/tempo-key/batch/writes` · terminal `automation call library.tempo_key.batch.writes`.
+
+</details>
+
+<a id="op-library-tempo_key-batch-undo"></a>
+<details>
+<summary><code>library.tempo_key.batch.undo</code>: Undo the BPM and key tags of one batch, newest first.</summary>
+
+- **Arguments:** *`operation_ids`*, *`run_id`*. `run_id` of the write for everything it wrote, or
+  `operation_ids` of individual written songs from its result.
+- **Result:** that of `library.mood.batch.undo`, an operation run with Pause, Continue, Cancel,
+  percent and estimated time.
+- **Safety:** restores each file from its verified backup. A song that changed since the write stays
+  as it is, and the others are still undone.
+- **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
+- **Interfaces:** MCP `library_tempo_key_batch_undo` · HTTP `POST /v1/library/tempo-key/batch/undo`
+  · terminal `automation call library.tempo_key.batch.undo`.
+
+</details>
+
+<a id="op-library-mood-batch-preview"></a>
+<details>
+<summary><code>library.mood.batch.preview</code>: Preview the suggested mood tags for selected songs.</summary>
+
+- **Arguments:** `paths`, *`run_id`*. `paths` (exact measured paths) and optional `run_id`: the
+  suggestions of that mood measurement instead of each song's current saved reading.
+- **Result:** the mood to write per song, songs left out with their reason, backup requirements and
+  the `confirmation_id`, valid for 20 minutes. For many songs submit it as an operation run with
+  progress and Cancel.
+- **Safety:** records the exact plan and leaves media untouched. A song with a mood tag, a song that
+  changed since it was measured and a song without a clear suggestion are left out.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_mood_batch_preview` · HTTP `POST /v1/library/mood/batch/preview` ·
+  terminal `automation call library.mood.batch.preview`.
+
+</details>
+
+<a id="op-library-mood-batch-execute"></a>
+<details>
+<summary><code>library.mood.batch.execute</code>: Write the mood tags in one exact preview.</summary>
+
+- **Arguments:** `confirmation_id`. `confirmation_id`.
+- **Result:** an operation run with Pause, Continue, Cancel, percent and estimated time; its result
+  has each song's receipt or the reason it was left out.
+- **Safety:** consumes the preview once, verifies each original and backup before writing, and
+  Continue never writes a song twice. Without the recovery folder the run pauses with its `message`.
+  `library.mood.batch.undo` with this `run_id` undoes the whole write; `review.undo` undoes one song
+  by its `operation_id`.
+- **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_mood_batch_execute` · HTTP `POST /v1/library/mood/batch/execute` ·
+  terminal `automation call library.mood.batch.execute`.
+
+</details>
+
+<a id="op-library-mood-batch-writes"></a>
+<details>
+<summary><code>library.mood.batch.writes</code>: List the last batches of mood tags that <code>library.mood.batch.execute</code> wrote, newest first, with what can still be undone.</summary>
+
+- **Arguments:** *`limit`*, *`run_id`*, *`standing`*. optional `limit` (1-100, default 10) and
+  `standing` (true: only batches with something left to undo), or `run_id` for one batch with its
+  files.
+- **Result:** `writes` (`run_id`, `status`, `written_at`, `written_count`, `undone_count`,
+  `standing_count` and `first_track`, the first song that stands), and for one `run_id` also `items`
+  (`path`, `operation_id`, `undone`). The numbers come from the journal: a write that stopped early
+  counts, and a file undone in Activity counts as undone. Undo a batch with
+  `library.mood.batch.undo` and its `run_id`.
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_mood_batch_writes` · HTTP `POST /v1/library/mood/batch/writes` ·
+  terminal `automation call library.mood.batch.writes`.
+
+</details>
+
+<a id="op-library-mood-batch-undo"></a>
+<details>
+<summary><code>library.mood.batch.undo</code>: Undo the mood tags of one batch, newest first.</summary>
+
+- **Arguments:** *`operation_ids`*, *`run_id`*. `run_id` of the write for everything it wrote, or
+  `operation_ids` of individual written songs from its result.
+- **Result:** an operation run with Pause, Continue, Cancel, percent and estimated time; its result
+  has the songs `restored`, those `already_undone` before, and each song left out with its reason.
+  `library_behind` names restored songs whose Library entry could not follow yet. A song whose write
+  was interrupted is finished and then undone, or it is left out. A second Undo of a run is refused
+  while the first goes on.
+- **Safety:** restores each file from its verified backup. A song that changed since the write stays
+  as it is, and the others are still undone.
+- **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
+- **Interfaces:** MCP `library_mood_batch_undo` · HTTP `POST /v1/library/mood/batch/undo` · terminal
+  `automation call library.mood.batch.undo`.
+
+</details>
+
 <a id="op-library-decode_verify-check"></a>
 <details>
-<summary><code>library.decode_verify.check</code>: Verify 1-256 named Library files now by decoding each from its first frame to its last with ffmpeg (<code>ffmpeg_executable</code>), the duplicate quality analysis's decoder, and store the results.</summary>
+<summary><code>library.decode_verify.check</code>: Verify named Library files now by decoding each from its first frame to its last with ffmpeg (<code>ffmpeg_executable</code>), the duplicate quality analysis's decoder, and store the results.</summary>
 
 **Measured:** the decoder errors (with CRC checks) and errors a minute, non-conformant frames
 (counted apart, never damage), for a FLAC file whether the decoded audio matches the MD5 signature
@@ -625,7 +778,7 @@ the surviving part of a WavPack, Matroska or WebM file with a readable duration.
 `decode_verify_sensitivity` into `verified`, `attention`, `damaged` or `undecodable`, each finding
 in plain words.
 
-- **Arguments:** `paths`, *`reverify`*. `paths` (1-256); `reverify` (ignore a current result).
+- **Arguments:** `paths`, *`reverify`*. `paths`; `reverify` (ignore a current result).
 - **Result:** each file's verdict, findings and measurement, and for a damaged MP3 or FLAC the
   `audio.replace_from_backup.preview` next step; a check that was not completed (no ffmpeg, a failed
   run) has no result, and `not_stored` says why.
@@ -781,9 +934,12 @@ bulk ID (`review.bulk_undo`) for Undo.
 <details>
 <summary><code>library.decode_verify.findings</code>: List what the full-decode verification found for the current Library files.</summary>
 
-- **Arguments:** *`limit`*, *`offset`*, *`statuses`*. `statuses` (verdicts to list; default
-  `damaged` and `undecodable`; also `attention`, `verified`); `limit` (1-1,000, default 100);
-  `offset`.
+Use `paths` to list just those files. The summary covers the whole Library. Set `include_summary` to
+false to skip it on later pages.
+
+- **Arguments:** *`include_summary`*, *`limit`*, *`offset`*, *`paths`*, *`statuses`*. `statuses`
+  (verdicts to list; default `damaged` and `undecodable`; also `attention`, `verified`); `limit`
+  (1-1,000, default 100); `offset`.
 - **Result:** each file's verdict, findings in plain words, measurement and verification time, for a
   damaged MP3 or FLAC the `audio.replace_from_backup.preview` next step; the `summary` (files in
   scope, verified: decoded to its end and checked whole, by verdict, damaged, can't be decoded,
@@ -908,7 +1064,7 @@ without a fingerprint (`missing_fingerprint`). Rows a reviewer approved and gone
 - **Arguments:** *`limit`*, *`offset`*, *`paths`*. `paths`, or a page with `limit` and `offset`.
 - **Result:** items with `path`, `reason`, `run_id`, `finished_at`, `status`, `disposition`,
   `resolver_version` and `summary`; `count`, `counts` per reason, `truncated`, `cancelled`, and
-  `next_step` naming `library.deep_research` with the page's paths (at most 256).
+  `next_step` naming `library.deep_research` with the page's paths.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_deep_research_deferred` · HTTP `POST
@@ -963,8 +1119,8 @@ free local setting.
 
 Deezer citations are shown as not used. A report citing only Deezer is uncited.
 
-- **Arguments:** *`count_only`*, *`limit`*, *`paths`*, *`refresh`*. `paths` (up to 10,000), `limit`,
-  `refresh`, `count_only` (only counts, and gives the cost ceiling; sends nothing).
+- **Arguments:** *`count_only`*, *`limit`*, *`paths`*, *`refresh`*. `paths`, `limit`, `refresh`,
+  `count_only` (only counts, and gives the cost ceiling; sends nothing).
 - **Result:** `selected`, `asked`, `cached`, `answered`, `unreadable`, `refused`, `failed`,
   `over_item_cap`, `cost_usd`, `tokens`, `budget` (caps, this month's spend and what is left),
   `stop_reason` (`budget_month`, `budget_run`, `budget_item`, `budget_unknown`, or `provider_<kind>`
@@ -1022,9 +1178,8 @@ decision that closed research (`written`: `identified`; `kept`: `unresolved`); t
 only when its research ran on the row's current fingerprint (reviewer-supplied values approved for a
 never-fingerprinted track count as they are).
 
-- **Arguments:** *`item_limit`*, *`paths`*, *`reasons`*. `paths` (optional, at most 100,000; default
-  the whole Library), `reasons` (optional: apply only these reasons), `item_limit` (0-500, default
-  50).
+- **Arguments:** *`item_limit`*, *`paths`*, *`reasons`*. `paths` (optional, default the whole
+  Library), `reasons` (optional: apply only these reasons), `item_limit` (0-500, default 50).
 - **Result:** `examined`, `changes`, `by_state`, `by_reason`, `unclassified` and
   `unclassified_by_reason` (`no_evidence`, `not_fingerprinted`, `audio_changed`,
   `audio_unverified`), `items` and `unclassified_items` (path, record, from, to, reason, evidence
@@ -1089,9 +1244,12 @@ an optional header and a trailing ID3v1, without removing bytes.
 <summary><code>library.changed_files.preview</code>: Files that changed by themselves.</summary>
 
 Count tracks and bytes in the Library or a saved folder. Show how many whole files or sounds have
-records and the estimated time at the chosen speed. Set use_filter to saved_since or everything for
-the count and use_present agreement for ordinary saves. Findings always require a separate
-selection.
+records and the estimated time at the chosen speed. `out_of_reach_count` files are in no other
+number: the last scan could not reach them and no check reads them, so with one of them never say
+that no file changed.
+
+`gone_count` files are no longer there. Set use_filter to saved_since or everything for the count
+and use_present agreement for ordinary saves. Findings always require a separate selection.
 
 - **Arguments:** *`folder`*, *`hours`*, *`speed`*, *`use_filter`*.
 - **Safety:** reads the database only. A check can find more records in completed local manifest
@@ -1117,7 +1275,10 @@ before.
 Speeds are Gentle (gentle, about 30 MB/s), Normal (normal, about 100 MB/s) or As fast as possible
 (fast). Omit hours for no session limit. Submit as an operation run for Pause, Continue and Cancel.
 
-The run pauses with database_busy if the database stays busy after retries.
+The run pauses with database_busy if the database stays busy after retries. The result of a check
+names the files that it could not read at all (`out_of_reach_count`) and those that are no longer
+there (`gone_count`). A decision to use present files keeps each earlier record; its result's `undo`
+names the `run_id` for `library.changed_files.undo.preview`.
 
 - **Arguments:** *`accept`*, *`folder`*, *`give_up`*, *`hours`*, *`remember`*, *`selected`*,
   *`speed`*.
@@ -1125,6 +1286,45 @@ The run pauses with database_busy if the database stays busy after retries.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_changed_files_run` · HTTP `POST /v1/library/changed-files/run` ·
   terminal `automation call library.changed_files.run`.
+
+</details>
+
+<a id="op-library-changed_files-undo-preview"></a>
+<details>
+<summary><code>library.changed_files.undo.preview</code>: Files that changed by themselves.</summary>
+
+Plan the Undo of a decision to use present files from now on.
+
+- **Arguments:** *`decisions`*, *`run_id`*. `run_id` (from the decision's `undo`) for all of its
+  files, or `decisions` (1-500 numbers from the `undo` of each result); without either, the newest
+  decision.
+- **Result:** `count`, the first files with the result each had before (`items`, `earlier_results`),
+  the ones that can't be undone with a reason (`refused`) and the `confirmation_id`. Decisions made
+  before BeatNeat kept the earlier record have no Undo.
+- **Safety:** reads the database only.
+- **Effect:** preview; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_changed_files_undo_preview` · HTTP `POST
+  /v1/library/changed-files/undo/preview` · terminal `automation call
+  library.changed_files.undo.preview`.
+
+</details>
+
+<a id="op-library-changed_files-undo-execute"></a>
+<details>
+<summary><code>library.changed_files.undo.execute</code>: Files that changed by themselves.</summary>
+
+Undo a previewed decision: bring back the earlier record of each file and the result it had.
+
+- **Arguments:** `confirmation_id`, *`decisions`*, *`run_id`*. the same `run_id` or `decisions` and
+  the `confirmation_id`.
+- **Result:** `undone_count` and the files that stay, with a reason (`refused`): a file saved again,
+  or a record with a newer result, is never changed. Each decision can be undone once. Submit as an
+  operation run for Pause, Continue and Cancel.
+- **Safety:** only comparison records change. Never changes a media file.
+- **Effect:** writes database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_changed_files_undo_execute` · HTTP `POST
+  /v1/library/changed-files/undo/execute` · terminal `automation call
+  library.changed_files.undo.execute`.
 
 </details>
 
@@ -1141,6 +1341,9 @@ Needs a look includes sound_lost for previously readable sound and sound_uncerta
 file whose sound cannot be separated. Neither is an ordinary save. Pass next back as after for
 another page of up to 500 results.
 
+For an accepted record, `undo` holds the `decision` that can be undone, or says why there is no
+Undo.
+
 - **Arguments:** *`after`*, *`folder`*, *`limit`*, *`outcome`*.
 - **Safety:** reads saved results only. Compare with a backup copy of this file before you replace
   anything.
@@ -1152,20 +1355,26 @@ another page of up to 500 results.
 
 <a id="op-library-integrity_recheck-run"></a>
 <details>
-<summary><code>library.integrity_recheck.run</code>: Audit again every Library track whose saved integrity verdict comes from an older audit version that today's audit does not stand behind (<code>integrity_class</code> <code>outdated</code>, Library filter <code>integrity_outdated</code>; such a verdict is never counted as damage and planners treat it as unknown), so its badge becomes current.</summary>
+<summary><code>library.integrity_recheck.run</code>: Audit again every Library track whose saved integrity verdict comes from an older audit version that today's audit does not stand behind (<code>integrity_class</code> <code>outdated</code>, Library filter <code>integrity_outdated</code>; such a verdict is never counted as damage and planners treat it as unknown), so its badge becomes current; with <code>which</code>, the tracks never checked or all of them instead.</summary>
 
-Each file is read with bounded reads and today's verdict is saved while the file is still the
-scanned snapshot.
+The files the last scan could not read are included. Each file is read with bounded reads and
+today's verdict is saved while the file is still the scanned snapshot.
 
-- **Arguments:** *`count_only`*, *`limit`*, *`paths`*. `paths` (only these Library files); `limit`;
-  `count_only` (only counts; read-only).
-- **Result:** `outdated`, `selected`, `processed`, `checked`, `by_outcome` (`pass`, `attention`,
-  `fail`, `changed_since_scan` (left for a scan), `unreachable`, `left_the_library`, `failed`) and
-  `failures`.
+- **Arguments:** *`checked_before`*, *`count_only`*, *`folder`*, *`limit`*, *`paths`*, *`which`*.
+  `paths` (only these Library files); `limit`; `count_only` (only counts; read-only); `which`
+  (`outdated`, the default; `never_checked`; `all`); `folder` (only files there and below);
+  `checked_before` (a time with its zone: leaves out what was checked since; give it with `all`, so
+  a resume reads no file twice).
+- **Result:** `which`, `matching` (`outdated` too for the default), `selected`, `processed`,
+  `checked`, `by_outcome` (`pass`, `attention`, `fail`, and why a file got no verdict:
+  `changed_since_scan` (left for a scan), `unreachable`, `missing`, `unreadable`, `failed`,
+  `left_the_library`, `not_in_library`), `already_checked` (since `checked_before`), `failures` and
+  `not_checked` (the first 1,000 files left without today's verdict: `path`, `reason`). A file
+  without a verdict may be damaged: name it, never report it as fine.
 - **Safety:** writes the database (the saved findings) and reads media only; no file changes;
   between chunks of files it waits while a media write runs in this process; best as an operation
   run (`operations.runs.submit`): it reports its position and time left, stops between files
-  (cancel, pause, drain) and a resume selects the files still outdated.
+  (cancel, pause, drain) and a resume selects the files still outdated or never checked.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_integrity_recheck_run` · HTTP `POST
   /v1/library/integrity-recheck/run` · terminal `automation call library.integrity_recheck.run`.
@@ -1217,9 +1426,10 @@ II audio under `.mp3` is listed with content `mpeg_layer_2`, suggested `.mp2` an
   (`not_mismatched`; `mpeg_layer_2`, which `library.mp2_in_mp3.preview` converts to a real MP3;
   `content_not_in_library_formats`, such as WAV or raw AAC); or `refused` (`target_exists`: never
   renamed over an existing file; `content_mismatch_files_leave`; `no_backup_directory`;
-  `unavailable`); `files`, `recovery_capacity` and the `confirmation_id` binding each file's bytes
-  and both settings. An audio-only `.webm` or `.mkv` file (`kind` `mka_name`) is `ready` for its
-  `.mka` name while `matroska_rename_to_mka` is on; else `refused` (`matroska_rename_to_mka_off`,
+  `unavailable`; `not_in_library`: renamed or moved since, and the others go on); `files`,
+  `recovery_capacity` and the `confirmation_id` binding each file's bytes and both settings. An
+  audio-only `.webm` or `.mkv` file (`kind` `mka_name`) is `ready` for its `.mka` name while
+  `matroska_rename_to_mka` is on; else `refused` (`matroska_rename_to_mka_off`,
   `matroska_tracks_unreadable`) or `skipped` (`matroska_not_audio_only`: a video, subtitle or other
   track). Matroska or WebM bytes under any other name (a video named `.mp3`) pass the same track
   check and are never renamed unless every track is audio. Two files whose new name is the same are

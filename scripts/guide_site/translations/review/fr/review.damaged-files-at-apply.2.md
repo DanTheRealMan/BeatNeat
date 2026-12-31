@@ -15,7 +15,7 @@ le laisse intact.
 - Aucune réparation ne peut corriger ce type de dommage, par exemple si le téléchargement
   d’un MP4 s’est interrompu avant la fin.
 - Vous avez choisi **Skip it (Ignorer le fichier)**.
-- Une condition nécessaire à la réparation n’est pas remplie. Il manque un dossier de sauvegarde
+- Une condition nécessaire à la réparation n’est pas remplie. Il manque un dossier de récupération
   ou de l’espace dans les limites fixées pour la récupération. Il peut aussi manquer ffmpeg,
   nécessaire pour réparer l’en-tête de durée, un fichier FLAC ou un conteneur MP4.
 - La réparation du fichier FLAC entraînerait la perte des échantillons que le décodeur écarte déjà
@@ -44,7 +44,7 @@ l’opération en cours. Vous pouvez suivre la progression et utiliser **Mettre 
   les morceaux que la commande Appliquer ignorerait pour que vous les examiniez individuellement
   dans Vérification.
 
-**Annulation.** La page Activité répertorie séparément la modification des tags et chaque réparation. Avec le réglage par défaut **Sauvegarde complète du fichier · Recommandé**, vous pouvez annuler uniquement la modification des tags ou choisir **Annuler la modification et la réparation…** pour annuler d’abord la modification des tags, puis chaque réparation, de la plus récente à la plus ancienne. Quelle que soit la stratégie de sauvegarde, BeatNeat conserve ce dont il a besoin pour annuler la réparation. Si vous ne pouvez pas annuler une modification ultérieure du même morceau, vous ne pouvez pas non plus annuler la réparation.
+**Annulation.** La page Activité répertorie séparément la modification des tags et chaque réparation. Avec les deux modes de sauvegarde, vous pouvez annuler uniquement la modification des tags ou choisir **Annuler la modification et sa réparation…** pour annuler d’abord la modification des tags, puis chaque réparation, de la plus récente à la plus ancienne. Quelle que soit la stratégie de sauvegarde, BeatNeat conserve ce dont il a besoin pour annuler la réparation. Si vous ne pouvez pas annuler une modification ultérieure du même morceau, vous ne pouvez pas non plus annuler la réparation.
 
 Le mode automatique conserve ses propres réglages, **Truncated final MP3 frame (Dernière trame MP3 tronquée)**
 et **Wrong duration header (En-tête de durée erroné)**. Il ne lance jamais la réparation FLAC.

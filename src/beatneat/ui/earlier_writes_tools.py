@@ -29,6 +29,7 @@ from beatneat.audio.id3_writer import COPIED_V1_COMMENT_KEY
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
 from beatneat.ui.credit_details import field_label, refusal_text
+from beatneat.ui.named_files import NAMED, files_text, why_answer, with_all
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, mapping, plural, status_note
 from beatneat.ui.tool_left_open import CHANGED, SETTING
@@ -133,6 +134,7 @@ class WrittenFilesTool(WholeCheckTool):
         summary = mapping(result.get("summary"))
         counts = self._counts(summary)
         return self._outcome(
+            service,
             result,
             self._ticked([self._row(item) for item in self._items(result)], result),
             query,
@@ -174,8 +176,16 @@ class WrittenFilesTool(WholeCheckTool):
     def _reason(self, item: Mapping[str, Any]) -> str:
         raise NotImplementedError
 
+    # The chip of the files that are right.
+    right_chip = "right"
+
+    def _is_right(self, row: ToolRow) -> bool:
+        return self._chip(mapping(row.payload)) == self.right_chip
+
     def why(self, row: ToolRow) -> Why:
         item = mapping(row.payload)
+        if row.answer and not item:
+            return self._why_answer(row)
         evidence = mapping(item.get("evidence"))
         technical = [
             (label(), text)
@@ -291,8 +301,9 @@ def _filters(
             "show",
             words.RELEASE_IDS_SHOW.text,
             kind="chips",
-            choices=tuple((label.text, value) for value, label in chips),
-            match=lambda row, value: chip(mapping(row.payload)) == value,
+            choices=with_all([(label.text, value) for value, label in chips]),
+            match=lambda row, value: bool(row.payload) and chip(mapping(row.payload)) == value,
+            named=NAMED,
         ),
     )
 
@@ -577,6 +588,9 @@ class CommentFramesTool(WrittenFilesTool):
     change_column = words.COPIED_COMMENTS_COLUMN.text
     repair_noun = words.COPIED_COMMENTS_UNDO_NOUN
     statuses = COMMENT_STATUSES
+    # A comment of the person's own is listed with its words, and it is right as it is.
+    right_chip = ""
+    unlisted = None
     chips = _COMMENT_CHIPS
     filters = _filters(_COMMENT_CHIPS, _comment_chip)
     found_words = words.COPIED_COMMENTS_FOUND
@@ -584,6 +598,16 @@ class CommentFramesTool(WrittenFilesTool):
     no_proof_chip = "unproven"
     done_words = words.COPIED_COMMENTS_DONE
     confirm_words = words.COPIED_COMMENTS_CONFIRM
+
+    def answers_text(self, rows: Sequence[ToolRow], _counts: Mapping[str, int]) -> str:
+        if rows and rows[0].answer == "other":
+            return super().answers_text(rows, _counts)
+        return files_text(rows)
+
+    def _why_answer(self, row: ToolRow) -> Why:
+        if row.answer == "other":
+            return super()._why_answer(row)
+        return why_answer(row, words.COPIED_COMMENTS_WHY_RIGHT())
 
     def _read(self, service: Any) -> Callable[..., Any]:
         return service.audit_comment_frames  # type: ignore[no-any-return]

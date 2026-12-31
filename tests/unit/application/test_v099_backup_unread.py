@@ -8,6 +8,7 @@ files in temporary folders only.
 from __future__ import annotations
 
 import os
+import random
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,14 @@ from typing import Any
 import pytest
 
 from beatneat.application import backup_comparison as comparison
-from beatneat.application.credits_audit import JournalWrite
-from beatneat.application.library_history import KnownFile, LibraryHistory, Removal, path_key
+from beatneat.application.library_history import (
+    KnownFile,
+    LibraryHistory,
+    Removal,
+    Write,
+    path_key,
+)
+from beatneat.domain.chromaprint import SECONDS_PER_ITEM, compress_fingerprint
 from beatneat.domain.genre_restore import MirrorRoot, parse_mirror_root
 
 
@@ -48,28 +55,39 @@ def _history(*paths: Path, size: int | None = None, outside: bool = False) -> Li
     return history
 
 
-def _write(path: Path, before: int, after: int, *, sha: str | None = None) -> JournalWrite:
-    return JournalWrite(
-        operation_id="a" * 32,
-        sequence=1,
-        kind="metadata",
-        occurred_at="2026-10-01 12:00:00",
-        source=str(path),
-        target=str(path),
-        backup=None,
-        before_size=before,
-        before_sha256="",
-        after_size=after,
-        after_modified_time_ns=None,
-        after_sha256=sha,
-    )
+def _write(before: int, after: int, *, sha: str | None = None, was: str = "") -> Write:
+    return Write("2026-10-01 12:00:00", "metadata", 1, before, was, after, sha, None)
 
 
-def _journal(history: LibraryHistory, path: Path, *writes: JournalWrite) -> None:
+def _journal(history: LibraryHistory, path: Path, *writes: Write) -> None:
     """``writes`` of ``path``, newest first."""
 
     history.written.add(path_key(str(path)))
-    history.writes = lambda key: list(writes) if key == path_key(str(path)) else []
+    history.writes = lambda trail: list(writes) if trail.last == path_key(str(path)) else []
+
+
+def _twin(history: LibraryHistory, gone: Path, kept: Path, size: int, detail: str | None) -> None:
+    """BeatNeat removed ``gone`` as a duplicate of ``kept``."""
+
+    known = history.removals.setdefault(path_key(str(gone)), [])
+    number = len(history.removals)
+    history.seen.add(path_key(str(gone)))
+    known.append(
+        Removal(
+            operation_id=f"{number:032x}",
+            sequence=number,
+            kind="library_delete",
+            path=str(gone),
+            reason="duplicate",
+            detail=detail,
+            destination="managed_recovery",
+            recovery_path=None,
+            size_bytes=size,
+            kept_path=str(kept),
+            run_id=None,
+            occurred_at="2026-11-01T00:00:00+00:00",
+        )
+    )
 
 
 def _named(result: comparison.Comparison) -> list[tuple[str, str, str]]:
@@ -146,8 +164,11 @@ def test_a_file_whose_size_can_not_be_read_is_named(
         def __exit__(self, *_error: object) -> None:
             return None
 
-    monkeypatch.setattr(comparison.os, "scandir", Listing)
-    result = comparison.compare([_pair(tmp_path)], _history(here))
+    # comparison.os is the shared os module. Restore scandir before tmp_path
+    # teardown, where os.walk needs the real iterator, not our test context manager.
+    with monkeypatch.context() as patch:
+        patch.setattr(comparison.os, "scandir", Listing)
+        result = comparison.compare([_pair(tmp_path)], _history(here))
     assert _named(result) == [("unreadable", "not_compared", "02 Bad.mp3")]
 
 
@@ -173,9 +194,23 @@ def test_the_systems_own_folders_at_the_top_of_a_drive_are_not_music(
     _put(tmp_path / "mirror" / "$RECYCLE.BIN" / "S-1-5" / "$R1.mp3")
     # Deeper down the same name is a folder like any other.
     _put(tmp_path / "mirror" / "Artist" / "lost+found" / "01 Lost.mp3")
+    # So is an album with the name that recycle bins once had.
+    _put(tmp_path / "mirror" / "Recycler" / "01 Album.mp3")
     _refuse(monkeypatch, system)
+    drive = tmp_path / "mirror"
+    monkeypatch.setattr(comparison.os.path, "ismount", lambda path: Path(path) == drive)
     result = comparison.compare([_pair(tmp_path)], _history(here))
-    assert _named(result) == [("missing", "before_first_scan", "01 Lost.mp3")]
+    assert _named(result) == [
+        ("missing", "before_first_scan", "01 Lost.mp3"),
+        ("missing", "before_first_scan", "01 Album.mp3"),
+    ]
+    named = result.mirrors[0]["system_folders"]
+    assert sorted(Path(path).name for path in named) == ["$RECYCLE.BIN", system.name]
+    # In a folder of a drive they are folders like any other.
+    monkeypatch.setattr(comparison.os.path, "ismount", lambda _path: False)
+    result = comparison.compare([_pair(tmp_path)], _history(here))
+    assert ("missing", "before_first_scan", "$R1.mp3") in _named(result)
+    assert ("unreadable", "not_compared", system.name) in _named(result)
 
 
 def test_two_files_that_do_not_open_are_not_unchanged(
@@ -255,7 +290,7 @@ def _changed(tmp_path: Path, now: int) -> tuple[Path, Path]:
 def test_a_song_beatneat_wrote_and_left_so_is_only_counted(tmp_path: Path) -> None:
     song, _copy = _changed(tmp_path, 9_100)
     history = _history(song)
-    _journal(history, song, _write(song, 9_000, 9_100))
+    _journal(history, song, _write(9_000, 9_100))
     result = comparison.compare([_pair(tmp_path)], history)
     assert result.findings == [] and result.counts["written_by_app"] == 1
 
@@ -263,7 +298,7 @@ def test_a_song_beatneat_wrote_and_left_so_is_only_counted(tmp_path: Path) -> No
 def test_a_written_song_cut_short_later_is_named(tmp_path: Path) -> None:
     song, _copy = _changed(tmp_path, 500)
     history = _history(song, size=9_100)
-    _journal(history, song, _write(song, 9_000, 9_100))
+    _journal(history, song, _write(9_000, 9_100))
     result = comparison.compare([_pair(tmp_path)], history)
     assert _named(result) == [("changed", "unexpected", "01 Song.mp3")]
 
@@ -271,7 +306,7 @@ def test_a_written_song_cut_short_later_is_named(tmp_path: Path) -> None:
 def test_a_scan_after_the_damage_does_not_hide_it(tmp_path: Path) -> None:
     song, _copy = _changed(tmp_path, 500)
     history = _history(song, outside=True)
-    _journal(history, song, _write(song, 9_000, 9_100))
+    _journal(history, song, _write(9_000, 9_100))
     result = comparison.compare([_pair(tmp_path)], history)
     assert _named(result) == [("changed", "unexpected", "01 Song.mp3")]
 
@@ -279,7 +314,7 @@ def test_a_scan_after_the_damage_does_not_hide_it(tmp_path: Path) -> None:
 def test_a_write_after_the_damage_does_not_hide_it(tmp_path: Path) -> None:
     song, _copy = _changed(tmp_path, 600)
     history = _history(song)
-    _journal(history, song, _write(song, 500, 600), _write(song, 9_000, 9_100))
+    _journal(history, song, _write(500, 600), _write(9_000, 9_100))
     result = comparison.compare([_pair(tmp_path)], history)
     assert _named(result) == [("changed", "unexpected", "01 Song.mp3")]
 
@@ -287,7 +322,7 @@ def test_a_write_after_the_damage_does_not_hide_it(tmp_path: Path) -> None:
 def test_a_smaller_cover_beatneat_wrote_explains_a_smaller_song(tmp_path: Path) -> None:
     song, _copy = _changed(tmp_path, 4_000)
     history = _history(song)
-    _journal(history, song, _write(song, 9_050, 4_000), _write(song, 9_000, 9_050))
+    _journal(history, song, _write(9_050, 4_000), _write(9_000, 9_050))
     result = comparison.compare([_pair(tmp_path)], history)
     assert result.findings == [] and result.counts["written_by_app"] == 1
 
@@ -295,7 +330,7 @@ def test_a_smaller_cover_beatneat_wrote_explains_a_smaller_song(tmp_path: Path) 
 def test_a_write_the_library_has_not_read_back_yet_is_beatneats(tmp_path: Path) -> None:
     song, _copy = _changed(tmp_path, 9_100)
     history = _history(song, size=9_000, outside=True)
-    _journal(history, song, _write(song, 9_000, 9_100))
+    _journal(history, song, _write(9_000, 9_100))
     result = comparison.compare([_pair(tmp_path)], history)
     assert result.findings == [] and result.counts["written_by_app"] == 1
 
@@ -305,7 +340,8 @@ def test_a_repair_the_next_scan_saw_is_beatneats(tmp_path: Path) -> None:
     key = path_key(str(song))
     history = _history(song, outside=True)
     history.written.add(key)
-    history.reshaped[key] = {7_000}
+    repair = Write("2026-10-01 12:00:00", "repair", 1, 9_000, None, 7_000, None, None, True)
+    history.remade[key] = [repair]
     result = comparison.compare([_pair(tmp_path)], history)
     assert result.findings == [] and result.counts["written_by_app"] == 1
     song.write_bytes(b"x" * 500)
@@ -314,10 +350,10 @@ def test_a_repair_the_next_scan_saw_is_beatneats(tmp_path: Path) -> None:
 
 
 def test_by_hash_a_written_song_must_still_be_what_was_written(tmp_path: Path) -> None:
-    song, _copy = _changed(tmp_path, 9_100)
-    sha = comparison.sha256_of(song)
+    song, copy = _changed(tmp_path, 9_100)
+    sha, was = comparison.sha256_of(song), comparison.sha256_of(copy)
     history = _history(song)
-    _journal(history, song, _write(song, 9_000, 9_100, sha=sha))
+    _journal(history, song, _write(9_000, 9_100, sha=sha, was=was or ""))
     result = comparison.compare([_pair(tmp_path)], history, depth="hashes")
     assert result.findings == [] and result.counts["written_by_app"] == 1
     song.write_bytes(b"\0" * 9_100)
@@ -333,7 +369,7 @@ def test_a_moved_song_damaged_later_is_named(tmp_path: Path, now: bytes, kind: s
     history = _history(new, size=9_000)
     history.seen.add(path_key(str(old)))
     history.moves[path_key(str(old))] = path_key(str(new))
-    _journal(history, new, _write(new, 9_000, 9_000))
+    _journal(history, new, _write(9_000, 9_000))
     result = comparison.compare([_pair(tmp_path)], history)
     (found,) = result.findings
     assert (found.kind, found.klass, found.current_path) == (kind, "unexpected", str(new))
@@ -350,8 +386,9 @@ def test_a_converted_song_that_was_renamed_later_is_whole(tmp_path: Path) -> Non
     history = _history(song)
     keys = [path_key(str(path)) for path in (wav, flac, song)]
     history.moves = {keys[0]: keys[1], keys[1]: keys[2]}
-    history.reshaped = {keys[0]: set(), keys[1]: set()}
-    _journal(history, song, _write(song, 5_000, 5_000))
+    made = Write("2026-09-01 12:00:00", "conversion", 1, 9_000, None, 5_000, None, None, True)
+    history.remade = {keys[0]: [made], keys[1]: [made]}
+    _journal(history, song, _write(5_000, 5_000))
     result = comparison.compare([_pair(tmp_path)], history)
     assert result.findings == [] and result.counts["moved_by_app"] == 1
     song.write_bytes(b"x" * 500)
@@ -359,34 +396,101 @@ def test_a_converted_song_that_was_renamed_later_is_whole(tmp_path: Path) -> Non
     assert _named(result) == [("changed", "unexpected", "01.wav")]
 
 
-@pytest.mark.parametrize("now", [b"", b"x" * 500])
+@pytest.mark.parametrize("now", [b"", b"x" * 500, bytes(20_000)], ids=["empty", "cut", "zeros"])
 def test_a_duplicate_whose_kept_copy_was_damaged_is_not_explained(
     tmp_path: Path, now: bytes
 ) -> None:
-    kept = _put(tmp_path / "Music" / "Artist" / "Album" / "01 Song.flac", now)
+    kept = _put(tmp_path / "Music" / "Artist" / "Album" / "01 Song.flac", b"x" * 20_000)
+    recorded = kept.stat().st_mtime_ns
     gone = tmp_path / "Music" / "Artist" / "Copies" / "01 Song.mp3"
     _put(tmp_path / "mirror" / "Artist" / "Copies" / "01 Song.mp3")
     history = _history(kept, size=20_000)
-    history.seen.add(path_key(str(gone)))
-    history.removals[path_key(str(gone))] = [
-        Removal(
-            operation_id="b" * 32,
-            sequence=1,
-            kind="library_delete",
-            path=str(gone),
-            reason="duplicate",
-            detail=None,
-            destination="managed_recovery",
-            recovery_path=None,
-            size_bytes=9_000,
-            kept_path=str(kept),
-            run_id=None,
-            occurred_at="2026-11-01T00:00:00+00:00",
-        )
-    ]
-    result = comparison.compare([_pair(tmp_path)], history)
-    (found,) = result.findings
-    assert (found.klass, found.current_path) == ("unexpected", str(kept))
-    kept.write_bytes(b"x" * 20_000)
+    history.known[path_key(str(kept))] = KnownFile(
+        20_000, modified_time_ns=recorded, read="2026-10-01 00:00:00.000000"
+    )
+    _twin(history, gone, kept, 9_000, None)
+    # Its size and its date are the recorded ones.
     whole = comparison.compare([_pair(tmp_path)], history)
     assert [item.klass for item in whole.findings] == ["poorer_duplicate"]
+    kept.write_bytes(now)
+    os.utime(kept, ns=(recorded + 10**9, recorded + 10**9))
+    (found,) = comparison.compare([_pair(tmp_path)], history).findings
+    assert found.current_path == str(kept)
+    # Nothing could compare the sound: that is no loss that is known, and no all-clear.
+    note = comparison.KEPT_UNPROVEN_NOTE if now else comparison.EMPTY_NOTE
+    assert (found.klass, found.note) == ("not_compared" if now else "unexpected", note)
+
+
+def _tune(seconds: float, *, seed: int = 1, silent: float = 0) -> str:
+    """The fingerprint of a made-up song; its last ``silent`` seconds have no sound."""
+
+    draw = random.Random(seed)
+    items = [draw.getrandbits(32) for _ in range(round(seconds / SECONDS_PER_ITEM))]
+    quiet = round(silent / SECONDS_PER_ITEM)
+    return compress_fingerprint([*items[: len(items) - quiet], *([627_964_279] * quiet)])
+
+
+@pytest.mark.parametrize(
+    ("heard", "klass"),
+    [
+        (_tune(180), "poorer_duplicate"),
+        (_tune(180.3), "poorer_duplicate"),
+        (_tune(178), "not_compared"),
+        (_tune(180, silent=20), "not_compared"),
+        (_tune(108), "unexpected"),
+        (_tune(180, seed=2), "unexpected"),
+        (_tune(240, seed=3), "unexpected"),
+        (None, "not_compared"),
+    ],
+    ids=["whole", "longer", "2 s less", "zeros", "cut", "another", "a longer one", "unreadable"],
+)
+def test_a_kept_copy_without_a_record_is_there_only_by_its_sound(
+    tmp_path: Path, heard: str | None, klass: str
+) -> None:
+    kept = _put(tmp_path / "Music" / "Artist" / "Album" / "01 Song.flac", b"x" * 20_000)
+    gone = tmp_path / "Music" / "Artist" / "Copies" / "01 Song.mp3"
+    copy = _put(tmp_path / "mirror" / "Artist" / "Copies" / "01 Song.mp3")
+    history = _history(kept)
+    _twin(history, gone, kept, copy.stat().st_size, "same_fingerprint")
+    said: list[str] = []
+    whole = _tune(180)
+    result = comparison.compare(
+        [_pair(tmp_path)],
+        history,
+        fingerprint=lambda path: heard if Path(path) == kept else whole,
+        progress=lambda _done, _total, text: said.append(text),
+    )
+    assert [item.klass for item in result.findings] == [klass]
+    assert "Comparing the sound of kept copies: 1" in said
+
+
+def test_a_stop_while_sounds_are_compared_goes_on_with_the_first_that_was_not(
+    tmp_path: Path,
+) -> None:
+    kept = _put(tmp_path / "Music" / "Artist" / "Album" / "01 Song.flac", b"x" * 20_000)
+    history = _history(kept)
+    for number in range(40):
+        gone = tmp_path / "Music" / "Artist" / "Copies" / f"{number:02}.mp3"
+        copy = _put(tmp_path / "mirror" / "Artist" / "Copies" / gone.name)
+        _twin(history, gone, kept, copy.stat().st_size, "same_fingerprint")
+    heard: list[str] = []
+
+    def fingerprint(path: str) -> str:
+        heard.append(path)
+        return _tune(60)
+
+    options: dict[str, Any] = {"fingerprint": fingerprint}
+    first = comparison.compare(
+        [_pair(tmp_path)], history, **options, is_cancelled=lambda: len(heard) > 10
+    )
+    assert first.stopped and 0 < first.next_offset < 40
+    assert first.counts["poorer_duplicate"] == first.next_offset
+    rest = comparison.compare(
+        [_pair(tmp_path)],
+        history,
+        **options,
+        start=first.next_offset,
+        previous_listing_revision=first.listing_revision,
+    )
+    assert not rest.stopped
+    assert first.counts["poorer_duplicate"] + rest.counts["poorer_duplicate"] == 40

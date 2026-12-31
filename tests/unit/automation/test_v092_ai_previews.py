@@ -12,7 +12,7 @@ from mcp import Client
 from sqlalchemy import select
 from tests.unit.automation.test_review_album_mode import album as album
 from tests.unit.automation.test_v092_review_recording import _OTHER, _PRINT, _row, _sound, _writing
-from tests.unit.automation.test_v092_writer_recording import _cover, _outside_edit
+from tests.unit.automation.test_v092_writer_recording import _legacy_cover, _outside_picture
 
 from beatneat.automation.ai_app_limits import PREPARES, REFUSED_CODE, allowed_while_off
 from beatneat.automation.interface_map import mcp_tools
@@ -120,10 +120,10 @@ def test_preview_observes_a_recording_without_deciding_for_the_listener(
     assert approved["approved"] == 2
     selections = _approved(service, (first, second))
     prior = _decisions(service)
-    _outside_edit(first)
+    _outside_picture(first)
     if sound != _PRINT:
-        # A real cover transaction records that today's song has not yet been checked.
-        _cover(service, first, tmp_path, "blue")
+        # Preserve a pending recording check saved by an earlier cover writer.
+        _legacy_cover(service, first, tmp_path, "blue")
     initial = _row(service, first)
     assert initial.recording_check_pending == (sound != _PRINT)
     before = (first.read_bytes(), second.read_bytes())

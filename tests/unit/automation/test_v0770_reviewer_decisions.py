@@ -29,6 +29,7 @@ from tests.unit.automation.test_v0764_reviewed_cover_kept_album import _Artwork,
 
 from beatneat.application.fingerprint_service import FingerprintService
 from beatneat.application.identification_service import IdentificationService
+from beatneat.application.review_warnings import TITLE_WARNING
 from beatneat.application.uat_seed import (
     _FIXED_TIME,
     _SyntheticAcoustId,
@@ -37,7 +38,7 @@ from beatneat.application.uat_seed import (
     seed_synthetic_uat,
 )
 from beatneat.audio.media import inspect_media
-from beatneat.automation.service import AutomationService
+from beatneat.automation.service import AutomationService, _FullAutoExpectedOutcome
 from beatneat.db.models import (
     FingerprintModel,
     IdentificationCandidateModel,
@@ -196,7 +197,10 @@ def test_a_candidate_decision_names_the_release_and_survives_new_candidate_ids(
 def test_a_candidate_decision_is_approved_from_any_review_state(
     service: AutomationService, seeded: Any, state: str
 ) -> None:
-    other = _add_candidate(service, release=OTHER_RELEASE, title="Other", rank=2, confidence=0.5)
+    # Another release of this song, so the title check doesn't mask the approval state.
+    other = _add_candidate(
+        service, release=OTHER_RELEASE, title="Synthetic Source", rank=2, confidence=0.5
+    )
     if state == "not_ready":
         with service.session_factory.begin() as session:
             inventory = session.scalar(select(InventoryRecordModel))
@@ -224,6 +228,19 @@ def test_a_candidate_decision_is_approved_from_any_review_state(
         )
     assert decision is not None and decision.origin == "manual"
     assert _inventory(service).review_state == "approved"
+
+
+def test_a_candidate_decision_cannot_override_a_title_warning_on_the_approved_release(
+    service: AutomationService, seeded: Any
+) -> None:
+    other = _add_candidate(service, release=OTHER_RELEASE, title="Other", rank=2, confidence=0.5)
+    service.approve(seeded.source_path, other)
+    result = service.record_reviewer_decision(
+        seeded.source_path, kind="candidate", note="Reviewed.", release_id=RELEASE
+    )
+    assert result["materialized"]["action"] == "not_approved"
+    assert result["materialized"]["approval_warnings"] == [TITLE_WARNING]
+    assert not result["media_changed"]
 
 
 def test_a_release_research_does_not_offer_is_refused_or_becomes_stale(
@@ -326,7 +343,9 @@ def test_an_audio_change_makes_a_decision_stale(service: AutomationService, seed
 def test_a_rejected_release_is_never_proposed_or_approved_automatically(
     service: AutomationService, seeded: Any
 ) -> None:
-    other = _add_candidate(service, release=OTHER_RELEASE, title="Other", rank=2, confidence=0.5)
+    other = _add_candidate(
+        service, release=OTHER_RELEASE, title="Synthetic Source", rank=2, confidence=0.5
+    )
     assert _queue_top(service) == seeded.candidate_id
     service.record_reviewer_decision(
         seeded.source_path, kind="reject", note="A reissue.", release_id=RELEASE
@@ -339,8 +358,6 @@ def test_a_rejected_release_is_never_proposed_or_approved_automatically(
     }
     assert listed == {seeded.candidate_id: True, other: False}
     # An automatic approval of it is a hold (the repository refuses it too).
-    from beatneat.automation.service import _FullAutoExpectedOutcome
-
     with pytest.raises(_FullAutoExpectedOutcome) as held:
         service.approve(seeded.source_path, seeded.candidate_id, decision_origin="full_auto")
     assert held.value.classification == {
@@ -359,6 +376,19 @@ def test_a_rejected_release_is_never_proposed_or_approved_automatically(
     service.approve(seeded.source_path, seeded.candidate_id)
     statuses = {item["kind"]: item["status"] for item in service.list_reviewer_decisions()["items"]}
     assert statuses == {"reject": "superseded"}
+
+
+def test_full_auto_checks_the_remaining_proposals_title_before_a_rejected_release(
+    service: AutomationService, seeded: Any
+) -> None:
+    other = _add_candidate(service, release=OTHER_RELEASE, title="Other", rank=2, confidence=0.5)
+    service.record_reviewer_decision(
+        seeded.source_path, kind="reject", note="A reissue.", release_id=RELEASE
+    )
+    assert _queue_top(service) == other
+    with pytest.raises(_FullAutoExpectedOutcome) as held:
+        service.approve(seeded.source_path, seeded.candidate_id, decision_origin="full_auto")
+    assert held.value.classification == {"approval_warnings": [TITLE_WARNING]}
 
 
 def test_rejecting_the_approved_release_withdraws_the_approval(

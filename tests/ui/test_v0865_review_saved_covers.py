@@ -79,6 +79,7 @@ def _library(tmp_path: Path, names: tuple[str, ...], *, same_tags: bool) -> tupl
             artist="The Paper Lanterns",
             album="Tidewater",
             current_album="Tidewater",
+            with_run=True,
         )
         with session_factory.begin() as session:
             inventory = session.get(InventoryRecordModel, record_id)
@@ -196,9 +197,30 @@ def test_a_cover_only_approval_saves_the_cover_and_reads_cover_only(
     session_factory, (song,) = _library(tmp_path, ("one",), same_tags=True)
     window = _window(qtbot, session_factory, tmp_path)
     _select(window, (0,))
+    page = window.review_page
+    queue = window.review_queue_controller
+    # The tags already match: without a cover Approve only confirms the file as it is.
+    assert page.approve_button.text() == "Approve as is"
+    assert queue.review_rail_counts()["state:decide"] == 0
+    assert queue.review_rail_counts()["state:approved"] == 0
     candidate_id = _choose_cover(window)
-
-    window.findChild(QPushButton, "approveProposalButton").click()
+    assert page.approve_button.text() == "Approve"
+    assert queue.review_rail_counts()["state:decide"] == 1
+    page.keep_current_artwork_checkbox.setChecked(True)
+    window.review_selection_controller.update_review_decision_actions()
+    assert page.approve_button.text() == "Approve as is"
+    assert queue.review_rail_counts()["state:decide"] == 0
+    page.keep_current_artwork_checkbox.setChecked(False)
+    window.review_selection_controller.update_review_decision_actions()
+    assert page.approve_button.isEnabled() and page.approve_button.text() == "Approve"
+    page.review_table.clearSelection()
+    assert queue.review_rail_counts()["state:decide"] == 0
+    _select(window, (0,))
+    assert _choose_cover(window) == candidate_id
+    page.approve_button.click()
+    assert queue.review_rail_counts()["state:decide"] == 0
+    assert queue.review_rail_counts()["state:approved"] == 1
+    assert queue.review_state_counts()["approved"] == 1
 
     (decision,) = _cover_decisions(session_factory, song)
     assert decision.status == "active"
@@ -218,6 +240,46 @@ def test_a_cover_only_approval_saves_the_cover_and_reads_cover_only(
     assert _state(window, song) == "Approved · Cover only"
     assert "cover saved" in window.review_page.review_action_status.text()
     assert _embedded(song) is None  # an approval never writes a file
+
+
+def test_an_album_cover_alone_can_be_approved_on_the_next_matching_song(
+    qtbot: Any, tmp_path: Path
+) -> None:
+    factory, songs = _library(tmp_path, ("one", "two"), same_tags=True)
+    window = _window(qtbot, factory, tmp_path)
+    _select(window, (_row_of(window, songs[0]),))
+    _choose_cover(window)
+    window.review_page.approve_button.click()
+    restarted = _window(qtbot, factory, tmp_path)
+    _select(restarted, (_row_of(restarted, songs[1]),))
+    assert restarted.review_selection.artwork_candidate is not None
+    assert restarted.review_queue_controller.review_rail_counts()["state:decide"] == 1
+    assert not _cover_decisions(factory, songs[1])
+    restarted.review_page.approve_button.click()
+    assert len(_cover_decisions(factory, songs[1])) == 1
+    assert all(_embedded(song) is None for song in songs)
+
+
+def test_api_accepts_a_cover_when_the_tags_match(qtbot: Any, tmp_path: Path) -> None:
+    from beatneat.application.reviewed_cover_store import reviewed_cover_store_for
+    from beatneat.application.saved_covers import chosen_cover_document
+
+    factory, (song,) = _library(tmp_path, ("one",), same_tags=True)
+    window = _window(qtbot, factory, tmp_path)
+    _select(window, (0,))
+    service = window._automation_service_for_window()
+    keep_picture(reviewed_cover_store_for(service.paths.data_dir), _IMAGE, _picture())
+    result = service.invoke(
+        "review.approve",
+        {
+            "path": str(song),
+            "candidate_id": window.review_selection.candidate_id,
+            "cover": chosen_cover_document(_IMAGE, _picture()),
+        },
+    )
+    assert result["cover_saved"]
+    assert len(_cover_decisions(factory, song)) == 1
+    assert _embedded(song) is None
 
 
 def test_an_approval_of_tags_and_a_cover_reads_approved_cover(qtbot: Any, tmp_path: Path) -> None:
@@ -302,6 +364,7 @@ def test_one_apply_after_a_restart_embeds_the_saved_cover_and_settles_it(
     )
     assert str(ID3(song).get("TIT2")) == "Quiet Harbour one"
     rows = [row for row in previews[0].rows if row.kind == "covers"]
+    assert all(row.before is None for row in rows)
     assert [(row.track, row.file) for row in rows] == [
         ("Quiet Harbour one · The Paper Lanterns", str(song))
     ]
@@ -309,6 +372,17 @@ def test_one_apply_after_a_restart_embeds_the_saved_cover_and_settles_it(
     assert "Cover Art Archive" in rows[0].after
     decisions = _cover_decisions(session_factory, song)
     assert [decision.status for decision in decisions] == ["superseded", "superseded", "active"]
+    restarted.review_queue_controller.set_review_state_filter("applied")
+    _select(restarted, (0,))
+    page = restarted.review_page
+    assert not page.review_skip_button.isEnabled()
+    assert "Applied" in page.review_model.item(0, 8).text()
+    assert "No changes" not in page.review_proposal_summary.text()
+    focused: list[str] = []
+    monkeypatch.setattr(restarted.activity_controller, "focus_operation", focused.append)
+    assert not page.review_written_button.isHidden()
+    page.review_written_button.click()
+    assert focused == [restarted._last_file_receipt.operation_id]
     assert restarted._last_file_receipt is not None
     assert (
         decisions[1].document[APPROVED_WITH_KEY]["apply_operation_id"]
@@ -372,6 +446,10 @@ def test_a_bulk_apply_embeds_each_saved_cover_through_the_artwork_transaction(
         return True
 
     monkeypatch.setattr(review_apply_controller, "confirm_write", confirm)
+    announcements: list[str] = []
+    monkeypatch.setattr(
+        window.shell, "announce", lambda title, *_args, **_kw: announcements.append(title)
+    )
     _select(window, tuple(_row_of(window, song) for song in songs))
     window.findChild(QPushButton, "applySelectedChangesButton").click()
 
@@ -391,7 +469,10 @@ def test_a_bulk_apply_embeds_each_saved_cover_through_the_artwork_transaction(
     ]
     assert _embedded(songs[2]) is None  # the offered cover was declined for it
     assert "2 covers to embed" in previews[0].summary
+    assert not any(message.startswith("Wrote") for message in announcements)
+    assert previews[0].title == "Write 3 files"
     rows = [row for row in previews[0].rows if row.kind == "covers"]
+    assert all(row.before is None and Path(row.file).name in row.track for row in rows)
     assert {row.file for row in rows} == {str(song) for song in songs[:2]}
     assert all(row.after and "1 x 1 px" in row.after and "kB" in row.after for row in rows)
     for index, song in enumerate(songs[:2]):

@@ -35,6 +35,7 @@ from beatneat.application import gui_yield
 from beatneat.application.content_speech import SpeechTranscriber, Transcript
 from beatneat.application.parallel_work import ParallelStats, ordered_map
 from beatneat.config import UserSettings
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain import content_class as cc
 from beatneat.domain.placeholder_tags import generic_folder_names
@@ -45,8 +46,6 @@ DEFAULT_SIGNAL_LIMIT: Final = 200
 MAX_SIGNAL_LIMIT: Final = 2_000
 MAX_SIGNAL_SECONDS: Final = 600.0
 MAX_TRANSCRIPTS: Final = 100
-MAX_PATHS: Final = 5_000
-MAX_ROWS: Final = 5_000
 _BATCH: Final = 500
 # 0.8.35 (part QD): how often the names' verdicts look at a cancel.
 _CANCEL_CHECK_EVERY: Final = 1024
@@ -171,7 +170,8 @@ def load_records(
     paths: Sequence[Path] | None = None,
     folders: Sequence[Path] | None = None,
 ) -> list[ContentRecord]:
-    """The inventory rows of ``paths`` or under ``folders`` (or every row), sorted by path."""
+    """The inventory rows of ``paths`` or under ``folders``, or of the whole Library, sorted by
+    path."""
 
     table = InventoryRecordModel.__table__
     columns = (
@@ -192,8 +192,8 @@ def load_records(
     )
     rows: list[Any] = []
     with session_factory() as session:
-        if paths:
-            wanted = [str(path) for path in paths]
+        if paths is not None:
+            wanted = list(dict.fromkeys(str(path) for path in paths))
             for start in range(0, len(wanted), _BATCH):
                 batch = wanted[start : start + _BATCH]
                 rows.extend(session.execute(select(*columns).where(table.c.path.in_(batch))))
@@ -205,7 +205,8 @@ def load_records(
                     clauses.append(table.c.path.like(f"{prefix}{separator}%"))
             rows.extend(session.execute(select(*columns).where(or_(*clauses))))
         else:
-            rows.extend(session.execute(select(*columns)))
+            # 0.9.10: your library (``db/inventory_scope``), not every row ever scanned.
+            rows.extend(session.execute(select(*columns).where(*library_files(session))))
     records = [
         ContentRecord(
             record_id=int(row.id),
@@ -671,7 +672,7 @@ class ContentClassAuditor:
             "settings": self._settings_document(),
             "next_step": {
                 "operation": "library.content_classes.groupings",
-                "arguments": {"paths": [item.record.path for item in page][:MAX_PATHS]},
+                "arguments": {"paths": [item.record.path for item in page]},
             },
         }
 
@@ -707,8 +708,6 @@ class ContentClassAuditor:
         if not paths and not rows:
             raise ValueError("Name paths or rows to group.")
         _bounds(limit=1, offset=0, signal_limit=signal_limit, paths=paths)
-        if rows is not None and len(rows) > MAX_ROWS:
-            raise ValueError(f"At most {MAX_ROWS} rows a call.")
         years = {cc.fold(name): _year(value, name) for name, value in (source_years or {}).items()}
         explicit = [_row_input(row) for row in rows or ()]
         explicit_paths = {item[0].path for item in explicit}
@@ -841,8 +840,8 @@ def _bounds(*, limit: int, offset: int, signal_limit: int, paths: Sequence[Path]
         raise ValueError("offset must be 0 or more.")
     if not 0 <= signal_limit <= MAX_SIGNAL_LIMIT:
         raise ValueError(f"signal_limit must be 0-{MAX_SIGNAL_LIMIT}.")
-    if paths is not None and len(paths) > MAX_PATHS:
-        raise ValueError(f"At most {MAX_PATHS} paths a call.")
+    if paths is not None and not paths:
+        raise ValueError("Choose at least one file.")
 
 
 def _year(value: object, name: str) -> int:

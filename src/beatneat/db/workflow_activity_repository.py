@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
-from typing import Literal, cast
+from typing import Literal, NamedTuple, cast
+from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from beatneat.db.models import WorkflowActivityEventModel
@@ -28,6 +30,8 @@ WorkflowOperationKind = Literal[
 ]
 WorkflowEventType = Literal["STARTED", "COMPLETED", "FAILED", "CANCELLED", "BLOCKED"]
 WorkflowTimingProfile = Literal["library_process", "fingerprint", "identify", "deep_research"]
+PLEX_RECEIPT = "plex-sync/"
+_ALBUMS = PLEX_RECEIPT + "albums/"
 _DEEP_RESEARCH_COUNT = re.compile(r"(?P<count>\d[\d,]*)\s+deeply researched", re.IGNORECASE)
 
 
@@ -41,6 +45,17 @@ class WorkflowActivityEvent:
     source_path: str
     message: str
     occurred_at: datetime
+
+
+class PlexAlbumListing(NamedTuple):
+    """Read-only evidence under a sync run. A blank destination means no move was planned."""
+
+    key: str
+    home: str
+    titled: bool
+    artist: str
+    album: str
+    joins: str
 
 
 class WorkflowActivityEventStore:
@@ -103,11 +118,116 @@ class WorkflowActivityEventStore:
             models = tuple(
                 session.scalars(
                     select(WorkflowActivityEventModel)
+                    .where(
+                        (WorkflowActivityEventModel.operation_kind != "plex_sync")
+                        | ~WorkflowActivityEventModel.source_path.startswith(PLEX_RECEIPT)
+                    )
                     .order_by(WorkflowActivityEventModel.sequence.desc())
                     .limit(limit + int(include_boundary))
                 )
             )
         return tuple(_event(model) for model in models)
+
+    def record_plex_albums(
+        self, run: str, batch: str, listings: dict[str, PlexAlbumListing]
+    ) -> None:
+        """Commit a comparison or scan's first listings together before dispatch.
+
+        These are private receipt details, outside the visible per-field messages. The run
+        identifies the continuation and the batch identifies its existing STARTED receipts.
+        """
+        if not listings:
+            return
+        now = datetime.now(UTC)
+        with self._session_factory.begin() as session:
+            session.execute(
+                insert(WorkflowActivityEventModel),
+                [
+                    dict(
+                        operation_id=uuid4().hex,
+                        event_index=0,
+                        operation_kind="plex_sync",
+                        event_type="BLOCKED",
+                        source_path=f"{_ALBUMS}{run}/{batch}/{path}",
+                        message=json.dumps(entry, ensure_ascii=False),
+                        occurred_at=now,
+                    )
+                    for path, entry in listings.items()
+                ],
+            )
+
+    def plex_album_history(
+        self, run: str, previous: str | None = None
+    ) -> tuple[dict[str, PlexAlbumListing], set[str]]:
+        """First listings and requested moves across this run's own earlier segments only."""
+        from beatneat.db.operation_run_repository import OperationRunRepository
+
+        model = WorkflowActivityEventModel
+        first: dict[str, PlexAlbumListing] = {}
+        asked: set[str] = set()
+        with self._session_factory() as session:
+            runs = {run}
+            repository = OperationRunRepository(session.connection())
+            while previous and previous not in runs:
+                runs.add(previous)
+                row = repository.get(previous)
+                previous = (row.progress or {}).get("resumed_from") if row else None
+            batches: set[str] = set()
+            entries = (
+                select(model.source_path, model.message)
+                .where(
+                    model.operation_kind == "plex_sync",
+                    model.source_path.startswith(_ALBUMS),
+                    func.substr(model.source_path, len(_ALBUMS) + 1, 32).in_(runs),
+                )
+                .order_by(model.sequence)
+            )
+            for scope, message in session.execute(entries):
+                owner, batch, path = scope.removeprefix(_ALBUMS).split("/", 2)
+                if owner in runs:
+                    batches.add(batch)
+                    first.setdefault(path, PlexAlbumListing(*json.loads(message)))
+            requests = select(model.source_path).where(
+                model.operation_kind == "plex_sync",
+                model.event_type == "STARTED",
+                model.source_path.startswith(PLEX_RECEIPT),
+                func.substr(model.source_path, len(PLEX_RECEIPT) + 1, 32).in_(batches),
+            )
+            for scope in session.scalars(requests):
+                batch, fields, path = scope.removeprefix(PLEX_RECEIPT).split("/", 2)
+                if batch in batches and {"album", "album_artist"} <= set(fields.split(",")):
+                    asked.add(path)
+        return first, asked
+
+    def plex_receipts(self, updates: Collection[str]) -> dict[str, dict[str, list[str]]]:
+        """Newest evidence per field under its sync, independent of the workflow row limit."""
+        if not updates:
+            return {}
+        model = WorkflowActivityEventModel
+        query = (
+            select(model.source_path, model.message)
+            .where(
+                model.operation_kind == "plex_sync",
+                model.source_path.startswith(PLEX_RECEIPT),
+                func.substr(model.source_path, len(PLEX_RECEIPT) + 1, 32).in_(updates),
+            )
+            .order_by(model.sequence.desc())
+        )
+        details: dict[str, dict[str, list[str]]] = {}
+        seen: dict[tuple[str, str], set[str]] = {}
+        with self._session_factory() as session:
+            for scope, message in session.execute(query):
+                batch, _, rest = scope.removeprefix(PLEX_RECEIPT).partition("/")
+                fields, _, path = rest.partition("/")
+                if batch not in updates or not fields or not path:
+                    continue
+                done = seen.setdefault((batch, path), set())
+                keys = set(fields.split(","))
+                if keys <= done:
+                    continue
+                done.update(keys)
+                details.setdefault(batch, {}).setdefault(path, []).append(message)
+        return details
 
     def unfinished_reported_tools(self, scope_prefix: str) -> tuple[WorkflowActivityEvent, ...]:
         """Find open tool events submitted to a writer by a client."""

@@ -123,6 +123,8 @@ class FakeAlbumPlex:
             "parentRatingKey": track["album"],
             "grandparentRatingKey": album["parentRatingKey"],
             "title": PurePosixPath(track["file"]).stem,
+            "index": 3,
+            "duration": 187000,
             "parentTitle": album["title"],
             "grandparentTitle": album["parentTitle"],
             "Media": [{"Part": [{"file": track["file"]}]}],
@@ -332,6 +334,12 @@ def test_audit_groups_pages_and_explains_each_group(tmp_path: Path) -> None:
     }
     revolver = items["The Beatles/Revolver"]
     assert revolver["group_id"] == "100:revolver"
+    for copy in revolver["containers"]:
+        assert len(copy["songs"]) == copy["track_count"]
+        assert all(
+            song["title"] and song["number"] == 3 and song["duration_ms"] == 187000
+            for song in copy["songs"]
+        )
     assert (revolver["status"], revolver["primary_rating_key"]) == ("consolidate", "201")
     assert revolver["duplicate_rating_keys"] == ["202", "203"]
     assert revolver["agent_identity"] == "agent_match_with_unmatched"
@@ -506,6 +514,20 @@ def test_execute_merges_verifies_and_journals_each_group(tmp_path: Path) -> None
     assert result["media_files_changed"] is False and result["undo"]["available"] is False
 
 
+def test_a_song_changed_since_the_comparison_stops_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, plex, _ = _library(tmp_path)
+    preview = service.preview_plex_album_consolidation(["100:revolver"])
+    read = plex._track_item
+    monkeypatch.setattr(plex, "_track_item", lambda key: {**read(key), "title": "Different"})
+    with pytest.raises(ValueError, match="changed since the preview"):
+        service.execute_plex_album_consolidation(
+            ["100:revolver"], confirmation_id=preview["confirmation_id"]
+        )
+    assert not plex.writes()
+
+
 def test_execute_refuses_any_change_since_the_preview(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -617,3 +639,19 @@ def test_a_group_whose_intent_cannot_be_journaled_is_not_merged(
     assert (group["outcome"], group["operation_id"]) == ("failed", None)
     assert "Not journaled, so not merged" in group["message"]
     assert plex.merges == [] and plex.writes() == []
+
+
+def test_whole_album_plan_reports_progress_and_never_confirms_a_stopped_check(
+    tmp_path: Path,
+) -> None:
+    service, _, _ = _library(tmp_path)
+    ids = [f"{i + 500}:other" for i in range(257)]
+    reports = []
+    result = service.preview_plex_album_consolidation(
+        ids, progress=lambda n, total, _: reports.append((n, total))
+    )
+    assert len(result["refused"]) == len(ids)
+    assert any(0 < done < total for done, total in reports)
+    assert reports[-1][0] == reports[-1][1]
+    stopped = service.preview_plex_album_consolidation(ids, is_cancelled=lambda: True)
+    assert stopped["cancelled"] and not stopped.get("confirmation_id")

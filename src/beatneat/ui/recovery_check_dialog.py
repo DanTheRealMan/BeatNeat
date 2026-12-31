@@ -1,6 +1,6 @@
 """Activity's Check and resolve: one recovery entry's files as they are now, and a resolution.
 
-0.8.61. "Transaction recovery needs attention" listed two files without a way to fix
+0.8.61. "Interrupted changes need attention" listed two files without a way to fix
 them. The window banner, Home's Configuration and health, Activity's interrupted-changes banner
 and the journal's recovery list open this dialog. Through the same automation operations as the
 HTTP API, MCP and the terminal (``history.recovery_attention.check``, ``.resolve`` and

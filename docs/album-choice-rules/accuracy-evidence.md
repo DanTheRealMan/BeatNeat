@@ -28,7 +28,7 @@ with MusicBrainz's earliest release of the file's own version.
 | — | `credit_model_full_auto` (`review_only`) | `automatic`: Full Auto writes the performer as artist and the composer field, keeping the file's album, date, genre, producer and publisher. | Full Auto preview |
 | — | `credit_model_work_lookups` (`cached_only`) | `fetch`: at most two lookups per track, at MusicBrainz's one request per second, for recordings of the song the fingerprint names. `off`: only the composer tag, the classical composers and the extra names count. | research |
 | — | `credit_model_length_tolerance_seconds` (`3`, 1-15) | 1-2: strict; only near-identical lengths name the performer. 3-15: looser; tolerates rounding and different masterings, but more performers compete. | research |
-| — | `credit_model_composer_names` (empty) | Comma-separated names (at most 64, each 1-80 characters and named once), read like the built-in classical composers. | research |
+| — | `credit_model_composer_names` (empty) | One name per line (at most 64, each 1-80 characters and named once), read like the built-in classical composers. | research |
 
 **Examples.**
 

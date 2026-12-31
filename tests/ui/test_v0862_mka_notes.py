@@ -158,8 +158,12 @@ def test_the_tool_lists_the_mka_proposals_with_their_reason() -> None:
     assert audit.found == 1 and audit.counts == {"rename": 1, "keep": 3, "unreadable": 1}
     assert "add the same file named .mka" in tool.why(audit.rows[0]).text
     assert audit.rows[0].cells == ("01 Low Tide.webm", "WebM, only audio", ".webm → .mka")
-    assert "taken" in tool.why(audit.rows[1]).text
-    assert "would take the name 03 Twins.mka too" in tool.why(audit.rows[2]).text
+    assert tool.why(audit.rows[1]).text == (
+        "The Library already lists 02 Held.mka. Check that entry before renaming."
+    )
+    assert tool.why(audit.rows[2]).text == (
+        "Another file beside it would take the name 03 Twins.mka too, so both keep their name."
+    )
     assert "2 .webm or .mkv files with video or subtitles keep" in audit.read_note
     assert "1 .webm or .mkv file whose tracks can't be read keeps" in audit.read_note
     preview = tool.preview(service, [audit.rows[0]])

@@ -71,10 +71,12 @@ def test_undo_offers_the_plays_choice_again_after_a_refusal(
     monkeypatch.setattr(review_apply_controller, "confirm_write", confirm)
     with qtbot.capture_exceptions():
         controller.undo_last_file_changes()
+        qtbot.waitUntil(lambda: not controller._last_change.busy, timeout=_WAIT_MS)
         qtbot.waitUntil(lambda: controller.mutation_job.thread is None, timeout=_WAIT_MS)
         assert not seeded.source_path.exists()
         assert "Navidrome" in window.review_page.review_action_status.text()
         controller.undo_last_file_changes()
+        qtbot.waitUntil(lambda: not controller._last_change.busy, timeout=_WAIT_MS)
         qtbot.waitUntil(lambda: controller.mutation_job.thread is None, timeout=_WAIT_MS)
     assert len(asked) == 2 and seeded.source_path.read_bytes() == before
     window.close()

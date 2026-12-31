@@ -39,7 +39,6 @@ from PySide6.QtCore import QElapsedTimer, QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAccessible,
     QAccessibleAnnouncementEvent,
-    QAccessibleEvent,
     QEnterEvent,
     QKeyEvent,
     QPalette,
@@ -103,12 +102,11 @@ class CompletionMessage:
 
 
 def announce(widget: QWidget, text: str) -> None:
-    """Tell assistive technology about a new message (a polite announcement and an alert)."""
+    """Announce once to screen readers. A second Windows alert can ring even for success."""
 
     announcement = QAccessibleAnnouncementEvent(widget, text)
     announcement.setPoliteness(QAccessible.AnnouncementPoliteness.Polite)
     QAccessible.updateAccessibility(announcement)
-    QAccessible.updateAccessibility(QAccessibleEvent(widget, QAccessible.Event.Alert))
 
 
 class Toast(QFrame):

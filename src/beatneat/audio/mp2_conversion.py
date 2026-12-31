@@ -16,8 +16,9 @@ default the tool renames such a file and converts it to .mp3 when it can
   frame), with an ID3v1 tag when the source had one.
 * :func:`verify_conversion` checks the staged file: a run of Layer III frames, a decode without
   errors, the decoded length within :data:`DURATION_TOLERANCE_SECONDS` of the source's (both
-  decoded at the source's sample rate; ffmpeg trims LAME's encoder delay and padding), and the
-  same ID3v2 frames as the source.
+  decoded at the source's sample rate; ffmpeg trims LAME's encoder delay and padding), the same
+  level as the source from moment to moment (``audio/song_level.py``), and the same ID3v2 frames
+  as the source.
 
 Nothing here touches the source; the orchestration (journal, managed recovery, Undo) is
 ``automation/mp2_in_mp3_operations.py``.
@@ -29,11 +30,15 @@ import hashlib
 import subprocess  # nosec B404
 import sys
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
 from threading import Lock
 from typing import Any, Final
+
+from beatneat.audio.decoded_audio import DecodeUnavailableError, decode_audio
+from beatneat.audio.song_level import LOSSY_ROOM, SongLevel, level_fault
 
 SCAN_BYTES: Final = 64 * 1024
 DURATION_TOLERANCE_SECONDS: Final = 0.050
@@ -298,6 +303,8 @@ class Conversion:
     encoder: dict[str, Any]
     source_samples: int
     sample_rate: int
+    # How loud the source is, read while the copy was written.
+    song: SongLevel | None = None
 
 
 class ConversionError(RuntimeError):
@@ -367,7 +374,9 @@ def convert_to_layer3(
         str(staged),
     ]
     try:
-        code, _output, failure = _run(arguments)
+        with ThreadPoolExecutor(1, "mp2-song") as beside:
+            level = beside.submit(_level, ffmpeg, source, facts.channels, facts.sample_rate)
+            code, _output, failure = _run(arguments)
     except (OSError, subprocess.SubprocessError) as error:
         staged.unlink(missing_ok=True)
         raise ConversionError(f"ffmpeg did not run: {error}"[:500], code="encode_failed") from error
@@ -382,7 +391,7 @@ def convert_to_layer3(
         "sample_rate": facts.sample_rate,
         "channels": facts.channels,
     }
-    return Conversion(staged, encoder, samples, facts.sample_rate)
+    return Conversion(staged, encoder, samples, facts.sample_rate, level.result())
 
 
 # -- tags ----------------------------------------------------------------------------------------
@@ -434,13 +443,39 @@ def copy_id3_tags(source: Path, staged: Path) -> dict[str, Any]:
     }
 
 
+def _level(ffmpeg: str, path: Path, channels: int, sample_rate: int) -> SongLevel | None:
+    """How loud a file is from moment to moment. None when it does not decode."""
+
+    level = SongLevel(channels, sample_rate, sample_rate)
+    try:
+        decode_audio(
+            path,
+            ffmpeg=ffmpeg,
+            sample_format="s32le",
+            channels=channels,
+            sample_rate=sample_rate,
+            listener=level.feed,
+            needs_md5=False,
+        )
+    except DecodeUnavailableError:
+        return None
+    return level
+
+
 def verify_conversion(ffmpeg: str, source: Path, conversion: Conversion) -> dict[str, Any]:
     """The staged copy's checks (see the module); ``verified`` is true only when every one
     passed."""
 
     staged = conversion.staged
     facts = mpeg_stream_facts(staged)
-    samples, errors = decoded_samples(ffmpeg, staged, sample_rate=conversion.sample_rate)
+    with ThreadPoolExecutor(1, "mp2-proof") as beside:
+        level = beside.submit(
+            _level, ffmpeg, staged, conversion.encoder["channels"], conversion.sample_rate
+        )
+        samples, errors = decoded_samples(ffmpeg, staged, sample_rate=conversion.sample_rate)
+    song, copy = conversion.song, level.result()
+    both = song is not None and copy is not None
+    fault = level_fault(song, copy, LOSSY_ROOM, bits=None) if song and copy else None
     source_seconds = conversion.source_samples / conversion.sample_rate
     staged_seconds = None if samples is None else samples / conversion.sample_rate
     difference = None if staged_seconds is None else abs(staged_seconds - source_seconds)
@@ -451,6 +486,7 @@ def verify_conversion(ffmpeg: str, source: Path, conversion: Conversion) -> dict
         "decodes_cleanly": samples is not None and not errors,
         "duration_within_tolerance": difference is not None
         and difference <= DURATION_TOLERANCE_SECONDS,
+        "same_level": both and fault is None,
         "tags_equal": source_frames == staged_frames,
     }
     return {
@@ -461,6 +497,7 @@ def verify_conversion(ffmpeg: str, source: Path, conversion: Conversion) -> dict
         "difference_ms": None if difference is None else round(difference * 1000, 1),
         "tolerance_ms": round(DURATION_TOLERANCE_SECONDS * 1000),
         "decode_errors": errors[:300],
+        "level_fault": fault,
         "frames": len(staged_frames),
         "converted": None if facts is None else facts.document(),
     }

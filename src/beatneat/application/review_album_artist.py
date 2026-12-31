@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application.album_spelling import (
+    RULE_OVERRIDE,
+    STEP_RULES,
     LibraryAlbumSpellingCache,
     LibraryAlbumSpellings,
     ReleaseGroupSpellings,
@@ -34,6 +36,7 @@ from beatneat.application.artist_alphabet import preferred_spellings as alphabet
 from beatneat.application.credit_spelling import (
     LibraryArtistSpellings,
     LibrarySpellingCache,
+    chosen_credit,
     converged_credit,
     credit_from_file_name,
     plain_album_artist,
@@ -61,12 +64,23 @@ from beatneat.application.review_rows import (
 from beatneat.application.review_spellings import review_spelling_sources
 from beatneat.application.single_flight import SpellingSource
 from beatneat.db import artist_alphabet as saved_alphabet
-from beatneat.db.artist_name_repository import AuthorityEntry, RecordedArtistSpellings
+from beatneat.db.artist_name_repository import (
+    ArtistNameAuthorityStore,
+    AuthorityEntry,
+    RecordedArtistSpellings,
+)
 from beatneat.db.identification_repository import ArtistAliasIndex, IdentificationWorkRepository
 from beatneat.db.models import IdentificationCandidateModel
 from beatneat.domain.album_title import album_title_key, base_album_title
-from beatneat.domain.artist_credit import primary_artist_credit
-from beatneat.domain.artist_names import PreferredSpellings, artist_spelling_key, clean_spelling
+from beatneat.domain.artist_credit import artist_credit_for_policy, primary_artist_credit
+from beatneat.domain.artist_names import (
+    ChosenSpelling,
+    OwnPicks,
+    PreferredSpellings,
+    artist_spelling_key,
+    chosen_spelling,
+    clean_spelling,
+)
 from beatneat.domain.artist_names import is_multi_valued as is_multi_valued_artist
 from beatneat.domain.curation_rules import preferred_spellings
 from beatneat.domain.identification import (
@@ -85,7 +99,7 @@ if TYPE_CHECKING:
     from beatneat.db.models import InventoryRecordModel
     from beatneat.db.repositories import InventoryRecord
     from beatneat.db.review_queue_values import QueueCandidateValues, QueueInventoryValues
-    from beatneat.db.review_repository import CandidateReleaseContext
+    from beatneat.db.review_repository import CandidateReleaseContext, ReviewDecisionRecord
     from beatneat.domain.review_release_fields import KeptReleaseValues
 
 
@@ -139,6 +153,15 @@ class ReviewAlbumArtistEvidence:
     def recorded_name(self, key: str) -> str | None:
         entry = self.authority_entry(key)
         return None if entry is None else entry.canonical_name
+
+    def own_pick(self, key: str) -> str | None:
+        """0.9.10: the spelling you picked for this identity in Artist names."""
+        entry = self.authority_entry(key)
+        return None if entry is None else entry.own_pick
+
+    def plex_name(self, key: str) -> str | None:
+        entry = self.authority_entry(key)
+        return None if entry is None or entry.is_override else entry.canonical_name
 
     def same_provider_artist(self, left: str, right: str) -> bool:
         first = self.aliases.identity(left)
@@ -275,7 +298,7 @@ class ReviewAlbumArtistRules:
         # 0.7.90 (ruling af): the band's preferred spelling ("98°" for "98 Degrees") first. 0.9.8:
         # then the name in your alphabet (artist_names_alphabet) of the candidate's own artists
         # (``artist_ids``), which ``alphabet`` False leaves out (Full Auto's value without the
-        # conversion).
+        # conversion). 0.9.10: your own pick before both (``chosen_spelling``).
         spellings = (
             self._candidate_spellings(self._preferred_spellings(), artist_ids, value)
             if alphabet
@@ -284,9 +307,9 @@ class ReviewAlbumArtistRules:
         key = (value, current, file_name_credit, alphabet, spellings.alphabet)
         if self._queue_evidence is not None and key in self._projected_artist_spellings:
             return self._projected_artist_spellings[key]
-        preferred = spellings.spelling(value)
-        if preferred is not None:
-            return preferred
+        chosen = self._chosen_spelling(value, spellings)
+        if chosen is not None:
+            return chosen.name
         value = alphabet_credit(value, spellings) if alphabet else value
         result = converged_credit(
             value,
@@ -310,6 +333,14 @@ class ReviewAlbumArtistRules:
         if self._queue_evidence is not None and len(self._projected_artist_spellings) < 32768:
             self._projected_artist_spellings[key] = result
         return result
+
+    def _chosen_spelling(
+        self, value: str | None, spellings: PreferredSpellings
+    ) -> ChosenSpelling | None:
+        """0.9.10: ``credit_spelling.chosen_credit`` with your picks (the queue's evidence, or
+        the authority itself)."""
+
+        return chosen_credit(value, spellings, self._picks())
 
     def _candidate_release_group(self, candidate_id: str) -> str | None:
         """The MusicBrainz release group of one candidate (0.7.91), or None."""
@@ -406,6 +437,7 @@ class ReviewAlbumArtistRules:
                 if settings.album_artist_convergence_spelling == "owner_order"
                 else None
             ),
+            own_pick=self._own_pick,
         )
         if found.album_artist != album_artist:
             _trace_change(
@@ -429,6 +461,24 @@ class ReviewAlbumArtistRules:
             return first is not None and first == evidence.musicbrainz_identity(right)
         return musicbrainz_same_artist(self.session_factory)(left, right)
 
+    def _own_pick(self, value: str, spellings: Sequence[str]) -> tuple[str, str] | None:
+        """0.9.10: the spelling you picked for this act, with its rule; None: you picked none."""
+
+        chosen = chosen_spelling(
+            [key for name in (value, *spellings) if (key := artist_spelling_key(name))],
+            picks=self._picks(),
+            preferred=self._plain_spellings(),
+        )
+        return (chosen.name, RULE_OVERRIDE) if chosen and chosen.step == "own_pick" else None
+
+    def _picks(self) -> OwnPicks:
+        evidence = self._queue_evidence
+        return (
+            ArtistNameAuthorityStore(self.session_factory).own_pick
+            if evidence is None
+            else evidence.own_pick
+        )
+
     def _plain_spellings(self) -> PreferredSpellings:
         """0.9.8: the band's preferred spellings without any name in your alphabet."""
 
@@ -441,19 +491,12 @@ class ReviewAlbumArtistRules:
         keep_billing: bool,
         spellings: PreferredSpellings | None = None,
     ) -> Callable[[str, Sequence[str]], tuple[str, str] | None]:
-        """0.7.97 part A: the preferred spelling order over one act's spellings
-        (``album_spelling.owner_spelling_order``): the preferred spelling, a user override, the
-        release's billing, the recorded Plex name."""
+        """0.7.97 part A: the owner's order over one act's spellings
+        (``album_spelling.owner_spelling_order``): your own pick, the preferred spelling, the name
+        in your alphabet, the release's billing, the recorded Plex name."""
 
         evidence = self._queue_evidence
         if evidence is not None:
-
-            def recorded(key: str, *, override: bool) -> str | None:
-                entry = evidence.authority_entry(key)
-                return (
-                    None if entry is None or entry.is_override != override else entry.canonical_name
-                )
-
             preferred = spellings if spellings is not None else self._plain_spellings()
 
             def choose(value: str, candidates: Sequence[str]) -> tuple[str, str] | None:
@@ -463,9 +506,9 @@ class ReviewAlbumArtistRules:
                 result = owner_order_spelling(
                     value,
                     candidates,
-                    preferred=preferred.spelling,
-                    override=lambda key: recorded(key, override=True),
-                    authority=lambda key: recorded(key, override=False),
+                    preferred=preferred,
+                    override=evidence.own_pick,
+                    authority=evidence.plex_name,
                     release_credit=release_credit,
                     keep_billing=keep_billing,
                 )
@@ -477,7 +520,7 @@ class ReviewAlbumArtistRules:
 
         return owner_spelling_order(
             self.session_factory,
-            preferred=(spellings if spellings is not None else self._plain_spellings()).spelling,
+            preferred=spellings if spellings is not None else self._plain_spellings(),
             release_credit=release_credit,
             keep_billing=keep_billing,
         )
@@ -585,6 +628,43 @@ class ReviewAlbumArtistRules:
         if artist and spellings.from_alphabet(artist):
             return converted
         return written_artist(current_album_artist, plain, converted)
+
+    def artist_reapproval(
+        self, decision: ReviewDecisionRecord, current_artist: str | None
+    ) -> str | None:
+        """0.9.10: why an approval is made again before it is written, or None.
+
+        An approval holds the exact values that are written. One recorded while the band's list
+        came before your own pick (until 0.9.9), or before you picked the spelling, can hold the
+        list's spelling of an artist you spell another way: it is never written so. An artist the
+        file or the proposal itself spells like that was no choice of the list and stays."""
+
+        approved = decision.proposed_artist
+        listed = _preferred_artist_spellings(self._settings().artist_name_preferred_spellings)
+        if (
+            "artist" in (decision.keep_current_text_fields or ())
+            or approved == current_artist
+            or listed.spelling(approved) != approved
+        ):
+            return None
+        chosen = self._chosen_spelling(approved, listed)
+        if chosen is None or chosen.name == approved:
+            return None
+        with self._album_artist_session() as session:
+            candidate = session.get(IdentificationCandidateModel, decision.candidate_id)
+            proposed = None if candidate is None else candidate.artist
+        settings = self._settings()
+        if proposed is not None and approved in (
+            proposed,
+            artist_credit_for_policy(
+                proposed, settings.featured_artist_policy, settings.featured_artist_join_style
+            ),
+        ):
+            return None
+        return (
+            f'This approval says "{approved}", but you picked "{chosen.name}" for this artist in '
+            "Artist names. Undo the approval, then approve the track again."
+        )
 
     def _preferred_spellings(self) -> PreferredSpellings:
         """0.7.90 (ruling af): ``artist_name_preferred_spellings``."""
@@ -817,18 +897,35 @@ class ReviewAlbumArtistRules:
                             artist, current_album_artist, plain, spelled, ids
                         )
                 if trace is not None and album_artist != spelled:
+                    chosen = self._chosen_spelling(album_artist, self._preferred_spellings())
                     _trace_change(
                         trace,
-                        "alphabet (artist_names_alphabet)"
-                        if self._preferred_spellings().from_alphabet(album_artist)
-                        else "preferred_spelling (artist_name_preferred_spellings)"
-                        if self._preferred_spellings().spelling(album_artist) is not None
-                        else "credit_spelling (approved_credit_spelling)",
+                        "credit_spelling (approved_credit_spelling)"
+                        if chosen is None
+                        else STEP_RULES[chosen.step],
                         album_artist,
                         spelled,
                     )
                 album_artist = spelled
         return album_artist, album_locked
+
+    def approval_artist(
+        self,
+        inventory: InventoryRecordModel | QueueInventoryValues,
+        candidate: CandidateRecord | IdentificationCandidateModel | QueueCandidateValues,
+        artist: str | None,
+    ) -> str | None:
+        """0.9.10: ``artist`` in the spelling an approval of ``candidate`` records. Review shows
+        it, and an approval of several tracks records what Review shows."""
+
+        return self._converged_artist_spelling(
+            artist,
+            current=(inventory.album_artist, inventory.artist),
+            file_name_credit=credit_from_file_name(
+                candidate.provider, candidate.artist, Path(inventory.path)
+            ),
+            artist_ids=self._candidate_ids_reader(candidate.id),
+        )
 
     def preview_album_artist_keeps(
         self,
@@ -842,14 +939,8 @@ class ReviewAlbumArtistRules:
         artist: str | None = candidate.artist
         album = candidate.album
         if candidate.provider != WRITTEN_TWIN_PROVIDER:
-            artist = with_file_spelling(inventory.artist, artist, credit=True)
-            artist = self._converged_artist_spelling(
-                artist,
-                current=(inventory.album_artist, inventory.artist),
-                file_name_credit=credit_from_file_name(
-                    candidate.provider, candidate.artist, Path(inventory.path)
-                ),
-                artist_ids=self._candidate_ids_reader(candidate.id),
+            artist = self.approval_artist(
+                inventory, candidate, with_file_spelling(inventory.artist, artist, credit=True)
             )
             album = with_file_spelling(
                 inventory.album, album, plain_punctuation=settings.research_punctuation == "plain"
@@ -1034,6 +1125,19 @@ class ReviewAlbumArtistRules:
                 album_artist = plain
         if kept_release is not None and "album_artist" in kept_release:
             return kept_release["album_artist"], album_locked, None
+        # A new pick can reach the album credit through either artist or album
+        # convergence. It cannot change just half of an already approved credit.
+        if (
+            artist
+            and album_artist
+            and artist != album_artist
+            and not (as_given or lock_artist or lock_album or album_locked)
+            and (key := artist_spelling_key(artist))
+            and key == artist_spelling_key(album_artist)
+            and self._own_pick(artist, ()) is not None
+        ):
+            _trace_change(trace, "approved_artist", album_artist, artist)
+            album_artist = artist
         convergence: dict[str, Any] | None = None
         steps = [step for step in trace or () if step.get("from") != step.get("to")]
         if steps and metadata_values_differ(approved, album_artist):

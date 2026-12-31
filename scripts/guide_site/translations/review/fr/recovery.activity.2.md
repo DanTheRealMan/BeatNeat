@@ -2,7 +2,7 @@ Chaque ligne propose les actions qui lui correspondent.
 
 | Action | Effet |
 |---|---|
-| **Annuler la modification…** (ambre) | Pour une écriture qu’il est encore possible d’annuler, qu’il s’agisse de la dernière application de modifications, du dernier lot, d’une intégration de pochette, d’un renommage, d’un retrait de doublons avec récupération gérée ou d’une écriture effectuée par un outil (noms d’artistes, crédits, identifiants de parution, trames de commentaire, conversion en FLAC, réparation de la dernière trame). BeatNeat demande une seule confirmation, la même que dans Vérification, puis rétablit à l’identique les fichiers et leurs chemins à partir des sauvegardes vérifiées. |
+| **Annuler la modification…** (ambre) | Pour une écriture qu’il est encore possible d’annuler, qu’il s’agisse de la dernière application de modifications, du dernier lot, d’une intégration de pochette, d’un renommage, d’un retrait de doublons vers le dossier de récupération ou d’une écriture effectuée par un outil (noms d’artistes, crédits, identifiants de parution, trames de commentaire, conversion en FLAC, réparation de la dernière trame). BeatNeat demande une seule confirmation, la même que dans Vérification, puis rétablit à l’identique les fichiers et leurs chemins à partir des sauvegardes vérifiées. |
 | **Retirer l’approbation** | Pour les approbations qui n’ont pas encore été appliquées. Les propositions attendent à nouveau votre décision. Aucun fichier ne change. |
 | **Reprendre l’analyse** | Pour une analyse interrompue. Elle reprend à partir des dossiers enregistrés. |
 
@@ -13,17 +13,16 @@ la touche Menu) pour écouter, afficher ou copier les morceaux. Les commandes
 
 Cliquez sur une ligne ou sur sa flèche, ou appuyez sur `Space` quand la flèche est sélectionnée.
 Pour chaque morceau, vous voyez son titre, ce que l’écriture a remplacé et le dossier dans lequel
-il a été déplacé ou le nom qu’il a reçu. En dessous, **Journal : N étapes vérifiées** permet
-d’afficher ou de masquer le détail des étapes de la modification et **Ouvrir tout le journal**
-donne accès au journal complet.
+il a été déplacé ou le nom qu’il a reçu. En dessous, **Étapes : N étapes vérifiées** énumère
+les étapes de la modification et **Ouvrir tout le journal** donne accès au journal complet.
 
-L’option **Toujours afficher le journal**, à côté de la ligne d’état sous la liste, permet
-d’ouvrir le journal de chaque ligne en même temps que celle-ci.
+L’option **Toujours afficher chaque étape**, à côté de la ligne d’état sous la liste, affiche
+les étapes de chaque ligne en même temps que celle-ci.
 
 - Si l’option est activée, chaque ligne que vous ouvrez affiche immédiatement ses étapes
   vérifiées. Les lignes déjà ouvertes affichent aussi les leurs.
-- Si elle est désactivée (par défaut), vous devez déplier le journal pour le consulter.
-  Les journaux que vous avez dépliés restent ouverts.
+- Si elle est désactivée (par défaut), les étapes restent repliées.
+  Celles que vous avez dépliées restent ouvertes.
 - BeatNeat mémorise ce choix comme il mémorise la largeur des colonnes des tableaux.
   Ce choix relève de l’état de l’interface. Il ne fait pas partie des paramètres et les profils
   de paramètres ne le reprennent pas.
@@ -35,7 +34,7 @@ bouton ambre **Annuler pour ce morceau…** (normalisation) ou **Annuler pour ce
 
 - Le bouton déclenche l’annulation proposée dans Outils pour ce seul fichier, après la même
   confirmation unique.
-- Le fichier modifié est placé dans le dossier de récupération géré et l’original reprend sa place.
+- Le fichier modifié est placé dans le dossier de récupération et l’original reprend sa place.
 - Si le traitement d’un fichier a échoué ou si l’application s’est arrêtée en cours d’album,
   aucune annulation n’est proposée ici pour ce fichier ou cet album. BeatNeat régularise la
   situation de l’album au prochain démarrage. Si un fichier a changé depuis, BeatNeat refuse
@@ -52,7 +51,7 @@ occupe une seule ligne, par exemple *250 morceaux raccourcis*.
   Après avoir annulé le raccourcissement de trois morceaux, vous voyez dans la ligne
   *Morceaux raccourcis : 247 sur 250 · Annulations : 3*.
 - Si le traitement d’un morceau est inachevé, son nom apparaît en premier, avec la raison et
-  l’emplacement de l’original dans votre dossier de sauvegarde.
+  l’emplacement de l’original dans votre dossier de récupération.
 - **Rechercher dans l’activité** retrouve la ligne à partir du nom ou du dossier de n’importe
   quel morceau de la liste.
 - Si vous avez mis l’opération en pause puis l’avez reprise, chaque partie occupe une ligne.
@@ -80,6 +79,14 @@ Chaque demande de page lit les lignes de cette page et le nombre de résultats d
 récente. Pour changer la taille des pages, utilisez **Lignes par page**. Si vous modifiez le
 filtre ou la recherche, vous revenez à la première page.
 
+Ouvrez une modification pour voir les noms des fichiers, les dossiers et les valeurs enregistrées. Avec **Annuler la modification**, la question présente les changements en sens inverse. Pour un ancien fichier sans valeurs enregistrées, elle indique quel fichier sera restauré. Vous pouvez renoncer avant toute modification.
+
+La recherche couvre aussi les anciennes écritures, les retraits, les pochettes et les changements de nom. Essayez l’ancien ou le nouveau titre, un nom de fichier ou de liste. Les résultats hors de la liste récente sont en lecture seule. Les nouveaux retraits de doublons gardent les noms des morceaux, artistes et albums avec les chemins, même si les fichiers quittent la bibliothèque. Pour un ancien retrait, essayez le nom du fichier ou du dossier.
+
+Si la copie conservée est aussi enregistrée, vous pouvez rechercher son chemin. **Dans la bibliothèque à présent** affiche le titre ou l’artiste actuellement associé à ce chemin. Ces données peuvent changer après un retrait. Seul le retrait enregistré identifie les fichiers concernés.
+
+**Annulé plus tard** indique une modification qui a été annulée par la suite. Même si vous interrompez **Synchroniser avec Plex**, certaines modifications peuvent déjà avoir été envoyées. Vérifiez la dernière réponse avant tout nouvel envoi.
+
 **Tout le journal** contient les entrées plus anciennes. Si vous ouvrez une ligne depuis Accueil
 ou la barre d’activité, Activité affiche tout et ouvre la page de cette ligne si elle figure
 dans l’activité récente.
@@ -89,11 +96,11 @@ modification, un bandeau en haut de la page vous l’indique en clair (« 1 mod
 interrompue. Vous devez décider de la suite. »). Il donne le nom du fichier ou, s’il y en a
 plusieurs, jusqu’à trois noms, et propose les options de récupération suivantes.
 
-- **Vérifier et régulariser** met l’inventaire à jour pour chaque élément dont BeatNeat peut
+- **Contrôler et régulariser** met l’inventaire à jour pour chaque élément dont BeatNeat peut
   établir l’état. BeatNeat vérifie chaque fichier et consigne que la modification est terminée
   ou que l’original n’a jamais été remplacé. Il n’écrit jamais dans un fichier multimédia.
-- **Vérifier et résoudre** montre l’état actuel de chaque fichier concerné et vous permet de
-  trancher les cas que BeatNeat ne peut pas établir avec certitude (voir [Vérifier et résoudre](#check-and-resolve)).
+- **Contrôler et résoudre** montre l’état actuel de chaque fichier concerné et vous permet de
+  trancher les cas que BeatNeat ne peut pas établir avec certitude (voir [Contrôler et résoudre](#check-and-resolve)).
 - **Ouvrir dans Vérification** ouvre les fichiers concernés dans Vérification pour que vous
   preniez une nouvelle décision.
 - **Détails** ouvre la liste des éléments à récupérer (voir [Récupération](#recovery-attention)).

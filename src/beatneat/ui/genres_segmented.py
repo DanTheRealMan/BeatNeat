@@ -4,14 +4,30 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFocusEvent
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QWidget
 
+from beatneat.ui.focus_order import leave_arrows_to_page, one_tab_stop
 from beatneat.ui.segment_width import keep_room_for_checked_words
 
 
+class _OwnStop(QPushButton):
+    """A choice that Tab reaches whether it holds or not. Qt takes the Tab stop from the others of
+    a group as soon as one of them has the focus."""
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        group = self.group()
+        for button in () if group is None else group.buttons():
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+
 class Segmented(QWidget):
-    """A row of exclusive choices drawn as one control (Counts | Share, Families | Styles)."""
+    """A row of exclusive choices drawn as one control (Counts | Share, Families | Styles).
+
+    ``arrows_choose=False`` is for a choice that is a decision (Keep | Remove): no arrow key makes
+    it, Tab reaches each part, and Space or a click chooses."""
 
     changed = Signal(str)
 
@@ -21,8 +37,11 @@ class Segmented(QWidget):
         label: str,
         choices: Sequence[tuple[str, str]] = (),
         parent: QWidget | None = None,
+        *,
+        arrows_choose: bool = True,
     ) -> None:
         super().__init__(parent)
+        self._arrows_choose = arrows_choose
         self.setObjectName("genresSegmented")
         self.setProperty("segmentName", name)
         self.setAccessibleName(label)
@@ -32,6 +51,8 @@ class Segmented(QWidget):
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._group.idClicked.connect(self._clicked)
+        if arrows_choose:  # Tab reaches the choice that holds, also after the page changed it
+            self._group.buttonToggled.connect(lambda _b, _on: one_tab_stop(self._group.buttons()))
         self._values: list[str] = []
         self.set_choices(choices)
 
@@ -47,9 +68,12 @@ class Segmented(QWidget):
             button.deleteLater()
         self._values = [value for value, _text in choices]
         for index, (value, text) in enumerate(choices):
-            button = QPushButton(text)
+            button = QPushButton(text) if self._arrows_choose else _OwnStop(text)
+            if not self._arrows_choose:
+                leave_arrows_to_page(button)
             button.setObjectName(f"{self.property('segmentName')}_{value}")
             button.setCheckable(True)
+            button.setAutoExclusive(True)  # to a screen reader: one of these, not a tick box
             button.setProperty(
                 "position",
                 "only"

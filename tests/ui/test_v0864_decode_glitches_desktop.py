@@ -33,8 +33,11 @@ def test_home_counts_glitches_apart_from_the_failures() -> None:
     assert failed.state == "damaged" and failed.count == 12
     assert failed.detail.endswith("2 play with glitches")
     assert decode_item(None, checked=True).state == "ok"
-    good = decode_item(None, checked=True, verified=1_000, in_scope=1_200)
-    assert good.detail == "No files failed the full decode check · 1,000 of 1,200 files verified"
+    part = decode_item(None, checked=True, verified=1_000, in_scope=1_200)
+    assert part.state == "unknown" and part.detail == "1,000 of 1,200 files verified"
+    good = decode_item(None, checked=True, verified=1_200, in_scope=1_200)
+    assert good.state == "ok"
+    assert good.detail == "No files failed the full decode check · 1,200 of 1,200 files verified"
     health = HealthDecode(glitches=3, checked=True)
     assert health.line is None and health.glitch_line == "3 files play with glitches"
     assert HealthDecode().glitch_line is None

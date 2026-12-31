@@ -7,8 +7,11 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 from tests.unit.db.test_newer_library import NOTICE, stamp
 
+from beatneat import cli
 from beatneat.application.startup_progress import StartupStep
+from beatneat.automation.service import AutomationService
 from beatneat.db.engine import create_database
+from beatneat.db.interrupted_upgrade import InterruptedUpgradeError
 from beatneat.platform_paths import AppPaths
 from beatneat.ui import app
 
@@ -56,3 +59,24 @@ def test_newer_library_offers_going_back_and_damage_keeps_its_own_message(
     assert len(links) == 1
     assert shown[-1] == "Check the log for details and retry when the problem has been resolved."
     store.record_exception.assert_called_once()
+
+
+def test_an_unfinished_update_that_is_in_doubt_names_the_backup(tmp_path, monkeypatch, capsys):
+    backup = tmp_path / "inventory-before-upgrade-1.sqlite3"
+    refused = InterruptedUpgradeError(backup)
+    presenter = Mock(failed_step=StartupStep.MIGRATIONS)
+    presenter.failure.return_value = False
+    store = Mock(report_path=tmp_path / "absent")
+    monkeypatch.setattr(app, "diagnostic_event", lambda *_args, **_kw: None)
+    paths = AppPaths.from_base(tmp_path)
+    assert not app._handle_startup_failure(presenter, store, paths, refused, safe_mode=False)
+    assert presenter.failure.call_args.args == (str(refused),)
+    store.record_exception.assert_called_once()
+
+    def refuse(*_args, **_kw):
+        raise refused
+
+    monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda cls: paths))
+    monkeypatch.setattr(AutomationService, "open", refuse)
+    assert cli.main(["automation", "status"]) == 2
+    assert f"Go back with the backup from before the update: {backup}" in capsys.readouterr().err

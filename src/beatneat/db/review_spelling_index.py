@@ -43,16 +43,21 @@ class SpellingIndex:
         expression = f"{self.function}({self.column}), " + ", ".join(self.values)
         return f"CREATE INDEX {self.name} ON inventory_records ({expression}) WHERE {_LIVE}"
 
-    def grouped_sql(self, *, indexed: bool = True) -> str:
+    def grouped_sql(self, *, indexed: bool = True, library: str = "1") -> str:
+        """``library``: which rows vote (``inventory_scope.library_sql``)."""
+
         access = f"INDEXED BY {self.name}" if indexed else "NOT INDEXED"
         columns = ", ".join(self.values)
         # Only the fixed schema descriptors below supply SQL identifiers. The key is bound.
         return (
             f"SELECT {columns}, COUNT(*) FROM inventory_records {access} "  # nosec B608
-            f"WHERE {_LIVE} AND {self.function}({self.column}) = :key GROUP BY {columns}"
+            f"WHERE {_LIVE} AND {self.function}({self.column}) = :key AND {library} "
+            f"GROUP BY {columns}"
         )
 
-    def grouped_keys_sql(self) -> str:
+    def grouped_keys_sql(self, library: str = "1") -> str:
+        """``library`` as above, for the rows ``item``."""
+
         columns = ", ".join(f"item.{column}" for column in self.values)
         # These SQL identifiers come from this module; requested keys are parameters.
         return (
@@ -60,7 +65,7 @@ class SpellingIndex:
             "FROM json_each(:keys) AS wanted "
             f"CROSS JOIN inventory_records AS item INDEXED BY {self.name} "
             f"ON {self.function}(item.{self.column}) = wanted.value "
-            f"WHERE {_LIVE} GROUP BY wanted.value, {columns}"
+            f"WHERE {_LIVE} AND {library} GROUP BY wanted.value, {columns}"
         )
 
     def whole_grouping_sql(self, *, indexed: bool) -> str:

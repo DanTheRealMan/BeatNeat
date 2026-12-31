@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Protocol, cast
 
 from PySide6.QtWidgets import QFormLayout, QWidget
 
 from beatneat.config import UserSettings
+from beatneat.ui.exact_values import ShownValues
 
 
 class SettingsGroupForm(Protocol):
@@ -68,6 +69,7 @@ class DeferredEditorForm:
     search_terms: Mapping[str, tuple[str, ...]] | None = None
     displays: tuple[DeferredDisplayRow, ...] = ()
     editors: SettingsGroupForm | None = None
+    shown: ShownValues = field(default_factory=ShownValues)
 
 
 class DeferredSettingsGroup:
@@ -98,12 +100,21 @@ class DeferredSettingsGroup:
         editors = source.factory(self._settings)
         editors.add_rows(form)
         source.editors = editors
+        self._shows_stored(source)
+
+    def _shows_stored(self, source: DeferredEditorForm) -> None:
+        """0.9.10: an editor nobody touched gives back exactly the stored value."""
+
+        if source.editors is not None:
+            settings = self._settings
+            source.shown.show(lambda name: getattr(settings, name), source.editors.values())
 
     def set_values(self, settings: UserSettings) -> None:
         self._settings = settings
         for source in self._forms:
             if source.editors is not None:
                 source.editors.set_values(settings)
+                self._shows_stored(source)
 
     def values(self) -> Mapping[str, Any]:
         values: dict[str, Any] = {}
@@ -111,7 +122,7 @@ class DeferredSettingsGroup:
             if source.editors is None:
                 values.update((field, getattr(self._settings, field)) for field in source.fields)
             else:
-                values.update(source.editors.values())
+                values.update(source.shown.exact(source.editors.values()))
         return values
 
     def built_editors(self) -> tuple[SettingsGroupForm, ...]:

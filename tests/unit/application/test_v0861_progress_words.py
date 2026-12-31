@@ -55,7 +55,7 @@ def test_a_steady_rate_gives_what_is_left_divided_by_the_rate() -> None:
     # 100 items in 100 s, 900 left: 900 s.
     assert eta == pytest.approx(900.0)
     assert job_line(progress, now=NOW) == (
-        "100 of 1,000 files done · 10% · about 15 min left · done around 14:15"
+        "100 of 1,000 files done · 10% · about 15 min left · done around 14:15 · 2 min elapsed"
     )
 
 
@@ -64,10 +64,13 @@ def test_it_says_estimating_until_about_3_percent_or_20_items() -> None:
     clock = Clock()
     progress = ScopeProgress(clock=clock)
     progress.start(10_000)
-    clock.now += 120
+    clock.now += 2
+    assert f"· {ESTIMATING_TEXT} · 2 seconds elapsed" in job_line(progress, now=NOW)
+    clock.now += 118
     progress.advance(19)  # 0.19 % and 19 items, two minutes in: still estimating
     assert progress.eta_seconds() is None
-    assert job_line(progress, now=NOW).endswith(f"· {ESTIMATING_TEXT}")
+    # After the initial grace period the line reports elapsed time without guessing.
+    assert job_line(progress, now=NOW) == "19 of 10,000 files done · 0% · 2 min elapsed"
     clock.now += 5
     progress.advance(20)
     assert progress.eta_seconds() is not None

@@ -27,17 +27,24 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 from uuid import uuid4
 
-from beatneat.application.artist_names import ArtistNameModel, read_alias_graph
+from beatneat.application.artist_names import (
+    ArtistNameModel,
+    IdentityAnalysis,
+    count_library_songs,
+    read_alias_graph,
+)
+from beatneat.application.check_steps import CheckStep, CheckSteps
 from beatneat.application.home_overview import plural
+from beatneat.application.library_artist_tracks import artist_tracks
 from beatneat.application.plex_artist_audit import (
     ArtistCatalog,
     AuditResult,
@@ -65,7 +72,12 @@ from beatneat.db.plex_artist_repair_repository import (
 )
 from beatneat.db.repositories import normalize_path
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
-from beatneat.domain.artist_names import PlexArtistItem, artist_spelling_key
+from beatneat.domain.artist_names import (
+    PlexArtistItem,
+    artist_spelling_key,
+    loose_spelling_key,
+)
+from beatneat.domain.near_names import NameWords, NearNames, TypedName
 from beatneat.domain.plex_artist_merge import MERGE_UNDO_NOTE, MergeSettings
 from beatneat.domain.plex_artist_repair import (
     ATTENTION_CLASSES,
@@ -84,6 +96,7 @@ from beatneat.domain.plex_artist_repair import (
     stale_sort_title,
 )
 
+from .artist_name_operations import MODEL_STEPS
 from .serialization import jsonable
 
 if TYPE_CHECKING:
@@ -99,10 +112,11 @@ _RATING_KEY: Final = re.compile(r"\A[0-9A-Za-z_-]{1,128}\Z")
 _OPERATION_ID: Final = re.compile(r"\A[0-9a-f]{32}\Z")
 
 UNDO_NOTE: Final = (
-    "Undo a Plex artist repair to restore the earlier title, sort title and locks. When a "
-    "repair removed an agent match, Undo matches the item to that ID again. An item whose "
-    "title changed since the repair needs review. Re-filed tracks are left where their "
-    "tags place them, with their prior album and artist rating keys in the journal."
+    "Undo puts the earlier title, sort title and locks back. When a repair "
+    "removed the match with an artist, Undo matches the item to that "
+    "artist again. An item whose title changed since then needs a look "
+    "first. Tracks that moved to another artist stay where their tags "
+    "place them."
 )
 PLEX_EFFECTS: Final[dict[str, str]] = {
     "retitle": (
@@ -123,6 +137,14 @@ PLEX_EFFECTS: Final[dict[str, str]] = {
     ),
     "library_preferences": "No library-wide Plex preference is read or changed.",
 }
+# 0.9.10: the reads of one check, by their share of its time on a large library: the artist-name
+# model's, then every track Plex lists, their files' tags, and the comparison.
+CHECK_STEPS: Final = (
+    *MODEL_STEPS,
+    CheckStep("tracks", 40, "Reading which tracks Plex lists under each artist"),
+    CheckStep("tags", 5, "Reading the tags of these files"),
+    CheckStep("compare", 14, "Comparing Plex's artists with the tags"),
+)
 CLASSES_EXPLAINED: Final[dict[str, str]] = dict(CLASS_MESSAGES)
 
 # (database, server, library) -> (expiry, catalog); the track catalog behind paged audits.
@@ -146,6 +168,36 @@ class _Snapshot:
     sources: dict[str, Any]
     # 0.9.9: when the artist items were listed (Unix time): newer ones are not in the catalog.
     listed_at: float
+    model: ArtistNameModel
+    # 0.9.10: the items in their order with the names a search finds them by, made at the first
+    # question: a check of two hundred typed names asks for each of them.
+    searched: list[tuple[ItemAnalysis, NameWords]] = field(default_factory=list)
+    near: NearNames | None = None
+    known: dict[str, str] = field(default_factory=dict)
+
+    def items(self) -> list[tuple[ItemAnalysis, NameWords]]:
+        if not self.searched:
+            self.searched = [
+                (analysis, NameWords.of(_names_of(analysis))) for analysis in self.result.ordered()
+            ]
+        return self.searched
+
+    def near_names(self, name: str) -> tuple[str, ...]:
+        """The artists of Plex whose names look most like this one."""
+
+        if self.near is None:
+            self.near = NearNames(artist.title for artist in self.catalog.artists)
+        return self.near.of(name)
+
+    def in_library(self, name: str) -> IdentityAnalysis | None:
+        """The artist of your library that a typed name means, accents or not."""
+
+        identities = self.model.identities
+        if (found := identities.get(self.model.preferred.key(name))) is not None:
+            return found
+        if not self.known:
+            self.known = {loose_spelling_key(key): key for key in identities}
+        return identities.get(self.known.get(loose_spelling_key(name), ""))
 
 
 class _StepNotConfirmed(RuntimeError):
@@ -179,10 +231,20 @@ class PlexArtistRepairOperations:
         progress: Callable[[int, int | None, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[_Snapshot, bool]:
-        """Every item's analysis (cached ten minutes with the artist-name model it used)."""
+        """Every item's analysis (cached ten minutes with the artist-name model it used).
 
+        0.9.10: ``progress`` gets the position of the whole check in the library's songs, and
+        what it reads; a cancelled check raises ``CheckStopped`` within a moment and keeps
+        nothing."""
+
+        steps = CheckSteps(
+            CHECK_STEPS,
+            report=progress,
+            is_cancelled=is_cancelled,
+            songs=0 if progress is None else count_library_songs(self._service.session_factory),
+        )
         model, model_sources, _model_cached = self._service._artist_names().model(
-            refresh=refresh, require_plex=True, is_cancelled=is_cancelled
+            refresh=refresh, require_plex=True, steps=steps
         )
         database = os.path.normcase(str(self._service.paths.database_path))
         catalog_key = (database, str(settings.plex_server_url), str(settings.plex_library_key))
@@ -212,30 +274,40 @@ class PlexArtistRepairOperations:
             catalog = cached_catalog[1]
             catalog_cached = True
         else:
+            steps.begin("tracks")
+            # Plex doesn't say beforehand how many tracks it has: about the library's songs.
+            expected = max(steps.songs, len(model.library.rows))
             try:
                 catalog = read_artist_catalog(
                     client,
                     str(settings.plex_library_key),
                     model.plex_items,
                     is_cancelled=is_cancelled,
-                    progress=progress,
+                    progress=lambda done, _total, _phase: steps.at(done, expected),
                 )
             except PlexIntegrationError as exc:
                 raise ValueError(str(exc) or type(exc).__name__) from exc
             catalog_cached = False
         snapshot = self._analyse(
-            model, catalog, mapper, planned, model_sources, catalog_cached, merging=merging
+            model,
+            catalog,
+            mapper,
+            planned,
+            model_sources,
+            catalog_cached,
+            merging=merging,
+            steps=steps,
         )
-        if is_cancelled is None or not is_cancelled():
-            with _CACHE_LOCK:
-                _CATALOG_CACHE.clear()
-                _CATALOG_CACHE[catalog_key] = (time.monotonic() + _CACHE_SECONDS, catalog)
-                _SNAPSHOT_CACHE.clear()
-                _SNAPSHOT_CACHE[snapshot_key] = (
-                    time.monotonic() + _CACHE_SECONDS,
-                    model.built_at,
-                    snapshot,
-                )
+        steps.stop_if_cancelled()
+        with _CACHE_LOCK:
+            _CATALOG_CACHE.clear()
+            _CATALOG_CACHE[catalog_key] = (time.monotonic() + _CACHE_SECONDS, catalog)
+            _SNAPSHOT_CACHE.clear()
+            _SNAPSHOT_CACHE[snapshot_key] = (
+                time.monotonic() + _CACHE_SECONDS,
+                model.built_at,
+                snapshot,
+            )
         return snapshot, False
 
     def _analyse(
@@ -248,13 +320,17 @@ class PlexArtistRepairOperations:
         catalog_cached: bool,
         *,
         merging: MergeSettings | None = None,
+        steps: CheckSteps,
     ) -> _Snapshot:
         started = time.monotonic()
+        steps.begin("tags")
         inventory = read_inventory_index(
             self._service.session_factory,
             va_authority=self._service._settings().plex_various_artists_tag_authority,
+            steps=steps,
         )
-        aliases = read_alias_graph(self._service.session_factory)
+        steps.begin("compare")
+        aliases = read_alias_graph(self._service.session_factory, steps=steps)
         resolver = IdentityResolver(model, aliases)
         result = audit_catalog(
             catalog,
@@ -264,6 +340,7 @@ class PlexArtistRepairOperations:
             settings=planned,
             merge=merging,
             stale_sorts=self._sort_followups(),
+            steps=steps,
         )
         sources = {
             "plex": {
@@ -293,6 +370,7 @@ class PlexArtistRepairOperations:
             resolver=resolver,
             sources=sources,
             listed_at=model.built_at,
+            model=model,
         )
 
     # -- audit ----------------------------------------------------------------------------------
@@ -318,6 +396,7 @@ class PlexArtistRepairOperations:
             raise ValueError(f"Plex artist audit pages hold 1-{MAX_AUDIT_LIMIT} items.")
         keys = _rating_keys(rating_keys, maximum=1_000) if rating_keys else None
         needle = " ".join((query or "").split()).casefold() or None
+        typed = None if needle is None else TypedName.of(needle)
         if needle is not None and len(needle) > 200:
             raise ValueError("query holds at most 200 characters.")
         started = time.monotonic()
@@ -328,13 +407,13 @@ class PlexArtistRepairOperations:
         wanted = set(keys) if keys is not None else None
         selected = [
             analysis
-            for analysis in snapshot.result.ordered()
+            for analysis, names in snapshot.items()
             if (
                 (wanted is not None and analysis.facts.rating_key in wanted)
                 or (wanted is None and analysis.item_class in selected_classes)
             )
             and (not repairable_only or analysis.plan.repairable)
-            and (needle is None or _matches(analysis, needle))
+            and (typed is None or names.has(typed))
         ]
         page = selected[offset : offset + limit]
         report_document = self._write_report(selected, snapshot) if report else None
@@ -372,6 +451,33 @@ class PlexArtistRepairOperations:
             "read_only": True,
             "next_action": _PREVIEW_ACTION if any(item["repairable"] for item in items) else None,
         }
+
+    def names_not_found(
+        self, names: Sequence[str], *, is_cancelled: Callable[[], bool] | None = None
+    ) -> list[dict[str, Any]]:
+        """0.9.10: what else is known of typed names that no artist item has: the artists of Plex
+        whose names look most like each (``near``), your tracks of an album artist by that name
+        (``paths``), and how many more name them on albums of other artists (``elsewhere``).
+
+        For the check that was just made: it reads Plex no second time."""
+
+        settings, client, mapper = self._context()
+        snapshot, _cached = self._snapshot(
+            settings, client, mapper, refresh=False, is_cancelled=is_cancelled
+        )
+        found = []
+        for name in names:
+            if is_cancelled is not None and is_cancelled():
+                break
+            artist = snapshot.in_library(name)
+            own, elsewhere = (
+                ([], 0)
+                if artist is None
+                else artist_tracks(snapshot.model.library, artist.field_counts)
+            )
+            near = snapshot.near_names(name)
+            found.append({"name": name, "near": near, "paths": own, "elsewhere": elsewhere})
+        return found
 
     def items_now(
         self, rating_keys: Sequence[str], *, is_cancelled: Callable[[], bool] | None = None
@@ -974,6 +1080,7 @@ class PlexArtistRepairOperations:
             "title_sort_locked_before": bool(before.get("title_sort_locked")),
             "title_after": title,
             "title_sort_after": step.title_sort,
+            "verify_unchanged_sort": step.title_sort is None,
             "lock": step.lock,
         }
         store.append(
@@ -1087,7 +1194,7 @@ class PlexArtistRepairOperations:
         if retitle is not None:
             title_ok = item is not None and item.title == retitle.title
             lock_ok = item is not None and item.title_locked == retitle.lock
-            sort_ok, sort_omitted = _sort_title_shown(item, retitle.title_sort, lock=retitle.lock)
+            sort_ok, sort_omitted = _sort_as_planned(item, retitle, entry["before"])
             findings |= {
                 "title_set": title_ok,
                 "title_lock_set": lock_ok,
@@ -1224,25 +1331,35 @@ class PlexArtistRepairOperations:
             }
         if current is None:
             return outcome | {"outcome": "failed", "message": "Plex no longer lists the item."}
-        # A retried Undo (after UNDO_FAILED) may find the title already put back.
+        before = operation.before
+        if current.rating_key != key:
+            return outcome | {"outcome": "refused", "message": "Plex returned another artist."}
+        # Removing a match can itself change the fields, even if the next step failed.
+        after = unmatch.get("after") if unmatch is not None else before
+        if not isinstance(after, dict) or after.get("rating_key") != key or "guid" not in after:
+            return outcome | {"outcome": "refused", **_artist_difference(current, ["guid"])}
+        repaired = dict(after)
+        if retitle is not None:
+            sort = retitle.get("title_sort_after")
+            repaired.update(
+                title=retitle.get("title_after"),
+                title_locked=retitle.get("lock"),
+                title_sort=sort if sort is not None else before.get("title_sort"),
+                title_sort_locked=(
+                    retitle.get("lock") if sort is not None else before.get("title_sort_locked")
+                ),
+            )
+        # After the first Undo step the original titles and locks must accompany the
+        # *repaired* match. Only a failed Undo can resume at that point.
+        halfway = before | {"guid": after["guid"]}
         title_restored = (
             retitle is not None
             and operation.state == "UNDO_FAILED"
-            and current.title == retitle.get("title_before")
-            and current.title_locked == bool(retitle.get("title_locked_before"))
+            and not _artist_changes(current, halfway)
         )
-        if (
-            retitle is not None
-            and not title_restored
-            and current.title != retitle.get("title_after")
-        ):
-            return outcome | {
-                "outcome": "refused",
-                "message": (
-                    f"The title changed since the repair ({current.title!r}, not "
-                    f"{retitle.get('title_after')!r}); nothing was undone."
-                ),
-            }
+        changed = _artist_changes(current, repaired, hidden_sort=retitle is not None)
+        if changed and not title_restored:
+            return outcome | {"outcome": "refused", **_artist_difference(current, changed)}
         store.append(
             operation_id=operation.operation_id,
             event_type="UNDO_STARTED",
@@ -1254,27 +1371,28 @@ class PlexArtistRepairOperations:
         actions: list[str] = []
         try:
             if retitle is not None and not title_restored:
-                title_before = str(retitle.get("title_before") or current.title or "")
+                title_before = str(before.get("title") or "")
                 sort_changed = retitle.get("title_sort_after") is not None
                 self._service._run_plex_mutation(
                     client.edit_artist_title,
                     library_key,
                     key,
                     title=title_before,
-                    lock=bool(retitle.get("title_locked_before")),
-                    # 0.7.63: an absent sort title was the previous title (Plex omits a sort
-                    # title equal to the title), so that title is put back as the sort title.
-                    title_sort=(
-                        str(retitle.get("title_sort_before") or title_before)
-                        if sort_changed and (retitle.get("title_sort_before") or title_before)
-                        else None
-                    ),
+                    lock=bool(before.get("title_locked")),
+                    # None omits the field. An explicit empty value clears a sort we set.
+                    title_sort=str(before.get("title_sort") or "") if sort_changed else None,
                     title_sort_lock=(
-                        bool(retitle.get("title_sort_locked_before")) if sort_changed else None
+                        bool(before.get("title_sort_locked")) if sort_changed else None
                     ),
                 )
                 actions.append("title_restored")
             if unmatch is not None and unmatch.get("guid_before"):
+                if actions:
+                    check = next(iter(client.read_artist_details([key])), None)
+                    if check is None or check.rating_key != key or _artist_changes(check, halfway):
+                        from beatneat.ui.messages_tools_plex import PLEX_TOOLS_AGAIN_UNFINISHED
+
+                        raise _StepNotConfirmed(PLEX_TOOLS_AGAIN_UNFINISHED())
                 self._service._run_plex_mutation(
                     client.match_item,
                     key,
@@ -1282,8 +1400,14 @@ class PlexArtistRepairOperations:
                     name=str(unmatch.get("title_before") or current.title or ""),
                 )
                 actions.append("match_restored")
-        except (PlexIntegrationError, ValueError) as exc:
+        except (PlexIntegrationError, ValueError, _StepNotConfirmed) as exc:
             message = str(exc) or type(exc).__name__
+            try:
+                check = next(iter(client.read_artist_details([key])), None)
+            except PlexIntegrationError:
+                retry: dict[str, Any] = {"can_retry": True}
+            else:
+                retry = _artist_retry(check, repaired, halfway if retitle else None, before)
             store.append(
                 operation_id=operation.operation_id,
                 event_type="UNDO_FAILED",
@@ -1295,10 +1419,11 @@ class PlexArtistRepairOperations:
                 "outcome": "failed",
                 "message": message,
                 "actions": actions,
-                "can_retry": True,
+                **retry,
             }
         findings: dict[str, Any] = {}
         restored = False
+        latest: PlexArtistDetails | None = None
         for delay in type(self).verify_delays_seconds:
             if delay > 0:
                 time.sleep(delay)
@@ -1308,30 +1433,21 @@ class PlexArtistRepairOperations:
                 findings = {"error": str(exc)}
                 continue
             findings = {"item": latest.document() if latest else None}
-            title_ok = retitle is None or (
-                latest is not None and latest.title == retitle.get("title_before")
-            )
-            lock_ok = retitle is None or (
-                latest is not None
-                and latest.title_locked == bool(retitle.get("title_locked_before"))
-            )
-            match_ok = unmatch is None or (
-                latest is not None and latest.guid == unmatch.get("guid_before")
-            )
-            sort_ok = True
-            if retitle is not None and retitle.get("title_sort_after") is not None:
-                sort_ok, _omitted = _sort_title_shown(
-                    latest,
-                    str(retitle.get("title_sort_before") or retitle.get("title_before") or ""),
-                    lock=bool(retitle.get("title_sort_locked_before")),
-                )
+            if latest is None or latest.rating_key != key:
+                continue
+            title_ok = latest.title == before.get("title")
+            lock_ok = latest.title_locked == before.get("title_locked")
+            match_ok = latest.guid == before.get("guid")
+            sort_ok = latest.title_sort == before.get("title_sort")
+            sort_lock_ok = latest.title_sort_locked == before.get("title_sort_locked")
             findings |= {
                 "title_restored": title_ok,
                 "lock_restored": lock_ok,
                 "match_restored": match_ok,
                 "sort_title_restored": sort_ok,
+                "sort_lock_restored": sort_lock_ok,
             }
-            restored = title_ok and lock_ok and match_ok and sort_ok
+            restored = title_ok and lock_ok and match_ok and sort_ok and sort_lock_ok
             if restored:
                 break
         store.append(
@@ -1345,10 +1461,16 @@ class PlexArtistRepairOperations:
             ),
             details={"verification": findings, "actions": actions},
         )
+        retry = {}
+        if not restored:
+            retry = (
+                {"can_retry": True}
+                if latest is None and "error" in findings
+                else _artist_retry(latest, repaired, halfway if retitle else None, before)
+            )
         return outcome | {
             "outcome": "undone" if restored else "unverified",
-            # 0.9.9: a second Undo can finish this one (its state is UNDO_FAILED).
-            **({} if restored else {"can_retry": True}),
+            **retry,
             "actions": actions,
             "verification": findings,
             "refiled_tracks_left": _refiled_tracks(operation),
@@ -1386,6 +1508,70 @@ class PlexArtistRepairOperations:
         }
 
 
+_ARTIST_FIELDS = ("guid", "title", "title_locked", "title_sort", "title_sort_locked")
+
+
+def _artist_changes(
+    current: PlexArtistDetails, expected: dict[str, Any], *, hidden_sort: bool = False
+) -> list[str]:
+    fields = current.document()
+    # Plex can omit a sort title equal to the displayed title. Still compare its lock.
+    if hidden_sort and current.title_sort is None and expected.get("title_sort") == current.title:
+        fields["title_sort"] = current.title
+    return [key for key in _ARTIST_FIELDS if key not in expected or fields[key] != expected[key]]
+
+
+def _artist_difference(current: PlexArtistDetails, changed: list[str]) -> dict[str, Any]:
+    item = {"title": current.title or current.rating_key, "changed_fields": changed}
+    return item | {"message": artist_difference(item)}
+
+
+def artist_difference(item: Mapping[str, Any]) -> str:
+    """Render the recorded field names in the caller's language, including after transport."""
+    from beatneat.ui import messages_tools_plex as words
+
+    labels = {
+        "guid": words.PLEX_ARTISTS_MATCH,
+        "title": words.PLEX_ARTISTS_NAME,
+        "title_locked": words.PLEX_ARTISTS_TITLE_LOCK,
+        "title_sort": words.PLEX_ARTISTS_SORT_TITLE,
+        "title_sort_locked": words.PLEX_ARTISTS_SORT_LOCK,
+    }
+    fields = [labels[key]() for key in item.get("changed_fields", ()) if key in labels]
+    if not fields:
+        return ""
+    return words.PLEX_ARTISTS_UNDO_CHECK(artist=item["title"], fields=", ".join(fields))
+
+
+def _artist_retry(
+    current: PlexArtistDetails | None,
+    repaired: dict[str, Any],
+    halfway: dict[str, Any] | None,
+    before: dict[str, Any],
+) -> dict[str, Any]:
+    """A retry has the same two legal starting points as Undo."""
+    if current is None or current.rating_key != repaired.get("rating_key"):
+        return {}
+    if not _artist_changes(current, repaired, hidden_sort=halfway is not None) or (
+        halfway is not None and not _artist_changes(current, halfway)
+    ):
+        return {"can_retry": True}
+    changed = _artist_changes(current, before)
+    return _artist_difference(current, changed) if changed else {}
+
+
+def _sort_as_planned(
+    item: PlexArtistDetails | None, step: RepairStep, before: dict[str, Any]
+) -> tuple[bool, bool]:
+    if step.title_sort is not None:
+        return _sort_title_shown(item, step.title_sort, lock=step.lock)
+    old = before.get("title_sort")
+    if item is None or item.title_sort_locked != before.get("title_sort_locked"):
+        return False, False
+    omitted = item.title_sort is None and old is not None and item.title == old
+    return item.title_sort == old or omitted, omitted
+
+
 def _sort_title_shown(
     item: PlexArtistDetails | None, wanted: str | None, *, lock: bool
 ) -> tuple[bool, bool]:
@@ -1400,7 +1586,7 @@ def _sort_title_shown(
 
     if wanted is None:
         return True, False
-    if item is None:
+    if item is None or item.title_sort_locked != lock:
         return False, False
     if item.title_sort is not None:
         return item.title_sort == wanted, False
@@ -1429,6 +1615,8 @@ def sort_title_followups(
             None,
         )
         if retitle is None or retitle.get("title_sort_after") is not None:
+            continue
+        if operation.state == "VERIFIED" and retitle.get("verify_unchanged_sort"):
             continue
         if retitle.get("title_sort_before") is not None:
             continue
@@ -1516,13 +1704,16 @@ def _rating_keys(values: Sequence[str] | None, *, maximum: int) -> list[str]:
     return ordered
 
 
-def _matches(analysis: ItemAnalysis, needle: str) -> bool:
-    if needle in analysis.facts.title.casefold():
-        return True
-    return any(
-        needle in str(group.identity.canonical or group.identity.key).casefold()
-        for group in analysis.classification.groups
-    )
+def _names_of(analysis: ItemAnalysis) -> list[str]:
+    """What a search finds an artist item by: its title, and the artists its tracks name."""
+
+    return [
+        analysis.facts.title,
+        *(
+            str(group.identity.canonical or group.identity.key)
+            for group in analysis.classification.groups
+        ),
+    ]
 
 
 def _digest(value: object) -> str:
@@ -1537,5 +1728,6 @@ __all__ = [
     "PLEX_EFFECTS",
     "UNDO_NOTE",
     "PlexArtistRepairOperations",
+    "artist_difference",
     "invalidate_plex_artist_cache",
 ]

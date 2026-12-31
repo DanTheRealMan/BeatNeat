@@ -1,7 +1,7 @@
 """A playlist recipe's rules, each as a sentence ("Genre is Rock") that opens for changes (0.9.9).
 
 ``PlaylistRules`` keeps one editor for each rule a recipe can have once (genre branch, key, mood,
-Energy, Valence, decade, BPM, recently fixed) and one for each further field rule. A rule that is
+Energy, Feel, decade, BPM, recently fixed) and one for each further field rule. A rule that is
 not in the recipe has no row. ``rule`` answers what the recipe stores; nothing here reads or
 writes anything.
 """
@@ -46,6 +46,7 @@ from beatneat.domain.plex_playlist_recipe import PlaylistAxisRange
 from beatneat.messages import Message, display_number, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import install_menu_painting, set_action_icon
+from beatneat.ui.exact_values import show_number
 from beatneat.ui.theme_restyle import restyle
 
 type Document = dict[str, Any]
@@ -460,7 +461,9 @@ class PlaylistRules(QWidget):
             plain = words.PLEX_PLAYLISTS_RULE_FIXED(n=self.days.value())
             return plain, html.escape(plain)
         if key == "bpm":
-            low, high = (display_number(field.value(), decimals=1) for field in self.bpm)
+            low, high = (
+                display_number(field.value(), decimals=field.decimals()) for field in self.bpm
+            )
             low, high = low.removesuffix(".0"), high.removesuffix(".0")
             if self.bpm[0].value() and self.bpm[1].value():
                 message = words.PLEX_PLAYLISTS_RULE_RANGE
@@ -520,8 +523,7 @@ class PlaylistRules(QWidget):
         self.rows[key].show()
         self.open_row(self.rows[key], keep=True)
         self._focus(self.rows[key])
-        if key == "recently_fixed":
-            self._edited()
+        self._edited()
 
     def add_field_rule(self, field: PlaylistField) -> None:
         if len(self.field_rows) < MAX_FIELD_RULES:
@@ -569,7 +571,7 @@ class PlaylistRules(QWidget):
     def _clear(self, key: str) -> None:
         if key == "bpm":
             for number in self.bpm:
-                number.setValue(0)
+                show_number(number, 0)
         elif key == "decade":
             self.decade.setCurrentIndex(0)
         elif key == "recently_fixed":
@@ -623,6 +625,55 @@ class PlaylistRules(QWidget):
 
     # What the page gives and takes ----------------------------------------------------------
 
+    @property
+    def incomplete(self) -> str:
+        for key in self.shown:
+            if key in {"bpm", "recently_fixed"}:
+                continue
+            picker = self.decade if key == "decade" else self.pickers[key]
+            if picker.currentData() is None or picker.currentText() != picker.itemText(
+                picker.currentIndex()
+            ):
+                return words.PLAYLIST_CHOOSE(field=_SINGLE[key]().lower())
+        return ""
+
+    def set_counts(self, counts: Mapping[str, dict[str, int]]) -> None:
+        """Offer only values seen in this library. A typed search is never itself a rule."""
+        self._loading = True
+        for key, picker in {**self.pickers, "decade": self.decade}.items():
+            kept = picker.currentData()
+            available = counts.get(key, {})
+            names = {
+                tag_key(str(picker.itemData(i))): (
+                    picker.itemText(i).split(" · ")[0],
+                    picker.itemData(i),
+                )
+                for i in range(1, picker.count())
+            }
+            picker.clear()
+            picker.addItem(words.RECIPE_EDITOR_ANY(), None)
+            for value, count in available.items():
+                label, data = names.get(tag_key(value), (value, value))
+                if key == "decade":
+                    label, data = words.RECIPE_PREVIEW_DECADE(year=value), int(value)
+                picker.addItem(words.PLAYLIST_CHOICE(label=label, count=f"{count:,}"), data)
+            if key in AXES:
+                picker.addItem(words.RECIPE_EDITOR_NUMERIC(), NUMERIC_RANGE)
+            if kept is not None:
+                if key == "decade":
+                    self._choose_decade(kept)
+                else:
+                    self._choose(picker, kept)
+            if not picker.isEditable():
+                picker.setEditable(True)
+                picker.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                picker.currentTextChanged.connect(self._edited)
+                if completer := picker.completer():
+                    completer.setFilterMode(Qt.MatchFlag.MatchContains)
+                    completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._loading = False
+        self._show()
+
     def set_genres(self, names: Iterable[str]) -> None:
         """Offer the genre branches. The recipe may have named its genre before they loaded."""
 
@@ -668,7 +719,7 @@ class PlaylistRules(QWidget):
                     field.setText(str(ranged[bound]))
         self._choose_decade(rule.get("decade"))
         for number, key in zip(self.bpm, ("bpm_min", "bpm_max"), strict=True):
-            number.setValue(float(rule.get(key) or 0))
+            show_number(number, float(rule.get(key) or 0))
         self.days.setValue(rule.get("fixed_days") or 30)
         for key, row in self.rows.items():
             row.set_open(False)

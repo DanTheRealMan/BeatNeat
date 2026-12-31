@@ -64,7 +64,7 @@ class SlotTool:
     apply_text = "Remove copies…"
     undo_text = "Restore…"
     actions = (
-        ToolAction("read", "Show the journal", "Reads the journal.", progress_text="Reading…"),
+        ToolAction("read", "Show earlier changes", "Reads the journal.", progress_text="Reading…"),
         ToolAction(
             "merge",
             "Merge the checked items…",

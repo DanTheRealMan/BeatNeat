@@ -1,6 +1,7 @@
 """Tools renders its draft wording without turning that wording into actions or user data."""
 
 from datetime import UTC, datetime, timedelta
+from itertools import zip_longest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -115,11 +116,11 @@ def test_adapter_controls_and_column_ids_are_independent_of_display(
                 widget = page._filter_widgets[spec.key]
                 assert widget.accessibleName() != spec.label
                 if isinstance(widget, CountChips):
-                    # Each chip has its own hint; the row of chips has none.
-                    for (label, value), note in zip(spec.choices, spec.notes, strict=True):
+                    # Each chip has its own hint, "All" at the end none; nor has the row of chips.
+                    for (label, value), note in zip_longest(spec.choices, spec.notes, fillvalue=""):
                         chip = widget.buttons[value]
                         assert chip.text() != label
-                        assert chip.toolTip() != note
+                        assert chip.toolTip() != note if note else not chip.toolTip()
                         chip.click()
                         assert page.filter_value(spec.key) == value
                     continue

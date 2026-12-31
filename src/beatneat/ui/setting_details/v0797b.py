@@ -245,7 +245,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "Decoded with ffmpeg and encoded as MPEG Layer III with libmp3lame (MP2 "
                 "conversion bitrate), the ID3 tag and cover copied frame for frame, the "
                 "length (within 50 ms) and a clean decode verified; the original goes to "
-                "managed recovery and the conversion can be undone. Without libmp3lame, or "
+                "the recovery folder and the conversion can be undone. Without libmp3lame, or "
                 "when the audio does not decode, the file is renamed to .mp2 instead.",
             ),
             choice(
@@ -274,7 +274,7 @@ DETAILS: dict[str, SettingDetails] = {
             "by file."
         ),
         safety=(
-            "Nothing is ever deleted: the original MP2 stays in managed recovery, an Undo puts "
+            "Nothing is ever deleted: the original MP2 stays in the recovery folder, an Undo puts "
             "it back byte for byte (the MP3 then goes to recovery); a file is never overwritten."
         ),
     ),

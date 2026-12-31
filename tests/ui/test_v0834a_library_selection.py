@@ -193,6 +193,9 @@ def test_select_all_selects_every_filtered_row_without_paging_them_in(
     model.fetchMore()
     assert _selected(window) == list(range(20))
     assert actions.inventory_selection_count() == 30
+    assert window.status_label.text() == "Selected 30 filtered Library tracks"
+    window.library_page.inventory_header.toggled_all.emit(False)
+    assert not window.status_label.text()
 
 
 def test_ctrl_deselects_rows_from_every_row_selection_and_a_click_replaces_it(
@@ -241,6 +244,13 @@ def test_select_all_of_one_page_selects_at_once(qtbot: object, tmp_path: Path) -
     assert _selected(window) == list(range(8))
     assert window.library_actions_controller.every_filtered_row_selected is None
     assert window.status_label.text() == "Selected 8 filtered Library tracks"
+    table = window.library_page.inventory_table
+    table.selectRow(2)
+    assert not window.status_label.text()
+    window.library_page.inventory_header.toggled_all.emit(True)
+    window.status_label.setText("Another message")
+    table.clearSelection()
+    assert window.status_label.text() == "Another message"
 
 
 def test_select_all_keeps_the_gui_thread_free_on_a_large_library(

@@ -109,11 +109,23 @@ class Swap:
 
         return _marked(self.aside, "copied")
 
+    @property
+    def probe(self) -> Path | None:
+        """The second name that ``incoming`` has while its drive is asked for hard links."""
+
+        return None if self.incoming is None else _probe(self.incoming)
+
 
 def _marked(path: Path | None, marker: str) -> Path | None:
     """The hidden name ``path`` with another marker."""
 
     return None if path is None else path.with_name(f"{Path(path.stem).stem}.{marker}{path.suffix}")
+
+
+def _probe(incoming: Path) -> Path:
+    """A name that a later start knows from the journal: a stop can come before it is gone."""
+
+    return incoming.with_name(f"{Path(incoming.stem).stem}.probe{incoming.suffix}")
 
 
 class Looks:
@@ -289,8 +301,9 @@ def require_publication_without_replace(staged: Path) -> None:
 
     if os.name == "nt":
         return  # rename refuses an occupied name
-    probe = staged.parent / f".{uuid.uuid4().hex}.link-check"
+    probe = _probe(staged)
     try:
+        probe.unlink(missing_ok=True)
         os.link(staged, probe, follow_symlinks=False)
     except (OSError, NotImplementedError):
         raise OSError(
@@ -370,7 +383,10 @@ def take_off(swap: Swap) -> None:
 
     if swap.aside is None:  # narrowed: every new swap has one
         raise ValueError("A file leaves its place only for a hidden name.")
-    os.rename(swap.place, swap.aside)
+    aside = swap.aside
+    # A scanner or a player has a file it just noticed open for a moment (an Undo right after its
+    # repair). Whatever is at the place by then, its bytes are proven after the move.
+    _retry_access_denied(lambda: os.rename(swap.place, aside))
     if (held := seen(swap.aside, swap.old)) != swap.old:
         give_back(swap)
         if held is not None and seen(swap.place) == held:
@@ -420,7 +436,9 @@ def give_back(swap: Swap, copy: Path | None = None) -> None:
         with suppress(OSError):
             os.rename(incoming, unused)
     try:
-        _publish_without_replace(aside, swap.place)
+        # A player opens a file again that it had open before: as in put_in_place, but a start
+        # waits for nobody.
+        _patiently(lambda: _publish_without_replace(aside, swap.place))
     except OSError:
         if swap.aside is None:
             discard(aside, swap.old, [])  # nobody would look for it
@@ -442,6 +460,12 @@ def put_in_place(swap: Swap) -> None:
         raise CannotSee("The new file could not be verified at its place.")
 
 
+def _patiently(step: Callable[[], None]) -> None:
+    """``step``, tried again while another program has the file for a moment; a start tries once."""
+
+    step() if _LOOKS.get() is not None else _retry_access_denied(step)
+
+
 def discard_old(swap: Swap, left: list[dict[str, Any]], copy: Path | None = None) -> None:
     """:func:`discard` for the hidden song, whichever name it has."""
 
@@ -453,7 +477,7 @@ def discard_old(swap: Swap, left: list[dict[str, Any]], copy: Path | None = None
 def discard_new(swap: Swap, left: list[dict[str, Any]]) -> None:
     """:func:`discard` for the hidden new file, whichever name it has."""
 
-    for path in (swap.incoming, swap.unused):
+    for path in (swap.incoming, swap.unused, swap.probe):
         discard(path, swap.new or None, left)
 
 
@@ -479,7 +503,7 @@ def discard(
         # Reading both files can take long. The last look at the name comes after that.
         if before is None or not exact_files.still_there(path, before):
             raise CannotSee(f"Another program changed or replaced {path}.")
-        path.unlink() if _LOOKS.get() is not None else _retry_access_denied(path.unlink)
+        _patiently(path.unlink)
     except Exception:
         left.append(
             {"path": str(path), "sha256": sha256, "copy": None if copy is None else str(copy)}

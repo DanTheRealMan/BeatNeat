@@ -1,4 +1,4 @@
-"""Settings rows for the library integrity audits (0.8.37 part QX).
+"""Settings rows for the library integrity checks (0.8.37 part QX).
 
 Settings > Library, below the Library manifest rows: the scheduled Library manifest check (its
 schedule, day, time, missed checks and what it reads) and Compare with backup copies (how a file
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QPlainTextEdit,
 
 from beatneat.config import UserSettings
 from beatneat.ui.genre_settings import _Row
+from beatneat.ui.settings_captions import choice_caption
 from beatneat.ui.settings_workspace import set_search_terms
 
 ROWS: Final[tuple[_Row, ...]] = (
@@ -156,7 +157,7 @@ class IntegritySettingsGroup:
             else:
                 combo = QComboBox()
                 for label, value in row.choices:
-                    combo.addItem(label, value)
+                    combo.addItem(choice_caption(row.field, value, label), value)
                 control = combo
             control.setObjectName(row.object_name)
             control.setAccessibleName(row.accessible)

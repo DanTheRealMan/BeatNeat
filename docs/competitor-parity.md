@@ -9,7 +9,7 @@ BeatNeat finds out what each song is, shows every change before it writes, and k
 backup, so that a change can be undone. It would rather leave a song alone than guess.
 
 > [!NOTE]
-> This is a snapshot from 24 December 2026. BeatNeat's own entries describe 0.9.9.
+> This is a snapshot from 24 December 2026. BeatNeat's own entries describe 0.9.10.
 > [Versions checked](#versions-checked) gives the date for each other tool.
 
 The comparison was first made on 21 November 2026. This time the releases and main pages of every
@@ -70,6 +70,8 @@ other tools come from their own pages, listed under [Sources](#sources-for-the-r
 - **0.9.9:** one list of tools and a new page for each, which shows every change before one
   confirmation and names the files it couldn't read. Artist names updates local and Kodi playlists,
   and a FLAC made from a lossy file no longer counts as lossless in Duplicates.
+- **0.9.10** adds selection across Library pages, comparison with Plex in parts and Undo
+  for a whole Apply with either backup setting.
 
 ## What BeatNeat does
 
@@ -396,7 +398,7 @@ areas; the last three are new since 16 December.
 | Loudness | ReplayGain 2.0 and R128 tags, lossless MP3 and AAC gain, leveling | rsgain, foobar2000, beets, MediaMonkey, mp3rgain |
 | Lyrics | LRCLIB, plain or synced, and copies to and from `.lrc` and `.txt` files (0.9.4) | beets, foobar2000, MusicBee, MediaMonkey, Codetta |
 | Tempo and key | Measured on your computer, also overnight | beets, Helium, beaTunes, Mixed In Key, Lexicon |
-| Mood and energy | Energy, valence and four moods, confirmed in Review | SongKong (mood), Mixed In Key, Helium (Temperature) |
+| Mood and energy | Energy, feel and four moods, confirmed in the Mood tool | SongKong (mood), Mixed In Key, Helium (Temperature) |
 | Conversion | Eight formats, checked by decoding | foobar2000, dBpoweramp, beets, MediaMonkey, Helium |
 | Companion files | Lyrics and pictures, and since 0.9.2 scans, logs, cue sheets and playlists | Picard, beets, foobar2000, Helium, Codetta |
 | Local playlist files | M3U and M3U8 files follow moves and removals; a Plex playlist from such a file (0.9.3); artist spellings update them too (0.9.9) | beets (playlist plugin) |
@@ -506,18 +508,17 @@ not found in its documentation. beaTunes analyses color and segments, not mood.
 ## On the roadmap
 
 This section follows the [roadmap in project status](project-status.md#the-roadmap-at-a-glance) as of
-25 December 2026. Nothing here is released, and nothing has a date.
+26 December 2026. Nothing here is released, and nothing has a date.
 
 **Planned, in this order**
 
-1. More work on the **tools** in 0.9.10, after the new pages of 0.9.9.
-2. A check of how players show **conductors, orchestras and soloists**.
-3. **Sound workshop:** one page to convert songs and work on their sound.
-4. **Playlists:** one page to put your playlists in order.
-5. **Jellyfin, then Emby:** playlists and plays that follow moves, and a music folder that has moved.
-6. **Albums in one file,** split by their cue sheet, albums from a Discogs link, star ratings between
+1. A check of how players show **conductors, orchestras and soloists**.
+2. **Sound workshop:** one page to convert songs and work on their sound.
+3. **Playlists:** one page to put your playlists in order.
+4. **Jellyfin, then Emby:** playlists and plays that follow moves, and a music folder that has moved.
+5. **Albums in one file,** split by their cue sheet, albums from a Discogs link, star ratings between
    Plex and your files, and plays from Last.fm and ListenBrainz.
-7. **Audiobooks and podcasts,** and playlists of songs that sound alike.
+6. **Audiobooks and podcasts,** and playlists of songs that sound alike.
 
 **Approved, with no place in the order yet**
 
@@ -554,7 +555,7 @@ Read from each tool's own site, release list or changelog. **Checked** is the da
 
 | Tool | Version (date) | Checked | Note |
 |---|---|---|---|
-| BeatNeat | 0.9.9 (2026-12-25) | – | New tool pages; one list of tools |
+| BeatNeat | 0.9.10 (2026-12-26) | – | Large selections and Undo for a whole Apply |
 | MusicBrainz Picard | 3.0.6 (2026-12-01) | 24 December | No newer release; 31 plugins in the registry |
 | beets | 2.15.0 (2026-12-06) | 24 December | No newer release |
 | Mp3tag | Windows 3.37.2 (2026-12-20); Mac 1.15.3 (2026-12-21) | 24 December | Fixes |

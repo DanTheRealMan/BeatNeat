@@ -401,6 +401,10 @@ def _media_rows(
             detail = msg.HOME_KODI()
         if server.label in {"JRiver", "Kodi"} and server.state in {"clear", "ok"}:
             detail = msg.HOME_NOTHING()
+        if server.state == "unknown" and server.detail == "no_local_changes":
+            from beatneat.ui import messages_home
+
+            detail = messages_home.NONE_WAITING()
         attention = tone == "attention"
         rows.append(
             StatusRow(
@@ -412,6 +416,8 @@ def _media_rows(
                 # 0.8.63 (T1002): JRiver's and Kodi's waiting changes open their own preview.
                 f"{server.label.casefold()}_waiting"
                 if server.label in {"JRiver", "Kodi"} and server.state == "waiting"
+                else server.label.casefold()
+                if server.label in {"Jellyfin", "Emby", "Navidrome", "JRiver", "Kodi", "Lidarr"}
                 else "media_servers",
                 need=need if attention else "",
                 why=f"{detail}." if attention else "",

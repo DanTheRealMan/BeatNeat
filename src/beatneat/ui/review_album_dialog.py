@@ -32,7 +32,7 @@ from beatneat.application.move_warnings import warning_lines
 from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.audio.media import inspect_media
 from beatneat.ui import review_messages as words
-from beatneat.ui.classical_credits import credit_details, credit_summary, has_credits
+from beatneat.ui.classical_credits import credit_details, credit_summary
 from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.disc_titles import disc_title_details, disc_title_summary
 from beatneat.ui.job_choices import confirm_run_cancel
@@ -54,7 +54,7 @@ from beatneat.ui.review_items import (
     other_files_text,
     sort_name_details,
     sort_name_summary,
-    tag_backup_warnings,
+    tag_version_warnings,
     track_label,
 )
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -690,15 +690,7 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
     rows.extend(folder_rest_rows(result.get("moving_along") or ()))
     count = len(result["plan"]["members"])
     capacity = result["recovery_capacity"]
-    retained = result.get("backup_retained") is True
-    warnings = tag_backup_warnings(
-        manifests,
-        retained,
-        show_backup_size=any(
-            m.managed_values.song_artists or m.managed_values.conductor or has_credits(m)
-            for m in manifests
-        ),
-    )
+    warnings = tag_version_warnings(manifests)
     problems = (
         *warnings,
         *(f"{Path(row['path']).name}: {row['reason']}" for row in result["path_change_holds"]),
@@ -734,10 +726,7 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
             "Back up, stage and verify each write. A failure restores completed tracks "
             "or keeps their recovery evidence.",
         ),
-        reversibility=(
-            warnings[0]
-            if warnings
-            else "History has one Undo for the album while its verified backups are kept."
-        ),
+        # An album's Apply keeps every original, whatever the backup setting is.
+        reversibility="Activity has one Undo for the album while its verified backups are kept.",
         confirm_label="Apply album",
     )

@@ -9,17 +9,21 @@
   so no test ever reads the real credential store. A key is read only on the background thread
   that sends a question, and never shown, logged, exported or kept in settings.
 * ``build_provider``: the configured client (``providers/assistant_clients``).
-* ``Consent``: the confirmed (provider, privacy level) pair; a different provider or privacy
-  level asks again.
+* ``Consent``: the confirmed provider, address and privacy level; a different one of them asks
+  again (0.9.10: the address too; a consent kept before it holds for the address of that time).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import Final, Literal, Protocol
+from urllib.parse import urlsplit
 
+from beatneat.application.lookup_consent import saved_consent
 from beatneat.config import UserSettings
+from beatneat.db.engine import SessionFactory
 from beatneat.domain.ai_evidence import MODEL_PRICES
 from beatneat.domain.ai_models import (
     CLOUD_BASES,
@@ -48,6 +52,7 @@ from beatneat.providers.credentials import (
     delete_keyring_secret,
     store_keyring_secret,
 )
+from beatneat.providers.outgoing import NOT_CONNECTED, Connect, open_transport
 
 ASSISTANT_KEY_REFERENCES: Final[dict[str, str]] = {
     "claude": "keyring:beatneat/assistant-claude",
@@ -179,10 +184,12 @@ def takes_key(provider: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class Consent:
-    """The provider and privacy level the user confirmed once."""
+    """The provider, the privacy level and the address the user confirmed once."""
 
     provider: str
     privacy: str
+    # "https://api.example.com:443"; empty: not bound to an address.
+    address: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +219,23 @@ def destination(settings: UserSettings) -> str:
     if settings.assistant_provider in CLOUD_PROVIDERS:
         return CLOUD_BASES[settings.assistant_provider]
     return settings.assistant_endpoint_url or "the endpoint"
+
+
+def destination_address(settings: UserSettings) -> str:
+    """The scheme, host and port questions go to: what a consent holds for."""
+
+    place = destination(settings)
+    parts = urlsplit(place if "://" in place else f"https://{place}")
+    port = parts.port or {"http": 80}.get(parts.scheme, 443)
+    return f"{parts.scheme}://{(parts.hostname or '').rstrip('.')}:{port}"
+
+
+def consent_for(settings: UserSettings) -> Consent:
+    """What the user confirms now."""
+
+    return Consent(
+        settings.assistant_provider, effective_privacy(settings), destination_address(settings)
+    )
 
 
 def configured_model(settings: UserSettings) -> str:
@@ -308,7 +332,8 @@ def readiness(
             "Store key…",
         )
     privacy = effective_privacy(settings)
-    if consent != Consent(provider, privacy):
+    asked = consent_for(settings)
+    if consent not in {asked, replace(asked, address="")}:
         sent = PRIVACY_LABELS[privacy].casefold()
         return Readiness(
             "confirm",
@@ -329,7 +354,27 @@ def readiness(
     )
 
 
-def build_provider(settings: UserSettings, key: str | None) -> AssistantProvider:
+def saved_connect(session_factory: SessionFactory, settings: UserSettings) -> Connect:
+    """The Assistant's way out: open while the saved settings keep it on, with this provider at
+    this address."""
+
+    def unchanged(now: UserSettings) -> bool:
+        return (now.assistant_provider, destination(now)) == (
+            settings.assistant_provider,
+            destination(settings),
+        )
+
+    return partial(
+        open_transport,
+        "assistant",
+        saved_consent(session_factory, settings),
+        only_while=unchanged,
+    )
+
+
+def build_provider(
+    settings: UserSettings, key: str | None, *, connect: Connect = NOT_CONNECTED
+) -> AssistantProvider:
     """The configured provider client (raises ``AssistantError`` when it is not configured)."""
 
     provider = settings.assistant_provider
@@ -341,14 +386,19 @@ def build_provider(settings: UserSettings, key: str | None) -> AssistantProvider
     if provider == "claude":
         if not key:
             raise AssistantError("no_key", "No Claude API key is stored. Use Store key… first.")
-        return ClaudeProvider(api_key=key, model=settings.assistant_claude_model)
+        return ClaudeProvider(api_key=key, model=settings.assistant_claude_model, connect=connect)
     if provider == "openai_compatible":
         return OpenAICompatibleProvider(
-            endpoint=settings.assistant_endpoint_url, model=settings.assistant_model, api_key=key
+            endpoint=settings.assistant_endpoint_url,
+            model=settings.assistant_model,
+            api_key=key,
+            connect=connect,
         )
     if provider == "ollama":
         return OllamaProvider(
-            model=settings.assistant_model, endpoint=settings.assistant_endpoint_url
+            model=settings.assistant_model,
+            endpoint=settings.assistant_endpoint_url,
+            connect=connect,
         )
     if provider in CLOUD_PROVIDERS:
         if not key:
@@ -358,11 +408,13 @@ def build_provider(settings: UserSettings, key: str | None) -> AssistantProvider
         if provider == "xai":
             from beatneat.providers.additional_ai_clients import GrokAssistantProvider
 
-            return GrokAssistantProvider(model, key)
-        return OpenAICompatibleProvider(endpoint="", model=model, api_key=key, provider=provider)
+            return GrokAssistantProvider(model, key, connect=connect)
+        return OpenAICompatibleProvider(
+            endpoint="", model=model, api_key=key, provider=provider, connect=connect
+        )
     if provider == "lm_studio":
         return OpenAICompatibleProvider(
-            endpoint=destination(settings), model=model, provider=provider
+            endpoint=destination(settings), model=model, provider=provider, connect=connect
         )
     raise AssistantError("not_configured", "Choose the Assistant's provider in Settings first.")
 
@@ -392,5 +444,6 @@ __all__ = [
     "key_store_factory",
     "privacy_line",
     "readiness",
+    "saved_connect",
     "takes_key",
 ]

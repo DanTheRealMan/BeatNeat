@@ -86,8 +86,11 @@ def test_nine_tenths_of_the_actual_window_is_enough(
         duration_seconds=seconds,
         runner=_decoder(song[: 2 * received], ONE),
     )
-    assert result.status == ("decode_failed" if missing else "measured")
-    assert result.initial_key == (None if missing else "C major")
+    # One window under 10 seconds is too short for a key (0.9.10), though its sound was read.
+    short = seconds < 10
+    read = "insufficient_signal" if short else "measured"
+    assert result.status == ("decode_failed" if missing else read)
+    assert result.initial_key == (None if missing or short else "C major")
     (place,) = result.decoder_windows
     assert place.error_lines == 1 and place.sample_share == pytest.approx(received / asked)
     assert place.requested_samples == asked and place.received_samples == received

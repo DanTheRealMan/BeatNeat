@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtGui import QAction
@@ -63,6 +64,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
+from beatneat.ui import messages_full_auto as auto
 from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_engine_settings import ROWS as ACCURACY_ENGINE_ROWS
 from beatneat.ui.accuracy_engine_settings import AccuracyEngineSettingsGroup
@@ -156,6 +158,7 @@ from beatneat.ui.loudness_settings import LoudnessSettingsGroup
 from beatneat.ui.media_server_settings import MediaServerSettingsGroup
 from beatneat.ui.missing_albums_settings import MissingAlbumsSettingsGroup
 from beatneat.ui.mood_settings import MoodSettingsGroup
+from beatneat.ui.notices import show_notice
 from beatneat.ui.notification_settings import NotificationSettingsGroup
 from beatneat.ui.operation_run_settings import OperationRunSettingsGroup
 from beatneat.ui.overnight_measure_settings import OvernightMeasureSettingsGroup
@@ -275,7 +278,7 @@ class _LastfmArtworkCheckBox(WrappingCheckBox):
 
     def nextCheckState(self) -> None:
         if not self.isChecked():
-            message = QMessageBox(self.window())
+            message = show_notice("box", self.window())
             message.setIcon(QMessageBox.Icon.Warning)
             message.setWindowTitle("Get covers from Last.fm?")
             message.setTextFormat(Qt.TextFormat.RichText)
@@ -320,6 +323,8 @@ class SettingsControls(WindowController):
         self._audd_status: CredentialStatusLabel | None = None
         self._audd_available = False
         self._coverage_editors: LibraryCoverageSettingsGroup | None = None
+        self._provider_rate_editors: ProviderRateSettingsGroup | None = None
+        self._deezer_silent_since: datetime | None = None
         self._held_cover_editors: HeldCoverSettingsGroup | None = None
         self._appearance_editors: ApplicationAppearanceSettingsGroup | None = None
         self._rule_conflict_editors: RuleConflictSettingsGroup | None = None
@@ -663,7 +668,7 @@ class SettingsControls(WindowController):
             FullAutoExecutionSettingsGroup | DeferredSettingsGroup
         ) = self._add_settings_group(
             form,
-            lambda settings: FullAutoExecutionSettingsGroup(settings, self._update_held_cover),
+            self._auto_editors,
             *(row.field for row in FullAutoExecutionSettingsGroup.rows),
         )
         # 0.8.x (unreleased; part C): a kept album's proposal after an identity-only write.
@@ -953,6 +958,19 @@ class SettingsControls(WindowController):
         self._held_cover_editors = editors
         return editors
 
+    def _auto_editors(self, settings: UserSettings) -> FullAutoExecutionSettingsGroup:
+        from beatneat.ui.full_auto_setup import ask
+
+        editors = FullAutoExecutionSettingsGroup(settings, self._update_held_cover)
+        switch = cast(QCheckBox, editors.field_widgets()["full_auto_processing_enabled"])
+
+        def setup(checked: bool) -> None:
+            if checked and not ask(self._window):
+                switch.setChecked(False)
+
+        switch.clicked.connect(setup)
+        return editors
+
     def _update_held_cover(self, enabled: bool) -> None:
         if self._held_cover_editors is not None:
             self._held_cover_editors.set_full_auto_enabled(enabled)
@@ -1012,6 +1030,18 @@ class SettingsControls(WindowController):
         editors.check_requested.connect(scan.toggle_library_coverage_audit)
         self._coverage_editors = editors
         return editors
+
+    def _build_provider_rate_editors(self, settings: UserSettings) -> ProviderRateSettingsGroup:
+        editors = ProviderRateSettingsGroup(settings, self._deezer_silent_since)
+        self._provider_rate_editors = editors
+        return editors
+
+    def show_deezer_silence(self, since: datetime | None) -> None:
+        """Since when Deezer has refused everything (read with the providers' keys)."""
+
+        self._deezer_silent_since = since
+        if self._provider_rate_editors is not None:
+            self._provider_rate_editors.show_deezer_silence(since)
 
     def render_library_coverage(self, display: LibraryCoverageDisplay) -> None:
         if self._coverage_editors is not None:
@@ -1319,10 +1349,12 @@ class SettingsControls(WindowController):
         if self._window._defer_startup_work:
             search_terms = ProviderRateSettingsGroup.search_terms
             self.provider_rate_settings = self._add_settings_group(
-                form, ProviderRateSettingsGroup, *search_terms, search_terms=search_terms
+                form, self._build_provider_rate_editors, *search_terms, search_terms=search_terms
             )
         else:
-            self.provider_rate_settings = ProviderRateSettingsGroup(self._window._user_settings)
+            self.provider_rate_settings = self._build_provider_rate_editors(
+                self._window._user_settings
+            )
             self.provider_rate_settings.add_rate_rows(form)
         # 0.7.99: the MusicBrainz mirror's fallback and health.
         if isinstance(self.v0799_settings, V0799SettingsGroup):
@@ -2097,7 +2129,7 @@ class SettingsControls(WindowController):
         else:
             self.plex_library_setting.addItem("Test connection to discover", None)
         discovery_layout.addWidget(self.plex_library_setting, 1)
-        self.plex_test_button: QPushButton = QPushButton("Test && Discover")
+        self.plex_test_button: QPushButton = QPushButton(words.PLEX_SYNC_TEST().replace("&", "&&"))
         self.plex_test_button.setObjectName("testPlexConnectionButton")
         self.plex_test_button.clicked.connect(
             self._window.plex_sync_controller._test_plex_connection
@@ -2120,6 +2152,17 @@ class SettingsControls(WindowController):
         self.plex_enabled_setting.toggled.connect(self.plex_matroska_note.setVisible)
         library_layout.addWidget(self.plex_matroska_note)
         form.addRow("Music library", library_row)
+        # 0.9.10: right below the button; it was under both folders, out of sight.
+        self.plex_connection_status: QLabel = self._window.settings_form._read_only_status(
+            (
+                words.PLEX_SYNC_TESTED()
+                if self._window._plex_verified_configuration is not None
+                else words.PLEX_SYNC_UNTESTED()
+            ),
+            "plexConnectionStatus",
+            tone="ok" if self._window._plex_verified_configuration is not None else "idle",
+        )
+        form.addRow("Connection", self.plex_connection_status)
 
         self.plex_windows_root_setting: QLineEdit = QLineEdit(
             self._window._user_settings.plex_windows_root or ""
@@ -2346,17 +2389,6 @@ class SettingsControls(WindowController):
             tone="idle",
         )
         form.addRow("Metadata policy", policy)
-        self.plex_connection_status: QLabel = self._window.settings_form._read_only_status(
-            (
-                "Previously verified · every synchronization still performs a live server and "
-                "token preflight."
-                if self._window._plex_verified_configuration is not None
-                else "Not tested · no request has been sent."
-            ),
-            "plexConnectionStatus",
-            tone="ok" if self._window._plex_verified_configuration is not None else "idle",
-        )
-        form.addRow("Connection", self.plex_connection_status)
         form.addRow(
             "Documentation",
             DocumentationLinkButton("plex", self._window.navigation_controller.show_documentation),
@@ -2460,10 +2492,7 @@ class SettingsControls(WindowController):
                 self._window._user_settings.recovery_limit_mode
             )
         )
-        self.recovery_limit_mode_setting.setToolTip(
-            "Before a write, BeatNeat measures the recovery location and blocks the action "
-            "with an alert if its verified backup would exceed the selected limit."
-        )
+        self.recovery_limit_mode_setting.setToolTip(auto.LIMIT())
         self.recovery_limit_mode_setting.currentIndexChanged.connect(
             self._window.backup_controls._update_recovery_limit_controls
         )
@@ -2478,9 +2507,7 @@ class SettingsControls(WindowController):
         self.recovery_max_file_count_setting.valueChanged.connect(
             self._window.backup_controls.refresh_backup_usage
         )
-        self.recovery_max_file_count_setting.setToolTip(
-            "Maximum regular files allowed in the configured recovery location."
-        )
+        self.recovery_max_file_count_setting.setToolTip(auto.MAX_FILES())
         form.addRow(
             words.SETTINGS_FIELD_RECOVERY_MAX_FILE_COUNT(), self.recovery_max_file_count_setting
         )
@@ -2494,9 +2521,7 @@ class SettingsControls(WindowController):
         self.recovery_max_gib_setting.valueChanged.connect(
             self._window.backup_controls.refresh_backup_usage
         )
-        self.recovery_max_gib_setting.setToolTip(
-            "Maximum total disk space allowed for regular files in the recovery location."
-        )
+        self.recovery_max_gib_setting.setToolTip(auto.MAX_SIZE())
         form.addRow(words.SETTINGS_FIELD_RECOVERY_MAX_BYTES(), self.recovery_max_gib_setting)
         self.recovery_min_free_percent_setting: QSpinBox = QSpinBox()
         self.recovery_min_free_percent_setting.setObjectName("recoveryMinFreePercentSpinBox")
@@ -2589,7 +2614,7 @@ class SettingsControls(WindowController):
         self.backup_cleanup_blocked.setWordWrap(True)
         self.backup_cleanup_blocked.hide()
         form.addRow("", self.backup_cleanup_blocked)
-        self.backup_usage_status: QLabel = QLabel("Choose a backup directory to measure usage")
+        self.backup_usage_status: QLabel = QLabel(auto.USAGE())
         self.backup_usage_status.setObjectName("backupUsageStatus")
         self.backup_usage_status.setWordWrap(True)
         self.backup_usage_status.setTextInteractionFlags(
@@ -2620,10 +2645,7 @@ class SettingsControls(WindowController):
             words.SETTINGS_ACTION_INTERRUPTED()
         )
         self.clear_interrupted_stage_button.setObjectName("clearInterruptedStageButton")
-        self.clear_interrupted_stage_button.setToolTip(
-            "Preview and clear the incomplete copies of interrupted operations that startup "
-            "recovery kept in the backup folder; copies an operation still needs are kept."
-        )
+        self.clear_interrupted_stage_button.setToolTip(words.SETTINGS_INTERRUPTED_COPIES())
         self.clear_interrupted_stage_button.setProperty("actionIcon", "delete")
         self.clear_interrupted_stage_button.clicked.connect(
             self._window.backup_controls.clear_interrupted_stage
@@ -2843,6 +2865,8 @@ class SettingsControls(WindowController):
                 form,
                 NotificationSettingsGroup,
                 "windows_notifications",
+                "notification_sounds",
+                search_terms=NotificationSettingsGroup.search_terms,
             )
         )
         self.home_settings: HomeSettingsGroup | DeferredSettingsGroup = self._add_settings_group(

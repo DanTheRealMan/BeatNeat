@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
+from beatneat.audio.channel_proof import MP3_LEAD_BELOW_HZ, MP3_LEAD_SAMPLES
 from beatneat.audio.decoded_audio import DecodedAudio
 from beatneat.audio.lossless_codec import AudioStreamFacts
 from beatneat.audio.mp2_conversion import DURATION_TOLERANCE_SECONDS
@@ -29,6 +31,7 @@ _ENCODER_DELAY_ITEMS: Final = 2
 # Chromaprint's FFT windows need audio on either side of the items they report. Leave room
 # for this fixed edge effect while refusing a prefix fingerprint of a longer complete decode.
 _FINGERPRINT_EDGE_SECONDS: Final = 3.5
+_ANOTHER_LENGTH: Final = "The converted audio has a different decoded duration."
 _CONTAINERS: Final = {
     ConversionTarget.FLAC: "flac",
     ConversionTarget.ALAC: "mov",
@@ -86,12 +89,17 @@ def verify_converted_audio(
     *,
     source_fingerprint: str | None = None,
     output_fingerprint: str | None = None,
+    song: DecodedAudio | None = None,
+    same_wave: Callable[[], bool] | None = None,
 ) -> ConversionAudioVerification:
     """Reject a stage whose actual stream or complete decode does not fit the preview.
 
     The transaction obtains these facts from stable input and staged output. For transformed
     lossless audio it supplies the independent requested-format PCM reference as ``source_pcm``.
     All other cases use a complete, unfiltered source decode. Both are normalized to s32le.
+    ``song`` is that unfiltered decode: a broken filter cuts the reference and the stage alike.
+    ``same_wave`` compares the waves. It decides where a fingerprint can't: for a song under about
+    3 seconds, a steady tone or a few clicks.
     """
 
     _require_target_shape(plan, output_probe)
@@ -103,25 +111,35 @@ def verify_converted_audio(
     _require_clean_pcm(source_pcm, reference_rate, plan.channels)
     _require_clean_pcm(output_pcm, plan.decoded_sample_rate_hz, plan.channels)
     difference = abs(source_pcm.seconds - output_pcm.seconds)
+    if song is not None:
+        _require_clean_pcm(song, plan.source_sample_rate_hz, plan.channels)
+        difference = max(difference, abs(song.seconds - output_pcm.seconds))
+    # AAC stores whole 1024-sample packets. Allow at most one final packet when the
+    # container cannot signal the last partial packet, including at low source rates.
+    tolerance = DURATION_TOLERANCE_SECONDS
+    if plan.target.lossless and song is not None:
+        tolerance = 2 / plan.decoded_sample_rate_hz
+    if plan.target is ConversionTarget.AAC:
+        tolerance = max(tolerance, 1024 / plan.decoded_sample_rate_hz)
+    if plan.target is ConversionTarget.MP3 and plan.decoded_sample_rate_hz < MP3_LEAD_BELOW_HZ:
+        tolerance += MP3_LEAD_SAMPLES / plan.decoded_sample_rate_hz
     fingerprint_error = None
     if plan.verification == "duration_and_fingerprint":
-        # AAC stores whole 1024-sample packets. Allow at most one final packet when the
-        # container cannot signal the last partial packet, including at low source rates.
-        tolerance = DURATION_TOLERANCE_SECONDS
-        if plan.target is ConversionTarget.AAC:
-            tolerance = max(tolerance, 1024 / plan.decoded_sample_rate_hz)
         if difference > tolerance:
-            raise ConversionVerificationError(
-                "The converted audio has a different decoded duration."
-            )
-        fingerprint_error = _matching_fingerprint_error(
-            source_fingerprint, output_fingerprint, source_pcm.seconds, output_pcm.seconds
-        )
+            raise ConversionVerificationError(_ANOTHER_LENGTH)
+        if says_enough(source_fingerprint, source_pcm.seconds) and says_enough(
+            output_fingerprint, output_pcm.seconds
+        ):
+            fingerprint_error = _matching_fingerprint_error(source_fingerprint, output_fingerprint)
+        elif same_wave is None or not same_wave():
+            raise ConversionVerificationError(TOO_SHORT_OR_STEADY)
     elif output_pcm.sha256 != source_pcm.sha256 or output_pcm.byte_count != source_pcm.byte_count:
         raise ConversionVerificationError("The decoded PCM does not match its exact reference.")
+    elif difference > tolerance:
+        raise ConversionVerificationError(_ANOTHER_LENGTH)
     return ConversionAudioVerification(
         method=plan.verification,
-        source_frames=source_pcm.sample_frames,
+        source_frames=(song or source_pcm).sample_frames,
         output_frames=output_pcm.sample_frames,
         output_pcm_sha256=output_pcm.sha256,
         duration_difference_seconds=difference,
@@ -146,6 +164,10 @@ def _require_target_shape(plan: ConversionAudioPlan, probe: AudioStreamFacts) ->
         raise ConversionVerificationError(
             "The staged file has a different sample rate or channels."
         )
+    # Simple mono and stereo PCM headers can omit the standard speaker mask.
+    implied = {1: "mono", 2: "stereo"}.get(plan.channels)
+    if plan.channel_layout and (probe.channel_layout or implied) != plan.channel_layout:
+        raise ConversionVerificationError("The new file changed the speaker positions.")
     if expected_depth is not None and probe.bits_per_sample != expected_depth:
         raise ConversionVerificationError("The staged file has a different PCM depth.")
 
@@ -162,25 +184,30 @@ def _require_clean_pcm(pcm: DecodedAudio, rate: int, channels: int) -> None:
         raise ConversionVerificationError("The full PCM decode could not be verified.")
 
 
-def _matching_fingerprint_error(
-    source: str | None, output: str | None, source_seconds: float, output_seconds: float
-) -> float:
+TOO_SHORT_OR_STEADY: Final = (
+    "This song is too short or too steady to check its new file, so it stays as it is."
+)
+
+
+def says_enough(fingerprint: str | None, seconds: float) -> bool:
+    """Whether a fingerprint covers so much decoded sound and is distinct enough to prove it."""
+
+    print_ = decompress_fingerprint(fingerprint) if fingerprint else None
+    return (
+        print_ is not None
+        and len(print_.items) >= max(CONTAINMENT_MIN_ITEMS, _covered_items(seconds))
+        and len(set(print_.items)) >= len(print_.items) * CONTAINMENT_MIN_VARIETY
+    )
+
+
+def _matching_fingerprint_error(source: str | None, output: str | None) -> float:
     first = decompress_fingerprint(source) if source else None
     second = decompress_fingerprint(output) if output else None
     if first is None or second is None or first.algorithm != second.algorithm:
         raise ConversionVerificationError("A matching acoustic fingerprint could not be verified.")
     first_count, second_count = len(first.items), len(second.items)
-    if first_count < _covered_items(source_seconds) or second_count < _covered_items(
-        output_seconds
-    ):
-        raise ConversionVerificationError("The fingerprints must cover the whole decoded duration.")
     minimum = min(first_count, second_count)
-    if (
-        minimum < CONTAINMENT_MIN_ITEMS
-        or abs(first_count - second_count) > _ENCODER_DELAY_ITEMS
-        or len(set(first.items)) < first_count * CONTAINMENT_MIN_VARIETY
-        or len(set(second.items)) < second_count * CONTAINMENT_MIN_VARIETY
-    ):
+    if abs(first_count - second_count) > _ENCODER_DELAY_ITEMS:
         raise ConversionVerificationError("The acoustic fingerprints cannot prove a full match.")
     comparison = fingerprint_bit_error_rate(
         first.items,

@@ -267,9 +267,10 @@ def test_the_inventory_index_reads_compilation_originals_for_all_or_some_files(
             text(
                 "CREATE TABLE inventory_records (id INTEGER PRIMARY KEY, path TEXT, "
                 "normalized_path TEXT, artist TEXT, album_artist TEXT, album TEXT, date TEXT, "
-                "year INTEGER, status TEXT)"
+                "year INTEGER, status TEXT, filename TEXT DEFAULT 'a.mp3')"
             )
         )
+        connection.execute(text("CREATE TABLE scan_roots (path TEXT, recursive BOOLEAN)"))
         connection.execute(
             text(
                 "CREATE TABLE identification_candidates (id INTEGER PRIMARY KEY, "
@@ -283,8 +284,9 @@ def test_the_inventory_index_reads_compilation_originals_for_all_or_some_files(
         ):
             connection.execute(
                 text(
-                    "INSERT INTO inventory_records VALUES (:id, :path, :path, 'Patsy Cline', "
-                    ":album_artist, 'Hits', NULL, 1961, :status)"
+                    "INSERT INTO inventory_records (id, path, normalized_path, artist, "
+                    "album_artist, album, year, status) VALUES (:id, :path, :path, "
+                    "'Patsy Cline', :album_artist, 'Hits', 1961, :status)"
                 ),
                 {"id": record, "path": name, "album_artist": album_artist, "status": status},
             )

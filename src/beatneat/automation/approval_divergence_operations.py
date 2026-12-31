@@ -87,7 +87,6 @@ REOPEN_DISPOSITION: Final = "reopened_for_review"
 REOPEN_UNDONE_DISPOSITION: Final = "reopen_undone"
 REOPEN_EVIDENCE_KIND: Final = "approval_divergence_reopen"
 MAX_LIMIT: Final = 5_000
-MAX_PATHS: Final = 5_000
 MAX_REOPEN: Final = 500
 # Review's queue shows a proposal from this release confidence (``review_repository``), or one
 # with an evidence row of these kinds.
@@ -266,15 +265,17 @@ class ApprovalDivergenceOperations:
             rows = _rows(session, wanted)
             unknown = 0
             if wanted is not None:
-                current = set(
-                    session.scalars(
+                keys = list(dict.fromkeys(wanted))
+                unknown = len(keys)
+                for start in range(0, len(keys), _PATH_CHUNK):
+                    part = keys[start : start + _PATH_CHUNK]
+                    matched = session.scalars(
                         select(InventoryRecordModel.normalized_path).where(
-                            InventoryRecordModel.normalized_path.in_(wanted[:MAX_PATHS]),
+                            InventoryRecordModel.normalized_path.in_(part),
                             InventoryRecordModel.status.not_in(_UNAVAILABLE),
                         )
                     )
-                )
-                unknown = len(set(wanted) - current)
+                    unknown -= sum(1 for _ in matched)
         left_out: Counter[str] = Counter()
         found: list[tuple[_Row, Classification]] = []
         for row in rows:
@@ -310,8 +311,8 @@ class ApprovalDivergenceOperations:
         """``review.approval_divergence.audit`` (read-only; see the module)."""
 
         del is_cancelled  # one database read: nothing to stop between
-        if paths is not None and not 1 <= len(paths) <= MAX_PATHS:
-            raise ValueError(f"paths names 1-{MAX_PATHS:,} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         if isinstance(limit, bool) or not 1 <= int(limit) <= MAX_LIMIT:
             raise ValueError(f"limit is 1-{MAX_LIMIT:,}.")
         if isinstance(offset, bool) or int(offset) < 0:

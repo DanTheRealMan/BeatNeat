@@ -570,7 +570,6 @@ def build_folder_review(
         settings.artwork_save_back_cover,
         settings.artwork_save_disc_images,
         settings.plex_enabled,
-        sync_plex=settings.plex_enabled and settings.plex_sync_mode == "automatic",
         folder_jpeg=settings.artwork_folder_image_format == "jpeg",
         online_lookup=settings.online_lookup_enabled,
         copy_shared_images=settings.copy_shared_album_images,

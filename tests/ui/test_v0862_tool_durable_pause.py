@@ -80,6 +80,8 @@ def _open(window: MainWindow) -> CoverFactsPage:
     window.open_cover_facts_dialog()
     dialog = window._cover_facts_page
     assert isinstance(dialog, CoverFactsPage)
+    dialog.songs.set_value("all")
+    assert not dialog.songs.paths
     return dialog
 
 

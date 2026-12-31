@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import datetime
 from itertools import batched
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
@@ -73,6 +75,8 @@ _FIELDS: ContextVar[dict[str, frozenset[str]] | None] = ContextVar(
 
 _OPERATION_ID = re.compile(r"[0-9a-f]{32}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f]")
+_CONVERSION_TEMP = re.compile(r"\.convert-[0-9a-f]{32}", re.IGNORECASE)
 _REMOVAL_NAMESPACES = {
     "duplicate_remove": "duplicate-recovery",
     "library_delete": "library-delete-recovery",
@@ -839,12 +843,8 @@ def _format_changes(
     entry = _entry_at(reader, spec, operation_id, through)
     if entry is None or entry.state not in {"COMMITTED", "UNDONE"}:
         return ()
-    original, outcome = entry.started.get("source_bytes"), entry.outcome
-    retires = entry.started.get("retire_source")
-    write_kind = entry.started.get("write_kind")
-    if write_kind is not None:
-        if write_kind != "audio_leveling" or retires is not True:
-            return ()
+    outcome = entry.outcome
+    if entry.started.get("write_kind") is not None:
         owners = _leveling_owners(session, entry.run_id, operation_id)
         if owners and (len(owners) != 1 or owners[0][0] != "complete"):
             # A verified batch compensation restored the old date. It still
@@ -861,6 +861,88 @@ def _format_changes(
     # 0.9.9: a conversion that a later start finished was staged twice, with the same proof.
     staged = _event_details(session, spec, operation_id, "STAGED", again=True)
     committed = _event_details(session, spec, operation_id, "COMMITTED")
+    return _verified_format_changes(entry, staged, committed, outcome)
+
+
+def active_format_changes(session: Session, cutoff: datetime) -> Iterator[tuple[str, datetime]]:
+    """Read live conversion and leveling receipts together in Home's read snapshot."""
+    if active_rehearsal() is not None:
+        return
+    # As in _exact_journal, reject an ID shared with any other journal.
+    unique = " AND ".join(
+        f"NOT EXISTS (SELECT 1 FROM {table} WHERE {key} = c.conversion_id)"  # nosec B608
+        for table, key in _JOURNAL_KEYS.items()
+        if table != FORMAT_CONVERSION_SPEC.table
+    )
+    ids = session.scalars(
+        text(
+            "SELECT c.conversion_id FROM format_conversion_events c "  # nosec B608
+            "WHERE c.event_type = 'COMMITTED' AND julianday(c.occurred_at) >= julianday(:cutoff) "
+            "AND NOT EXISTS (SELECT 1 FROM format_conversion_events u "
+            "WHERE u.conversion_id = c.conversion_id AND u.event_type = 'UNDONE') "
+            f"AND {unique}"
+        ),
+        {"cutoff": cutoff.isoformat()},
+    )
+    reader = sessionmaker(bind=session.connection(), join_transaction_mode="rollback_only")
+    journal = RepairJournal(reader, FORMAT_CONVERSION_SPEC)
+    for batch in batched((op for op in ids if _OPERATION_ID.fullmatch(op)), 500):
+        entries = journal.entries(batch)
+        proofs: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for op, kind, payload in session.execute(
+            text(
+                "SELECT conversion_id, event_type, payload_document FROM format_conversion_events "
+                "WHERE conversion_id IN (SELECT value FROM json_each(:ids)) "
+                "AND event_type IN ('STAGED', 'COMMITTED')"
+            ),
+            {"ids": json.dumps(batch)},
+        ):
+            proofs[op, kind].append(payload)
+        owners: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for run, op, state in session.execute(
+            text(
+                "SELECT b.run_id, m.value, b.state FROM audio_leveling_album_batches b "
+                "CROSS JOIN json_each(b.operation_ids) m "
+                "WHERE b.run_id IN (SELECT value FROM json_each(:runs))"
+            ),
+            {"runs": json.dumps([entry.run_id for entry in entries])},
+        ):
+            owners[run, op].append(state)
+        for entry in entries:
+            op = entry.entry_id
+            if entry.state != "COMMITTED":
+                continue
+            if entry.started.get("write_kind") is not None and owners[entry.run_id, op] not in (
+                [],
+                ["complete"],
+            ):
+                continue
+            try:
+                changes = _verified_format_changes(
+                    entry,
+                    _matching_details(proofs[op, "STAGED"], again=True),
+                    _matching_details(proofs[op, "COMMITTED"]),
+                    entry.outcome,
+                )
+            except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
+                continue
+            for path, action in changes:
+                if action in {"created", "modified"}:
+                    yield path, entry.updated_at
+
+
+def _verified_format_changes(
+    entry: JournalEntry,
+    staged: dict[str, object],
+    committed: dict[str, object],
+    outcome: dict[str, object],
+) -> tuple[MediaChange, ...]:
+    operation_id = entry.entry_id
+    original = entry.started.get("source_bytes")
+    retires = entry.started.get("retire_source")
+    write_kind = entry.started.get("write_kind")
+    if write_kind is not None and (write_kind != "audio_leveling" or retires is not True):
+        return ()
     if (
         not isinstance(original, dict)
         or not _byte_proof(original, "size", "sha256")
@@ -872,7 +954,13 @@ def _format_changes(
         return ()
     recovery_root = _media_path(entry.started.get("recovery_root"))
     source = _media_path(entry.scope, (recovery_root,))
-    target = _media_path(entry.started.get("target"), (recovery_root,))
+    # In-place writes name the same file twice under the same recovery exclusion.
+    destination = entry.started.get("target")
+    target = (
+        source
+        if type(destination) is str and destination == source
+        else _media_path(destination, (recovery_root,))
+    )
     backup = _media_path(entry.started.get("backup"))
     expected = (
         _path_shape(recovery_root)
@@ -1182,6 +1270,10 @@ def _event_details(
         .scalars()
         .all()
     )
+    return _matching_details(rows, again=again)
+
+
+def _matching_details(rows: Sequence[str], *, again: bool = False) -> dict[str, object]:
     if len(rows) != 1 and not (again and rows):
         return {}
     documents = [json.loads(row) for row in rows]
@@ -1214,7 +1306,7 @@ def _path_shape(value: str) -> PurePath:
 
 
 def _media_path(value: object, protected: Sequence[str] = ()) -> str:
-    if not isinstance(value, str) or not value or any(ord(letter) < 32 for letter in value):
+    if not isinstance(value, str) or not value or _CONTROL_CHARACTER.search(value):
         raise ValueError("The receipt has an invalid media path.")
     path = _path_shape(value)
     if (
@@ -1224,7 +1316,7 @@ def _media_path(value: object, protected: Sequence[str] = ()) -> str:
         or path.anchor.startswith(("\\\\?\\", "\\\\.\\"))
         or any(
             part.casefold() in {"$recycle.bin", "recycler", ".trash", ".trashes"}
-            or re.fullmatch(r"\.convert-[0-9a-f]{32}", part, re.IGNORECASE)
+            or _CONVERSION_TEMP.fullmatch(part)
             for part in path.parts
         )
         or any(path.is_relative_to(_path_shape(root)) for root in protected)

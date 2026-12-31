@@ -8,7 +8,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QLabel, QPushButton
-from tests.accuracy_report_fixtures import Track, build_library
+from tests.accuracy_report_fixtures import NOW, Track, build_library
 
 from beatneat.application import accuracy_report
 from beatneat.application.evidence_confidence import default_model
@@ -140,9 +140,7 @@ def test_analytics_has_an_accuracy_tab_that_reads_the_stored_reports(
     factory = build_library(
         tmp_path, [*(Track() for _ in range(20)), *(Track(outcome="title") for _ in range(20))]
     )
-    accuracy_report.run_report(
-        factory, UserSettings(), model=default_model(), now=datetime.now(UTC)
-    )
+    accuracy_report.run_report(factory, UserSettings(), model=default_model(), now=NOW)
     reads: list[int] = []
 
     def read() -> dict[str, Any]:
@@ -206,9 +204,7 @@ def test_the_tools_hub_reads_the_standing_suggestion(qtbot: Any, tmp_path: Path)
     factory = build_library(
         tmp_path, [*(Track() for _ in range(20)), *(Track(outcome="title") for _ in range(20))]
     )
-    accuracy_report.run_report(
-        factory, UserSettings(), model=default_model(), now=datetime.now(UTC)
-    )
+    accuracy_report.run_report(factory, UserSettings(), model=default_model(), now=NOW)
     opened: list[bool] = []
     workspace = ToolsWorkspace(
         factory,

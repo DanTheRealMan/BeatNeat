@@ -4,14 +4,14 @@
 
 | Capability | Current behavior |
 |---|---|
-| Apply | Single and bulk (2-256) Apply of approved manifests through staged, verified, journaled transactions with identity-checked Undo; `apply_changes_immediately` (off) lets one desktop click authorize the exact write |
+| Apply | Single and bulk Apply (up to 256 per transaction) of approved manifests through staged, verified, journaled transactions with identity-checked Undo; `apply_changes_immediately` (off) lets one desktop click authorize the exact write |
 | Naming | Six safe presets plus closed-field templates; filename-only presets rename in place, folder templates reorganize below the library root |
 | Local lyrics | `lyric_export_events` records exports, proven moves and Undo. Export requires stable file numbers. Recovery waits for the song folder. Rename takes unchanged exports even with copying off. Undo leaves changed or disputed exports behind. Activity can close an interrupted export without touching files. An import uses the existing metadata transaction. |
 | Rename companions | Review exact same-stem lyrics and image moves in Rename. One preview can carry shared folder images when it moves the whole album to one folder. Backups and Undo cover the companions too. |
 | Local playlists | Review Apply, Bulk Apply, Rename and direct removal from Library, Duplicates and Unreadable files, format replacement and re-audit swaps list the exact M3U and M3U8 lines they will update in saved Library folders and in each enabled Kodi device's **Playlist folder** (entries in Kodi's path form, through its folder mappings; smart playlists only reported). Managed recovery restores the original audio and playlist bytes. A Windows Recycle Bin removal with affected playlists requires a choice. Planned duplicate batches with affected playlists require a separate removal preview. `playlist_files_follow_changes` is on by default. |
 | Rename | `library.rename.preview` / `.execute` / `.undo` apply the saved naming to 1-256 exact paths independently of approval |
 | Paths too long to write | A path over 240 characters below the library root is renamed to its standard name shortened to fit by any write that would keep it (`over_long_paths` `shorten`, the default) or skipped with a reason (`skip`); kept names are judged on safety, not the renderer's spelling; one refused file never stops a run (Activity lists it); `library.paths.check` and Home's Shorten names find and rename them |
-| Delete | `library.delete.preview` / `.execute` for 1-256 rows. Verified managed recovery is the default. The Recycle Bin is an optional local destination |
+| Delete | `library.delete.preview` / `.execute` for the selected rows. Verified managed recovery is the default. The Recycle Bin is an optional local destination |
 | Delete companions | Explicit Library removal can back up and recycle orphaned lyrics or images. Share companions move to verified managed recovery. Undo restores companions from the exact backup. |
 | Tag preservation | Every writer proves that every unmanaged value survives before promotion (`audio/tag_preservation.py`) |
 | Write readiness | Bounded read-only checks and rehearsed tag writes refuse a file before any intent, backup or staged copy |
@@ -28,6 +28,13 @@
   metadata, path and artwork changes. Deliberately kept per write: the verified backup (per backup
   strategy), the staged copy and its checks, each durable journal event as its own commit before its
   step, a source re-hash before promotion, and the promoted file's hash and projection verification.
+- **What was measured comes back with the file** (0.9.10). When an Undo or a restore brings back
+  the same bytes, the Library keeps the file's fingerprint, integrity check and quality. Other bytes
+  get nothing. A song whose change was undone says **Undone** in Library and Review.
+- **Review selections.** Both backup settings work for any selection size. Activity offers
+  one Undo. Apply keeps verified copies for songs with approved covers at every batch size.
+  History restores other songs from saved tags and unchanged audio.
+  Files whose old tags cannot be separated safely keep their copies.
 - **Bulk Apply/Undo.** 2-256 exact approved manifests with immutable per-member execution snapshots,
   preassigned durable operation identities, reverse-order compensation, restart recovery and a
   sortable batch History feed; bulk Apply/Undo events store repeated intent lists compactly. The
@@ -289,14 +296,14 @@
 - **Interrupted, not promoted.**
   - When the source holds the recorded bytes, a moved Apply's target is absent and the backup
     holds the source's bytes or nothing, a staged copy proven to be the operation's own incomplete
-    copy is copied into `<backup folder>/interrupted-stage/<operation>/`, verified, described by
+    copy is copied into `<recovery folder>/interrupted-stage/<operation>/`, verified, described by
     `receipt.json` and removed through its re-verified handle (never deleted), and the Apply
     closes `RECOVERED_NOT_PROMOTED` with `interrupted_stage`; a larger completely verified copy
     stays for attention; a receipt an interrupted recovery left is recorded the next time.
   - Interrupted cover Applies, an Undo with its own staged or partial safety copy and an Apply
     interrupted while copying its backup (`partial_backup_prefix_of_source`) are resolved the same
     way.
-  - An interrupted cover Undo writes its safety copy (`<Apply backup folder>/undo-<id>/`) and
+  - An interrupted cover Undo writes its safety copy (`<Apply recovery folder>/undo-<id>/`) and
     `.<name>.<id>.undo.stage`, `PREPARED` after both are verified; when the file still holds the
     Apply's after bytes its own incomplete copy is set aside into `interrupted-stage` with a
     receipt and the Undo closes `RECOVERED_NOT_PROMOTED`, so the cover can be undone again.

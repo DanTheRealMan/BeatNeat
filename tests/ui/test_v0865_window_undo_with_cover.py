@@ -14,12 +14,13 @@ from typing import Any
 
 import pytest
 from tests.ui import test_verify_0865_plex_apply_probes as probes
+from tests.ui.undo_support import undo_ended
 
 from beatneat.application.metadata_mutation import MetadataMutationReceipt
 from beatneat.application.saved_covers import kept_after_undo_sentence
 from beatneat.audio.media import read_media_embedded_front_cover
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
-from beatneat.ui import review_apply_controller
+from beatneat.ui import messages_tools_plex, review_apply_controller
 from beatneat.ui.main_window import MainWindow
 
 _WAIT_MS = 60_000
@@ -37,26 +38,33 @@ class _Applied:
         self.problems = problems
         self.asked: list[Any] = []
 
+    def free(self) -> bool:
+        return (
+            self.window._blocking_job_key(ignore_identification=True, ignore_cover_discovery=True)
+            is None
+        )
+
     def undo(self, qtbot: Any) -> None:
         """Press the button once no job holds it (a rename's Plex sync does, as before)."""
-
         button = self.window.review_page.undo_file_changes_button
+        self.press(qtbot, button.click, ready=button.isEnabled)
 
-        def free() -> bool:
-            return button.isEnabled() and (
-                self.window._blocking_job_key(
-                    ignore_identification=True, ignore_cover_discovery=True
-                )
-                is None
-            )
-
-        qtbot.waitUntil(free, timeout=_WAIT_MS)
-        button.click()
-        self.settle(qtbot)
+    def press(
+        self, qtbot: Any, undo: Callable[[], None], ready: Callable[[], bool] = lambda: True
+    ) -> None:
+        """The window's own Plex update can begin just before the press. Then Undo changes nothing
+        and says what it waits for, and a person presses again after it."""
+        status = self.window.review_page.review_action_status
+        for _ in range(10):
+            qtbot.waitUntil(lambda: ready() and self.free(), timeout=_WAIT_MS)
+            undo()
+            self.settle(qtbot)
+            if not status.text().startswith("Undo waits until"):
+                return
 
     def settle(self, qtbot: Any) -> None:
-        job = self.window.review_apply_controller.mutation_job
-        qtbot.waitUntil(lambda: job.thread is None, timeout=_WAIT_MS)
+        controller = self.window.review_apply_controller
+        qtbot.waitUntil(lambda: undo_ended(controller), timeout=_WAIT_MS)
 
     def undos(self) -> int:
         store = FileTransactionEventStore(self.window._session_factory)
@@ -123,17 +131,22 @@ def test_one_undo_puts_the_tags_the_name_and_the_cover_back(
     assert source.read_bytes() == original
     assert target.exists() is not renamed
     (asked,) = song.asked
-    assert "Cover: the one written with this Apply → the file's cover before it" in asked.changes
+    assert "Put back the covers this Apply replaced." in asked.steps
     status = song.window.review_page.review_action_status.text()
-    assert status == (f"Tag/path change undone from verified backup. {kept_after_undo_sentence()}")
+    # This window updates Plex by itself, so the line ends with what happens there now.
+    assert status == (
+        f"Tag/path change undone from verified backup. {kept_after_undo_sentence()}"
+        f" {messages_tools_plex.PLEX_UNDO_QUEUED(files=source.name)}"
+    )
     # The cover went back with the tags: neither has an Undo left, and a second one does nothing.
     assert song.window._last_file_receipt is None
     assert song.window._last_artwork_receipt is None
     assert not song.window.review_page.undo_file_changes_button.isEnabled()
-    song.window.review_apply_controller.undo_last_file_changes()
-    song.settle(qtbot)
+    song.press(qtbot, song.window.review_apply_controller.undo_last_file_changes)
     assert song.undos() == 1 and len(song.asked) == 1
-    assert song.window.review_page.review_action_status.text() == "There is no file change to undo."
+    assert song.window.review_page.review_action_status.text() == (
+        "Nothing was undone. Check Activity to see which changes you can still undo."
+    )
     assert source.read_bytes() == original
 
 
@@ -166,6 +179,7 @@ def test_a_file_changed_by_another_program_is_left_as_it_is(
     song.undo(qtbot)
 
     assert target.read_bytes() == changed
+    qtbot.waitUntil(lambda: bool(song.problems), timeout=5000)
     (problem,) = song.problems
     assert "Nothing was undone." in problem and target.name in problem
     assert song.undos() == 0
@@ -173,4 +187,6 @@ def test_a_file_changed_by_another_program_is_left_as_it_is(
     assert song.window._last_file_receipt is not None
     target.write_bytes(changed[:-1])
     song.undo(qtbot)
+    assert len(song.problems) == 1, song.problems[-1]
+    assert song.undos() == 1, song.window.review_page.review_action_status.text()
     assert song.receipt.source_path.read_bytes() == song.receipt.backup_path.read_bytes()

@@ -14,7 +14,7 @@ writes.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from html import escape
@@ -44,7 +44,11 @@ from beatneat.application.artist_alphabet import (
     for_candidate,
 )
 from beatneat.application.artist_alphabet import preferred_spellings as alphabet_preferred
-from beatneat.application.credit_spelling import converged_credit, credit_from_file_name
+from beatneat.application.credit_spelling import (
+    chosen_credit,
+    converged_credit,
+    credit_from_file_name,
+)
 from beatneat.application.metadata_comparison import (
     describe_difference,
     difference_runs,
@@ -56,6 +60,7 @@ from beatneat.application.metadata_comparison import (
 from beatneat.application.path_readiness import filename_limits
 from beatneat.application.review_release_positions import with_cleared_positions, written_positions
 from beatneat.db.artist_alphabet import candidate_artist_ids
+from beatneat.db.artist_name_repository import ArtistNameAuthorityStore
 from beatneat.db.repositories import RootRepository
 from beatneat.db.review_repository import (
     CandidateReleaseContext,
@@ -93,8 +98,10 @@ from beatneat.domain.review_dates import (
 )
 from beatneat.domain.review_release_fields import release_fields_kept
 from beatneat.messages import inline_field, viewing_draft
+from beatneat.ui import messages_review as choices
 from beatneat.ui import review_messages as review_text
 from beatneat.ui.layout_items import grid_widget
+from beatneat.ui.messages_pages import LIBRARY_EDIT_SELECTION
 from beatneat.ui.review_comparison_label import ReviewComparisonLabel
 from beatneat.ui.review_items import (
     KEEP_CURRENT_PATH_MODE,
@@ -179,6 +186,7 @@ class ReviewFieldsController(WindowController):
     _album_worker: ThreadPoolExecutor | None = None
     _album_timer: QTimer | None = None
     _album_read: _AlbumRead | None = None
+    _after_folder: Callable[[], None] | None = None
     # 0.8.37 (part RP): the fields the field write policies keep for the shown proposal (field ->
     # what Review says), checked and disabled while it is shown.
     _policy_kept: dict[str, str] | None = None
@@ -296,8 +304,11 @@ class ReviewFieldsController(WindowController):
             )
             layout.setHorizontalSpacing(10)
         layout.setColumnMinimumWidth(KEEP_COLUMN, keep_width)
-        layout.setColumnStretch(NOW_COLUMN, 1)
-        layout.setColumnStretch(PROPOSED_COLUMN, 1)
+        # Room for a usual word: a value wraps between words, never inside one (0.9.10).
+        word = container.fontMetrics().averageCharWidth() * 11
+        for column in (NOW_COLUMN, PROPOSED_COLUMN):
+            layout.setColumnStretch(column, 1)
+            layout.setColumnMinimumWidth(column, word)
         return layout
 
     def comparison_header(self) -> QWidget:
@@ -350,7 +361,7 @@ class ReviewFieldsController(WindowController):
             if marker is not None:
                 marker.setVisible(changed)
             if isinstance(now, QLabel):
-                now.setWordWrap(changed or viewing_draft())
+                now.setWordWrap(True)
                 now.setToolTip(f"<qt>{escape(now.text())}</qt>")
                 if isinstance(now, ReviewComparisonLabel):
                     now.set_difference(old, old_runs)
@@ -442,6 +453,7 @@ class ReviewFieldsController(WindowController):
             field_lock.setChecked(False)
             field_lock.setEnabled(enabled)
             field_lock.setToolTip(str(field_lock.property("keepToolTip") or ""))
+            field_lock.setAccessibleDescription("")
             self._show_policy_reason(field_lock, "")
             field_lock.blockSignals(False)
         self._policy_kept = None
@@ -572,6 +584,18 @@ class ReviewFieldsController(WindowController):
         self.apply_field_policy_locks(
             item, candidate, current_values=(current_composer, current_producer, current_publisher)
         )
+        if approval is None:
+            for name, day in item.own_edits:
+                edit_box = self._field_lock(name) or self._release_keep_controls().get(name)
+                if edit_box is None or name in (self._policy_kept or {}):
+                    continue
+                reason = choices.OWN_EDIT(day=day)
+                edit_box.blockSignals(True)
+                edit_box.setChecked(True)
+                edit_box.setToolTip(reason)
+                edit_box.setAccessibleDescription(reason)
+                self._show_policy_reason(edit_box, reason)
+                edit_box.blockSignals(False)
         genre = self.proposed_supplemental_values(item, candidate)[0]
         available = self._suggested_genres(genre)
         included = frozenset(available)
@@ -752,8 +776,8 @@ class ReviewFieldsController(WindowController):
             policy.setProperty("policySetting", setting)
             policy.setText(
                 f'{escape(message)} <a href="policy">{escape(review_text.QUEUE_POLICY())}</a>'
-                if message
-                else ""
+                if message and setting
+                else escape(message)
             )
             policy.setVisible(bool(message))
 
@@ -937,7 +961,7 @@ class ReviewFieldsController(WindowController):
             and not self._window.review_page.keep_current_artwork_checkbox.isChecked()
         )
         return bool(
-            item.review_state == ReviewState.REQUIRED.value
+            item.decision_state == ReviewState.REQUIRED.value
             and not self.waiting_for_folder()
             and not self._window.review_selection.candidate_has_metadata_changes
             and not self.selected_target_path_has_change()
@@ -975,7 +999,7 @@ class ReviewFieldsController(WindowController):
             if applied_snapshot
             else candidate.artist
             if twin_values
-            else with_file_spelling(item.current_artist, candidate.artist, credit=True)
+            else self._shown_artist(item, candidate)
         )
         candidate_album = (
             item.proposed_album
@@ -1010,6 +1034,19 @@ class ReviewFieldsController(WindowController):
             if "date" in proposal_clears(item, candidate)
             else candidate_date or item.current_date,
         )
+
+    def _shown_artist(self, item: ReviewQueueItem, candidate: CandidateRecord) -> str | None:
+        """0.9.10: a waiting proposal's artist in the spelling its approval records: the row's
+        own, and for another candidate of the track what was read with it."""
+
+        researched = with_file_spelling(item.current_artist, candidate.artist, credit=True)
+        if item.review_state == ReviewState.APPROVED.value or item.candidate_status == "applied":
+            return researched
+        if item.top_candidate_id == candidate.id:
+            return researched if item.researched_artist is None else item.proposed_artist
+        selection = self._window.review_selection
+        spelled = selection.artist_spelling if selection.candidate_id == candidate.id else None
+        return spelled or researched
 
     def effective_review_values(
         self, item: ReviewQueueItem, candidate: CandidateRecord
@@ -1097,22 +1134,30 @@ class ReviewFieldsController(WindowController):
                     spellings = for_candidate(
                         spellings, candidate_ids, None if names is None else names.merges
                     )
-                    artist = alphabet_credit(artist, spellings)
-                artist = converged_credit(
-                    artist,
-                    session_factory=self._window._session_factory,
-                    cache=self._window._library_spelling_cache(),
-                    use_library=settings.approved_credit_spelling == "library",
-                    current=(item.current_album_artist, item.current_artist),
-                    keep_credited_names=settings.album_choice_credited_name == "credited_name",
-                    # 0.7.92: a file-name credit takes the Library's spelling.
-                    file_name_credit=credit_from_file_name(
-                        candidate.provider,
-                        getattr(candidate, "artist", None),
-                        Path(item.path) if getattr(item, "path", None) else None,
-                    ),
-                    # 0.7.95 (ruling cg): an act the release bills shorter keeps that billing.
-                    keep_billing=settings.artist_name_release_billing == "release_credit",
+                # 0.9.10: your own pick, then the band's preferred spelling, then the name in
+                # your alphabet, as the automation service records them.
+                chosen = chosen_credit(
+                    artist, spellings, ArtistNameAuthorityStore(factory).own_pick
+                )
+                artist = (
+                    chosen.name
+                    if chosen is not None
+                    else converged_credit(
+                        alphabet_credit(artist, spellings),
+                        session_factory=self._window._session_factory,
+                        cache=self._window._library_spelling_cache(),
+                        use_library=settings.approved_credit_spelling == "library",
+                        current=(item.current_album_artist, item.current_artist),
+                        keep_credited_names=settings.album_choice_credited_name == "credited_name",
+                        # 0.7.92: a file-name credit takes the Library's spelling.
+                        file_name_credit=credit_from_file_name(
+                            candidate.provider,
+                            getattr(candidate, "artist", None),
+                            Path(item.path) if getattr(item, "path", None) else None,
+                        ),
+                        # 0.7.95 (ruling cg): an act the release bills shorter keeps that billing.
+                        keep_billing=settings.artist_name_release_billing == "release_credit",
+                    )
                 )
             if (
                 album
@@ -1566,7 +1611,9 @@ class ReviewFieldsController(WindowController):
         if self._summary_removals:
             removals = removal_summary(self._summary_removals)
             summary = f"{summary} {removals}" if self._summary_fields or others else removals
-        self._window.review_page.review_proposal_summary.setText(summary)
+        self._window.review_page.review_proposal_summary.setText(
+            self._window.review_selection.applied_summary or summary
+        )
 
     def waiting_for_folder(self) -> bool:
         read = self._album_read
@@ -1579,7 +1626,15 @@ class ReviewFieldsController(WindowController):
             and shown.candidate_id == read.candidate.id
         )
 
+    def after_folder_shown(self, callback: Callable[[], None]) -> None:
+        """Continue a pending approval only after this exact preview succeeds."""
+        if not self.waiting_for_folder():
+            callback()
+        elif self._album_timer is not None and self._album_timer.isActive():
+            self._after_folder = callback
+
     def _drop_album_read(self) -> None:
+        self._after_folder = None
         if self._album_timer is not None:
             self._album_timer.stop()
         if self._album_read is not None:
@@ -1602,19 +1657,25 @@ class ReviewFieldsController(WindowController):
             return
         if self._album_timer is not None:
             self._album_timer.stop()
+        after, self._after_folder = self._after_folder, None
         if read.result.exception() is not None:
             # No "Approve as is" on a failed comparison. A new selection or edit retries.
             self._window.review_page.target_path_preview_value.setText(
                 review_text.QUEUE_LOAD_FAILED()
             )
             return
-        self._album_read = None
-        self._refresh_target_path_preview(
+        if not self._refresh_target_path_preview(
             read.item, read.candidate, roots=read.roots, prepared=read.result.result()
-        )
+        ):
+            # An unreadable destination isn't proof that the name can stay as it is.
+            # Keep the same hold as a failed album lookup until an edit or reselection.
+            return
+        self._album_read = None
         self.render_proposal_summary()
         self.sync_review_row_state(read.item)
         self._window.review_selection_controller.update_review_decision_actions()
+        if after is not None:
+            after()
 
     def refresh_target_path_preview(
         self,
@@ -1623,6 +1684,10 @@ class ReviewFieldsController(WindowController):
         *,
         roots: tuple[Path, ...] | None = None,
     ) -> None:
+        if self._after_folder is not None:
+            # A redraw or edit replaced the comparison that the combined click awaited.
+            # Do not transfer the click to a new preview, even for the same path.
+            self._window.review_page.review_action_status.setText(LIBRARY_EDIT_SELECTION())
         self._drop_album_read()
         self._summary_path = (False, False)
         try:
@@ -1637,10 +1702,11 @@ class ReviewFieldsController(WindowController):
         *,
         roots: tuple[Path, ...] | None = None,
         prepared: NamingMetadata | None = None,
-    ) -> None:
+    ) -> bool:
         """The proposed filename and folder. 0.8.33: ``roots`` are the available library roots
         the selection read brought (and kept for this file's later previews, a field lock's);
-        without them in the desktop application the kept ones serve; else they are read here."""
+        without them in the desktop application the kept ones serve; else they are read here.
+        Return True only when the preview is ready, never while loading or unavailable."""
 
         page = self._window.review_page
         source = Path(item.path).absolute()
@@ -1658,7 +1724,7 @@ class ReviewFieldsController(WindowController):
             page.target_path_preview_value.setToolTip(f"Current path: {source}")
             self.set_comparison_pair_changed(page.target_path_preview_value, changed=False)
             self.set_comparison_pair_changed(page.review_path_value, changed=False)
-            return
+            return True
         title, artist, album, album_artist, album_date = self.effective_review_values(
             item, candidate
         )
@@ -1726,7 +1792,7 @@ class ReviewFieldsController(WindowController):
                     self.set_comparison_pair_changed(page.target_path_preview_value, changed=False)
                     self.set_comparison_pair_changed(page.review_path_value, changed=False)
                     self._album_timer.start(25)
-                    return
+                    return False
                 prepared = with_album_parts(
                     self._window._session_factory,
                     song,
@@ -1833,6 +1899,8 @@ class ReviewFieldsController(WindowController):
             page.target_path_preview_value.setProperty("filenameWouldChange", None)
             page.target_path_preview_value.setProperty("targetPathChanged", None)
             self.set_comparison_pair_changed(page.target_path_preview_value, changed=True)
+            return False
+        return True
 
     @Slot()
     def on_genre_choice_changed(self) -> None:

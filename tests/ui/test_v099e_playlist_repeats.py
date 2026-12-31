@@ -17,11 +17,14 @@ from tests.ui.tool_pages import apply, cell, headers, idle, log, open_page, run_
 from beatneat.application.plex_integration import PlexIntegrationError
 from beatneat.application.plex_playlist_repeat_writer import MAX_REPEAT_EDIT_ENTRIES
 from beatneat.automation.plex_playlist_repeats import UNVERIFIED, WRITE_DISABLED
+from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui import review_messages as msg
 from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
 from beatneat.ui.tool_common import mapping
 from beatneat.ui.tool_model import PreviewOutcome
 from beatneat.ui.tool_page_view import on_new_page
 from beatneat.ui.tool_run import ToolRunPage
+from beatneat.ui.tool_run_labels import adapter_text
 from beatneat.ui.tool_steps import PAGE_DONE
 
 _PREFIX = "plex.playlists.repeats."
@@ -159,6 +162,15 @@ def listed(page: ToolRunPage) -> list[str]:
     return [cell(page, row, 1) for row in range(page.table.rowCount())]
 
 
+def test_open_from_playlist_editor_selects_the_exact_key_without_writing(qtbot: Any) -> None:
+    service = Service()
+    page, specs = open_page(qtbot, service, PlexPlaylistRepeatsTool(focus_key="20"))
+    page.audit_button.click()
+    idle(qtbot, page, lambda: page._audit_summary is not None)
+    assert page._selected_row().key == "20"
+    assert not specs and not service.called("prepare")
+
+
 def test_the_check_reads_every_playlist_and_counts_the_repeats(qtbot: Any) -> None:
     service = Service()
     page, _specs = checked(qtbot, service)
@@ -185,8 +197,8 @@ def test_the_detail_names_the_places_and_which_entry_stays(qtbot: Any) -> None:
     why = adapter.why(page.rows[0])
     assert why.text == "3 entries repeat a track that is in this playlist already."
     assert why.facts == (
-        ("Ferry Lights · Song A", "Keeps 1, removes 3, 6 of 6"),
-        ("Ferry Lights · Song B", "Keeps 2, removes 5 of 6"),
+        ("Ferry Lights · Song A", "Stays at place 1. Removed at places 3, 6."),
+        ("Ferry Lights · Song B", "Stays at place 2. Removed at place 5."),
     )
     assert "The first entry stays." in why.note
     last, _more = checked(qtbot, Service(keep="last"))
@@ -205,19 +217,21 @@ def test_one_ticked_playlist_is_changed_and_restored(qtbot: Any) -> None:
     assert spec.kind == "remove" and spec.scope == "Harbor Mix" and len(spec.rows) == 3
     assert page.current_step() == PAGE_DONE
     assert "Removed 3 repeats from Harbor Mix." in page.message_label.text()
-    # The playlist has no repeats any more, but it stays in view: Restore needs its row.
-    assert listed(page) == ["Harbor Mix", "Night Drive"]
-    assert cell(page, 0, 4) == "Can be restored"
-    assert page.select_key("10")
-    assert page.undo_button.isVisible() and page.undo_button.text() == "Restore repeats…"
+    chips = page._view.chips["show"]
+    assert chips.count("repeats") == 1 and chips.count("none") == 2
+    assert listed(page) == ["Night Drive"]
+    assert page.undo_button.isVisible() and page.undo_button.text() == "Undo"
+    assert page.undo_button.isEnabled()
     page.undo_button.click()
     idle(qtbot, page, lambda: bool(service.called("undo")))
     assert service.called("undo") == [{"change_id": "change-1"}]
+    assert specs[-1].scope == "Harbor Mix"
     assert "Put 3 repeats back at their places." in page.message_label.text()
     # Only that playlist was read again: for the plan, after the change and after Restore.
     read = [call["playlist_key"] for call in service.called("preview")]
     assert read == ["10", "20", "30", "10", "10", "10"]
     assert len([call for call in service.called("audit") if not call]) == 1
+    chips.buttons["repeats"].click()
     assert cell(page, 0, 4) == "3 entries stay"
     assert not page._view.shell.bar.all_button.isVisible()
 
@@ -241,7 +255,7 @@ def test_a_passed_test_ends_only_the_wait_for_the_test() -> None:
 
     rows = tool.audit(service, lambda *_: None, lambda: False).rows
     short, long = notes()
-    assert "Verify repeat restoration" in short and "Verify repeat restoration" in long
+    assert "Test Plex" in short and "Test Plex" in long
     service.reason = "This playlist has too many entries."
     rows = [rows[0], *tool.recheck(service, ["20"], lambda *_: None, lambda: False)]
     before = notes()[1]
@@ -250,8 +264,43 @@ def test_a_passed_test_ends_only_the_wait_for_the_test() -> None:
     )
     assert outcome.message == "Plex can put repeats back. You can remove repeats now."
     short, long = notes()
-    assert "Verify repeat restoration" not in short
+    assert "Test Plex" not in short
     assert long == before and f"{MAX_REPEAT_EDIT_ENTRIES:,}" in long
+
+
+def test_clicking_a_second_playlist_replaces_the_first_tick(qtbot: Any) -> None:
+    from PySide6.QtCore import Qt
+
+    page, _ = checked(qtbot, Service())
+    page.set_checked(["10"])
+    page.table.item(1, 0).setCheckState(Qt.CheckState.Checked)
+    assert [row.key for row in page.checked_rows()] == ["20"]
+    assert page._selected_row().key == "20"
+    assert page._view.why.title.text() == "Night Drive"
+
+
+def test_playlist_choice_follows_radio_title_and_return_to_the_list(qtbot: Any) -> None:
+    from PySide6.QtCore import Qt
+
+    page, _ = checked(qtbot, Service())
+    chips = page._view.chips["show"]
+    chips.buttons["none"].click()
+    chips.buttons["repeats"].click()
+    page.table.item(1, 0).setCheckState(Qt.CheckState.Checked)
+    assert page._view.why.title.text() == "Night Drive"
+    page.table.selectRow(0)
+    assert [row.key for row in page.checked_rows()] == ["10"]
+    assert page._view.why.title.text() == "Harbor Mix"
+    chips.buttons["none"].click()
+    assert not page.apply_button.isEnabled()
+    chips.buttons["repeats"].click()
+    assert page._selected_row().key == "10"
+    assert page._view.why.title.text() == "Harbor Mix"
+    page.set_filter_values({"find": "Night"})
+    page.table.selectRow(0)
+    page.set_filter_values({"find": ""})
+    assert [row.key for row in page.checked_rows()] == ["20"]
+    assert page._view.why.title.text() == "Night Drive"
 
 
 def test_two_ticked_playlists_are_refused_before_anything_changes(qtbot: Any) -> None:
@@ -270,6 +319,17 @@ def test_a_declined_question_changes_nothing_and_keeps_the_tick(qtbot: Any) -> N
     assert [row.key for row in page.checked_rows()] == ["20"]
 
 
+def test_verify_and_remove_label_is_localized_once_after_audit() -> None:
+    tool = PlexPlaylistRepeatsTool()
+    tool.audit(Service(reason=UNVERIFIED), lambda *_: None, lambda: False)
+    source = tool.apply_text
+    assert source == "Test Plex and remove repeats…"
+    with using_catalog(load_catalog("pseudo")):
+        # Like the other fixed labels, the adapter supplies the same source in every language.
+        assert tool.apply_text == source
+        assert adapter_text(tool, tool.apply_text) == msg.PLEX_REPEATS_TEST() != source
+
+
 def test_a_server_that_is_not_ready_says_what_to_do(qtbot: Any) -> None:
     for reason, words in (
         (WRITE_DISABLED, "Turn on “Allow removing repeats from Plex playlists” in Settings."),
@@ -281,10 +341,10 @@ def test_a_server_that_is_not_ready_says_what_to_do(qtbot: Any) -> None:
         assert page.adapter is not None and words in page.adapter.why(page.rows[0]).note
         apply(qtbot, page, ["10"])
         assert words in page.message_label.text() and not specs
-    # The test that is missing is run on this page, so it is named beside Apply, which is off.
-    words = "Select a playlist, then More > Verify repeat restoration."
+    words = "Test Plex"
     page, _specs = checked(qtbot, Service(reason=UNVERIFIED))
-    assert words in page._view.shell.bar.why_label.text() and not page.apply_button.isEnabled()
+    page.set_checked(["10"])
+    assert words in page.apply_button.text() and page.apply_button.isEnabled()
     assert page.adapter is not None and words in page.adapter.why(page.rows[0]).note
 
 
@@ -358,6 +418,7 @@ def test_each_changed_playlist_keeps_its_own_restore(qtbot: Any) -> None:
     idle(qtbot, page, lambda: len(service.called("execute")) == 2)
     # The bar restores the newest one; More the one before it.
     assert [row.key for row in page.rows if action.applies(row)] == ["10"]
+    page._view.chips["show"].buttons["none"].click()
     page.select_key("10")
     restore(qtbot, page)
     assert specs[-1].scope == "Harbor Mix" and specs[-1].kind == "change"

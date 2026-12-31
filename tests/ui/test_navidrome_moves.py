@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -70,16 +72,24 @@ def _open(
     return seeded, _window(qtbot, seeded, session_factory), server
 
 
-def test_the_window_moves_a_file_after_navidrome_read_its_tags(
-    qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    seeded, window, server = _open(qtbot, monkeypatch, tmp_path, "navidrome-window")
-    before = seeded.source_path.read_bytes()
+def _apply_and_move(
+    qtbot: Any,
+    seeded: Any,
+    window: Any,
+    server: _Navidrome,
+    *,
+    between: Callable[[], None] | None = None,
+) -> Path:
     moves = window.review_apply_controller.navidrome_moves
+    if between:
+        moves._timer.setInterval(_WAIT_MS)
     with qtbot.capture_exceptions():
         _apply_review(qtbot, window)
-        qtbot.waitUntil(lambda: not seeded.source_path.exists(), timeout=_WAIT_MS)
-        qtbot.waitUntil(lambda: moves.job.thread is None, timeout=_WAIT_MS)
+        if between:
+            between()
+            moves._start_next()
+        qtbot.waitUntil(lambda: not moves._waiting and moves.job.thread is None, timeout=_WAIT_MS)
+        assert not seeded.source_path.exists(), window.review_page.review_action_status.toolTip()
     place = (
         seeded.media_directory
         / "MP3 Cleaner UAT"
@@ -92,16 +102,144 @@ def test_the_window_moves_a_file_after_navidrome_read_its_tags(
     )
     server.request_scan()
     assert server.plays(place) == 5
+    return place
 
-    with qtbot.capture_exceptions():
-        window.review_apply_controller.undo_last_file_changes()
-        qtbot.waitUntil(seeded.source_path.exists, timeout=_WAIT_MS)
-        qtbot.waitUntil(
-            lambda: window.review_apply_controller.mutation_job.thread is None, timeout=_WAIT_MS
+
+def _wait_for_undo(qtbot: Any, controller: Any) -> None:
+    qtbot.waitUntil(lambda: not controller._last_change.busy, timeout=_WAIT_MS)
+    qtbot.waitUntil(lambda: controller.mutation_job.thread is None, timeout=_WAIT_MS)
+
+
+@pytest.mark.parametrize("via", ["review", "activity", "notification", "interrupted"])
+def test_the_window_moves_a_file_after_navidrome_read_its_tags(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, via: str
+) -> None:
+    from tests.ui.test_v08x_activity_workspace import _open_activity
+
+    from beatneat.ui import review_apply_controller
+
+    seeded, window, server = _open(qtbot, monkeypatch, tmp_path, "navidrome-window")
+    before = seeded.source_path.read_bytes()
+    offers: list[Any] = []
+    if via == "notification":
+        monkeypatch.setattr(
+            window.shell, "announce", lambda *a, **kw: offers.append(kw.get("undo"))
         )
+    place = _apply_and_move(qtbot, seeded, window, server)
+    controller = window.review_apply_controller
+    status = window.review_page.review_action_status
+    operation = window._last_file_receipt.operation_id
+    questions: list[WriteConfirmationSpec] = []
+
+    def confirm(_parent: Any, spec: WriteConfirmationSpec, **_options: Any) -> bool:
+        questions.append(spec)
+        return True
+
+    monkeypatch.setattr(review_apply_controller, "confirm_write", confirm)
+    if via == "interrupted":
+        read = server.read_status
+
+        def disconnect(**options: Any) -> Any:
+            server.away = seeded.source_path.exists()
+            return read(**options)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(server, "read_status", disconnect)
+            controller.undo_last_file_changes()
+            _wait_for_undo(qtbot, controller)
+        assert "Undo the rest" in status.text()
+        assert seeded.source_path.read_bytes() != before and not place.exists()
+        server.away = False
+
+    if via == "notification":
+        offers[-1]()
+    elif via in {"activity", "interrupted"}:
+        _open_activity(window)
+        workspace = window.activity_workspace
+        qtbot.waitUntil(lambda: any(operation in e.operation_ids for e in workspace.entries))
+        entry = next(e for e in workspace.entries if operation in e.operation_ids)
+        workspace.row(entry.key).action_button.click()
+    else:
+        controller.undo_last_file_changes()
+    _wait_for_undo(qtbot, controller)
+    expected = 2 if via == "interrupted" else 1
+    assert len(questions) == expected, status.text()
+    assert any(
+        str(place) in row.tooltip and str(seeded.source_path) in row.tooltip
+        for row in questions[0].rows
+    )
     assert seeded.source_path.read_bytes() == before and not place.exists()
     server.request_scan()
     assert server.plays(seeded.source_path) == 5
+    controller.undo_last_file_changes()
+    _wait_for_undo(qtbot, controller)
+    assert len(questions) == expected
+    assert seeded.source_path.read_bytes() == before and not place.exists()
+    assert "Nothing was undone" in status.text() and "Activity" in status.text()
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("when", "language"),
+    [
+        ("between", "en"),
+        ("newer", "en"),
+        ("changed", "en"),
+        ("late", "en"),
+        ("changed", "de"),
+        ("late", "de"),
+    ],
+)
+def test_a_newer_edit_or_changed_file_keeps_both_the_tags_and_the_move(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, when: str, language: str
+) -> None:
+    from tests.unit.automation.test_v0867_navidrome_proofs import _rename
+
+    from beatneat.messages import load_catalog, using_catalog
+    from beatneat.ui import messages_review, review_apply_controller
+
+    seeded, window, server = _open(qtbot, monkeypatch, tmp_path, "navidrome-newer")
+    before = seeded.source_path.read_bytes()
+    other: list[Path] = []
+    questions: list[WriteConfirmationSpec] = []
+
+    def another_rename() -> None:
+        path = seeded.media_directory / "Other.mp3"
+        path.write_bytes(before)
+        with closing(window._create_ui_automation_service()) as service:
+            service.scan(selected_files=[path])
+            other.append(_rename(service, path))
+            service.update_settings({"naming_template": window._user_settings.naming_template})
+
+    def confirm(_parent: Any, spec: WriteConfirmationSpec, **_options: Any) -> bool:
+        questions.append(spec)
+        if when == "late":
+            another_rename()
+        return True
+
+    place = _apply_and_move(
+        qtbot, seeded, window, server, between=another_rename if when == "between" else None
+    )
+    if when == "newer":
+        with closing(window._create_ui_automation_service()) as service:
+            place = _rename(service, place)
+    elif when == "changed":
+        place.write_bytes(place.read_bytes() + b"changed")
+    written = place.read_bytes()
+    monkeypatch.setattr(review_apply_controller, "confirm_write", confirm)
+    with using_catalog(load_catalog(language)):
+        window.review_apply_controller.undo_last_file_changes()
+        _wait_for_undo(qtbot, window.review_apply_controller)
+        expected = (
+            messages_review.UNDO_MOVE_UNVERIFIED
+            if when == "changed"
+            else messages_review.UNDO_NEWER
+        )
+        assert window.review_page.review_action_status.text() == expected()
+    assert len(questions) == int(when == "late")
+    assert not seeded.source_path.exists() and place.read_bytes() == written
+    if when in {"between", "late"}:
+        assert other[0].read_bytes() == before
     window.close()
 
 

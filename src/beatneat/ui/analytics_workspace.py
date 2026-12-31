@@ -343,11 +343,35 @@ class _TabPage(QScrollArea):
 
     def show_result(self, result: AnalyticsResult) -> None:
         self._result = result
+        prints = next((m for m in result.metrics if m.metric == "fingerprints"), None)
         for item in result.metrics:
             if item.metric in self.stat_rows:
+                if item.metric == "duplicate_kpis" and prints is not None:
+                    item = _with_fingerprint_coverage(item, prints)
                 self.stat_rows[item.metric].set_result(item)
             elif item.metric in self.cards:
                 self.cards[item.metric].set_result(item)
+
+
+def _with_fingerprint_coverage(copies: MetricResult, prints: MetricResult) -> MetricResult:
+    """The two figures share a filtered Health read. Keep the underlying export intact."""
+    counts = {row.key: int(row.values[0] or 0) for row in prints.rows}
+    total = sum(counts.values())
+    ready = counts.get("ready", 0)
+    if ready == total:
+        return copies
+    note = words.ANALYTICS_COPY_COVERAGE(done=ready, total=total)
+    return replace(
+        copies,
+        rows=tuple(
+            replace(
+                row,
+                values=row.values if ready or any(row.values) else (None,),
+                detail=f"{note} {row.detail}".strip(),
+            )
+            for row in copies.rows
+        ),
+    )
 
 
 class _ChoiceList(QWidget):

@@ -168,9 +168,9 @@ def test_full_auto_single_rewrite_leaves_the_track_identified(
     assert record.identification_state is IdentificationState.IDENTIFIED
 
 
-def test_processing_still_researches_a_written_track(tmp_path: Path) -> None:
-    """The carried state changes the header, not the research: processing asks for the written
-    bytes' identification as it did when the state was reset."""
+def test_processing_does_not_identify_a_written_track_again(tmp_path: Path) -> None:
+    """0.9.10: a verified tag write keeps the song's fingerprint and research, and the same audio
+    fingerprinted again changes neither. Only the deeper look that it never had is due."""
 
     seeded, service = _seed(tmp_path, "identified-research-due")
     try:
@@ -185,7 +185,7 @@ def test_processing_still_researches_a_written_track(tmp_path: Path) -> None:
         service.close()
 
     assert record.identification_state is IdentificationState.IDENTIFIED
-    assert due[seeded.source_path] == "identification"
+    assert due[seeded.source_path] == "deep_research"
 
 
 def test_accepted_reviewer_decisions_set_the_state_and_survive_new_research(

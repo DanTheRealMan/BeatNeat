@@ -81,6 +81,11 @@ a profile the same way. The conflicts in `rule_conflicts` (`settings.update` and
 `settings.profile.preview_import`) have the shape of `settings.conflicts`' `conflicts`, rules by
 name.
 
+**A confirmed import.** The `confirmation_id` of `settings.profile.preview_import` holds for the
+saved settings it was made with. Once they changed, `settings.profile.apply_import` refuses it and
+changes nothing: preview the file again. An import and a named profile take effect at once, like
+`settings.update`.
+
 **Evidence of a conflict.** Research proposals two rules disagreed on carry evidence `kind`
 `rule_conflict` (source "BeatNeat rules", weight 0, the rules and the winner) and the
 informational mark `two rules disagreed; the precedence decided (rule_conflict) v1`

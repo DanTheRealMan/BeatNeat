@@ -28,6 +28,7 @@ from beatneat.audio.quality_analysis import resolve_ffmpeg
 from beatneat.automation.decode_verify_runs import _NetworkPacer
 from beatneat.db.audio_trim_repository import FINDING_STATES, AudioTrimRepository
 from beatneat.db.inventory_scope import normalize_path, scope_expressions
+from beatneat.db.left_out_files import LeftOutFiles, left_out_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.audio_trim import TRIM_REASONS, TrimRequest
 from beatneat.domain.trim_evidence import (
@@ -76,7 +77,7 @@ def find_trims(
 
     if not service.derived_writes_allowed():
         raise ValueError(
-            "Another BeatNeat program holds the writing role. Looking for songs to trim needs it "
+            "Another BeatNeat program has write access. Looking for songs to trim needs it "
             "to keep what it finds."
         )
     settings = service._settings()
@@ -95,12 +96,26 @@ def find_trims(
         after_read=pacer.after,
         may_write=service.derived_writes_allowed,
     )
-    return finder.run(
-        _scope(service, paths, only_unreadable=only_unreadable),
-        again=again or only_unreadable,
-        is_cancelled=is_cancelled,
-        progress=progress,
+    scope = _scope(service, paths, only_unreadable=only_unreadable)
+    # Counted with the scope: a scan that runs beside the look may find other files.
+    left_out = _left_out(service, paths, only_unreadable=only_unreadable)
+    found = finder.run(
+        scope, again=again or only_unreadable, is_cancelled=is_cancelled, progress=progress
     )
+    return {**found, **left_out.document()}
+
+
+def _left_out(
+    service: AutomationService, paths: Sequence[Path] | None, *, only_unreadable: bool
+) -> LeftOutFiles:
+    """The files of the scope that no look opens (0.9.10, ``db/left_out_files``). A file that the
+    last scan could not read is no such file: the look reads its sound itself. And the files that
+    the last look could not read are those the Library still has."""
+
+    if only_unreadable:
+        return LeftOutFiles()
+    with service.session_factory() as session:
+        return left_out_files(session, tracks=paths)
 
 
 def _scope(
@@ -161,6 +176,7 @@ def list_findings(
             ids=tuple(ids),
         )
         measured, unreadable = repository.measured()
+        left_out = left_out_files(session)
     return {
         "items": [_finding(row) for row in rows],
         "count": len(rows),
@@ -170,6 +186,7 @@ def list_findings(
         "counts": counts,
         "measured_files": measured,
         "unreadable_files": unreadable,
+        **left_out.document(),
     }
 
 
@@ -268,7 +285,7 @@ def dismiss_findings(
     if not 1 <= len(ids) <= MAX_DISMISSED:
         raise ValueError(f"Name 1-{MAX_DISMISSED} findings by their ids.")
     if not service.derived_writes_allowed():
-        raise ValueError("Another BeatNeat program holds the writing role. Nothing was changed.")
+        raise ValueError("Another BeatNeat program has write access. Nothing was changed.")
     with service.session_factory.begin() as session:
         changed = AudioTrimRepository(session).set_state(ids, "new" if restore else "dismissed")
     return {"changed": changed, "state": "new" if restore else "dismissed"}

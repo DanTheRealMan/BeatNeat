@@ -7,6 +7,7 @@ from dataclasses import replace
 from beatneat.application.why_rules import RULES_BY_ID
 from beatneat.domain.why import WhyReviewReason
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
 
 _REASONS = {
@@ -18,6 +19,7 @@ _REASONS = {
     "identity.fingerprint_disagrees": words.WHY_REASON_IDENTITY_FINGERPRINT_DISAGREES,
     "identity.other_version": words.WHY_REASON_IDENTITY_OTHER_VERSION,
     "identity.other_act_recording": words.WHY_REASON_IDENTITY_OTHER_ACT_RECORDING,
+    "identity.other_song_recording": messages_review.OTHER_SONG_REASON,
     "identity.later_remake": words.WHY_REASON_IDENTITY_LATER_REMAKE,
     "identity.live_source": words.WHY_REASON_IDENTITY_LIVE_SOURCE,
     "identity.remix_source": words.WHY_REASON_IDENTITY_REMIX_SOURCE,

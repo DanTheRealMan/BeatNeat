@@ -342,25 +342,37 @@ def test_a_playlist_that_cannot_be_written_leaves_out_only_the_songs_it_names(
     assert library.lines(mix) == [library.line(song) for song in (library.old[0], *library.new[7:])]
 
 
-def test_an_outside_edit_refuses_the_undo_and_changes_nothing(
-    make: Callable[..., Library], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("named", [True, False])
+def test_the_undo_keeps_an_outside_edit_of_a_playlist(
+    make: Callable[..., Library], monkeypatch: pytest.MonkeyPatch, named: bool
 ) -> None:
+    """0.9.10: it puts back its own lines there. One without any of them stays, and is named."""
+
     monkeypatch.setattr(operations, "CHUNK_SIZE", 2)
     library = make(4)
     mix = library.playlist("Mix.m3u8", library.old)
-    before = mix.read_bytes()
+    other = library.playlist("Other.m3u8", library.old)
+    before = other.read_bytes()
     library.check()
     result = library.write(library.preview(), is_cancelled=lambda: False)
-    written = mix.read_bytes()
-    edited = written.replace(b"# the end", b"# mine")
+    edited = mix.read_bytes().replace(b"# the end", b"# mine")
+    if not named:
+        edited = b"#EXTM3U\nAnother.mp3\n"
     mix.write_bytes(edited)
-    for chunk in result["chunks"]:
-        with pytest.raises(MetadataMutationError, match="playlist has changed"):
-            library.service.undo_bulk_review_apply(str(chunk["bulk_operation_id"]))
-    assert mix.read_bytes() == edited and all(song.is_file() for song in library.new)
-    mix.write_bytes(written)
-    assert library.undo(result)["restored_count"] == 4
-    assert mix.read_bytes() == before
+    undone = library.undo(result)
+    assert undone["restored_count"] == 4 and undone["status"] == "completed"
+    assert all(song.is_file() for song in library.old)
+    assert other.read_bytes() == before
+    if named:
+        assert mix.read_bytes() == before.replace(b"# the end", b"# mine") != before
+        (left,) = undone["playlists_left"]
+        assert (left["path"], left["code"]) == (str(mix), "playlist_own_lines")
+        return
+    assert mix.read_bytes() == edited
+    # Every part of the run leaves it. The result names it once.
+    assert [each["path"] for each in undone["playlists_left"]] == [str(mix)]
+    undo = library.service.artist_name_journal(limit=1, kinds=["unify_undo"])["items"][0]
+    assert "Mix.m3u8" in undo["message"]
 
 
 class Crash(BaseException):

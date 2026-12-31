@@ -5,7 +5,71 @@ The texts of one tool go to its group's file (``messages_tools_plex.py``,
 Render only at display time.
 """
 
+from beatneat import work_wait
+from beatneat.application.job_progress import duration_text
 from beatneat.messages import Message
+
+
+class DurationMessage(Message):
+    """Accept a stopwatch reading, keeping the translated sentence around the duration."""
+
+    def __call__(self, /, **values: object) -> str:
+        seconds = values.get("n")
+        if isinstance(seconds, int):
+            values["n"] = duration_text(seconds)
+        return super().__call__(**values)
+
+
+_LIVE = "Progress of a running check or change, also shown in the activity strip."
+WORK_DRIVE = Message("tools.work.drive", work_wait.DRIVE, _LIVE)
+WORK_PLEX = Message("tools.work.plex", work_wait.PLEX, _LIVE)
+WORK_COUNT = Message(
+    "tools.work.count",
+    "{done} of {total} {unit} done",
+    _LIVE,
+    fields={"done": "number", "total": "number", "unit": "text"},
+)
+WORK_LIMIT = Message("tools.work.limit", work_wait.LIMIT, _LIVE)
+WORK_MUSICBRAINZ = Message("tools.work.musicbrainz", work_wait.MUSICBRAINZ, _LIVE)
+WORK_RETRY = Message("tools.work.retry", "Next try in {n} s.", _LIVE, fields={"n": "number"})
+WORK_SHOW = Message("tools.work.show", "Show other job", _LIVE)
+WORK_ELAPSED = DurationMessage("tools.work.elapsed", "{n} elapsed", _LIVE, fields={"n": "text"})
+WORK_QUIET = DurationMessage("tools.work.quiet", "No news for {n}.", _LIVE, fields={"n": "text"})
+WORK_WAIT = DurationMessage(
+    "tools.work.wait",
+    "{reason} · {n} waiting",
+    _LIVE,
+    fields={"reason": "text", "n": "text"},
+)
+WORK_SERVER = Message("tools.work.server", "Waiting for the server to report progress.", _LIVE)
+WORK_SERVER_LOST = Message(
+    "tools.work.server_lost",
+    "The server has not answered. Check Activity to see how the job ended.",
+    _LIVE,
+)
+WORK_LEFT_READ = Message(
+    "tools.work.left_read", "You can start again. Any late answer will be ignored.", _LIVE
+)
+WORK_CANCELLED_CHANGE = Message(
+    "tools.work.cancelled_change",
+    "Cancelled. Check again to see which changes went through.",
+    _LIVE,
+)
+WORK_FINISH_REQUEST = Message(
+    "tools.work.finish_request", "Waiting for the current request to finish.", _LIVE
+)
+WORK_PARTIAL = Message(
+    "tools.work.partial",
+    "Last count · {count}. The rest was not checked.",
+    _LIVE,
+    fields={"count": "text"},
+)
+WORK_STEP = Message(
+    "tools.work.step",
+    "Step {stage} of {total}",
+    _LIVE,
+    fields={"stage": "number", "total": "number"},
+)
 
 # The steps of a tool page.
 _STEP = "Step of a tool page: Scope, Check, Review, Apply, Done."
@@ -27,6 +91,16 @@ TOOL_PAGE_STEP_PARTIAL = Message(
     "here, or the check was cancelled.",
     fields={"stage": "number", "name": "text"},
 )
+TOOL_PAGE_STEP_PARTIAL_TIP = Message(
+    "tools.page.step_partial_tip",
+    "Not all of it is done: a part could not be checked, or can't be put right here.",
+    "Tooltip, a step of a tool page with an exclamation mark.",
+)
+TOOL_PAGE_STEP_STOPPED_TIP = Message(
+    "tools.page.step_stopped_tip",
+    "This step ended early.",
+    "Tooltip, a step of a tool page with an exclamation mark.",
+)
 TOOL_PAGE_STEP_FACT = Message(
     "tools.page.step_fact",
     "{step}. {fact}",
@@ -44,6 +118,13 @@ TOOL_PAGE_FACT_PAUSED = Message("tools.page.fact_paused", "Paused", _FACT)
 TOOL_PAGE_FACT_READ = Message(
     "tools.page.fact_read", "{n} read", _FACT, plural="{n} read", fields={"n": "number"}
 )
+TOOL_ANSWERS_NAMES = Message(
+    "tools.answers.names",
+    "{n} name looked up",
+    _FACT + " Also in the line under the heading. The person typed names to check.",
+    plural="{n} names looked up",
+    fields={"n": "number"},
+)
 TOOL_PAGE_FACT_CHECKED = Message(
     "tools.page.fact_checked", "Finished {when}", _FACT, fields={"when": "text"}
 )
@@ -60,6 +141,101 @@ TOOL_PAGE_FACT_NO_UNDO = Message("tools.page.fact_no_undo", "No Undo", _FACT)
 TOOL_PAGE_FACT_SOME_UNDO = Message("tools.page.fact_some_undo", "Undo for some", _FACT)
 TOOL_PAGE_FACT_DONE = Message(
     "tools.page.fact_done", "{n} done", _FACT, plural="{n} done", fields={"n": "number"}
+)
+
+# 0.9.10: the person typed names or chose files, and the list has an answer for each.
+TOOL_ANSWERS_ALL = Message(
+    "tools.answers.all",
+    "All",
+    "First filter chip above a tool's results when the person typed names or chose files: "
+    "everything they named, whatever the answer.",
+)
+TOOL_ANSWERS_RIGHT = Message(
+    "tools.answers.right",
+    "Everything is right",
+    "With a green check mark in the list of results: nothing has to be changed.",
+)
+TOOL_ANSWERS_N_RIGHT = Message(
+    "tools.answers.n_right",
+    "{n} is right",
+    "Part of the heading after a check of typed names, and small line under the step Review. "
+    "Example: 3 artists checked: 1 to repair, 1 is right, 1 is not in Plex.",
+    plural="{n} are right",
+    fields={"n": "number"},
+)
+TOOL_ANSWERS_N_ABSENT = Message(
+    "tools.answers.n_absent",
+    "{n} not found",
+    "Small line under the step Review: so many of the typed names were not found.",
+    plural="{n} not found",
+    fields={"n": "number"},
+)
+TOOL_ANSWERS_N_REPAIR = Message(
+    "tools.answers.n_repair",
+    "{n} to repair",
+    "Part of the heading after a check of typed names. Example: 3 artists checked: 1 to repair, "
+    "1 is right, 1 is not in Plex.",
+    plural="{n} to repair",
+    fields={"n": "number"},
+)
+TOOL_ANSWERS_ONE_RIGHT = Message(
+    "tools.answers.one_right",
+    "{name}: everything is right.",
+    "Heading after a check of one name.",
+    fields={"name": "text"},
+)
+TOOL_ANSWERS_SUM = Message(
+    "tools.answers.sum",
+    "{checked}: {parts}.",
+    "Heading after a check of several names. Example: 3 artists checked: 1 to repair, 1 is "
+    "right, 1 is not in Plex.",
+    fields={"checked": "text", "parts": "text"},
+)
+TOOL_ANSWERS_FILES = Message(
+    "tools.answers.files",
+    "{n} file checked",
+    "First part of the heading after a check of chosen files or of one folder. Example: 12 files "
+    "checked: 2 to repair, 10 are right.",
+    plural="{n} files checked",
+    fields={"n": "number"},
+)
+TOOL_ANSWERS_NO_FILE = Message(
+    "tools.answers.no_file",
+    "No song of your library",
+    "In the list of results, beside a folder that the person chose.",
+)
+TOOL_ANSWERS_NO_FILE_IN = Message(
+    "tools.answers.no_file_in",
+    "Your library has no song in “{folder}”.",
+    "Heading and detail pane after a check of one folder.",
+    fields={"folder": "text"},
+)
+TOOL_ANSWERS_NO_FILE_HELP = Message(
+    "tools.answers.no_file_help",
+    "Choose another folder, or scan this one in Library first.",
+    "Detail pane, below: Your library has no song in this folder.",
+)
+TOOL_ANSWERS_NO_FOLDER = Message(
+    "tools.answers.no_folder",
+    "No such folder",
+    "In the list of results, beside a folder that the person typed and that isn't there.",
+)
+TOOL_ANSWERS_NO_FOLDER_AT = Message(
+    "tools.answers.no_folder_at",
+    "{folder} isn't there.",
+    "Heading and detail pane after a check of a folder that doesn't exist.",
+    fields={"folder": "text"},
+)
+TOOL_ANSWERS_NO_FOLDER_HELP = Message(
+    "tools.answers.no_folder_help",
+    "Check the folder's name, and whether its drive is connected.",
+    "Detail pane, below: This folder isn't there.",
+)
+TOOL_ANSWERS_CHECK = Message(
+    "tools.answers.check",
+    "Check {name}",
+    "Button beside a name that was not found: checks a name that looks like it.",
+    fields={"name": "text"},
 )
 
 # What a tool touches, as chips in its header.
@@ -234,6 +410,16 @@ TOOL_PAGE_ENDED = Message(
     fields={"done": "number", "total": "number", "n": "number"},
 )
 # The same four while nothing is listed yet.
+TOOL_PAGE_PAUSED_COUNTING = Message(
+    "tools.page.paused_counting",
+    "Paused while counting · Continue resumes the check",
+    "A check paused before the total was known.",
+)
+TOOL_PAGE_ENDED_COUNTING = Message(
+    "tools.page.ended_counting",
+    "Stopped while counting · Check starts over from the first item",
+    "A check stopped before the total was known.",
+)
 TOOL_PAGE_PAUSED_EMPTY = Message(
     "tools.page.paused_empty",
     "Paused after {done} of {total} · Continue goes on with item {next}",
@@ -339,7 +525,9 @@ TOOL_PAGE_BADGE_WHY = Message(
 )
 TOOL_PAGE_WHY = Message("tools.page.why", "Why this change", "Heading of the detail pane.")
 TOOL_PAGE_WHY_READ = Message(
-    "tools.page.why_read", "Selected result", "Heading of the detail pane of a reading tool."
+    "tools.page.why_read",
+    "Selected result",
+    "Heading of the detail pane of a reading tool, and of a result that needs no change.",
 )
 TOOL_PAGE_WHY_EMPTY = Message(
     "tools.page.why_empty", "Select a row to see why.", "Detail pane without a selected row."
@@ -365,6 +553,12 @@ TOOL_PAGE_BROWSE = Message(
 TOOL_PAGE_BROWSE_TITLE = Message(
     "tools.page.browse_title", "Choose a folder", "Title of the folder dialog of a tool."
 )
+TICK_WHOLE_LIST = Message(
+    "tools.page.whole_all", "Choose the whole list", "Only the full proposal can be sent."
+)
+UNTICK_WHOLE_LIST = Message(
+    "tools.page.whole_none", "Clear the choice", "Remove the choice of the whole proposal."
+)
 TOOL_PAGE_CHOOSE_ALL = Message(
     "tools.page.choose_all", "Tick all", "Button: tick every listed result."
 )
@@ -372,10 +566,10 @@ TOOL_PAGE_CHOOSE_NONE = Message(
     "tools.page.choose_none", "Tick none", "Button: untick every listed result."
 )
 TOOL_PAGE_LOG = Message(
-    "tools.page.log", "Show each step", "Button that opens the list of what each step did."
+    "tools.page.log", "Show every step", "Button that opens the list of what each step did."
 )
 TOOL_PAGE_LOG_HIDE = Message(
-    "tools.page.log_hide", "Hide each step", "Button that closes that list."
+    "tools.page.log_hide", "Hide the steps", "Button that closes that list."
 )
 
 # Apply.
@@ -572,6 +766,11 @@ TOOL_PAGE_FAIL_SAVE = Message(
     "The action did not finish: {detail} It may have been saved anyway. Check again.",
     "Failure of a More action that saves a decision: whether it is saved is not known.",
     fields={"detail": "text"},
+)
+TOOL_PAGE_NOT_SENT = Message(
+    "tools.page.not_sent",
+    "The background server never got this request. Nothing was changed.",
+    "Failure of a tool's check, Apply or Undo: the request was lost on its way.",
 )
 TOOL_PAGE_LEFT = Message(
     "tools.page.left",
@@ -900,6 +1099,16 @@ SETTINGS_FIELD_REVIEW_EVIDENCE = Message(
 SETTINGS_FIELD_COPIES_USER_DATA = Message(
     "settings.field.duplicate_copies_carry_user_data", "Duplicate copies: user data", _FIELD
 )
+SETTINGS_CHOICE_BACKUP_COMPARE_DEPTH_SIZES = Message(
+    "settings.choice.backup_compare_depth.sizes",
+    "By size · Recommended",
+    "Settings choice of Compare with backup copies. Translate the label only.",
+)
+SETTINGS_CHOICE_BACKUP_COMPARE_DEPTH_HASHES = Message(
+    "settings.choice.backup_compare_depth.hashes",
+    "By size and SHA-256",
+    "Settings choice of Compare with backup copies. tools.backup_compare.by_size names it.",
+)
 SETTINGS_CHOICE_CARRY_BEST_EFFORT = Message(
     "settings.choice.duplicate_copies_carry_user_data.carry_best_effort",
     "Carry what can be carried",
@@ -978,3 +1187,105 @@ TOOL_RESTORE_UNFINISHED = Message(
     "Restore did not finish. Activity shows which files are back.",
     "Status line, after files from the recovery folder were only partly put back.",
 )
+
+# Library and Review (0.9.10).
+LIBRARY_DETAILS_ROOM = Message(
+    "library.details_room",
+    "Make the window wider to see the details beside the list.",
+    "Library, tooltip of the Details button while the window has no room for the pane.",
+)
+LIBRARY_BADGE_UNDONE = Message(
+    "library.badge_undone",
+    "Undone",
+    "Short badge for a track in the Library. The state key stays unchanged.",
+)
+LIBRARY_BADGE_UNDONE_TIP = Message(
+    "library.badge_undone_tip",
+    "A written change was undone. The file is as it was before.",
+    "The explanation of this Library badge for a tooltip or screen reader.",
+)
+LIBRARY_ALBUM_SHOWN = Message(
+    "library.album_shown",
+    "{shown} of {n} album",
+    "Library, Albums. How many of the library's albums the list shows. The chosen filter "
+    "follows, such as Needs attention.",
+    plural="{shown} of {n} albums",
+    fields={"shown": "number", "n": "number"},
+)
+REVIEW_SKIP_TAKEN_BACK = Message(
+    "review.skip_taken_back",
+    "{n} skipped proposal waits again",
+    "Review, status line after U took a skip back.",
+    plural="{n} skipped proposals wait again",
+    fields={"n": "number"},
+)
+
+# Undo after Review's Apply, for one file or several (0.9.10).
+_REVIEW_UNDO = "Question before the Undo of Review's Apply."
+REVIEW_UNDO_TITLE = Message(
+    "review.undo.title",
+    "Undo this Review change",
+    _REVIEW_UNDO + " It undoes one file.",
+)
+REVIEW_UNDO_SUMMARY = Message(
+    "review.undo.summary",
+    "Puts {n} file back as it was before Apply, from its checked backup.",
+    _REVIEW_UNDO,
+    plural="Puts {n} files back as they were before Apply, each from its checked backup.",
+    fields={"n": "number"},
+)
+REVIEW_UNDO_SONG = Message("review.undo.song", "Song", _REVIEW_UNDO + " Kind of file.")
+REVIEW_UNDO_PICTURE = Message(
+    "review.undo.picture", "Copied album picture", _REVIEW_UNDO + " Kind of file."
+)
+REVIEW_UNDO_LYRICS = Message("review.undo.lyrics", "Lyrics file", _REVIEW_UNDO + " Kind of file.")
+REVIEW_UNDO_PLAYLIST = Message("review.undo.playlist", "Playlist", _REVIEW_UNDO + " Kind of file.")
+REVIEW_UNDO_MOVES = Message(
+    "review.undo.moves",
+    "its original, at {path}",
+    _REVIEW_UNDO + " What the file goes back to, with its old folder and name.",
+    fields={"path": "text"},
+)
+REVIEW_UNDO_MADE = Message(
+    "review.undo.made", "made by Apply", _REVIEW_UNDO + " Where this file comes from."
+)
+REVIEW_UNDO_GOES = Message(
+    "review.undo.goes",
+    "goes to the recovery folder",
+    _REVIEW_UNDO + " What becomes of a file Apply made.",
+)
+REVIEW_UNDO_PLAYLIST_BACK = Message(
+    "review.undo.playlist_back",
+    "as before, unless it changed since",
+    _REVIEW_UNDO + " What a playlist goes back to.",
+)
+REVIEW_UNDO_COVERS = Message(
+    "review.undo.covers", "Put back the covers this Apply replaced.", _REVIEW_UNDO + " A step."
+)
+REVIEW_UNDO_BACK = Message(
+    "review.undo.back",
+    "Put back each file from its checked backup, the last one first.",
+    _REVIEW_UNDO + " A step.",
+)
+REVIEW_UNDO_STOP = Message(
+    "review.undo.stop",
+    "Stop if a file changed since, or another file is in its old place. Nothing is written over.",
+    _REVIEW_UNDO + " A step.",
+)
+REVIEW_UNDO_RECORD = Message(
+    "review.undo.record",
+    "Record the Undo in Activity.",
+    _REVIEW_UNDO + " A step.",
+)
+REVIEW_UNDO_SAME = Message(
+    "review.undo.same",
+    "Other files, your settings and the earlier entries in Activity",
+    _REVIEW_UNDO + " What stays unchanged.",
+)
+REVIEW_UNDO_AGAIN = Message(
+    "review.undo.again",
+    "To write the changes again, approve and apply them again in Review.",
+    _REVIEW_UNDO + " How to reverse the Undo.",
+)
+
+OPEN_LEVELING = Message("tools.open_leveling", "Opening Audio leveling…", "Opening a tool.")

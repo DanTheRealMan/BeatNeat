@@ -103,7 +103,7 @@ Where covers come from and when they can be written into a file. This page expla
 
 **Works with other settings.** Full Auto Process requires it together with Network privacy and a Backup directory, which every embed needs too. Bound into the Full Auto preview and the cover-retry confirmation, so changing it invalidates a pending confirmation ID. How covers are written follows Maximum dimension (Maximum dimension (px)), Replacement prompt and Web fallback policy.
 
-**When to change it.** Turn it on once a backup directory is set and covers should be written, from Review or by Full Auto; turn it off to keep the artwork side read-only while you only look at covers.
+**When to change it.** Turn it on once a Recovery folder is set and covers should be written, from Review or by Full Auto; turn it off to keep the artwork side read-only while you only look at covers.
 
 **What never changes.** On never embeds anything by itself: every embed needs a chosen or recommended cover, the exact image preview bound to its SHA-256, a verified backup and the write transaction. Embed and cover-only writes change only the cover. Undo needs the saved backup.
 
@@ -373,7 +373,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 **Choices and their effect**
 
 - **On**: With a credential reference set, the API key is read from the keyring when Fanart.tv is asked and the group's covers are offered (answers cached for Cache retention). Fanart.tv is on Full Auto's allow-list, so its cover can be embedded unattended when it ranks first. With an empty reference the source is left out of discovery.
-- **Off**: Fanart.tv is never contacted; a stored key stays in the keyring.
+- **Off**: Fanart.tv is asked only when you test its key; a stored key stays in the keyring.
 
 **Default.** Off: an optional source that needs your own Fanart.tv API key; all four keyed artwork sources are off by default.
 
@@ -423,7 +423,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 **Choices and their effect**
 
 - **On**: With a credential reference set, the key is read from the keyring when TheAudioDB is asked and the matching album's covers are offered. Like Apple's and Deezer's, a cover whose album artist is another act is marked `another_act` when the candidate has no MusicBrainz release or album group, and is never recommended. TheAudioDB is on Full Auto's allow-list. With an empty reference the source is left out.
-- **Off**: TheAudioDB is never contacted; a stored key stays in the keyring.
+- **Off**: TheAudioDB is asked only when you test its key; a stored key stays in the keyring.
 
 **Default.** Off: an optional source that needs your own TheAudioDB API key.
 
@@ -525,7 +525,7 @@ Small, personal, non-commercial use only. Read the Last.fm API terms at https://
 **Choices and their effect**
 
 - **On**: With a credential reference set, Brave is asked once all other sources, including the folder, Plex, the deeper edition search and the linked Discogs releases, returned no image, at most two requests per second (capped by Requests per second, Requests per second); its candidates appear in Review as manual web candidates. Full Auto never embeds a Brave cover it was not given in `artwork_choices`, and a given one only while Web fallback policy is on.
-- **Off**: Brave is never contacted; a discovery that found nothing ends without a candidate, and Full Auto keeps the current cover (`no_safe_candidate`).
+- **Off**: Brave is asked only when you test its key; a discovery that found nothing ends without a candidate, and Full Auto keeps the current cover (`no_safe_candidate`).
 
 **Default.** Off: broad web results are less authoritative than exact album sources, and the source needs your own Brave Search API key.
 
@@ -1271,18 +1271,18 @@ Discovery reads the group's dated official editions (one cached MusicBrainz brow
 
 **Choices and their effect**
 
-- **On**: In each such mixed-album folder outside the configured intake folders and their subfolders, the folder images whose perceptual hash is within 8 bits of no track's embedded front cover (at most 64 tracks read) move to verified managed recovery in the backup folder, one journaled operation per folder (`origin` `full_auto_compilation_sleeve`). The result adds `folder_art_quarantine` (its `undo` is folder art restore with the batch id; Library \> Folder Artwork restores them) and the event `folder_art_quarantined`, and the written tracks of those folders join the delayed poster check.
+- **On**: In each such mixed-album folder outside the configured intake folders and their subfolders, the folder images whose perceptual hash is within 8 bits of no track's embedded front cover (at most 64 tracks read) move to the recovery folder, one change per folder (`origin` `full_auto_compilation_sleeve`). The result adds `folder_art_quarantine` (its `undo` is folder art restore with the batch id; Library \> Folder Artwork restores them) and the event `folder_art_quarantined`, and the written tracks of those folders join the delayed poster check.
 - **Off**: The folders are only reported (`folder_art_attention`); folder art quarantine preview and confirmation remain for moving the images yourself.
 
 **Default.** On: a compilation's sleeve left as the folder image is the usual reason a Plex poster still differs after the writes and the delayed poster check, and once the sleeve is moved away one re-sync fixes the poster.
 
-**Example.** After the last track in an eligible mixed folder moves off a chart set, Full Auto can put its old sleeve in managed recovery. Undo can restore it.
+**Example.** After the last track in an eligible mixed folder moves off a chart set, Full Auto can put its old sleeve in the recovery folder. Undo can restore it.
 
-**Works with other settings.** Bound into every Full Auto preview, so changing it invalidates a pending confirmation ID. Needs a Backup directory (Backup directory; without one nothing moves, `no_backup_directory`) and room under the recovery limits, Maximum recovery files and Maximum recovery space; a folder over them is skipped (`recovery_capacity_required`). Check posters twice adds the second delayed poster check those albums join.
+**Works with other settings.** Bound into every Full Auto preview, so changing it invalidates a pending confirmation. A folder is skipped if there is no Recovery folder or the pictures would exceed its limits. Check posters twice adds the second delayed poster check those albums join.
 
 **When to change it.** Keep it on for libraries whose compilations Full Auto splits into their own albums. Turn it off if folder images are curated by hand or managed by another program, and review the reported folders yourself.
 
-**What never changes.** Images are never deleted or sent to the Recycle Bin: each is a verified copy in managed recovery that folder art restore puts back. An image an album of the folder still embeds, an unreadable image and the configured intake folders are never touched, and the track writes are already committed: a failure here is reported and undoes nothing.
+**What never changes.** Images are never deleted or sent to the Recycle Bin: each is a verified copy in the recovery folder that folder art restore puts back. An image an album of the folder still embeds, an unreadable image and the configured intake folders are never touched, and the track writes are already committed: a failure here is reported and undoes nothing.
 
 *Settings → Covers and art → Covers chosen in Review → Advanced → Compilation sleeves as folder art · exported and imported with settings profiles.*
 

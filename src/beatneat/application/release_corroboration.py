@@ -52,9 +52,9 @@ def review_release_corroboration(
     if not candidate.album or not artist:
         return {"status": "missing_release"}
     try:
-        match = create_wikidata_gateway(factory, settings).corroborate_release(
-            title=candidate.album, artist=artist, is_cancelled=is_cancelled
-        )
+        match = create_wikidata_gateway(
+            factory, settings, service="wikidata_releases"
+        ).corroborate_release(title=candidate.album, artist=artist, is_cancelled=is_cancelled)
     except (ProviderHttpError, ProviderResponseError):
         return {"status": "unavailable"}
     if match is None:

@@ -183,6 +183,7 @@ from beatneat.domain.listener_history import (
     points_to_stars,
     stars_to_points,
 )
+from beatneat.domain.name_lists import split_names
 from beatneat.providers.credentials import (
     CredentialResolutionError,
     CredentialResolver,
@@ -283,7 +284,7 @@ class JRiverSettings:
             settings.media_server_trusted_certificates, SERVER, connection.url
         )
         own = (
-            tuple(name.strip() for name in settings.jriver_own_fields.split(",") if name.strip())
+            tuple(name.strip() for name in split_names(settings.jriver_own_fields) if name.strip())
             if settings.jriver_history_to_carry == "also_own_fields"
             else ()
         )

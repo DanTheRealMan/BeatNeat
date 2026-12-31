@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QLabel,
+    QPushButton,
     QRadioButton,
     QSizePolicy,
     QStyle,
@@ -107,7 +108,7 @@ def chip_boxes(
 ) -> tuple[list[tuple[QRect, Spelling]], QRect | None, int]:
     """Where each chip stands, where "+n more" stands, and how many spellings it stands for.
 
-    As many chips as fit, ``MAX_CHIPS`` at most; a long name ends in "…". The spelling the
+    As many chips as fit, ``MAX_CHIPS`` at most. The pane wraps the full names. The spelling the
     ``keyboard`` stands on, and else the one to use, always shows: first when it would not fit."""
 
     boxes, more, hidden = _boxes_in_order(font, area, spellings)
@@ -137,7 +138,8 @@ def _boxes_in_order(
         room = area.right() - left - more
         name = _text_width(_bold(font) if spelling.used else font, spelling.name)
         count = _text_width(font, display_number(spelling.files))
-        width = _PAD * 2 + _dot_width(spelling) + name + _GAP + count
+        # QRect.right() is inclusive. Leave room for the last glyph's bearing too.
+        width = _PAD * 2 + _dot_width(spelling) + name + _GAP + count + 5
         if boxes and width > room:
             break
         width = max(_LEAST, min(width, room))
@@ -304,7 +306,7 @@ class SpellingDelegate(ChangeCellDelegate):
         painter.setFont(name_font)
         painter.setPen(muted if dimmed else QColor(tokens["text" if used else "text2"]))
         name = QFontMetrics(name_font).elidedText(
-            spelling.name, Qt.TextElideMode.ElideRight, name_width
+            spelling.name, Qt.TextElideMode.ElideMiddle, name_width
         )
         painter.drawText(QRect(left, box.top(), name_width, box.height()), align, name)
         painter.setFont(font)
@@ -317,7 +319,7 @@ class SpellingDelegate(ChangeCellDelegate):
 
 
 class _SpellingButton(QRadioButton):
-    """A spelling with its files; a long name ends in "…" instead of making the pane wider."""
+    """A spelling with its files. Wrap long spellings so even a single difference is visible."""
 
     def __init__(self, spelling: Spelling) -> None:
         super().__init__()
@@ -336,9 +338,17 @@ class _SpellingButton(QRadioButton):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        room = self.width() - 28
-        text = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, room)
-        self.setText(text.replace("&", "&&"))
+        room = max(40, self.width() - 36)
+        metrics = self.fontMetrics()
+        lines = [""]
+        for letter in self._full:
+            if lines[-1] and metrics.horizontalAdvance(lines[-1] + letter) > room:
+                lines.append("")
+            lines[-1] += letter
+        self.setText("\n".join(lines).replace("&", "&&"))
+        height = max(24, metrics.lineSpacing() * len(lines) + 6)
+        if self.minimumHeight() != height:
+            self.setMinimumHeight(height)
 
 
 class SpellingList(QWidget):
@@ -431,6 +441,14 @@ class ArtistNamesPanel(ToolPicturePanel):
         self._usual_height = 0
         super().__init__()
         self.page, self.tool = page, tool
+        self.lookup_button = QPushButton(words.ARTIST_NAMES_LOOKUP_BUTTON())
+        self.lookup_button.setToolTip(words.TOOL_ADAPTER_ALPHABET_LOOKUP_TIP())
+        self.lookup_button.clicked.connect(lambda: page.run_action("alphabet_lookup"))
+        self.lookup_button.hide()
+        if page._view is not None:
+            layout = page._view.shell.summary.layout()
+            if layout is not None:
+                layout.addWidget(self.lookup_button)
         self._row: ToolRow | None = None
         # Where the keyboard stands: a row's key and a spelling ("" on the row itself).
         self._cursor = ("", "")
@@ -456,10 +474,22 @@ class ArtistNamesPanel(ToolPicturePanel):
         self._forms: dict[tuple[str, str, int | None], str] = {}
         self._fit_rows()
         self.show_row(None)
+        page.options_row.changed.connect(self._option_changed)
+
+    def _option_changed(self, key: str) -> None:
+        """The header describes the next write even before an artist has been listed."""
+
+        if key == "plex":
+            self.page.set_touches(
+                self.tool.tool_touches if self.page.option("plex") else self.tool.touches
+            )
 
     def release(self) -> None:
         """Give the table back as the next tool expects it."""
 
+        self.page.options_row.changed.disconnect(self._option_changed)
+        self.lookup_button.hide()
+        self.lookup_button.deleteLater()
         table = self.page.table
         table.removeEventFilter(self)
         table.setItemDelegateForColumn(SPELLING_COLUMN, None)  # type: ignore[arg-type]
@@ -523,27 +553,31 @@ class ArtistNamesPanel(ToolPicturePanel):
         return form
 
     def show_row(self, row: ToolRow | None) -> None:
+        self.lookup_button.setVisible(bool(self.tool.checked.needs_lookup and self.page.rows))
         if row is None or self._row is None or row.key != self._row.key:
             self._cursor = ("", "")
         self._row = row
         artist = artist_of(row)
         self.spellings.show_artist(artist)
-        if row is None or artist is None:
+        if row is None:
             self.inspector.show_why(None)
             return
         actions = []
-        if artist.choosable:
+        if artist is not None and artist.choosable:
             actions.append(
                 InspectorAction(
                     words.ARTIST_NAMES_TYPE(), self._type, words.ARTIST_NAMES_TYPE_TIP()
                 )
             )
+        why = self.tool.why(row)
+        actions.extend(
+            InspectorAction(step.text, partial(self.page.go_on, step)) for step in why.steps
+        )
         if self.page.row_actions is not None:
             actions.extend(self.page.row_actions(row))
-        why = self.tool.why(row)
         if reason := self.page.why_unticked(row.key):
             why = replace(why, note=f"{reason} {why.note}".strip())
-        self.inspector.show_why(why, actions)
+        self.inspector.show_why(why, actions, writes=not row.answer)
 
     # Picking a spelling --------------------------------------------------------------------------
 

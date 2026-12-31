@@ -35,6 +35,7 @@ def look(service: Any, music: Path) -> dict[str, Any]:
     return {
         "songs": len(songs),
         "plex_sync": names((r for r in compared if r["status"] != "synchronized"), "source_path"),
+        "plex_other_covers": names((r for r in compared if r.get("album_cover")), "source_path"),
         "plex_artists": ask("plex.artists.audit"),
         "album_duplicates": ask("plex.album_duplicates.audit"),
         "plex_playlist_repeats": ask("plex.playlists.repeats.audit"),

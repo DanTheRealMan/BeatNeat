@@ -8,6 +8,7 @@ from typing import Literal
 
 from beatneat.domain.duration import DurationKind
 from beatneat.domain.metadata import Positions
+from beatneat.domain.pipeline import ReviewState
 
 # A provider outage and a request to check the fingerprint can occur on the same track.
 type ResearchSummaryKind = Literal[
@@ -289,6 +290,7 @@ class ReviewQueueItem:
     # proposal shows the current value; Review says "kept by your field policy") and, when the
     # proposal cannot be written without breaking an album, why the track waits (plain words).
     field_policy_kept: tuple[str, ...] = ()
+    own_edits: tuple[tuple[str, str], ...] = ()
     field_policy_hold: str | None = None
     proposed_album_artist: str | None = field(default=None, metadata={"serialize": False})
     proposed_positions: Positions | None = field(default=None, metadata={"serialize": False})
@@ -300,13 +302,20 @@ class ReviewQueueItem:
     # 0.8.65: the approval of this row's proposal saved a cover that no write has embedded yet
     # (``db/reviewer_decision_repository``): Apply embeds it, and the State says "Cover".
     saved_cover: bool = False
+    # A pending proposal hidden from To decide only because the tags already match.
+    matching_proposal: bool = field(default=False, metadata={"serialize": False})
     # 0.8.65: an applied row whose Apply was undone: its Undo is used, and a cover its approval
     # saved stays saved and nothing writes it.
     apply_undone: bool = field(default=False, metadata={"serialize": False})
+    undone_at: datetime | None = field(default=None, metadata={"serialize": False})
+    undone_cover_kept: bool = field(default=False, metadata={"serialize": False})
     date_choices: tuple[str, ...] = field(default=(), metadata={"serialize": False})
     automatic_date_conflict: bool = field(default=False, metadata={"serialize": False})
     approval_origin: str | None = field(default=None, metadata={"serialize": False})
     needs_date_reapproval: bool = field(default=False, metadata={"serialize": False})
+    # 0.9.10: the artist as research names it, when ``proposed_artist`` is the spelling an
+    # approval writes instead (your own pick, a preferred spelling, the Library's ...).
+    researched_artist: str | None = field(default=None, metadata={"serialize": False})
     # Review can redraw calibrated cells from the candidate data already read with this row.
     evidence_confidence_json: str | None = field(
         default=None, repr=False, metadata={"serialize": False}
@@ -314,6 +323,24 @@ class ReviewQueueItem:
     # Read-time warning only. Album Review hashes serialized proposals for Apply, and
     # a successful recording check may clear this warning between preview and execution.
     recording_check_pending: bool = field(default=False, metadata={"serialize": False})
+    # Read once with the proposal. None also supports older rows without a Why record.
+    why_warnings: tuple[str, ...] | None = field(default=None, metadata={"serialize": False})
+
+    @property
+    def decision_state(self) -> str:
+        """The state for an explicit decision, even when the queue shows Already so.
+
+        The proposed branch of the queue reads only required inventory rows. When the
+        tags match, the projection hides them from To decide. They still have a current
+        proposal that can be confirmed as is. Applied and selected rows never qualify.
+        """
+        if (
+            self.review_state == ReviewState.NOT_READY.value
+            and self.candidate_status == "proposed"
+            and self.effective_change_state == "no_changes"
+        ):
+            return ReviewState.REQUIRED.value
+        return self.review_state
 
 
 @dataclass(frozen=True, slots=True)

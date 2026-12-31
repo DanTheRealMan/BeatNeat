@@ -77,10 +77,10 @@ from beatneat.domain.plex_artist_repair import (
 
 MAX_MERGE_ITEMS: Final = 256
 MERGE_UNDO_NOTE: Final = (
-    "A Plex artist merge is not undone by the tool: Plex restores no merged item (Split "
-    "Apart in Plex Web creates new items). The Plex artist journal keeps every merged "
-    "item's rating key, title, sort title, guid, field locks and track rating keys for a "
-    "manual reversal."
+    "The tool can't undo a merge of Plex artists: Plex doesn't bring back "
+    "a merged item. Split Apart in Plex Web makes new items. BeatNeat "
+    "keeps the names and Plex IDs of every merged item, for a repair by "
+    "hand."
 )
 # Plex's merge call (``PUT /library/metadata/{primary}/merge?ids=``) takes at most this many.
 MAX_DUPLICATES_PER_MERGE: Final = 255

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
+
+from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.backup_policy import (
     BackupPolicyError,
@@ -43,17 +45,27 @@ def pending_plex_projection(stopped: StoppedBatch) -> tuple[PlexAwaitingProjecti
     )
 
 
-def release_temporary_kept_backups(stopped: StoppedBatch, backup_root: Path) -> list[str]:
+def release_temporary_kept_backups(
+    sessions: sessionmaker[Session],
+    stopped: StoppedBatch,
+    backup_root: Path,
+    cover_paths: Collection[Path] = (),
+) -> list[str]:
     """Database-history-only mode releases backups after projection and never during recovery.
 
-    Returns the text for the person for each one that has to stay.
+    The history gets the old tags first; without them the backup stays. Returns the text for
+    the person for each one that has to stay.
     """
+    from beatneat.application.review_tag_history import remember
+
     notices = []
     for receipt in projected_kept_receipts(stopped):
-        if requires_review_backup(receipt.manifest):
+        if requires_review_backup(receipt.manifest, cover_paths):
             continue
         try:
-            if notice := release_after_write(receipt, backup_root):
+            if remember(sessions, receipt) and (
+                notice := release_after_write(receipt, backup_root)
+            ):
                 notices.append(notice)
         except (OSError, BackupPolicyError) as error:
             diagnostic_event("bulk_apply_backup_retained", error_kind=type(error).__name__)

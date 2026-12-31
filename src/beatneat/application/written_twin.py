@@ -75,6 +75,7 @@ from beatneat.application.release_policy import (
     LIVE_SOURCE_MARKER,
     MATERIALLY_LATER_ALBUM_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
     REMIX_SOURCE_MARKER,
     TRACKLIST_TITLE_MISMATCH_MARKER,
     VA_ORIGINAL_MARKER,
@@ -931,6 +932,7 @@ _TWIN_RELEASE_REFUSED_MARKERS = (
     BONUS_EDITION_TRACK_MARKER,
     ALBUM_PART_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
     # 0.7.92 (the hits-compilation guard): a later hits, budget or reissue compilation research
     # took as the lead.
     HITS_COMPILATION_LEAD_MARKER,

@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from itertools import batched
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 from uuid import uuid4
@@ -98,6 +99,9 @@ _RESTORABLE_ATTRIBUTES: Final = (
     | _FILE_ATTRIBUTE_ARCHIVE
     | _FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
 )
+
+# 0.9.10: the window finds its own words by this sentence (``ui/change_undo.images_back``).
+_PLACE_TAKEN: Final = "A file is still at this place, so nothing is restored over it."
 
 ImageFingerprint = Callable[[bytes], str | None]
 TagInspector = Callable[[Path], Any]
@@ -486,7 +490,10 @@ class FolderArtAuditService:
             max_workers=min(self._workers, max(1, len(ordered))),
             thread_name_prefix="folder-art-audit",
         ) as executor:
-            for index, (listing, analysis) in enumerate(executor.map(one, ordered), start=1):
+            for index, (listing, analysis) in enumerate(
+                (result for part in batched(ordered, 256) for result in executor.map(one, part)),
+                start=1,
+            ):
                 if listing.error is not None:
                     errors.append((listing.folder, listing.error))
                 elif analysis is None:
@@ -509,7 +516,7 @@ class FolderArtAuditService:
         roots: Iterable[Path],
         *,
         excluded_roots: Sequence[Path] = (),
-        max_folders: int = 200_000,
+        max_folders: int | None = None,
         progress: Callable[[int, int | None, str], None] | None = None,
     ) -> FolderArtAudit:
         """Walk roots recursively (no links, no dot-folders) and audit folders with art."""
@@ -538,13 +545,15 @@ class FolderArtAuditService:
                     if key in seen:
                         continue
                     seen.add(key)
-                    if scanned + len(batch) >= max_folders:
+                    if max_folders is not None and scanned + len(batch) >= max_folders:
                         truncated = True
                         not_scanned = len(frontier) - place
                         break
                     batch.append(folder)
                 next_frontier: list[Path] = []
-                for listing, analysis in executor.map(one, batch):
+                for listing, analysis in (
+                    result for part in batched(batch, 256) for result in executor.map(one, part)
+                ):
                     scanned += 1
                     if listing.error is not None:
                         errors.append((listing.folder, listing.error))
@@ -667,6 +676,17 @@ class QuarantineMember:
     modified_time_ns: int
     file_attributes: int
 
+    def recovery_path(self, root: Path, batch_id: str, operation_id: str, index: int) -> Path:
+        """The same exact name for the preview and the verified move."""
+        return (
+            root
+            / FOLDER_ART_RECOVERY_NAMESPACE
+            / batch_id
+            / operation_id
+            / f"{index:03d}"
+            / self.path.name
+        )
+
     def document(self) -> dict[str, object]:
         return {
             "folder": str(self.folder),
@@ -768,14 +788,7 @@ class FolderArtQuarantine:
                     "Managed recovery requires a configured backup folder for recoverable "
                     "quarantine; the image was not changed."
                 )
-            recovery_path = (
-                recovery_directory
-                / FOLDER_ART_RECOVERY_NAMESPACE
-                / batch_id
-                / operation_id
-                / f"{index:03d}"
-                / source.name
-            )
+            recovery_path = member.recovery_path(recovery_directory, batch_id, operation_id, index)
             _move_to_recovery(
                 source, recovery_path, member=member, expected_sha256=sha256, approved=identity
             )
@@ -819,10 +832,7 @@ class FolderArtQuarantine:
 
         recovery = managed_path(Path(recovery_value))
         if target.exists():
-            raise FolderArtError(
-                "Restore refused: a file already holds the original name; the recovery copy "
-                "was kept."
-            )
+            raise FolderArtError(_PLACE_TAKEN)
         try:
             recovered = _stable_identity(recovery)
         except (OSError, DuplicateRecycleError) as exc:
@@ -838,10 +848,7 @@ class FolderArtQuarantine:
             _copy_verified(recovery, staging)
             created = staging.lstat()
             if target.exists():
-                raise FolderArtError(
-                    "Restore refused: the original name became occupied; the recovery copy "
-                    "was kept."
-                )
+                raise FolderArtError(_PLACE_TAKEN)
             attributes = receipt.get("file_attributes")
             exact_files.move(
                 staging,
@@ -913,7 +920,12 @@ def _move_to_recovery(
             raise FolderArtError(f'Close the program using "{source}" and try again.') from error
         except OSError as error:
             raise FolderArtError(f'Check "{source}". The picture could not be opened.') from error
-    recovery_path.parent.mkdir(parents=True, exist_ok=False)
+    try:
+        _assert_no_reparse_components(recovery_path.parent)
+        recovery_path.parent.mkdir(parents=True, exist_ok=False)
+        _assert_no_reparse_components(recovery_path.parent)
+    except MetadataMutationError as exc:
+        raise FolderArtError("The image folder must be available without links.") from exc
     try:
         digest = _copy_verified(source, recovery_path)
         if digest != expected_sha256:
@@ -1106,8 +1118,8 @@ class FolderArtJournal:
         ]
         return self._with_restores(events)
 
-    def images_left(self, batch_ids: Iterable[str]) -> dict[str, int]:
-        """How many images of each of these batches can still come back from managed recovery."""
+    def image_restores(self, batch_ids: Iterable[str]) -> dict[str, list[tuple[str, str]]]:
+        """Recovery and original paths for the images each batch can still bring back."""
 
         removed: list[QuarantineOperation] = []
         back: dict[str, set[str]] = {}
@@ -1121,13 +1133,17 @@ class FolderArtJournal:
                 )
             elif (operation := _operation_from_details(event.operation_id, details)) is not None:
                 removed.append(operation)
-        left: dict[str, int] = {}
+        left: dict[str, list[tuple[str, str]]] = {}
         for operation in removed:
             images = replace(
                 operation, restored_paths=frozenset(back.get(operation.operation_id, ()))
             ).remaining()
-            left[operation.batch_operation_id] = left.get(operation.batch_operation_id, 0) + sum(
-                receipt.get("destination") == "managed_recovery" for receipt in images
+            left.setdefault(operation.batch_operation_id, []).extend(
+                (str(receipt["recovery_path"]), str(receipt["path"]))
+                for receipt in images
+                if receipt.get("destination") == "managed_recovery"
+                and receipt.get("recovery_path")
+                and receipt.get("path")
             )
         return left
 

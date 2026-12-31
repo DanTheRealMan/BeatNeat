@@ -92,7 +92,7 @@ def test_the_row_opens_with_its_songs_and_an_undo_for_each(qtbot: Any) -> None:
     open_song = ActivityTrack("0.mp3", "The drive Z:\\ is not connected.", "Z:/0.mp3")
     row.set_detail(ActivityDetail(entry.key, (open_song,), (), undo_items=items))
     said = [label.text() for label in row.findChildren(QLabel, "activityTrack")]
-    assert "0.mp3 — The drive Z:\\ is not connected." in said
+    assert "0.mp3 — The drive Z:\\ is not connected.\nZ:/0.mp3" in said
     qtbot.waitUntil(lambda: len(_buttons(row, "activityUndoItemButton")) == 199)
     buttons = _buttons(row, "activityUndoItemButton")
     assert {button.text() for button in buttons} == {"Undo this song…"}

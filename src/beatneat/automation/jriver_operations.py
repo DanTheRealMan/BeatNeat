@@ -187,6 +187,8 @@ class JRiverOperations:
             "credential_rejected": "credential_rejected",
             "certificate_changed": "certificate_changed",
         }.get(str(result.get("status")))
+        if state == "clear" and self._saved_state() == "tag_settings":
+            state = "tag_settings"  # only the Check looks at them
         if state is not None:
             self.save_health(state, detail=_version_of(result))
         return result

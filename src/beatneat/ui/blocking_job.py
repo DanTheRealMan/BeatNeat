@@ -21,7 +21,6 @@ _NAMES: Final[dict[str, str]] = {
     "full_auto": "Full Auto",
     "full_auto_end": "Full Auto",
     "exact_duplicate": "the duplicate search",
-    "duplicate_recycle": "the duplicate removal",
     "library_delete": "the Library delete",
     "auto_deduplicate": "the automatic duplicate removal",
     "artwork_preflight": "the cover write",

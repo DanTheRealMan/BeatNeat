@@ -26,9 +26,9 @@ class _MoodValues(TypedDict):
 
 class MoodSettingsGroup:
     def __init__(self, settings: UserSettings) -> None:
-        self.low_confidence = WrappingCheckBox("Show the low-confidence mood queue")
+        self.low_confidence = WrappingCheckBox(words.TOOL_MOOD_SETTING_UNSURE())
         self.low_confidence.setObjectName("moodReviewLowConfidence")
-        self.low_confidence.setAccessibleName("Show the low-confidence mood queue")
+        self.low_confidence.setAccessibleName(words.TOOL_MOOD_SETTING_UNSURE())
         # 0.8.58: the row's name is the setting's (its info button sits after it); the box says
         # what turning it on does.
         self.playlist_low_confidence = WrappingCheckBox("Include scores below 80% confidence")

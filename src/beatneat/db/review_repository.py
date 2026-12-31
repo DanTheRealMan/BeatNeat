@@ -35,6 +35,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    update,
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Connection
@@ -78,6 +79,7 @@ from beatneat.application.review_spellings import (
     ReviewSpellingSnapshot,
     snapshot_review_spellings,
 )
+from beatneat.application.review_warnings import why_warnings
 from beatneat.application.why_builder import (
     WhyCandidate,
     WhyContext,
@@ -102,7 +104,10 @@ from beatneat.db.models import (
     ReviewDecisionModel,
     ReviewExecutionSnapshotModel,
 )
-from beatneat.db.repositories import damaged_source_expression, normalize_path
+from beatneat.db.own_edits import OwnEdits, own_edits
+from beatneat.db.proposal_continuity import current_candidate, review_notice
+from beatneat.db.rehearsal import active_rehearsal
+from beatneat.db.repositories import applied_record_ids, damaged_source_expression, normalize_path
 from beatneat.db.review_queue_values import (
     QueueApprovalValues,
     QueueCandidateValues,
@@ -115,8 +120,9 @@ from beatneat.db.reviewer_decision_repository import (
 )
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.db.sqlite_mapping import mapped_read
-from beatneat.db.undone_applies import undone_candidates
+from beatneat.db.undone_applies import latest_applied_id, undo_times
 from beatneat.domain.artist_credit import artist_credit_for_policy
+from beatneat.domain.artist_names import approval_artist_changed
 from beatneat.domain.audit_currency import OUTDATED_STATE, effective_verdict
 from beatneat.domain.duration import (
     audit_findings_report_damage,
@@ -360,6 +366,18 @@ _QUEUE_PARTITION_ROWS = 32
 _QUEUE_VALUE_PARTITION_ROWS = 256
 
 
+@dataclass(frozen=True, slots=True)
+class LeadingCandidate:
+    """A file's first current proposal, with only the values a list of files shows."""
+
+    title: str
+    artist: str
+    album: str | None
+    confidence_score: float
+    provider: str
+    status: str
+
+
 class FieldPolicyHold(ValueError):
     """0.8.37 (part RP): an approval refused because the field write policies keep the date of a
     proposal that moves the track to another album (``domain/field_policies``): the track waits
@@ -515,8 +533,10 @@ class IdentificationReviewRepository:
         date_evidence: tuple[str, ...] = (),
         *,
         origin: Literal["manual", "full_auto"],
+        artist: str | None = None,
     ) -> ReviewDecisionValues:
         """Materialize policy-governed values for bulk and automation approval paths.
+        0.9.10: ``artist`` is the spelling Review shows, when it is not research's own.
 
         A researched title, artist or album that only drops the file's diacritics keeps the
         file's spelling (0.7.25), and so does an artist credit that only drops the file's edge
@@ -561,7 +581,8 @@ class IdentificationReviewRepository:
                 or candidate.title
             ),
             artist=(
-                with_file_spelling(
+                artist
+                or with_file_spelling(
                     inventory.artist, self._proposed_artist(candidate.artist), credit=True
                 )
                 or candidate.artist
@@ -622,6 +643,9 @@ class IdentificationReviewRepository:
                 )
             )
 
+        if identification_run_id is None:
+            # These proposals belong to no research run. The song's last one would hide them.
+            inventory.current_identification_run_id = None
         stored_models: list[IdentificationCandidateModel] = []
         # 0.8.58: the evidence confidence model research uses now (a confirmed refit, else the
         # shipped one), read once for the dossier.
@@ -753,13 +777,11 @@ class IdentificationReviewRepository:
         """Count current Review rows whose latest durable candidate was applied."""
 
         value = self._session.scalar(
-            select(func.count(func.distinct(IdentificationCandidateModel.inventory_record_id)))
-            .join(
-                InventoryRecordModel,
-                InventoryRecordModel.id == IdentificationCandidateModel.inventory_record_id,
+            applied_record_ids(self._session)
+            .with_only_columns(
+                func.count(func.distinct(IdentificationCandidateModel.inventory_record_id))
             )
             .where(
-                IdentificationCandidateModel.status == "applied",
                 InventoryRecordModel.review_state == ReviewState.NOT_READY.value,
                 InventoryRecordModel.status != "unavailable",
             )
@@ -1002,6 +1024,7 @@ class IdentificationReviewRepository:
         after: tuple[float, int] | None = None,
         state: str = "all",
         record_ids: Sequence[int] | None = None,
+        candidate_ids: Sequence[str] | None = None,
     ) -> list[ReviewQueueItem]:
         """One keyset page of the queue in its order (0.8.62, Review in a browser).
 
@@ -1024,6 +1047,16 @@ class IdentificationReviewRepository:
             if entities
             else _queue_page_values(state, selected, limit)
         )
+        if candidate_ids is not None:
+            statement = statement.where(
+                IdentificationCandidateModel.id.in_(
+                    select(
+                        func.json_each(json.dumps(list(candidate_ids)))
+                        .table_valued("value")
+                        .c.value
+                    )
+                )
+            )
         if after is not None:
             confidence, record = after
             statement = statement.where(
@@ -1109,7 +1142,6 @@ class IdentificationReviewRepository:
     def _mapped_read(self, wanted: bool) -> Iterator[None]:
         from beatneat.application.parallel_work import in_worker_process
         from beatneat.application.worker_reads import writes_pending
-        from beatneat.db.rehearsal import active_rehearsal
 
         if (
             not wanted
@@ -1261,7 +1293,7 @@ class IdentificationReviewRepository:
             if approved_candidate_ids
             else {}
         )
-        undone = undone_candidates(
+        undone = undo_times(
             self._session,
             [
                 str(candidate.id)
@@ -1275,65 +1307,21 @@ class IdentificationReviewRepository:
         album_evidence: ReviewAlbumArtistEvidence | None = None
         # Apply's recorded values are returned for settled rows. Only the live proposals
         # consult release evidence and recalculate their Album artist or filename agreement.
-        live_candidates = (
-            [candidate for _, candidate, _ in rows if candidate.status != "applied"]
-            if batch_evidence
-            else []
+        live = [
+            (inventory, candidate)
+            for inventory, candidate, _ in rows
+            if candidate.status != "applied"
+        ]
+        if live and batch_evidence:
+            album_evidence, batch_rules = self._rules_for(live, indexed_spellings=indexed_spellings)
+        edited = own_edits(
+            self._session,
+            [
+                song
+                for song, candidate, _ in rows
+                if candidate.status == "proposed" and song.review_state == "required"
+            ],
         )
-        if live_candidates:
-            factory = sessionmaker(bind=self._session.get_bind())
-            album_evidence = ReviewAlbumArtistEvidence.read(
-                self._session,
-                self._settings,
-                live_candidates,
-                names=(
-                    name
-                    for inventory, candidate, _ in rows
-                    if candidate.status != "applied"
-                    for name in (
-                        inventory.artist,
-                        inventory.album_artist,
-                        candidate.artist,
-                        candidate.album_artist,
-                    )
-                    if name
-                ),
-            )
-            credits: set[str] | None = None
-            albums: set[str] | None = None
-            if indexed_spellings and len(live_candidates) > 1:
-                credits, albums = set(), set()
-                for inventory, candidate, _ in rows:
-                    if candidate.status == "applied":
-                        continue
-                    if (
-                        self._settings.approved_credit_spelling == "library"
-                        or self._settings.album_artist_accompaniment_credit == "plain_name"
-                    ):
-                        credits.update(
-                            value
-                            for value in (
-                                inventory.artist,
-                                inventory.album_artist,
-                                candidate.artist,
-                                candidate.album_artist,
-                            )
-                            if value
-                        )
-                    if self._settings.approved_album_spelling == "library_majority":
-                        albums.update(
-                            value for value in (inventory.album, candidate.album) if value
-                        )
-            batch_rules = ReviewAlbumArtistRules(
-                factory,
-                lambda: self._settings,
-                source_session=self._session,
-                queue_evidence=album_evidence,
-                indexed_spellings=indexed_spellings,
-                shared_spellings=self._shared_spellings,
-                spelling_credits=credits,
-                spelling_albums=albums,
-            )
         items: list[ReviewQueueItem] = []
         for inventory, candidate, duration_summary in rows:
             # 0.8.33: the desktop reads the queue on a worker; its GUI thread takes the GIL
@@ -1347,6 +1335,7 @@ class IdentificationReviewRepository:
                 candidate,
                 duration_summary,
                 approval=latest_approval,
+                edits=edited.get(inventory.id, ()),
                 album_artist_rules=batch_rules,
                 aliases_match=(
                     self._same_filename_artist
@@ -1361,9 +1350,76 @@ class IdentificationReviewRepository:
             )
             saved_cover = saved_covers.get(inventory.id) == candidate.id
             if saved_cover or candidate.id in undone:
-                item = replace(item, saved_cover=saved_cover, apply_undone=candidate.id in undone)
+                item = replace(
+                    item,
+                    saved_cover=saved_cover and candidate.id not in undone,
+                    apply_undone=candidate.id in undone,
+                    undone_at=undone.get(candidate.id),
+                    undone_cover_kept=saved_cover and candidate.id in undone,
+                )
             items.append(_unchanged_queue_row(item, previous_by_record))
         return items
+
+    def _rules_for(
+        self,
+        rows: Sequence[
+            tuple[
+                InventoryRecordModel | QueueInventoryValues,
+                IdentificationCandidateModel | QueueCandidateValues,
+            ]
+        ],
+        *,
+        indexed_spellings: bool,
+        artists_only: bool = False,
+    ) -> tuple[ReviewAlbumArtistEvidence, ReviewAlbumArtistRules]:
+        """The spelling rules of these waiting rows and the evidence they share: each name is
+        looked up once. ``artists_only`` (0.9.10): only what a track artist's spelling needs."""
+
+        names = {
+            name
+            for inventory, candidate in rows
+            for name in (
+                inventory.artist,
+                inventory.album_artist,
+                candidate.artist,
+                candidate.album_artist,
+            )
+            if name
+        }
+        settings = self._settings
+        needs_releases = not artists_only or settings.artist_names_alphabet
+        evidence = ReviewAlbumArtistEvidence.read(
+            self._session,
+            settings,
+            [candidate for _, candidate in rows] if needs_releases else (),
+            names=names,
+        )
+        credits: set[str] | None = None
+        albums: set[str] | None = None
+        if indexed_spellings and len(rows) > 1:
+            credits, albums = set(), set()
+            if (
+                settings.approved_credit_spelling == "library"
+                or settings.album_artist_accompaniment_credit == "plain_name"
+            ):
+                credits = names
+            if settings.approved_album_spelling == "library_majority" and not artists_only:
+                albums = {
+                    value
+                    for inventory, candidate in rows
+                    for value in (inventory.album, candidate.album)
+                    if value
+                }
+        return evidence, ReviewAlbumArtistRules(
+            sessionmaker(bind=self._session.get_bind()),
+            lambda: self._settings,
+            source_session=self._session,
+            queue_evidence=evidence,
+            indexed_spellings=indexed_spellings,
+            shared_spellings=self._shared_spellings,
+            spelling_credits=credits,
+            spelling_albums=albums,
+        )
 
     def _queue_item(
         self,
@@ -1377,8 +1433,22 @@ class IdentificationReviewRepository:
         date_evidence: tuple[str, ...] = (),
         cleared_fields: tuple[str, ...] = (),
         glitches: dict[str, str],
+        edits: OwnEdits = (),
     ) -> ReviewQueueItem:
         """Project one row through its latest durable effective approval values."""
+
+        def spelling_rules() -> ReviewAlbumArtistRules:
+            nonlocal album_artist_rules
+            if album_artist_rules is None:
+                # One reader can be reused inside a transaction that writes the inventory.
+                # A fresh adapter uses the current generation and the session's own changes.
+                album_artist_rules = ReviewAlbumArtistRules(
+                    sessionmaker(bind=self._session.get_bind()),
+                    lambda: self._settings,
+                    source_session=self._session,
+                    indexed_spellings=True,
+                )
+            return album_artist_rules
 
         exact = carries_exact_values(candidate.provider)
         proposed_title = candidate.title if approval is None else approval.proposed_title
@@ -1420,6 +1490,16 @@ class IdentificationReviewRepository:
                     )
                     if value and reason is not None
                 ]
+        # 0.9.10: the artist in the spelling an approval records (your own pick, the band's
+        # preferred spelling, the Library's ...). Research naming the file's own artist is no
+        # change by itself: respelling the Library's files is Artist names' work.
+        researched_artist = proposed_artist
+        if approval is None and not exact and candidate.status != "applied":
+            proposed_artist = (
+                spelling_rules().approval_artist(inventory, candidate, proposed_artist)
+                or proposed_artist
+            )
+        respelled = proposed_artist != researched_artist
         researched_date = candidate.original_release_date or candidate.release_date
         date_choices: tuple[str, ...] = ()
         automatic_date_conflict = False
@@ -1544,6 +1624,13 @@ class IdentificationReviewRepository:
         kept_release: KeptReleaseValues = (
             _kept_release_values(approval) if approval is not None else {}
         )
+        own = dict(edits)
+        if "track" in own:
+            kept_release["track_number"], kept_release["track_total"] = current_positions[:2]
+        if "disc" in own:
+            kept_release["disc_number"], kept_release["disc_total"] = current_positions[2:]
+        if "album_artist" in own:
+            kept_release["album_artist"] = inventory.album_artist
         positions = keep_approved_positions(positions, kept_release)
         positions = with_cleared_positions(positions, cleared_fields)
         kept_text = policy_kept if approval is None else (approved_kept_text or ())
@@ -1566,16 +1653,18 @@ class IdentificationReviewRepository:
                 proposed_artist = inventory.artist or proposed_artist
             if "album" in display_spelling_kept:
                 proposed_album = inventory.album
+        only_respelled = respelled and not review_values_differ(inventory.artist, researched_artist)
+        compared_artist = researched_artist if only_respelled else proposed_artist
         other_changes = positions != current_positions or _effective_metadata_changes(
             inventory,
-            title=proposed_title,
-            artist=proposed_artist,
-            album=proposed_album,
-            date=inventory.date if automatic_date_conflict else proposed_date,
-            genre=proposed_genre,
-            composer=proposed_composer,
-            producer=proposed_producer,
-            publisher=proposed_publisher,
+            title=inventory.title or proposed_title if "title" in own else proposed_title,
+            artist=inventory.artist or compared_artist if "artist" in own else compared_artist,
+            album=inventory.album if "album" in own else proposed_album,
+            date=inventory.date if automatic_date_conflict or "date" in own else proposed_date,
+            genre=inventory.genre if "genre" in own else proposed_genre,
+            composer=inventory.composer if "composer" in own else proposed_composer,
+            producer=inventory.producer if "producer" in own else proposed_producer,
+            publisher=inventory.publisher if "publisher" in own else proposed_publisher,
             cleared_fields=cleared_fields,
         )
         album_artist = inventory.album_artist
@@ -1584,7 +1673,7 @@ class IdentificationReviewRepository:
         # release-credit rules even if its track artist stays the same.
         carried_credit = (
             not other_changes
-            and proposed_artist == inventory.artist
+            and compared_artist == inventory.artist
             and (proposed_album or inventory.album) == inventory.album
             and candidate.album_artist in (None, inventory.album_artist)
             and (
@@ -1608,21 +1697,12 @@ class IdentificationReviewRepository:
             )
             and not carried_credit
         ):
-            if album_artist_rules is None:
-                # One reader can be reused inside a transaction that writes the inventory.
-                # A fresh adapter uses the current generation and the session's own changes.
-                album_artist_rules = ReviewAlbumArtistRules(
-                    sessionmaker(bind=self._session.get_bind()),
-                    lambda: self._settings,
-                    source_session=self._session,
-                    indexed_spellings=True,
-                )
-            album_artist = album_artist_rules.projected_album_artist(
+            album_artist = spelling_rules().projected_album_artist(
                 inventory,
                 candidate,
                 researched=researched,
                 album=proposed_album,
-                artist=proposed_artist,
+                artist=proposed_artist if other_changes else compared_artist,
                 lock_artist="artist" in kept_text,
                 lock_album="album" in kept_text,
                 kept_release=kept_release,
@@ -1637,13 +1717,16 @@ class IdentificationReviewRepository:
             else None
         )
         effective_changes = (
-            bool(date_choices)
+            (bool(date_choices) and "date" not in own)
             or other_changes
             or (
                 (album_artist is not None or "album_artist" in cleared_fields)
                 and review_values_differ(inventory.album_artist, album_artist)
             )
         )
+        if only_respelled and not effective_changes:
+            proposed_artist = researched_artist
+        respelled = proposed_artist != researched_artist and "artist" not in policy_kept
         filename_alias = None
         filename_identity = None
         if approval is None and candidate.status == "proposed" and effective_changes:
@@ -1652,7 +1735,8 @@ class IdentificationReviewRepository:
             assessment = assess_filename_proposal(
                 path,
                 title=proposed_title,
-                artist=proposed_artist,
+                # A file is named after the artist research names, not after your spelling.
+                artist=researched_artist if respelled else proposed_artist,
                 album=proposed_album,
                 current_title=inventory.title,
                 current_artist=inventory.artist,
@@ -1669,6 +1753,11 @@ class IdentificationReviewRepository:
         spelling_phrase = file_spelling_kept_phrase(spelling_kept)
         # The queue statement omits the stored normalized path. Reuse the filename's path.
         glitch_phrase = glitches.get(_queue_path_key(inventory.path, path)) if glitches else None
+        matching = (
+            not effective_changes
+            and inventory.review_state == ReviewState.REQUIRED.value
+            and inventory.unresolved_reason not in RECORDING_CHECK_REASONS
+        )
         return ReviewQueueItem(
             inventory_record_id=inventory.id,
             path=inventory.path,
@@ -1688,11 +1777,22 @@ class IdentificationReviewRepository:
             evidence_confidence=candidate.evidence_confidence if known_provider else None,
             evidence_confidence_json=candidate.evidence_confidence_json if known_provider else None,
             candidate_count=inventory.candidate_count,
-            review_state=inventory.review_state,
+            review_state=ReviewState.NOT_READY.value if matching else inventory.review_state,
+            matching_proposal=matching and candidate.status == "proposed",
             provider=candidate.provider,
+            why_warnings=why_warnings(
+                candidate.provider,
+                candidate.title,
+                candidate.artist,
+                candidate.album,
+                candidate.query_summary,
+                inventory.path,
+                candidate.why_json,
+            ),
             reason=" ".join(
                 part
                 for part in (
+                    review_notice(inventory.unresolved_reason),
                     candidate.query_summary,
                     duration_phrase,
                     spelling_phrase,
@@ -1744,6 +1844,7 @@ class IdentificationReviewRepository:
                 else None
             ),
             field_policy_kept=policy_kept,
+            own_edits=edits,
             field_policy_hold=policy_hold,
             proposed_album_artist=album_artist,
             date_choices=date_choices,
@@ -1754,6 +1855,7 @@ class IdentificationReviewRepository:
             cleared_fields=cleared_fields,
             approval_origin=approval.origin if approval is not None else None,
             needs_date_reapproval=needs_date_reapproval,
+            researched_artist=researched_artist if respelled else None,
             recording_check_pending=inventory.unresolved_reason in RECORDING_CHECK_REASONS,
         )
 
@@ -1867,12 +1969,34 @@ class IdentificationReviewRepository:
             return None
         return _candidate_release_context(candidate)
 
+    def preview_artist_spelling(self, path: Path, candidate_id: str) -> str | None:
+        """0.9.10: the artist an approval of this waiting candidate records; None: as shown."""
+        found = self._pending_card(path, candidate_id)
+        if found is None or carries_exact_values(found[1].provider):
+            return None
+        inventory, candidate, rules = found
+        artist = with_file_spelling(
+            inventory.artist, self._proposed_artist(candidate.artist), credit=True
+        )
+        return rules.approval_artist(inventory, candidate, artist)
+
     def preview_album_artist_keeps(self, path: Path, candidate_id: str) -> dict[str, str | None]:
         """Read the pending card's possible Album artist values without recording a decision."""
+        found = self._pending_card(path, candidate_id)
+        if found is None:
+            return {}
+        inventory, candidate, rules = found
+        return rules.preview_album_artist_keeps(
+            inventory, self._candidate_record(candidate), _candidate_release_context(candidate)
+        )
+
+    def _pending_card(
+        self, path: Path, candidate_id: str
+    ) -> tuple[InventoryRecordModel, IdentificationCandidateModel, ReviewAlbumArtistRules] | None:
         try:
             inventory = self._required_inventory(path)
         except ValueError:
-            return {}
+            return None
         candidate = self._session.get(IdentificationCandidateModel, candidate_id)
         if (
             candidate is None
@@ -1880,15 +2004,16 @@ class IdentificationReviewRepository:
             or candidate.identification_run_id != inventory.current_identification_run_id
             or candidate.status == "applied"
         ):
-            return {}
-        rules = ReviewAlbumArtistRules(
-            sessionmaker(bind=self._session.get_bind()),
-            lambda: self._settings,
-            source_session=self._session,
-            indexed_spellings=True,
-        )
-        return rules.preview_album_artist_keeps(
-            inventory, self._candidate_record(candidate), _candidate_release_context(candidate)
+            return None
+        return (
+            inventory,
+            candidate,
+            ReviewAlbumArtistRules(
+                sessionmaker(bind=self._session.get_bind()),
+                lambda: self._settings,
+                source_session=self._session,
+                indexed_spellings=True,
+            ),
         )
 
     def get_dossier(self, candidate_id: str) -> ReviewDossier | None:
@@ -2054,13 +2179,16 @@ class IdentificationReviewRepository:
                     IdentificationCandidateModel.id,
                 )
             else:
-                latest_applied_id = self._session.scalar(
-                    select(func.max(IdentificationCandidateModel.id)).where(
-                        IdentificationCandidateModel.inventory_record_id == inventory.id,
-                        IdentificationCandidateModel.status == "applied",
+                applied_id = self._session.scalar(
+                    select(IdentificationCandidateModel.id)
+                    .join(InventoryRecordModel, current_candidate())
+                    .where(
+                        InventoryRecordModel.id == inventory.id,
+                        IdentificationCandidateModel.id == latest_applied_id(),
+                        InventoryRecordModel.status != "unavailable",
                     )
                 )
-                candidate_scope = IdentificationCandidateModel.id == latest_applied_id
+                candidate_scope = IdentificationCandidateModel.id == applied_id
                 order = (
                     score.desc(),
                     IdentificationCandidateModel.rank,
@@ -2077,6 +2205,66 @@ class IdentificationReviewRepository:
         ).all()
         date_evidence = self._candidate_date_evidence([model.id for model in models])
         return [self._candidate_record(model, date_evidence.get(model.id, ())) for model in models]
+
+    def leading_candidates(self, inventory_ids: Sequence[int]) -> dict[int, LeadingCandidate]:
+        """The first current proposal of many files in one read: for each file the one that
+        :meth:`list_current_candidates` lists first (a file without one is left out)."""
+
+        candidate, record = IdentificationCandidateModel, InventoryRecordModel
+        wanted = func.json_each(json.dumps(sorted(set(inventory_ids)))).table_valued("value")
+        rows = self._session.execute(
+            select(
+                candidate.inventory_record_id,
+                candidate.id,
+                candidate.title,
+                candidate.artist,
+                candidate.album,
+                candidate.confidence_score,
+                candidate.release_confidence_score,
+                candidate.provider,
+                candidate.status,
+                candidate.rank,
+                record.review_state,
+                record.current_identification_run_id,
+            )
+            .join(record, record.id == candidate.inventory_record_id)
+            .where(
+                candidate.inventory_record_id.in_(select(wanted.c.value)),
+                or_(
+                    and_(
+                        candidate.status == "applied",
+                        current_candidate(),
+                        candidate.id == latest_applied_id(),
+                        record.status != "unavailable",
+                    ),
+                    and_(
+                        candidate.status.in_(("proposed", "selected")),
+                        candidate.identification_run_id.is_not_distinct_from(
+                            record.current_identification_run_id
+                        ),
+                    ),
+                ),
+            )
+        ).all()
+        by_file: dict[int, list[Any]] = {}
+        for row in rows:
+            by_file.setdefault(int(row.inventory_record_id), []).append(row)
+        found: dict[int, LeadingCandidate] = {}
+        for inventory_id, candidates in by_file.items():
+            first = _leading_row(candidates)
+            if first is None:
+                continue
+            found[inventory_id] = LeadingCandidate(
+                title=first.title,
+                artist=first.artist
+                if carries_exact_values(first.provider)
+                else self._proposed_artist(first.artist),
+                album=first.album,
+                confidence_score=first.confidence_score,
+                provider=first.provider,
+                status=first.status,
+            )
+        return found
 
     def previous_research_lead(self, path: Path, *, run_id: str) -> CandidateRecord | None:
         """The last completed proposal made for this exact file snapshot."""
@@ -2267,7 +2455,13 @@ class IdentificationReviewRepository:
             .order_by(ReviewDecisionModel.sequence.desc())
             .limit(1)
         )
-        return None if model is None else _review_decision_record(model)
+        if model is None:
+            return None
+        decision = _review_decision_record(model)
+        if decision.origin == "full_auto":
+            edits = own_edits(self._session, [inventory]).get(inventory.id, ())
+            return _protect_automatic_fields(decision, inventory, edits)
+        return decision
 
     def get_approved_decisions(
         self, targets: Sequence[ReviewDecisionTarget]
@@ -2293,7 +2487,7 @@ class IdentificationReviewRepository:
             .scalar_subquery()
         )
         rows = self._session.execute(
-            select(inventory.normalized_path, decision)
+            select(inventory, decision)
             .select_from(candidate)
             .join(inventory, inventory.id == candidate.inventory_record_id)
             .join(decision, decision.sequence == newest)
@@ -2303,10 +2497,17 @@ class IdentificationReviewRepository:
                 inventory.review_state == ReviewState.APPROVED.value,
             )
         )
+        approvals = [
+            (song, row) for song, row in rows if (song.normalized_path, row.candidate_id) in wanted
+        ]
+        edited = own_edits(
+            self._session, [song for song, row in approvals if row.origin == "full_auto"]
+        )
         return {
-            row.candidate_id: _review_decision_record(row)
-            for path, row in rows
-            if (path, row.candidate_id) in wanted
+            row.candidate_id: _protect_automatic_fields(
+                _review_decision_record(row), song, edited.get(song.id, ())
+            )
+            for song, row in approvals
         }
 
     def paths_with_applied_marker(self, paths: tuple[Path, ...], marker: str) -> set[str]:
@@ -2381,6 +2582,16 @@ class IdentificationReviewRepository:
             or decision.decision != "approved"
         ):
             raise ValueError("Apply does not match a current durable approved Review decision.")
+        if status == "applied" and inventory.outside_change_observed_at_ns is not None:
+            # Approval superseded alternatives in this run only. Retire earlier runs'
+            # stale Applies too, or undoing this write would show them again.
+            candidate = IdentificationCandidateModel
+            self._session.execute(
+                update(candidate)
+                .where(candidate.inventory_record_id == inventory.id, candidate.status == "applied")
+                .values(status="rejected")
+            )
+            inventory.outside_change_observed_at_ns = None
         selected.status = status
         self._session.flush()
 
@@ -2417,6 +2628,32 @@ class IdentificationReviewRepository:
             decision_id=decision_id,
         )
         return True
+
+    def changed_since_approval(self, decisions: Sequence[ReviewDecisionRecord]) -> frozenset[str]:
+        """Mark a journal page only when a scan saw a later change to the file.
+
+        New research can also retire a candidate. That alone says nothing about the bytes.
+        """
+        approved = {row.inventory_record_id for row in decisions if row.decision == "approved"}
+        if not approved:
+            return frozenset()
+        song = InventoryRecordModel
+        changes = dict(
+            self._session.execute(
+                select(song.id, song.outside_change_observed_at_ns).where(
+                    song.id.in_(approved), song.outside_change_observed_at_ns.is_not(None)
+                )
+            )
+            .tuples()
+            .all()
+        )
+        return frozenset(
+            row.id
+            for row in decisions
+            if row.decision == "approved"
+            and (observed := changes.get(row.inventory_record_id)) is not None
+            and observed > row.decided_at.timestamp() * 1_000_000_000
+        )
 
     def list_decision_history(
         self,
@@ -2508,6 +2745,34 @@ class IdentificationReviewRepository:
         """Record user confirmation without changing any current ID3 field."""
         self.approve_candidates((ReviewDecisionTarget(path=path, candidate_id=candidate_id),))
 
+    @staticmethod
+    def _keep_edits(
+        song: InventoryRecordModel,
+        values: ReviewDecisionValues,
+        edits: OwnEdits,
+        *,
+        automatic: bool = False,
+        released: frozenset[str] = frozenset(),
+    ) -> ReviewDecisionValues:
+        fields = frozenset(dict(edits)) - released
+        if not fields:
+            return values
+        release = fields & RELEASE_KEEP_FIELDS
+        kept = fields - release
+        changes = {name: getattr(song, name) for name in kept}
+        if any(not changes[name] for name in kept & {"title", "artist"}):
+            raise FieldPolicyHold(
+                "Approved Review values require a title and artist.", path=song.path
+            )
+        return replace(
+            values,
+            keep_current_text_fields=values.keep_current_text_fields | kept,
+            keep_current_release_fields=values.keep_current_release_fields
+            | (frozenset() if automatic else release),
+            date_choice=None if "date" in kept else values.date_choice,
+            **changes,
+        )
+
     def preview_approval(
         self, path: Path, candidate_id: str, values: ReviewDecisionValues
     ) -> ReviewDecisionRecord:
@@ -2515,6 +2780,9 @@ class IdentificationReviewRepository:
 
         [(inventory, _candidates, selected)] = self._prepare_decisions(
             (ReviewDecisionTarget(path, candidate_id),)
+        )
+        values = self._keep_edits(
+            inventory, values, own_edits(self._session, [inventory]).get(inventory.id, ())
         )
         return _review_decision_record(
             _new_review_decision(
@@ -2541,8 +2809,15 @@ class IdentificationReviewRepository:
         origin: Literal["manual", "full_auto"] = "manual",
         reviewer_decision_id: str | None = None,
         kept_release_candidates: frozenset[str] = frozenset(),
+        shown_artists: Mapping[str, str] | None = None,
+        left_out: list[tuple[Path, str]] | None = None,
+        released: frozenset[str] = frozenset(),
     ) -> int:
         """Atomically record a bounded set of approvals after complete preflight.
+
+        0.9.10: an approval without values records the artist as Review shows it. With
+        ``shown_artists`` (candidate id -> the artist the person saw), a track whose artist
+        would now be written otherwise is not approved: ``left_out`` gets its path and why.
 
         0.7.70: an automatic approval of a candidate whose release a reviewer decision rejected
         is refused; a manual one retires the reviewer decisions it overrides
@@ -2555,7 +2830,31 @@ class IdentificationReviewRepository:
         """
 
         prepared = self._prepare_decisions(targets)
+        if released and (len(targets) != 1 or origin != "manual" or not values_by_candidate):
+            raise ValueError("Release-field Keep choices need a manual Review approval.")
+        edited = own_edits(self._session, [song for song, _, _ in prepared])
+        now = self._artists_shown_now(
+            [
+                (inventory, selected)
+                for inventory, _candidates, selected in prepared
+                if selected.id not in (values_by_candidate or {})
+            ],
+            shown_artists or {},
+        )
+        kept = []
+        for row in prepared:
+            inventory, _candidates, selected = row
+            seen, artist = (shown_artists or {}).get(selected.id), now.get(selected.id, (None,))[0]
+            if seen is None or artist is None or seen == artist:
+                kept.append(row)
+            elif left_out is not None:
+                left_out.append((Path(inventory.path), approval_artist_changed(seen, artist)))
+        prepared = kept
         for inventory, _candidates, selected in prepared:
+            if (origin == "full_auto" or reviewer_decision_id is not None) and (
+                notice := review_notice(inventory.unresolved_reason)
+            ):
+                raise ValueError(notice)
             self._refuse_rejected_release(inventory, selected, origin=origin)
         # 0.8.62: nothing approves a plugin's proposal automatically, and only a plugin whose
         # approval policy allows it is approved with others.
@@ -2590,10 +2889,21 @@ class IdentificationReviewRepository:
                 inventory,
                 selected,
                 self._default_approval_values(
-                    inventory, selected, date_evidence.get(selected.id, ()), origin=origin
+                    inventory,
+                    selected,
+                    date_evidence.get(selected.id, ()),
+                    origin=origin,
+                    artist=now.get(selected.id, (None, None))[1],
                 )
                 if values is None
                 else values,
+            )
+            approved_values = self._keep_edits(
+                inventory,
+                approved_values,
+                edited.get(inventory.id, ()),
+                automatic=origin == "full_auto",
+                released=released,
             )
             self._session.add(
                 _new_review_decision(
@@ -2628,6 +2938,47 @@ class IdentificationReviewRepository:
             inventory.identified_at = identified_at
         self._session.flush()
         return len(prepared)
+
+    def _artists_shown_now(
+        self,
+        rows: list[tuple[InventoryRecordModel, IdentificationCandidateModel]],
+        seen: Mapping[str, str],
+    ) -> dict[str, tuple[str, str | None]]:
+        """0.9.10: candidate id -> the artist Review shows for these tracks now, and the spelling
+        to record when it is not research's own.
+
+        Each artist name is worked out once for all its rows. Where that is the artist the person
+        saw (``seen``), nothing changed; only the other rows are read again as Review reads them
+        (a field you keep, a spelling that is only for display ...)."""
+
+        rows = [
+            (inventory, candidate)
+            for inventory, candidate in rows
+            if candidate.status != "applied" and not carries_exact_values(candidate.provider)
+        ]
+        now: dict[str, tuple[str, str | None]] = {}
+        known = [row for row in rows if row[1].id in seen]
+        if known:
+            _evidence, rules = self._rules_for(known, indexed_spellings=True, artists_only=True)
+            for inventory, candidate in known:
+                researched = (
+                    with_file_spelling(
+                        inventory.artist, self._proposed_artist(candidate.artist), credit=True
+                    )
+                    or candidate.artist
+                )
+                artist = rules.approval_artist(inventory, candidate, researched) or researched
+                if artist == seen[candidate.id]:
+                    now[candidate.id] = (artist, artist)
+        rest = [inventory.id for inventory, candidate in rows if candidate.id not in now]
+        for start in range(0, len(rest), 256):
+            for item in self.list_queue_for_inventory(tuple(rest[start : start + 256])):
+                respelled = item.researched_artist is not None
+                now[item.top_candidate_id] = (
+                    item.proposed_artist,
+                    item.proposed_artist if respelled else None,
+                )
+        return now
 
     def renew_approved_candidates(
         self,
@@ -2799,6 +3150,13 @@ class IdentificationReviewRepository:
             values = self._with_display_spelling(inventory, values)
             if previous_fields is None and values.date_choice is None:
                 values = replace(values, date=legacy_approved_date(inventory.date, values.date))
+            if recorded_origin == "full_auto":
+                values = self._keep_edits(
+                    inventory,
+                    values,
+                    own_edits(self._session, [inventory]).get(inventory.id, ()),
+                    automatic=True,
+                )
             # Execution and reapproval can both supply effective values filled from the
             # file or proposal. Only a new, explicit choice supersedes a removal.
             clears = previous_clears
@@ -3329,6 +3687,49 @@ class IdentificationReviewRepository:
             inventory.identified_at = None
         self._session.flush()
         return len(prepared)
+
+    def withdraw_keep(self, path: Path, decision_id: str) -> bool:
+        """Reopen only the manual rejection shown in Kept. Never restore an approval."""
+        song = self._required_inventory(path)
+        choice = self.get_latest_decision(path)
+        if (
+            song.status == "unavailable"
+            or song.review_state != ReviewState.REJECTED.value
+            or choice is None
+            or choice.id != decision_id
+            or choice.decision != "kept_unresolved"
+            or choice.origin != "manual"
+            or choice.path != path
+        ):
+            return False
+        candidates = self._current_candidates(song)
+        chosen = next((row for row in candidates if row.id == choice.candidate_id), None)
+        if (
+            chosen is None
+            or chosen.status != "rejected"
+            or carries_exact_values(chosen.provider)
+            or any(row.status == "selected" for row in candidates)
+        ):
+            return False
+        if song.current_identification_run_id is not None:
+            run = self._session.get(IdentificationRunModel, song.current_identification_run_id)
+            if run is None or run.status != "completed":
+                return False
+        _repropose(candidates)
+        song.review_state = ReviewState.REQUIRED.value
+        song.identification_state = IdentificationState.IDENTIFIED.value
+        song.confidence_score = chosen.recording_confidence_score
+        song.recording_confidence_band = confidence_band_for(
+            chosen.recording_confidence_score
+        ).value
+        song.release_confidence_score = chosen.release_confidence_score
+        song.release_confidence_band = release_confidence_band_for(
+            chosen.release_confidence_score
+        ).value
+        if song.unresolved_reason not in RECORDING_CHECK_REASONS:
+            song.unresolved_reason = None
+        self._session.flush()
+        return True
 
     def reopen_for_reviewer_decision(self, path: Path) -> bool:
         """Make the current research run's candidates proposable again (0.7.70).
@@ -3939,14 +4340,8 @@ def _build_queue_statement(
         .correlate(InventoryRecordModel)
         .scalar_subquery()
     )
-    latest_applied_candidate_id = (
-        select(func.max(preferred.id))
-        .where(
-            preferred.inventory_record_id == InventoryRecordModel.id,
-            preferred.status == "applied",
-        )
-        .correlate(InventoryRecordModel)
-        .scalar_subquery()
+    run_scope = IdentificationCandidateModel.identification_run_id.is_not_distinct_from(
+        InventoryRecordModel.current_identification_run_id
     )
     duration_integrity = (
         select(CandidateEvidenceModel.summary)
@@ -3964,6 +4359,7 @@ def _build_queue_statement(
             "decide",
             and_(
                 IdentificationCandidateModel.status == "proposed",
+                run_scope,
                 InventoryRecordModel.review_state == ReviewState.REQUIRED.value,
                 or_(
                     and_(
@@ -3982,6 +4378,7 @@ def _build_queue_statement(
             "approved",
             and_(
                 IdentificationCandidateModel.status == "selected",
+                run_scope,
                 InventoryRecordModel.review_state == ReviewState.APPROVED.value,
             ),
         ),
@@ -3990,7 +4387,8 @@ def _build_queue_statement(
             and_(
                 IdentificationCandidateModel.status == "applied",
                 InventoryRecordModel.review_state == ReviewState.NOT_READY.value,
-                IdentificationCandidateModel.id == latest_applied_candidate_id,
+                current_candidate(),
+                IdentificationCandidateModel.id == latest_applied_id(),
             ),
         ),
     )
@@ -4013,20 +4411,6 @@ def _build_queue_statement(
         )
         .where(
             or_(*(branch for name, branch in branches if state in {"all", name})),
-            or_(
-                and_(
-                    IdentificationCandidateModel.status == "applied",
-                    InventoryRecordModel.review_state == ReviewState.NOT_READY.value,
-                ),
-                or_(
-                    IdentificationCandidateModel.identification_run_id
-                    == InventoryRecordModel.current_identification_run_id,
-                    and_(
-                        IdentificationCandidateModel.identification_run_id.is_(None),
-                        InventoryRecordModel.current_identification_run_id.is_(None),
-                    ),
-                ),
-            ),
             InventoryRecordModel.status != "unavailable",
             *((damaged_source_expression(),) if damaged_only else ()),
             *((~active_intent_exists(InventoryRecordModel.id),) if undecided_only else ()),
@@ -4179,6 +4563,34 @@ def _recorded_why(
         ),
     )
     return why_record(candidate, _why_context(inventory))
+
+
+def _leading_row(candidates: Sequence[Any]) -> Any | None:
+    """The candidate :meth:`IdentificationReviewRepository.list_current_candidates` lists first
+    among one file's ``candidates`` (those of its current run, and the applied ones)."""
+
+    state = candidates[0].review_state
+    current = [row for row in candidates if row.status in {"proposed", "selected"}]
+    wanted = {
+        ReviewState.REQUIRED.value: "proposed",
+        ReviewState.APPROVED.value: "selected",
+    }.get(state)
+    if wanted is not None:
+        current = [row for row in current if row.status == wanted]
+    elif not current:
+        return candidates[0]  # The query already picked the newest standing Apply.
+    by_rank = state == ReviewState.APPROVED.value or (
+        wanted is not None and candidates[0].current_identification_run_id is None
+    )
+
+    def order(row: Any) -> tuple[Any, ...]:
+        if by_rank:
+            return (row.rank, row.id)
+        release = row.release_confidence_score or 0.0
+        bonus = 0.14 if release >= 0.48 else 0.10 if release >= 0.44 else 0.0
+        return (-(row.confidence_score + bonus), row.rank, row.id)
+
+    return min(current, key=order, default=None)
 
 
 def _candidate_record(
@@ -4534,6 +4946,33 @@ def _with_repaired_kept_text(
         title=repaired("title", inventory.title, values.title) or values.title,
         artist=repaired("artist", inventory.artist, values.artist) or values.artist,
         album=repaired("album", inventory.album, values.album),
+    )
+
+
+def _protect_automatic_fields(
+    decision: ReviewDecisionRecord, song: InventoryRecordModel, edits: OwnEdits
+) -> ReviewDecisionRecord:
+    """Restrict an automatic plan to the still-current choices in the edit journal.
+
+    Automatic decisions cannot claim a manual release-field approval. Retain these
+    values when planning, before binding the normal exact execution snapshot.
+    """
+    if not edits or decision.origin != "full_auto":
+        return decision
+    fields = frozenset(dict(edits))
+    release: KeptReleaseValues = {}
+    if "album_artist" in fields:
+        release["album_artist"] = song.album_artist
+    if "track" in fields:
+        release["track_number"], release["track_total"] = normalize_position(
+            song.track_number, song.track_total
+        )
+    if "disc" in fields:
+        release["disc_number"], release["disc_total"] = normalize_position(
+            song.disc_number, song.disc_total
+        )
+    return replace(
+        decision, kept_release_values=release, keep_current_text_fields=fields - RELEASE_KEEP_FIELDS
     )
 
 

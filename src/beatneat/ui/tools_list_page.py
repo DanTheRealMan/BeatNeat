@@ -67,8 +67,7 @@ from beatneat.ui.tools_search import ToolMatch, closest_tools, find_tools
 from beatneat.ui.words_first_layout import WordsFirstLayout
 
 _RUNNING_REFRESH_MS: Final = 1000
-# The approvals a failed Apply left marked as used. Most libraries never have one, so the list
-# shows this tool only while some wait; the search always finds it.
+# The count controls the attention badge. The tool stays available after Undo.
 APPROVALS: Final = "rolled_back_approvals"
 
 
@@ -117,6 +116,7 @@ class ToolsListPage(QWidget):
     ) -> None:
         super().__init__()
         self.setObjectName("toolsListPage")
+        self.selection_count: Callable[[], int] = lambda: 0
         self._checkup = checkup
         self._actions = actions
         self._plex_enabled = plex_enabled
@@ -409,6 +409,8 @@ class ToolsListPage(QWidget):
             return RowFacts(badge, attention=True, checked=True)
         if self._reading:
             return RowFacts(RowBadge("hint", m.TOOLS_HUB_READING(), m.TOOLS_HUB_READING_TIP()))
+        if key == "plex_sidecars" and self.selection_count() == 1:
+            return row_facts(key, self._states.get(key), selected=1)
         return self._facts.get(key, RowFacts())
 
     def show_states(
@@ -507,8 +509,6 @@ class ToolsListPage(QWidget):
     def _matches(self, chip: str, entry: ToolEntry) -> bool:
         if entry.requires_plex and not self._plex_enabled():
             return False
-        if entry.key == APPROVALS and self._approvals == 0 and chip != RECENT:
-            return False
         if chip == ATTENTION:
             return self._row_facts(entry.key).attention
         if chip == NEVER:
@@ -594,7 +594,7 @@ class ToolsListPage(QWidget):
     def _head_group(
         self, group: ToolGroup, panel: ToolGroupPanel, tools: tuple[ToolEntry, ...], plex: bool
     ) -> None:
-        listed = sum(entry.key != APPROVALS or self._approvals != 0 for entry in tools)
+        listed = len(tools)
         note = f"{tool_text(group.note)} · {m.TOOLS_LIST_COUNT(n=listed)}"
         missing = 0 if plex else sum(entry.requires_plex for entry in tools)
         if missing:
@@ -741,6 +741,8 @@ class ToolsListPage(QWidget):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        if row := self._rows.get("plex_sidecars"):
+            row.set_facts(self._row_facts("plex_sidecars"))
         self.refresh_running()
 
     def hideEvent(self, event: QHideEvent) -> None:

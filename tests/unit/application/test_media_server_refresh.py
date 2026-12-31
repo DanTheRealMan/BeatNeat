@@ -58,6 +58,21 @@ def make_service(
     )
 
 
+def test_a_kodi_name_does_not_replace_an_immediate_recipient() -> None:
+    settings = UserSettings.model_validate(
+        {
+            "media_server_jellyfin": server("https://jellyfin.test"),
+            "media_server_kodi": [
+                {**server("http://device.test"), "name": "Jellyfin", "username": "synthetic"}
+            ],
+        }
+    )
+    service = make_service(settings, FakeCredentials(), FakeRequests())
+    result = service.preview_changes([(r"M:\Music\Song.mp3", "modified")])
+    assert result.targets["Jellyfin"]["request_count"] == 1
+    assert result.targets["Kodi (Jellyfin)"]["exact_preview"] == "media_servers.waiting.preview"
+
+
 def test_off_and_unmapped_servers_use_no_credentials_or_network() -> None:
     settings = UserSettings.model_validate(
         {"media_server_jellyfin": server("https://jellyfin.test")}

@@ -61,6 +61,7 @@ class QueueCandidateValues(NamedTuple):
     release_confidence_score: float | None
     status: str
     query_summary: str
+    why_json: str | None
     evidence_confidence: float | None
     evidence_confidence_json: str | None
 

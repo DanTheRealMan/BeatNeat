@@ -17,7 +17,16 @@ import pytest
 from mutagen.id3 import ID3
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit
-from tests.ui.tool_pages import apply, headers, idle, log, open_page, preview
+from tests.ui.tool_pages import (
+    apply,
+    folder_holds,
+    headers,
+    idle,
+    log,
+    open_page,
+    preview,
+    without_all,
+)
 from tests.unit.automation import test_v0753_credits_repair as credits_library
 from tests.unit.automation import test_v0757_comment_frames as comments_library
 
@@ -292,7 +301,7 @@ def _checked(qtbot: Any, service: Any, tool: Any, **more: Any) -> tuple[ToolRunP
 
 def _chips(page: ToolRunPage) -> dict[str, int | None]:
     chips = page._view.chips["show"]
-    return {chip.value: chips.count(chip.value) for chip in chips.chips}
+    return without_all({chip.value: chips.count(chip.value) for chip in chips.chips})
 
 
 def _shown(page: ToolRunPage) -> list[tuple[str, str]]:
@@ -436,17 +445,20 @@ def test_without_backups_the_result_offers_no_undo(qtbot: Any) -> None:
     assert "Undo is not available. Database history only keeps no backups." in log(page)
 
 
-def test_a_folder_narrows_the_check_and_a_stopped_one_goes_on(qtbot: Any) -> None:
+def test_a_folder_narrows_the_check_and_a_stopped_one_goes_on(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder_holds(monkeypatch, more=True)
     service = _Service(_CREDITS, stop_at=3)
     page, _specs = open_page(qtbot, service, CreditsTool())
-    page.set_filter_values({"folder": "M:/Music/Ferry Lights"})
+    page.set_filter_values({"folder": str(tmp_path)})
     field = page.findChild(QLineEdit, "toolRunFilter_folder")
     qtbot.keyClick(field, Qt.Key.Key_Return)  # Enter checks
     qtbot.waitUntil(lambda: bool(service.calls))
     page.pause_button.click()
     idle(qtbot, page, lambda: len(page.rows) == 3)
-    assert service.called("audit")[0]["folder"] == Path("M:/Music/Ferry Lights")
-    assert page._view.shell.steps.facts[0].text() == "M:/Music/Ferry Lights"
+    assert service.called("audit")[0]["folder"] == tmp_path
+    assert page._view.shell.steps.facts[0].text() == str(tmp_path)
     assert _chips(page)["lost"] == 2 and _chips(page)["right"] == 0
 
     page._view.shell.run_line.continue_button.click()

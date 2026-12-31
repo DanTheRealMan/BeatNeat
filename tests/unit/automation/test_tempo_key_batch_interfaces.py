@@ -97,7 +97,12 @@ def test_batch_estimates_cross_http_mcp_and_cli(tmp_path, monkeypatch, capsys) -
             url = "/v1/library/tempo-key/batch/"
             plan = client.post(url + "plan", json=request, headers=auth)
             assert plan.status_code == 200, plan.text
-            assert plan.json() == {"total": 1, "potential_count": 1}
+            assert plan.json() == {
+                "total": 1,
+                "potential_count": 1,
+                "out_of_reach_count": 0,
+                "gone_count": 0,
+            }
             measured = client.post(url + "measure", json=request, headers=auth)
             assert measured.status_code == 200, measured.text
             run = measured.json()

@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import exists, func, literal, select, text
+from sqlalchemy import exists, func, literal, or_, select, text
 from sqlalchemy.orm import aliased, sessionmaker
 
 from beatneat.db.inventory_scope import normalize_path
@@ -17,8 +17,13 @@ from beatneat.db.models import (
     ArtworkTransactionEventModel,
     FilenameRenameEventModel,
     FileTransactionEventModel,
+    IdentificationCandidateModel,
+    InventoryRecordModel,
+    ReviewDecisionModel,
 )
+from beatneat.db.proposal_continuity import current_candidate
 from beatneat.db.rehearsal import active_rehearsal
+from beatneat.domain.identification import TRANSACTION_ONLY_PROVIDERS
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -76,9 +81,16 @@ def format_export_proofs(session: Session) -> FormatExportProofs:
     return proofs
 
 
-def recent_verified_paths(session: Session, cutoff: datetime) -> set[str]:
-    """Current destinations of verified file changes since ``cutoff``."""
-    return set(_read_recent_verified_changes(session, cutoff))
+def recent_verified_paths(
+    session: Session, cutoff: datetime, *, active_only: bool = False
+) -> set[str]:
+    """Playlists retain the verified change history."""
+    return set(_read_recent_verified_changes(session, cutoff, active_only=active_only))
+
+
+def active_verified_writes(session: Session, cutoff: datetime) -> dict[str, datetime]:
+    """Home needs the latest surviving write time to compare with the scan."""
+    return _read_recent_verified_changes(session, cutoff, active_only=True)
 
 
 def recent_verified_changes(
@@ -141,16 +153,19 @@ def _change_candidates(
 
 
 def _read_recent_verified_changes(
-    session: Session, cutoff: datetime, *, include_restores: bool = False
+    session: Session, cutoff: datetime, *, include_restores: bool = False, active_only: bool = False
 ) -> dict[str, datetime]:
-    from beatneat.db.media_server_receipts import media_changes_for_operation
+    from beatneat.db.media_server_receipts import active_format_changes, media_changes_for_operation
 
     found: dict[str, datetime] = {}
     for model, journal, field in (
         (FileTransactionEventModel, "file", "$.target"),
         (ArtworkTransactionEventModel, "artwork", "$.source_path"),
     ):
-        for path, occurred in _recent_applies(session, model, journal, field, cutoff):
+        for path, occurred in _recent_applies(session, model, journal, field, cutoff, active_only):
+            _record_latest(found, path, occurred)
+    if active_only:
+        for path, occurred in active_format_changes(session, cutoff):
             _record_latest(found, path, occurred)
     # Let the existing journal readers verify destination paths and successful terminal states
     # for multi-file renames, conversions and repairs, including each operation's Undo.
@@ -162,28 +177,52 @@ def _read_recent_verified_changes(
             rename.event_type == "COMMITTED",
         )
     ).all()
+    # These journals append Undo under the original ID. Their server receipts describe
+    # the restored source as changed. Exclude the operation before combining paths so a
+    # different write still in place on the same song survives.
     conversions_and_repairs = session.execute(
         text("""
             SELECT operation_id, occurred_at FROM lossless_conversion_events
             WHERE event_type = 'COMPLETED' AND julianday(occurred_at) >= julianday(:cutoff)
+              AND (:active_only = 0 OR NOT EXISTS (
+                  SELECT 1 FROM lossless_conversion_events AS undone
+                  WHERE undone.operation_id = lossless_conversion_events.operation_id
+                    AND undone.event_type = 'UNDONE'
+              ))
             UNION
             SELECT conversion_id, occurred_at FROM format_conversion_events
-            WHERE event_type = 'COMMITTED' AND julianday(occurred_at) >= julianday(:cutoff)
+            WHERE :active_only = 0 AND event_type = 'COMMITTED'
+              AND julianday(occurred_at) >= julianday(:cutoff)
             UNION
             SELECT conversion_id, occurred_at FROM mp2_container_events
             WHERE event_type = 'CONVERTED' AND julianday(occurred_at) >= julianday(:cutoff)
+              AND (:active_only = 0 OR NOT EXISTS (
+                  SELECT 1 FROM mp2_container_events AS undone
+                  WHERE undone.conversion_id = mp2_container_events.conversion_id
+                    AND undone.event_type = 'UNDONE'
+              ))
             UNION
             SELECT repair_id, occurred_at FROM riff_mp3_repair_events
             WHERE event_type = 'REPAIRED' AND julianday(occurred_at) >= julianday(:cutoff)
+              AND (:active_only = 0 OR NOT EXISTS (
+                  SELECT 1 FROM riff_mp3_repair_events AS undone
+                  WHERE undone.repair_id = riff_mp3_repair_events.repair_id
+                    AND undone.event_type = 'UNDONE'
+              ))
             UNION
             SELECT repair_id, occurred_at FROM audio_repair_events
             WHERE event_type = 'REPAIRED' AND julianday(occurred_at) >= julianday(:cutoff)
+              AND (:active_only = 0 OR NOT EXISTS (
+                  SELECT 1 FROM audio_repair_events AS undone
+                  WHERE undone.repair_id = audio_repair_events.repair_id
+                    AND undone.event_type = 'UNDONE'
+              ))
             UNION
             SELECT operation_id, created_at FROM audio_repair_receipts
             WHERE undone_at IS NULL AND state = 'done'
               AND julianday(created_at) >= julianday(:cutoff)
         """),
-        {"cutoff": cutoff.isoformat()},
+        {"cutoff": cutoff.isoformat(), "active_only": active_only},
     ).all()
     reader = sessionmaker(bind=session.get_bind())
     restores: tuple[tuple[str, datetime | str], ...] = ()
@@ -260,6 +299,7 @@ def _recent_applies(
     journal: str,
     target_field: str,
     cutoff: datetime,
+    active_only: bool,
 ) -> Iterator[tuple[str, datetime]]:
     undo = aliased(model)
     committed = ("COMMITTED", "RECOVERED_COMMITTED")
@@ -271,7 +311,7 @@ def _recent_applies(
             undo.event_type.in_(committed),
         )
     )
-    rows = session.execute(
+    statement = (
         select(func.json_extract(model.payload_document, target_field), model.occurred_at)
         .where(
             model.occurred_at >= cutoff,
@@ -281,6 +321,27 @@ def _recent_applies(
         )
         .execution_options(yield_per=256)
     )
-    for path, occurred in rows:
+    if active_only and model is FileTransactionEventModel:
+        # A Review write belongs to this recording only while its own proposal does.
+        # Standalone tag tools consume no research candidate.
+        decision = ReviewDecisionModel
+        candidate = IdentificationCandidateModel
+        statement = (
+            statement.outerjoin(
+                decision, decision.id == FileTransactionEventModel.manifest_decision_id
+            )
+            .outerjoin(
+                InventoryRecordModel, InventoryRecordModel.id == decision.inventory_record_id
+            )
+            .outerjoin(candidate, candidate.id == decision.candidate_id)
+            .where(
+                or_(
+                    FileTransactionEventModel.manifest_decision_id.is_(None),
+                    decision.provider.in_(TRANSACTION_ONLY_PROVIDERS),
+                    current_candidate(),
+                )
+            )
+        )
+    for path, occurred in session.execute(statement):
         if isinstance(path, str):
             yield path, occurred

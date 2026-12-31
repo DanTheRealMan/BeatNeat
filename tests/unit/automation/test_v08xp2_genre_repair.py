@@ -5,19 +5,22 @@ and continue, Undo (rulings dm, dn, do-dr). Synthetic seed only."""
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from mutagen.id3 import ID3, TCON
 
-from beatneat.application import uat_seed
+from beatneat.application import genre_repair, uat_seed
 from beatneat.application.fingerprint_service import FingerprintService
 from beatneat.application.identification_service import IdentificationService
 from beatneat.application.uat_seed import UatSeedResult, seed_synthetic_uat
+from beatneat.application.write_history_progress import watching_history
 from beatneat.audio.fingerprint import FingerprintAvailability, FingerprintResult
 from beatneat.automation.service import AutomationService
 from beatneat.db.review_repository import IdentificationReviewRepository
@@ -124,6 +127,68 @@ def test_genre_repair_agrees_about_undo_from_preview_to_write(
     assert preview["undo"]["available"] is kept
 
 
+def test_genres_report_the_scan_and_can_stop_before_planning_sources(
+    library: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.application import genre_repair
+
+    seeded, service = library
+    _copy(service, seeded, "Ready", "Rock")
+    _copy(service, seeded, "Other", "Rock Music")
+    monkeypatch.setattr(genre_repair, "_BATCH", 1)
+    seen = []
+    plan = service.plan_genre_repair(
+        progress=lambda done, total, phase: seen.append((done, total, phase)),
+        is_cancelled=lambda: len(seen) > 1,
+    )
+    assert seen and seen[0][0] == 0 and seen[0][1] > 0
+    assert seen[0][2] == "checking genres"
+    assert seen[1] == (1, seen[0][1], "checking genres")
+    assert plan["status"] == "stopped" and not plan["rows"]
+
+
+def test_reading_the_earlier_writes_is_reported_row_by_row() -> None:
+    """A history of a million writes takes many seconds, and nothing else moves meanwhile."""
+
+    rows = [
+        (str(at), "PREPARED", json.dumps({"source": f"C:/M/{at}.mp3"}), "") for at in range(300)
+    ]
+    session: Any = SimpleNamespace(execute=lambda _statement: rows)
+    seen: list[int] = []
+    with watching_history(seen.append):
+        index = genre_repair.JournalIndex.load(session)
+    assert index.events == len(index.earliest) == 300
+    assert seen == [1, 128, 256]
+
+
+def test_plex_wait_reports_the_genres_already_written(
+    library: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.automation import genre_repair_operations as operations
+
+    seeded, service = library
+    song = _copy(service, seeded, "Merged", "Rock Music")
+    seen = []
+    waits = []
+
+    def wait(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        waits.append(seen[-1])
+        return {}
+
+    monkeypatch.setattr(operations.GenreRepairOperations, "_plex_step", wait)
+    monkeypatch.setattr(operations, "merge_split_albums_after_writes", wait)
+    service.update_settings({"plex_enabled": True})
+    plan = service.plan_genre_repair()
+    preview = service.preview_genre_repair(plan_id=plan["plan_id"], paths=[song])
+    result = service.execute_genre_repair(
+        confirmation_id=preview["confirmation_id"],
+        synchronize_plex=True,
+        progress=lambda done, total, phase: seen.append((done, total, phase)),
+    )
+    assert result["written"] == 1 and _genre(song) == "Rock"
+    assert waits == [(1, 1, "updating Plex")] * 2
+
+
 def test_plan_preview_execute_and_undo_restore_the_real_genre(library: Any, tmp_path: Path) -> None:
     seeded, service = library
     junk = _copy(service, seeded, "Junk", "BadMusic")
@@ -167,6 +232,9 @@ def test_plan_preview_execute_and_undo_restore_the_real_genre(library: Any, tmp_
     assert _genre(junk) == "Rock" and _genre(merged) == "Rock"
     assert result["backup_retained"] is True and result["undo"]["available"] is True
     assert len(result["batches"]) == 2
+    for batch in result["batches"]:
+        assert batch["songs"] in ([junk.name], [merged.name])
+        assert batch["written_at"] and list(batch["written_genres"].values()) == [["Rock"]]
 
     again = service.execute_genre_repair(
         confirmation_id=preview["confirmation_id"], synchronize_plex=False

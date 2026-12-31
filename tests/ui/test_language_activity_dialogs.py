@@ -214,12 +214,26 @@ def test_strip_names_recovered_work_and_waiting_jobs_without_changing_close(lang
 
 
 @pytest.mark.parametrize("lang", ["de", "fr", "es"])
-def test_history_shows_partial_undo_in_the_selected_language(lang: str) -> None:
+@pytest.mark.parametrize(
+    ("source", "undo"),
+    [
+        ("tag-editor", "library.tags.undo"),
+        ("mood-tags", "library.mood.batch.undo"),
+        ("tempo-key-tags", "library.tempo_key.batch.undo"),
+    ],
+)
+def test_history_shows_partial_undo_in_the_selected_language(
+    lang: str, source: str, undo: str
+) -> None:
     from datetime import UTC, datetime, timedelta
 
-    from beatneat.application.activity_feed import _fold_chunk_runs, entry_for_change
+    from beatneat.application.activity_feed import (
+        _ChunkRuns,
+        _fold_chunk_runs,
+        entry_for_change,
+    )
     from beatneat.application.home_overview import RecentChange
-    from beatneat.db.bulk_write_runs import FillGroup
+    from beatneat.db.bulk_write_runs import FILE_RUNS, FillGroup
     from beatneat.domain.identification import TAG_EDITOR_WRITE_PROVIDER
     from beatneat.ui import review_messages as msg
     from beatneat.ui.activity_labels import entry_words
@@ -237,18 +251,21 @@ def test_history_shows_partial_undo_in_the_selected_language(lang: str) -> None:
             now,
             now,
             undone=done,
-            source=TAG_EDITOR_WRITE_PROVIDER,
+            source=source,
         )
         entries.append(entry_for_change(change))
         now += timedelta(seconds=1)
     groups = {"first": "run", "second": "run"}
+    editor = source == TAG_EDITOR_WRITE_PROVIDER
+    fill = FillGroup(2, True, 1) if editor else FillGroup(2, True, 1, source)
+    assert fill.provider in FILE_RUNS
     with using_catalog(load_catalog(lang)):
-        for fills in ({}, {"run": FillGroup(2, True, 1)}):
-            (entry,) = _fold_chunk_runs(entries, groups, fills)
+        for fills in ({}, {"run": fill}) if editor else ({"run": fill},):
+            (entry,) = _fold_chunk_runs(entries, _ChunkRuns(of=groups, fills=fills))
             words = " ".join(entry_words(entry))
             assert msg.ACTIVITY_GROUP_BACK(n=1) in words
             assert msg.HOME_LATER_UNDONE() not in words
-            assert entry.undo_operation == "library.tags.undo"
+            assert entry.undo_operation == undo
 
 
 @pytest.mark.parametrize("lang", ["de", "fr", "es"])
@@ -267,8 +284,8 @@ def test_grouped_review_undo_progress_and_refusal_stay_visible(lang: str) -> Non
     now = datetime.now(UTC)
     original = entry_for_change(RecentChange("tags", False, "file", ("a", "b"), 2, 0, now, now))
     row = replace(original, batch_undo_operation_id="activity-group")
-    (partial,) = _review_undo_rows([row], Mock(put_back={"a"}, backups={}))
-    (complete,) = _review_undo_rows([row], Mock(put_back={"a", "b"}, backups={}))
+    (partial,) = _review_undo_rows(Mock(), [row], Mock(put_back={"a"}, backups={}))
+    (complete,) = _review_undo_rows(Mock(), [row], Mock(put_back={"a", "b"}, backups={}))
     recorded = entry_document(complete)
     assert "1 already put back" in partial.title
     assert complete.batch_undo_blocked is not None

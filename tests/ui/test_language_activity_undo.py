@@ -19,18 +19,17 @@ from beatneat.ui.activity_wiring import (
     tool_undo_spec,
 )
 from beatneat.ui.apply_summary import row_kind
-from beatneat.ui.review_items import mixed_backup_note, saved_cover_backup_words
+from beatneat.ui.review_items import saved_cover_backup_words
 
 
 @pytest.mark.parametrize(
     ("lang", "scope", "position"),
     [("de", "1 von 2", "Titelnummer"), ("fr", "sur 2", "piste"), ("es", "1 de 2", "pista")],
 )
-def test_mixed_apply_names_only_the_retained_originals_and_covers(
+def test_saved_covers_name_only_the_retained_originals(
     lang: str, scope: str, position: str
 ) -> None:
     with using_catalog(load_catalog(lang)):
-        assert scope in mixed_backup_note(1, 2)
         assert scope in saved_cover_backup_words(1, 2)
         assert position in words.APPLY_REMOVE_FIELDS(fields=words.APPLY_REMOVE_TRACK())
         original = "Undo {elapsed} · 1 of 2.mp3"
@@ -109,6 +108,7 @@ def test_one_file_undo_has_one_verified_backup() -> None:
     controller = Mock()
     controller._closed = False
     controller._undo_entry = None
+    controller._plex_after.return_value = ("", None)
     ActivityController._on_tool_undone(controller, "review.undo", {"restored_count": 1})
     assert controller._window.shell.announce.call_args.args[1] == (
         "1 file came back from its verified backup."

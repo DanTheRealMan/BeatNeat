@@ -287,12 +287,12 @@ def test_find_a_representative_image_lists_marked_candidates_and_previews_one(
     listed = picker.discovered_list
     captions = [listed.item(row).text() for row in range(listed.count())]
     assert len(captions) == 2, dialog.status.text()
-    assert all("representative:" in caption for caption in captions)
-    assert "Wikimedia Commons" in captions[0] and "generated" in captions[1].casefold()
+    assert captions[0].startswith("Wikimedia Commons · an image of what the words name")
+    assert captions[1].startswith("Title as text")
     assert listed.currentRow() == 0  # nearest first is selected
     assert "images can stand in" in picker.discovered_status.text()
     candidate = picker.selected_candidate()
-    assert candidate is not None and "representative" in candidate_caption(candidate)
+    assert candidate is not None and "of what the words name" in candidate_caption(candidate)
     assert picker.cover_only_arguments()["representative_kind"] == "keyword_image"
 
     _review(qtbot, page, dialog)

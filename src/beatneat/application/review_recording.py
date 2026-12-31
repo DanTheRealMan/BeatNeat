@@ -45,6 +45,7 @@ from beatneat.db.review_repository import IdentificationReviewRepository, Review
 from beatneat.db.writer_lease import WriterLeaseUnavailableError, try_preview_write
 from beatneat.domain.chromaprint import SECONDS_PER_ITEM, decompress_packed
 from beatneat.domain.pipeline import (
+    LOOKING_UP,
     PROPOSAL_CHECK_REASONS,
     RECORDING_HOLDS,
     RECORDING_RETAINED,
@@ -188,6 +189,9 @@ def after_repair(
 
 
 def _comparable_print(row: InventoryRecord) -> tuple[str, float] | None:
+    # A retry measured the replacement, not the recording that owned the old proposal.
+    if row.unresolved_reason == LOOKING_UP:
+        return None
     stored = row.fingerprint
     seconds = row.fingerprint_duration_seconds
     if (
@@ -200,6 +204,26 @@ def _comparable_print(row: InventoryRecord) -> tuple[str, float] | None:
     ):
         return None
     return stored, seconds
+
+
+def scan_matches_recording(
+    settings: UserSettings, row: InventoryRecord, size: int, modified: int
+) -> bool:
+    """Compare just a changed Review file, using the same held-source proof as Apply."""
+    previous = _comparable_print(row)
+    if previous is None:
+        return False
+    try:
+        with exact_files.hold(row.path) as held:
+            if (held.info.st_size, held.info.st_mtime_ns) != (size, modified):
+                return False
+            fresh = _measure(settings, held)
+            held.check()
+            return decompress_packed(fresh.fingerprint) is not None and same_recording(
+                *previous, fresh
+            )
+    except (FingerprintGenerationError, OSError, ValueError):
+        return False
 
 
 def _acceptance_message(row: InventoryRecord, fresh: FingerprintResult | None) -> str:
@@ -431,6 +455,8 @@ def full_auto_recording_hold(
     difference settles the comparison. A timeout records the warning alone.
     """
     previous = record.unresolved_reason
+    if previous == LOOKING_UP:
+        return WriteRefusal("source_changed", LOOKING_UP), True
     unknown, different = recording_messages(previous)
     if previous == recording_hold(different, previous):
         return WriteRefusal("source_changed", different), False
@@ -477,6 +503,9 @@ def _refresh(
     # Refresh tags, but keep the approval's lengths. A decode keyed by size and
     # time will cease to be current as soon as this observation is committed.
     fields = inspected.to_record()
+    from beatneat.db.proposal_continuity import NOW_CHANGED, now_differs
+
+    changed = decision is not None and now_differs(inventory, fields)
     fields["duration_seconds"] = decoded or inventory.duration_seconds
     fields["header_duration_seconds"] = inventory.header_duration_seconds
     if decoded is not None and decoded != inventory.duration_seconds:
@@ -507,6 +536,21 @@ def _refresh(
         if current is None or current.id != decision.id:
             raise _refusal(source)
         return updated
+
+    if changed:
+        # Commit the new observation and withdraw the old approval before refusing Apply.
+        # A read-only preview must refuse too, without changing the Library.
+        try:
+            with session_factory.begin() as session:
+                store = preview_gate is None or (
+                    preview_gate() and try_preview_write(session.connection())
+                )
+                observe(session, persist=store)
+                if store:
+                    InventoryRepository(session).reopen_changed_approval(source.path)
+        except WriterLeaseUnavailableError:
+            pass
+        raise WriteRefusedError(source.path, WriteRefusal("source_changed", NOW_CHANGED))
 
     if album_matches is not None and (inventory.size_bytes, inventory.modified_time_ns) != (
         source.size_bytes,

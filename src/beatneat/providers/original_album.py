@@ -7,6 +7,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Protocol
 
 from beatneat.providers.http import ProviderHttpError, ProviderResponseError
+from beatneat.providers.presence import ProviderAwayError
 from beatneat.providers.wikidata import WikidataOriginalAlbumMatch
 
 
@@ -67,6 +68,9 @@ class CombinedOriginalAlbumGateway:
         for future in futures:
             try:
                 results = future.result()
+            except ProviderAwayError:
+                # 0.9.10: a catalog that has refused everything for days is no missing source.
+                continue
             except (ProviderHttpError, ProviderResponseError, ValueError) as error:
                 failures.append(error)
                 continue

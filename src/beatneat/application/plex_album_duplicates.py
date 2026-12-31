@@ -280,6 +280,18 @@ class ContainerDetail:
     tags: tuple[TrackTags, ...] = ()
     error: str | None = None
 
+    def songs(self) -> list[dict[str, Any]]:
+        """The ordered song list the person can compare before a merge."""
+        return [
+            {
+                "rating_key": track.rating_key,
+                "title": track.title,
+                "number": track.track_number,
+                "duration_ms": track.duration_ms,
+            }
+            for track in self.tracks
+        ]
+
     @property
     def folders(self) -> tuple[str, ...]:
         folders: dict[str, None] = {}
@@ -350,6 +362,7 @@ class GroupAnalysis:
                 "guid": album.guid,
                 "agent_matched": detail.facts().agent_guid is not None,
                 "track_count": len(detail.tracks),
+                "songs": detail.songs(),
                 "folders": list(detail.folders),
                 "formats": detail.formats,
                 "editions": sorted(identity.editions),

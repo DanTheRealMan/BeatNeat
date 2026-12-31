@@ -12,10 +12,8 @@ from PySide6.QtWidgets import QWidget
 
 from beatneat.ui.albums_controller import AlbumsController, AlbumsHost
 from beatneat.ui.albums_view import AlbumsView
-from beatneat.ui.duplicates_workspace import DuplicatesCallbacks, LookAlikesView
 from beatneat.ui.removal_wording import (
     albums_removal_tooltip,
-    duplicate_safety_text,
     local_removal_place,
     removal_places,
 )
@@ -32,29 +30,7 @@ def test_the_words_follow_the_setting() -> None:
     assert removal_places("windows_recycle_bin") == (
         "to the Windows Recycle Bin, or to the BeatNeat recovery folder for network files"
     )
-    assert "Recycle Bin" not in duplicate_safety_text("managed_recovery")
-    assert "Recycle Bin" in duplicate_safety_text("windows_recycle_bin")
     assert "Recycle Bin" not in albums_removal_tooltip("managed_recovery")
-
-
-def test_the_look_alikes_defaults_name_the_recovery_folder(qtbot: Any) -> None:
-    callbacks = DuplicatesCallbacks(
-        verify_exact=_nothing,
-        auto_deduplicate=_nothing,
-        auto_deduplicate_all=_nothing,
-        refresh=_nothing,
-        sort_groups=_nothing,
-        play_selected=_nothing,
-        recycle_selected=_nothing,
-        undo_recycle=_nothing,
-    )
-    view = LookAlikesView(lambda: None, callbacks)  # type: ignore[arg-type,return-value]
-    qtbot.addWidget(view)
-
-    assert "Recycle Bin" not in view.duplicate_safety_label.text()
-    assert "recovery folder" in view.duplicate_safety_label.text()
-    assert view.recycle_duplicate_member_button.text() == "Move to the recovery folder…"
-    assert "Recycle Bin" not in view.recycle_duplicate_member_button.toolTip()
 
 
 def test_the_albums_remove_tooltip_follows_the_saved_setting(qtbot: Any) -> None:

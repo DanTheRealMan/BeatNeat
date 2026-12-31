@@ -1,6 +1,6 @@
 # Project status
 
-This page covers BeatNeat 0.9.9,
+This page covers BeatNeat 0.9.10,
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.10](#changes-in-0910)
   - [Changes in 0.9.9](#changes-in-099)
   - [Changes in 0.9.8](#changes-in-098)
   - [Changes in 0.9.7](#changes-in-097)
@@ -68,17 +69,17 @@ Back to the [documentation index](README.md).
 | Item | Current state |
 |---|---|
 | Latest release | [Available downloads](https://github.com/DanTheRealMan/beatneat/releases) |
-| Current development version | `0.9.9` |
-| Previous tag | `v0.9.8` |
+| Current development version | `0.9.10` |
+| Previous tag | `v0.9.9` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0201_conversion_settled_later` (168 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v116` |
+| Schema head | `0203_proven_flac_decodes` (170 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v117` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 616 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| Automation operations | 630 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
 | SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
@@ -123,6 +124,49 @@ flowchart LR
 > leaving a record of the change without a file to restore. A whole-library Rename
 > has a separate copy choice. Undo of a move without a copy needs the unchanged song.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.10
+
+- **Open in Tool** carries selected songs from Library into Full decode check.
+  The check reports each song separately and lists any files it could not check.
+
+- [Kodi Clean](user-guide/media-servers.md#kodis-clean) waits when an old name matches
+  a move in BeatNeat's history or a similar filename in the same folder.
+
+- Select songs across Library pages. Apply checks the selection once. Activity can undo the
+  whole run, including approved covers, with either backup setting. If a file changed,
+  check the listed files and retry the parts that still need Undo.
+- Sync to Plex counts verified matches. After restoring duplicates, check Activity for
+  playlist entries or play counts still waiting for Plex.
+- Ten audio tools have a redesigned page.
+  [Repair files](user-guide/tools.md#repair-files) and
+  [Integrity check](user-guide/tools.md#integrity-check) take the place of six older ones.
+  Integrity check names the matching repairs and opens those songs in Repair files.
+  Songs with a broken MP3 ending wait for your choice.
+- [Mood](user-guide/tools.md#mood) shows your songs as a list or on a map, and fills empty mood tags
+  for many songs with one Undo. The list and map count the same suggestions.
+- [BPM and key](user-guide/tools.md#tempo-and-initial-key-estimates) leaves the key blank when its only reading
+  lasts less than ten seconds.
+- [Format conversion](user-guide/review-and-apply.md#format-conversion) says in one sentence what it
+  will do, and names what each file loses. It checks the new audio against each speaker of
+  the original. [Audio leveling](user-guide/tools.md#audio-leveling) checks peaks between
+  samples through the end of each song and measures the finished audio again.
+- [Compare with backup copies](user-guide/tools.md#compare-with-backup-copies) answers first whether
+  music is missing. A restore from the recovery folder has
+  [its own Undo](user-guide/tools.md#undo-a-restore).
+- [Duplicates](user-guide/duplicates.md#the-duplicates-workspace) says for each copy why it stays or
+  goes, and shows what decided.
+- A whole copy no longer goes by itself for a damaged one, or for one that nobody analysed.
+- Your own pick of an artist's name comes first everywhere.
+- [Folder artwork and tag repairs](user-guide/tools.md) take the full selection in one
+  question. The tool can undo the completed parts together with full file backups.
+  Mixed covers keeps ticks across pages. Repair truncated frames can pause and cancel
+  when a server does the work.
+
+Two migrations bring the schema to `0203_proven_flac_decodes` (170 revisions).
+There are 630 operations and 848 settings. Settings profile v117 adds
+[Ask Deezer](user-guide/providers-and-accounts.md), on by default, and
+[Sounds](user-guide/the-desktop-app.md#windows-notifications), set to alert only when needed.
 
 ### Changes in 0.9.9
 
@@ -270,7 +314,7 @@ from before the update. See [Going back](beatneat-upgrade.md#going-back).
 - **[Trim song starts and ends](user-guide/tools.md#trim-song-starts-and-ends)** finds long silence, and
   pieces of another song on radio recordings. You see and hear each cut, and every trim has Undo.
 - **[Safer repairs](data-safety/audio-repairs-and-conversions.md#one-repair-from-start-to-undo).** A crash,
-  a lost network drive or a second program no longer leaves a song in the backup folder only.
+  a lost network drive or a second program no longer leaves a song in the recovery folder only.
 - **MP3 stream repairs** handle damaged VBRI headers, broken first frames and gaps of zero bytes.
 - **Genre explorer.** Mood & tempo, Owned & played, the key wheel and the fingerprints show the analysis of
   what you select.
@@ -342,6 +386,10 @@ from before the update. See [Going back](beatneat-upgrade.md#going-back).
   [Approve all, Apply, Bulk Apply and Undo](user-guide/review-and-apply.md#deciding-and-applying).
   Activity keeps the result if you close the window. A queued job keeps the backup
   protection you confirmed.
+- **Activity.** Search older file changes by recorded names, including both sides of
+  a title edit. Open a removal to see the original and kept paths. New duplicate
+  removals also record the song, artist and album. The search table fills in memory
+  and is rebuilt when the database opens again.
 - **Recovery.** Browse while BeatNeat checks interrupted changes. **Home** lists
   [changes waiting for a drive](user-guide/activity-undo-and-recovery.md#when-a-drive-is-unavailable).
   **Activity** lets you undo a group of writes or
@@ -349,8 +397,8 @@ from before the update. See [Going back](beatneat-upgrade.md#going-back).
   involving a local album cover, artist picture or Plex NFO file.
 - **Plex playlists.** [Create a new playlist from an M3U or M3U8 file](user-guide/plex.md#make-a-plex-playlist-from-an-m3u-file)
   with up to 10,000 distinct songs. Review every skipped line, confirm once and undo
-  the new playlist while it remains unchanged. Keep an unfinished playlist from
-  a file or a recipe by confirming closure in Change history.
+  the new playlist. If you added songs, Undo leaves them in the playlist. Keep an unfinished
+  playlist from a file or a recipe by confirming closure in Change history.
 - **Navidrome.** On mapped folders, Apply can let Navidrome
   [read new tags before moving a song](user-guide/media-servers.md#new-tags-first-then-the-move)
   to help preserve plays and ratings. If the song moved first, you can
@@ -474,6 +522,9 @@ implemented properties:
 - Source media is read-only outside separately confirmed Apply, Rename, artwork, conversion,
   repair and removal operations.
 - Review approval is not execution authority.
+- Independent tag and cover edits keep waiting proposals, decisions and sound measurements.
+  An edit to an approved field reopens the approval. A scan compares changed Review songs
+  locally when it can and leaves an unchecked recording for another lookup.
 - Execution authority is exact, current, parent-bound and single-use.
 - Durable intent precedes every fallible or irreversible filesystem effect.
 - Backup, staged and promoted bytes and source and path identities are verified.
@@ -519,6 +570,7 @@ tests and documentation.
 
 ### The roadmap at a glance
 
+- **0.9.10.** [Large libraries, Sync to Plex and Undo for a whole run](#changes-in-0910).
 - **0.9.9.** [New tool pages, one list of tools, and local playlists that follow artist names](#changes-in-099).
 - **0.9.8.** [Classical credits, artist names in your alphabet, track lists and shared playlists in Rename](#changes-in-098).
 - **0.9.7.** [Plex says why, writing from a read-only window and background tag reads](#changes-in-097).
@@ -529,7 +581,6 @@ tests and documentation.
 - [Step one](#step-one-file-check-and-tags) is complete, and so is most of
   [step two](#step-two-artists-classical-music-and-names).
 - **Next, in this order**
-  - **0.9.10:** more work on the tools, after the new pages of 0.9.9.
   - [Step two](#step-two-artists-classical-music-and-names): check how players show
     classical credits.
   - **Sound workshop:** one page to convert songs and work on their sound. Planned after 0.9.10.
@@ -613,8 +664,8 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- All three translations still await approval. BeatNeat 0.9.9 offers English only.
-  The new texts of 0.9.9 have drafts too.
+- All three translations still await approval. BeatNeat 0.9.10 offers English only.
+  The new texts of 0.9.10 have drafts too.
   Developers can try them in the [language trial](developer/language-trial.md).
   The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
   sections have a current draft and which still appear in English.
@@ -643,6 +694,11 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.10
+
+31 December 2026.
+[Changes in 0.9.10](#changes-in-0910) and [upgrade details](../CHANGELOG.md#0910-2026-12-31).
 
 #### 0.9.9
 
@@ -1210,8 +1266,6 @@ Work under the surface, for contributors.
   new check.
 - Compare with backup copies and the manifest check: recognize songs that were converted since.
 - Review's own album cover write names only the first file that failed. Name them all.
-- Count the files that the last scan left out in one place, not in `scan_left_out.py` and
-  `left_out_files.py`.
 - Make a repeated quick Library check-up quicker. Today it takes about half a second for 190,000
   tracks, in the background.
 - Give catalog texts to the 45 older setting names and to credit roles such as engineer or

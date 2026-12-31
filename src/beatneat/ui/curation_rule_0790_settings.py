@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QPlainTextEdit,
 
 from beatneat.config import UserSettings
 from beatneat.ui.album_choice_settings import _Row
+from beatneat.ui.exact_values import entered_names, show_names
 from beatneat.ui.settings_workspace import set_search_terms
 
 ROWS: Final[tuple[_Row, ...]] = (
@@ -235,7 +236,7 @@ _CHARITY_NAMES: Final = _TextRow(
     "album_choice_charity_ensemble_names",
     CHARITY_NAMES_ROW,
     "albumChoiceCharityEnsembleNamesEdit",
-    "More charity ensembles, comma-separated",
+    "More charity ensembles, one per line",
     ("charity ensemble",),
     "Northern Lights",
 )
@@ -284,8 +285,9 @@ class CurationRule0790SettingsGroup:
                 for label, value in row.choices:
                     combo.addItem(label, value)
                 control = combo
-            elif row.field == PREFERRED_SPELLINGS_FIELD:
+            elif row.field in {PREFERRED_SPELLINGS_FIELD, _CHARITY_NAMES.field}:
                 edit = QPlainTextEdit()
+                edit.setPlaceholderText(row.placeholder)
                 edit.setMaximumHeight(72)
                 control = edit
             else:
@@ -299,8 +301,8 @@ class CurationRule0790SettingsGroup:
         self.set_values(settings)
 
     @property
-    def charity_names(self) -> QLineEdit:
-        return cast(QLineEdit, self.controls[_CHARITY_NAMES.field])
+    def charity_names(self) -> QPlainTextEdit:
+        return cast(QPlainTextEdit, self.controls[_CHARITY_NAMES.field])
 
     @property
     def date_order(self) -> QLineEdit:
@@ -326,6 +328,8 @@ class CurationRule0790SettingsGroup:
             value = getattr(settings, field)
             if isinstance(control, QComboBox):
                 control.setCurrentIndex(max(control.findData(value), 0))
+            elif isinstance(control, QPlainTextEdit) and field == _CHARITY_NAMES.field:
+                show_names(control, value)
             elif isinstance(control, QPlainTextEdit):
                 control.setPlainText(
                     "\n".join(part.strip() for part in value.split(";") if part.strip())
@@ -338,6 +342,8 @@ class CurationRule0790SettingsGroup:
         for field, control in self.controls.items():
             if isinstance(control, QComboBox):
                 values[field] = str(control.currentData())
+            elif isinstance(control, QPlainTextEdit) and field == _CHARITY_NAMES.field:
+                values[field] = entered_names(control)
             elif isinstance(control, QPlainTextEdit):
                 values[field] = "; ".join(
                     line.strip() for line in control.toPlainText().splitlines() if line.strip()

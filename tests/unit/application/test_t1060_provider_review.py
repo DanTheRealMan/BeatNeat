@@ -9,7 +9,7 @@ import pytest
 
 from beatneat.application.assistant_trial import AssistantChoice, try_assistant
 from beatneat.config import UserSettings
-from beatneat.providers import additional_ai_clients, assistant_clients
+from beatneat.providers import outgoing
 from beatneat.providers.http import HttpRequest, HttpResponse
 from beatneat.providers.local_ai import find_local_ai
 
@@ -42,8 +42,7 @@ def test_only_the_chosen_service_gets_its_own_key(
             echo = "local" if local else _SAMPLE
             return HttpResponse(400, {}, json.dumps({"message": f"Error with {echo}"}).encode())
 
-    for module in (assistant_clients, additional_ai_clients):
-        monkeypatch.setattr(module, "UrllibTransport", FakeTransport)
+    monkeypatch.setattr(outgoing, "UrllibTransport", FakeTransport)
     settings = UserSettings(assistant_endpoint_url="http://127.0.0.1:9999")
     choice = AssistantChoice(provider, "sample-model" if local else "", "" if local else _SAMPLE)
 

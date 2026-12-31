@@ -459,8 +459,8 @@ def test_another_process_pauses_or_cancels_the_running_comparison(
     asked: list[dict[str, Any]] = []
 
     def ask(kind: str) -> Any:
-        def progress(_done: int, total: int | None, _message: str) -> None:
-            if total and not asked:
+        def progress(_done: int, _total: int | None, message: str) -> None:
+            if message == "Look-alike groups compared." and not asked:
                 asked.append(service.audit_duplicate_copies(patterns="checkpoint", control=kind))
 
         return progress

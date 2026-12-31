@@ -68,7 +68,7 @@ class MoodProfile:
             "corpus": "DEAM",
             "summary": (
                 "83% accurate on the 59 of 201 test tracks that received a mood suggestion. "
-                "Energy matched 134 of 142 suggestions. Valence matched 26 of 26 on its "
+                "Energy matched 134 of 142 suggestions. Feel matched 26 of 26 on its "
                 "smaller, overlap-screened test set."
             ),
             "profile": self.name,

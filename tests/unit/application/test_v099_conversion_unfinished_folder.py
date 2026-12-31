@@ -117,6 +117,31 @@ def test_nothing_moves_while_a_file_of_somebody_else_is_in_there(
     assert library.is_original() and not hidden.exists()
 
 
+@pytest.mark.parametrize("there", [True, False], ids=["the original is there", "it is deleted"])
+def test_undo_of_a_conversion_that_stopped_at_its_start_says_only_what_is_known(
+    library: Library, monkeypatch: pytest.MonkeyPatch, there: bool
+) -> None:
+    """0.9.10: nothing was put in place, so nobody looked whether the original still is there."""
+
+    hidden = _ends_before_the_check(library, monkeypatch)
+    entry = library.entry()
+    said = conversions.what_it_says(entry)
+    assert said == f'Not finished. BeatNeat did not change the original, "{library.source}".'
+    foreign = hidden / "zz notes.txt"
+    foreign.write_bytes(b"somebody else's")
+    library.start()
+    assert library.entry().state == "RECOVERY_REQUIRED"
+    foreign.unlink()
+    if not there:
+        library.source.unlink()
+
+    undone = library.journaled.undo(entry.entry_id)
+
+    assert (undone.state, library.source.exists()) == ("FAILED", there)
+    for words in (undone.message, conversions.taken_back(undone)):
+        assert words == "BeatNeat did not change the original."
+
+
 def test_the_tagged_file_of_a_leveling_goes_as_well(
     library: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8,10 +8,12 @@ import pytest
 from mutagen.id3 import ID3, TXXX
 from tests.unit.application.test_song_artist_plan import NAMES, duet_seed
 from tests.unit.automation import test_sort_guest_changes as guests
+from tests.unit.automation.test_id3v24_switch_service import _full_auto, full_auto_duet
 
 from beatneat.audio.song_artists import read_song_artists
 from beatneat.automation import service as service_module
 from beatneat.automation.service import AutomationService
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 
 
 @pytest.mark.parametrize("personal,include", [(False, True), (True, True), (False, False)])
@@ -28,7 +30,7 @@ def test_full_auto_only_adds_the_approved_guest_and_never_holds_a_personal_list(
             tags.save(path, v2_version=4)
 
     monkeypatch.setattr(guests, "_song", custom)
-    seed = duet_seed(tmp_path, monkeypatch, with_ids=personal)
+    seed = full_auto_duet(tmp_path, monkeypatch, with_ids=personal)
     path = seed.source_path
     with closing(AutomationService.open(seed.app_paths)) as service:
         service.update_settings(
@@ -41,14 +43,9 @@ def test_full_auto_only_adds_the_approved_guest_and_never_holds_a_personal_list(
                 "backup_directory": str(seed.backup_directory),
             }
         )
-        row = replace(service._review_queue_item(path), reason="Synthetic supported release.")
-        monkeypatch.setattr(service, "process_library", lambda *_a, **_k: {"requested": 1})
-        monkeypatch.setattr(service, "_full_auto_review_selection", lambda _: (row, False))
-        monkeypatch.setattr(service_module, "_full_auto_integrity_audit_is_current", lambda _: True)
-        monkeypatch.setattr(
-            service, "discover_artwork", lambda *_a, **_k: {"recommended_candidate": None}
-        )
+        _full_auto(service, seed, monkeypatch)
         plan = service.plan_full_auto([path])["items"][0]
+        assert "fields" in plan, plan
         preview = service.preview_full_auto([path])
         assert "original" in preview["song_artists_note"].lower()
         changes = plan["fields"]["write"]
@@ -100,7 +97,7 @@ def test_an_approved_guest_removal_keeps_the_original_even_in_history_only(tmp_p
         plan = service.plan_full_auto([path])["items"][0]
         assert plan["fields"]["write"]["song_artists"] == {"current": list(NAMES), "planned": None}
         preview = service.preview_full_auto([path])
-        assert "original" in preview["backup_note"].lower()
+        assert preview["backup_note"] == RUN_HISTORY_UNDO.text
         item = service.execute_full_auto([path], confirmation_id=preview["confirmation_id"])[
             "items"
         ][0]

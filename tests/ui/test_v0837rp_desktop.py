@@ -94,7 +94,7 @@ def test_home_shows_the_decode_line_only_when_something_failed(qtbot: Any) -> No
 
 def test_tools_lists_the_check_with_the_audio_tools() -> None:
     entry = TOOLS_BY_KEY["decode_verify"]
-    assert entry.name == "Full decode check" and "read-only" in entry.what
+    assert entry.name == "Full decode check" and "Replace from backup" in entry.what
     assert entry.group == "audio" and entry.opens == "run"
 
 
@@ -209,10 +209,10 @@ def test_the_window_runs_pauses_continues_and_offers_the_backup(
     assert dialog.coverage.text() == "Verified 2 of 3 files · 1 never checked"
     # The summary does not know what the run selects (changed files, files checked again).
     assert dialog.start_button.text() == "Check"
-    assert "MD5" in dialog.table.item(0, 2).text()
-    # 0.8.58: the check writes no file, so it shows the three steps of a reading tool.
-    assert TOOLS_BY_KEY["decode_verify"].writes is False
-    assert dialog.steps.names == ("Scope", "Check", "Review")
+    assert "sound differs" in dialog.table.item(0, 2).text()
+    # Replace from backup needs a preview, confirmation and Undo.
+    assert TOOLS_BY_KEY["decode_verify"].writes
+    assert dialog.steps.names == ("Scope", "Check", "Review", "Apply", "Done")
     assert dialog.steps.current == PAGE_SCOPE
     assert dialog.start()
     assert dialog.steps.current == PAGE_CHECK
@@ -319,6 +319,6 @@ def test_the_unreadable_list_names_the_files_the_decode_could_not_read() -> None
 
     text = UnreadableFilesDialog._summary({"count": 0, "decode_failures": {"count": 2}})
     assert text == (
-        "BeatNeat can read every file it has fingerprinted. · 2 more files can't be decoded "
+        "No fingerprint failures listed. · 2 more files can't be decoded "
         "(Tools > Full decode check lists them)"
     )

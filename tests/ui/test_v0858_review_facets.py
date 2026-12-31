@@ -90,6 +90,13 @@ def test_unknown_provider_has_no_evidence_facets(stored: str | None) -> None:
     assert not mask & 1 << BITS["evidence:musicbrainz"]
     assert not mask & 1 << BITS["evidence:fingerprint"]
     assert mask_percent(mask) is None
+    summary = summarise_selection([item], [mask], threshold_percent=85)
+    assert summary.confident == 0 and not summary.agree
+    assert "unavailable" in dict(summary.look)[0]
+    # A missing percentage is not a real 0 % score, even for a large selection.
+    size = SUMMARY_DETAIL_LIMIT + 1
+    large = summarise_selection([], [mask] * size, threshold_percent=0, count=size)
+    assert large.confident == 0
 
 
 def test_a_row_mask_names_its_changes_evidence_issues_and_confidence() -> None:
@@ -479,3 +486,20 @@ def test_the_review_leaves_normal_approval_available_without_album_agreement(
     bulk.set_selection(len(rows))
     assert bulk.approve_button.isEnabled()
     assert bulk.approve_button.text() == "Approve 12"
+
+
+def test_warning_visible_at_high_confidence_and_excluded_from_bulk() -> None:
+    from beatneat.application.review_rows import review_item_can_approve_in_bulk
+    from beatneat.domain.musicbrainz_recheck import RECHECK_MARKER
+
+    for row in (
+        _item(98, reason=RECHECK_MARKER),
+        _item(98, unreadable_phrase="The audio could not be read."),
+        _item(98, duration_kind="mismatch", duration_phrase="The lengths differ."),
+    ):
+        mask = row_facet_mask(row, path_kind="none", attention=False, shown=0.98)
+        assert mask & (1 << BITS["attention"])
+        assert not review_item_can_approve_in_bulk(row)
+    from beatneat.application.review_warnings import approval_warnings
+
+    assert not approval_warnings(_item(98, duration_kind="header", duration_phrase="Header"))

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QWid
 from tests.ui.test_v0827u_activity_chips import register_bundled_fonts
 from tests.ui.test_v099a_tool_seams import _texts
 from tests.ui.test_v099a_tool_width import SCALED, SMALLEST, _cut
-from tests.ui.tool_pages import apply, audit, cell, headers, idle, open_page, row_of
+from tests.ui.tool_pages import apply, audit, cell, headers, idle, open_page, row_of, without_all
 
 from beatneat.application.media_server_health import MediaServerHealth
 from beatneat.application.media_server_settings import KodiConnection, NetworkPathMapping
@@ -59,7 +59,7 @@ from beatneat.ui.tool_catalog import TOOL_ALIASES, TOOLS_BY_KEY
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.tool_run_labels import adapter_text
 from beatneat.ui.tool_server_service import ToolServerService
-from beatneat.ui.tool_steps import PAGE_DONE
+from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_REVIEW
 from beatneat.ui.write_confirmation import WriteConfirmationPanel
 
 ADAPTER_OF: dict[str, type[ServerTask]] = {
@@ -97,6 +97,20 @@ class _Service:
         assert transport == "desktop"
         self.jobs.append((operation, arguments))
         return dict(self.answers.get("run", {"run_id": "d" * 32}))
+
+    def test_stored_credential(self, name: str) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(status="ok")
+
+    def test_kodi(self, *, device: str | None) -> dict[str, str]:
+        return {"status": "ok"}
+
+    def test_jriver(self) -> dict[str, str]:
+        return {"status": "not_answering"}
+
+    def check_lidarr_tag_settings(self) -> dict[str, str]:
+        return {"status": "clear"}
 
     def media_servers_waiting(self) -> dict[str, Any]:
         waits = {"kodi": {"change_count": 3}, "navidrome": {"change_count": 0}}
@@ -332,7 +346,7 @@ def _tabs(page: ToolRunPage) -> ServerTabs:
 
 def _chips(page: ToolRunPage) -> dict[str, int | None]:
     chips = page._view.chips["show"]  # type: ignore[union-attr]
-    return {chip.value: chips.count(chip.value) for chip in chips.chips}
+    return without_all({chip.value: chips.count(chip.value) for chip in chips.chips})
 
 
 def _sent_already(page: ToolRunPage) -> None:
@@ -490,6 +504,21 @@ def test_the_kodi_device_goes_along_from_task_to_task(qtbot: Any) -> None:
 # -- the Overview -------------------------------------------------------------------------------
 
 
+def test_overview_separates_a_failed_check_from_an_accepted_refresh() -> None:
+    class Offline(_Service):
+        def test_stored_credential(self, name: str) -> Any:
+            raise OSError
+
+    when = datetime(2026, 2, 1, 11, 23, tzinfo=UTC)
+    tool = MediaServersHome(lambda _: (MediaServerHealth("Jellyfin", "accepted", when),))
+    check = tool.audit(Offline(), lambda *_: None, lambda: False)
+    row = check.rows[0]
+    assert "Check failed" in row.cells[1] and "Accepted" in row.cells[2]
+    assert "11:23" in row.tooltip and row.tooltip.count("UTC") == 2
+    assert "unreachable" not in tool.unread and tool.unsolved
+    assert tool.found_text(0) != words.SERVERS_NOTHING()
+
+
 def test_the_overview_lists_every_server_and_what_waits(qtbot: Any) -> None:
     service = _Service()
     servers = _health("Jellyfin", "Navidrome", "Kodi", "Lidarr")
@@ -499,19 +528,23 @@ def test_the_overview_lists_every_server_and_what_waits(qtbot: Any) -> None:
     )
     page, _specs = open_page(qtbot, service, MediaServersHome(lambda _service: servers))
     audit(qtbot, page, 5)
-    assert headers(page)[1:] == ["Server", "Last answer", "Waits for it", "What you can do"]
+    assert headers(page)[1:] == [
+        "Server",
+        "Last answer",
+        "Refresh or waiting changes",
+        "What you can do",
+    ]
     rows = {cell(page, at, 1): [cell(page, at, n) for n in (2, 3, 4)] for at in range(5)}
     assert rows["Kodi"][0].startswith("Answered") and rows["Kodi"][1] == "3 changes"
     assert rows["Kodi"][2] == "Send waiting changes in Settings"
     assert rows["Jellyfin"][1:] == ["Told after each write", "Refresh after writes"]
     assert rows["Navidrome"][1] == "Nothing"
-    # "Ok" is about Lidarr's tag settings, never about another server.
-    assert rows["Lidarr"][0].startswith(words.TOOL_RECEIPT_OK())
-    assert rows["JRiver"][0] == "No answer saved yet"
-    heading = "3 changes wait for your servers \u00b7 1 never checked"
-    assert page.headline_label.text() == heading
-    assert "No clear answer" not in page.note_label.text()
-    # It asks no server and offers nothing to apply.
+    # Lidarr's line is about its tag settings, never about another server.
+    assert rows["Lidarr"][0].startswith(words.TOOL_RECEIPT_CLEAR())
+    assert rows["JRiver"][0].startswith(words.TOOL_RECEIPT_UNAVAILABLE())
+    assert "3 changes wait" in page.headline_label.text()
+    assert "JRiver" in page.note_label.text()
+    # Only read-only checks.
     assert service.calls == [] and not page.apply_button.isVisibleTo(page)
 
 
@@ -560,17 +593,87 @@ def _choose(page: ToolRunPage, **values: str) -> None:
     page.set_filter_values(values)
 
 
-def test_a_refresh_names_the_servers_and_asks_no_question(qtbot: Any) -> None:
+def test_refresh_names_the_same_recipients_in_every_step() -> None:
+    def named(arguments: dict[str, Any]) -> dict[str, Any]:
+        plan = _refresh_preview(arguments)
+        target = {
+            **plan["targets"]["JRiver"],
+            "request_count": 0,
+            "exact_preview": "media_servers.waiting.preview",
+        }
+        plan["targets"].update({"Den": target, "JRiver": target})
+        plan["items"][0]["mapped_servers"].append("Den")
+        return plan
+
+    service = _Service(
+        **{
+            "media_servers.refresh.preview": named,
+            "media_servers.refresh": {
+                "receipt_count": 1,
+                "servers": {
+                    "jellyfin": {"status": "accepted"},
+                    "jriver": {"status": "waiting"},
+                    "kodi": {"status": "waiting"},
+                },
+            },
+        }
+    )
+    tool = MediaServersTool()
+    events: list[str] = []
+    check = tool.audit(service, lambda *_: None, lambda: False)
+    plan = tool.preview(service, check.rows[:1])
+    assert plan.spec and "files" not in plan.spec.eyebrow.lower()
+    assert "Jellyfin, Den" not in plan.spec.summary
+    assert any("Den" in line and "Waits" in line for line in plan.spec.steps)
+    done = tool.apply(service, plan, lambda _n, _total, text: events.append(text))
+    assert all(name in events[0] and name in done.message for name in ("Jellyfin", "JRiver", "Den"))
+    assert "Den" in dict(done.context.updated(check.rows[0]).payload["answers"])
+    assert "No answer" not in dict(done.context.updated(check.rows[0]).payload["answers"])["Den"]
+
+
+def test_refresh_without_verified_changes_is_not_an_unreadable_write() -> None:
+    result = _refresh_preview({"operation_ids": RECEIPTS[:1]})
+    tool = MediaServersTool()
+    check = tool.audit(
+        _Service(**{"media_servers.refresh.preview": result}), lambda *_: None, lambda: False
+    )
+    assert "without verified changes" in check.read_note
+    assert tool.unread == {"unverified": 1}
+
+
+def test_refresh_steps_count_receipts_read_and_explain_exclusions(qtbot: Any) -> None:
+    result = _refresh_preview({"operation_ids": RECEIPTS[:1]})
+    service = _Service(**{"media_servers.refresh.preview": result})
+    page, _ = _open(qtbot, service, REFRESH)
+    page.audit_button.click()
+    idle(qtbot, page, lambda: page._audit_summary is not None)
+    assert page.steps.fact(PAGE_CHECK) == "2 read"
+    assert page.steps.fact(PAGE_REVIEW) == "1 found · Left out 1 receipt without verified changes."
+
+
+def test_only_a_complete_recent_write_check_covers_the_whole_refresh() -> None:
+    tool = MediaServersTool()
+    tool.audit(_Service(), lambda *_: None, lambda: False)
+    assert tool.whole_scope({"scope": "recent"})
+    assert not tool.whole_scope({"scope": "folder"})
+    assert not tool.whole_scope({"scope": "one"})
+    limited = _Service(**{"history.activity": {**_activity({}), "truncated": True}})
+    tool.audit(limited, lambda *_: None, lambda: False)
+    assert not tool.whole_scope({"scope": "recent"})
+
+
+def test_a_refresh_names_the_servers_and_asks_once(qtbot: Any) -> None:
     service = _Service()
     page, specs = _open(qtbot, service, REFRESH)
-    assert not page.audit_button.isEnabled() or page._view.scope_missing()  # type: ignore[union-attr]
+    assert page.filter_value("scope") == "recent"
     _choose(page, scope="recent")
     audit(qtbot, page, 2)
     assert _chips(page) == {"can": 1, "cannot": 1}
     heading = "1 write can be sent \u00b7 1 outside the shared folders"
     assert page.headline_label.text() == heading
     row = row_of(page, RECEIPTS[0])
-    assert [cell(page, row, at) for at in (1, 2, 3)] == ["Edited tags", "4", "Jellyfin, JRiver"]
+    assert cell(page, row, 1).startswith("Edited tags · ")
+    assert [cell(page, row, at) for at in (2, 3)] == ["4", "Jellyfin, JRiver"]
     why = page.adapter.why(page.rows[0])  # type: ignore[union-attr]
     assert why.text == "3 of the 4 changed files are in folders your servers share."
     assert dict(why.facts)["Jellyfin"].startswith("Accepted")
@@ -581,9 +684,8 @@ def test_a_refresh_names_the_servers_and_asks_no_question(qtbot: Any) -> None:
     page.set_checked([RECEIPTS[0]])
     assert page.apply_button.text() == "Refresh servers after 1 write"
     apply(qtbot, page)
-    assert specs == [] and service.called("media_servers.refresh") == [
-        {"operation_ids": [RECEIPTS[0]]}
-    ]
+    assert len(specs) == 1 and "Jellyfin" in specs[0].scope
+    assert service.called("media_servers.refresh") == [{"operation_ids": [RECEIPTS[0]]}]
     assert "Asked your servers to refresh after 1 write." in _message(page)
     # JRiver's changes were not sent: they wait for their exact preview.
     assert "Changes for JRiver wait for their own preview" in _message(page)
@@ -735,9 +837,12 @@ def test_clean_is_red_and_says_in_view_that_it_has_no_undo(qtbot: Any) -> None:
     assert words.KODI_CLEAN_HOW() in page.note_label.text()
     assert [cell(page, 0, at) for at in (1, 2, 3)] == [
         "02 Shoreline.mp3",
-        "smb://nas/Music/Paper Moons",
+        "Music/Paper Moons",
         "12 plays · 4 stars",
     ]
+    # The start of the path is the same in every row: it is on hover.
+    whole = page.table.item(0, 2).toolTip()
+    assert "smb://nas/Music/Paper Moons/02 Shoreline.mp3" in whole
     assert cell(page, 1, 3) == "No rating or plays"
     _tick_all(page)
     assert page.apply_button.text() == "Remove 41 songs from Kodi…"
@@ -763,7 +868,8 @@ def test_clean_is_red_and_says_in_view_that_it_has_no_undo(qtbot: Any) -> None:
     audit(qtbot, page, 41)
     apply(qtbot, page, [row.key for row in page.rows])
     assert len(specs) == len(service.jobs) == 2
-    assert page.current_step() == PAGE_DONE
+    # Dispatch is only the start of the job. The server has not answered yet.
+    assert page.current_step() == PAGE_APPLY
 
     # The red button of the confirmation needs its tick.
     panel = WriteConfirmationPanel(spec)
@@ -829,6 +935,24 @@ def test_a_check_that_was_stopped_never_says_that_all_is_well(
     shown = {label.text() for label in page.findChildren(QLabel) if label.isVisibleTo(page)}
     assert {words.TOOL_RUN_NONE_YET(), words.TOOL_PAGE_FACT_UNFINISHED()} <= shown
     assert not {words.KODI_GONE_NONE(), words.JRIVER_NONE()} & shown
+
+
+def test_clean_holds_the_whole_library_and_shows_new_names(qtbot: Any) -> None:
+    for warning in (words.KODI_FOLDERS_GONE(n=1), words.KODI_FOLDERS_SMALL(n=2, songs="3")):
+        assert "deleted" not in warning and "on disk" not in warning
+    result = {
+        "status": "refused",
+        "listed": 20,
+        "gone_count": 5,
+        "renamed": [{"file": "Album/One Song.mp3", "candidates": ["Album/One - Song.mp3"]}],
+    }
+    page, _ = _clean_page(qtbot, _Service(**{"media_servers.kodi.clean.preview": result}))
+    page.audit_button.click()
+    idle(qtbot, page, lambda: page._audit_summary is not None)
+    assert "scan" in page.note_label.text() and "5" in page.note_label.text()
+    assert len(page.rows) == 1 and not page.rows[0].selectable
+    assert "One Song.mp3" in page.rows[0].tooltip and "One - Song.mp3" in page.rows[0].tooltip
+    assert not page.apply_button.isEnabled()
 
 
 def test_clean_says_why_it_is_refused(qtbot: Any) -> None:
@@ -1097,7 +1221,11 @@ def test_a_playlist_repair_takes_every_entry_and_can_be_undone(qtbot: Any) -> No
     audit(qtbot, page, 3)
     assert _chips(page) == {"repair": 2, "left": 1}
     assert [cell(page, 0, at) for at in (1, 2)] == ["Evening.m3u", "4"]
-    assert "smb://nas/New/01.mp3" in cell(page, 0, 3)
+    assert cell(page, 0, 3) == "Old/01.mp3 → New/01.mp3"
+    whole = page.table.item(0, 3).toolTip()
+    assert "smb://nas/Old/01.mp3 → smb://nas/New/01.mp3" in whole
+    line = page.adapter.why(page.rows[0]).changes[0][1]  # type: ignore[union-attr]
+    assert line.after == "smb://nas/New/01.mp3"  # the detail pane has room for all of it
     why = page.adapter.why(page.rows[2])  # type: ignore[union-attr]
     assert why.text == "Two songs have this name."
     page.set_checked([page.rows[0].key])
@@ -1178,7 +1306,12 @@ def test_jriver_lists_what_moves_what_goes_and_what_stays(qtbot: Any) -> None:
     apply(qtbot, page, [row.key for row in page.rows[:3]])
     assert specs[0].title == "Repair 3 playlist places"
     # The place of a copy the playlist holds already goes: no copy is named after it.
-    assert [change.after for change in specs[0].rows] == ["02.flac", "03.flac", "removed"]
+    # Both copies often have the same file name: the folder tells them apart (0.9.10).
+    after = [change.after for change in specs[0].rows]
+    assert after == ["Music/02.flac", "Music/03.flac", "removed"]
+    places = [row.payload for row in page.rows[:2]]
+    for at, place in enumerate(places):
+        assert page.table.item(at, 3).toolTip() == f"{place.removed} → {place.kept}"
     ((operation, arguments),) = service.jobs
     assert operation == "media_servers.jriver.playlists.repair.execute"
     assert arguments == {"confirmation_id": CONFIRMATION[:32], "all_removals": False}
@@ -1355,3 +1488,85 @@ def test_every_task_fits_the_smallest_window_with_large_text(
                 wide.append(f"{task}: {needed}")
             wide.extend(f"{task}: {name}" for name in _cut(shell, shell))
         assert wide == []
+
+
+def test_failed_repeat_replaces_earlier_acceptance(qtbot: Any) -> None:
+    service = _Service(
+        **{
+            "media_servers.refresh": {
+                "receipt_count": 1,
+                "servers": {"jellyfin": {"status": "unreachable"}},
+            }
+        }
+    )
+    page, _ = _open(qtbot, service, REFRESH)
+    _choose(page, scope="recent")
+    audit(qtbot, page, 2)
+    page.set_checked([RECEIPTS[0]])
+    apply(qtbot, page)
+    assert "0 accepted" in _message(page) and "1 failed" in _message(page)
+    assert "Accepted" not in str(page.adapter.why(page.rows[0]).facts)
+
+
+@pytest.mark.parametrize(
+    ("task", "rows", "check"),
+    [
+        (KODI_CLEAN, 41, "media_servers.kodi.clean.preview"),
+        (KODI_PICTURES, 1, "media_servers.kodi.covers.preview"),
+    ],
+)
+def test_kodi_is_checked_once_more_after_its_job(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch, task: str, rows: int, check: str
+) -> None:
+    """The page that followed the job checks again, and the tool's own words for the end start no
+    second check beside it."""
+
+    end = {"status": "completed", "result": {"status": "completed", "removed": 2}}
+    monkeypatch.setattr("beatneat.ui.server_job_watch._POLL_MS", 10)
+    monkeypatch.setattr(_Service, "get_operation_run", lambda *_a, **_k: end, raising=False)
+    service = _Service()
+    page, _specs = _open(qtbot, service, task)
+    _choose(page, **_SCOPE[task])
+    audit(qtbot, page, rows)
+    assert len(service.called(check)) == 1
+    apply(qtbot, page, [row.key for row in page.rows])
+    qtbot.waitUntil(lambda: len(service.called(check)) > 1)
+    idle(qtbot, page)
+    qtbot.wait(60)
+    assert len(service.jobs) == 1 and len(service.called(check)) == 2
+
+
+def test_jriver_names_each_stage_of_its_check() -> None:
+    steps: list[Any] = []
+    JRiverPlaylistsTool().audit(_Service(), lambda *args: steps.append(args), lambda: False)
+    assert len(steps) >= 2 and all("JRiver" in s[-1] for s in steps)
+
+
+def test_overview_checks_each_enabled_server() -> None:
+    service = _Service()
+    from unittest.mock import Mock
+
+    service.test_stored_credential = Mock(return_value=Mock(status="ok"))
+    tool = MediaServersHome(lambda _: _health("Jellyfin", "Navidrome"))
+    tool.audit(service, lambda *_: None, lambda: False)
+    assert service.test_stored_credential.call_count == 2
+
+
+def test_refresh_counts_only_actual_requests_as_accepted_or_failed(qtbot: Any) -> None:
+    service = _Service(
+        **{
+            "media_servers.refresh": {
+                "receipt_count": 1,
+                "servers": {
+                    "jellyfin": {"status": "accepted"},
+                    "jriver": {"status": "unmapped"},
+                    "lidarr": {"status": "ok"},
+                    "navidrome": {"status": "deferred"},
+                },
+            }
+        }
+    )
+    page, _ = _open(qtbot, service, REFRESH)
+    audit(qtbot, page, 2)
+    apply(qtbot, page, [RECEIPTS[0]])
+    assert "1 accepted · 1 waiting · 0 failed" in _message(page)

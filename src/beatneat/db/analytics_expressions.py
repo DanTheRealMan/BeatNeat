@@ -7,7 +7,8 @@ The expressions take a *column namespace*: the inventory model itself, or an ali
 subquery (the album, artist and completeness facets rank whole albums or artists first).
 
 The keys follow the library statistics snapshots (``application/library_statistics``): an
-artist is its trimmed lower-case name, an album its album artist (else artist) and title, a year
+artist is its name, letter case and spacing aside (``db/folded_text``), an album its album artist
+(else artist) and title, a year
 the year tag from 1800 to next year, else the date's first or last four digits in that range
 (``known_year``, 0.8.61), and a genre its trimmed text compared without regard to ASCII case.
 A junk genre (the ``junk_genres`` setting, "BadMusic" by default) is no genre (``genre_of``),
@@ -49,6 +50,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import FromClause, Select, Subquery
 
 from beatneat.db.audit_currency_sql import effective_state_expression
+from beatneat.db.folded_text import NAME_SEPARATOR, name_key
 from beatneat.db.inventory_scope import normalize_path, scope_expressions
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.analytics import (
@@ -61,6 +63,7 @@ from beatneat.domain.analytics import (
 from beatneat.domain.cover_facts import FACTS_VERSION as COVER_FACTS_VERSION
 from beatneat.domain.genre_text import BRACKETS
 from beatneat.domain.library import InventoryFilter
+from beatneat.domain.pipeline import MetadataState
 from beatneat.domain.scope import ScanRoot
 
 UNKNOWN: Final = "unknown"
@@ -140,10 +143,13 @@ def genre_list(c: Columns) -> ColumnElement[Any]:
     """0.8.36 part LM: a track's genres as a JSON array (``inventory_records.genres``); a row
     read before 0.8.36 (NULL) or without genres gives its first genre (``[null]`` for none)."""
 
-    return case(
-        (or_(c.genres.is_(None), c.genres == "[]"), func.json_array(c.genre)),
-        else_=c.genres,
-    )
+    return case((_tag_alone(c), func.json_array(c.genre)), else_=c.genres)
+
+
+def _tag_alone(c: Columns) -> ColumnElement[bool]:
+    """The genre tag is all there is to know: no list was read, or an empty one."""
+
+    return or_(c.genres.is_(None), c.genres == "[]")
 
 
 def genre_several(c: Columns) -> ColumnElement[Any]:
@@ -168,6 +174,19 @@ def has_genre(
     return exists(select(literal(1)).select_from(each).where(condition))
 
 
+def main_genre(c: Columns, junk_genres: Sequence[str] = DEFAULT_JUNK_GENRES) -> ColumnElement[Any]:
+    """0.9.10: a track's first real genre, NULL exactly when :func:`lacks_genre`. Nearly always
+    the genre tag itself, which is the first of the list: that is opened for no other track."""
+
+    each = func.json_each(genre_list(c)).table_valued("value", "key").alias("genre_each")
+    value = nonempty(each.c.value)
+    listed = select(value).select_from(each).where(value.is_not(None))
+    if junk_genres:
+        listed = listed.where(~_junk(value, junk_genres))
+    first = listed.order_by(each.c.key).limit(1).scalar_subquery()
+    return func.coalesce(genre_of(c, junk_genres), case((~_tag_alone(c), first)))
+
+
 def lacks_genre(
     c: Columns, junk_genres: Sequence[str] = DEFAULT_JUNK_GENRES
 ) -> ColumnElement[bool]:
@@ -178,15 +197,22 @@ def lacks_genre(
     condition: ColumnElement[bool] = real.is_not(None)
     if junk_genres:
         condition = and_(condition, ~_junk(real, junk_genres))
-    return ~exists(select(literal(1)).select_from(each).where(condition))
+    others = exists(select(literal(1)).select_from(each).where(condition))
+    return and_(genre_of(c, junk_genres).is_(None), or_(_tag_alone(c), ~others))
 
 
 def artist_key(c: Columns) -> ColumnElement[Any]:
-    return func.lower(nonempty(c.artist))
+    return name_key(nonempty(c.artist))
+
+
+def owner_name(c: Columns) -> ColumnElement[Any]:
+    """Whose album it is: the album artist, else the artist."""
+
+    return func.coalesce(nonempty(c.album_artist), nonempty(c.artist))
 
 
 def owner_key(c: Columns) -> ColumnElement[Any]:
-    return func.lower(func.coalesce(nonempty(c.album_artist), nonempty(c.artist)))
+    return name_key(owner_name(c))
 
 
 def album_folder_key(c: Columns) -> ColumnElement[Any]:
@@ -197,16 +223,12 @@ def album_folder_key(c: Columns) -> ColumnElement[Any]:
 
 def album_key(c: Columns) -> ColumnElement[Any]:
     """The album artist (else the artist, else nothing), a unit separator and the album title,
-    in lower case; NULL without a title.
+    as names compare (``db/folded_text``); NULL without a title. The same albums as the Albums
+    view's (``application/album_index``)."""
 
-    0.8.8: one ``lower`` of the joined text (SQLite's ``lower`` folds each ASCII letter on its
-    own, so this is the snapshots' ``lower(owner) || x'1f' || lower(title)``), each tag trimmed
-    once: half the cost per track of the CASE form.
-    """
-
-    return func.lower(
+    return name_key(
         func.coalesce(nonempty(c.album_artist), nonempty(c.artist), literal(""))
-        .op("||")(literal("\x1f"))
+        .op("||")(literal(NAME_SEPARATOR))
         .op("||")(nonempty(c.album))
     )
 
@@ -411,10 +433,19 @@ def reviewed_cover(c: Columns) -> ColumnElement[bool]:
     )
 
 
+def tags_read(c: Columns) -> ColumnElement[bool]:
+    """0.9.10: a scan could read the file's tags. Of the others nobody knows what they lack."""
+
+    read: ColumnElement[bool] = c.metadata_state == MetadataState.READ.value
+    return read
+
+
 def cover_key(c: Columns) -> ColumnElement[Any]:
     return case(
         (c.artwork_count > 0, "embedded"),
         (reviewed_cover(c), "reviewed"),
+        # 0.9.10: nobody could look, so nothing says that it has none.
+        (~tags_read(c), "unreadable"),
         else_="none",
     )
 
@@ -523,8 +554,15 @@ KEY_EXPRESSIONS: Final[dict[str, Callable[[Columns], ColumnElement[Any]]]] = {
 def missing_expression(
     c: Columns, field: str, junk_genres: Sequence[str] = DEFAULT_JUNK_GENRES
 ) -> ColumnElement[bool]:
-    """The track lacks ``field`` (a tag, or any cover; a junk genre is no genre)."""
+    """The track lacks ``field`` (a tag, or any cover; a junk genre is no genre), as a scan that
+    could read its tags says."""
 
+    if field == "cover":
+        return cover_key(c) == "none"
+    return and_(tags_read(c), _lacks(c, field, junk_genres))
+
+
+def _lacks(c: Columns, field: str, junk_genres: Sequence[str]) -> ColumnElement[bool]:
     if field == "genre":
         # 0.8.36 part LM: no real genre among the track's genres.
         return lacks_genre(c, junk_genres)
@@ -534,8 +572,6 @@ def missing_expression(
         return known_year(c).is_(None)
     if field == "track_number":
         return or_(c.track_number.is_(None), c.track_number <= 0)
-    if field == "cover":
-        return cover_key(c) == "none"
     raise ValueError(f"Unknown missing field: {field!r}")
 
 
@@ -824,9 +860,8 @@ def missing_tags(
 
     bits: ColumnElement[Any] = literal(0)
     for index, name in enumerate(MISSING_TAGS):
-        lacks = missing_expression(c, name, junk_genres)
-        bits = bits.op("+")(case((lacks, 1 << index), else_=0))
-    return bits
+        bits = bits.op("+")(case((_lacks(c, name, junk_genres), 1 << index), else_=0))
+    return case((tags_read(c), bits), else_=0)
 
 
 # ---- facets -------------------------------------------------------------------------------------

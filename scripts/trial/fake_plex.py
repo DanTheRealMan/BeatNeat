@@ -192,7 +192,16 @@ class FakePlex:
             self.folder.mkdir(parents=True, exist_ok=True)
             new = self._state.with_suffix(".new")
             new.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
-            new.replace(self._state)
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    new.replace(self._state)
+                    break
+                except PermissionError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise
+                    time.sleep(min(0.05, remaining))
 
     # -- the library ----------------------------------------------------------------------------
 

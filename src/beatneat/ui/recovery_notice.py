@@ -1,6 +1,6 @@
 """The plain words of the transaction recovery notice (0.8.61).
 
-The previous notice "Transaction recovery needs attention ... 2 recovery-required" did not say
+The previous notice "Interrupted changes need attention ... 2 recovery-required" did not say
 which files it meant or how to fix them. The window banner, Home's Configuration and health (which
 lists the banner) and Activity's interrupted-changes banner now name the files, with what each
 change was, and offer Check and resolve (``ui/recovery_check_dialog``).
@@ -77,9 +77,9 @@ def notice_text(report: RecoveryAttentionReport) -> str:
         return msg.ACTIVITY_RECOVERY_NONE()
     lead = msg.ACTIVITY_RECOVERY_CHECK(n=count, names=named_entries(report.items))
     # An album may still be between its old and new paths. Do not call it written or
-    # direct the user to the file journals' Check and resolve.
-    if album := next((item for item in report.items if item.album_move), None):
-        return f"{lead} {album.detail}"
+    # direct the user to the file journals' Check and resolve. The same for a conversion.
+    if own := next((item for item in report.items if item.journal_settles), None):
+        return f"{lead} {own.detail}"
     known = []
     required = report.recovery_required
     if required:

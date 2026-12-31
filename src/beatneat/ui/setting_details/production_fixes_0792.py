@@ -19,7 +19,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Research (Process To Approval, Deep Research) marks every proposal "
             "`duration_mismatch` (damaged or concatenated) and compares the header's length, "
             "the first recording's; Full Auto holds the whole track for a listen "
-            "(`duration_mismatch`); Review shows the reason; the audio-integrity audit (the "
+            "(`duration_mismatch`); Review shows the reason; the audio-integrity check (the "
             "audio-integrity check, whose findings Review and Activity show) reports the "
             "finding `duration_mismatch`. A header that claims more than the decoded audio is "
             "the unreliable file header, not this."

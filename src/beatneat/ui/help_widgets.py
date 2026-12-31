@@ -320,13 +320,9 @@ class HelpFold(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        self.header = QPushButton()
-        self.header.setObjectName("helpFoldHeader")
-        self.header.setProperty("documentationLink", True)
+        # Size the header from its labels and padding, not an empty button's text.
+        self.header = LayoutButton("helpFoldHeader", title)
         self.header.setCheckable(True)
-        self.header.setAutoDefault(False)
-        self.header.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.header.setAccessibleName(title)
         self.header.setAccessibleDescription(summary.replace("`", ""))
         self.header.setToolTip(f"Show or hide {title}.")
         row = QHBoxLayout(self.header)
@@ -336,7 +332,6 @@ class HelpFold(QWidget):
         row.addWidget(_transparent(self._chevron))
         row.addWidget(_transparent(label(title, "helpFoldTitle", wrap=False)))
         row.addWidget(_transparent(ElidedLabel(summary.replace("`", ""), "helpFoldSummary")), 1)
-        self.header.setMinimumHeight(28)
         self.header.toggled.connect(self.set_open)
         layout.addWidget(self.header)
 

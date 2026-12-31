@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QLabel, QListWidget, QPushButton
 from sqlalchemy import update
 from tests.ui.test_uat_workflow import _accept_confirmations, _select_and_approve
@@ -33,9 +34,8 @@ from beatneat.db.repositories import InventoryRepository
 from beatneat.domain.audit_currency import AUDIT_VERSION
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.repair_files_tool import KINDS, SELECTED, RepairFilesTool
 from beatneat.ui.review_rail import ReviewFiltersRail
-from beatneat.ui.tool_adapters_audio_repairs import AudioRepairTool
-from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.write_cover_page import ReviewedCover, _audited_track, cover_review_row
 
 
@@ -82,21 +82,19 @@ def test_library_more_opens_the_tools_mp4_container_repair(qtbot: Any, tmp_path:
     assert flac.isEnabled()
     menu = window.library_workspace.selection_actions.more_menu
     menu.aboutToShow.emit()
-    action = next(
-        item
-        for item in menu.actions()
-        if item.objectName() == "repairMp4ContainersButtonMenuAction"
-    )
+    action = menu.findChild(QAction, "repairMp4ContainersButtonMenuAction")
+    assert action is not None
     assert action.isEnabled()
     action.trigger()
 
-    # The same five-step page Tools > Audio files > Repair MP4 containers opens.
+    # 0.9.10: Repair files, for the selection and this one repair.
     assert window.navigation.currentRow() == Workspace.TOOLS
     page = window.tools_workspace.run_page
-    assert isinstance(page.adapter, AudioRepairTool)
-    assert page.adapter.key == "mp4_container"
-    assert TOOLS_BY_KEY["mp4_container"].name == "Repair MP4 containers"
-    assert len(page.steps.labels) == 5
+    assert isinstance(page.adapter, RepairFilesTool)
+    assert page.adapter.key == "repair_files"
+    query = page.query()
+    assert query["scope"] == SELECTED
+    assert [kind for kind in KINDS if query[kind] is True] == ["mp4_container"]
     assert song.read_bytes() == b"\x00\x00\x00\x20ftypM4A " + bytes(64)  # opening changes nothing
     # Back returns to Library.
     assert page.back_button.text() == "Back to Library"
@@ -110,7 +108,7 @@ def test_reviews_rail_has_the_outdated_entry_apart_from_damaged(qtbot: Any) -> N
     qtbot.addWidget(rail)
     entry = rail.entries["issue:outdated"]
     assert entry.name.text() == FACETS["issue:outdated"].label == "Checked by an older version"
-    assert "Check files again" in entry.toolTip()
+    assert "Integrity check" in entry.toolTip()
     # Shown only while a proposal has it, with its own count.
     rail.set_counts({"issue:outdated": 2, "issue:damaged": 1}, {"issue:outdated": 2})
     assert not entry.isHidden()
@@ -172,7 +170,7 @@ def test_write_a_cover_leaves_out_a_track_it_cannot_check_again(
     # Left out on its own, with the reason; the album's other tracks keep their rows.
     assert not row.selectable and not row.needs_choice
     assert row.cells[-1] == "Check again first"
-    assert "older version" in row.why and "Check files again" in row.why
+    assert "older version" in row.why and "Integrity check" in row.why
     assert not any(code in row.why for code in CODES)
 
 
@@ -211,7 +209,7 @@ def test_the_single_apply_says_check_again_first_before_any_confirmation(
     assert status is not None
     assert status.text() == "Apply skipped: check again first · nothing changed"
     assert warnings and warnings[0][0] == "Check again first"
-    assert "older version" in warnings[0][1] and "Check files again" in warnings[0][1]
+    assert "older version" in warnings[0][1] and "Integrity check" in warnings[0][1]
     assert confirmations == []
     assert seeded.source_path.read_bytes() == original
 

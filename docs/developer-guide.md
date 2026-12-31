@@ -14,6 +14,9 @@ scannable.
 
 Back to the [documentation index](README.md).
 
+See [large Library selections](developer/library-limits.md) for the limits that still
+affect whole folders, the difference between a selection and a page, and scale tests.
+
 The [developer language trial](developer/language-trial.md) explains message extraction,
 offline catalogs, checks and the draft safety glossary. It shows how to capture
 setup, Home, Library, Activity, navigation, Review details and shared confirmation
@@ -159,13 +162,13 @@ Then:
 
 | Item | Value | Where it comes from |
 |---|---|---|
-| Package version | `0.9.9` | `pyproject.toml`, `src/beatneat/__init__.py` |
+| Package version | `0.9.10` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0201_conversion_settled_later` (168 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v116` | `application/settings_profile.PROFILE_SCHEMA` |
+| Schema head | `0203_proven_flac_decodes` (170 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v117` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 616 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 630 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -352,8 +355,18 @@ flowchart LR
 ```
 
 Full Auto runs the same stages for an exact selection and approves only what the evidence gates
-allow; held tracks stay in Review. Tranche jobs and tool-planned batches wrap Full Auto and the
+allow. Held tracks stay in Review. Within a Full Auto execution, `db/full_auto_runs.py`
+links each child intent to the workflow in the same database transaction. Activity and
+`review.bulk_undo` read the existing bulk run index and recheck committed journal events
+before delegating to each transaction's Undo. Never infer membership from time or file name.
+Tranche jobs and tool-planned batches wrap Full Auto and the
 duplicate passes in resumable, journaled runs.
+
+For a verified tag or cover change, including Undo, `InventoryRepository._project_tag_write`
+moves the current identification run and sound measurements with the exact file record.
+The staging check compares the audio payloads. Audio leveling records their matching digest
+in the journal so recovery can distinguish playback tags from a change to the sound. Keep
+the original measurement and confirmation snapshots tied to their original files.
 
 ### An automation request
 
@@ -381,14 +394,46 @@ Long operations can run as durable operation runs (`operations.runs.*`): the ser
 state, results and pause or resume points, and a client follows them with
 `beatneat automation runs`.
 
+The [progress inventory](developer/long-work.md) maps the shared and dedicated
+surfaces. Live run documents include `progress.line`, `quiet_seconds`,
+`waiting_reason`, `waiting_seconds` and `retry_in_seconds`. The timing fields
+are seconds, or null when inapplicable. Polls update display time without adding
+worker events. CLI waits poll at most three seconds at a time. API and MCP return
+the same document. Read older records without assuming these fields exist.
+
+### Duplicates on the desktop
+
+The saved comparison indexes the `removable` and `kept` subsets before paging. A comparison
+from an earlier build can reconstruct the index from its saved groups. The desktop stores
+digests of chosen Windows paths in a per-database `.keepers.ini` file. Only paths present in
+the current comparison can become keeper arguments. A conflicting removal preview stops.
+The preferences grant no write permission.
+
+`db/duplicate_removal_history.py` groups completed removal entries by run. Undo delegates to
+Activity's recovery preview and confirmation. The journal alone cannot establish that a
+recovery file is still present or that the original path is free.
+
 ### Files that changed by themselves
 
-`automation/changed_files.py` implements the [three comparison operations](automation.md#compare-files-with-an-earlier-record).
+`automation/changed_files.py` implements the [three comparison operations](automation.md#compare-files-with-an-earlier-record)
+and `automation/comparison_undo.py` the Undo of a decision to use present files.
 Only an explicit run reads music. Preview counts coverage and outcomes from stored records.
 `application/comparison_evidence.py` checks dated Duplicates records against the normalized path,
 size, nanosecond modification time and check version. A run also indexes completed local manifest
 checks in temporary SQLite storage. Conflicting earlier whole-file digests stay unresolved.
 The audio digest covers the media payload and cannot prove equality of tags or artwork.
+
+What the answer covers:
+
+- `preview` returns `check_complete` for its scope: `_complete` goes through the runs of
+  `db.checks`, the latest first, until every root of the scope has one. A cancelled run counts as
+  the latest check of its folders. The page shows its all-clear only with it.
+- `Scope.left_out` counts the files that no check reads (`db/left_out_files.py`), for the preview
+  and with the total of a run. The page lists one out of reach as *not checked*.
+- The result `saved` (`UNHEARD`) means that nothing compared the sound. It has a group of its own,
+  and a whole-filter agreement takes `SAVES` only.
+- A finding stays when the file can't be read again. Any other earlier result gives way to
+  `missing` or `unreadable`.
 
 `application/comparison_reader.py` paces one reader in chunks of at most 256 KiB. It checks the
 opened file and path identity again before reporting a digest. A stall pauses the operation.
@@ -411,6 +456,22 @@ predecessors. Deleting a run also removes its retry rows. A bulk agreement saves
 and counts under its own run ID in the derived cache in the same transaction as each page.
 Continue can recover accepted songs even when the run flusher lagged behind. A busy database
 gets bounded retries and then pauses the run with `database_busy`.
+
+Revision `0202_file_comparison_decisions` keeps what a decision replaces. The page that saves an
+accepted record writes the earlier one to `file_comparison_decisions` in the same transaction,
+under the run that made the decision (a Continue after a restart keeps the first run's id).
+An Undo needs all of this, checked in the statement that restores the row:
+
+- The row still is that decision's record (`accepted`, digest and date), or a later check found
+  the same file, and it has the generation that was read.
+- The Library entry has the accepted size and date. The file on disk was checked just before.
+  It isn't read whole: the result that comes back names the accepted digest, and the next check
+  reads every byte.
+
+It then writes `file_comparison_undos`. Triggers keep both tables append-only, refuse a decision
+without its new record and an Undo without the earlier record back, and allow one Undo each.
+The confirmation is a digest of the decisions; the ones already undone with it count, so
+Continue goes on with the rest.
 
 On Windows each block permits reads, writes and deletion. No file stays open while the reader
 waits for playback, disk work or writes. Status, lists and search leave it running. A reopened
@@ -444,6 +505,17 @@ the ordered ordinary saves and a cutoff. Findings need individual agreement valu
 explicit warning. Reopening each selected file verifies the reviewed bytes afresh. Neither a
 comparison nor a saved result grants permission to edit a file.
 
+The desktop page is `ui/changed_files_page.py`, a `ToolShell` with its own body. The words, the
+list and the pane are in `ui/changed_files_results.py`:
+
+- Its one check runs with `remember` set: it compares what has a record and records the rest.
+- `check_writes` is set, because records are saved. The check, each decision, each Undo and
+  Continue start through `on_write`, so a read-only window asks first.
+- The check, the decisions and the Undo are operation runs (`OperationRunJob`), here or on the
+  server. The page attaches to an unfinished one when it opens.
+- A decision passes the `accept` values the page showed. A file that changed since keeps its
+  record, and the page says how many did.
+
 ### A loudness tag write
 
 `automation/loudness_operations.py` audits current inventory tracks, binds full source hashes
@@ -473,6 +545,12 @@ service. A reply that omits the release leaves the old track list intact.
 The finished-song planner checks readability before reporting an existing disc title.
 The manifest binds `managed_values.disc_title` to the exact title and release ID or a skip
 reason. A change needs confirmation even in immediate mode. Skips add no prompt.
+Activity reads old and new labels from the receipt and its recorded tag state.
+`db/activity_search.py` builds a disposable in-memory table per engine in the background.
+It advances by journal sequence. Reopening the database rebuilds the table. An older search
+hit carries no Undo authority. Linked covers, restores and Plex replies add display details
+without extending the operation list used for confirmation.
+
 Activity lists the title for a write with a complete tag before-state. Full Auto only changes
 the title during another tag write. Its dry run uses the same planner. The backup estimate
 excludes refused files and playlist or media-server holds. A cue sheet restricts moves only.
@@ -589,6 +667,22 @@ or trim can restore the earlier approval and its pending check. Ordinary Layer I
 conversion and RIFF remux rescan on Undo and restore no decision. A tag rewrite that
 resets identification cannot carry a settled identification from another snapshot.
 
+Independent tag writes pass through `InventoryRepository.project_review_write`.
+The transaction-only decision consumes no Review candidate. The projection keeps the
+current run on verified input and compares the inspected tags with Review's Now fields.
+Full Auto uses the same latest Review decision for a filename choice. It checks the exact
+path, manual origin and current selection or still-applied candidate before holding an album.
+An active personal edit to a folder component also protects the folder from being split.
+The Kept list binds Undo to the displayed manual decision ID and the current rejected
+candidate. It reopens the proposal without recreating an approval.
+Home counts current Library destinations from `recent_verified_paths`. Its player counts
+pair waiting receipts within each device. This read never changes the send queue.
+When a change reopens an approval, the journal's prior evidence records its decision ID.
+An exact Undo checks the record, latest decision, run and candidate before restoring the
+selection. Execution still requires a fresh source check and the usual single-use snapshot.
+Removal previews bind the affected queue entries to the confirmation. The shared
+operations report `proposals_removed` for planned and completed removals respectively.
+
 For a changed file, `exact_files.hold` verifies the manifest's SHA-256 and keeps the file
 open through fingerprinting and inspection. It checks the open file and path again before
 recording a match. The original fingerprint remains the baseline so a sequence
@@ -696,6 +790,14 @@ into the verified Apply plan. The raw spreadsheet stays outside the operation-ru
 
 ## Conventions
 
+For a file confirmation, pass the ready paths to `WriteConfirmationSpec.for_files`.
+Use the service receipt for `OutcomeCard.show_files` or the adapter's `result_files`.
+The list of checked rows may include files that were refused or never reached.
+For a batch of mood or BPM and key tags, `measuring_fills` reads the journal on a worker
+before the question and compares the standing paths and operation IDs again before Undo.
+Provider presence stores the distinct UTC days a provider refused requests. Old records
+without dates cannot establish that a provider is away.
+
 ### Code
 
 - Python is typed and formatted with Ruff (line length 100); strict mypy covers `src`.
@@ -705,6 +807,12 @@ into the verified Apply plan. The raw spreadsheet stays outside the operation-ru
 - Background workers never touch widgets directly; stale callbacks are ignored. Start a Qt job with
   `ui.thread_lifetime.start_worker(thread, worker)` and never connect a `QThread`'s signals to its
   worker (see [Desktop UI](developer-reference/desktop-ui.md)).
+- Settings search combines rapid edits. Enter uses the latest query and opens an unbuilt
+  category in stages. Only focus the requested control if the same search is still active
+  when the category finishes loading.
+- A cover in a single-song Review confirmation stays bound to that song through a rename
+  or a queued Apply. Keep album sharing in the separate cover workflow. Apply and Undo
+  still use separate transactions for the cover and the tags.
 - In a widget's `paintEvent`, use `with widget_painter(self) as painter` from `ui.widget_paint`.
   Use the viewport as the paint device for a table. The guard ends the painter on early returns
   and drawing errors. It preserves the partial frame and logs only the widget class and exception
@@ -735,7 +843,7 @@ into the verified Apply plan. The raw spreadsheet stays outside the operation-ru
   and the SQL guard must agree. Read the repository and its trigger together before changing an
   event.
 - Never auto-delete duplicates, silently prune transaction backups, auto-apply provider results or
-  upload full audio. Removals use verified managed recovery under the backup folder by default.
+  upload full audio. Removals use verified managed recovery under the recovery folder by default.
   The local destination setting can use the Windows Recycle Bin.
 - Provider networking stays HTTPS-only, fail-closed, bounded, redirect-validated, public-address
   classified and address-pinned with hostname/TLS verification, independent of ambient proxies.
@@ -946,9 +1054,11 @@ overhead. Earlier segments count toward completion, never toward the new rate.
    `tests/unit/test_database_template_policy.py` to check the list.
    A downgrade that refuses while data would be lost puts its check in a module-level
    `refuse_downgrade(bind)` and calls it first in `downgrade()`. The migrations' `env.py` runs
-   every such check of a downgrade before its first step. SQLite runs the steps' DDL outside a
-   transaction, so a refusal found at a later step would leave the database part-way down
-   (0.8.62).
+   every such check of a downgrade before its first step. Each step commits on its own, so a
+   refusal found at a later step would leave the database part-way down (0.8.62).
+   Each revision runs in one transaction with its stamp (0.9.10). Don't commit, `VACUUM` or change
+   `PRAGMA foreign_keys` in a revision: `tests/unit/db/test_interrupted_upgrade.py` finds a change
+   outside the transaction.
 5. Update `packaged_revision()` in `installer/native_backup.py` and the supported revisions
    in `application/diagnostics.py`. Artifact verification counts the migrations in the tree.
 6. Update the schema-head references in this guide, [`architecture.md`](architecture.md),
@@ -990,7 +1100,7 @@ Follow an existing family such as `library.riff_wrapped_mp3.*` or `library.mp2_i
 2. `preview` binds each file's bytes (size, modification time, SHA-256) into a confirmation id.
 3. `execute` journals each file in an append-only table declared with a journal spec
    (`db/media_repair_journal.py` or `db/plex_repair_journal.py`): `STARTED`, a verified staged
-   copy, the original moved to managed recovery under the backup folder, the result promoted
+   copy, the original moved to managed recovery under the recovery folder, the result promoted
    without replacing a file and verified, then rescanned.
 4. `undo` restores the original from recovery after checking that the result is unchanged; an
    interrupted entry is undone the same way. Nothing is ever deleted.
@@ -1004,7 +1114,19 @@ builds bounded FFmpeg arguments for an owned stage and its independent PCM refer
 lossless cap uses the transformed audio as that reference, with dither seeded by the source
 SHA-256 and channel number. `audio.format_conversion_verification` checks the actual output
 format, PCM shape and complete decode, then exact PCM identity or decoded duration and a matching
-Chromaprint fingerprint. The runner must request the whole-track fingerprint and repeat the
+Chromaprint fingerprint. A reference that went through the same filter can be wrong in the same way.
+So the codec also reads the source without any filter (`audio.song_sound`, which refuses one that
+fails its own checksum). `audio.channel_proof` compares the finished file with that unfiltered
+read at the planned gain. It uses a single delay for the whole file and records signed averages,
+power, peaks and sample changes for each speaker. See the
+[thresholds and synthetic trials](developer/conversion-sound.md). Preview checks the source
+sound and destination permissions without creating a file, then the fingerprint if required.
+The shared preview request accepts `convert_matching` (off by default). A matching row counts in
+`already_count` and has no write authority. The name-only count cannot establish audio quality.
+Conversion workers share identities for new folders and keep them in the verification evidence.
+Undo works from the target upwards, checking each identity before removing an empty folder.
+Successful scans marked `after_write` remain durable jobs and are filtered before Activity's limit.
+The runner must request the whole-track fingerprint and repeat the
 probe on input whose bytes are bound to the transaction. `application.format_conversion_transactions`
 records intent, stages with bounded workers and serializes publication and Undo. A separate SQLite
 plan binds the exact preview to one durable run. In a read-only desktop wizard, the verified
@@ -1013,7 +1135,10 @@ the current writer. The WAV and SHN to FLAC preset remains available.
 
 Audio leveling and BPM and key use the verified tool service from both Tools and Library.
 The page retains the service it used to count or open a run. Its measurement, exact preview,
-confirmed Apply and receipt Undo stay bound to that writer. Mood uses the desktop writer.
+confirmed Apply and receipt Undo stay bound to that writer. Loudness measurements retain
+quiet blocks for both gates after gain. A separate fourfold interpolation follows the loudness
+measurement, so padding the peak check never adds a loudness block. Frame gain and re-encoding
+both require a fresh peak check on the finished audio. Mood uses the desktop writer.
 
 ### Add an audio format
 
@@ -1046,9 +1171,17 @@ new audit judges again, and its SQL mirror in `db/audit_currency_sql.py` the sam
   again has the state `outdated` (`plan_unknown`, "Check again first"). `run_repairs` checks a
   confirmed plan's verdict again before its first repair, and a confirmed cover plan decides its
   trims again (`service._cover_trims`): a confirmation binds a file's bytes, not its audit.
+- The Write a cover page groups confirmed plans into requests of at most 500 tracks.
+  Each request uses the original confirmation identifiers. Only a completed request with
+  receipts for all expected tracks can start the next. Keep the receipts from earlier parts
+  for Undo even when a later request fails.
 - Read only a current finding as a hint (the Full decode check's wrong-header hint uses
   `audit_currency.saved_verdict_current`).
-- `library.integrity_recheck.run` audits the outdated verdicts again and saves today's.
+- In Full decode check, keep the exact paths from the Library menu for the whole run,
+  including Continue. For selected files, match fresh findings to those paths before
+  reporting completion. A missing result cannot authorize a replacement.
+- `library.integrity_recheck.run` audits the outdated verdicts again and saves today's. Its
+  `which` can also be `never_checked` or `all`, and `folder` or `paths` narrow it.
 
 ### Add a stored credential test
 
@@ -1466,6 +1599,33 @@ database.
   `review.proposal_quality.audit` stays aggregate-only: no paths or identifying tag values in its
   response. Approval enforces the shared album gate; a disabled UI button is not a safety boundary.
 
+### Audio review and diagnostics
+
+Use `ui/audio_problems.py` for audio diagnostics and `ui/messages_tools_audio.py` for the
+display text. Keep the original diagnostic in the support log. Integrity check asks
+`RepairFiles.fitting_repairs` for read-only advice on its results worker. Pass the matching
+paths to Repair files. That tool still builds its own preview and requires confirmation.
+
+Leveling review keeps summaries between passes. It fetches original loudness histograms
+in batches of up to 256 source keys, streaming one song at a time for the exact calculation.
+A selected preview still validates the full measurement scope and album membership.
+New album membership tags use `BEATNEAT_REPLAYGAIN_ALBUM_MEMBERSHIP`. Read the earlier
+`MP3_CLEANER_REPLAYGAIN_ALBUM_MEMBERSHIP` as the same field.
+
+### Selection size and history
+
+The Albums controller passes inventory IDs to a worker and delivers the ordered paths to the
+window. Large explicit inventory filters bind a JSON array to SQLite. Cover batches carry the
+same selection ID across requests. The artwork journal stores it alongside the transaction
+evidence. Home and Activity read earlier matching receipts past the display boundary. Records
+without an ID retain time-based grouping.
+
+For a large rename, pass `selected_paths` to `library.rename.batch.preview`. The planner
+holds partial albums. Only the confirmation for keeping copies is available. Each album
+reuses the existing playlist, identity, backup and Undo checks. Activity uses the preview ID
+and the individual copy receipts for a single Undo. New Library removals carry their selection
+ID in the recovery journal too.
+
 ## Testing pointers
 
 Recognition tests use generated PCM and fake HTTP. The application prepares a bounded
@@ -1530,7 +1690,7 @@ seams.
 | `fpcalc` blocked or unavailable | Confirm the configured executable in Settings and install official Chromaprint 1.6; never fabricate a fingerprint result. |
 | Provider credential blocked | Keep lookup disabled until both AcoustID API keys exist in the OS keyring and the database stores only its `keyring:` reference. Never paste credentials into logs, issues, tests or chat. |
 | Provider timeout, retry or failure | Preserve the distinct persisted state; check the opt-in switches, the bounded rate and deadline policy, and the sanitized logs. Never turn a failure into no-match or success. |
-| Apply or artwork action disabled | Require a current approved Review context, a selected candidate or cover where applicable, no conflicting job and an external backup folder. Never bypass the UI with raw SQL. |
+| Apply or artwork action disabled | Require a current approved Review context, a selected candidate or cover where applicable, no conflicting job and a recovery folder outside the library. Never bypass the UI with raw SQL. |
 | Apply reports "not a verified MPEG Layer III stream" | The bytes are AAC/ADTS, MP2, RIFF-wrapped audio or another codec under an `.mp3` name, or no valid Layer III frame follows the ID3 boundary. Preserve the source and its backup; use the content-mismatch audit and the matching conversion or repair rather than weakening the writer guard. For MPEG Layer II audio, Apply's preview already names the MPEG Layer II conversion (`library.mp2_in_mp3`). |
 | An M4A "declares more bytes than the file holds" | When every audio sample is inside the file (audio taken out of a video download), the audit notes a stale container size, not damage; `audio.repair_mp4_container` corrects the size field alone, and Apply runs it first under Repair it first. When samples run past the end, the copy is truncated and stays damaged. |
 | Undo refuses after a byte-identical restore | Undo accepts SMB timestamp and file-id normalization when size and SHA-256 still match. Byte drift, occupied paths, links or reparse points, or a changed backup still fail closed. |
@@ -1622,6 +1782,30 @@ through `AlbumChoicePolicy.evidence_stamp`; `audio-quality-v1`
 `DISCOVERY_RULES_VERSION` 2 (`ScanRules`).
 
 </details>
+
+### Interrupted Plex playlist changes
+
+All playlist writers use `application/plex_playlist_writer.py`. Each Add needs a successful
+reply and an exact read of the old order followed by one distinct new entry ID per requested
+song, in order. The writer journals those IDs immediately. Each verified page also supplies
+the starting order for the next. Undo of a new playlist keeps unrecorded entries. A missing
+receipt, including an older change without IDs, never authorizes a retry by song.
+`automation/playlist_settlements.py` uses the same confirmation and order checks as transfers
+for interrupted refreshes, duplicate repairs and repeat restoration. Leave needs no Plex
+connection. Restore requires a saved order and captures the current order for Undo.
+
+For each entry, `automation/plex_playlist_operations.py` saves the ordered item IDs and song
+keys before the change, the target order and the next request in the carry journal.
+`domain/plex_playlist_change.py` reserves ID zero until Plex assigns an ID. Only the read
+immediately after a successful Add can supply that ID. The journal records it before the
+next request or completion. An Add without that record blocks the playlist until a person
+chooses, even after a restart or file Undo. For Move and Remove, recovery accepts only
+the checkpoint or its exact one-request result.
+
+`plex.playlists.carry.list` returns `recoveries`. Pass one ID in `carry_ids` and `settle`
+(`restore`, `leave` or `undo`) to carry preview and execute. Confirmation binds the journal
+heads and, for writes, the server and current order. Larger snapshots span multiple events
+in one transaction. Undo requires the verified restored order and records its own change.
 
 ### Playlist recipe previews and the BPM, key and mood facts
 
@@ -1736,8 +1920,8 @@ original XML, and accepting the confirmation submits the same single-use preview
 
 ### Migrations
 
-The schema has 168 additive Alembic revisions, `0001_phase_1_foundation` to
-`0201_conversion_settled_later`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+The schema has 170 additive Alembic revisions, `0001_phase_1_foundation` to
+`0203_proven_flac_decodes`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
 0141 to 0149, 0151 to 0159, 0162 to 0164, 0166 to 0169 and 0200. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
@@ -1901,6 +2085,8 @@ of the journals, guards and indexes.
 | `0198_research_summary_kind` | Stores the Deep Research outcome kind separately from the summary. Older runs keep their summaries. Downgrade removes just the kind. |
 | `0199_cover_facts_matroska_reread` | Marks stale, once, the cover facts of Matroska and WebM files stored as an unreadable tag, which an older reader could misjudge. Only those files are read again; `facts_version` stays 1. Downgrade changes nothing. |
 | `0201_conversion_settled_later` | A later start may settle a conversion or an Undo that an earlier one could not: the journal's guard allows the step from `RECOVERY_REQUIRED` to `STAGED` or `FAILED`, and either held state again with a new sentence. Downgrade puts the former guard back and keeps every event. |
+| `0202_file_comparison_decisions` | Keeps the earlier record behind each "Use this file from now on", and each Undo of it, in two append-only tables. Decisions made before it have no Undo. Downgrade requires that no decision is kept. |
+| `0203_proven_flac_decodes` | Clears, once, the saved damage of FLAC files whose checksum of all samples is right and whose decoded length is full. The decoder errors stay as a note. No measurement changes and no file is read. Downgrade changes nothing. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
@@ -2042,6 +2228,7 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v114 | `V0980_CLASSICAL_CREDITS_PROFILE_FIELDS` (2) | `fill_missing_orchestra` and `fill_missing_soloists` control the optional orchestra and soloist fields. Profiles through v113 preserve the local choices. |
 | v115 | `V0980_ALPHABET_PROFILE_FIELDS` (3) | `artist_names_alphabet`, `artist_names_alphabet_languages` and `artist_names_alphabet_scripts`: artist names in your own alphabet. Profiles through v114 preserve the local choices. `V0980_PROFILE_FIELDS` joins both 0.9.8 sets. |
 | v116 | `V0990_ID3V24_PROFILE_FIELDS` (1) | `song_artists_id3v24` moves an ID3v2.3 tag to ID3v2.4 when it gets the list of separate artists. Profiles through v115 preserve the local choice. `V0990_PROFILE_FIELDS` holds every 0.9.9 field. |
+| v117 | `V09100_PROFILE_FIELDS` (2) | `deezer_enabled` and `notification_sounds` control Deezer requests and desktop alerts. Profiles through v116 preserve both local choices. |
 | v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
 | v108 | `V0865_PLEX_FOLLOWUP_PROFILE_FIELDS` (1) | `plex_nightly_followup` controls the overnight Plex check. A v107 profile preserves the receiving computer's setting. |
 | v107 | `V0864_PROFILE_FIELDS`, the union of `V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS` (5), `V0864_PLAYLIST_CHECK_PROFILE_FIELDS` (1) `V0864_JRIVER_PROFILE_FIELDS` (3) and `V0864_PLEX_PLAYS_PROFILE_FIELDS` (1); `V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS` (1, machine-local) | Measuring mood, tempo and key overnight: `overnight_measure`, `overnight_measure_start`, `overnight_measure_end`, `overnight_measure_tempo_key` and `overnight_measure_mood`; when the playlist index checks the whole library: `playlist_index_check_mode`; what JRiver gets when Duplicates removes a copy: `jriver_history_to_carry`, `jriver_own_fields` and `jriver_old_entries`; how often Plex's whole play history is read again on its own: `plex_plays_read_all_again`. Whose Plex plays count (`genres_over_time_plays_account`) stays on this computer. A v106 or older profile imports without the 0.8.64 fields and the receiving computer keeps its own values. |
@@ -2101,6 +2288,14 @@ file's tags, source identity, field policies and the existing mutation manifest.
 paths bind the scan root and overwrite setting and check them again before spending the
 confirmation. The writer also checks its own mutation boundary.
 
+### Editing tags from Library
+
+`ui/tag_form.py` compares native tags on a worker in selection order. Mixed and missing values
+stay distinct. Only fields the user changes become set or clear actions. The form shows plain
+comments for reference because the tag writer reserves them. The existing per-song preview
+supports numbering up to 256 songs. Larger edits share one action list and use the paged batch
+preview. Library looks up the completed operation in Activity for Undo.
+
 ### Albums that no database knows
 
 `domain/track_list.py` reads a pasted track list and pairs its lines with songs without any I/O;
@@ -2140,3 +2335,37 @@ song is refused (`_WHOLE_SELECTION`). The desktop dialogs are in `ui/album_text_
 | User workflows and settings | [`user-guide.md`](user-guide.md) |
 | UI design target and interaction rules | [`ui/README.md`](ui/README.md) |
 | Version history | [`../CHANGELOG.md`](../CHANGELOG.md) |
+
+### Sound evidence after a tag write
+
+For verified metadata transactions, projection checks the previous inventory snapshot before
+carrying the fingerprint and moving the current recording run. Review Apply consumes its approval.
+The inventory triggers still invalidate measurements on change. Within the locked projection,
+`db/sound_continuity.py` restores measurements of that exact input at the new identity.
+An outside change can reuse a versioned audio payload check from Duplicates. Without proof,
+an earlier print can remain visible while detached from current comparisons and awaiting the
+normal fingerprint queue. The automatic queue follows the user's fingerprinting setting.
+
+For an applied proposal, `current_candidate()` checks whether a scan recorded an outside
+change in `outside_change_observed_at_ns`. Restoring a removed file preserves that observation.
+A fresh Review Apply supersedes the earlier applied candidates for that song before clearing
+the marker, so Undo cannot revive a change that predates the outside edit. The original
+decisions and transaction history remain intact. Earlier versions could clear the song’s research
+run after a write. Review shows the newest Apply that still stands, once per song. If all
+were reversed, Review marks the last one **Undone**. This display rule grants no permission
+to write or undo a file.
+
+### Hand edits in Review
+
+`db/own_edits.py` reads committed Apply events for the songs in the current batch.
+It excludes committed Undos and compares each field's latest written value with the
+inspected value. Editor patches also supply earlier evidence. Projection records
+changed fields for custom Review values, Artist names overrides and user-added
+spelling pairs in the existing journal evidence. Built-in spelling rules,
+automatic letters and release fills are excluded.
+
+Bulk previews and decisions consult the same evidence. Only the single-song
+desktop comparison passes an explicit set of released fields. Automatic plans
+preserve matching release fields before the execution snapshot is bound. The
+database restriction on recording manual choices remains in effect. The shared
+`review.approve_all.preview` result includes `own_edit_count` on all transports.

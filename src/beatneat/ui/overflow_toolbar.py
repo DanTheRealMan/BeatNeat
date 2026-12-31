@@ -84,6 +84,7 @@ class OverflowToolbar(QWidget):
         self._row.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self._entries: list[_Entry] = []
         self._overflowed: list[QWidget] = []
+        self.external_menu = False
         self._stretches = 0
         self._relayout_timer = QTimer(self)
         self._relayout_timer.setSingleShot(True)
@@ -208,7 +209,8 @@ class OverflowToolbar(QWidget):
         moved: list[_Entry] = []
         budget = self.width()
         if self._total(kept) > budget:
-            budget -= self.more_button.sizeHint().width() + self._row.spacing()
+            if not self.external_menu:
+                budget -= self.more_button.sizeHint().width() + self._row.spacing()
             # The lowest priority first; of equal ones, the later control first.
             for entry in sorted(kept, key=lambda item: (item.priority, -item.index)):
                 if self._total(kept) <= budget or entry.priority >= KEEP:
@@ -233,17 +235,20 @@ class OverflowToolbar(QWidget):
             entry.slot.hide()
         moved.sort(key=lambda item: item.index)
         self._overflowed = [entry.widget for entry in moved]
-        self.more_button.setVisible(bool(moved))
+        self.more_button.setVisible(bool(moved) and not self.external_menu)
         self.updateGeometry()
 
     def _fill_menu(self) -> None:
         self.more_menu.clear()
+        self.add_overflow_actions(self.more_menu)
+
+    def add_overflow_actions(self, menu: QMenu) -> None:
         for widget in self._overflowed:
             if not shiboken6.isValid(widget):
                 continue
             if isinstance(widget, QLabel):
                 if widget.text():
-                    note = self.more_menu.addAction(widget.text().replace("&", "&&"))
+                    note = menu.addAction(widget.text().replace("&", "&&"))
                     note.setObjectName(f"{widget.objectName()}MenuNote")
                     note.setToolTip(widget.toolTip())
                     note.setEnabled(False)
@@ -252,7 +257,7 @@ class OverflowToolbar(QWidget):
                 continue
             text = widget.text() or widget.accessibleName() or widget.toolTip()
             literal = text.replace("&&", "&")  # a button's text is in mnemonic form
-            action = self.more_menu.addAction(widget.icon(), literal.replace("&", "&&"))
+            action = menu.addAction(widget.icon(), literal.replace("&", "&&"))
             action.setObjectName(f"{widget.objectName()}MenuAction")
             action.setToolTip(widget.toolTip())
             action.setEnabled(widget.isEnabled())

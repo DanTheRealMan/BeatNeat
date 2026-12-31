@@ -313,7 +313,7 @@ class TempoKeyOperations:
         """Execute one immutable plan held by the caller's claimed batch run."""
 
         if not self.service.derived_writes_allowed():
-            raise ValueError("The Library writer must be ready to apply BPM and key changes.")
+            raise ValueError(f"The Library writer must be ready to apply {self._label} changes.")
         settings = self.service._settings()
         record, root, backup = self._context(path, settings)
         return self._apply_payload(record, root, backup, payload, settings, None)

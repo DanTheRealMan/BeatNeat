@@ -18,6 +18,28 @@ def _summary(examined: int) -> TransactionRecoverySummary:
     return TransactionRecoverySummary(examined, examined, 0, 0)
 
 
+def test_slow_recovery_reports_its_step_before_health_is_available(tmp_path, monkeypatch, capsys):
+    import time
+    from types import SimpleNamespace
+
+    service = AutomationService.open(AppPaths.from_base(tmp_path))
+    heard = []
+
+    def slow(*_args, **_kwargs):
+        time.sleep(3.4)
+        heard.append(capsys.readouterr())
+        return _summary(0)
+
+    monkeypatch.setattr(recovery_module, "recover_media_transactions", slow)
+    try:
+        cli._run_startup_recovery(SimpleNamespace(session_factory=service.session_factory), "test")
+    finally:
+        service.close()
+    assert not heard[0].out
+    assert "Step 1 of" in heard[0].err and "file changes" in heard[0].err
+    assert "3 seconds" in heard[0].err
+
+
 def test_the_lease_holder_recovers_transactions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

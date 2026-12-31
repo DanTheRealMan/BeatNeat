@@ -12,9 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QSpinBox
+from PySide6.QtWidgets import QComboBox, QFormLayout, QPlainTextEdit, QSpinBox
 
 from beatneat.config import UserSettings
+from beatneat.ui.exact_values import entered_names, show_names
 from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
@@ -119,10 +120,11 @@ class PlexCheckSettingsGroup:
         set_search_terms(
             self.va_scope, "various artists", "needs research", "split repair", "raw tags"
         )
-        self.va_convention = QLineEdit()
+        self.va_convention = QPlainTextEdit()
+        self.va_convention.setMaximumHeight(72)
         self.va_convention.setObjectName("plexVariousArtistsConventionAlbumsEdit")
         self.va_convention.setAccessibleName(
-            "Album titles filed under Various Artists by convention, comma-separated"
+            "Album titles filed under Various Artists by convention, one per line"
         )
         self.va_convention.setToolTip(
             "Albums whose Various Artists tags count as decided whoever wrote them (default "
@@ -233,7 +235,7 @@ class PlexCheckSettingsGroup:
         self.va_scope.setCurrentIndex(
             max(self.va_scope.findData(settings.plex_various_artists_split_repair_scope), 0)
         )
-        self.va_convention.setText(settings.plex_various_artists_convention_albums)
+        show_names(self.va_convention, settings.plex_various_artists_convention_albums)
         self.similarity.setValue(settings.plex_check_misfile_similarity)
         self.siblings.setChecked(settings.plex_check_album_siblings)
         self.batch_size.setValue(settings.plex_check_resync_batch_size)
@@ -252,7 +254,7 @@ class PlexCheckSettingsGroup:
             "plex_check_va_originals_correct": self.va_originals.isChecked(),
             "plex_various_artists_tag_authority": str(self.va_authority.currentData()),
             "plex_various_artists_split_repair_scope": str(self.va_scope.currentData()),
-            "plex_various_artists_convention_albums": self.va_convention.text(),
+            "plex_various_artists_convention_albums": entered_names(self.va_convention),
             "plex_check_misfile_similarity": self.similarity.value(),
             "plex_check_album_siblings": self.siblings.isChecked(),
             "plex_check_resync_batch_size": self.batch_size.value(),

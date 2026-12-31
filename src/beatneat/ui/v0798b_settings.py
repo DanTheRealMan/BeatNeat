@@ -38,7 +38,7 @@ LIBRARY_ROWS: Final[tuple[_Row, ...]] = (
         "When a 0-byte Library file is recorded as lost audio",
         (
             ("When a scan sees it · Recommended", "at_scan"),
-            ("When the integrity audit runs", "on_audit"),
+            ("When the integrity check runs", "on_audit"),
         ),
         terms=("empty", "0 bytes", "zero length", "lost audio", "damaged"),
     ),

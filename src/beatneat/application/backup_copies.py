@@ -69,6 +69,7 @@ from beatneat.application.duplicate_recycle import (
     restore_staging,
 )
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore, payload_path
+from beatneat.db.identification_carry import PRIOR_EVIDENCE
 from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.domain.genre_restore import MirrorRoot, mirror_paths, parse_mirror_root
@@ -491,7 +492,11 @@ def _completed_removal(store: DuplicateRecoveryEventStore, operation_id: str) ->
     return details
 
 
-def _restored_already(session_factory: sessionmaker[Session], operation_id: str) -> bool:
+def _restored_already(
+    session_factory: sessionmaker[Session], operation_id: str, *, after: int = 0
+) -> bool:
+    """Whether a restore (one after journal entry ``after``) brought this removal's file back."""
+
     model = DuplicateRecoveryEventModel
     with session_factory() as session:
         found = session.execute(
@@ -499,6 +504,7 @@ def _restored_already(session_factory: sessionmaker[Session], operation_id: str)
             .where(
                 model.transaction_kind == "duplicate_restore",
                 model.event_type == "COMPLETED",
+                model.sequence > after,
                 payload_path("$.details.parent_operation_id") == operation_id,
             )
             .limit(1)
@@ -708,6 +714,9 @@ def project_backup_restore(
             # row belong to the removed file. Reset, the file is identified and researched again
             # (Library processing), and its tag proposals arrive in Review.
             InventoryRepository(session).invalidate_current_identification(path=target)
+        elif isinstance(evidence := details.get(PRIOR_EVIDENCE), Mapping):
+            # 0.9.10: the same bytes, so what was measured of them still counts.
+            InventoryRepository(session).give_back_evidence(model, evidence)
     return record_identity
 
 

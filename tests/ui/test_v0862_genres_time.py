@@ -953,16 +953,24 @@ def test_analytics_warms_the_genre_worker_once_off_the_gui_thread(
 
 
 def test_a_read_only_uri_database_is_opened_by_its_file_or_read_here(tmp_path: Any) -> None:
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, event
 
     from beatneat.application.genre_history import reads
-    from beatneat.db.engine import create_database, create_session_factory
+    from beatneat.db.engine import (
+        create_database,
+        create_session_factory,
+        register_sqlite_validation_functions,
+    )
 
     path = tmp_path / "inventory.sqlite3"
     create_database(path).dispose()
     engine = create_engine(
         f"sqlite:///file:{path.as_posix()}?mode=ro&uri=true",
         connect_args={"uri": True, "check_same_thread": False},
+    )
+    # As every read-only connection of the program has them (application/worker_reads).
+    event.listen(
+        engine, "connect", lambda link, _record: register_sqlite_validation_functions(link)
     )
     factory = create_session_factory(engine)
     assert reads._file_of_uri(factory) == path.as_posix()

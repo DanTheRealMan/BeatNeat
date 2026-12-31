@@ -45,6 +45,7 @@ from beatneat.ui.genre_relations.base import (
 from beatneat.ui.genre_relations.models import (
     GenreGraph,
     RelationSelection,
+    Subgenre,
     counted,
     default_kinds,
 )
@@ -111,6 +112,7 @@ class GenreNetworkView(RelationView):
     def __init__(self, parent: QWidget | None = None, *, max_nodes: int = MAX_NODES) -> None:
         super().__init__(parent)
         self._graph: GenreGraph | None = None
+        self._subgenres: dict[str, Subgenre] = {}
         self._max_nodes = max_nodes
         self._zoom = 1.0
         self._pan = QPointF()
@@ -125,10 +127,13 @@ class GenreNetworkView(RelationView):
 
     # ---- data -----------------------------------------------------------------------------------
     def set_data(self, graph: GenreGraph | None) -> None:
+        if graph is not None and graph is self._graph and self._plan is not None:
+            return
+        self._reset_figure()
         self._graph = graph
-        self._selected = None
-        self._hover = None
-        self._focus_key = None
+        self._subgenres = {node_key(s.name): s for s in graph.subgenres} if graph else {}
+        self._nodes.clear()
+        self._matches.clear()
         self._zoom = 1.0
         self._pan = QPointF()
         self._request_layout()
@@ -353,11 +358,12 @@ class GenreNetworkView(RelationView):
         return QPointF() if position is None else QPointF(position[0], position[1])
 
     def _selection_for(self, key: str) -> RelationSelection | None:
-        node = self._nodes.get(key)
-        if node is None or node.subgenre.query is None:
+        # The table includes subgenres beyond the drawing's node limit.
+        subgenre = self._subgenres.get(key)
+        if subgenre is None or subgenre.query is None:
             return None
         return RelationSelection(
-            VIEW, key, "subgenre", node.label, node.tracks, node.subgenre.query
+            VIEW, key, "subgenre", subgenre.name, subgenre.tracks, subgenre.query
         )
 
     def _tooltip_for(self, key: str) -> str:
@@ -433,8 +439,7 @@ class GenreNetworkView(RelationView):
                     ", ".join(name for _weight, name in partners[:3]),
                 ]
             )
-            key = node_key(subgenre.name)
-            keys.append(key if key in self._nodes else "")
+            keys.append(node_key(subgenre.name))
         return headers, rows, keys
 
     # ---- painting -------------------------------------------------------------------------------

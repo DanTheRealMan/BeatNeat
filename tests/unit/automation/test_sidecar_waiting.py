@@ -151,7 +151,8 @@ def test_pending_sidecar_keeps_the_exact_intent_until_reconnected(
 
             (row,) = [e for e in read_home_activity(factory).entries if e.journal == "file_waiting"]
             assert row.operation_ids == (op,)
-            drive = target.anchor.rstrip("\\/") or "/"
+            volume = str(volume_reachability.volume_root(target))
+            drive = volume.rstrip("\\/") or volume
             assert f"{target.name} needs {drive}." in row.detail
             assert "mark the entry" not in row.detail
             assert service.invoke(operation, request)["outcome"] == "waiting"

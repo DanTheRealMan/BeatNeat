@@ -234,10 +234,9 @@ ROWS: Final[tuple[ScalarSettingRow, ...]] = (
         "credit_model_composer_names",
         "More composers",
         "creditModelComposerNamesEdit",
-        "Extra composer names read like the built-in classical composers",
-        "text",
-        text="Comma-separated names, e.g. Leroy Anderson",
-        text_limit=2000,
+        "Extra composer names read like the built-in classical composers, one per line",
+        "names",
+        text="Leroy Anderson",
         terms=("composer", "classical", "names"),
     ),
 )

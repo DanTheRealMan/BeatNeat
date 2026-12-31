@@ -14,6 +14,208 @@ share the operations, so one table serves all three.
 The tables come from the generated [operation reference](../automation.md#operation-reference), with
 `scripts/interface_changes.py`.
 
+## 0.9.10
+
+No operation, argument or field is gone, and no operation of 0.9.9 needs a new argument. Some
+answers mean something else now. Read these first.
+
+### Quiet changes
+
+These calls work as before and give no error, but their result differs.
+
+- **An Undo can leave a playlist as it is.** Before, it refused as a whole when something else had
+  changed a playlist file since. Now the songs come back, and the playlist gets back only the lines of
+  this change. One that has none of them any more keeps its lines.
+  Read `playlists_left` (`path`, `code`, `message`) and correct those playlists yourself. The code
+  `playlist_placed` asks you to check the place of a song that came back. `playlist_own_lines` needs
+  nothing: another program had saved the playlist, and the version before the Undo is in Activity.
+  For `library.rename.undo`, `review.undo`, `review.bulk_undo`, `library.convert_formats.undo`,
+  `library.convert_lossless.undo` and both duplicate restores.
+- **Your own pick of an artist's spelling comes first.** Before, the preferred spellings came first.
+  So the same track can get another spelling now: `respelled_artist` in
+  `review.approve_all.preview` lists them. An approval with the former spelling is in `left_out`, or
+  `review.apply.preview` and `.execute` refuse it, with `artist_pick_reapproval`. Call
+  `review.approve` again for that track.
+- **Changed files are in other groups.** `library.changed_files.results`, `.preview` and `.run`:
+  - `saved_since` no longer holds `saved` (the sound was not compared). These files are in
+    `sound_not_compared` and need one approval each.
+  - `missing` moved from `could_not_read` to `needs_look`.
+  - `use_filter` accepts only files with the result `tags`, also with `everything`.
+  - Start again without a saved `after`, and preview again.
+- **The backup comparison counts songs, not copies.** A song missing in two copies was 2 and is 1
+  in `findings_total`, `rows_total` and `counts`. `copies` in each row names them.
+  Only `clear` means that nothing is wrong.
+- **A failed duplicate restore keeps what the kept copy got.** `library.duplicates.restore` took
+  tags, ratings and plays back even so. Now they are `kept` until all their copies are back. Read
+  `failed`, solve the cause and restore again.
+- **A whole copy is held back, not removed.** The duplicate operations no longer choose a copy that
+  is known to be damaged over a copy known to be whole. With the `detailed` quality model, the
+  default, the same holds for a copy that nobody analysed. Such a group is in `not_removable` with
+  `kept_copy_flawed` or `kept_copy_unmeasured`. Name the copy to keep, or run
+  `library.audio_quality.analyze` first.
+- **The integrity check takes more files.** Without arguments, `library.integrity_recheck.run` also
+  checks files whose last scan ended with an error. For fewer files send `paths` or `folder`.
+  `not_checked` names what was left out.
+- **One run is one row in Activity.** In `history.activity`, count files with `count`, not rows.
+  With `at_least` there are more. `history.activity.detail` has them all in `track_count`.
+- **Two names of one artist share one pick.** When your preferred spellings name both,
+  `library.artist_names.overrides.remove` takes the pick back whichever name you send.
+  `identity_id` in the answer says which name had it.
+
+### Other changes to handle
+
+- **Review and covers:** above 256 songs, confirming a bulk Apply accepts the recovery limits
+  listed by the preview. For tag history instead, pass `use_history: true` to both
+  `review.apply.bulk_preview` and `review.apply.bulk_execute`. Approved covers still get
+  verified copies. For cover-only batches, use `raise_limits` only after confirming the extra
+  space and one `selection_id` for all parts of a selection.
+- **Plex:** set `refresh_catalog: true` to force a fresh comparison. For missing paths, Plex
+  preview can reuse a complete listing for 30 minutes when it can check for new songs.
+  Both sync execute calls accept `leave_out` by path, including `album_merge` to keep a split.
+  Cancellation can follow writes. Check `sync_rows`, `part_sent_paths` and `album_unconfirmed`
+  before retrying. For playlist recovery, preview and execute the same single carry ID and
+  `settle` choice. Choosing `restore` replaces the current playlist with the saved one.
+- **Conversion Undo:** `new_file_missed` can mean two copies remain. A repeated format Undo
+  returns `already_undone`, zero for `undone_count` and false for `complete`.
+- **Kodi:** a possible rename blocks Clean. Scan in Kodi and preview again. For an album cover
+  scan, `scan_status: requested` does not mean the scan finished.
+- **Selections and paging:** pass `selected_paths` to preview a batch rename. In decode findings,
+  `paths` filters the files but not the library-wide summary. Omit that summary with
+  `include_summary: false`. Pass the repair journal's `next_before` as `before` for the next page.
+- **Breaking: a settings profile doesn't go back to 0.9.9.** `settings.profile.export` writes
+  version `mp3-cleaner-settings-profile-v117`, and an older BeatNeat refuses it. Keep a profile
+  that 0.9.9 wrote for a computer that still has 0.9.9. BeatNeat 0.9.10 reads both.
+- **`FAILED` doesn't say that the original is in place.** For `library.convert_formats.undo` and
+  `library.leveling.undo`, show the `message`: it says where the original is, or that BeatNeat did
+  not change it.
+- **More repairs ask first.** `needs_choice` leaves the file out until its path is in the preview
+  and in the execute call:
+  - a FLAC that may already be damaged: `accept_possible_loss` in `audio.rebuild_flac` and
+    `audio.repair_files`
+  - an MP3 that may miss sound, or holds sound in a second format: `accept_uncertain_gaps` in
+    `audio.repair_duration_header`
+- **A plan says which files the last scan couldn't use.** `gone_count` counts the files that are no
+  longer there, `out_of_reach_count` those whose drive or folder didn't answer. Look at both before
+  you read "nothing found" as "all is right".
+- **One file that left the Library no longer stops the others.** `audio.trim.preview` and
+  `library.content_mismatch.rename.preview` give it the reason `not_in_library`.
+- **An import holds for the settings it was shown with.** `settings.profile.apply_import` refuses its
+  `confirmation_id` when the saved settings changed since. Preview it again.
+- **A full recovery folder.** `library.tempo_key.batch.execute` doesn't start without room: make room
+  and try again. When the folder fills up later, the run is `paused` with the `stop_reason`
+  `fill_storage`. Make room, then continue the run instead of starting a new one.
+
+### Also new
+
+- **Mood, BPM and key:** written as one run with a `run_id` and one Undo. The `writes` operations
+  list what an Undo can still take back. `library.mood.batch.measure` and
+  `library.tempo_key.batch.measure` repeat the counts of their plan.
+- **Mood words:** the pages say Feel now. The value stays `valence`, also in `review.mood.confirm`.
+- **Conversion:** Continue on `library.convert_formats.execute` also goes on with an interrupted
+  run, and converts only the files that are left.
+- **Trimming:** a cancelled `audio.trim.preview` has `cancelled` and no `confirmation_id`. Its
+  `items` can be incomplete.
+- **Restoring removed files:** `library.recovery.restore.execute` answers `restore_run_id` and
+  `undo` for the new Undo. `carry_unfinished` in the preview says that the kept copy may still have
+  ratings or tags of the restored one.
+- **Recent changes:** `history.recent_changes` reads at most 1,000 entries. A longer run has its
+  whole count in `history.activity`.
+- **Sounds** adds `notification_sounds` to `settings.get` and `settings.update`.
+  Choose `attention` (default) or `never`. Windows notices and music playback keep their own settings.
+  Saved values `warnings` and `off` load as `attention` and `never` respectively.
+- **Deezer:** `deezer_enabled` in `settings.get` and `settings.update` (on by default), and
+  `deezer` in `system.status`.
+
+### All names
+
+Mixed-cover plans now split large albums into batches rather than skipping them as
+`too_many`. The duplicate audit still includes quality details; the shorter reference
+description does not remove those fields.
+
+| Operation | New arguments | New fields and values |
+|---|---|---|
+| `artwork.cover_only_batch.execute` | `raise_limits`, `selection_id` |  |
+| `audio.lossless_repairs.journal` | `before` | `next_before` |
+| `audio.rebuild_flac.execute` | `accept_possible_loss` |  |
+| `audio.rebuild_flac.preview` | `accept_possible_loss` | `needs_choice` |
+| `audio.repair_files.execute` (new operation) | `confirmation_id` (needed), `paths` (needed), `accept_possible_loss`, `repairs` | `failed`, `not_ready`, `not_started`, `operation_id`, `partly_repaired`, `repaired`, `stopped`, `undo`, `unfinished` |
+| `audio.repair_files.preview` (new operation) | `paths` (needed), `accept_possible_loss`, `repairs` | `confirmation_id`, `duration_header`, `final_frames`, `flac_rebuild`, `messages`, `mp4_container`, `needs_choice`, `needs_choice_count`, `not_needed`, `plan`, `ready`, `reason`, `recovery_capacity`, `refused`, `repair_count`, `skipped`, `status` |
+| `audio.repair_files.undo` (new operation) | `operation_ids` (needed) | `already_undone`, `failed`, `not_started`, `undo`, `undone` |
+| `audio.trim.find` |  | `changed`, `gone_count`, `not_reached`, `out_of_reach_count`, `scan`, `unread` |
+| `audio.trim.findings` |  | `gone_count`, `out_of_reach_count` |
+| `audio.trim.preview` |  | `not_in_library` |
+| `duplicates.groups.list` |  | `gone_count`, `out_of_reach_count` |
+| `duplicates.restore` |  | `code`, `message`, `path`, `playlists_left`, `plex_rescan`, `plex_songs` |
+| `history.activity` |  | `at_least`, `undo_count` |
+| `history.activity.detail` |  | `track_count` |
+| `library.albums.mixed_covers.plan` |  | `too_many` (retired skip reason) |
+| `library.artist_names.audit` |  | `gone_count`, `out_of_reach_count`, `sources` |
+| `library.artist_names.overrides.set` |  | `artist_name_preferred_spellings` |
+| `library.backup_compare.audit` |  | `clear`, `removed_in_app` |
+| `library.changed_files.preview` |  | `gone_count`, `out_of_reach_count` |
+| `library.changed_files.results` |  | `decision`, `undo` |
+| `library.changed_files.run` |  | `gone_count`, `out_of_reach_count`, `run_id`, `undo` |
+| `library.changed_files.undo.execute` (new operation) | `confirmation_id` (needed), `decisions`, `run_id` | `refused`, `undone_count` |
+| `library.changed_files.undo.preview` (new operation) | `decisions`, `run_id` | `confirmation_id`, `count`, `earlier_results`, `items`, `refused`, `undo` |
+| `library.content_mismatch.rename.preview` |  | `not_in_library` |
+| `library.convert_formats.plan` |  | `extensions`, `gone_count`, `out_of_reach_count` |
+| `library.convert_formats.preview` |  | `already_count`, `audio`, `headroom_db`, `lossy`, `lossy_again`, `named_in`, `quality_loss`, `quality_note`, `reduced` |
+| `library.convert_formats.undo` |  | `already_undone`, `code`, `complete`, `new_file`, `new_file_missed`, `new_file_note`, `path`, `playlists_left`, `undone_count` |
+| `library.convert_lossless.undo` |  | `code`, `message`, `new_file_missed`, `new_file_note`, `path`, `playlists_left`, `restored_playlist_paths` |
+| `library.decode_verify.findings` | `include_summary`, `paths` |  |
+| `library.delete.execute` |  | `code`, `message`, `path`, `playlists_left` |
+| `library.duplicates.audit` |  | `decided_against`, `duplicate_copies_repairable_defects`, `kept`, `out`, `ranking`, `removable`, `rounds`, `state`, `values` |
+| `library.duplicates.restore` |  | `already_restored`, `failed`, `incomplete`, `message`, `playlist_own_lines`, `playlist_placed`, `playlists_left`, `plex_rescan`, `plex_songs`, `shown`, `status`, `unknown`, `waiting` |
+| `library.genres.read` |  | `gone_count`, `out_of_reach_count` |
+| `library.genres.repair.plan` |  | `gone_count`, `out_of_reach_count` |
+| `library.integrity_recheck.run` | `checked_before`, `folder`, `which` | `all`, `already_checked`, `matching`, `missing`, `never_checked`, `not_checked`, `not_in_library`, `path`, `reason`, `unreadable` |
+| `library.leveling.measure` |  | `gone_count`, `out_of_reach_count` |
+| `library.leveling.plan` |  | `gone_count`, `notice`, `out_of_reach_count`, `potential_count`, `total` |
+| `library.leveling.preview` | `chosen`, `method`, `missing_only`, `mode`, `target_lufs` | `change`, `left_out` |
+| `library.missing_albums.report` |  | `gone_count`, `matched_files`, `out_of_reach_count`, `unmatched_files` |
+| `library.mood.batch.execute` (new operation) | `confirmation_id` (needed) | `message`, `operation_id`, `run_id` |
+| `library.mood.batch.plan` |  | `gone`, `gone_count`, `measured_already`, `not_in_library`, `not_measured`, `out_of_reach_count`, `path`, `potential_count`, `status`, `total`, `unavailable`, `unsupported_format` |
+| `library.mood.batch.preview` (new operation) | `paths` (needed), `run_id` | `confirmation_id` |
+| `library.mood.batch.undo` (new operation) | `operation_ids`, `run_id` | `already_undone`, `library_behind`, `restored` |
+| `library.mood.batch.writes` (new operation) | `limit`, `run_id`, `standing` | `first_track`, `items`, `operation_id`, `path`, `standing_count`, `status`, `undone`, `undone_count`, `writes`, `written_at`, `written_count` |
+| `library.mood.preview` |  | `valence` |
+| `library.mood.readings` (new operation) | `after`, `group`, `include_counts`, `limit`, `run_id` | `confirmed`, `counts`, `items`, `left_open`, `mood`, `mood_review_low_confidence`, `mood_tag`, `next_after`, `not_measured`, `read`, `review_id`, `suggested`, `tagged`, `to_confirm`, `unavailable`, `unknown`, `unread`, `unsupported_format`, `valence`, `without_mood` |
+| `library.musicbrainz_recheck.status` |  | `proposed_count`, `waiting_count` |
+| `library.recovery.restore.execute` |  | `plex_songs` |
+| `library.recovery.restore.preview` |  | `carry_unfinished`, `code`, `message`, `no_inventory_record`, `path`, `path_held_by_another_record`, `playlists_left`, `playlists_waiting`, `recovery_away` |
+| `library.recovery.restore.undo.execute` (new operation) | `confirmation_id` (needed), `restore_run_id` (needed), `playlist_exception_confirmation_id`, `synchronize_plex` | `failed`, `gave_back`, `moved_to_recovery`, `operation_ids`, `plex_rescan`, `recovery_path`, `recovery_restore_plex_sync`, `refused`, `remaining_count`, `unfinished` |
+| `library.recovery.restore.undo.preview` (new operation) | `restore_run_id`, `synchronize_plex` | `confirmation_id`, `gives_back`, `refused`, `since_restore`, `undoable` |
+| `library.rename.batch.preview` | `selected_paths` |  |
+| `library.rename.undo` |  | `code`, `message`, `path`, `playlists_left` |
+| `library.rename.undo.preview` |  | `code`, `message`, `path`, `playlists_left`, `restored_playlist_paths` |
+| `library.tempo_key.batch.execute` |  | `message`, `run_id` |
+| `library.tempo_key.batch.plan` |  | `gone_count`, `out_of_reach_count`, `potential_count`, `total` |
+| `library.tempo_key.batch.preview` | `existing`, `tags` | `bpm`, `initial_key`, `keep`, `replace`, `settings` |
+| `library.tempo_key.batch.undo` (new operation) | `operation_ids`, `run_id` |  |
+| `library.tempo_key.batch.writes` (new operation) | `limit`, `run_id`, `standing` |  |
+| `media_servers.kodi.album_covers.scan` |  | `finished`, `requested`, `scan_status` |
+| `media_servers.kodi.clean.preview` |  | `candidates`, `gone_count`, `renamed`, `renamed_count` |
+| `plex.folder_sync.execute` | `leave_out` | `album_locations`, `album_unconfirmed` |
+| `plex.folder_sync.preview` |  | `not_compared`, `not_found`, `not_reached` |
+| `plex.playlists.carry.execute` | `settle` |  |
+| `plex.playlists.carry.list` |  | `recoveries` |
+| `plex.playlists.carry.preview` | `settle` | `leave`, `restore`, `undo` |
+| `plex.playlists.recipes.list` |  | `recoveries` |
+| `plex.playlists.recipes.save` |  | `valence` |
+| `plex.sync.execute` | `leave_out` | `album_joins`, `album_locations`, `album_merge`, `album_splits`, `album_unconfirmed`, `attention_items`, `cancelled`, `part_sent_paths`, `release`, `sent_paths`, `songs_apart`, `source_paths`, `sync_rows`, `together`, `unconfirmed`, `unsent`, `unsent_paths`, `verified` |
+| `plex.sync.preview` | `refresh_catalog` | `album`, `album_cover`, `album_joins`, `album_rating_key`, `path`, `plex_artist_changes` |
+| `review.apply.bulk_execute` | `use_history` |  |
+| `review.apply.bulk_preview` | `use_history` | `kept_bytes`, `kept_files`, `raise_limits`, `songs_fit`, `temporary_bytes` |
+| `review.approve_all` |  | `artist_pick_reapproval`, `left_out`, `message`, `path`, `reason` |
+| `review.approve_all.confirmed` |  | `artist_pick_reapproval`, `left_out`, `message`, `path`, `reason` |
+| `review.approve_all.preview` |  | `own_edit_count`, `respelled_artist`, `respelled_artist_count` |
+| `review.bulk_undo` |  | `playlists_left`, `restored_playlist_paths` |
+| `review.queue.list` |  | `approval_warnings`, `undone_at` |
+| `review.queue.page` |  | `approval_warnings`, `undone_at` |
+| `review.undo` |  | `code`, `message`, `path`, `playlists_left`, `restored_playlist_paths` |
+| `settings.get` |  | `notification_sounds` |
+| `system.status` |  | `deezer`, `enabled`, `last_try_at`, `refused_tries`, `silent_since` |
+
 ## 0.9.9
 
 **What to know first:**
@@ -27,7 +229,8 @@ The tables come from the generated [operation reference](../automation.md#operat
   `left_out` and similar names before you read "nothing found" as "all is right". For the Library
   check-up, only `clear` means that.
 - **Undo of a conversion or of Audio leveling can answer `FAILED`.** The write had stopped in the
-  middle, and the original is at its place. There is nothing left to undo.
+  middle, and there is nothing left to undo. In 0.9.9 the original is then at its place. From 0.9.10
+  on, the `message` says where it is.
 - **A write can end with `recovery_required` or `recovery_paths`.** These files may have changed and
   could not be put back. Activity shows what to do.
 - **An Undo can stay unfinished.** Artist names then gives the reason in `refusal` and the files in

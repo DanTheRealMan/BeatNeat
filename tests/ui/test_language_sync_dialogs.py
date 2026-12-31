@@ -51,15 +51,15 @@ def test_sync_setup_explains_the_blocker_without_changing_it(language: str) -> N
     view = Mock()
     stub = SimpleNamespace(
         clear_tool_preview=Mock(),
-        _window=SimpleNamespace(_safe_mode=False),
+        _window=SimpleNamespace(_safe_mode=False, _plex_verified_configuration=None),
         plex_setup_blocker=Mock(return_value=reason),
     )
     with using_catalog(load_catalog(language)):
-        sync.PlexSyncController.preview_tool_scope(stub, view, False, ())
-        assert view.show_setup_needed.call_args.args[0] != reason
+        assert sync.PlexSyncController.setup_reason(stub) != reason
         stub.plex_setup_blocker.return_value = "External detail {server}"
+        assert sync.PlexSyncController.setup_reason(stub) == "External detail {server}"
         sync.PlexSyncController.preview_tool_scope(stub, view, False, ())
-        view.show_setup_needed.assert_called_with("External detail {server}")
+        view.show_setup_needed.assert_called_once_with()
         view.begin.assert_not_called()
 
 
@@ -72,10 +72,18 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
     window.writer_lease_controller.tool_server_connected.return_value = False
     window.status_label = QLabel()
     qtbot.addWidget(window.status_label)
+    paths = [f"Album/Track {number}.mp3" for number in range(16)]
     result = {
         "targeted_scan_count": 12,
         "item_refresh_count": 3,
-        "metadata_update_count": 9,
+        # The display counts chosen tracks verified after sending, not update requests.
+        "metadata_update_count": 10,
+        "verification": {
+            "items": [
+                {"source_path": path, "status": "synchronized" if index < 9 else "different"}
+                for index, path in enumerate(paths)
+            ]
+        },
         "library_scan_fallback_count": 1,
         "attention_count": 7,
         "attention_items": [{"message": "Track Match {evidence}"}],
@@ -83,7 +91,9 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
         "folder_art_attention": {"folder_count": 4, "track_count": 16},
     }
     original = deepcopy(result)
-    form = Mock()
+    form = Mock(review=None)
+    form.table.rows.chosen = set(range(len(paths)))
+    form.table.rows.review.tracks = [SimpleNamespace(path=path) for path in paths]
     stub = SimpleNamespace(
         _window=window,
         _checkpoint_closed=False,
@@ -98,6 +108,9 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
         _plex_sync_service=None,
         _tool_sync_form=form,
         _tool_comparison=None,
+        _tool_sent=None,
+        _sent_from=None,
+        _tool_part=None,
         _tool_plan=None,
         _tool_settings_signature=None,
         _plex_sync_extras=None,
@@ -109,6 +122,7 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
     )
     with using_catalog(load_catalog(language)):
         sync.PlexSyncController._on_plex_sync_thread_finished(stub)
+        expected = sync.counts_line(9, 12, 3, 1, still=7, failed=2)
     summary = window.status_label.text()
     form.show_result.assert_called_once()
     assert form.show_result.call_args.args == (summary,)
@@ -116,6 +130,7 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
     assert form.show_result.call_args.kwargs["result"] == original
     assert result == original
     assert all(str(count) in summary for count in (12, 3, 9, 1, 7, 2, 4, 16))
+    assert summary.startswith(expected)
     assert "Plex Sync verified" not in summary
     assert "mixed-album folders" not in summary
     title, detail = window.show_startup_notice.call_args.args

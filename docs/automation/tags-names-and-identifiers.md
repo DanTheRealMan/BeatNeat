@@ -455,8 +455,9 @@ The model reads current inventory rows once, skipping tracks in the configured i
 and their subfolders. It also reads the Plex artist catalog
 (`GET /library/sections/{key}/all?type=8`, 2,000 a page), the research evidence (one read of the
 current MusicBrainz candidates, then only the chosen recordings, by index) and the alias graph.
-Library-wide it takes seconds on a large library (about 8 s for 165,000 files: library 2.8 s, Plex
-1.3 s, MusicBrainz 2.2 s, model 1.8 s).
+On a large library a first check can read for minutes. Submit it with `operations.runs.submit`: the
+run counts the library's songs over the whole check, says which step it is in, and ends within a
+moment of `operations.runs.cancel`.
 
 Each item:
 
@@ -466,6 +467,8 @@ Each item:
   most common spelling, and equally common spellings by the names themselves (ignoring case and a
   leading "The", "A" or "An", then the exact text), so the name is the same on every computer
   whatever order its disk lists the files in;
+- for an artist of `artist_name_preferred_spellings`: `preferred_spelling`, `own_pick` (you chose a
+  spelling yourself, which wins) and `one_artist` (the identities the list names as this artist);
 - `files` and `files_to_change` (distinct files; `files_to_change_by_class`);
 - `tag_values` and `tag_values_to_change` (artist plus album-artist values);
 - `spellings` (with `artist_files`, `album_artist_files`, `canonical`, `lookalike`);
@@ -477,6 +480,8 @@ Each item:
 The response has `summary` (library-wide counts by class: identities, spellings, files, tag values;
 canonical sources; Plex duplicate artist items), `filtered_summary`, `sources` (rows, manual-lane
 rows, Plex status, research rows, alias names, overrides), `performance`, `order_note` and `undo`.
+`sources.out_of_reach_count` songs are in no other number: the last scan could not reach them. Say so.
+`sources.gone_count` files are no longer there (0.9.10).
 With `report: true` every selected identity is written to
 `<data>/reports/artist-names-<UTC>-<id>.jsonl` (a `header`, one `identity` line each, a `summary`).
 
@@ -485,8 +490,11 @@ is empty, nothing is excluded.
 
 **Overrides.** `library.artist_names.overrides.set` takes `canonical` and optionally `identity_id`
 (else the spelling's own identity) and `note`. The spelling must be one of the identity (an alias
-is unified from the review list instead) and carry no look-alike stand-in. `overrides.remove`
-takes `identity_id`. Both append `override` events (`SET`, `REMOVED`) to the journal.
+is unified from the review list instead) and carry no look-alike stand-in. It can also be another
+name of the same artist in `artist_name_preferred_spellings`: the artist then has that name's
+`identity_id` (returned), and an earlier choice for the artist is replaced (`replaced` in the
+event). `overrides.remove` takes `identity_id`, and the preferred spelling applies again. The audit
+and a unification accept any identity in `one_artist`. Both append `override` events (`SET`, `REMOVED`) to the journal.
 `authority.list` (`limit` 1-10,000, `offset`) lists every recorded spelling with its source,
 MusicBrainz id, Plex guid, note and the unification that recorded it.
 
@@ -856,7 +864,7 @@ promotion; Undo restores the backup's bytes, old identifiers included. `review.a
 `managed`, `release_context`); `review.apply.bulk_preview` returns `release_identity_changes`. An
 artist-name unification and a lossless conversion manage no identifier.
 
-**Audit (read-only).** `library.release_ids.audit` arguments: `paths` (1-1,000), `folder`,
+**Audit (read-only).** `library.release_ids.audit` arguments: `paths`, `folder`,
 `statuses` (default `set_release`, `remove_stale`, `unverified`), `limit` (1-1,000, default 200) and
 `offset` over the written files sorted by path, and `report` (every written file streamed to
 `<data>/reports/release-ids-<UTC>-<id>.jsonl`: a header, one `file` line each, every
@@ -967,7 +975,7 @@ contradicts*, `approved_copy_contradictions`). The behavior by area:
 
 | Area | Behavior |
 |---|---|
-| `library.approved_contradictions.audit` (read-only) | Arguments `paths` (1-5,000), `limit` (1-5,000, default 500), `offset`. Approved copies: an applied proposal BeatNeat wrote, or tags a reviewer kept as Verified correct as is. Copies of the same song and act are one recording when they share the MusicBrainz recording id or their stored Chromaprint fingerprints match; the copy decided last is the decision. Result: `items` (each `path`, `kind` `written`/`verified`, `reasons` among `album`, `edition`, `album_artist`, `album_artist_spelling`, `album_spelling`, `reopen`; `current`, `proposed` album, album artist and date, `decided_by`, `basis` `recording_id`/`fingerprint`, `reopen_flagged_by`), `count`, `counts` per reason, `truncated`, `setting`, `next_step`. As an operation run it stops between recordings |
+| `library.approved_contradictions.audit` (read-only) | Arguments `paths`, `limit` (1-5,000, default 500), `offset`. Approved copies: an applied proposal BeatNeat wrote, or tags a reviewer kept as Verified correct as is. Copies of the same song and act are one recording when they share the MusicBrainz recording id or their stored Chromaprint fingerprints match; the copy decided last is the decision. Result: `items` (each `path`, `kind` `written`/`verified`, `reasons` among `album`, `edition`, `album_artist`, `album_artist_spelling`, `album_spelling`, `reopen`; `current`, `proposed` album, album artist and date, `decided_by`, `basis` `recording_id`/`fingerprint`, `reopen_flagged_by`), `count`, `counts` per reason, `truncated`, `setting`, `next_step`. As an operation run it stops between recordings |
 | `library.approved_contradictions.rewrite.preview` (read-only) | Arguments `paths`, `limit`. The rewritable items bound to each file's size and modification time; `confirmation_id` (null when nothing), `executable` (false under `approved_copy_contradictions` = `report_only`), `unavailable` |
 | `library.approved_contradictions.rewrite.execute` | Arguments `confirmation_id`, `paths`, `limit`, `synchronize_plex`. The preview again (any change refuses), then per file `review.approve_values` (album, album artist, date; an evidence note naming the deciding copy) and `review.apply.preview` / `.execute` with the file name and folder kept. Result: `written` (path, values, `candidate_id`, `operation_id`, `target_path`), `skipped` (path, reason), `counts`. Undo per file (`review.undo`) |
 | Full Auto | Holds the moderate markers of Debut LP of collected singles (`album_choice_debut_singles_collection`) and the review choices of Single and hits collection, unorderable (`album_choice_unordered_single_hits_collection`), Albums of two countries (`album_choice_debut_edition_country`), Single and VA compilation, unorderable (`album_choice_unordered_single_compilation`) and Album before the single (`album_choice_album_before_single`); holds the whole track (every route) for `instrumental_file_name`, `machine_renamed_file_name` and `library_copies_disagree`; an identity hold reports `library_fingerprint_check` (`matches`, `verdict`, `next_step` `library.deep_research`). Binds `album_artist_accompaniment_credit`, `album_choice_credited_name` and `approved_album_spelling` into the preview only when not the default |
@@ -1017,7 +1025,7 @@ the deciding copy's).
 
 `library.track_totals.audit` (read-only; HTTP `POST /v1/library/track-totals/audit`, MCP
 `library_track_totals_audit`, terminal `beatneat automation call library.track_totals.audit`;
-`paths` 1-1,000 or `limit`/`offset`): files whose track total or number exceeds their album's
+`paths` or `limit`/`offset`): files whose track total or number exceeds their album's
 track count, with `reasons` (`track_total_exceeds_album`, `track_number_exceeds_album`), `source`
 (`own_release`, `album_release`), `proposed` numbers or `needs_review`, `summary`, and
 `tranche_items` (reviewer values decisions) with `next_step` `library.tranche.preview`; under
@@ -1052,7 +1060,7 @@ fix](#spelling-authority-of-the-contradictions-audit-and-spelling-splits)).
 
 | Operation | Arguments and result |
 |---|---|
-| `library.spelling_splits.audit` | `paths` (1-5,000), `source` (`auto` default: `live` with paths and Plex enabled, else `stored`; `live`: a `plex.check` of the paths, its track fields and its album container's title and artist; `stored`: the latest Plex check a tranche job kept per written file, a field whose file value is no longer the file's tag left out, a renamed file followed), `limit` (1-5,000, default 500), `offset`. Result: `items` (each `path`, `status` (the Plex check's), `source`, `tranche_id` and `checked_at` for a stored one, `fields` per field `album` / `album_artist` / `artist` with `file`, `plex`, `kind` and `differences` (`case`, `diacritics`, `quotes`, `ellipsis`, `colon`, `width`, `leading_the`, `and`, `numerals`, `spacing`, `punctuation`), `kinds`, `proposed` (Plex's value per rewritable field, or null), `credit_differs`), `count`, `counts` per kind, `counts_by_field`, `rewritable_count`, `source`, `truncated`, `cancelled`, `next_step`, `media_changed` false. As an operation run it stops between its Plex check's chunks |
+| `library.spelling_splits.audit` | `paths`, `source` (`auto` default: `live` with paths and Plex enabled, else `stored`; `live`: a `plex.check` of the paths, its track fields and its album container's title and artist; `stored`: the latest Plex check a tranche job kept per written file, a field whose file value is no longer the file's tag left out, a renamed file followed), `limit` (1-5,000, default 500), `offset`. Result: `items` (each `path`, `status` (the Plex check's), `source`, `tranche_id` and `checked_at` for a stored one, `fields` per field `album` / `album_artist` / `artist` with `file`, `plex`, `kind` and `differences` (`case`, `diacritics`, `quotes`, `ellipsis`, `colon`, `width`, `leading_the`, `and`, `numerals`, `spacing`, `punctuation`), `kinds`, `proposed` (Plex's value per rewritable field, or null), `credit_differs`), `count`, `counts` per kind, `counts_by_field`, `rewritable_count`, `source`, `truncated`, `cancelled`, `next_step`, `media_changed` false. As an operation run it stops between its Plex check's chunks |
 | `library.spelling_splits.rewrite.preview` | `paths`, `source`, `limit`. The rewritable items bound to each file's size and modification time; `confirmation_id` (null when nothing), `executable`, `unavailable` |
 | `library.spelling_splits.rewrite.execute` | `confirmation_id`, `paths`, `source`, `limit`, `synchronize_plex` (default true). The preview again (any change refuses), then per file `review.approve_values` (the Plex values; an evidence note naming both spellings) and `review.apply.preview` / `.execute` with the file name and folder kept. A file whose write-time spelling convergence (the Library's album-artist spelling) would write another value is skipped (`write_converges_elsewhere`; its approval stays recorded). Result: `written`, `skipped` (path, reason), `counts`. Undo per file (`review.undo`) |
 
@@ -1080,7 +1088,7 @@ the behavior (each alternative keeps the simpler earlier rule):
 
 | Area | Behavior |
 |---|---|
-| `library.approved_contradictions.audit` and `.rewrite.preview`, `approved_contradictions_spelling` = `authority` (default; `library_majority`: the Library's majority spelling) | An album artist's spelling: the plain-name rule names the act first (`album_artist_accompaniment_credit` = `plain_name`), then a user override of the artist-name authority, the preferred spelling (`artist_name_preferred_spellings`; Band's preferred spellings puts it ahead of Plex), the authority's recorded canonical spelling (a Plex name when Plex decided it), else the plain name of Orchestra in the album artist. An album title's spelling: the release's own title, the album of the applied MusicBrainz research candidates (providers `musicbrainz`, `acoustid+musicbrainz`, `musicbrainz-deep-research`; a reviewer's `manual-values` never) of the album's copies, by the album-title rule `album_title_source`; the Library's majority only breaks a tie between two such titles, so a case-only majority never outranks one. The Library's majority is no authority: a spelling-only difference without one is not proposed (result `spelling_without_authority`: such copies, not listed). An item moving a copy to another album carries the authoritative title and album artist; where no authority spells the album artist the copy keeps its own (spelled by its own authority or Orchestra in the album artist) and lists no `album_artist_spelling`. New item field `spelling_basis` (field -> `name_authority`, `preferred_spelling`, `plain_name`, `release_title`, `library_majority_tie_break`; under `library_majority` `library_majority` or `name_authority`); the deciding copy listed for its own spelling has `basis` `spelling_authority` (`library_spelling` under `library_majority`). Result adds `spelling_authority`, `va_authority`. The rewrite's evidence note names the spelling authority |
+| `library.approved_contradictions.audit` and `.rewrite.preview`, `approved_contradictions_spelling` = `authority` (default; `library_majority`: the Library's majority spelling) | An album artist's spelling: the plain-name rule names the act first (`album_artist_accompaniment_credit` = `plain_name`), then a user override of the artist-name authority, the preferred spelling (`artist_name_preferred_spellings`; Band's preferred spellings puts it ahead of Plex), the name in your alphabet (`artist_names_alphabet`), the authority's recorded canonical spelling (a Plex name when Plex decided it), else the plain name of Orchestra in the album artist. An album title's spelling: the release's own title, the album of the applied MusicBrainz research candidates (providers `musicbrainz`, `acoustid+musicbrainz`, `musicbrainz-deep-research`; a reviewer's `manual-values` never) of the album's copies, by the album-title rule `album_title_source`; the Library's majority only breaks a tie between two such titles, so a case-only majority never outranks one. The Library's majority is no authority: a spelling-only difference without one is not proposed (result `spelling_without_authority`: such copies, not listed). An item moving a copy to another album carries the authoritative title and album artist; where no authority spells the album artist the copy keeps its own (spelled by its own authority or Orchestra in the album artist) and lists no `album_artist_spelling`. New item field `spelling_basis` (field -> `name_authority`, `preferred_spelling`, `plain_name`, `release_title`, `library_majority_tie_break`; under `library_majority` `library_majority` or `name_authority`); the deciding copy listed for its own spelling has `basis` `spelling_authority` (`library_spelling` under `library_majority`). Result adds `spelling_authority`, `va_authority`. The rewrite's evidence note names the spelling authority |
 | `library.approved_contradictions.audit`, `approved_contradictions_va_authority` = `proven_original` (default; `dated_original`: dated no later than the act's copies) | A Various Artists copy is a `va_original` only with research's VA-original marker or when it is dated no later than every dated copy of the recording on the act's own album or single and at least one such copy exists (a copy of the same album under the act's name proves nothing, unless it is the act's single titled as the song); any other is a `compilation`, which never decides. No item is proposed onto a Various Artists album without a proven original ("Relax" on "Maximum Joy" and a later compilation, no artist copy: nothing proposed) |
 | `library.spelling_splits.audit` and `.rewrite.preview` / `.execute`, `spelling_splits_authority` = `release_title` (default; `plex_spelling`: Plex's spelling) | Each rewritable field adds `authoritative` (the spelling it takes) and `basis`. An album title: the release's own title as above (`release_title`, `library_majority_tie_break`; `release_title_tie` proposes nothing), else Plex's spelling (`plex_spelling`); one album (its spelling key and album artist) gets at most one spelling: the release's, else the Plex spelling most Library copies use, else none (`split_undecided`). An artist or album artist: the contradictions audit's authority order (Orchestra in the album artist for an album artist only), Plex's name looked up first, then the file's, else Plex's spelling. A field whose file value already is the authoritative spelling is kept (`release_title_kept`, `name_authority_kept`, `preferred_spelling_kept`, `plain_name_kept`, `library_majority_tie_break_kept`) and named in the item's new `kept` list; only the others are proposed, with the authoritative spelling (which may be neither the file's nor Plex's). Result adds `counts_by_basis` and `authority`. The rewrite's evidence note names each field's basis |
 | `settings.get` / `settings.update` | `approved_contradictions_spelling` (`authority` · `library_majority`), `approved_contradictions_va_authority` (`proven_original` · `dated_original`), `spelling_splits_authority` (`release_title` · `plex_spelling`); portable |
@@ -1098,7 +1106,7 @@ Older writes loaded the ID3v2 tag with the ID3v1 trailer merged in (Mutagen's `l
 the trailer's comment as a real frame `COMM:ID3v1 Comment:eng`; current writes never do. The audit
 proves, per file, whether a tool write added it ([the rule](../business-logic/tags-and-names-a-write-produces.md#comment-frames-0757)).
 
-**`library.comment_frames.audit`** takes `paths` (1-1,000) or `limit`/`offset` pages (or
+**`library.comment_frames.audit`** takes `paths` or `limit`/`offset` pages (or
 `report: true` for every written file, streamed to
 `<data>/reports/comment-frames-<UTC>-<id>.jsonl`) and `statuses` (default `copied`, `unproven`,
 `changed_since_write`; also `already_present`, `unreadable`). Items:
@@ -1168,7 +1176,7 @@ recovery backup.
 
 **The audit.** `library.stale_frames.audit` (read-only; HTTP `POST /v1/library/stale-frames/audit`,
 MCP `library_stale_frames_audit`, terminal `beatneat automation call library.stale_frames.audit`;
-`paths` 1-1,000 or `limit`/`offset`, `statuses` default `stale` and `unreadable`) returns `items`
+`paths` or `limit`/`offset`, `statuses` default `stale` and `unreadable`) returns `items`
 (`path`, `album`, `album_artist`, `date`, `status`, `stale`, `stale_kinds`, `frames`,
 `album_write_operation_id`), `summary` (`by_status`, `stale_by_kind`), `album_written_files_total`,
 `scanned`, `next_offset`, `status_messages`, `kind_messages`, `setting` and `next_action`.

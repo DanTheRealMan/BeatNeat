@@ -210,6 +210,9 @@ def test_the_check_test_and_history_copy_save_the_home_state(
     (health,) = read_media_server_health(UserSettings.model_validate(values), tmp_path)
     assert health.state == "tag_settings"
     assert _home_rows(health)[0].need == "Check JRiver's tag settings"
+    assert operations.test()["status"] == "ok"  # the connection works: that says nothing of them
+    (health,) = read_media_server_health(UserSettings.model_validate(values), tmp_path)
+    assert health.state == "tag_settings"
     assert operations.copy_history()["status"] == "completed"
     assert operations.waiting()["servers"]["jriver"]["status"] == "clear"
     assert fake.violations == []

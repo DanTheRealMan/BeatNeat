@@ -23,7 +23,11 @@ from beatneat.automation.lanes import CACHE_ONLY_OPERATIONS, RESEARCH_OPERATIONS
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths, UserSettings
 from beatneat.db.audio_trim_repository import AudioTrimRepository, FileKey, NewFinding
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import (
+    MISSING_FROM_SCAN_REASON,
+    UNREACHABLE_AT_SCAN_REASON,
+    normalize_path,
+)
 from beatneat.db.repositories import InventoryRepository, RootRepository
 from beatneat.domain.audio_trim import TrimRequest
 from beatneat.domain.scope import ScanRoot
@@ -101,6 +105,49 @@ def _other_copy(service: AutomationService) -> dict[str, str]:
         "copy_path": path.as_posix(),
         "copy_key": normalize_path(path),
     }
+
+
+def test_the_songs_out_of_reach_are_counted_before_a_look_and_in_its_result(
+    service: AutomationService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.10: no look opens them, so nothing else names them. A song that is gone is counted
+    apart, and one that the scan could not read is looked at."""
+
+    here, away, gone, failed = songs = [tmp_path / f"{n}.wav" for n in range(4)]
+    for song in songs:
+        _register(service, _tone(song, before=0, sound=1))
+    with service.session_factory.begin() as session:
+        inventory = InventoryRepository(session)
+        inventory.mark_source_unavailable(path=away, reason=UNREACHABLE_AT_SCAN_REASON)
+        inventory.mark_source_unavailable(path=gone, reason=MISSING_FROM_SCAN_REASON)
+        session.execute(
+            text("UPDATE inventory_records SET status='error' WHERE path=:path"),
+            {"path": str(failed)},
+        )
+    looked: list[int] = []
+
+    class Finder:
+        def __init__(self, *_args: Any, **_options: Any) -> None:
+            pass
+
+        def run(self, scope: list[int], **_options: Any) -> dict[str, Any]:
+            looked.append(len(scope))
+            return {"scope_count": len(scope)}
+
+    monkeypatch.setattr(operations, "TrimFinder", Finder)
+    monkeypatch.setattr(operations, "resolve_ffmpeg", lambda _choice: Path("ffmpeg"))
+
+    def numbers(**scope: Any) -> tuple[int, int]:
+        options = {"paths": None, "again": False, "only_unreadable": False, **scope}
+        found = operations.find_trims(service, is_cancelled=None, progress=None, **options)
+        return found["out_of_reach_count"], found["gone_count"]
+
+    page = service.invoke("audio.trim.findings")
+    assert (page["out_of_reach_count"], page["gone_count"]) == (1, 1)
+    assert numbers() == (1, 1)
+    assert numbers(paths=[here, away]) == (1, 0)
+    assert numbers(only_unreadable=True) == (0, 0)
+    assert looked == [2, 1, 0]
 
 
 def test_a_run_finds_silence_and_never_writes_a_song(
@@ -304,7 +351,7 @@ def test_nothing_runs_without_ffmpeg_or_the_writing_role(
     with pytest.raises(ValueError, match="ffmpeg executable in Settings"):
         service.invoke("audio.trim.find")
     monkeypatch.setattr(service, "derived_writes_allowed", lambda: False)
-    with pytest.raises(ValueError, match="writing role"):
+    with pytest.raises(ValueError, match="needs it to keep what it finds"):
         service.invoke("audio.trim.find")
     with pytest.raises(ValueError, match="Nothing was changed"):
         service.invoke("audio.trim.dismiss", {"ids": [1]})

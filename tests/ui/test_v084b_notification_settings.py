@@ -20,8 +20,44 @@ from beatneat.ui.setting_details import SETTING_DETAILS
 from beatneat.ui.setting_details.render import EXAMPLE_HEADING, details_html
 
 
+def test_success_is_polite_and_warning_sounds_are_optional_and_coalesced(qtbot, monkeypatch):
+    from PySide6.QtGui import QAccessible
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from beatneat.ui.toast import announce
+    from beatneat.ui.window_banners import WindowBanners
+
+    window = QWidget()
+    qtbot.addWidget(window)
+    events, beeps = [], []
+    monkeypatch.setattr(
+        QAccessible, "updateAccessibility", lambda event: events.append(event.type())
+    )
+    monkeypatch.setattr(QApplication, "beep", lambda: beeps.append(True))
+    window._user_settings = UserSettings()
+    banners = WindowBanners(window)
+    announce(window, "Saved")
+    assert events and QAccessible.Event.Alert not in events
+    assert banners.problem("Check", "One folder") is not None
+    assert not beeps
+    from PySide6.QtCore import QThread
+
+    from beatneat.ui.notices import job_notice
+
+    window._user_settings = UserSettings(notification_sounds="attention")
+    incident = QThread(window)
+    announce(window, "Saved")
+    assert not beeps
+    job_notice(window, incident, "blocked")
+    banners.problem("Check", "Another folder")
+    job_notice(window, incident, "failed")
+    banners.problem("Check", "Another folder")
+    assert len(beeps) == 1
+    assert len(banners.area.shown_banners()) == 1
+
+
 def test_the_setting_has_a_reference_and_details_with_an_example() -> None:
-    assert {row.field for row in ROWS} == set(V0804B_PROFILE_FIELDS) == {"windows_notifications"}
+    assert {row.field for row in ROWS} == set(V0804B_PROFILE_FIELDS) | {"notification_sounds"}
     for row in ROWS:
         reference = SETTINGS_BY_FIELD[row.field]
         assert reference.tab == "appearance_diagnostics"
@@ -36,7 +72,8 @@ def test_the_setting_has_a_reference_and_details_with_an_example() -> None:
         for label, value in row.choices:
             assert names[value] == label, value
         assert getattr(UserSettings(), row.field) == row.choices[0][1]  # recommended first
-        assert "Recommended" in row.choices[0][0]
+        if row.field == "windows_notifications":
+            assert "Recommended" in row.choices[0][0]
         # No internal rule codes in what a user reads.
         for text in details.texts():
             assert "(" not in text or ")" in text
@@ -56,6 +93,9 @@ def test_the_row_sits_below_diagnostics_saves_and_reloads(qtbot: Any, tmp_path: 
     # The Settings refresh: each row sits where the layout table places it.
     assert_placed(window, "diagnostics_enabled", "windows_notifications")
     assert control.currentData() == "long_jobs"
+    sound = window.findChild(QComboBox, "notificationSoundsComboBox")
+    assert sound and sound.currentData() == "attention"
+    sound.setCurrentIndex(sound.findData("never"))
 
     control.setCurrentIndex(control.findData("off"))
     window.save_settings()
@@ -65,7 +105,8 @@ def test_the_row_sits_below_diagnostics_saves_and_reloads(qtbot: Any, tmp_path: 
     assert window._user_settings.windows_notifications == "off"
     reloaded, _factory = _window(qtbot, tmp_path)
     assert reloaded.settings_controls.notification_settings.values() == {
-        "windows_notifications": "off"
+        "windows_notifications": "off",
+        "notification_sounds": "never",
     }
 
 

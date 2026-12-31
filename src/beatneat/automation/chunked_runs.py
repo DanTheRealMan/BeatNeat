@@ -24,6 +24,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
+from beatneat.application.playlists_left import playlists_left_in
 from beatneat.db.bulk_write_runs import BulkWriteRuns
 
 from .isolated_writes import STOPPED_REASON, WriteOutcome
@@ -152,6 +153,7 @@ def undo_run(
         "refusal": refusal,
         "restored_count": sum(int(item.get("restored_count", 0) or 0) for item in results),
         "restored": restored,
+        **playlists_left_in(results),
         "chunk_results": results,
         **({"already_undone": sorted(already)} if already else {}),
         **({"left_out": left_out, "left_out_count": len(left_out)} if left_out else {}),

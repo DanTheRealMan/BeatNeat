@@ -316,6 +316,23 @@ reading time. Omit `folder` for the whole Library. To make a first record, put
 `{"remember":true,"speed":"gentle","hours":6}` in `remember.json`. Leave out `hours` for no
 time limit. For a later comparison use `{}` in `compare.json`.
 
+The preview answers for the chosen folder only:
+
+- `recorded_at` says when the latest record was made. `checked_since` and `checked_at` say when the
+  first and the last of these files were checked.
+- `check_complete` is false when the latest check of one of these folders was cancelled or has not
+  ended.
+- `out_of_reach_count` files are in no other number: the last scan could not reach them, and no
+  check reads them. Name them. `gone_count` files are no longer there; that is no problem.
+
+Say that no file changed only when all of this is true:
+
+- `check_complete` is true.
+- `out_of_reach_count` is 0.
+- `groups` has no file under `needs_look`, `sound_not_compared` or `could_not_read`.
+
+The result of a check has both counts too, for the folders it checked.
+
 ```powershell
 uv run beatneat automation call library.changed_files.preview
 uv run beatneat automation runs submit library.changed_files.run --input-file remember.json
@@ -329,7 +346,7 @@ If the Library database stays busy after several attempts, the run pauses with
 and search requests do not interrupt the reader.
 
 When ready to compare, submit the same operation with `--input-file compare.json`. For **Needs a
-look**, call `library.changed_files.results` with `{"outcome":"needs_look"}`. Pass `next` back as
+look** (missing files too), call `library.changed_files.results` with `{"outcome":"needs_look"}`. Pass `next` back as
 `after` until it is null. Each page has up to 500 rows. To save a list locally, collect every
 page with the same folder and filter. **Changed by itself** and **The sound differs** say what
 changed. Neither can identify the cause. Compare with a backup copy of this file before you
@@ -340,7 +357,12 @@ read, and `sound_uncertain` when a file has shrunk and the sound cannot be separ
 For `tags`, only the tags or the cover changed. That is normal after a save. BeatNeat can't
 tell a damaged tag from a changed one.
 
-A **Saved since then** result can include an `accept` value. Only if you want this version to
+**Sound not compared** (`sound_not_compared`, result code `saved`): the file was saved since its
+record, and the record has no sound to compare with. Damage would not be noticed. It is never part
+of a whole-filter approval. Before you accept one file, tell the person that its sound was not
+compared, and give `recorded_size` and `size`.
+
+A **Saved since then** or **Sound not compared** result can include an `accept` value. Only if you want this version to
 become the new record, pass that value to `library.changed_files.run` in the same scope. It reads
 just that file and checks the exact saved version again. No operation here writes to your music.
 
@@ -353,7 +375,8 @@ Pass the agreement back unchanged. A check repeated after the preview has a new 
 even when the displayed time is identical. If a whole-filter approval predates 0.9.6, preview
 again and confirm the new count before starting or continuing the work.
 A stale or unreadable version cannot replace a reference. A changed sound is a finding even
-when the date also changed. A whole-filter agreement always excludes findings.
+when the date also changed. A whole-filter agreement always excludes findings and files whose
+sound was not compared.
 The count `selection_changed` covers versions that no longer match the filter, for example
 after another check during a pause. These are separate from `gone`, tracks that left the Library.
 
@@ -365,6 +388,21 @@ before.** Only after explicit agreement, pass their individual `accept` values i
 After an outside move, `last_problem=moved` requires a fresh check before agreement. A check
 retries missing or changed files once at the end.
 `changed_during` counts these events and `changed_items` lists up to 100 affected paths.
+
+To undo such a decision, take the `run_id` from `undo` in its result:
+
+1. `library.changed_files.undo.preview` with `{"run_id":"…"}` lists the files that get their
+   earlier record back (`count`, `items`) and the ones that stay, with a reason (`refused`).
+   For single files pass `{"decisions":[…]}` instead: up to 500 numbers from the `undo` of each
+   result. Without either, it takes the newest decision.
+2. Show the person the count. After agreement, submit `library.changed_files.undo.execute` as an
+   operation run with the `confirmation_id` and the `run_id` from the preview (or the same
+   `decisions`). It needs one of the two, also for the newest decision. Pause and Continue work.
+
+Only comparison records change. A file saved again, or a record with a newer result, stays.
+A file saved outside BeatNeat needs a scan first (`not_scanned`).
+Each decision can be undone once. Decisions made before 0.9.10 have no Undo: their `undo` holds
+`decision: null` and a message.
 
 ### Drain the server for a deploy
 
@@ -405,9 +443,16 @@ remaining paths before continuing with the new confirmation identifier.
 1. Call `library.leveling.plan` with a `request` to count the selected scope. Use exactly one of
    `scope.paths`, `scope.folder`, `scope.album` (with optional `album_artist`) or
    `scope.library: true`. Settings supply any omitted method, mode, target and opt-in choices.
+   `out_of_reach_count` songs are in no other number: the last scan could not reach them. Say so,
+   and never report the scope as done while there are any.
 2. Submit `library.leveling.measure` with the same `request`. Wait for `completed` and use
-   that `run_id` as `measurement_run_id` in `library.leveling.preview`.
-3. Present the preview to the user. It gives the ready, skipped and blocked rows it measured,
+   that `run_id` as `measurement_run_id` in `library.leveling.preview`. Optional `method`, `mode`
+   and `target_lufs` use the same readings for another choice (`reencode` needs its own
+   measurement), and `missing_only` leaves out tracks that have loudness tags. Optional `chosen`
+   maps each wanted path to the `change` listed for it. A track whose change is another one by then
+   is in `left_out`, with the reason.
+3. Present the preview to the user. Files the method cannot read appear as skipped rows with
+   their paths and reasons, even when no file qualifies. The preview gives each row's status,
    destination, gain, projected true peak and any warning. Each ready row's `gain_method` names
    how that file is leveled: `tags`, `mp3_frame_gain`, `aac_frame_gain` or `reencode`. With
    `method` `mp3` (lossless gain), an AAC file that gets playback tags only has `tags` and a
@@ -483,14 +528,14 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [System operations](automation/reference/system-operations.md) | 26 |
 | [Run operations](automation/reference/run-operations.md) | 7 |
 | [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 61 |
-| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 73 |
+| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 82 |
 | [Full Auto and tranche operations](automation/reference/full-auto-and-tranche-operations.md) | 15 |
 | [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 78 |
 | [History operations](automation/reference/history-operations.md) | 15 |
 | [Artwork operations](automation/reference/artwork-operations.md) | 32 |
-| [Duplicate operations](automation/reference/duplicate-operations.md) | 31 |
+| [Duplicate operations](automation/reference/duplicate-operations.md) | 33 |
 | [Tag and name operations](automation/reference/tag-and-name-operations.md) | 62 |
-| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 43 |
+| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 46 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
 | [Plex operations](automation/reference/plex-operations.md) | 97 |
 | [Media server operations](automation/reference/media-server-operations.md) | 33 |

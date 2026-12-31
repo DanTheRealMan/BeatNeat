@@ -44,6 +44,9 @@ from beatneat.application.recovery_limit import (
     recovery_limit_warnings,
 )
 from beatneat.config import UserSettings
+from beatneat.ui import messages_pages as words
+from beatneat.ui.exact_values import ShownValues, show_gib
+from beatneat.ui.notices import show_notice
 from beatneat.ui.settings_workspace import set_search_terms
 
 SIZING_ROW: Final = "Recovery limit sizing"
@@ -66,7 +69,7 @@ def ask_recovery_limit(
 ) -> Decision:
     """Keep the larger limit, use the proposal, or cancel the save (Cancel is the default)."""
 
-    box = QMessageBox(parent)
+    box = show_notice("box", parent)
     box.setObjectName("recoveryLimitConfirmation")
     box.setIcon(QMessageBox.Icon.Critical if strong else QMessageBox.Icon.Warning)
     box.setWindowTitle(title)
@@ -105,6 +108,7 @@ class RecoveryLimitSettingsGroup(QObject):
         self._max_files = max_files
         self._max_gib = max_gib
         self._min_free = min_free
+        self._shown = ShownValues()
         self._measurement: RecoveryUsageMeasurement | None = None
         self.proposal: RecoveryLimitProposal | None = None
         # Tests replace it; the desktop asks with a QMessageBox.
@@ -132,7 +136,7 @@ class RecoveryLimitSettingsGroup(QObject):
             "so a proposal never uses all the free space. Default 50%."
         )
         set_search_terms(self.share, "recovery limit", "proposal", "free space")
-        self.proposal_label = QLabel("Choose a backup directory to propose a limit")
+        self.proposal_label = QLabel(words.SETTINGS_RECOVERY_LIMIT())
         self.proposal_label.setObjectName("recoveryLimitProposalLabel")
         self.proposal_label.setWordWrap(True)
         self.proposal_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -164,6 +168,8 @@ class RecoveryLimitSettingsGroup(QObject):
         form.addRow(PROPOSAL_ROW, self.proposal_row)
 
     def set_values(self, settings: UserSettings) -> None:
+        show_gib(self._max_gib, settings.recovery_max_bytes)
+        self._shown.show(lambda _field: settings.recovery_max_bytes, self._read_max_bytes())
         self.sizing.setCurrentIndex(self.sizing.findData(settings.recovery_limit_sizing))
         self.share.setValue(settings.recovery_limit_proposal_share_percent)
 
@@ -174,6 +180,15 @@ class RecoveryLimitSettingsGroup(QObject):
             "recovery_limit_sizing": self.sizing_value(),
             "recovery_limit_proposal_share_percent": self.share_percent(),
         }
+
+    def _read_max_bytes(self) -> dict[str, int]:
+        return {"recovery_max_bytes": self._max_gib.value() * GIB}
+
+    def max_bytes(self) -> int:
+        """Maximum recovery space in bytes. The field shows whole GiB; a stored size between two
+        of them (0.9.10: also one of an import not saved yet) stays exact until it changes."""
+
+        return int(self._shown.exact(self._read_max_bytes())["recovery_max_bytes"])
 
     def following(self) -> bool:
         return self.sizing_value() == "follow_proposal"
@@ -252,6 +267,7 @@ class RecoveryLimitSettingsGroup(QObject):
         if not self._settable(proposal) or proposal is None or proposal.proposed_bytes is None:
             return
         self._max_gib.setValue(max(1, proposal.proposed_bytes // GIB))
+        self._shown.forget("recovery_max_bytes")
         count = proposal.proposed_file_count
         if count is not None and self._mode.currentData() in {"file_count", "both"}:
             self._max_files.setValue(min(self._max_files.maximum(), max(1, count)))

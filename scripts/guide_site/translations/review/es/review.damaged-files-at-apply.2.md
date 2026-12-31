@@ -14,7 +14,7 @@ deja el archivo tal como estaba.
 
 - El daño no se puede reparar, como ocurre si se interrumpe la descarga de un MP4.
 - Has elegido **Skip it (Omitirlo)**.
-- Falta algo necesario para la reparación, como una carpeta de copias de seguridad, espacio
+- Falta algo necesario para la reparación, como una carpeta de recuperación, espacio
   dentro de los límites de recuperación o ffmpeg para reparar la cabecera de duración, los
   archivos FLAC o los contenedores MP4.
 - Al reparar un FLAC se perderían muestras que el decodificador ya descarta. Si aceptas esa
@@ -40,7 +40,7 @@ operación, antes de escribir las etiquetas. Puedes ver el progreso y usar **Pau
   operación para todo el álbum y se deshacen todas las reparaciones. El modo álbum te muestra
   las pistas que Aplicar omitiría para que las revises una a una.
 
-**Deshacer.** Actividad muestra el cambio de etiquetas y cada reparación por separado. Con la opción predeterminada **Copia de seguridad del archivo completo · Recomendado**, puedes deshacer solo el cambio de etiquetas o elegir **Deshacer el cambio y su reparación…** para deshacer primero el cambio de etiquetas y después cada reparación, empezando por la más reciente. Con cualquiera de las dos estrategias de copia de seguridad, BeatNeat conserva lo necesario para deshacer la reparación. Si no puedes deshacer un cambio posterior de la misma canción, tampoco podrás deshacer la reparación.
+**Deshacer.** Actividad muestra el cambio de etiquetas y cada reparación por separado. Con cualquiera de los dos modos de copia, puedes deshacer solo el cambio de etiquetas o elegir **Deshacer el cambio y su reparación…** para deshacer primero el cambio de etiquetas y después cada reparación, empezando por la más reciente. Con cualquiera de las dos estrategias de copia de seguridad, BeatNeat conserva lo necesario para deshacer la reparación. Si no puedes deshacer un cambio posterior de la misma canción, tampoco podrás deshacer la reparación.
 
 El Modo automático tiene sus propios ajustes, **Truncated final MP3 frame (Última trama MP3 truncada)**
 y **Wrong duration header (Cabecera de duración incorrecta)**, y nunca repara los archivos FLAC.

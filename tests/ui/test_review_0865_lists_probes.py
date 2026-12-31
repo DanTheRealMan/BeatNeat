@@ -538,7 +538,12 @@ def test_pressed_tool_commands_explain_the_held_audit(qtbot: Any, tmp_path: Path
             "decode_verify_dialog",
             "DecodeVerifyPage",
             "start",
-            {"_closed": False, "_runner": "busy", "_paused_run": None},
+            {
+                "_closed": False,
+                "_runner": "busy",
+                "_paused_run": None,
+                "_valid_selection": lambda: True,
+            },
             "status",
             "decode check",
         ),

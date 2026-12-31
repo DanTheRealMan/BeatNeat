@@ -52,7 +52,7 @@ def test_the_page_preserves_titles_and_ids_in_german(qtbot: QtBot) -> None:
         view._fill_lists(
             {"recipes": [], "targets": [], "changes": [], "plex_targets_unavailable": True}
         )
-        assert view.outcome.message_label.text().startswith("Plex-Ziele")
+        assert "Plex-Wiedergabelisten nicht lesen" in view.outcome.message_label.text()
         order = view.order.order
         assert (order.itemText(0), order.itemData(0)) == ("Wie aufgelistet", "as_listed")
         assert view.order.direction.itemData(1) is True

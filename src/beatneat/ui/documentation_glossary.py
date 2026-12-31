@@ -44,10 +44,10 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
                 "writes it. Key: <code>A</code>.",
             ),
             (
-                "Audit (integrity audit)",
+                "Audit (integrity check)",
                 "A read-only check of a file's structure: frames, tag boundaries, a length that "
                 "agrees with the header. It reports <b>Pass</b>, <b>Attention</b> or "
-                '<b>Fail</b> (<a href="doc:audio-integrity">Audio integrity audit</a>).',
+                '<b>Fail</b> (<a href="doc:audio-integrity">Audio integrity check</a>).',
             ),
             (
                 "Backup",
@@ -69,7 +69,7 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
             (
                 "Duplicate copy",
                 "Another file holding the same recording, proved by its audio, not its name. "
-                "Removed copies go to the Recycle Bin or <i>managed recovery</i>, never deleted "
+                "Removed copies go to the Recycle Bin or the <i>recovery folder</i>, never deleted "
                 '(<a href="doc:duplicates">Duplicates</a>).',
             ),
             (
@@ -114,12 +114,6 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
                 "Keep as is",
                 "The Review decision that keeps a track's current tags: its candidates are set "
                 "aside and the track stays <i>Unresolved</i>.",
-            ),
-            (
-                "Managed recovery",
-                "The folder BeatNeat manages for originals it replaced and copies it removed. "
-                "Nothing in it is deleted without your choice, and <i>Undo</i> restores from it "
-                "(<b>Settings &gt; Backups and recovery &gt; Backups and Undo</b>).",
             ),
             (
                 "Manifest",
@@ -185,6 +179,12 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
                 "how sure the chosen album is.",
             ),
             (
+                "Recovery folder",
+                "The folder BeatNeat manages for originals it replaced and copies it removed. "
+                "Nothing in it is deleted without your choice, and <i>Undo</i> restores from it "
+                "(<b>Settings &gt; Backups and recovery &gt; Backups and Undo</b>).",
+            ),
+            (
                 "Research lane",
                 "A parallel line of identification or <i>Deep Research</i> work. More lanes help "
                 "only with a <i>MusicBrainz mirror</i>.",
@@ -233,7 +233,7 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
             (
                 "Undo",
                 "Reverse a write from <b>Activity</b>, restoring the <i>backup</i> or the copy in "
-                '<i>managed recovery</i> (<a href="doc:activity">Activity</a>).',
+                'the <i>recovery folder</i> (<a href="doc:activity">Activity</a>).',
             ),
             (
                 "Unresolved",

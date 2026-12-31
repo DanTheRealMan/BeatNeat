@@ -196,6 +196,10 @@ def test_a_large_selection_stays_within_the_gui_budget_and_confirms_once(
     dialog.field.setCurrentIndex(dialog.field.findData("title"))
     dialog.action.setCurrentIndex(dialog.action.findData("case"))
     dialog.add_action.click()
+    # The first expose and layout of the editor can still be pending after show().
+    # Measure preview work from an open editor, not the initial window paint.
+    qtbot.waitExposed(dialog)
+    QApplication.processEvents()
     # While the worker lists the 50,000 tracks and submits them, the window keeps ticking.
     # 0.8.64: each tick also reads the GUI thread's own processor time, so a gap counts as the
     # window's only when the thread was busy for it (a loaded runner stretched one to 69 ms with
@@ -289,7 +293,7 @@ def test_cancel_asks_first_and_preview_on_a_paused_edit_asks_continue_or_start_o
     )
     dialog._timer.stop()
     assert "2 of 300 tracks done · 1%" in dialog.run_text.text()
-    assert "Estimating…" in dialog.run_text.text()
+    assert "Working out the time" in dialog.run_text.text()
     assert dialog.cancel_button.text() == "Cancel…" and dialog.cancel_button.isEnabled()
     with answer_with(cancel=False) as asked:
         dialog.cancel_button.click()

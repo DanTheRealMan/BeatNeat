@@ -242,9 +242,12 @@ def execute_outcome(result: Mapping[str, Any]) -> str:
             action = msg.DUP_PAST_RECOVERS
         elif targets == {"windows_recycle_bin"}:
             action = msg.DUP_PAST_RECYCLES
-    return " · ".join(
+    summary = " · ".join(
         (msg.DUP_PAST_RESTORES(n=restored), action(n=removed), msg.DUP_PAST_REPAIRS(n=repaired))
     )
+    if proposals := int(result.get("proposals_removed") or 0):
+        summary += " " + msg.DUP_REVIEW_AFTER(n=proposals)
+    return summary
 
 
 def confirmation(
@@ -312,6 +315,8 @@ def confirmation(
     if repaired:
         parts.append(msg.DUP_SWAP_REPAIRED(n=repaired))
     summary_text = scope(n=len(actionable), summary=", ".join(parts)) + ". " + msg.DUP_SWAP_FOLLOW()
+    if proposals := int(preview.get("proposals_removed") or 0):
+        summary_text += " " + msg.DUP_REVIEW_BEFORE(n=proposals)
     if from_originals:
         summary_text += " " + msg.DUP_SWAP_ORIGINALS(n=from_originals)
     if left_out:

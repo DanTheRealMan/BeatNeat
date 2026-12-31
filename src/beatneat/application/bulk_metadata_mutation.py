@@ -83,6 +83,7 @@ from beatneat.application.playlist_file_updates import (
     require_playlist_original,
     require_playlist_roots,
 )
+from beatneat.application.playlists_left import PlaylistLeft, playlists_left_sentences
 from beatneat.db.bulk_file_transaction_repository import (
     BulkFileEventType,
     BulkFileTransactionEvent,
@@ -464,7 +465,10 @@ def bind_bulk_playlist_updates(
     """Each playlist changes once, in the last member whose exact move it references (0.8.61:
     the search stops on ``cancelled`` and reports its folders to ``progress``; it uses the
     playlist index, ``search`` or the saved settings' choice). 0.8.64: the review's plain
-    notes are added to ``notes`` when it is given."""
+    notes are added to ``notes`` when it is given. 0.9.10: in a part of a longer Apply, only the
+    changes of its own songs (``apply_parts``)."""
+    from beatneat.application.apply_parts import part_playlists, too_many_lines
+
     moving = {
         member.manifest.source.path: index
         for index, member in enumerate(members)
@@ -487,6 +491,7 @@ def bind_bulk_playlist_updates(
         )
     except CompanionFileError as exc:
         raise MetadataMutationError(str(exc)) from exc
+    review = part_playlists(review, [member.manifest for member in members], session_factory)
     if notes is not None:
         notes.extend(review.notes)
     indexes = {_path_key(source): index for source, index in moving.items()}
@@ -500,23 +505,27 @@ def bind_bulk_playlist_updates(
         if len(owners) > 1:
             grouped.update(owners)
             dependencies.setdefault(final, set()).update(owners - {final})
-    updated = [
-        replace(
-            member,
-            manifest=bind_mutation_playlists(
-                member.manifest,
-                tuple(by_member.get(index, ())),
-                departures=tuple(
-                    CompanionFolderDeparture(
-                        members[prior].manifest.source, members[prior].manifest.target_path
-                    )
-                    for prior in sorted(dependencies.get(index, ()))
+    try:
+        updated = [
+            replace(
+                member,
+                manifest=bind_mutation_playlists(
+                    member.manifest,
+                    tuple(by_member.get(index, ())),
+                    departures=tuple(
+                        CompanionFolderDeparture(
+                            members[prior].manifest.source, members[prior].manifest.target_path
+                        )
+                        for prior in sorted(dependencies.get(index, ()))
+                    ),
+                    bulk_undo=index in grouped,
                 ),
-                bulk_undo=index in grouped,
-            ),
-        )
-        for index, member in enumerate(members)
-    ]
+            )
+            for index, member in enumerate(members)
+        ]
+    except ValueError as error:
+        full = too_many_lines(review, [member.manifest for member in members], session_factory)
+        raise full or error from error
     return updated, review.problems
 
 
@@ -664,6 +673,15 @@ class BulkMetadataUndoReceipt:
     parent_receipt: BulkMetadataMutationReceipt
     member_receipts: tuple[MetadataUndoReceipt, ...]
 
+    @property
+    def playlists_left(self) -> tuple[PlaylistLeft, ...]:
+        """0.9.10: the playlists that something else changed since. They stay as they are."""
+
+        left = {
+            each.path: each for undone in self.member_receipts for each in undone.playlists_left
+        }
+        return tuple(left.values())
+
 
 class BulkMetadataMutationExecutor:
     """Apply a batch or compensate every completed member in reverse order."""
@@ -690,6 +708,7 @@ class BulkMetadataMutationExecutor:
         album_review: bool = False,
         when_stopped: WhenStopped = "put_back",
         stop_requested: Callable[[], bool] | None = None,
+        operation_id: str | None = None,
     ) -> BulkMetadataMutationReceipt:
         """Write every member, or stop at the first one that cannot be finished.
 
@@ -738,9 +757,18 @@ class BulkMetadataMutationExecutor:
             raise BulkMetadataMutationError(str(exc)) from exc
         companion_plans = lyrics_companions or {}
         self._require_lyrics_companions(plan, companion_plans)
-        operation_id = uuid4().hex
+        run_part = operation_id is not None
+        operation_id = operation_id or uuid4().hex
         member_operation_ids = tuple(uuid4().hex for _member in plan.members)
         base = _base_payload(plan, member_operation_ids=member_operation_ids)
+        if run_part:
+            from beatneat.db.review_runs import remember_reviews
+
+            base["review_checkpoint"] = remember_reviews(
+                self._file_event_store.session_factory,
+                operation_id,
+                [item.manifest.source.path for item in plan.members],
+            )
         if album_review:
             base["album_review"] = True
         base["apply_authorized"] = True
@@ -1119,6 +1147,7 @@ class BulkMetadataMutationExecutor:
         # error was swallowed here and the batch closed "recovery required" with no word of
         # which put-back failed or why (production, 2026-12-06).
         put_back_failure: dict[str, object] | None = None
+        stay: dict[Path, PlaylistLeft] = {}  # 0.9.10: playlists that something else changed
 
         def plain(compensated: bool) -> str:
             return bulk_failure_message(
@@ -1179,6 +1208,7 @@ class BulkMetadataMutationExecutor:
                 if receipt.manifest.managed_values.lyrics is not None:
                     companions.require_parent_undone(receipt.operation_id)
                 self._project(undo_receipt.operation_id)
+                stay.update({each.path: each for each in undo_receipt.playlists_left})
                 # 0.8.62: the restored file keeps its approval (its Review state before the
                 # write), so the batch can be applied again; otherwise it is named.
                 approval_kept = self._restore_review_checkpoint(
@@ -1208,7 +1238,9 @@ class BulkMetadataMutationExecutor:
                 )
                 break
         terminal: BulkFileEventType = "RECOVERY_REQUIRED" if compensation_failed else "ROLLED_BACK"
-        message = plain(not compensation_failed)
+        message = (
+            f"{plain(not compensation_failed)} {playlists_left_sentences(stay.values())}".strip()
+        )
         self._record(
             operation_id,
             terminal,
@@ -1593,6 +1625,12 @@ class BulkMetadataMutationExecutor:
                 if can_restore_moved_apply(
                     self._event_store.session_factory, event.operation_id, receipt.member_receipts
                 ):
+                    return receipt
+            if exc.kind == "undo_backup_unavailable":
+                from beatneat.application.review_tag_history import can_go_back
+
+                receipt = self._receipt_from_event(event, verify_current_files=False)
+                if can_go_back(self._event_store.session_factory, receipt.member_receipts):
                     return receipt
             raise
 

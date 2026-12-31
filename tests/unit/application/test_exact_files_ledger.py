@@ -49,6 +49,10 @@ EXCEPTIONS = {
         1,
         "Private encoder output before publication.",
     ),
+    ("lossless_conversion", "conversions_to_settle", "occurred.replace(tzinfo=UTC)"): (
+        1,
+        "A time of day, not a file.",
+    ),
     **{
         (module, "send2trash", "recycle(path)"): (
             1,

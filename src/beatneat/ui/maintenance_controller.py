@@ -23,6 +23,7 @@ database backup or restore can be cancelled before its copy is published.
 
 from __future__ import annotations
 
+import errno
 import shutil
 import time
 from collections.abc import Callable
@@ -31,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from PySide6.QtCore import Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QLineEdit, QMessageBox
 
@@ -88,6 +89,7 @@ from beatneat.providers.credentials import (
     keyring_target,
     store_keyring_secret,
 )
+from beatneat.ui import messages_pages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.acoustid_link_dialog import (
     CONNECT_ACOUSTID_ACCOUNT,
@@ -97,6 +99,7 @@ from beatneat.ui.acoustid_link_dialog import (
 )
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_credentials import CredentialStatusLabel, writable_reference
 from beatneat.ui.shell_banners import BannerAction
@@ -150,6 +153,27 @@ class _MaintenanceFailure:
     detail: str
     recorded: bool
     update: ManualCheckFailure | None = None
+
+
+def _backup_problem(destination: Path, error: Exception) -> str:
+    """Keep the chosen folder and a safe reason even when the copy service wrapped the error."""
+    cause = error.__cause__ or error
+    if isinstance(cause, PermissionError):
+        reason = words.BACKUP_DENIED()
+    elif isinstance(cause, OSError) and cause.errno == errno.ENOSPC:
+        reason = words.BACKUP_SPACE()
+    elif isinstance(cause, (NotADirectoryError, FileNotFoundError)):
+        reason = words.BACKUP_MISSING()
+    elif isinstance(error, DatabaseMaintenanceError):
+        reason = safe_status_error(str(error))
+    else:
+        reason = words.BACKUP_CHECK()
+    home = Path.home()
+    return words.BACKUP_FOLDER(
+        folder=str(destination.parent),
+        reason=reason,
+        other=str(home / "Documents" if home == destination.parent else home),
+    )
 
 
 class MaintenanceController(JobController):
@@ -871,7 +895,7 @@ class MaintenanceController(JobController):
         if service is None or not copies or reason:
             self._window.status_label.setText(reason or "No unused restore copies are available.")
             return
-        dialog = QMessageBox(self._window)
+        dialog = show_notice("box", self._window)
         dialog.setWindowTitle("Recycle unused restore copies?")
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         selection = (
@@ -932,17 +956,24 @@ class MaintenanceController(JobController):
         self._window.settings_controls.database_maintenance_status.setText(
             f"Checking the backup destination · {destination}"
         )
-        self._backup_check.start(
-            "backup_destination", lambda _progress: service.check_backup_destination(destination)
-        )
+
+        def check(_progress: object) -> BackupDestination | _MaintenanceFailure:
+            try:
+                return service.check_backup_destination(destination)
+            except (DatabaseMaintenanceError, OSError) as exc:
+                return _MaintenanceFailure(_backup_problem(destination, exc), False)
+
+        self._backup_check.start("backup_destination", check)
         self.refresh_busy_controls()
 
     @Slot(str, str)
     def _backup_destination_failed(self, _phase: str, message: str) -> None:
+        destination = self._backup_destination
         self._backup_destination = None
-        self._window.settings_controls.database_maintenance_status.setText(
-            safe_status_error(message)
-        )
+        if destination is not None:
+            message = _backup_problem(destination, RuntimeError())
+            self._window.settings_controls.database_maintenance_status.setText(message)
+            self._window._show_operation_warning(words.BACKUP_FAILED(), message)
         self.refresh_busy_controls()
 
     @Slot(str, object)
@@ -950,14 +981,19 @@ class MaintenanceController(JobController):
         destination, self._backup_destination = self._backup_destination, None
         service = self._window._database_maintenance
         self.refresh_busy_controls()
+        if isinstance(result, _MaintenanceFailure):
+            self._window.settings_controls.database_maintenance_status.setText(result.detail)
+            self._window._show_operation_warning(words.BACKUP_FAILED(), result.detail)
+            return
         if destination is None or service is None or not isinstance(result, BackupDestination):
             return
         if self._database_maintenance_blocked(restore=False):
             return
         if result.available_bytes < result.required_bytes:
-            message = (
-                f"The backup needs {format_bytes(result.required_bytes)}. The destination has "
-                f"{format_bytes(result.available_bytes)} free. Choose a folder with more room."
+            message = words.BACKUP_LOW_SPACE(
+                folder=str(destination.parent),
+                needed=format_bytes(result.required_bytes),
+                free=format_bytes(result.available_bytes),
             )
             self._window.settings_controls.database_maintenance_status.setText(message)
             self._window._show_operation_warning("Backup destination has too little space", message)
@@ -972,7 +1008,8 @@ class MaintenanceController(JobController):
             warnings.append(f"The verified copy will replace the existing file at {destination}.")
         if (
             warnings
-            and QMessageBox.question(
+            and show_notice(
+                "question",
                 self._window,
                 "Create the database backup?",
                 "\n\n".join(warnings),
@@ -1043,7 +1080,8 @@ class MaintenanceController(JobController):
         )
         if not selected:
             return
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self._window,
             "Schedule verified database restore?",
             "The selected backup will be copied and validated now. On the next launch, "
@@ -1107,7 +1145,8 @@ class MaintenanceController(JobController):
         store = self._window._crash_report_store
         if store is None:
             return
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self._window,
             "Clear local crash report?",
             "Remove the privacy-filtered local crash report? This does not change the database, "
@@ -1369,6 +1408,9 @@ class MaintenanceController(JobController):
         if self._window._verified_update_url is not None:
             QDesktopServices.openUrl(QUrl(self._window._verified_update_url))
 
+    def is_testing_plex(self) -> bool:
+        return self._maintenance_action == "plex"
+
     def start_maintenance(
         self,
         action: MaintenanceAction,
@@ -1429,6 +1471,19 @@ class MaintenanceController(JobController):
         self._window.settings_controls.check_updates_button.setEnabled(False)
         if action != "cache_prune":
             status_widget.setText(status)
+            # The timer belongs to this job, and stops before a result can
+            # replace the last stage. It never advances a worker's position.
+            pulse = QTimer(self.job.thread)
+            pulse.setInterval(1_000)
+
+            def show_time() -> None:
+                if self._maintenance_action == action and self.maintenance_detail:
+                    status_widget.setText(f"{self.maintenance_detail} · {self.job.line()}")
+
+            pulse.timeout.connect(show_time)
+            self.job.worker.finished.connect(pulse.stop)
+            self.job.worker.failed.connect(pulse.stop)
+            pulse.start()
         self.refresh_busy_controls()
         thread_lifetime.start_worker(self.job.thread, self.job.worker)
         if action == "backup":
@@ -1462,7 +1517,11 @@ class MaintenanceController(JobController):
                 activity.record("CANCELLED", str(exc))
                 return exc
             except Exception as exc:
-                detail = self._maintenance_failure_detail(action, exc)
+                detail = (
+                    _backup_problem(destination, exc)
+                    if action == "backup" and destination is not None
+                    else self._maintenance_failure_detail(action, exc)
+                )
                 # MaintenanceWorker's default reports the exception type only. This result carries
                 # the safe explanation without passing arbitrary worker exception text to the UI.
                 return _MaintenanceFailure(detail, activity.record("FAILED", detail))
@@ -1595,6 +1654,9 @@ class MaintenanceController(JobController):
                 elapsed_seconds=time.monotonic() - self.job.started_at,
             )
         elif isinstance(result, dict) and result.get("kind") == "plex":
+            self._window.plex_sync_controller.end_discovery()
+            if self._window.plex_sync_controller.discovery_cancelled:
+                return
             self._window._plex_verified_configuration = None
             status = result.get("status")
             libraries = result.get("libraries")
@@ -1643,7 +1705,11 @@ class MaintenanceController(JobController):
                     tuple[str, str, str, str, str], verified_configuration
                 )
                 authentication = "secure token verified"
-                completion = " · save these settings to enable Sync Plex"
+                completion = (
+                    " · Sync to Plex can run"
+                    if self._window.plex_sync_controller.remember_verification()
+                    else " · save these settings to enable Sync to Plex"
+                )
             else:
                 authentication = "token required"
                 completion = " · store a valid token and test again"
@@ -1667,9 +1733,14 @@ class MaintenanceController(JobController):
             self._window.settings_controls.update_check_status.setToolTip(error_kind)
             self._window._update_scheduler.reschedule()
         elif self._maintenance_action == "plex":
+            from beatneat.ui.plex_sync_controller import discovery_problem
+
+            self._window.plex_sync_controller.end_discovery()
+            if self._window.plex_sync_controller.discovery_cancelled:
+                return
             self._window.plex_sync_controller.invalidate_plex_verification(persist=True)
             self._window.settings_controls.plex_connection_status.setText(
-                "Plex connection failed · check the server address, token, and local access"
+                discovery_problem(error_kind)
             )
             self._window.settings_controls.plex_connection_status.setToolTip(error_kind)
             self._window.settings_controls.plex_connection_status.setProperty("tone", "danger")
@@ -1678,7 +1749,7 @@ class MaintenanceController(JobController):
 
     def _show_maintenance_failure(self, detail: str, *, recorded: bool = False) -> None:
         title = {
-            "backup": "Database backup failed",
+            "backup": words.BACKUP_FAILED(),
             "restore": "Database restore could not be scheduled",
             "cache_prune": "Cache cleanup incomplete",
             "crash_export": "Crash report could not be exported",

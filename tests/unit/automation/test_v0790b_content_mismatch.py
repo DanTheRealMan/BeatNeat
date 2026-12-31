@@ -63,6 +63,37 @@ def _aac(path: Path, *, title: str = "Souled Out", artist: str = "Souled") -> Pa
     return path
 
 
+def test_correct_wave_names_are_not_their_own_rename_targets(tmp_path: Path) -> None:
+    for name in ("One.wav", "Two.WAV", "Three.wave", "Four.mp3"):
+        path = tmp_path / name
+        path.write_bytes(b"RIFF\x04\x00\x00\x00WAVE")
+        assert sniff_container(path) == "wav"
+        mismatch = content_mismatch(path)
+        if name.endswith(".mp3"):
+            assert mismatch is not None and mismatch.suggested_suffix == ".wav"
+        else:
+            assert mismatch is None
+
+
+def test_an_unreadable_target_folder_blocks_renaming_without_claiming_a_collision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.automation import content_mismatch_operations as names
+
+    if names.os.name != "nt":
+        pytest.skip("Only Windows checks alternate spellings in the parent folder")
+    source = tmp_path / "One.webm"
+
+    def denied(_parent: Path) -> None:
+        raise PermissionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(names.os, "scandir", denied)
+        item = names._mka_entry(str(source))
+        assert names.name_taken(source.with_suffix(".mka"))
+    assert item["suggested_path_unchecked"] and "next_step" not in item
+
+
 def test_the_first_bytes_name_the_container(tmp_path: Path) -> None:
     mp4 = tmp_path / "Souled - Out.mp3"
     mp4.write_bytes(aac_mp4_bytes())

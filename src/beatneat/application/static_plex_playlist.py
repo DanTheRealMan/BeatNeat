@@ -3,32 +3,21 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal
 
 from beatneat.application.plex_integration import (
     PLAYLIST_APPEND_PAGE,
+    PlexClient,
     PlexIntegrationError,
     PlexPlaylistItem,
 )
+from beatneat.application.plex_playlist_writer import RecordedEntries, append_verified, identities
 
 MAX_STATIC_PLAYLIST_ITEMS = 500
 MAX_NEW_PLAYLIST_ITEMS = 10_000
-
-
-class PlaylistItemsClient(Protocol):
-    def list_playlist_items(self, playlist_rating_key: str) -> tuple[PlexPlaylistItem, ...]: ...
-
-    def add_playlist_item(
-        self, playlist_rating_key: str, rating_key: str, *, machine_identifier: str
-    ) -> None: ...
-
-    def remove_playlist_item(self, playlist_rating_key: str, playlist_item_id: int) -> None: ...
-
-    def move_playlist_item(
-        self, playlist_rating_key: str, playlist_item_id: int, *, after_item_id: int | None
-    ) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,71 +37,77 @@ class PlaylistEdit:
             return False
         if len({row.playlist_item_id for row in current}) != len(current):
             return False
-        old_ids = {entry.playlist_item_id for entry in self.before}
-        return all(
-            item.rating_key == expected and item.playlist_item_id not in old_ids
-            if isinstance(expected, str)
-            else item == expected
-            for item, expected in zip(current, self.expected, strict=True)
-        )
+        return self.kind != "add" and current == self.expected
 
 
-def validate_playlist_order(rating_keys: tuple[str, ...], *, new_list: bool = False) -> None:
+class RepeatedPlaylistTracks(ValueError):
+    """Plex's ordinary add-by-track operation cannot guarantee a second copy."""
+
+    def __init__(self, keys: tuple[str, ...]) -> None:
+        counts = Counter(keys)
+        self.songs = sum(n > 1 for n in counts.values())
+        self.extras = len(keys) - len(counts)
+        super().__init__("Plex playlists with repeated tracks cannot be safely reconstructed.")
+
+
+def validate_playlist_order(
+    rating_keys: tuple[str, ...], *, new_list: bool = False, recipe: bool = False
+) -> None:
     """Refuse lists Plex cannot be safely read back and reconstructed from identifiers."""
-    maximum = MAX_NEW_PLAYLIST_ITEMS if new_list else MAX_STATIC_PLAYLIST_ITEMS
+    maximum = (
+        1_000_000 if recipe else MAX_NEW_PLAYLIST_ITEMS if new_list else MAX_STATIC_PLAYLIST_ITEMS
+    )
     if len(rating_keys) > maximum:
         raise ValueError(f"A playlist can have at most {maximum} tracks here.")
     if any(re.fullmatch(r"[1-9][0-9]{0,19}", key) is None for key in rating_keys):
         raise ValueError("A playlist track must have an exact numeric Plex rating key.")
     if len(set(rating_keys)) != len(rating_keys):
-        raise ValueError("Plex playlists with repeated tracks cannot be safely reconstructed.")
+        raise RepeatedPlaylistTracks(rating_keys)
 
 
 def edit_static_playlist(
-    client: PlaylistItemsClient,
+    client: PlexClient,
     playlist_key: str,
     machine_identifier: str,
     before: tuple[PlexPlaylistItem, ...],
     target: tuple[str, ...],
     record_intent: Callable[[PlaylistEdit], None],
     *,
-    append_page: Callable[[tuple[str, ...]], None] | None = None,
-    read_page: Callable[[int, int], tuple[PlexPlaylistItem, ...]] | None = None,
-    observed: Callable[[PlaylistEdit, tuple[PlexPlaylistItem, ...]], None] | None = None,
+    pages: bool = False,
+    observed: Callable[[PlaylistEdit, tuple[PlexPlaylistItem, ...]], None],
 ) -> tuple[PlexPlaylistItem, ...]:
     """Apply one verified command at a time, preserving the identity of retained entries."""
     validate_playlist_order(tuple(entry.rating_key for entry in before))
-    if append_page is not None and before:
+    if pages and before:
         raise ValueError("Only a new, empty playlist can receive pages.")
-    validate_playlist_order(target, new_list=append_page is not None)
+    validate_playlist_order(target, new_list=pages)
     if client.list_playlist_items(playlist_key) != before:
         raise PlexIntegrationError("The playlist changed. Preview its current contents again.")
 
     def perform(edit: PlaylistEdit) -> tuple[PlexPlaylistItem, ...]:
         record_intent(edit)
+        if edit.kind == "add":
+            return append_verified(
+                client,
+                playlist_key,
+                machine_identifier,
+                identities(edit.before),
+                edit.page or (edit.rating_key,),
+                lambda rows: observed(edit, rows),
+                page=pages,
+            )
+        recorded = RecordedEntries(identities(edit.before))
         error: PlexIntegrationError | None = None
         try:
-            if edit.page and append_page is not None:
-                append_page(edit.page)
-            elif edit.kind == "add":
-                client.add_playlist_item(
-                    playlist_key, edit.rating_key, machine_identifier=machine_identifier
-                )
-            elif edit.kind == "remove" and edit.entry_id is not None:
-                client.remove_playlist_item(playlist_key, edit.entry_id)
+            if edit.kind == "remove" and edit.entry_id is not None:
+                recorded.remove(client, playlist_key, edit.entry_id)
             elif edit.kind == "move" and edit.entry_id is not None:
-                client.move_playlist_item(playlist_key, edit.entry_id, after_item_id=edit.after_id)
+                recorded.move(client, playlist_key, edit.entry_id, edit.after_id)
             else:
                 raise ValueError("The playlist edit has no entry identity.")
         except PlexIntegrationError as exc:
             error = exc
-        rows = (
-            edit.before + read_page(len(edit.before), len(edit.page))
-            if edit.page and read_page is not None
-            else client.list_playlist_items(playlist_key)
-        )
-        if observed is not None:
-            observed(edit, rows)
+        rows = client.list_playlist_items(playlist_key)
         if edit.matches_after(rows):
             return rows
         if error is not None and rows == edit.before:
@@ -122,11 +117,11 @@ def edit_static_playlist(
         ) from error
 
     current = before
-    if append_page is not None:
+    if pages:
         for start in range(0, len(target), PLAYLIST_APPEND_PAGE):
             page = target[start : start + PLAYLIST_APPEND_PAGE]
             current = perform(PlaylistEdit("add", current, (*current, *page), page[0], page=page))
-        if read_page is not None:
+        if current:
             actual = client.list_playlist_items(playlist_key)
             if len(actual) != len(current) or any(
                 (a.playlist_item_id, a.rating_key) != (b.playlist_item_id, b.rating_key)

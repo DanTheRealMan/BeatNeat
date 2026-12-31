@@ -32,6 +32,7 @@ from beatneat.application.release_policy import (
     ONLY_LATER_ALBUMS_MARKER,
     ORIGINAL_ALBUM_VERIFICATION_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
     PRECISION_GUARDS_POLICY_MARKER,
     RELEASE_RULES_POLICY_MARKER,
     SOUNDTRACK_STAGE_UNVERIFIED_MARKER,
@@ -108,6 +109,7 @@ def _candidate(summary: str = _PROVEN, **changes: object) -> Any:
         SOUNDTRACK_STAGE_UNVERIFIED_MARKER,
         ONLY_LATER_ALBUMS_MARKER,
         OTHER_ACT_RECORDING_MARKER,
+        OTHER_SONG_RECORDING_MARKER,
         FLAGGED_RELEASE_ALTERNATIVE_MARKER,
     ],
 )
@@ -401,7 +403,78 @@ def test_full_auto_keeps_no_empty_album(service: AutomationService) -> None:
     assert service.approve(_path(service), candidate_id, decision_origin="full_auto")["approved"]
 
 
+@pytest.mark.parametrize("other", [True, False])
+def test_artist_identity_drives_api_bulk_and_full_auto(
+    service: AutomationService, other: bool
+) -> None:
+    from tests.unit.application.test_v0777_release_rules import (
+        _inventory,
+        _opened,
+        _proposal,
+        _recording,
+    )
+
+    from beatneat.application.deep_research_service import _with_other_act_recordings
+    from beatneat.application.release_policy import AlbumChoicePolicy
+    from beatneat.db.identification_repository import IdentificationWorkRepository
+
+    artist = "Silver Arch"
+    title = "Ripples"
+    with service.session_factory.begin() as session:
+        record = session.scalar(select(InventoryRecordModel))
+        assert record is not None
+        record.artist = "Moon Bridge"
+        record.title = title
+    recording = _recording(1, title, artist)
+    proposal = _proposal(
+        "On the Shore",
+        "2012",
+        summary=_PROVEN,
+        title=title,
+        artist=artist,
+        recording=recording.recording_id,
+    )
+    identity = recording.artist_identities[0]
+    with service.session_factory.begin() as session:
+        repository = IdentificationWorkRepository(session)
+        repository.store_artist_alias_names(
+            provider="musicbrainz",
+            artist_id="other" if other else identity.artist_id,
+            names=["Moon Bridge"],
+            retrieved_at=datetime.now(UTC),
+        )
+        [(_, _, judged)] = _with_other_act_recordings(
+            _inventory("Moon Bridge", title),
+            [(1.0, 0, proposal)],
+            frozenset(),
+            AlbumChoicePolicy(),
+            recordings=[_opened(recording)],
+            artist_id=lambda name: repository.provider_artist_id_for_name(
+                provider="musicbrainz", alias=name
+            ),
+        )
+    candidate_id = _set(
+        service, artist=artist, title=title, query_summary=judged.query_summary, why_json=None
+    )
+    with TestClient(create_api_app(service, api_token=TOKEN)) as client:
+        response = client.get("/v1/review", headers=HEADERS)
+        assert response.status_code == 200
+        [item] = response.json()["items"]
+        assert bool(item["approval_warnings"]) is other
+    preview = service.invoke("review.approve_all.preview", {})
+    assert preview["proposal_count"] == int(not other)
+    if other:
+        assert _refused(service, candidate_id)["approval_warnings"] == item["approval_warnings"]
+    else:
+        assert service.approve(_path(service), candidate_id, decision_origin="full_auto")[
+            "approved"
+        ]
+
+
 def test_full_auto_approves_no_other_acts_or_versions_recording(service: AutomationService) -> None:
+    candidate_id = _set(service, query_summary=_marked(OTHER_SONG_RECORDING_MARKER))
+    assert _refused(service, candidate_id) == {"reason": "proposal_names_another_act"}
+
     candidate_id = _set(service, query_summary=_marked(OTHER_ACT_RECORDING_MARKER))
     assert _refused(service, candidate_id) == {"reason": "proposal_names_another_act"}
 

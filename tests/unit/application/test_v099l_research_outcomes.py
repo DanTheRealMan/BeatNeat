@@ -450,3 +450,15 @@ def test_a_track_beatneat_renamed_since_is_still_the_same_track(
     assert set(scope.ready) == {new, other} and scope.gone == ()
     assert scope.moved == ((old, new),)
     assert read_scope(factory, (old, new)).ready == (new,)  # once
+
+
+def test_count_stops_before_reading_more_songs(factory: SessionFactory, tmp_path: Path) -> None:
+    song = _track(factory, tmp_path / "one.mp3")
+
+    def stop(done: int) -> None:
+        raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        read_scope(factory, (song,), progress=stop)
+    with pytest.raises(InterruptedError):
+        read_filtered_scope(factory, InventoryFilter(), progress=stop)

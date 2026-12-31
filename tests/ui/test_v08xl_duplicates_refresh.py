@@ -24,6 +24,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QApplication, QBoxLayout, QMessageBox, QWidget
 from tests.ui.lazy_pages import build_page
+from tests.ui.look_alikes_pages import check_look_alikes
 
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
@@ -39,7 +40,6 @@ from beatneat.ui.duplicates_presenter import (
     byte_check_text,
     group_view,
     plex_words,
-    ranking_reason,
     summary_text,
     tags_text,
 )
@@ -138,14 +138,24 @@ def _group() -> dict[str, Any]:
         "status": "copies",
         "proof_kind": "identical_audio",
         "members": [
-            _member(KEPT, kept=True),
+            _member(KEPT, kept=True, folder_fit="artist_album", decided_by="folder_fit"),
             _member(
                 COMPILATION,
                 kept=False,
                 album="Summer Drive Hits Vol. 3",
                 album_artist="Various Artists",
+                deciding_stage="folder_fit",
+                successor_path=KEPT,
             ),
-            _member(DOWNLOAD, kept=False, bitrate_kbps=64, album=None, album_artist=None),
+            _member(
+                DOWNLOAD,
+                kept=False,
+                bitrate_kbps=64,
+                album=None,
+                album_artist=None,
+                deciding_stage="folder_fit",
+                successor_path=KEPT,
+            ),
         ],
         "kept_path": KEPT,
         "kept_by": "ranking",
@@ -376,9 +386,9 @@ def test_the_comparison_names_each_copy_in_plain_words() -> None:
     assert compilation.tags == "complete · compilation album"
     assert download.tags == "complete" or download.tags == "title and artist only"
     assert compilation.removable and not kept.removable
-    # The ranking's sentence names no setting key.
-    assert "duplicate_copies" not in view.why and "folder that fits its tags" in view.why
-    assert ranking_reason({"kept_by": "you"}) == "You chose this copy."
+    assert view.why.title == "Why this copy is kept"
+    assert view.why.reason(KEPT) == "It's in the folder of its own album."
+    assert kept.reason == view.why.reason(KEPT)
     assert summary_text([_group()]) == ("1 group · 9.4 MB could be freed")
     assert tags_text({"title": "x", "artist": "y", "tag_status": "written"}) == (
         "title and artist only · reviewed"
@@ -469,7 +479,7 @@ def test_duplicates_lists_groups_and_compares_the_selected_copies(
     assert comparison.cards[1].copy.plex_difference == "3 plays carry to the kept copy"
     assert comparison.remove_button.text() == "Remove 2 copies…"
     assert comparison.remove_button.property("kind") == "remove"
-    assert "folder that fits its tags" in comparison.why_label.text()
+    assert comparison.why.kept_rows[0].reason.words() == "It's in the folder of its own album."
     audit = next(options for name, options in service.calls if name == "audit")
     assert audit["statuses"] == ["copies"]
 
@@ -495,6 +505,43 @@ def test_sorting_a_duplicate_page_preserves_the_current_group(window: MainWindow
     assert workspace.selected_group_id() == large["group_id"]
 
 
+def test_toast_uses_same_checked_recovery_preview_as_activity(
+    window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _drive(window, qtbot, [_group()])
+    started = []
+    monkeypatch.setattr(
+        window.library_delete_controller,
+        "undo_library_removal",
+        lambda ids, *, duplicate_copies: started.append((ids, duplicate_copies)),
+    )
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.No)
+    operation = "b" * 32
+    window.duplicates_controller._removed(
+        "one",
+        {
+            "run_id": RUN_ID,
+            "files_removed": 1,
+            "groups": [
+                {
+                    "removed": [
+                        {
+                            "path": DOWNLOAD,
+                            "operation_id": operation,
+                            "destination": "managed_recovery",
+                        }
+                    ]
+                }
+            ],
+        },
+    )
+    toast = window.shell.toast_host.toasts[-1]
+    assert toast.message.undo
+    toast.message.undo()
+    assert started == [((operation,), True)]
+    assert not any(call[0] == "restore" for call in service.calls)
+
+
 def test_remove_asks_once_then_removes_and_undo_restores(
     window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -516,6 +563,7 @@ def test_remove_asks_once_then_removes_and_undo_restores(
     assert window.duplicates_workspace.group_model.rowCount() == 0
     toast = window.shell.toast_host.toasts[-1]
     assert "Removed 2 duplicate copies" in toast.message.title
+    assert Path(DOWNLOAD).name in toast.message.detail
     assert toast.message.undo is not None
 
     toast.message.undo()
@@ -587,7 +635,8 @@ def test_keep_a_different_copy_previews_and_removes_with_the_choice(
         qtbot, lambda: any(call[0] == "preview" and call[1].get("keep") for call in service.calls)
     )
     _settle(qtbot, lambda: not window.duplicates_controller.busy())
-    assert comparison.why_label.text() == "You chose this copy."
+    chosen = comparison.why.kept_rows[0]
+    assert (chosen.badge.words(), chosen.reason.words()) == ("Your choice", "You chose this copy.")
     preview = [
         options for name, options in service.calls if name == "preview" and options.get("keep")
     ][-1]
@@ -755,38 +804,37 @@ def test_replacing_a_page_selects_and_renders_its_choice_once(window: MainWindow
 def test_saved_copies_open_without_sorting_hidden_fingerprint_results(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from beatneat.ui import look_alikes_controller
+    from beatneat.application.duplicate_service import DuplicateAnalysisService
 
-    def read_look_alikes(*_args: Any, **_kwargs: Any) -> tuple[int, tuple]:
+    def read(*_args: Any, **_kwargs: Any) -> tuple[Any, ...]:
         pytest.fail("The hidden fingerprint tool must not read its results.")
 
-    monkeypatch.setattr(look_alikes_controller, "read_look_alikes", read_look_alikes)
-    window.look_alikes_controller._sort_duplicate_groups(3, False)
+    monkeypatch.setattr(DuplicateAnalysisService, "list_look_alikes", read)
+    monkeypatch.setattr(DuplicateAnalysisService, "read_look_alikes", read)
+    window.look_alikes_controller.library_changed()
+    window.look_alikes_controller.refresh_page()
+    assert window.look_alikes_controller.page is None
 
 
 def test_the_look_alikes_view_and_its_tools_stay_reachable(window: MainWindow, qtbot: Any) -> None:
     workspace = window.duplicates_workspace
     action = workspace.more_menu.findChild(QAction, "duplicatesLookAlikesAction")
     assert action is not None
+    # Back returns to the page the tool was opened from.
+    window.navigation.setCurrentRow(Workspace.DUPLICATES)
     action.trigger()
     assert window.workspace_stack.currentIndex() == Workspace.TOOLS
-    assert window.tools_workspace.pages.currentWidget() is workspace.look_alikes_scroll
-    assert workspace.look_alikes.steps.names == (
-        "Audit",
-        "Review results",
-        "Preview",
-        "Apply",
-        "Undo if needed",
-    )
+    page = window.look_alikes_controller.page
+    assert page is not None and window.tools_workspace.pages.currentWidget() is page
     for button in (
-        window.look_alikes_controller.auto_deduplicate_button,
-        window.look_alikes_controller.auto_deduplicate_all_button,
-        window.look_alikes_controller.recycle_duplicate_member_button,
-        window.look_alikes_controller.undo_duplicate_recovery_button,
-        window.look_alikes_controller.verify_exact_duplicates_button,
+        page.summary.check_button,
+        page.bar.all_button,
+        page.bar.apply_button,
+        page.bar.undo_button,
+        page.group.bytes_button,
     ):
         assert button.window() is window
-    workspace.look_alikes.back_requested.emit()
+    page.header.back_button.click()
     assert window.workspace_stack.currentWidget() is workspace
     tool = next(
         a for a in workspace.more_menu.actions() if a.objectName() == "duplicatesBrokenAlbumsAction"
@@ -859,7 +907,12 @@ def test_a_chosen_copy_keeps_the_other_format_classs_kept_copy(
 ) -> None:
     service = _drive(window, qtbot, [_two_class_group()])
     comparison = window.duplicates_workspace.comparison
-    assert [card.copy.tag for card in comparison.cards] == [KEEP_RANKED, KEEP_ALSO, REMOVE, REMOVE]
+    assert [card.copy.tag for card in comparison.cards] == [
+        "Check by ear",
+        "Check by ear",
+        REMOVE,
+        REMOVE,
+    ]
     actions = [
         a for a in comparison.keep_menu.actions() if a.objectName() == "duplicatesKeepCopyAction"
     ]
@@ -884,16 +937,9 @@ def test_a_chosen_copy_keeps_the_other_format_classs_kept_copy(
     _settle(qtbot, lambda: not window.duplicates_controller.busy())
     tags = {card.copy.path: card.copy.tag for card in comparison.cards}
     assert tags[MP3_KEPT] == KEEP_ALSO and tags[FLAC_KEPT] == REMOVE
-    assert comparison.why_label.text() == (
-        "You chose this copy; 01 - Afterglow.mp3 is kept as the best MP3 copy."
-    )
+    shown = {row.copy.path: row.badge.words() for row in comparison.why.kept_rows}
+    assert shown == {FLAC_OTHER: "Your choice", MP3_KEPT: "Check by ear"}
     assert comparison.remove_button.text() == "Remove 2 copies…"
-
-
-def test_the_why_of_a_choice_names_the_other_classs_kept_copy() -> None:
-    sentence = "You chose this copy; Love Shack.mp3 is kept as the best MP3 copy."
-    assert ranking_reason({"kept_by": "you", "kept_because": sentence}) == sentence
-    assert ranking_reason({"kept_by": "you", "kept_because": ""}) == "You chose this copy."
 
 
 def test_the_rail_counts_the_groups_duplicates_lists(
@@ -909,7 +955,8 @@ def test_the_rail_counts_the_groups_duplicates_lists(
     assert overlay.count == 2
     assert workspace.summary_label.text().startswith("2 groups")
     # The fingerprint look-alikes no longer set the rail's number.
-    window.look_alikes_controller._reload_duplicate_groups()
+    check_look_alikes(window)
+    window.navigation.setCurrentRow(Workspace.DUPLICATES)
     assert overlay.count == 2
 
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
@@ -1038,10 +1085,10 @@ def test_opening_duplicates_compares_nothing_until_asked(window: MainWindow, qtb
     assert workspace.copies_pages.currentWidget() is workspace.empty_state
     # 0.8.12: true for the first comparison (it checks the files) and for the next ones.
     assert "first comparison can take several minutes" in workspace.empty_text.text()
-    assert "comparing again is faster" in workspace.empty_text.text()
+    assert "comparing again is faster" in workspace.empty_text.text().lower()
     assert workspace.compare_button.text() == "Compare copies"
     assert workspace.compare_again_button.text() == "Compare copies"
-    assert workspace.status_label.text() == "Not compared yet in this session."
+    assert "this session" not in workspace.status_label.text()
     assert rail.count == 0
     assert controller.compared_at is None
 
@@ -1215,7 +1262,7 @@ def test_pattern_rail_filters_a_saved_comparison(window: MainWindow, qtbot: Any)
         qtbot,
         lambda: any(
             call == "audit"
-            and options.get("subsets") == ("skipped",)
+            and options.get("subsets") == ("skipped", "removable")
             and options.get("skipped_groups") == (group["group_id"],)
             for call, options in service.calls
         ),
@@ -1240,7 +1287,9 @@ def test_step_through_collects_a_choice_until_exact_preview(window: MainWindow, 
 
     workspace.step_apply.click()
     _settle(qtbot, lambda: bool(confirmations))
-    assert confirmations[0].scope == "1 decision"
+    assert confirmations[0].scope == (
+        f"1 decision · 2 files · {Path(COMPILATION).name}, {Path(DOWNLOAD).name}"
+    )
     assert not any(action == "execute" for action, _ in service.calls)
 
     controller.step_action("undo")

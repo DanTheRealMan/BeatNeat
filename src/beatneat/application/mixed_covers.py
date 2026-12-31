@@ -36,7 +36,6 @@ owner (album artist, else artist), compared without case.
   size (``albums_small_cover_min_pixels``): Find a better cover is offered instead.
 * ``nothing_to_write``: no odd track can be offered (their tags do not read, or their facts are
   not current).
-* ``too_many``: more odd tracks than one write takes (``MAX_TRACKS_PER_ALBUM``).
 * ``choice_mismatch``: the picture chosen for the album is not (any more) one of its candidates.
 
 **The main picture.** The album's covered tracks are grouped as the Mixed covers rule groups them
@@ -94,10 +93,6 @@ DEFAULT_TIES: Final[TieChoice] = "ask"
 DEFAULT_MAIN_COVER: Final[MainCoverRule] = "most_tracks"
 DEFAULT_COMPILATIONS: Final[CompilationChoice] = "leave"
 DEFAULT_SMALL_COVER_MIN_PIXELS: Final = 300
-# The cover write's album bound (the Albums view's Write a cover takes 500 files at a time).
-MAX_TRACKS_PER_ALBUM: Final = 500
-# Albums one preview (and so one write confirmation) takes.
-MAX_ALBUMS: Final = 500
 
 SKIP_REASONS: Final[tuple[str, ...]] = (
     "compilation",
@@ -108,7 +103,6 @@ SKIP_REASONS: Final[tuple[str, ...]] = (
     "no_main_in_folder",
     "small",
     "nothing_to_write",
-    "too_many",
     "choice_mismatch",
 )
 ODD_REASONS: Final[tuple[str, ...]] = ("different_picture", "no_picture", "unreadable_picture")
@@ -702,16 +696,6 @@ def plan_album(
                     "cover facts are not current (Read cover facts)."
                 ),
             )
-        if len(odd) > MAX_TRACKS_PER_ALBUM:
-            return replace(
-                base,
-                main=main,
-                skipped="too_many",
-                detail=(
-                    f"{_plural(len(odd), 'track')} would change, more than the "
-                    f"{MAX_TRACKS_PER_ALBUM} one cover write takes."
-                ),
-            )
         return replace(base, main=main, odd=tuple(odd))
 
     def chosen_group(options: Sequence[int]) -> int | None:
@@ -866,8 +850,6 @@ __all__ = [
     "DEFAULT_MAIN_COVER",
     "DEFAULT_TIES",
     "MAIN_COVER_RULES",
-    "MAX_ALBUMS",
-    "MAX_TRACKS_PER_ALBUM",
     "ODD_REASONS",
     "PROTECTIONS",
     "PROTECTION_WORDS",

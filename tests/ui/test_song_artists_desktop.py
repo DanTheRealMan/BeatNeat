@@ -26,6 +26,7 @@ from beatneat.ui.full_auto_controller import FullAutoController
 from beatneat.ui.release_fill_dialog import ReleaseFillDialog
 from beatneat.ui.review_album_dialog import _confirmation
 from beatneat.ui.review_items import apply_change_rows, managed_field_pairs
+from beatneat.ui.review_messages import APPLY_HISTORY_UNDO
 from beatneat.ui.server_review_apply import _review_confirmation
 
 NAMES = ("Lark & Lantern", "Æther {Name}")
@@ -149,8 +150,9 @@ def test_review_server_and_album_show_exact_artists_and_reason(tmp_path, languag
                 assert "Other" in text
             if changes:
                 assert any(r.field == row.field for r in spec.rows)
+        assert not any("cannot be undone" in s for s in server.problems)
         if language == "en" and not plan.previous:
-            assert any("cannot be undone" in s for s in server.problems)
+            assert server.reversibility == APPLY_HISTORY_UNDO.text
         assert not any("ID3v2.4" in problem for problem in server.problems)
         assert all(row.field != "Tag version" for row in rows)
 
@@ -387,7 +389,9 @@ def test_full_auto_names_the_option_and_backup(tmp_path, retained):
     spec = FullAutoController._confirmation(controller, (song,))
     assert "separate artists" in spec.summary.lower()
     assert ("Activity can restore" in spec.summary) == retained
-    assert any("cannot be undone" in p for p in spec.problems) != retained
+    # 0.9.10: Undo works with either backup setting.
+    assert not any("cannot be undone" in p for p in spec.problems)
+    assert "Undo" in str(spec.reversibility)
 
 
 @pytest.mark.parametrize("bulk", [False, True])
@@ -458,7 +462,7 @@ def test_full_auto_result_names_the_list_without_adding_a_hold(tmp_path, qtbot, 
     assert panel.song_artists.isHidden() and not panel.song_artists.toPlainText()
 
 
-def test_album_addition_has_no_undo_promise_when_backups_are_released(tmp_path):
+def test_album_addition_never_says_that_undo_is_impossible(tmp_path):
     manifest = _manifest(tmp_path, "add")
     payload = {
         "plan": {"members": [{"manifest": json.loads(serialize_mutation_manifest(manifest))}]},
@@ -468,8 +472,8 @@ def test_album_addition_has_no_undo_promise_when_backups_are_released(tmp_path):
         "backup_retained": False,
     }
     spec = _confirmation(payload)
-    assert any("cannot be undone" in p for p in spec.problems)
-    assert "one Undo" not in spec.reversibility
+    assert not any("cannot be undone" in p for p in spec.problems)
+    assert "undo" in spec.reversibility.lower()
 
 
 def test_saved_credit_and_ids_are_readable_in_a_real_fill_preview(qtbot, tmp_path, monkeypatch):

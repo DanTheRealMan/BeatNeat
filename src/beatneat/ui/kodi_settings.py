@@ -57,6 +57,7 @@ from beatneat.application.media_server_settings import (
 )
 from beatneat.ui import review_messages as words
 from beatneat.ui.job_choices import ask_cancel, cancel_question
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.table_widgets import remember_table_layout
@@ -546,7 +547,8 @@ class KodiDevicesRow(QWidget):
         if self._current < 0:
             return
         name = str(self._devices[self._current].get("name") or "Kodi")
-        choice = QMessageBox.question(
+        choice = show_notice(
+            "question",
             self,
             "Remove the Kodi device",
             f"Remove {name} from BeatNeat? Kodi itself is not changed. Save the settings to "
@@ -606,6 +608,7 @@ class KodiControls(QObject):
         )
         self.status = QLabel()
         self.status.setObjectName("kodiMediaServerStatus")
+        self._runner.time_label(self.status)
         self.status.setAccessibleName("Kodi status")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)

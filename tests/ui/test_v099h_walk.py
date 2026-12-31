@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from tests.ui.test_v099h_media_servers import (
@@ -115,7 +116,7 @@ def test_only_an_end_with_a_problem_is_red(
         (_done("partial", message="Not all."), "danger"),
         (_done("refused", message="Nothing was sent."), "danger"),
         ({"status": "failed", "result": {"status": "completed"}}, "danger"),
-        ({"status": "cancelled"}, "danger"),
+        ({"status": "cancelled"}, "neutral"),  # the person ended it
         ({"status": "paused"}, "neutral"),
     ],
 )
@@ -130,6 +131,20 @@ def test_the_shared_end_of_a_job_is_green_only_when_nothing_is_left(
 
 
 # -- Cached pictures asks -----------------------------------------------------------------------
+
+
+def test_the_folder_hint_goes_once_a_folder_is_chosen_again(qtbot: Any) -> None:
+    page, _specs = _open(qtbot, _Service(), KODI_PICTURES)
+    hint = words.SERVERS_FOLDER_NEEDED()
+    assert page.note_label.text() == hint
+    _choose(page, folder=FOLDER)
+    audit(qtbot, page, 2)
+    checked = page.note_label.text()
+    assert hint not in checked
+    _choose(page, folder="")
+    assert page.note_label.text() == f"{hint} {checked}" and not page.audit_button.isEnabled()
+    _choose(page, folder=FOLDER)
+    assert page.note_label.text() == checked and page.audit_button.isEnabled()
 
 
 def test_cached_pictures_ask_before_kodi_forgets_them(qtbot: Any) -> None:
@@ -184,32 +199,39 @@ WELL = MediaServerHealth("Emby", "ok", NOW)
 @pytest.mark.parametrize(
     ("servers", "heading", "unclear"),
     [
-        ((NEVER,), "No answer saved yet · 1 never checked", ""),
+        (
+            (NEVER,),
+            "Nothing waits for the servers that answered · 1 could not be reached",
+            "Jellyfin",
+        ),
         (
             (WELL, NEVER, MediaServerHealth("Lidarr", "unknown")),
-            "Nothing waits for the servers that answered · 2 never checked",
-            "",
+            "Nothing waits for the servers that answered · 2 could not be reached",
+            "Jellyfin, Lidarr",
         ),
         (
             (WELL, AWAY, NEVER),
-            "Nothing waits for the servers that answered · 1 could not be reached · "
-            "1 never checked",
-            "No clear answer from JRiver.",
+            "Nothing waits for the servers that answered · 2 could not be reached",
+            "JRiver, Jellyfin",
         ),
     ],
 )
-def test_a_server_nobody_asked_is_not_one_that_could_not_be_reached(
+def test_a_server_that_does_not_answer_is_never_all_clear(
     qtbot: Any, servers: tuple[MediaServerHealth, ...], heading: str, unclear: str
 ) -> None:
+    """0.9.10: the Overview asks every server itself, also one that nobody asked before."""
+
     service = _Service(waiting={})
+    service.test_stored_credential = Mock(  # type: ignore[method-assign]
+        side_effect=lambda name: Mock(status="ok" if name == "emby" else "unreachable")
+    )
     page, _specs = open_page(qtbot, service, MediaServersHome(lambda _service: servers))
     saved: list[str] = []
     page.audited.connect(lambda _key, _found, summary: saved.append(summary))
     audit(qtbot, page, len(servers))
     assert page.headline_label.text() == heading
-    note = page.note_label.text()
-    assert unclear in note and ("No clear answer" in note) is bool(unclear)
-    # It still takes the all-clear away, and the saved line says the same.
+    assert f"No clear answer from {unclear}." in page.note_label.text()
+    # It takes the all-clear away, and the saved line says the same.
     open_here = [server for server in servers if server is not WELL]
     assert page.left_open.unread == len(open_here)
     assert saved == [heading]
@@ -217,10 +239,7 @@ def test_a_server_nobody_asked_is_not_one_that_could_not_be_reached(
     record = MediaServersHome(lambda _service: servers).audit(
         service, lambda *_step: None, lambda: False
     )
-    assert "BeatNeat hasn't asked Jellyfin" in note
-    asked, _comma, never = record.headline.partition("Jellyfin")
-    assert never.endswith("never checked")
-    assert ("no clear answer from JRiver" in asked) is bool(unclear)
+    assert f"no clear answer from {unclear}" in record.headline
 
 
 # -- old names ----------------------------------------------------------------------------------
@@ -334,7 +353,14 @@ def test_a_place_names_the_task_whatever_showed_since(
     assert _shown(window)[:2] == (True, task)
 
 
-@pytest.mark.parametrize("old", [key for key in TOOL_ALIASES if key != "media_servers_refresh"])
+@pytest.mark.parametrize(
+    "old",
+    [
+        key
+        for key, alias in TOOL_ALIASES.items()
+        if alias.key == "media_servers" and key != "media_servers_refresh"
+    ],
+)
 def test_a_place_saved_under_an_old_name_opens_its_task(
     window: MainWindow,
     old: str,

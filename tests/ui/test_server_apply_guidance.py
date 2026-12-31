@@ -44,6 +44,13 @@ def test_apply_explains_the_connected_writer_and_resets_on_disconnect(
     monkeypatch.setattr(lease, "tool_server_connected", lambda: False)
     assert hints() == disconnected
     monkeypatch.setattr(lease, "review_read_only_hint", lambda _verb: "")
+    # Local writing still needs its recovery folder after the writer hands over.
+    selection.update_file_write_actions()
+    assert "recovery folder" in bar.detail_label.text()
+    assert not bar.apply_button.isEnabled()
+    window._user_settings = window._user_settings.model_copy(
+        update={"backup_directory": str(tmp_path / "Recovery")}
+    )
     assert all("background server" not in text and "Take over" not in text for text in hints())
     window.close()
 

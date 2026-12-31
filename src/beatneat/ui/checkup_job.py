@@ -27,6 +27,7 @@ from beatneat.automation.desktop_server import (
 )
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.tool_server_service import ServerRuns, continue_run, start_run, stop_run
 from beatneat.ui.window_jobs import ITEM_LOOP, WindowJob
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ _POLL_MS, _SLOW_POLL_MS = 400, 2_000
 _LABEL = "Library check-up"
 _WRITER_REQUIRED = "Check again when this window can write to the database."
 
-type _Backend = AutomationService | DesktopServer
+type _Backend = AutomationService | ServerRuns
 
 
 class _WriterUnavailable(RuntimeError):
@@ -48,8 +49,6 @@ class _WriterUnavailable(RuntimeError):
 
 
 def _read(service: _Backend, run_id: str) -> dict[str, Any]:
-    if isinstance(service, DesktopServer):
-        return service.get(run_id, items_limit=1)
     return service.get_operation_run(run_id, items_limit=1)
 
 
@@ -60,7 +59,7 @@ def _resumable(run: Mapping[str, Any]) -> bool:
 def _run(service: _Backend, action: Callable[[_Backend], dict[str, Any]]) -> dict[str, Any]:
     """``action`` in the backend's run manager, which rests again unless a run goes on in it."""
 
-    if isinstance(service, DesktopServer):
+    if isinstance(service, ServerRuns):
         return action(service)
     service.operation_runs.background = True
     result = action(service)
@@ -166,15 +165,11 @@ class CheckupJob(QObject):
             arguments["deep"] = True
 
         def submit(service: _Backend) -> dict[str, Any]:
-            if isinstance(service, DesktopServer):
-                return service.submit("library.checkup.run", arguments)
-            if deep_due is not None:
+            if deep_due is not None and not isinstance(service, ServerRuns):
                 from beatneat.automation.checkup_operations import start_desktop_deep_checkup
 
                 return start_desktop_deep_checkup(service, deep_due)
-            return service.submit_operation_run(
-                "library.checkup.run", arguments, transport="desktop"
-            )
+            return start_run(service, "library.checkup.run", arguments)
 
         def one(service: _Backend, unfinished: Sequence[UnfinishedCheckup]) -> dict[str, Any]:
             for found in unfinished:
@@ -226,7 +221,7 @@ class CheckupJob(QObject):
         remote = self._server_factory()
         if remote is None:
             raise _WriterUnavailable(_WRITER_REQUIRED)
-        return remote
+        return ServerRuns(local, remote)
 
     def _task(
         self,
@@ -275,13 +270,7 @@ class CheckupJob(QObject):
         self._change(_read)
 
     def pause(self) -> None:
-        self._change(
-            lambda service, run_id: (
-                service.control(run_id, "pause")
-                if isinstance(service, DesktopServer)
-                else service.pause_operation_run(run_id)
-            )
-        )
+        self._change(lambda service, run_id: stop_run(service, run_id, "pause"))
 
     def stop(self) -> None:
         """0.8.61: Stop is Pause (the check-up keeps its checkpoint for Continue)."""
@@ -291,13 +280,7 @@ class CheckupJob(QObject):
     def cancel(self) -> None:
         """0.8.61: Cancel the check-up (the caller asked first): its checkpoint is discarded."""
 
-        self._change(
-            lambda service, run_id: (
-                service.control(run_id, "cancel")
-                if isinstance(service, DesktopServer)
-                else service.cancel_operation_run(run_id)
-            )
-        )
+        self._change(lambda service, run_id: stop_run(service, run_id, "cancel"))
 
     def start_or_continue(self, parent: Any) -> None:
         """0.8.61: Check again, asking first when the last check-up is paused: Continue from
@@ -319,13 +302,7 @@ class CheckupJob(QObject):
             self.cancel()
 
     def resume(self) -> bool:
-        return self._change(
-            lambda service, run_id: (
-                service.resume(run_id, None)
-                if isinstance(service, DesktopServer)
-                else service.resume_operation_run(run_id)
-            )
-        )
+        return self._change(continue_run)
 
     def _resume_from_activity(self) -> None:
         self.resume()
@@ -341,23 +318,21 @@ class CheckupJob(QObject):
         another = run.get("run_id") != self.run.get("run_id")
         self._service, self.run = service, run
         self.job.label = (
-            f"{_LABEL} · {SERVER_MODE_LABEL}"
-            if isinstance(self._service, DesktopServer)
-            else _LABEL
+            f"{_LABEL} · {SERVER_MODE_LABEL}" if isinstance(self._service, ServerRuns) else _LABEL
         )
         self.job.unit = "items" if self.deep else "checks"
         state = run.get("status")
         progress = run.get("progress") or {}
         # The operation run owns the counted scope, including previously completed checks.
         total, done = progress.get("total"), progress.get("done") or 0
-        if not self.job.progress.started or (another and phase == _FOLLOW):
+        if not self.job.progress.started or another:
             self.job.begin(total, done=done)
         else:
             self.job.advance(done, total)
         if state in _ACTIVE:
             self.job.progress.resume()
             self.job.state = "running"
-            far = self.deep and isinstance(self._service, DesktopServer)
+            far = self.deep and isinstance(self._service, ServerRuns)
             self._timer.start(_SLOW_POLL_MS if far else _POLL_MS)
         else:
             self._timer.stop()

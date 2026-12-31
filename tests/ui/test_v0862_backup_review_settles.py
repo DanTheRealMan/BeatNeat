@@ -147,7 +147,7 @@ def test_a_folder_change_during_the_retention_scan_settles_the_job(
 
     assert job.state == "idle" and not job.active() and not job.can_continue()
     assert library.checkpoint() is None
-    assert _status(window).startswith("The backup directory changed during the review")
+    assert _status(window).startswith("The Recovery folder changed. Nothing was changed.")
     assert library.specs == []
 
 
@@ -170,7 +170,7 @@ def test_a_folder_change_during_the_second_preview_settles_the_job(
 
     assert job.state == "idle" and not job.active() and not job.can_continue()
     assert library.checkpoint() is None
-    assert _status(window).startswith("The backup directory changed during the review")
+    assert _status(window).startswith("The Recovery folder changed. Nothing was changed.")
 
 
 def test_a_folder_change_during_the_clear_all_preview_settles_its_job(
@@ -192,5 +192,5 @@ def test_a_folder_change_during_the_clear_all_preview_settles_its_job(
     assert job.state == "idle" and not job.active() and not job.can_continue()
     assert _store(library).load(CLEAR_JOB_KEY) is None
     assert _store(library).load(RETENTION_JOB_KEY) is None
-    assert _status(window).startswith("The backup directory changed during the review")
+    assert _status(window).startswith("The Recovery folder changed. Nothing was changed.")
     assert library.specs == [] and all(folder.exists() for folder in library.folders)

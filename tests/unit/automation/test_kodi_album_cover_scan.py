@@ -93,6 +93,26 @@ def albums(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Albums]:
         yield world
 
 
+@pytest.mark.parametrize("observed", [False, True])
+def test_scan_distinguishes_idle_from_a_confirmed_finish(
+    albums: Albums, monkeypatch: pytest.MonkeyPatch, observed: bool
+) -> None:
+    states = iter([False, True, False] if observed else [False, False])
+    monkeypatch.setattr(Albums, "is_scanning", lambda self: next(states))
+    steps = []
+    controls = SimpleNamespace(
+        hooks=lambda _: {"progress": lambda done, total, text: steps.append((done, total, text))}
+    )
+    preview = albums.preview(albums.save())
+    result = albums.service.invoke(
+        SCAN, {"confirmation_id": preview["confirmation_id"]}, controls=controls
+    )
+    assert (0, 1, "Waiting for Kodi to scan the folders") in steps
+    assert ((0, 1, "Kodi is scanning a folder") in steps) is observed
+    assert result["scan_status"] == ("finished" if observed else "requested")
+    assert len(albums.scans) == 1
+
+
 @pytest.mark.parametrize("pause", [False, True])
 def test_scan_all_saved_folders_only_once_after_separate_confirmation(
     albums: Albums, monkeypatch: pytest.MonkeyPatch, pause: bool

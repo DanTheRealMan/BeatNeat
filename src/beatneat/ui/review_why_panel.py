@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.review_warnings import titles_disagree
 from beatneat.application.why_builder import versions_text, why_text
 from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.why import (
@@ -59,6 +60,7 @@ from beatneat.domain.why import (
     plain_words,
 )
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.deferred_layout import deferred_layout_timer
@@ -162,6 +164,8 @@ def review_why_extras(
 
     reasons: list[WhyReviewReason] = []
     notes: list[str] = []
+    if titles_disagree(item.provider, item.current_title, item.proposed_title):
+        reasons.append(WhyReviewReason(text=messages_review.TITLE_WARNING()))
     if item.duration_phrase:
         text = plain_words(item.duration_phrase)
         if item.duration_kind == "header":
@@ -592,7 +596,6 @@ class ReviewWhyPanel(QFrame):
         self.setAccessibleName(words.WHY())
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._shown: WhyShown | None = None
-        self._mood_lines: tuple[str, ...] | None = None
         self._expanded = True
         outer = QVBoxLayout(self)
         # 0.8.65: inside the top card (its own 16 px margins), a 10 px inset.
@@ -644,10 +647,6 @@ class ReviewWhyPanel(QFrame):
         outer.addWidget(self.body)
         self.empty_label = _label(words.WHY_EMPTY(), "reviewWhyEmpty")
         body.addWidget(self.empty_label)
-        self.mood_evidence = _label("", "reviewWhyMoodEvidence", selectable=True)
-        self.mood_evidence.setAccessibleName(words.WHY_MEASURED())
-        body.addWidget(self.mood_evidence)
-        self.mood_evidence.hide()
 
         self.content = QWidget()
         self.content.setObjectName("reviewWhyContent")
@@ -872,9 +871,7 @@ class ReviewWhyPanel(QFrame):
         if expanded:
             self._render_body()
         self.body.setVisible(expanded)
-        self.state_label.setVisible(
-            expanded and self._shown is not None and self._mood_lines is None
-        )
+        self.state_label.setVisible(expanded and self._shown is not None)
         action = words.WHY_HIDE() if expanded else words.WHY_SHOW()
         self.heading_row.setAccessibleName(action)
         self.heading_row.setAccessibleDescription(action)
@@ -891,12 +888,7 @@ class ReviewWhyPanel(QFrame):
         )
         for figure in self.compact_figures:
             width = figure.sizeHint().width() + 8
-            fits = (
-                not self._expanded
-                and self._mood_lines is None
-                and bool(figure.text())
-                and width <= remaining
-            )
+            fits = not self._expanded and bool(figure.text()) and width <= remaining
             figure.setVisible(fits)
             if fits:
                 remaining -= width
@@ -938,34 +930,6 @@ class ReviewWhyPanel(QFrame):
         self.state_label.setText("")
         self.content.hide()
         self.empty_label.show()
-        self.open_evidence_button.setEnabled(False)
-        self.copy_button.setEnabled(False)
-        self.spectrogram_button.hide()
-        self._apply_mood_visibility()
-
-    def show_mood_lines(self, lines: tuple[str, ...] | None) -> None:
-        """Show selected Mood evidence in the common Why pane."""
-        self._mood_lines = lines
-        if lines is not None:
-            self.mood_evidence.setText("\n".join(lines) if lines else words.WHY_MOOD())
-            self._apply_mood_visibility()
-        else:
-            self.mood_evidence.hide()
-            self.metadata_actions.show()
-            if self._shown is None:
-                self.clear()
-            else:
-                self.show_why(self._shown)
-        self._fit_compact_figures()
-
-    def _apply_mood_visibility(self) -> None:
-        if self._mood_lines is None:
-            return
-        self.mood_evidence.show()
-        self.metadata_actions.hide()
-        self.empty_label.hide()
-        self.content.hide()
-        self.state_label.hide()
         self.open_evidence_button.setEnabled(False)
         self.copy_button.setEnabled(False)
         self.spectrogram_button.hide()
@@ -1011,13 +975,12 @@ class ReviewWhyPanel(QFrame):
         self._fit_compact_figures()
         if self._expanded:
             self._render_body()
-        self._apply_mood_visibility()
 
     def _render_body(self) -> None:
         """Build the details for the current proposal when the Why body can be seen."""
 
         shown = self._shown
-        if self._body_current or shown is None or self._mood_lines is not None:
+        if self._body_current or shown is None:
             return
         document = shown.document
         draft = document.origin == "recorded" and viewing_draft()

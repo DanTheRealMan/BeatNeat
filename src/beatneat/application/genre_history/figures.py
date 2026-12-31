@@ -833,7 +833,10 @@ def _unit_years(
         # tracks of one year mostly share one genre value.
         grouped = Counter(zip(years, units, map(id, cube.genres), strict=True))
         genres = _groups_genres(cube)
-        weights: dict[int | None, dict[str, tuple[dict[str, int], list[int]]]] = defaultdict(dict)
+        weights: dict[int | None, dict[str, tuple[dict[str, int], int]]] = defaultdict(dict)
+        # Most units have just one placed genre value. Share that vote until a
+        # second value for the same unit requires a private sum.
+        single: dict[int, dict[str, int]] = {}
         every: Counter[int | None] = Counter()
         families: dict[int | None, Counter[str]] = defaultdict(Counter)
         for (year, unit, gid), count in paced(grouped.items()):
@@ -843,24 +846,35 @@ def _unit_years(
                 families[year][family_id] += count
             if unit is None:
                 continue
-            entry = weights[year].get(unit)
+            own_year = weights[year]
+            entry = own_year.get(unit)
+            if entry is None and count == 1 and gid in single:
+                own_year[unit] = (single[gid], 1)
+                continue
             if entry is None:
-                entry = weights[year][unit] = (defaultdict(int), [0])
-            cell_weights, unit_tracks = entry
+                cell_weights: dict[str, int] = {}
+            else:
+                cell_weights = entry[0].copy() if entry[1] == 1 else entry[0]
             if not found.places:
-                cell_weights[NO_GENRE_FAMILY] += 0
+                cell_weights[NO_GENRE_FAMILY] = 0
             else:
                 for key, weight in found.families if level == "family" else found.genres:
-                    cell_weights[key] += weight * count
-            unit_tracks[0] += count
+                    cell_weights[key] = cell_weights.get(key, 0) + weight * count
+            if entry is None and count == 1:
+                single[gid] = cell_weights
+            own_year[unit] = (cell_weights, count if entry is None else entry[1] + count)
         order = cube.family_map.order if level == "family" else None
         found_years: dict[int | None, _UnitYear] = {}
         for year in every:
-            own = {unit: (dict(w), n[0]) for unit, (w, n) in weights.get(year, {}).items()}
+            own = weights[year]
             counted_units: Counter[str] = Counter()
             counted_tracks: Counter[str] = Counter()
             for unit_weights, unit_tracks_of in own.values():
-                main = main_key(unit_weights, order)
+                main = (
+                    next(iter(unit_weights))
+                    if len(unit_weights) == 1
+                    else main_key(unit_weights, order)
+                )
                 counted_units[main] += 1
                 counted_tracks[main] += unit_tracks_of
             found_years[year] = _UnitYear(
@@ -879,23 +893,33 @@ def _merged_mains(
 ) -> tuple[Counter[str], Counter[str]]:
     """The units of several years (a decade) under their main key over those years together."""
 
-    merged: dict[str, tuple[dict[str, int], list[int]]] = {}
-    for entry in entries:
-        for unit, (unit_weights, unit_tracks) in entry.weights.items():
-            found = merged.get(unit)
-            if found is None:
-                found = merged[unit] = (defaultdict(int), [0])
-            for key, weight in unit_weights.items():
-                found[0][key] += weight
-            found[1][0] += unit_tracks
     order = cube.family_map.order if level == "family" else None
     counted_units: Counter[str] = Counter()
     counted_tracks: Counter[str] = Counter()
-    for unit_weights, unit_tracks_of in merged.values():
-        main = main_key(unit_weights, order)
+    seen: set[str] = set()
+    spanning: set[str] = set()
+    for entry in entries:
+        counted_units.update(entry.units)
+        counted_tracks.update(entry.tracks)
+        spanning.update(seen.intersection(entry.weights))
+        seen.update(entry.weights)
+
+    # Only replace votes for units present in more than one year of this period.
+    for unit in spanning:
+        combined: Counter[str] = Counter()
+        total = 0
+        for entry in entries:
+            if unit in entry.weights:
+                votes, tracks = entry.weights[unit]
+                main = main_key(votes, order)
+                counted_units[main] -= 1
+                counted_tracks[main] -= tracks
+                combined.update(votes)
+                total += tracks
+        main = main_key(combined, order)
         counted_units[main] += 1
-        counted_tracks[main] += unit_tracks_of[0]
-    return counted_units, counted_tracks
+        counted_tracks[main] += total
+    return +counted_units, +counted_tracks
 
 
 def _count_units(

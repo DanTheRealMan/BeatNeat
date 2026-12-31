@@ -1,165 +1,129 @@
-"""The Files that changed by themselves form. Opening it never starts a file check."""
+"""Files that changed by themselves. Opening the page never starts a file check.
+
+One check does all of it: a file with an earlier record is compared with it, and a file without
+one gets its first record. What to do about a file that changed is decided apart from the check,
+beside the file (``changed_files_results``): use the present file from now on, or undo that. Such
+a decision changes BeatNeat's records only, after one question, and never a music file.
+
+The check, each decision and each Undo is an operation run: here while this window writes, else on
+the background server. The page follows it, also when an earlier session started it.
+"""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Slot
-from PySide6.QtGui import (
-    QDesktopServices,
-    QIcon,
-    QResizeEvent,
-    QShowEvent,
-    QStandardItem,
-    QStandardItemModel,
-)
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QShowEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
-    QBoxLayout,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
-    QGridLayout,
+    QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
-    QTableView,
     QVBoxLayout,
     QWidget,
 )
 from sqlalchemy import text
 
 from beatneat.application.comparison_export import save_list
-from beatneat.automation.changed_files import FINDINGS, OPERATION, SAVES, SOURCES, SPEEDS
-from beatneat.messages import display_date, display_number
+from beatneat.automation.changed_files import OPERATION, SPEEDS, UNHEARD
+from beatneat.automation.comparison_undo import EXECUTE as UNDO
+from beatneat.automation.comparison_undo import PREVIEW as UNDO_PREVIEW
+from beatneat.messages import display_number
 from beatneat.ui import review_messages as w
-from beatneat.ui.action_icons import set_action_icon, state_glyph_pixmap
+from beatneat.ui.action_icons import set_action_icon
+from beatneat.ui.changed_files_results import (
+    CHIPS,
+    OPEN,
+    ResultPane,
+    ResultsTable,
+    checked_text,
+    chip_counts,
+    findings,
+    headline,
+    left_open,
+    not_undone,
+    review_fact,
+    saved_row,
+    size_change,
+    size_text,
+    undoable,
+    when,
+    why,
+)
 from beatneat.ui.home_decisions import duration_text
+from beatneat.ui.notices import show_notice
 from beatneat.ui.operation_run_job import OperationRunJob, ServerFactory
 from beatneat.ui.service_task import TaskRunner
-from beatneat.ui.table_fit import explain_cut_titles
-from beatneat.ui.tool_catalog import tool_steps
-from beatneat.ui.tool_run import STEP_CHOOSE, STEP_RESULTS, STEP_RUN, StepIndicator
+from beatneat.ui.tool_chips import CountChip, CountChips
+from beatneat.ui.tool_inspector import InspectorAction
+from beatneat.ui.tool_left_open import files_left_out
+from beatneat.ui.tool_shell import ToolShell
+from beatneat.ui.tool_status_line import Tone
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
+from beatneat.ui.wrapping_row import EqualColumnsLayout, WrappingRowLayout
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
-_RESULTS = {
-    "different": w.CHANGED_DIFFERENT,
-    "sound": w.CHANGED_SOUND,
-    "conflict": w.CHANGED_CONFLICT,
-    "saved": w.CHANGED_SAVED,
-    "tags": w.CHANGED_TAGS_ROW,
-    "sound_saved": w.CHANGED_SOUND_ROW,
-    "sound_lost": w.CHANGED_SOUND_LOST_ROW,
-    "sound_uncertain": w.CHANGED_SOUND_UNCERTAIN_ROW,
-    "written": w.CHANGED_WRITTEN,
-    "missing": w.CHANGED_MISSING,
-    "unreadable": w.CHANGED_UNREADABLE,
-    "unstable": w.CHANGED_UNSTABLE,
-    "audio_unknown": w.CHANGED_AUDIO_UNKNOWN,
-    "uncovered": w.CHANGED_UNCOVERED,
-    "remembered": w.CHANGED_REMEMBERED,
-    "accepted": w.CHANGED_ACCEPTED,
-    "audio_same": w.CHANGED_AUDIO_SAME,
-    "same": w.CHANGED_SAME,
+_SPEEDS: Final = (
+    ("gentle", w.CHANGED_GENTLE),
+    ("normal", w.CHANGED_NORMAL),
+    ("fast", w.CHANGED_FAST),
+)
+_UNFINISHED: Final = frozenset({"queued", "running", "paused", "interrupted"})
+# Why a run paused by itself.
+_WAITS: Final = {
+    "session_limit": w.CHANGED_TIME_LIMIT,
+    "share_unavailable": w.CHANGED_OFFLINE,
+    "database_busy": w.CHANGED_DATABASE_BUSY,
 }
-_SOURCES = {
-    SOURCES["duplicates"]: w.CHANGED_DUPLICATES,
-    SOURCES["manifest"]: w.CHANGED_MANIFEST,
-    SOURCES["remembered"]: w.CHANGED_THIS_PAGE,
-    SOURCES["beatneat"]: w.CHANGED_BEATNEAT,
-    SOURCES["accepted"]: w.CHANGED_ACCEPTED_SAVE,
-}
+_LATEST_RUN: Final = text(
+    "SELECT run_id,status FROM operation_runs WHERE operation=:op "
+    "ORDER BY submitted_at DESC LIMIT 1"
+)
+# The chips whose files can all be taken as they are at once.
+_BULK: Final = frozenset({"saved_since", "everything"})
 
 
-_GROUPS = {
-    "needs_look": w.CHANGED_NEEDS_LOOK,
-    "saved_since": w.CHANGED_SAVED_SINCE,
-    "unchanged": w.CHANGED_UNCHANGED,
-    "could_not_read": w.CHANGED_COULD_NOT_READ,
-    "everything": w.CHANGED_EVERYTHING,
-}
-
-
-def _headline(values: dict[str, Any], completed: bool) -> str:
-    groups = values["groups"]
-    counts = values["counts"]
-    total = values["total"]
-    changed = counts.get("different", 0) + counts.get("sound", 0)
-    partial = (
-        not completed
-        or groups["everything"] != total
-        or groups["could_not_read"]
-        or counts.get("conflict")
-        or counts.get("uncovered")
-    )
-    sound_saved = counts.get("sound_saved", 0)
-    check_sound = counts.get("sound_lost", 0) + counts.get("sound_uncertain", 0)
-    if changed or sound_saved or check_sound:
-        parts = [w.CHANGED_CHANGED_COUNT(n=changed)] if changed else []
-        if sound_saved:
-            parts.append(w.CHANGED_SOUND_SAVED_COUNT(n=sound_saved))
-        if check_sound:
-            parts.append(w.CHANGED_CHECK_SOUND_COUNT(n=check_sound))
-        if groups["saved_since"]:
-            parts.append(w.CHANGED_SAVED_COUNT(n=groups["saved_since"]))
-        if groups["unchanged"]:
-            parts.append(w.CHANGED_UNCHANGED_COUNT(count=groups["unchanged"]))
-        if partial:
-            parts.append(w.CHANGED_PARTIAL())
-        return "  ·  ".join(parts)
-    if counts.get("remembered"):
-        summary = w.CHANGED_REMEMBERED_COUNT(n=counts["remembered"])
-        return summary + ("  " + w.CHANGED_PARTIAL() if partial else "")
-    if partial:
-        return w.CHANGED_PARTIAL()
-    if groups["unchanged"] == total:
-        return w.CHANGED_NONE() + " " + w.CHANGED_COMPARED(n=total)
-    return w.CHANGED_NONE()
-
-
-def _primary(button: QPushButton, primary: bool) -> None:
-    kind = "primary" if primary else ""
-    if button.property("kind") != kind:
-        button.setProperty("kind", kind)
-        button.style().unpolish(button)
-        button.style().polish(button)
-
-
-def _label(value: str = "", style: str = "") -> QLabel:
-    label = QLabel(value)
+def _label(name: str = "") -> QLabel:
+    label = QLabel()
+    label.setObjectName(name)
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
-    if style:
-        label.setProperty("typeStyle", style)
     return label
 
 
-def _when(value: str | None) -> str:
-    if not value:
-        return "—"
-    local = datetime.fromisoformat(value).astimezone()
-    return f"{display_date(local.date())}  {local:%H:%M}"
+class _Tile(QFrame):
+    """A number of files and what the check does with them."""
+
+    def __init__(self, note: str) -> None:
+        super().__init__()
+        self.setObjectName("toolPageSummary")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(12, 8, 12, 8)
+        column.setSpacing(0)
+        self.title, self.note = _label("toolPageHeadline"), _label("toolPageNote")
+        self.note.setText(note)
+        column.addWidget(self.title)
+        column.addWidget(self.note)
 
 
-def _size(size: int) -> str:
-    for unit, divisor in (("TB", 10**12), ("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
-        if size >= divisor:
-            return f"{display_number(size / divisor, decimals=1)} {unit}"
-    return f"{display_number(size)} B"
+class ChangedFilesPage(ToolShell):
+    """The Files that changed by themselves page (see the module)."""
 
+    # Open Compare with backup copies.
+    backups_requested = Signal()
 
-class ChangedFilesPage(QWidget):
     def __init__(
         self,
         factory: Callable[[], AutomationService],
@@ -167,9 +131,18 @@ class ChangedFilesPage(QWidget):
         server_factory: ServerFactory = lambda: None,
         busy: Callable[[], bool] = lambda: False,
     ) -> None:
-        super().__init__()
-        self.setObjectName("changedFilesForm")
-        self.setAccessibleName(w.CHANGED_TITLE())
+        super().__init__(
+            w.CHANGED_TITLE(),
+            "audio-integrity",
+            description=w.CHANGED_FILES_WHAT(),
+            touches=("reads",),
+            actions=True,
+            running=lambda: self._current().active,
+        )
+        # No file changes, so the page ends at Review like one that only reads. But the check saves
+        # its records and the decisions replace them: the chip says so, and both need writing.
+        self.header.touches.set_touches(("records",))
+        self.check_writes = True
         self._closed = False
         self._factory = factory
         self._busy = busy
@@ -184,66 +157,55 @@ class ChangedFilesPage(QWidget):
         self._exporter.succeeded.connect(self._exported)
         self._exporter.failed.connect(self._export_failed)
         self._stop_export = threading.Event()
+        self._planner = TaskRunner(self)
+        self._planner.succeeded.connect(self._undo_planned)
+        self._planner.failed.connect(self._undo_refused)
+        # The latest check of every chosen folder came to its end.
         self._completed = True
         self._preview: dict[str, Any] = {}
         self._rows: list[dict[str, Any]] = []
         self._after: list[str | None] = [None]
         self._next: str | None = None
         self._loading = False
+        self._unread = False  # the saved results could not be read
+        # The files the question before this Undo left out, in words: the result names them too.
+        self._left_out: list[str] = []
         self._follow = True
-        self.job = OperationRunJob(
+        self.job = self._run_job(OPERATION, "changed_files", w.CHANGED_JOB(), server_factory)
+        self.undo_job = self._run_job(
+            UNDO, "changed_files_undo", w.CHANGED_UNDO_JOB(), server_factory
+        )
+        self._build_scope()
+        self._build_run()
+        self._build_results()
+        self._build_bar()
+        self.job.changed.connect(self._update)
+        self.job.finished.connect(self._ended)
+        self.undo_job.changed.connect(self._update)
+        self.undo_job.finished.connect(self._undone)
+        self._update()
+
+    def _run_job(
+        self, operation: str, key: str, label: str, server_factory: ServerFactory
+    ) -> OperationRunJob:
+        job = OperationRunJob(
             self,
             self._service,
-            OPERATION,
-            key="changed_files",
-            label=w.CHANGED_JOB(),
+            operation,
+            key=key,
+            label=label,
             unit="files",
             server_factory=server_factory,
         )
-        self.steps = StepIndicator(names=tool_steps("changed_files"))
-        for label in self.steps.labels:
-            label.setWordWrap(True)
-        body = QVBoxLayout(self)
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(10)
-        self.intro = _label(w.CHANGED_ABOUT())
-        body.addWidget(self.intro)
-        self._choices(body)
-        summary = QHBoxLayout()
-        self.totals = _label(w.CHANGED_READING(), "bodyStrong")
-        summary.addWidget(self.totals)
-        self.add_folder = QPushButton(w.HOME_ADD())
-        self.add_folder.setProperty("kind", "primary")
-        self.add_folder.setProperty("actionIcon", "folder_add")
-        set_action_icon(self.add_folder, "folder_add")
-        self.add_folder.setAccessibleName(w.HOME_STEP_NAME(button=w.HOME_ADD()))
-        self.add_folder.setMinimumHeight(28)
-        self.add_folder.hide()
-        summary.addWidget(self.add_folder)
-        summary.addStretch()
-        body.addLayout(summary)
-        self.coverage = _label()
-        body.addWidget(self.coverage)
-        self.prior = _label(w.CHANGED_PRIOR(), "caption")
-        body.addWidget(self.prior)
-        self._actions(body)
-        self.status = _label()
-        self.status.setAccessibleName(w.CHANGED_JOB())
-        self.bar = QProgressBar()
-        self.bar.setAccessibleName(w.CHANGED_JOB())
-        body.addWidget(self.bar)
-        body.addWidget(self.status)
-        self.results = QWidget()
-        result_layout = QVBoxLayout(self.results)
-        result_layout.setContentsMargins(0, 0, 0, 0)
-        result_layout.setSpacing(8)
-        self._results(result_layout)
-        result_layout.addStretch(0)
-        body.addWidget(self.results, 1)
-        body.addStretch(0)
-        self.job.changed.connect(self._update)
-        self.job.finished.connect(self._ended)
-        self._update()
+        # Home and the activity strip open the page that holds a job's controls.
+        job.job.bar = self.run_line
+        return job
+
+    def _current(self) -> OperationRunJob:
+        """The job the running line follows: an Undo while it lasts."""
+
+        undo = self.undo_job
+        return undo if undo.active or undo.can_continue else self.job
 
     def _service(self) -> AutomationService:
         service = self._factory()
@@ -257,204 +219,172 @@ class ChangedFilesPage(QWidget):
         else:
             self._blocked.clear()
 
-    def _choices(self, body: QVBoxLayout) -> None:
-        choices = QGridLayout()
-        choices.setHorizontalSpacing(8)
+    # -- the parts ----------------------------------------------------------------------------
+
+    def _build_scope(self) -> None:
+        self.records = QFrame()
+        self.records.setObjectName("toolPageSummary")
+        column = QVBoxLayout(self.records)
+        column.setContentsMargins(12, 8, 12, 10)
+        column.setSpacing(4)
+        self.coverage, self.coverage_note = _label("toolPageHeadline"), _label("toolPageNote")
+        self.coverage_bar = QProgressBar()
+        self.coverage_bar.setObjectName("toolPageProgress")
+        self.coverage_bar.setAccessibleName(w.CHANGED_FILES_RECORDS_BAR())
+        self.coverage_bar.setTextVisible(False)
+        self.coverage_bar.setMaximumHeight(8)
+        for part in (self.coverage, self.coverage_note, self.coverage_bar):
+            column.addWidget(part)
+
+        self.options = QWidget()
+        self.options.setObjectName("toolPageScopeCards")  # transparent, like the scope cards
+        row = WrappingRowLayout(self.options)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(16)
         self.folder = QComboBox()
         self.folder.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self.folder.setMinimumContentsLength(5)
-        self.folder.addItem(w.NAV_LIBRARY(), None)
+        self.folder.setMinimumContentsLength(22)
+        self.folder.addItem(w.CHANGED_FILES_LIBRARY(), None)
         self.speed = QComboBox()
-        self.speed.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.speed.setMinimumContentsLength(10)
-        for key, speed_name in (
-            ("gentle", w.CHANGED_GENTLE),
-            ("normal", w.CHANGED_NORMAL),
-            ("fast", w.CHANGED_FAST),
-        ):
-            self.speed.addItem(speed_name(), key)
+        for key, name in _SPEEDS:
+            self.speed.addItem(name(), key)
         self.speed.setToolTip(w.CHANGED_SPEED_TIP())
         self.hours = QDoubleSpinBox()
         self.hours.setRange(0, 9999)
         self.hours.setDecimals(2)
         self.hours.setSuffix(" h")
-        self.hours.setSpecialValueText(w.CHANGED_UNLIMITED())
+        self.hours.setSpecialValueText(w.CHANGED_FILES_NO_LIMIT())
         self.hours.setToolTip(w.CHANGED_LIMIT_TIP())
-        for col, (text_label, control) in enumerate(
-            (
-                (w.CHANGED_FOLDER(), self.folder),
-                (w.CHANGED_SPEED(), self.speed),
-                (w.CHANGED_LIMIT(), self.hours),
-            )
+        for caption, control in (
+            (w.CHANGED_FILES_WHICH(), self.folder),
+            (w.CHANGED_SPEED(), self.speed),
+            (w.CHANGED_LIMIT(), self.hours),
         ):
-            label = _label(text_label, "caption")
-            label.setBuddy(control)
-            control.setAccessibleName(text_label)
-            control.setMinimumHeight(28)
-            choices.addWidget(label, 0, col)
-            choices.addWidget(control, 1, col)
-        choices.setColumnStretch(0, 3)
-        choices.setColumnStretch(1, 2)
-        choices.setColumnStretch(2, 1)
-        body.addLayout(choices)
+            row.addWidget(_named(caption, control))
         self.folder.currentIndexChanged.connect(self.refresh)
-        self.speed.currentIndexChanged.connect(self._estimates)
+        self.speed.currentIndexChanged.connect(self._update)
 
-    def _actions(self, body: QVBoxLayout) -> None:
-        actions = QHBoxLayout()
-        self.remember = QPushButton(w.CHANGED_REMEMBER())
-        self.remember.setToolTip(w.CHANGED_REMEMBER_TIP())
-        self.remember.clicked.connect(lambda: self._start(remember=True))
-        self.compare = QPushButton(w.CHANGED_COMPARE())
-        self.compare.setToolTip(w.CHANGED_COMPARE_TIP())
-        self.compare.setProperty("kind", "primary")
-        self.compare.clicked.connect(lambda: self._start(remember=False))
-        self.pause = QPushButton(w.TOOL_RUN_PAUSE())
-        self.pause.clicked.connect(self._toggle)
-        self.cancel = QPushButton(w.TOOL_RUN_CANCEL())
-        self.cancel.clicked.connect(self._cancel)
-        for button in (self.remember, self.compare, self.pause, self.cancel):
-            button.setMinimumHeight(28)
-            actions.addWidget(button)
-        actions.addStretch()
-        body.addLayout(actions)
+        self.tiles = QWidget()
+        self.tiles.setObjectName("toolPageScopeCards")
+        columns = EqualColumnsLayout(self.tiles, minimum=220)
+        columns.setSpacing(8)
+        self.with_record = _Tile(w.CHANGED_FILES_WITH_NOTE())
+        self.without_record = _Tile(w.CHANGED_FILES_WITHOUT_NOTE())
+        for tile in (self.with_record, self.without_record):
+            columns.addWidget(tile)
+        self.add_scope(self.records, self.options, self.tiles)
 
-    def _results(self, body: QVBoxLayout) -> None:
-        self.headline = _label(style="heading")
-        self.headline.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        body.addWidget(self.headline)
-        self.filter = QComboBox()
-        self.everything = QPushButton()
-        self.everything.setProperty("kind", "quiet")
-        self.everything.clicked.connect(
-            lambda: self.filter.setCurrentIndex(self.filter.findData("everything"))
+        self.add_folder = QPushButton(w.HOME_ADD())
+        self.add_folder.setProperty("kind", "primary")
+        self.add_folder.setProperty("actionIcon", "folder_add")
+        set_action_icon(self.add_folder, "folder_add")
+        self.add_folder.setAccessibleName(w.HOME_STEP_NAME(button=w.HOME_ADD()))
+        self.add_folder.hide()
+        summary = cast(QHBoxLayout, self.summary.layout())
+        summary.addWidget(self.add_folder, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def _build_run(self) -> None:
+        self.check_button = self.summary.check_button
+        self.on_write(self.check_button, w.CHANGED_FILES_ACTION(), self._check, self._choices)
+        line = self.run_line
+        for button, tip in (
+            (line.pause_button, w.CHANGED_FILES_PAUSE_TIP()),
+            (line.continue_button, w.CHANGED_FILES_CONTINUE_TIP()),
+            (line.cancel_button, w.CHANGED_FILES_CANCEL_TIP()),
+        ):
+            button.setToolTip(tip)
+        line.pause_button.clicked.connect(lambda: self._current().pause())
+        self.on_write(
+            line.continue_button,
+            w.CHANGED_FILES_ACTION(),
+            self._continue,
+            lambda: self._current().run.get("run_id"),
         )
-        body.addWidget(self.everything, 0, Qt.AlignmentFlag.AlignLeft)
-        heading = QHBoxLayout()
-        self.filter.setAccessibleName(w.CHANGED_RESULT())
-        self.filter.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.filter.setMinimumContentsLength(13)
+        line.cancel_button.clicked.connect(self._cancel)
+
+    def _build_results(self) -> None:
+        row = QWidget()
+        row.setObjectName("toolPageScopeCards")
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(12)
+        self.chips = CountChips([CountChip(key, name(), tip()) for key, name, tip in CHIPS])
+        self.chips.chosen.connect(lambda _value: self._reset_page())
+        line.addWidget(self.chips, 1)
         self.export = QPushButton(w.CHANGED_EXPORT())
+        self.export.setObjectName("changedFilesSaveList")
         self.export.setToolTip(w.CHANGED_EXPORT_TIP())
         self.export.clicked.connect(self._export)
-        self.filter.currentIndexChanged.connect(self._reset_page)
+        line.addWidget(self.export, 0, Qt.AlignmentFlag.AlignTop)
+        self.list_note = _label("toolPageScopeNote")
+        self.add_filters(row, self.list_note)
+
+        self.table = ResultsTable()
+        self.model = self.table.items
+        self.table.selectionModel().currentRowChanged.connect(self._show_row)
+        self.table.selectionModel().selectionChanged.connect(self._show_row)
+        self.set_body(self.table)
+        self.why = ResultPane()
+        self.set_inspector(self.why)
+        self.why.decide.button.clicked.connect(self.backups_requested)
+        self.accept = self.why.trust.button
+        self.on_write(
+            self.accept,
+            w.CHANGED_FILES_ACTION_USE(),
+            self._accept,
+            lambda: tuple(row.get("accept") for row in self.table.chosen()),
+        )
+        self.undo = self.why.trusted.button
+        self.on_write(
+            self.undo,
+            w.CHANGED_FILES_ACTION_UNDO(),
+            self._undo_selected,
+            lambda: tuple(undoable(self.table.chosen())),
+        )
+
+        self.pages = QWidget()
+        self.pages.setObjectName("toolPageScopeCards")
+        pages = QHBoxLayout(self.pages)
+        pages.setContentsMargins(0, 0, 0, 0)
         self.previous = QPushButton(w.LIBRARY_PAGE_BACK())
         self.previous.clicked.connect(self._back)
         self.next = QPushButton(w.LIBRARY_PAGE_NEXT())
         self.next.clicked.connect(self._forward)
         for button in (self.previous, self.next):
             button.setProperty("kind", "quiet")
-            button.setMinimumHeight(28)
-        heading.addWidget(self.filter, 1)
-        heading.addWidget(self.export)
-        body.addLayout(heading)
-        pages = QHBoxLayout()
         pages.addWidget(self.previous)
-        pages.addStretch()
+        pages.addStretch(1)
         pages.addWidget(self.next)
-        body.addLayout(pages)
-        self.table = QTableView()
-        self.table.setAccessibleName(w.CHANGED_ALL())
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.table.setMinimumHeight(150)
-        self.model = QStandardItemModel(0, 5, self)
-        self.model.setHorizontalHeaderLabels(
-            [
-                w.CHANGED_RESULT(),
-                w.ACTIVITY_FILE_FIELD(),
-                w.CHANGED_SOURCE(),
-                w.CHANGED_DATE(),
-                w.CHANGED_ALBUM(),
-            ]
-        )
-        self.table.setModel(self.model)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setMinimumSectionSize(28)
-        header = self.table.horizontalHeader()
-        explain_cut_titles(header)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(
-            2,
-            max(
-                self.fontMetrics().horizontalAdvance(label())
-                for label in (*_SOURCES.values(), w.CHANGED_SOURCE)
-            )
-            + 64,
-        )
-        header.moveSection(4, 2)
-        self.table.selectionModel().currentRowChanged.connect(self._show_row)
-        self.table.selectionModel().selectionChanged.connect(self._show_row)
-        body.addWidget(self.table, 1)
-        self.detail = _label()
-        self.detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.detail.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByKeyboard
-            | Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        body.addWidget(self.detail)
-        self.backup = _label(w.CHANGED_BACKUP(), "bodyStrong")
-        body.addWidget(self.backup)
-        actions = QHBoxLayout()
-        self.reveal = QPushButton(w.CHANGED_REVEAL())
-        self.reveal.clicked.connect(self._reveal)
-        self.copy = QPushButton(w.QUEUE_COPY_PATH())
-        self.copy.clicked.connect(self._copy)
-        actions.addWidget(self.reveal)
-        actions.addWidget(self.copy)
-        actions.addStretch()
-        body.addLayout(actions)
-        self.accept = QPushButton(w.CHANGED_ACCEPT())
-        # 0.9.8: these two replace saved records (no music), with no Undo: they look like the
-        # other buttons that change something, and their questions say so.
-        self.accept.setProperty("writeAction", True)
-        self.accept.clicked.connect(self._accept)
-        self._agreements = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self._agreements.addWidget(self.accept, 0, Qt.AlignmentFlag.AlignLeft)
-        self.use_present = QPushButton(w.CHANGED_USE_PRESENT() + "…")
-        self.use_present.setToolTip(w.CHANGED_USE_FILTER_DETAIL())
-        self.use_present.setProperty("writeAction", True)
-        self.use_present.clicked.connect(self._accept_saves)
-        self.use_present.hide()
-        self._agreements.addWidget(self.use_present, 0, Qt.AlignmentFlag.AlignLeft)
-        self._agreements.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        body.addLayout(self._agreements)
-        self._show_row()
+        self.add_below(self.pages)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        # Keep the result and filename readable. Narrow windows show dates
-        # and sources in the selected file's detail, accessible by keyboard.
-        width = event.size().width()
-        unit = self.fontMetrics().horizontalAdvance("0")
-        self._agreements.setDirection(
-            QBoxLayout.Direction.TopToBottom
-            if width
-            < self.fontMetrics().horizontalAdvance(
-                w.CHANGED_USE_SELECTED() + w.CHANGED_USE_PRESENT()
-            )
-            + 130
-            else QBoxLayout.Direction.LeftToRight
+    def _build_bar(self) -> None:
+        """Under the results: every saved file at once, and the Undo of the latest decision."""
+
+        self.bar.set_reading(False)
+        self.use_present = self.bar.apply_button
+        self.on_write(
+            self.use_present,
+            w.CHANGED_FILES_ACTION_USE(),
+            self._accept_saves,
+            lambda: self._preview.get("use_present"),
         )
-        self.table.setColumnHidden(4, width < 116 * unit)
-        self.table.setColumnHidden(3, width < 105 * unit)
-        self.table.setColumnHidden(2, width < 86 * unit)
-        self._show_row()
+        self.undo_latest = self.bar.undo_button
+        self.undo_latest.setText(w.CHANGED_UNDO_LATEST())
+        self.bar.done.hint_label.setWordWrap(True)
+        self.on_write(
+            self.undo_latest,
+            w.CHANGED_FILES_ACTION_UNDO(),
+            self._undo_latest,
+            lambda: (self._preview.get("latest_decision") or {}).get("run_id"),
+        )
+
+    # -- reading what is saved ----------------------------------------------------------------
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        if not self.job.active:
+        if not self._current().active:
             self.refresh()
 
     @Slot()
@@ -479,12 +409,16 @@ class ChangedFilesPage(QWidget):
             self._after.pop()
             self._read(count=False)
 
-    def _read(self, *, count: bool) -> None:
+    def _read(self, *, count: bool, fresh: bool = False) -> None:
+        """Read the page of results; ``count`` reads the numbers too. The chosen chip stays while
+        it has files. ``fresh``: a check ended, so its first question is answered first."""
+
         if self._closed:
             return
         factory = self._factory
         folder = self.folder.currentData()
-        outcome = self.filter.currentData()
+        chosen = self.chips.value()
+        keep = bool(self._preview) and not fresh
         after = self._after[-1]
         follow = self._follow
         self._loading = True
@@ -492,21 +426,13 @@ class ChangedFilesPage(QWidget):
 
         def read(_progress: Any) -> tuple[Any, ...]:
             service = factory()
-            run_id = None
-            completed = True
+            unfinished: dict[str, str] = {}
             if follow:
                 with service.session_factory() as session:
-                    row = session.execute(
-                        text(
-                            "SELECT run_id,status FROM operation_runs WHERE operation=:op "
-                            "ORDER BY submitted_at DESC LIMIT 1"
-                        ),
-                        {"op": OPERATION},
-                    ).first()
-                if row:
-                    completed = row[1] == "completed"
-                    if row[1] in {"queued", "running", "paused", "interrupted"}:
-                        run_id = str(row[0])
+                    for operation in (OPERATION, UNDO):
+                        run = session.execute(_LATEST_RUN, {"op": operation}).first()
+                        if run and run[1] in _UNFINISHED:
+                            unfinished[operation] = str(run[0])
             totals = (
                 service.invoke(
                     "library.changed_files.preview", {"folder": folder, "use_filter": "saved_since"}
@@ -514,17 +440,22 @@ class ChangedFilesPage(QWidget):
                 if count
                 else None
             )
-            selected = outcome
+            selected = chosen
             if totals is not None:
-                groups = totals["groups"]
-                # A first record gives no comparison verdict to review.
-                first = totals["counts"].get("remembered", 0)
-                selected = "everything" if first and first == groups["everything"] else "needs_look"
+                counts = chip_counts(totals)
+                if not keep or not counts[chosen]:
+                    # First records give no verdict to review.
+                    first = counts["remembered"]
+                    selected = (
+                        "remembered"
+                        if first and first == counts["everything"]
+                        else next((key for key in OPEN if counts[key]), "needs_look")
+                    )
             result = service.invoke(
                 "library.changed_files.results",
                 {"folder": folder, "after": after, "outcome": selected},
             )
-            return totals, result, run_id, folder, selected, completed
+            return totals, result, unfinished, folder, selected
 
         def start() -> None:
             self._reader.start("changed_files", read)
@@ -535,160 +466,79 @@ class ChangedFilesPage(QWidget):
     def _loaded(self, _phase: str, data: Any) -> None:
         if self._closed:
             return
-        totals, results, run_id, folder, selected, completed = data
-        if self._follow:
-            self._completed = completed
-        self._loading = self._follow = False
+        totals, results, unfinished, folder, selected = data
+        self._loading = self._follow = self._unread = False
         if totals is not None:
             self._preview = totals
-            with QSignalBlocker(self.filter):
-                self.filter.clear()
-                for key, label in _GROUPS.items():
-                    self.filter.addItem(label(count=totals["groups"][key]), key)
-                self.filter.setCurrentIndex(self.filter.findData(selected))
-            self.everything.setText(w.CHANGED_EVERYTHING(count=totals["groups"]["everything"]))
+            # Of the folders chosen here. A check of another one, or a cancelled one, is no answer.
+            self._completed = bool(totals["check_complete"])
+            with QSignalBlocker(self.chips):
+                self.chips.set_counts(chip_counts(totals))
+                self.chips.set_value(selected)
             with QSignalBlocker(self.folder):
                 self.folder.clear()
-                self.folder.addItem(w.NAV_LIBRARY(), None)
+                self.folder.addItem(w.CHANGED_FILES_LIBRARY(), None)
                 for name in totals["folders"]:
                     self.folder.addItem(name, name)
                 self.folder.setCurrentIndex(max(0, self.folder.findData(folder)))
-            self._estimates()
+            self.folder.setToolTip(folder or w.CHANGED_FILES_LIBRARY())
         self._rows = results["items"]
         self._next = results["next"]
-        self.model.removeRows(0, self.model.rowCount())
-        warning = QIcon(state_glyph_pixmap("warning", self.palette().windowText().color(), 16))
-        for row in self._rows:
-            source = _SOURCES.get(row["source"])
-            parts = (
-                _RESULTS[row["outcome"]](),
-                Path(row["path"]).name,
-                source() if source else "—",
-                _when(row["recorded_at"]),
-                str(Path(*Path(row["path"]).parent.parts[-2:])),
-            )
-            items = [QStandardItem(value) for value in parts]
-            if row["outcome"] in FINDINGS:
-                items[0].setIcon(warning)
-            items[1].setToolTip(row["path"])
-            self.model.appendRow(items)
-        if self._rows:
-            self.table.selectRow(0)
+        self.table.show_rows(self._rows)
         self._show_row()
-        if run_id and not self.job.run:
-            self.job.attach(run_id)
+        for job in (self.job, self.undo_job):
+            if job.operation in unfinished and not job.run:
+                job.attach(unfinished[job.operation])
         self._update()
+        if not self._rows and self.list_note.isVisible():
+            self.keyboard.say(self.list_note.text())  # the chips said what is chosen, not this
 
     @Slot(str, str)
     def _failed(self, _phase: str, message: str) -> None:
         if not self._closed:
             self._loading = False
+            self._unread = True
             self._preview = {}
-            self.add_folder.hide()
-            self.totals.clear()
-            self.status.setText(message)
+            self._rows = []
+            self.table.show_rows([])
+            self._say(
+                w.CHANGED_FILES_READ_FAILED(reason=message),
+                "danger",
+                [(w.CHANGED_FILES_READ_AGAIN(), self._read_again)],
+            )
             self._update()
 
-    @Slot()
-    def _estimates(self) -> None:
-        values = self._preview
-        if not values:
-            return
-        first = not (values["whole"] or values["audio_only"])
-        _primary(self.remember, first)
-        _primary(self.compare, not first)
-        self.compare.setToolTip(w.CHANGED_WHY_DISABLED() if first else w.CHANGED_COMPARE_TIP())
-        self.intro.setText(w.CHANGED_FIRST() if first else w.CHANGED_ABOUT())
-        self.folder.setToolTip(self.folder.currentData() or w.NAV_LIBRARY())
-        empty = not values["total"] and self.folder.currentData() is None
-        self.add_folder.setVisible(empty)
-        self.totals.setWordWrap(not empty)
-        if empty:
-            self.totals.setText(w.CHANGED_ADD_FOLDER())
-            self.coverage.hide()
-            return
-        rate = SPEEDS[self.speed.currentData()]
-        estimate = duration_text(values["bytes"] / rate) if rate else w.CHANGED_ESTIMATE()
-        self.totals.setText(
-            "   ·   ".join([w.CHANGED_FILES(n=values["total"]), _size(values["bytes"]), estimate])
-        )
-        comparable = []
-        if values["whole"]:
-            comparable.append(w.CHANGED_WHOLE_COUNT(n=values["whole"]))
-        if values["audio_only"]:
-            comparable.append(w.CHANGED_SOUND_COUNT(n=values["audio_only"]))
-        parts = [w.CHANGED_COVERAGE(files=", ".join(comparable))] if comparable else []
-        if values["uncovered"]:
-            parts.append(w.CHANGED_NOT_REMEMBERED(files=w.CHANGED_FILES(n=values["uncovered"])))
-        self.coverage.setText(" ".join(parts))
-        self.coverage.setVisible(bool(parts))
-
-    def _selected(self) -> dict[str, Any]:
-        index = self.table.currentIndex().row()
-        return self._rows[index] if 0 <= index < len(self._rows) else {}
+    def _read_again(self) -> None:
+        self._say("")
+        self.refresh()
 
     @Slot()
     def _show_row(self) -> None:
-        row = self._selected()
-        chosen = self._findings()
-        saved = (
-            bool(row.get("accept"))
-            and row.get("outcome") in SAVES
-            and len(self.table.selectionModel().selectedRows()) == 1
-        )
-        self.accept.setVisible(bool(chosen) or saved)
-        self.accept.setText(w.CHANGED_USE_SELECTED() if chosen else w.CHANGED_ACCEPT())
-        self.reveal.setVisible(bool(row))
-        self.copy.setVisible(bool(row))
-        self.backup.setVisible(row.get("outcome") in (*FINDINGS, *SAVES))
-        if not row:
-            self.detail.setText(w.CHANGED_EMPTY())
-            return
-        parts = [w.CHANGED_CHECKED(when=_when(row["checked_at"]))]
-        if row["comparison"]:
-            parts.insert(
-                0, w.CHANGED_AUDIO() if row["comparison"] == "Sound only" else w.CHANGED_WHOLE()
+        row = self.table.current()
+        if row is None:
+            self.why.show_why(None, writes=False)
+        else:
+            path = Path(row["path"])
+            self.why.show_why(
+                why(row),
+                [
+                    InspectorAction(w.CHANGED_REVEAL(), lambda: self._open_folder(path.parent)),
+                    InspectorAction(w.QUEUE_COPY_PATH(), lambda: self._copy_text(str(path))),
+                ],
+                writes=False,
             )
-        if self.table.isColumnHidden(3) and row["recorded_at"]:
-            source = _SOURCES.get(row["source"])
-            name = source() if source else w.CHANGED_DATE()
-            parts.append(f"{name}  {_when(row['recorded_at'])}")
-        lines = [row["path"], "   ·   ".join(parts)]
-        if row["outcome"] == "sound":
-            lines.append(w.CHANGED_SOUND_DETAIL())
-        elif row["outcome"] == "tags":
-            lines.append(w.CHANGED_TAGS())
-        elif row["outcome"] == "sound_saved":
-            lines.append(w.CHANGED_SOUND_SAVED())
-        elif row["outcome"] == "sound_lost":
-            lines.append(w.CHANGED_SOUND_LOST())
-        elif row["outcome"] == "sound_uncertain":
-            lines.append(w.CHANGED_SOUND_UNCERTAIN())
-        if row.get("sound_recorded") is False and row["comparison"] == "Whole file":
-            lines.append(w.CHANGED_WHOLE_ONLY())
-        if row.get("last_problem"):
-            lines.append(w.CHANGED_RETAINED())
-        self.detail.setText("\n".join(lines))
-
-    @Slot()
-    def _reveal(self) -> None:
-        if path := self._selected().get("path"):
-            self._open_folder(Path(path).parent)
+        self.why.show_decisions(self.table.chosen())
 
     def _open_folder(self, folder: Path) -> None:
         if not folder.is_absolute() or not QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(folder))
         ):
-            self.status.setText(w.CHANGED_OPEN_FAILED())
-            self._update()
-
-    @Slot()
-    def _copy(self) -> None:
-        if path := self._selected().get("path"):
-            self._copy_text(path)
+            self._say(w.CHANGED_OPEN_FAILED(), "danger")
 
     def _copy_text(self, value: str) -> None:
         QApplication.clipboard().setText(value)
+
+    # -- saving the list ----------------------------------------------------------------------
 
     def _save_path(self) -> Path | None:
         name, _ = QFileDialog.getSaveFileName(
@@ -703,14 +553,14 @@ class ChangedFilesPage(QWidget):
     @Slot()
     def _export(self) -> None:
         if self._closed:
-            return  # The page has gone away. There is no status line to update.
+            return  # The page has gone away. There is nowhere to say anything.
         if self._exporter.busy:
-            self._explain_wait(w.CHANGED_EXPORT_BUSY())
+            self._say(w.CHANGED_EXPORT_BUSY())
             return
         if not (target := self._save_path()):
             return
         folder = self.folder.currentData()
-        outcome = self.filter.currentData()
+        outcome = self.chips.value()
         stop = self._stop_export
         factory = self._factory
 
@@ -736,23 +586,31 @@ class ChangedFilesPage(QWidget):
     @Slot(str, object)
     def _exported(self, _phase: str, _count: object) -> None:
         if not self._closed:
-            self.status.setText(w.CHANGED_EXPORT_OK())
+            self._say(w.CHANGED_EXPORT_OK(), "ok")
             self._update()
 
     @Slot(str, str)
     def _export_failed(self, _phase: str, _message: str) -> None:
         if not self._closed:
-            self.status.setText(w.CHANGED_EXPORT_FAILED())
+            self._say(w.CHANGED_EXPORT_FAILED(), "danger")
             self._update()
 
+    # -- the questions ------------------------------------------------------------------------
+
     def _ask(
-        self, question: str, message: str, action: str, paths: list[str] | None = None
+        self,
+        question: str,
+        message: str,
+        action: str,
+        paths: list[str] | None = None,
+        *,
+        undo: bool = True,
     ) -> bool:
-        box = QMessageBox(self)
+        box = show_notice("box", self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setWindowTitle(w.CHANGED_TITLE())
         box.setText(question)
-        box.setInformativeText(f"{message}\n\n{w.CHANGED_NO_UNDO()}")
+        box.setInformativeText(f"{message}\n\n{w.CHANGED_UNDO_NOTE()}" if undo else message)
         if paths:
             box.setDetailedText("\n".join(paths))
         yes = box.addButton(action.removesuffix("…"), QMessageBox.ButtonRole.AcceptRole)
@@ -761,69 +619,137 @@ class ChangedFilesPage(QWidget):
         box.exec()
         return box.clickedButton() is yes
 
-    def _confirm(self) -> bool:
-        return self._ask(w.CHANGED_ACCEPT_QUESTION(), self._selected()["path"], w.CHANGED_ACCEPT())
+    def _confirm(self, row: Mapping[str, Any]) -> bool:
+        if row["outcome"] not in UNHEARD:
+            return self._ask(w.CHANGED_ACCEPT_QUESTION(), row["path"], w.CHANGED_FILES_USE_ONE())
+        sizes = size_change(row)
+        lines = (
+            w.CHANGED_FILES_UNHEARD_DETAIL(),
+            row["path"],
+            f"{w.CHANGED_FILES_SIZE_NAME()}: {sizes}" if sizes else "",
+        )
+        return self._ask(
+            w.CHANGED_FILES_UNHEARD_QUESTION(),
+            "\n\n".join(line for line in lines if line),
+            w.CHANGED_FILES_USE_ONE(),
+        )
 
     def _confirm_saves(self, count: int) -> bool:
         return self._ask(
             w.CHANGED_USE_FILTER(n=count), w.CHANGED_USE_FILTER_DETAIL(), w.CHANGED_USE_PRESENT()
         )
 
-    def _confirm_findings(self, rows: list[dict[str, Any]]) -> bool:
+    def _confirm_findings(self, rows: Sequence[Mapping[str, Any]]) -> bool:
         paths = [row["path"] for row in rows]
+        count = len(rows)
         return self._ask(
-            w.CHANGED_SELECTED_QUESTION(n=len(rows)),
+            w.CHANGED_SELECTED_QUESTION(n=count),
             w.CHANGED_GIVE_UP() + "\n\n" + "\n".join(paths[:3]),
-            w.CHANGED_USE_SELECTED(),
+            w.CHANGED_FILES_USE_ONE() if count == 1 else w.CHANGED_FILES_USE(n=count),
             paths if len(paths) > 3 else None,
         )
 
-    def _findings(self) -> list[dict[str, Any]]:
-        indexes = self.table.selectionModel().selectedRows()
-        rows = [self._rows[i.row()] for i in indexes if 0 <= i.row() < len(self._rows)]
-        return rows if all(r.get("accept") and r["outcome"] in FINDINGS for r in rows) else []
+    # -- the check and the decisions ----------------------------------------------------------
 
-    @Slot()
+    def _choices(self) -> tuple[object, ...]:
+        """What the check acts on: a click repeated after the switch must mean the same."""
+
+        return self.folder.currentData(), self.speed.currentData(), self.hours.value()
+
+    def _check(self) -> None:
+        self._start(remember=True)
+
     def _accept_saves(self) -> None:
         token = self._preview.get("use_present")
         count = self._preview.get("use_count", 0)
-        if (
-            token
-            and count
-            and self.filter.currentData() in {"everything", "saved_since"}
-            and self._confirm_saves(count)
-        ):
-            self._start(remember=False, accept=token)
+        if token and count and self.chips.value() in _BULK and self._confirm_saves(count):
+            self._start(accept=token)
 
-    @Slot()
     def _accept(self) -> None:
-        rows = self._findings()
-        if rows:
-            if self._confirm_findings(rows):
-                self._start(remember=False, selected=[r["accept"] for r in rows])
-            return
-        row = self._selected()
-        token = row.get("accept")
-        if token and row.get("outcome") in SAVES and self._confirm():
-            self._start(remember=False, accept=token)
+        rows = self.table.chosen()
+        if chosen := findings(rows):
+            if self._confirm_findings(chosen):
+                self._start(selected=[row["accept"] for row in chosen])
+        elif (row := saved_row(rows)) and self._confirm(row):
+            self._start(accept=row["accept"])
 
-    def _explain_wait(self, message: str) -> None:
-        self.status.setText(message)
-        self.status.show()
+    def _undo_selected(self) -> None:
+        if chosen := undoable(self.table.chosen()):
+            self._plan_undo({"decisions": chosen})
+
+    def _undo_latest(self) -> None:
+        if latest := self._preview.get("latest_decision"):
+            self._plan_undo({"run_id": latest["run_id"]})
+
+    def _plan_undo(self, choice: dict[str, Any]) -> None:
+        if self._planner.busy or not self._ready_to_start():
+            return
+        factory = self._factory
+        self._planner.start(
+            "changed_files_undo", lambda _progress: factory().invoke(UNDO_PREVIEW, choice)
+        )
+        self._update()
+
+    @Slot(str, object)
+    def _undo_planned(self, _phase: str, plan: Any) -> None:
+        if self._closed:
+            return
+        self._update()
+        stays = not_undone(plan)
+        if not plan["count"]:
+            self._say("\n".join([w.CHANGED_UNDO_NOTHING(), *stays]))
+            return
+        paths = [item["path"] for item in plan["items"]]
+        if (
+            self._ask(
+                w.CHANGED_UNDO_QUESTION(n=plan["count"]),
+                "\n\n".join([w.CHANGED_UNDO_DETAIL(), *stays, "\n".join(paths[:3])]),
+                w.CHANGED_UNDO_ACTION(),
+                paths if len(paths) > 3 else None,
+                undo=False,
+            )
+            and self._ready_to_start()
+        ):
+            self._say("")
+            self._poll()
+            self._left_out = stays
+            self.undo_job.start(
+                {
+                    **{key: plan[key] for key in ("run_id", "decisions") if plan[key]},
+                    "confirmation_id": plan["confirmation_id"],
+                }
+            )
+
+    @Slot(str, str)
+    def _undo_refused(self, _phase: str, message: str) -> None:
+        if not self._closed:
+            self._say(message, "danger")
+            self._update()
+
+    def _ready_to_start(self) -> bool:
+        """Whether a job can start now; if not, the page says why."""
+
+        if self._closed:
+            return False  # A late signal cannot start work or show feedback after shutdown.
+        job = self._current()
+        if job.can_continue:
+            self._say(w.CHANGED_RESUME_FIRST())
+        elif job.active:
+            self._say(w.CHANGED_CHECK_BUSY())
+        elif self._loading:
+            self._say(w.CHANGED_RESULTS_BUSY())
+        else:
+            return True
+        return False
 
     def _start(
-        self, *, remember: bool, accept: str | None = None, selected: list[str] | None = None
+        self,
+        *,
+        remember: bool = False,
+        accept: str | None = None,
+        selected: list[str] | None = None,
     ) -> None:
-        if self._closed:
-            return  # A late signal cannot start work or show feedback after shutdown.
-        if self.job.can_continue:
-            self._explain_wait(w.CHANGED_RESUME_FIRST())
-            return
-        if self.job.active:
-            self._explain_wait(w.CHANGED_CHECK_BUSY())
-            return
-        if self._loading:
-            self._explain_wait(w.CHANGED_RESULTS_BUSY())
+        if not self._ready_to_start():
             return
         arguments = {
             "folder": self.folder.currentData(),
@@ -834,152 +760,291 @@ class ChangedFilesPage(QWidget):
             "selected": selected,
             "give_up": True if selected else None,
         }
+        self._say("")
         self._poll()
         self.job.start({key: value for key, value in arguments.items() if value is not None})
 
-    @Slot()
-    def _toggle(self) -> None:
-        if self.job.can_continue:
-            self._poll()
-            self.job.resume()
-        else:
-            self.job.pause()
+    def _continue(self) -> None:
+        self._say("")
+        self._poll()
+        self._current().resume()
 
     @Slot()
     def _cancel(self) -> None:
         from beatneat.ui.job_choices import confirm_run_cancel
 
-        if confirm_run_cancel(self, w.CHANGED_JOB(), self.job.run, unit="files"):
-            self.job.cancel()
+        job = self._current()
+        name = w.CHANGED_JOB() if job is self.job else w.CHANGED_UNDO_JOB()
+        if confirm_run_cancel(self, name, job.run, unit="files"):
+            job.cancel()
+
+    # -- how a run ended ----------------------------------------------------------------------
+
+    @Slot(object)
+    def _ended(self, run: Any) -> None:
+        if self._closed:
+            return
+        if self.job.error:
+            self._say(self.job.error, "danger")
+        elif not self.job.can_continue:
+            self._say(*_check_end(run))
+        else:
+            arguments = run.get("arguments") or {}
+            with QSignalBlocker(self.folder):
+                self.folder.setCurrentIndex(max(0, self.folder.findData(arguments.get("folder"))))
+            self.hours.setValue(arguments.get("hours") or 0)
+            self.speed.setCurrentIndex(max(0, self.speed.findData(arguments.get("speed"))))
+        self._after = [None]
+        self._read(count=True, fresh=run.get("status") == "completed" and not _decides(run))
+
+    @Slot(object)
+    def _undone(self, run: Any) -> None:
+        if self._closed:
+            return
+        if self.undo_job.error:
+            self._say(self.undo_job.error, "danger")
+        elif not self.undo_job.can_continue:
+            result = run.get("result") or {}
+            count = int(result.get("undone_count") or 0)
+            left = int(result.get("remaining_count") or 0)
+            stays = [*not_undone(result), *self._left_out]
+            self._left_out = []
+            said = [w.CHANGED_UNDO_DONE(n=count)] if count else []
+            if left:
+                said.append(w.CHANGED_FILES_UNDO_LEFT(n=left))
+            if not count and not left:
+                said.append(w.CHANGED_UNDO_NOTHING())
+            whole = bool(count) and not left and not stays
+            self._say("\n".join([*said, *stays]), "ok" if whole else "neutral")
+        self.refresh()
+
+    # -- what the page shows ------------------------------------------------------------------
+
+    def _say(
+        self,
+        words: str,
+        tone: Tone = "neutral",
+        actions: Sequence[tuple[str, Callable[[], object]]] = (),
+    ) -> None:
+        self.outcome.show_outcome(words, tone, actions)
 
     @Slot()
     def _update(self) -> None:
         if self._closed:
             return
-        run = self.job.run
-        active = self.job.active
-        paused = not active and self.job.can_continue
+        job = self._current()
+        active = job.active
+        paused = not active and job.can_continue
         locked = active or paused
         if active and not self._timer.isActive():
             self._poll()
             self._timer.start()
         if not active:
             self._timer.stop()
-        showing_results = bool(self._preview.get("groups", {}).get("everything"))
-        self.results.setVisible(showing_results)
-        clean = (
-            showing_results
-            and self._completed
-            and not locked
-            and self._preview["groups"]["unchanged"] == self._preview["total"]
-            and self.filter.currentData() == "needs_look"
-        )
-        if showing_results:
-            self.headline.setText(
-                w.CHANGED_PREVIOUS() if locked else _headline(self._preview, self._completed)
-            )
-        self.everything.setVisible(clean)
-        self.filter.setVisible(not clean)
-        self.export.setVisible(not clean)
-        self.detail.setVisible(not clean)
-        self.prior.setVisible(not locked and not showing_results)
-        self.table.setVisible(bool(self._rows))
-        self.export.setEnabled(
-            not locked and not self._loading and bool(self._rows) and not self._exporter.busy
-        )
-        step = STEP_RUN if locked else STEP_RESULTS if showing_results else STEP_CHOOSE
-        if self.steps.current != step:
-            self.steps.set_current(step)
-        for control in (self.speed, self.folder, self.hours):
-            control.setEnabled(not locked)
+        has_results = bool(self._preview.get("groups", {}).get("everything"))
         ready = (
             not locked
             and not self._loading
             and not self._exporter.busy
             and bool(self._preview.get("total"))
         )
-        self.compare.setEnabled(
-            ready and bool(self._preview.get("whole") or self._preview.get("audio_only"))
+        self._show_scope(locked, has_results)
+        self._show_summary(locked, has_results, ready)
+        self._show_run(job, active, paused)
+        self._show_results(locked, has_results, ready)
+        self._show_bar(has_results, ready)
+        self._show_steps(job, locked, paused, has_results)
+        self.focus_later()
+
+    def reading_results(self) -> bool:
+        return self._loading
+
+    def _show_scope(self, locked: bool, has_results: bool) -> None:
+        values = self._preview
+        total = int(values.get("total") or 0)
+        kept = int(values.get("whole") or 0) + int(values.get("audio_only") or 0)
+        first_time = bool(total) and not has_results and not locked
+        self.records.setVisible(first_time)
+        self.tiles.setVisible(first_time)
+        self.options.setVisible(not self._no_music)
+        for control in (self.speed, self.folder, self.hours):
+            control.setEnabled(not locked)
+        if not first_time:
+            return
+        self.coverage.setText(_coverage(values))
+        recorded = values.get("recorded_at")
+        self.coverage_note.setText(
+            w.CHANGED_FIRST()
+            if not kept
+            else w.CHANGED_FILES_RECORDS_LATEST(when=when(recorded))
+            if recorded
+            else w.CHANGED_PRIOR()
         )
-        self.remember.setEnabled(ready)
-        self.accept.setEnabled(ready)
-        self.use_present.setVisible(
-            showing_results
-            and self.filter.currentData() in {"saved_since", "everything"}
-            and bool(self._preview.get("use_present"))
-        )
-        self.use_present.setEnabled(ready)
-        for button in (self.compare, self.remember):
-            button.setVisible(not locked)
-        self.pause.setVisible(locked)
-        self.cancel.setVisible(locked)
-        self.pause.setText(w.TOOL_RUN_CONTINUE() if paused else w.TOOL_RUN_PAUSE())
+        self.coverage_bar.setRange(0, total)
+        self.coverage_bar.setValue(min(kept, total))
+        self.with_record.title.setText(w.CHANGED_FILES_WITH(n=kept))
+        self.without_record.title.setText(w.CHANGED_FILES_WITHOUT(n=int(values["uncovered"])))
+
+    @property
+    def _no_music(self) -> bool:
+        values = self._preview
+        found = values and (values["total"] or values.get("out_of_reach_count"))
+        return bool(values) and not found and self.folder.currentData() is None
+
+    def _show_summary(self, locked: bool, has_results: bool, ready: bool) -> None:
+        summary, values = self.summary, self._preview
+        summary.setVisible(not locked and not self._unread)
+        self.add_folder.setVisible(self._no_music)
+        self.check_button.setVisible(bool(values) and not self._no_music)
+        self.check_button.setEnabled(ready)
+        note = ""
+        if not values:
+            title = w.CHANGED_READING()
+        elif self._no_music:
+            title = w.CHANGED_ADD_FOLDER()
+        else:
+            total = int(values["total"])
+            self.check_button.setText(w.CHANGED_FILES_CHECK(n=total))
+            size = w.CHANGED_FILES_SIZE(size=size_text(values["bytes"]), time=self._how_long())
+            self.check_button.setToolTip(f"{w.CHANGED_FILES_CHECK_TIP()}\n{size}")
+            if has_results:
+                title = headline(values, self._completed)
+                note = w.CHANGED_FILES_RESULT_NOTE(
+                    checked=checked_text(values), records=_coverage(values)
+                )
+                if values.get("folder"):
+                    note = w.CHANGED_FILES_ONLY_FOLDER(folder=values["folder"], note=note)
+                left = files_left_out(0, _gone(values))
+            else:
+                title, note = w.CHANGED_FILES(n=total), size
+                left = files_left_out(int(values.get("out_of_reach_count") or 0), _gone(values))
+            note = "\n".join(part for part in (note, left) if part)
+        summary.headline_label.setText(title)
+        summary.note_label.setText(note)
+        summary.note_label.setVisible(bool(values) and not self._no_music)
+
+    def _how_long(self) -> str:
+        rate = SPEEDS[self.speed.currentData()]
+        return duration_text(self._preview["bytes"] / rate) if rate else w.CHANGED_ESTIMATE()
+
+    def _show_run(self, job: OperationRunJob, active: bool, paused: bool) -> None:
+        line, run = self.run_line, job.run
+        line.setVisible(active or paused)
         controls = run.get("controls") or {}
-        self.pause.setEnabled(
-            not self.job.command_pending and (paused or bool(controls.get("pause")))
+        pending = job.command_pending
+        line.pause_button.setVisible(not paused)
+        line.pause_button.setEnabled(active and not pending and bool(controls.get("pause")))
+        line.continue_button.setVisible(paused)
+        line.continue_button.setEnabled(paused and not pending)
+        line.cancel_button.setEnabled(not pending and bool(controls.get("cancel")))
+        if not active and not paused:
+            return
+        progress = run.get("progress") or {}
+        total, done = int(progress.get("total") or 0), int(progress.get("done") or 0)
+        line.progress_bar.setRange(0, total)
+        line.progress_bar.setValue(min(done, total))
+        undoing = job is self.undo_job
+        writes = undoing or _decides(run)
+        name = (
+            w.CHANGED_UNDO_JOB if undoing else w.CHANGED_FILES_RUN_USE if writes else w.CHANGED_JOB
         )
-        self.cancel.setEnabled(not self.job.command_pending and bool(controls.get("cancel")))
+        note = w.CHANGED_FILES_RUN_RECORDS() if writes else w.CHANGED_FILES_LEAVE()
+        if paused:
+            wait = _WAITS.get(str(run.get("stop_reason")), w.CHANGED_PAUSED)
+            line.set_step(
+                w.CHANGED_FILES_PAUSED(n=total, done=display_number(done)), note, writes=writes
+            )
+            line.note_label.setVisible(writes)
+            line.progress_label.setText(wait())
+            return
+        line.set_step(name(), note, writes=writes)
+        parts = [w.CHANGED_PROGRESS(done=done, total=total)] if total else []
+        position = progress.get("position") or {}
+        if "bytes_read" in position:
+            read, whole = size_text(position["bytes_read"]), size_text(position["bytes_total"])
+            parts.append(f"{read} / {whole}")
+        if rate := position.get("bytes_per_second"):
+            parts.append(display_number(rate / 1e6, decimals=1) + " MB/s")
+            parts.append(w.CHANGED_ETA(time=duration_text(position["eta_seconds"])))
+        elif progress.get("message") == "Waiting for other work to finish.":
+            parts.append(w.CHANGED_WAITING())
+        line.progress_label.setText(" · ".join(parts))
+
+    def _show_results(self, locked: bool, has_results: bool, ready: bool) -> None:
+        self.filters.setVisible(has_results)
+        # Without a list its place stays, so the parts above keep together.
+        for part in (self.table, self.why):
+            part.setVisible(has_results and bool(self._rows))
+        self.chips.setEnabled(not self._loading)
+        self.export.setEnabled(ready and bool(self._rows))
+        note = ""
+        if has_results and not self._rows and not self._loading:
+            looked = self.chips.value() == "needs_look"
+            note = w.CHANGED_FILES_NONE_LOOK() if looked else w.CHANGED_FILES_NONE()
+        elif locked:
+            note = w.CHANGED_FILES_WHILE()
+        self.list_note.setText(note)
+        self.list_note.setVisible(bool(self.list_note.text()))
+        for button in (self.accept, self.undo):
+            button.setEnabled(ready and not self._planner.busy)
         self.previous.setVisible(len(self._after) > 1)
         self.next.setVisible(bool(self._next))
-        for pager in (self.previous, self.next, self.filter):
-            pager.setEnabled(not self._loading)
-        self.bar.setVisible(locked)
-        progress = run.get("progress") or {}
-        total = int(progress.get("total") or 0)
-        done = int(progress.get("done") or 0)
-        if locked:
-            self.bar.setRange(0, total)
-            self.bar.setValue(min(done, total))
-        if self.job.error:
-            self.status.setText(self.job.error)
-        elif paused:
-            message = {
-                "session_limit": w.CHANGED_TIME_LIMIT,
-                "share_unavailable": w.CHANGED_OFFLINE,
-                "database_busy": w.CHANGED_DATABASE_BUSY,
-            }.get(str(run.get("stop_reason")), w.CHANGED_PAUSED)
-            self.status.setText(message() + "  " + w.CHANGED_PROGRESS(done=done, total=total))
-        elif active:
-            parts = [w.CHANGED_PROGRESS(done=done, total=total)] if total else [w.CHANGED_JOB()]
-            position = progress.get("position") or {}
-            if "bytes_read" in position:
-                parts.append(_size(position["bytes_read"]) + " / " + _size(position["bytes_total"]))
-            if rate := position.get("bytes_per_second"):
-                parts.append(display_number(rate / 1e6, decimals=1) + " MB/s")
-                parts.append(w.CHANGED_ETA(time=duration_text(position["eta_seconds"])))
-            elif progress.get("message") == "Waiting for other work to finish.":
-                parts.append(w.CHANGED_WAITING())
-            self.status.setText("   ·   ".join(parts))
-        self.status.setVisible(bool(self.status.text()))
+        for button in (self.previous, self.next):
+            button.setEnabled(not self._loading)
+        self.pages.setVisible(has_results and (len(self._after) > 1 or bool(self._next)))
 
-    @Slot(object)
-    def _ended(self, run: Any) -> None:
-        if self._closed:
-            return
-        self._completed = run.get("status") == "completed"
-        if not self.job.error:
-            self.status.clear()
-            if self._completed:
-                result = run.get("result") or {}
-                counts = result.get("counts") or {}
-                gone = int(counts.get("gone", 0))
-                changed = int(counts.get("selection_changed", 0))
-                retried = max(0, int(result.get("changed_during", 0)) - gone - changed)
-                notices = []
-                if gone:
-                    notices.append(w.CHANGED_GONE(n=gone))
-                if changed:
-                    notices.append(w.CHANGED_SELECTION_CHANGED(n=changed))
-                if retried:
-                    notices.append(w.CHANGED_RETRIED(n=retried))
-                self.status.setText(" ".join(notices))
-        if self.job.can_continue:
-            arguments = run.get("arguments") or {}
-            with QSignalBlocker(self.folder):
-                self.folder.setCurrentIndex(max(0, self.folder.findData(arguments.get("folder"))))
-            self.hours.setValue(arguments.get("hours") or 0)
-            self.speed.setCurrentIndex(max(0, self.speed.findData(arguments.get("speed"))))
-        self.refresh()
+    def _show_bar(self, has_results: bool, ready: bool) -> None:
+        values, bar = self._preview, self.bar
+        bulk = has_results and self.chips.value() in _BULK and bool(values.get("use_present"))
+        latest = values.get("latest_decision") if has_results else None
+        bar.setVisible(bulk or bool(latest))
+        for part in (bar.buttons, bar.selection_label, self.use_present):
+            part.setVisible(bulk)
+        if bulk:
+            count = int(values["use_count"])
+            bar.set_selection(w.CHANGED_FILES_BULK(n=count))
+            bar.set_apply(
+                w.CHANGED_FILES_BULK_USE(n=count), w.CHANGED_USE_FILTER_DETAIL(), enabled=ready
+            )
+            self.use_present.setToolTip(w.CHANGED_USE_FILTER_DETAIL())
+        else:
+            bar.set_why("")
+        bar.done.setVisible(bool(latest))
+        if latest:
+            bar.done.hint_label.setText(
+                w.CHANGED_UNDO_LATEST_TIP(n=latest["count"], when=when(latest["decided_at"]))
+            )
+        self.undo_latest.setEnabled(ready and not self._planner.busy)
+
+    def _show_steps(
+        self, job: OperationRunJob, locked: bool, paused: bool, has_results: bool
+    ) -> None:
+        values = self._preview
+        decision = job is self.undo_job or _decides(job.run)
+        step = (
+            PAGE_REVIEW
+            if has_results and (decision or not locked)
+            else PAGE_CHECK
+            if locked
+            else PAGE_SCOPE
+        )
+        facts = {}
+        partial: frozenset[int] = frozenset()  # what may not be called done
+        if values and not self._no_music:
+            facts[PAGE_SCOPE] = w.CHANGED_FILES(n=int(values["total"]))
+        if locked:
+            facts[step] = w.TOOL_PAGE_FACT_PAUSED() if paused else w.TOOL_PAGE_FACT_CHECKING()
+        elif has_results:
+            facts[PAGE_CHECK] = w.TOOL_PAGE_FACT_CHECKED(when=when(values.get("checked_at")))
+            facts[PAGE_REVIEW] = review_fact(values, self._completed)
+            if left_open(values) or not self._completed:
+                partial = frozenset({PAGE_CHECK, PAGE_REVIEW})
+        if not locked and PAGE_CHECK not in facts:
+            facts[PAGE_CHECK] = w.CHANGED_FILES_SAVES_RECORDS()
+        self.steps.set_facts(facts)
+        shown = (self.steps.current, self.steps.stopped, self.steps.partial)
+        if shown != (step, paused, partial):
+            self.steps.set_current(step, stopped=paused, partial=partial)
 
     def shutdown(self) -> None:
         if self._closed:
@@ -989,5 +1054,74 @@ class ChangedFilesPage(QWidget):
         self._reader.close()
         self._stop_export.set()
         self._exporter.close()
-        self.job.pause_for_close()
-        self.job.shutdown()
+        self._planner.close()
+        for job in (self.job, self.undo_job):
+            job.pause_for_close()
+            job.shutdown()
+
+
+def _named(caption: str, control: QWidget) -> QWidget:
+    """A control beside its name; the two stay on one line."""
+
+    pair = QWidget()
+    pair.setObjectName("toolPageScopeCards")
+    row = QHBoxLayout(pair)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    label = QLabel(caption)
+    label.setBuddy(control)
+    control.setAccessibleName(caption)
+    row.addWidget(label)
+    row.addWidget(control)
+    return pair
+
+
+def _gone(values: Mapping[str, Any]) -> int:
+    return int(values.get("gone_count") or 0)
+
+
+def _coverage(values: Mapping[str, Any]) -> str:
+    kept = int(values["whole"]) + int(values["audio_only"])
+    return w.CHANGED_FILES_RECORDS(n=int(values["total"]), done=display_number(kept))
+
+
+def _decides(run: Mapping[str, Any]) -> bool:
+    """Whether a run makes the present files the new records (else it is a check)."""
+
+    arguments = run.get("arguments") or {}
+    return bool(arguments.get("accept") or arguments.get("selected"))
+
+
+def _check_end(run: Mapping[str, Any]) -> tuple[str, Tone]:
+    """What the page says after a check or a decision ("": the results say it all)."""
+
+    result = run.get("result") or {}
+    counts = result.get("counts") or {}
+    gone = int(counts.get("gone", 0))
+    changed = int(counts.get("selection_changed", 0))
+    said: list[str] = []
+    tone: Tone = "neutral"
+    decided = _decides(run)
+    if decided:
+        used = int(counts.get("accepted", 0))
+        kept = max(0, int(result.get("processed") or 0) - used - gone - changed)
+        said.append(w.CHANGED_FILES_USED(n=used) if used else w.CHANGED_FILES_USED_NONE())
+        if kept:
+            said.append(w.CHANGED_FILES_KEPT(n=kept))
+        tone = "ok" if used and not kept and not gone and not changed else "neutral"
+    if run.get("status") == "cancelled":
+        progress = run.get("progress") or {}
+        total, done = int(progress.get("total") or 0), int(progress.get("done") or 0)
+        said.append(w.CHANGED_FILES_CANCELLED(n=total, done=display_number(done)))
+        tone = "neutral"
+    if gone:
+        said.append(w.CHANGED_GONE(n=gone))
+    if changed:
+        said.append(w.CHANGED_SELECTION_CHANGED(n=changed))
+    retried = max(0, int(result.get("changed_during", 0)) - gone - changed)
+    if retried and not decided:
+        said.append(w.CHANGED_RETRIED(n=retried))
+    return " ".join(said), tone
+
+
+__all__ = ["ChangedFilesPage"]

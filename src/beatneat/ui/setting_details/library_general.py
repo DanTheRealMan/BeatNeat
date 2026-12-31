@@ -618,25 +618,24 @@ DETAILS: dict[str, SettingDetails] = {
             "writes without a click per track: the Full Auto preview and confirmation (CLI, "
             "HTTP API, MCP) and the desktop's orange Full Auto Process button. The preview "
             "and the execute both check it, together with Network privacy, Embedding and a "
-            "Backup directory. Every interface reads the same saved value; the settings "
+            "Recovery folder. Every interface reads the same saved value. The settings "
             "update saves it. Review, Approve and Apply, research (Identify, Deep Research, "
             "Process To Approval), Embed and Plex sync do not depend on it."
         ),
         options=(
             on(
-                "Full Auto may run: a confirmed batch of 1-256 selected tracks is researched, "
+                "Full Auto researches the confirmed selection. Each track is "
                 "approved by the evidence rules, given artwork and written (tags, names, "
                 "covers), with Plex synchronized when its update mode is automatic. The desktop "
                 "enables Full Auto confirmation, Moderate evidence and Held tracks' covers, and "
-                "the button starts a batch once the other three requirements are met.",
+                "Activity offers one Undo with either backup setting.",
             ),
             off(
                 "Full Auto is refused: the preview and the execute fail with the message that "
                 "Full Auto Process is disabled in Settings > Automation > Full Auto, so a pending "
                 "confirmation "
-                "ID cannot be executed either. The desktop button opens the Auto Processing "
-                "Studio at the missing requirement instead of starting. Nothing is approved or "
-                "written automatically; every other workflow works as usual.",
+                "ID cannot be executed either. The Full Auto page shows the missing settings. "
+                "Nothing is approved or written automatically.",
             ),
         ),
         default=(
@@ -644,18 +643,13 @@ DETAILS: dict[str, SettingDetails] = {
             "track until you turn it on on purpose."
         ),
         interactions=(
-            "Needs Network privacy, Embedding and a Backup directory; the desktop also blocks "
-            "Full Auto in Safe Mode, which turns it off for that session. The Full Auto rows "
-            "of Settings (Full Auto confirmation Full Auto confirmation, Moderate evidence "
-            "Moderate evidence, Held tracks' covers and the rows after it) shape what a Full "
-            "Auto batch does, so they matter only while it is on; a few also serve other "
-            "workflows (Reviewed covers: keep the bytes serves Embed and cover-only writes). "
-            "It is not part of the preview's digest, but execute checks it again."
+            "Needs Network privacy, Embedding and a Recovery folder. The desktop also blocks "
+            "Full Auto in Safe Mode. You can choose how to handle uncertain proposals, "
+            "covers and play history in Settings under Automation."
         ),
         when_to_change=(
-            "Turn it on once the other three requirements are set and you are ready to let the "
-            "evidence rules write; turn it off to make sure no automation client (an MCP agent, "
-            "a script) can start an automatic write batch."
+            "Turn it on when you want BeatNeat to choose and apply changes for you. "
+            "Leave it off if you prefer to check each proposal in Review."
         ),
         safety=(
             "Whatever the value, every Full Auto batch needs a preview and its confirmation ID, "
@@ -666,49 +660,25 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "confirm_full_auto_processing": SettingDetails(
         decides=(
-            "When on, Confirm Full Auto Process shows the selected track count with No "
-            "preselected, and only Yes lets the batch be previewed, researched and written; when "
-            "off, the selection is previewed and executed at once. The question comes each time "
-            "the orange Full Auto Process button starts a batch, once the Full Auto requirements "
-            "are met. Only the desktop reads it. The CLI, HTTP API and MCP never do: Full Auto "
-            "always needs the `confirmation_id` of a the Full Auto preview of the same batch."
+            "The question before a stopped Full Auto run goes on with its last files. "
+            "The first time you start Full Auto on a selection, BeatNeat checks the files "
+            "and shows one question before it writes anything."
         ),
         options=(
-            on(
-                "Each desktop batch waits for Yes. No, or closing the question, cancels it "
-                "(Full Auto Process cancelled, files unchanged): nothing is previewed, "
-                "researched or written.",
-            ),
-            off(
-                "Pressing Full Auto Process starts the batch at once: the desktop previews the "
-                "selection and executes that preview immediately, with every per-file check "
-                "unchanged.",
-            ),
+            on("Continue shows how many songs are left and asks before going on."),
+            off("Continue skips that reminder. New file moves may still need confirmation."),
         ),
-        default=(
-            "On: one batch can approve and write up to 256 files, so one explicit Yes guards "
-            "against a stray click on the wrong selection."
-        ),
+        default="On. You can check the remaining selection before allowing more changes.",
         interactions=(
-            "Editable only while Full Auto Process is on. Not bound into the Full Auto "
-            "preview, so changing it never invalidates a confirmation ID; it affects only the "
-            "desktop's Full Auto question."
+            "This choice applies to the desktop while Full Auto is on. Automation clients "
+            "still need the confirmation ID from the preview of the same selection."
         ),
-        when_to_change=(
-            "Turn it off only when you run Full Auto often on selections you have just checked "
-            "and the extra click adds nothing; keep it on when others use the desktop or "
-            "selections are large."
-        ),
+        when_to_change="Keep it on if you often return to a paused run after a break.",
         safety=(
-            "The question is an extra desktop step, not the safety itself: with it off every "
-            "batch is still previewed, bound to its exact files and settings, revalidated per "
-            "file, backed up and recorded in Activity, and Pause and Cancel still "
-            "work."
+            "BeatNeat still checks the files, makes verified copies and records each write in "
+            "Activity. Declining the question leaves the remaining songs untouched."
         ),
-        example=(
-            "Select twelve tracks and start Full Auto. When confirmation is on, the desktop "
-            "shows the count and waits for Yes."
-        ),
+        example="Pause after five of twelve songs. Continue asks about the seven songs left.",
     ),
     "copy_shared_album_images": SettingDetails(
         decides=(
@@ -939,7 +909,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Used only while Use the playlist index is on. When the last whole check is older "
             "than 24 hours, or there has never been one, an Apply checks the whole library first "
             "as before; Review's progress line then offers Skip, which uses the playlists known "
-            "from the last check (History notes it). Preview says when the playlists were last "
+            "from the last check (Activity notes it). Preview says when the playlists were last "
             "checked. The desktop and the background server follow the same choice, and only "
             "one of them checks the whole library at a time. A whole check that finds a new or "
             "changed playlist still naming a song's old place lists it on Home as Playlists to "
@@ -1033,7 +1003,7 @@ DETAILS: dict[str, SettingDetails] = {
     "full_auto_album_move_undo": SettingDetails(
         decides=(
             "When a confirmed Full Auto plan sends every track of one album folder to the same "
-            "destination, History lists the whole album as a single Undo, provided this is on "
+            "destination, Activity lists the whole album as a single Undo, provided this is on "
             "before the preview."
         ),
         options=(
@@ -1042,9 +1012,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         default="Off. Turn it on before the Full Auto preview to record the album group.",
         interactions=(
-            "Uses the known paths in the Full Auto preview and requires full-file backups. "
-            "The desktop and all automation interfaces use the same setting. Per-track Undo "
-            "remains available."
+            "This separate album Undo needs Full file backup and known destinations. "
+            "Undo for the whole Full Auto run works with either backup setting."
         ),
         when_to_change="Turn it on if you want to undo completed album moves together.",
         safety=(
@@ -1053,7 +1022,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         example=(
             "A confirmed plan moves all eight tracks to one album folder. With this option on, "
-            "History offers one Undo for the album."
+            "Activity offers one Undo for the album."
         ),
     ),
     "full_auto_moderate_evidence": SettingDetails(

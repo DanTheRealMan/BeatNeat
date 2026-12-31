@@ -114,6 +114,11 @@ not know yet, outside the moving songs' folders, can be left naming the old plac
   playlists name with the move each was left for (``catch_up_left_moves``: the History row that
   move was looked up through): they are not listed for that move again while it is kept. A
   later move from the same place lists them again (review fix).
+
+**BeatNeat's own changes (0.9.10).** A playlist that BeatNeat wrote names other files than the index
+knows, and it can be in a folder that the check for the next moving songs doesn't ask. What
+publishes a playlist therefore notes it (:func:`playlist_written`), in the cache file, for every
+process. The next check of any kind reads it again, wherever it is.
 """
 
 from __future__ import annotations
@@ -481,8 +486,11 @@ class _Check:
         skip: Callable[[], bool] | None = None,
         heartbeat: Callable[[], None] | None = None,
         listing_stamps: bool = False,
+        written: Mapping[str, str],
     ) -> None:
         self.previous = previous
+        # 0.9.10: the playlists BeatNeat wrote since a check read them (key, mark).
+        self.written = written
         self.listing_stamps = listing_stamps
         # 0.8.64: the only folders below the roots this check enters (None: every folder).
         self.targets = targets
@@ -535,6 +543,10 @@ class _Check:
                     continue
                 seen.add(key)
                 self._submit(_Task("root", key, path))
+            folders = tuple(seen)
+            for key in self.written if self.targets is not None else ():
+                if key in self.previous.playlists and _under_any(key, folders):
+                    self._reach_playlist(self.previous.playlists[key].path, listed=None)
             self._report(force=True)
             while self._outstanding:
                 self._check_stop()
@@ -730,6 +742,8 @@ class _Check:
         if key in self.playlists:
             return
         known = self.previous.playlists.get(key)
+        if key in self.written:
+            known = listed = None
         self.playlists[key] = PlaylistRecord(path, (0, 0, 0, 0), False, None)
         self._submit(
             _Task(
@@ -1028,6 +1042,22 @@ class PlaylistIndex:
             if leaving != state.catch_up_left:
                 self._commit(replace(state, catch_up_left=leaving), full_listing_at=None)
 
+    def compare_again(self, playlists: Iterable[Path]) -> None:
+        """0.9.10: a change of BeatNeat had to leave these playlists as they are, although it moved
+        songs in them. The next check compares all their entries with the record of moves, also
+        the ones it knows already."""
+
+        with self._lock:
+            self._load()
+            state = self._state
+            waiting = dict(state.catch_up_unmatched)
+            for path in playlists:
+                key = folder_key(os.fspath(path))
+                if entries := _current_lookups(state, key):
+                    waiting[key] = entries
+            if waiting != state.catch_up_unmatched:
+                self._commit(replace(state, catch_up_unmatched=waiting), full_listing_at=None)
+
     def should_yield(self) -> bool:
         """0.8.64: a background whole check steps aside: an Apply of this process waits for the
         index, or one of another process asked (read at most once a second)."""
@@ -1316,6 +1346,7 @@ class PlaylistIndex:
             # 0.8.64: the background whole checks take stamps from the parents' listings; an
             # Apply's checks (its moving songs' folders, a whole check it waits on) ask each one.
             listing_stamps=options.background,
+            written={**(self._store.written() if self._store is not None else {}), **_WRITTEN},
         )
 
     def _whole_check(
@@ -1370,7 +1401,7 @@ class PlaylistIndex:
             state.whole_check_ns = began
             # A folder that could not be listed is reported, and asked again at every
             # search; it does not make every later search a full listing.
-            self._commit(state, full_listing_at=full_since if full else None)
+            self._commit(state, full_listing_at=full_since if full else None, check=check)
         else:
             state = check.merged(complete=True)
         facts = SearchFacts(
@@ -1514,7 +1545,7 @@ class PlaylistIndex:
             self._commit(self._caught_up(previous, check), full_listing_at=None)
             raise
         state = self._caught_up(previous, check)
-        self._commit(state, full_listing_at=None)
+        self._commit(state, full_listing_at=None, check=check)
         facts = SearchFacts(
             folders_checked=check.folders_checked,
             folders_listed=check.folders_listed,
@@ -1541,21 +1572,28 @@ class PlaylistIndex:
             self._reverse = None
         self._loaded_generation = generation
 
-    def _commit(self, state: _State, *, full_listing_at: int | None) -> None:
+    def _commit(
+        self, state: _State, *, full_listing_at: int | None, check: _Check | None = None
+    ) -> None:
         if full_listing_at is not None:
             state.full_listing_ns = full_listing_at
         self._state = state
         self._reverse = None
         if self._store is None:
+            _forget_written(check, None)
             return
         try:
             # 0.8.64 (review fix): the changes since the last save that worked (a failed save
             # rolled back everything it wrote).
-            self._loaded_generation = self._store.save(self._persisted, state)
+            known = self._loaded_generation or 0
+            saved = self._store.save(self._persisted, state)
+            # 0.9.10: another process saved in between. Its answers are read at the next check.
+            self._loaded_generation = saved if saved == known + 1 else None
         except Exception as exc:
             _LOGGER.warning("The playlist index could not be saved: %s", exc)
         else:
             self._persisted = state
+            _forget_written(check, self._store)
 
     def _reverse_index(self) -> _Reverse:
         if self._reverse is None:
@@ -2132,6 +2170,44 @@ class _Store:
                 connection.execute("ROLLBACK")
             raise
 
+    # -- 0.9.10: BeatNeat's own changes (see the module) ---------------------------------------
+    def note_written(self, key: str, mark: str) -> None:
+        """For the other processes. Through a connection of its own: a check can hold the other
+        one for a long time."""
+
+        from beatneat.db import sqlite_library
+
+        if not self.path.exists():
+            return
+        try:
+            with contextlib.closing(
+                sqlite_library.connect(os.fspath(self.path), timeout=2.0)
+            ) as connection:
+                connection.execute(_WRITTEN_TABLE)
+                connection.execute("INSERT OR REPLACE INTO written VALUES (?, ?)", (key, mark))
+                connection.commit()
+        except Exception as exc:
+            _LOGGER.warning("A changed playlist could not be noted for the index: %s", exc)
+
+    def written(self) -> dict[str, str]:
+        if not self.path.exists():
+            return {}
+        try:
+            return dict(self._connected().execute("SELECT key, mark FROM written").fetchall())
+        except Exception as exc:
+            _LOGGER.warning("The changed playlists could not be read: %s", exc)
+            return {}
+
+    def forget_written(self, read: Mapping[str, str]) -> None:
+        connection = self._connected()
+        try:
+            connection.executemany("DELETE FROM written WHERE key = ? AND mark = ?", read.items())
+            connection.commit()
+        except Exception as exc:  # they are read once more
+            if connection.in_transaction:
+                connection.rollback()
+            _LOGGER.info("The changed playlists stay noted: %s", exc)
+
     # -- 0.8.64: one whole check at a time (see the module) ------------------------------------
     def claim(self, owner: str, now_ns: int, seconds: int) -> str | None:
         """Claim (or renew) the whole check for ``owner``: None, or the owner of a live claim.
@@ -2198,7 +2274,11 @@ class _Store:
                 candidate.unlink()
 
 
-_SCHEMA: Final = """
+_WRITTEN_TABLE: Final = (
+    "CREATE TABLE IF NOT EXISTS written (key TEXT PRIMARY KEY, mark TEXT NOT NULL) WITHOUT ROWID"
+)
+_SCHEMA: Final = f"""
+{_WRITTEN_TABLE};
 CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS folders (
     key TEXT PRIMARY KEY, path TEXT NOT NULL, parent TEXT, stamp TEXT,
@@ -2357,6 +2437,8 @@ _INDEXES: dict[str, PlaylistIndex] = {}
 # An in-memory database's index lives as long as its session factory.
 _MEMORY_INDEXES: weakref.WeakKeyDictionary[object, PlaylistIndex] = weakref.WeakKeyDictionary()
 _INDEXES_LOCK = threading.Lock()
+# 0.9.10: the playlists this process wrote since a check read them (key, mark).
+_WRITTEN: dict[str, str] = {}
 
 
 def index_path_for(database: Path) -> Path:
@@ -2394,6 +2476,39 @@ def playlist_index_for(session_factory: SessionFactory) -> PlaylistIndex:
         return index
 
 
+def playlist_written(path: Path) -> None:
+    """0.9.10: BeatNeat published this playlist: the next check reads it again. It is noted for
+    each database of this process, also when its index was not opened yet."""
+
+    from beatneat.db.engine import session_factories
+
+    key, mark = folder_key(os.fspath(path)), os.urandom(8).hex()
+    _WRITTEN[key] = mark
+    for factory in session_factories():
+        playlist_index_for(factory)
+    with _INDEXES_LOCK:
+        stores = [index._store for index in _INDEXES.values() if index._store is not None]
+    for store in stores:
+        store.note_written(key, mark)
+
+
+def _forget_written(check: _Check | None, store: _Store | None) -> None:
+    """What a saved check read again is known. One written since then has another mark."""
+
+    if check is None:
+        return
+    read = {
+        key: mark
+        for key, mark in check.written.items()
+        if key in check.playlists and check.playlists[key].stamp != (0, 0, 0, 0)
+    }
+    for key, mark in read.items():
+        if _WRITTEN.get(key) == mark:
+            _WRITTEN.pop(key, None)
+    if store is not None and read:
+        store.forget_written(read)
+
+
 def _estimate_for(
     factory: weakref.ReferenceType[SessionFactory],
 ) -> Callable[[], int | None]:
@@ -2424,6 +2539,7 @@ def forget_playlist_indexes() -> None:
             index.close()
         _INDEXES.clear()
         _MEMORY_INDEXES.clear()
+        _WRITTEN.clear()
 
 
 def _inventory_folder_count(session_factory: SessionFactory) -> int | None:

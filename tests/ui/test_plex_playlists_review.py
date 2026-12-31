@@ -418,7 +418,7 @@ def test_two_playlists_with_one_name_are_told_apart_in_the_question(qtbot: Any) 
     page.history.select(mine["id"])
     assert page.history.table.item(0, 1).text() == "Late night · #410"
     page.history.undo_button.click()
-    assert asked[1].summary == "Late night · #410"
+    assert "Late night · #410" in asked[1].summary and "48 songs" in asked[1].summary
     page.view.buttons["builder"].click()
     page.destination.playlist.setCurrentIndex(page.destination.playlist.findData("411"))
     settle(qtbot, page)

@@ -32,15 +32,15 @@ DETAILS: dict[str, SettingDetails] = {
             ),
             level(
                 "128 tracks (default)",
-                "Batches of 128 tracks, half of Full Auto's limit of 256 tracks per execute.",
+                "Plan 128 tracks per batch, keeping albums together when possible.",
             ),
         ),
         default=(
             "128 tracks: a batch of that size is small enough to review after it is written "
-            "and well inside Full Auto's limit of 256 tracks per execute."
+            "and leaves room to keep larger albums together."
         ),
         interactions=(
-            "Full Auto's own limit stays 256 tracks per execute; standing refusals are "
+            "A planned batch holds up to 256 tracks. Standing refusals are "
             "skipped (Skip standing refusals); a failed batch follows Failed batch."
         ),
         when_to_change=("Lower it for smaller pilots; raise it to 256 for fewer, longer batches."),
@@ -157,7 +157,10 @@ DETAILS: dict[str, SettingDetails] = {
                 "The restored files go through the Plex check's paced re-sync (Plex re-sync "
                 "batch, Plex re-sync pause).",
             ),
-            off("Nothing is sent to Plex; run the Plex resync preview later."),
+            off(
+                "No scan and no re-sync; run the Plex resync preview later. The restore can "
+                "still take back ratings, plays and tags that the kept copy got in Plex.",
+            ),
         ),
         default=(
             "On: Plex should show the restored files with their tags and artwork, so each "
@@ -176,7 +179,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Whether a planned run skips items refused for the same reason last time while "
             "they are unchanged: a Full Auto file the writer refuses (`write_refused`, "
             "`source_recovery_required`), a duplicate group refused for its own reason (proof, "
-            "a damaged kept copy, a missing backup folder ...), a restore whose target is "
+            "a damaged kept copy, no recovery folder ...), a restore whose target is "
             "occupied. The refusal is remembered with the item's state (size and modification "
             "time, a group's members, the target's file)."
         ),
@@ -370,7 +373,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=_BINDING
         + " A copy is only ever removed for a copy kept in its own batch, an album only whole, "
-        "and every removal goes to managed recovery or the Recycle Bin, restorable by the run's "
+        "and every removal goes to the recovery folder or the Recycle Bin, restorable by the run's "
         "`batch_run_id`.",
     ),
 }

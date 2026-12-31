@@ -172,6 +172,15 @@ def path_facts(path: Path, *, source: str = "") -> ObjectFacts | None:
     return _posix_facts(info, path)
 
 
+def require_conversion_access(folder: Path) -> None:
+    """Request file and directory creation rights without creating a probe file."""
+    if os.name == "nt":
+        # FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY. OPEN_EXISTING, no reparse traversal.
+        os.close(_windows_open(folder, access=0x2 | 0x4))
+    elif not os.access(folder, os.W_OK | os.X_OK):
+        raise PermissionError(folder)
+
+
 def open_shared_read(path: Path) -> int:
     """A fresh read handle that shares everything, so it works beside a protected handle."""
     if os.name == "nt":

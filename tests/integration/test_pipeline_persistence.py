@@ -111,7 +111,7 @@ def test_inventory_stages_never_treat_tag_reading_as_identification(tmp_path: Pa
     assert inspected.confidence_score is None
     assert inspected.unresolved_reason is None
     assert inspected.candidate_count == 0
-    assert inspected.metadata_inspection_version == 5
+    assert inspected.metadata_inspection_version == 6
     assert (inspected.composer, inspected.producer, inspected.publisher) == (
         "Composer",
         "Producer",

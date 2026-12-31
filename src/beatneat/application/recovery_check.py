@@ -1,6 +1,6 @@
 """Check and resolve: the user's own resolution of a recovery entry no rule can prove (0.8.61).
 
-The message "Transaction recovery needs attention" listed two files without a way to fix
+The message "Interrupted changes need attention" listed two files without a way to fix
 them: each entry offered only Open in Review, and Review cannot close a journal entry. Reconcile
 inventory closes what the journal and the files prove (``recovery_attention``); what they cannot
 prove now gets a check the user reads and a resolution they record:
@@ -494,6 +494,10 @@ class RecoveryCheckService:
             raise RecoveryCheckError("This recovery entry is unknown.")
         attention = self._attention.inspect_one(operation_id)
         if attention is None:
+            # 0.9.10: an album move or a conversion is listed, too. Only its own journal settles it.
+            for item in self._attention.inspect().items:
+                if item.operation_id == operation_id and item.journal_settles:
+                    raise RecoveryCheckError(item.detail)
             raise RecoveryCheckError(
                 "This entry no longer needs attention: BeatNeat or someone else already settled it."
             )

@@ -29,21 +29,19 @@ def test_empty_comparison_uses_home_folder_action_until_there_is_music(guest, qt
     chosen = []
     monkeypatch.setattr(window.scan_controller, "choose_folder", lambda: chosen.append(True))
     window.tools_wiring.open_tool("changed_files")
-    form = window._changed_files_page.form
+    form = window._changed_files_page
     qtbot.waitUntil(lambda: bool(form._preview), timeout=15_000)
-    assert form.totals.text() == "Add your music folder first."
+    assert form.summary.headline_label.text() == "Add your music folder first."
     assert form.add_folder.isVisible() and form.add_folder.text() == "Add folder"
-    assert not form.remember.isEnabled() and not form.compare.isEnabled()
-    form.speed.setCurrentIndex(1)
-    assert form.totals.text() == "Add your music folder first."
+    assert not form.check_button.isVisible() and not form.options.isVisible()
     qtbot.keyClick(form.add_folder, Qt.Key.Key_Space)
     assert chosen == [True]
     assert window.navigation.currentRow() == Workspace.LIBRARY
     (service.paths.data_dir / "Music").mkdir()
     song(service)
     window.tools_wiring.open_tool("changed_files")
-    qtbot.waitUntil(form.remember.isEnabled, timeout=15_000)
-    assert "1 file" in form.totals.text()
+    qtbot.waitUntil(form.check_button.isEnabled, timeout=15_000)
+    assert form.check_button.text() == "Check 1 file"
     assert form.add_folder.isHidden()
 
 

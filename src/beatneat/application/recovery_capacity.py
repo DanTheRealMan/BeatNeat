@@ -1429,6 +1429,9 @@ def assess_recovery_capacity_for(
     ``cancelled`` and ``progress`` as in :func:`assess_recovery_capacity`; 0.8.62:
     ``answer_from_figures`` too (the desktop's checks); 0.8.63: ``journal_mark`` too."""
 
+    from beatneat.application.run_capacity import run_settings
+
+    settings = run_settings(settings, root)
     return assess_recovery_capacity(
         root,
         mode=settings.recovery_limit_mode,
@@ -1834,8 +1837,9 @@ def _file_count_refusal(
     if proposal is None:
         return message
     over = projected_file_count - limits.maximum_file_count
+    noun = "file" if planned_file_count == 1 else "files"
     message += (
-        f" This action adds {planned_file_count:,} files to the {current_file_count:,} in the "
+        f" This action adds {planned_file_count:,} {noun} to the {current_file_count:,} in the "
         f"recovery folder: {over:,} more than the limit allows."
     )
     count = proposal.proposed_file_count

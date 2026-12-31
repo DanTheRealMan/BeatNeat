@@ -17,11 +17,11 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QLineEdit,
-    QPushButton,
     QWidget,
 )
 from sqlalchemy import Engine
@@ -30,14 +30,16 @@ from tests.unit.application.library_analytics_support import seed_rows
 from beatneat.application.research_outcomes import ResearchReport, ResearchState, ResearchTrack
 from beatneat.application.tool_states import AUDITED_TOOLS, audit_state, read_tool_states
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
+from beatneat.db.sync_tracks import ListedTracks
 from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
-from beatneat.ui.audio_leveling_page import AudioLevelingPage
 from beatneat.ui.design_system import STATE_BY_KEY
 from beatneat.ui.format_conversion_page import FormatConversionPage
 from beatneat.ui.job_choices import answer_with
+from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
+from beatneat.ui.repair_files_tool import KINDS
 from beatneat.ui.research_page import ResearchPage
 from beatneat.ui.tool_catalog import (
     ADAPTERS,
@@ -328,10 +330,10 @@ def test_an_audit_can_be_cancelled_and_writes_nothing(qtbot: Any) -> None:
     page.audit()
     assert tool.started.wait(5)
     assert page.cancel_button.isVisibleTo(page)
-    # 0.8.61: Cancel asks first.
+    # This check only reads. There is no decision to discard.
     with answer_with(cancel=True) as asked:
         page.cancel()
-    assert asked
+    assert not asked
     tool.release.set()
     _wait_idle(qtbot, page)
     assert page.message_label.text() == "Audit cancelled · nothing was written."
@@ -472,17 +474,16 @@ def test_format_conversion_and_integrity_open_their_tool_pages(
         window.tools_workspace.rows["lossless"].open_button.click()
         conversion = window.tools_workspace.pages.currentWidget()
         assert isinstance(conversion, FormatConversionPage)
-        assert conversion.target.findData("legacy") >= 0
-        conversion.back_button.click()
+        assert "wav" in conversion.recipe.recipes.buttons
+        conversion.header.back_button.click()
         assert window.tools_workspace.pages.currentIndex() == 0
         button = window.tools_workspace.rows["integrity"].open_button
         assert window.tools_workspace.rows["integrity"].touches == ("reads",)
         button.click()
-        page = window.tools_workspace.run_page
-        assert window.tools_workspace.pages.currentWidget() is page
-        assert page.adapter.key == "integrity"
-        assert "Select 1 to 256 tracks in Library" in page.description_label.text()
-        assert not page.audit_button.isEnabled()
+        # 0.9.10: Integrity check has a page of its own.
+        page = window._integrity_check_page
+        assert page is not None and page.isVisibleTo(window.tools_workspace)
+        assert not page.start_button.isEnabled() and page.start_button.toolTip()
         # 0.8.37 (part RD2, 6A stage 2): no converted tool keeps a window of its own any more
         # (Artist names, Release IDs and Credits in 0.8.36; Comment frames, Duplicate copies and
         # Plex artist items now): each page carries every option and shows no full tool.
@@ -506,20 +507,21 @@ def test_fingerprint_look_alikes_returns_to_the_workspace_it_opened_from(
         window.navigation.setCurrentRow(Workspace.TOOLS)
         tools = window.tools_workspace
         tools.rows["look_alikes"].open_button.click()
-        duplicates = window.duplicates_workspace
-        assert tools.pages.currentWidget() is duplicates.look_alikes_scroll
-        back = duplicates.look_alikes.findChild(QPushButton, "duplicatesLookAlikesBackButton")
-        assert back is not None and back.text() == "Back to Tools"
+        page = window.look_alikes_controller.page
+        assert page is not None and tools.pages.currentWidget() is page
+        back = page.header.back_button
+        assert back.text() == "Back to Tools"
         back.click()
         assert window.navigation.currentRow() == Workspace.TOOLS
         assert tools.pages.currentIndex() == 0
 
         window.navigation.setCurrentRow(Workspace.DUPLICATES)
-        duplicates.show_look_alikes(True)
+        duplicates = window.duplicates_workspace
+        look = duplicates.more_menu.findChild(QAction, "duplicatesLookAlikesAction")
+        assert look is not None
+        look.trigger()
         assert window.navigation.currentRow() == Workspace.TOOLS
-        assert tools.pages.currentWidget() is duplicates.look_alikes_scroll
-        assert back.text() == "Back to Duplicates"
-        duplicates.show_look_alikes(True)
+        assert tools.pages.currentWidget() is page
         assert back.text() == "Back to Duplicates"
         back.click()
         assert window.navigation.currentRow() == Workspace.DUPLICATES
@@ -557,12 +559,12 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
             assert tools.rows[key].badge.text().endswith("Never run")
         leveling.open_button.click()
         page = tools.pages.currentWidget()
-        assert isinstance(page, AudioLevelingPage)
-        assert page.scope_kind.currentData() == "paths"
-        assert page.method.currentData() == "reencode"
+        assert isinstance(page, LevelingWorkbench)
+        assert page.tracks.value == "paths"
+        assert page.method_buttons["reencode"].isChecked()
         page.wrote.emit()
         assert reported == ["audio_leveling"]
-        page.back_button.click()
+        page.header.back_button.click()
         assert tools.pages.currentIndex() == 0
 
         finder = tools.findChild(QLineEdit, "toolsFinder")
@@ -576,8 +578,8 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
         )
         qtbot.keyClick(finder, Qt.Key.Key_Return)
         assert tools.pages.currentWidget() is page
-        assert page.method.currentData() == "tags"
-        page.back_button.click()
+        assert page.method_buttons["tags"].isChecked()
+        page.header.back_button.click()
         tools.open_tool("loudness_tags")
         assert reported == ["audio_leveling", "loudness_tags"]
         assert window.navigation.currentRow() == Workspace.LIBRARY
@@ -597,7 +599,17 @@ def test_tools_plex_sync_selects_scope_before_the_existing_preview(
     controller = window.plex_sync_controller
     monkeypatch.setattr(controller, "selected_sync_roots", lambda: roots)
     monkeypatch.setattr(controller, "setup_reason", lambda: "")
-    monkeypatch.setattr(window.library_actions_controller, "inventory_selection_count", lambda: 12)
+    selected = tuple(roots[0] / f"{at:02d}.mp3" for at in range(12))
+    library = window.library_actions_controller
+    monkeypatch.setattr(library, "inventory_selection_count", lambda: len(selected))
+    monkeypatch.setattr(library, "selected_inventory_paths", lambda: selected)
+
+    def read(_session_factory: Any, folders: Any, tracks: Any, _tell: Any) -> Any:
+        # 0.9.10: the page lists the tracks of a scope first. This window's database has none.
+        named = selected if folders else tracks
+        return ListedTracks.of((str(one), one.stem, "", "", None) for one in named), []
+
+    monkeypatch.setattr("beatneat.ui.tools_open_plex._read_songs", read)
     monkeypatch.setattr(
         controller,
         "preview_tool_scope",
@@ -616,8 +628,10 @@ def test_tools_plex_sync_selects_scope_before_the_existing_preview(
         assert not reported
         form.scope_cards.cards["folders"].button.click()
         form.compare_button.click()
+        qtbot.waitUntil(lambda: reported == [(True, roots)])
         form.scope_cards.cards["tracks"].button.click()
         form.compare_button.click()
+        qtbot.waitUntil(lambda: not form.reading and len(reported) > 1)
         assert reported == [(True, roots), (False, ())]
     finally:
         window.close()
@@ -659,8 +673,10 @@ def test_tools_open_existing_sidecar_settings_and_repair_entry_points(
         for key in ("duration_header", "flac_rebuild"):
             tools.open_tool(key)
             assert tools.pages.currentWidget() is tools.run_page
-            assert tools.run_page.adapter.key == key
+            assert tools.run_page.adapter.key == "repair_files"
             assert tools.run_page.adapter._paths == (track,)
+            assert tools.run_page.query()[key] is True
+            assert sum(tools.run_page.query()[kind] is True for kind in KINDS) == 1
             assert tools.run_page.audit_button.isEnabled()
             assert len(tools.run_page.steps.labels) == 5
         assert opened == ["media_server_jellyfin", "plex_music_nfo_enabled"]

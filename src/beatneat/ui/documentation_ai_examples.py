@@ -141,8 +141,8 @@ EXAMPLE_GOALS: Final[tuple[ExampleGoal, ...]] = (
                         _write("library.duplicates.remove.batches.preview"),
                     ),
                     ExampleStep(
-                        "After you say yes, moves the other copies to the Recycle Bin or managed "
-                        "recovery",
+                        "After you say yes, moves the other copies to the Recycle Bin or the "
+                        "recovery folder",
                         _write("library.duplicates.remove.batches.execute"),
                     ),
                 ),
@@ -567,7 +567,7 @@ EXAMPLE_GOALS: Final[tuple[ExampleGoal, ...]] = (
                 ),
                 (
                     "Files that play and report their real length, with every tag and cover kept.",
-                    "Each original waits in managed recovery; the repair journal lists every "
+                    "Each original waits in the recovery folder; the repair journal lists every "
                     "change.",
                 ),
                 ("audio.lossless_repairs.undo",),
@@ -1032,8 +1032,8 @@ def _blocks() -> tuple[DocBlock, ...]:
             "tip",
             "Check Activity for Undo",
             "Full file backup (the default) keeps the originals for Undo. Database history "
-            "only normally releases the backup after a write. Removed copies go to the "
-            "recovery folder or the Recycle Bin.",
+            "only keeps the old tags of an Apply for Undo and releases the backup. Removed "
+            "copies go to the recovery folder or the Recycle Bin.",
             icon_name="history",
         ),
         DocHeading("Connect an assistant", "automation", f"{SECTION_ID}/setup"),

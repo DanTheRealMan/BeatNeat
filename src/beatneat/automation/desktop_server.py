@@ -40,6 +40,7 @@ from beatneat.automation.access import (
 )
 from beatneat.automation.desktop_versions import (
     COMPATIBLE_READS,
+    DESKTOP_TOOL_REQUESTS,
     DESKTOP_VERSION_HEADER,
     version_refusal,
 )
@@ -59,17 +60,17 @@ LONG_PREVIEW_TIMEOUT_SECONDS: Final = 15 * 60.0
 _RUN_RECONNECT_SECONDS: Final = 60.0
 _RUN_RETRY_INTERVAL_SECONDS: Final = 1.0
 _RUN_DISCONNECTED: Final = (
-    "Connection lost. The playlist request may still be running. Checking the server again…"
+    "Connection lost. The server may still be working. Checking the server again…"
 )
 _RUN_UNCONFIRMED: Final = (
-    "The playlist request may still be running on the background server. "
-    "Check Activity before trying it again."
+    "The background server may still be working on it. Check Activity before trying it again."
 )
 _REVIEW_RUN_DISCONNECTED: Final = "Connection lost. Checking the exact Review request again…"
 _REVIEW_SERVER_UPDATE: Final = (
     "Update the background server to use this Review action. "
     "You can keep reviewing and apply later from the window that holds writing."
 )
+_TOOL_SERVER_UPDATE: Final = "Update the background server to use this tool."
 _REVIEW_RUN_UNCONFIRMED: Final = (
     "The background server could not be reached to confirm this Review request. "
     "Check Activity before trying it again."
@@ -188,6 +189,10 @@ class DesktopServerDisconnected(DesktopServerUnavailable):
 
 class DesktopRunUnconfirmed(DesktopServerUnavailable):
     """A submitted run's outcome could not be confirmed by the connected writer."""
+
+
+class DesktopRequestNeverArrived(ValueError):
+    """The server says that it never got this request, and refuses it from now on (0.9.10)."""
 
 
 class DesktopServerRefused(DesktopServerUnavailable):
@@ -458,13 +463,16 @@ class DesktopServer(RunsClient):
         arguments: Mapping[str, Any],
         progress: Callable[[int, int, str], None],
         keep_waiting: Callable[[], bool],
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         from uuid import uuid4
 
+        tool = operation in DESKTOP_TOOL_REQUESTS
+        update = _TOOL_SERVER_UPDATE if tool else _REVIEW_SERVER_UPDATE
         acquisition = self._review_acquisition
         if acquisition is None:
-            raise ValueError(_REVIEW_SERVER_UPDATE)
-        request_id = uuid4().hex
+            raise ValueError(update)
+        request_id = request_id or uuid4().hex
         try:
             admitted = self._request(
                 "POST",
@@ -480,7 +488,7 @@ class DesktopServer(RunsClient):
                 return admitted
         except DesktopServerRefused as error:
             if error.status in {404, 405}:
-                raise ValueError(_REVIEW_SERVER_UPDATE) from error
+                raise ValueError(update) from error
             # A server error may follow admission. Look up this ID without another POST.
             if not 500 <= error.status < 600:
                 raise
@@ -490,12 +498,18 @@ class DesktopServer(RunsClient):
         def find() -> dict[str, Any]:
             found = self._review_request_status(request_id)
             if found.get("request_state") == "never_arrived":
-                raise ValueError("The Review request never arrived. Open a fresh preview.")
+                raise DesktopRequestNeverArrived(
+                    "The background server never got this request. Nothing was changed."
+                    if tool
+                    else "The Review request never arrived. Open a fresh preview."
+                )
             if found.get("request_state") != "started" or found.get("run_id") != request_id:
+                if tool:  # not a refusal: nobody knows what became of this one
+                    raise DesktopRunUnconfirmed(_RUN_UNCONFIRMED)
                 raise ValueError("The server returned a different Review request.")
             return found
 
-        return self._reconnect_run(find, progress, keep_waiting, review=True)
+        return self._reconnect_run(find, progress, keep_waiting, review=not tool)
 
     def _review_request_status(self, request_id: str) -> dict[str, Any]:
         path = f"/v1/desktop/review/requests/{request_id}"
@@ -589,13 +603,16 @@ class DesktopServer(RunsClient):
         on_document: Callable[[Mapping[str, Any]], None] | None = None,
         reconnect_while: Callable[[], bool] | None = None,
         identified_review: bool = False,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """Follow a single server run without re-submitting requests on a network error.
 
         With ``reconnect_while``, retry reads of the exact run through a transport interruption.
         If the submit response was lost, identify the one new run with identical arguments.
         Closing the follower stops its reads while the server keeps the submitted run.
-
+        With ``identified_review`` the run is named before it is sent (``request_id``, or a new
+        id), so a lost answer is looked for by that name alone. 0.9.10: also for a tool
+        (``DESKTOP_TOOL_REQUESTS``).
 
         0.8.62: ``on_run`` is told the run's id once it is submitted or continued (the track
         menu keeps it on disk if closing the window pauses the run), and ``on_document`` every
@@ -608,11 +625,13 @@ class DesktopServer(RunsClient):
         never lost; the answer says whether the server cancelled the run
         (``desktop_cancelled``) and which segment paused (``desktop_paused_segment``)."""
 
+        if request_id is not None and not identified_review:
+            raise RuntimeError("Only an identified request can have a name.")
         if resume_id is not None:
             run = self.resume(resume_id, arguments)
         elif identified_review:
             run = self._submit_review_request(
-                operation, arguments, progress, reconnect_while or (lambda: True)
+                operation, arguments, progress, reconnect_while or (lambda: True), request_id
             )
             self.followed.follow(self, {"operation": operation, **run})
         elif reconnect_while is not None:
@@ -631,12 +650,16 @@ class DesktopServer(RunsClient):
         if on_run is not None:
             on_run(run_id)
 
+        about_review = identified_review and operation not in DESKTOP_TOOL_REQUESTS
+
         def recover() -> dict[str, Any]:
             if not identified_review:
                 return self.get(run_id, items_limit=0)
             document = self._review_request_status(run_id)
             if document.get("run_id") != run_id:
-                raise DesktopRunUnconfirmed(_REVIEW_RUN_UNCONFIRMED)
+                raise DesktopRunUnconfirmed(
+                    _REVIEW_RUN_UNCONFIRMED if about_review else _RUN_UNCONFIRMED
+                )
             self.followed.seen(document)
             return document
 
@@ -644,7 +667,7 @@ class DesktopServer(RunsClient):
         while True:
             if reconnect_while is not None and not reconnect_while():
                 raise DesktopRunUnconfirmed(
-                    _REVIEW_RUN_UNCONFIRMED if identified_review else _RUN_UNCONFIRMED
+                    _REVIEW_RUN_UNCONFIRMED if about_review else _RUN_UNCONFIRMED
                 )
             if on_document is not None:
                 on_document(run)
@@ -675,7 +698,7 @@ class DesktopServer(RunsClient):
                     if reconnect_while is None:
                         raise
                     run = self._reconnect_run(
-                        recover, progress, reconnect_while, review=identified_review
+                        recover, progress, reconnect_while, review=about_review
                     )
                     if run.get("control") != action:
                         sent = None
@@ -690,17 +713,13 @@ class DesktopServer(RunsClient):
             except DesktopServerDisconnected:
                 if reconnect_while is None:
                     raise
-                run = self._reconnect_run(
-                    recover, progress, reconnect_while, review=identified_review
-                )
+                run = self._reconnect_run(recover, progress, reconnect_while, review=about_review)
             except DesktopServerUnavailable:
                 if reconnect_while is None:
                     raise
                 if not identified_review:
                     raise DesktopRunUnconfirmed(_RUN_UNCONFIRMED) from None
-                run = self._reconnect_run(
-                    recover, progress, reconnect_while, review=identified_review
-                )
+                run = self._reconnect_run(recover, progress, reconnect_while, review=about_review)
 
         if run.get("status") == "paused" and control() == "cancel":
             # 0.8.62 (round 4): a Cancel that waited behind the Pause's answer ends exactly the

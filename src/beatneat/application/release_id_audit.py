@@ -67,6 +67,7 @@ from beatneat.application.release_identity import (
     recording_payload,
     release_entry,
 )
+from beatneat.application.write_history_progress import history_poll, history_row, reading_history
 from beatneat.audio.formats import media_format_for_path
 from beatneat.audio.release_identity import AlbumTags, read_album_tags
 from beatneat.db.compressed_text import journal_document_sql
@@ -312,7 +313,7 @@ def load_write_index(
             return parallel
     index = WriteIndex()
     writes: list[FileWrite] = []
-    with session_factory() as session:
+    with session_factory() as session, reading_history(session):
         undone = {
             str(row[0])
             for row in session.execute(
@@ -333,6 +334,7 @@ def load_write_index(
             )
         ):
             gui_yield.pause_for_gui()
+            history_row()
             operation = str(operation_id)
             index.writes_read += 1
             if operation in undone or operation in seen:
@@ -381,11 +383,13 @@ def load_write_index(
                 ).where(ReviewDecisionModel.id.in_(batch))
             ):
                 gui_yield.pause_for_gui()
+                history_row()
                 decisions[str(row.id)] = (str(row.provider), str(row.candidate_id), str(row.origin))
         candidate_ids: set[str] = set()
         resolved: list[FileWrite] = []
         for write in writes:
             gui_yield.pause_for_gui()
+            history_row()
             decision = decisions.get(write.decision_id or "")
             provider = None if decision is None else decision[0]
             candidate_id = write.candidate_id or (None if decision is None else decision[1])
@@ -421,6 +425,7 @@ def load_write_index(
                 ).where(IdentificationCandidateModel.id.in_(batch))
             ):
                 gui_yield.pause_for_gui()
+                history_row()
                 index.candidates[str(candidate_row.id)] = (
                     _text(candidate_row.provider),
                     _text(candidate_row.album),
@@ -428,6 +433,7 @@ def load_write_index(
                 )
     for write in resolved:
         gui_yield.pause_for_gui()
+        history_row()
         # 0.7.98 part B: keyed as the inventory spells the path (a UNC target
         # under a mapped drive becomes the drive's spelling).
         index.by_target.setdefault(library_key(write.target), []).append(write)
@@ -571,7 +577,7 @@ def _load_write_index_in_workers(
 ) -> WriteIndex | None:
     """``load_write_index`` with the decoding and lookups in worker processes; None: here."""
 
-    with session_factory() as session:
+    with session_factory() as session, reading_history(session):
         undone = {
             str(row[0])
             for row in session.execute(
@@ -608,9 +614,11 @@ def _load_write_index_in_workers(
         chunk_size=1,
         minimum_items=2,
         pause=gui_yield.pause_for_gui,
+        should_stop=history_poll,
     ):
         for operation, write, key, candidate in slice_rows:
             gui_yield.pause_for_gui()
+            history_row()
             index.writes_read += 1
             if operation in undone or operation in seen:
                 continue
@@ -631,6 +639,7 @@ def _load_write_index_in_workers(
         index.candidates[candidate_id] = found[candidate_id]
     for write, key in kept:
         gui_yield.pause_for_gui()
+        history_row()
         index.by_target.setdefault(key, []).append(write)
         candidate = index.candidates.get(write.candidate_id or "")
         if (
@@ -690,7 +699,7 @@ def written_files(
     if folder_key is not None:
         keys = [key for key in keys if key.startswith(folder_key + separator) or key == folder_key]
     found: list[WrittenFile] = []
-    with session_factory() as session:
+    with session_factory() as session, reading_history(session):
         for start in range(0, len(keys), _INVENTORY_BATCH):
             batch = keys[start : start + _INVENTORY_BATCH]
             for row in session.execute(
@@ -706,6 +715,7 @@ def written_files(
                 ).where(table.c.normalized_path.in_(batch))
             ):
                 gui_yield.pause_for_gui()
+                history_row()
                 if row.status in UNUSABLE_STATES:
                     if left_out is not None:
                         left_out.add(row.path, row.status, row.error_message)

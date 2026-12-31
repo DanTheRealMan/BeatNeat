@@ -643,12 +643,11 @@ def test_start_guide_names_the_fingerprints_section() -> None:
     assert f"**Settings > {group.label} > {label}**" in guide.split("## Current limitations")[-1]
 
 
-def test_start_guide_attaches_the_larger_limit_to_all_groups() -> None:
-    from beatneat.ui.review_messages import LOOK_ALL
+def test_start_guide_states_the_limit_of_one_look_alikes_removal() -> None:
+    from beatneat.application.look_alikes import REMOVE_COPIES
 
-    guide = (PROJECT_ROOT / "docs/user-guide.md").read_text(encoding="utf8")
-    assert f"**{LOOK_ALL.text}**" in guide
-    assert "100 groups and 256 moves" in " ".join(guide.split(f"**{LOOK_ALL.text}**")[1].split())
+    guide = " ".join((PROJECT_ROOT / "docs/user-guide.md").read_text(encoding="utf8").split())
+    assert f"One removal in Fingerprint look-alikes moves up to {REMOVE_COPIES} copies." in guide
 
 
 def test_naming_genre_help_matches_the_songs_that_have_a_genre() -> None:

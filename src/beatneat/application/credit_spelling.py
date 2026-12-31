@@ -30,6 +30,9 @@ a confirmed unification), so these were written as researched.
 A multi-valued credit ("A; B") is left alone; a featured credit converges its primary act ("Tony
 Toni Tone feat. X" -> "Tony! Toni! Toné! feat. X"). The Library's spellings are read once and
 kept for :data:`CACHE_SECONDS`.
+
+0.9.10: before all of these, an artist the band's list or your alphabet names is written as
+:func:`chosen_credit` says, on every route that writes a credit.
 """
 
 from __future__ import annotations
@@ -49,8 +52,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.single_flight import SingleFlightCache, SpellingSource
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
+from beatneat.db.inventory_scope import library_sql
 from beatneat.domain.artist_names import (
+    ChosenSpelling,
+    OwnPicks,
+    PreferredSpellings,
     artist_spelling_key,
+    chosen_spelling,
     clean_spelling,
     has_lookalikes,
     is_multi_valued,
@@ -83,7 +91,7 @@ class LibraryArtistSpellings:
 
     @classmethod
     def read(cls, session_factory: sessionmaker[Session]) -> LibraryArtistSpellings:
-        """One grouped read of the current inventory's two artist columns."""
+        """One grouped read of the library's two artist columns."""
 
         with session_factory() as session:
             return cls.read_session(session)
@@ -91,11 +99,13 @@ class LibraryArtistSpellings:
     @classmethod
     def read_session(cls, session: Session) -> LibraryArtistSpellings:
         spellings = cls()
+        library, values = library_sql(session, intake=True)
         rows = session.execute(
             text(
-                "SELECT album_artist, artist, COUNT(*) FROM inventory_records "
-                "WHERE status NOT IN ('unavailable', 'error') GROUP BY album_artist, artist"
-            )
+                "SELECT album_artist, artist, COUNT(*) FROM inventory_records "  # nosec B608
+                f"WHERE status <> 'error' AND {library} GROUP BY album_artist, artist"
+            ),
+            values,
         )
         for album_artist, artist, count in rows:
             spellings._add(spellings.album_artists, album_artist, int(count))
@@ -410,6 +420,19 @@ def credit_from_file_name(provider: str | None, artist: str | None, path: Path |
     named = explicit_filename_identity(path)
     key = artist_spelling_key(named[0]) if named is not None else ""
     return bool(key) and key == artist_spelling_key(artist)
+
+
+def chosen_credit(
+    value: str | None, preferred: PreferredSpellings, picks: OwnPicks
+) -> ChosenSpelling | None:
+    """0.9.10: the spelling your pick, the band's list or your alphabet gives a credited artist
+    that ``preferred`` names (``domain/artist_names.chosen_spelling``). None for any other
+    artist: :func:`converged_credit` asks the authority first, where your pick is."""
+
+    key = "" if is_multi_valued(value) else artist_spelling_key(value)
+    if key not in preferred.by_key:
+        return None
+    return chosen_spelling((key,), picks=picks, preferred=preferred)
 
 
 def converged_credit(

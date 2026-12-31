@@ -124,7 +124,7 @@ def test_failed_restore_after_a_rename_preserves_the_last_current_copy(library, 
     assert [entry["path"] for entry in item["restore"]] == [str(first)]
     remaining_bytes = last.read_bytes()
 
-    def refuse_restore(_operation: str):
+    def refuse_restore(_operation: str, **_options: object):
         raise OSError("Restoring the replacement failed")
 
     monkeypatch.setattr(service, "restore_duplicate", refuse_restore)
@@ -355,12 +355,11 @@ def test_whole_album_removals_converging_on_one_current_album_restore_only_the_b
     unique = _track(music / "Copy C" / "07 Bonus.mp3", title="Bonus", number=7, total=7)
     _scan(service, music)
     for result in removals:
-        profile = _profile()
-        if result is removals[0]:
-            profile = _profile(errors=1)
-        for group in result["groups"]:
-            for removed in group["removed"]:
-                _store(service, removed["recovery_path"], profile)
+        removed = [each for group in result["groups"] for each in group["removed"]]
+        for number, each in enumerate(removed):
+            # One track of Copy A is damaged, none of Copy B, and every track of Copy C.
+            errors = 1 if result is removals[0] and number == 0 else 0
+            _store(service, each["recovery_path"], _profile(errors=errors))
     for path in [*last, unique]:
         _store(service, path, _profile(errors=40))
     service.update_settings({"duplicate_copies_quality_model": "detailed"})

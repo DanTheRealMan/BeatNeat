@@ -394,9 +394,9 @@ def test_limits_and_filters_are_checked() -> None:
         read_activity(lambda: None, activity_filter="nope")  # type: ignore[arg-type]
 
 
-def test_one_batch_apply_of_three_tracks_is_one_row_and_its_undo_another(tmp_path: Path) -> None:
+def test_one_batch_apply_of_three_tracks_keeps_its_undo_inside(tmp_path: Path) -> None:
     """A real bulk Apply (the batch's own events, three files' events, three decisions decided
-    long before) reads as one "Wrote 3 tracks" row; its Undo is one row that marks it."""
+    long before) stays one row, including the Undo that marks it."""
 
     from tests.unit.application.test_bulk_metadata_mutation import (
         _authorize,
@@ -473,7 +473,8 @@ def test_one_batch_apply_of_three_tracks_is_one_row_and_its_undo_another(tmp_pat
     executor.undo(receipt)
     feed = read_activity(factory)  # type: ignore[arg-type]
     titles = [entry.title for entry in feed.entries if entry.writes_files]
-    assert titles == ["Restored 3 tracks", "Wrote 3 tracks"]
+    assert titles == ["Wrote 3 tracks"]
+    assert next(entry for entry in feed.entries if entry.writes_files).outcome == "undone"
 
 
 def test_written_values_come_with_the_heads_and_facts_are_read_once(

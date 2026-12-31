@@ -7,6 +7,7 @@ import errno
 import os
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,11 @@ from tests.unit.application.test_v099h_kodi_clean import _songs
 
 from beatneat.application import kodi_follow_up
 from beatneat.application.kodi_follow_up import names_in_folder
+from beatneat.db.engine import create_session_factory
+from beatneat.db.inventory_path_history import record_path_left
+from beatneat.db.models import InventoryRecordModel
+from beatneat.db.repositories import RootRepository, normalize_path
+from beatneat.domain.scope import ScanRoot
 
 pytestmark = pytest.mark.allow_loopback
 
@@ -42,6 +48,62 @@ def setup(tmp_path: Path, fake: FakeKodi) -> Iterator[Setup]:
 
 def _names(result: dict[str, Any]) -> list[tuple[str, int]]:
     return [(item["folder"], item["songs"]) for item in result["gone_folders"]]
+
+
+def test_clean_holds_renames_and_shows_both_paths(setup: Setup, fake: FakeKodi) -> None:
+    _songs(setup, fake, "Other", 12, 5)
+    for number in range(3):
+        fake.library.add_many([setup.server_path("Album", f"{number} Song.mp3")])
+        setup.files.add(setup.local_path("Album", f"{number} - Song.mp3"))
+    setup.files.add(setup.local_path("Album", "00012.flac"))
+    preview = setup.library.preview_clean(every_song=True)
+    assert preview["status"] == "refused" and "confirmation_id" not in preview
+    assert preview["gone_count"] == 5
+    assert {line["file"]: line["candidates"] for line in preview["renamed"]} == {
+        setup.local_path("Album", f"{n} Song.mp3"): [setup.local_path("Album", f"{n} - Song.mp3")]
+        for n in range(3)
+    }
+    assert "scan" in preview["message"] and "deleted" not in preview["message"]
+    check = setup.library.check()
+    assert check["counts"]["files_gone"] == 5 and check["counts"]["renamed"] == 3
+
+
+def test_clean_checks_playlist_history_again_before_sending(setup: Setup, fake: FakeKodi) -> None:
+    _songs(setup, fake, "Album", 9, 1)
+    old = setup.local / "Album" / "00009.mp3"
+    preview = setup.library.preview_clean()
+    assert preview["status"] == "ready"
+    new = setup.local / "Another" / "New.mp3"
+    new.parent.mkdir(parents=True)
+    new.write_bytes(b"synthetic")
+    with create_session_factory(setup.engine).begin() as session:
+        RootRepository(session).upsert_root(ScanRoot(setup.local), available=True)
+        track = InventoryRecordModel(
+            path=str(new),
+            normalized_path=normalize_path(new),
+            filename=new.name,
+            size_bytes=new.stat().st_size,
+            modified_time_ns=new.stat().st_mtime_ns,
+            status="ok",
+            discovered_at=datetime.now(UTC),
+        )
+        session.add(track)
+        session.flush()
+        record_path_left(
+            session, inventory_record_id=track.id, path=str(old), reason="filename_rename"
+        )
+    result = setup.library.clean(preview["confirmation_id"])
+    assert fake.cleans == 0 and result["status"] == "refused"
+    assert setup.library.preview_clean()["renamed"][0]["candidates"] == [str(new)]
+
+
+def test_clean_never_picks_between_lookalikes(setup: Setup, fake: FakeKodi) -> None:
+    _songs(setup, fake, "Album", 4, 1)
+    paths = [setup.local_path("Album", s) for s in ("00 004.mp3", "00-004.mp3")]
+    setup.files.update([*paths, setup.local_path("Album", "00004.flac")])
+    result = setup.library.preview_clean()
+    assert result["status"] == "refused"
+    assert sorted(result["renamed"][0]["candidates"]) == paths
 
 
 # ---- a drive that is off below a mapped folder -----------------------------------------------

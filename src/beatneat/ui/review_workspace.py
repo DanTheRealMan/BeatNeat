@@ -33,6 +33,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QCheckBox,
     QFrame,
     QHBoxLayout,
@@ -51,9 +52,11 @@ from beatneat.db.ui_state_repository import (
     valid_review_split_share,
 )
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import ConfidenceBarDelegate
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
+from beatneat.ui.focus_order import stop_while_it_scrolls
 from beatneat.ui.review_bulk import ReviewSelectionSummary
 from beatneat.ui.review_keys import with_key
 from beatneat.ui.review_rail import (
@@ -92,6 +95,12 @@ def _confidence_width(font: QFont) -> int:
     )
 
 
+def _short_confidence_width(font: QFont) -> int:
+    """0.9.10: without the word, where the names need its room (Help open, Large text)."""
+
+    return _confidence_width(font) - ConfidenceBarDelegate.word_width(QFontMetrics(font)) - 8
+
+
 REVIEW_QUEUE_FIT: Final = TableFit(
     elastic={0: 5, 1: 5, 2: 5, 3: 5, 5: 5, 6: 5, 7: 5, 8: 5, 9: 5},
     compact={4: _confidence_width},
@@ -102,6 +111,8 @@ REVIEW_QUEUE_FIT: Final = TableFit(
     give_way=(7, 5, 8, 3, 1),
     # 0.8.58: ten characters (the list shares Review with the filters rail).
     comfort=10,
+    short={4: _short_confidence_width},
+    short_below=13,
 )
 # The evidence table in the 400 px drawer: Source, Kind, Evidence and Retrieved share it; the sign
 # and the weight keep their content width.
@@ -113,6 +124,8 @@ EVIDENCE_WIDTH: Final = 400
 # The queue's narrowest useful width: opening the evidence in a window too narrow for this, the
 # proposal and the drawer sets the queue aside until the evidence closes.
 QUEUE_WIDTH: Final = 380
+# Review's narrowest width with the filters rail beside the list and the proposal.
+RAIL_PAGE_WIDTH: Final = 740
 # The queue's default share of the width it shares with the proposal.
 DEFAULT_QUEUE_SHARE: Final = 2 / 3
 # The proposal's narrowest width; its decision row wraps onto more lines rather than clip.
@@ -147,7 +160,7 @@ class ReviewApplyBar(QFrame):
         super().__init__(parent)
         self.setObjectName("reviewApplyBar")
         self.setAccessibleName(words.BAR_NAME())
-        layout = QHBoxLayout(self)
+        layout = WrappingRowLayout(self)
         layout.setContentsMargins(16, 8, 12, 8)
         layout.setSpacing(12)
         self.summary_label = QLabel("")
@@ -156,8 +169,11 @@ class ReviewApplyBar(QFrame):
         self.detail_label = QLabel("")
         self.detail_label.setObjectName("reviewApplyBarDetail")
         self.detail_label.setWordWrap(viewing_draft())
-        self.detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        layout.addWidget(self.detail_label, 1)
+        detail_policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        detail_policy.setHorizontalStretch(1)
+        self.detail_label.setSizePolicy(detail_policy)
+        layout.addWidget(self.detail_label)
+        layout.let_shrink(self.detail_label)
         self.show_button = QPushButton(words.SHOW_ACTION())
         self.show_button.setObjectName("reviewShowApprovedButton")
         self.show_button.setProperty("kind", "quiet")
@@ -166,6 +182,17 @@ class ReviewApplyBar(QFrame):
         self.show_button.setToolTip(words.SHOW_TIP())
         self.show_button.clicked.connect(self.show_requested)
         layout.addWidget(self.show_button)
+        self.recovery_button = QPushButton(words.QUEUE_CHOOSE_RECOVERY())
+        self.recovery_button.setObjectName("reviewChooseRecoveryButton")
+        self.recovery_button.setAccessibleDescription(words.QUEUE_NEED_RECOVERY())
+        self.recovery_button.setMinimumHeight(24)
+        self.recovery_button.hide()
+        layout.addWidget(self.recovery_button)
+        self.continue_button = QPushButton(run_words.RUN_CONTINUE())
+        self.continue_button.setObjectName("reviewContinueApply")
+        self.continue_button.setMinimumHeight(24)
+        self.continue_button.hide()
+        layout.addWidget(self.continue_button)
         self.apply_button = QPushButton(words.APPLY_ACTION())
         self.apply_button.setObjectName("reviewApplyApprovedButton")
         self.apply_button.setProperty("kind", "write")
@@ -176,7 +203,11 @@ class ReviewApplyBar(QFrame):
         self._moves = 0
         self._sample = False
         self._held_reason = ""
+        self._needs_recovery = False
         self._note = ""
+        # 0.9.10: who has the keyboard when Apply goes away under it (else the next button in
+        # the window had it: Back, at the top left).
+        self.focus_home: QWidget | None = None
         self.hide()
 
     @property
@@ -187,7 +218,7 @@ class ReviewApplyBar(QFrame):
     def batch_count(self) -> int:
         """How many approved changes one press applies."""
 
-        return min(self._approved, APPLY_BATCH_LIMIT)
+        return self._approved
 
     def set_pending(
         self,
@@ -197,6 +228,7 @@ class ReviewApplyBar(QFrame):
         moves: int = 0,
         held_reason: str = "",
         note: str = "",
+        needs_recovery: bool = False,
     ) -> None:
         """Show ``approved`` changes waiting (none hides the bar); ``held_reason`` explains a
         disabled Apply (a running write, Safe Mode, rows that predate the last change); ``note``
@@ -205,32 +237,40 @@ class ReviewApplyBar(QFrame):
         self._approved = max(0, int(approved))
         self._renames = max(0, int(renames))
         self._moves = max(0, int(moves))
-        self._held_reason = held_reason
+        self._needs_recovery = needs_recovery and not held_reason
+        self._held_reason = words.QUEUE_NEED_RECOVERY() if self._needs_recovery else held_reason
         self._note = note
         if not self._sample:
             self._render()
 
     def _render(self) -> None:
         count = self._approved
-        self.summary_label.setText(words.READY(n=count))
+        self.summary_label.setText(
+            words.QUEUE_APPROVED_WAITING(n=count) if self._held_reason else words.READY(n=count)
+        )
+        self.recovery_button.setVisible(self._needs_recovery and count > 0)
         self.show_button.setText(words.SHOW(n=count))
         details = [words.TAG_COUNT(n=count)]
         if self._renames:
             details.append(words.RENAME_COUNT(n=self._renames))
         if self._moves:
             details.append(words.MOVE_COUNT(n=self._moves))
-        if count > APPLY_BATCH_LIMIT:
-            details.append(words.BATCH(size=APPLY_BATCH_LIMIT))
         details.append(words.BEFORE_WRITE())
-        self.detail_label.setText(" · ".join(details))
-        if self._note and not self._held_reason:
-            self.detail_label.setText(self._note)
+        self.detail_label.setWordWrap(bool(self._held_reason) or viewing_draft())
+        self.detail_label.setText(self._held_reason or self._note or " · ".join(details))
         self.detail_label.setToolTip(self.detail_label.text())
+        ready = count > 0 and not self._held_reason
+        if self.focus_home is not None:
+            focused = self.window().focusWidget()
+            if (focused is self.apply_button and not ready) or (
+                focused is self.show_button and not count
+            ):
+                self.focus_home.setFocus(Qt.FocusReason.OtherFocusReason)
         batch = self.batch_count
-        label = words.APPLY_BUTTON(n=batch)
+        label = words.WRITE_FILES_BUTTON(n=batch) if batch > 1 else words.APPLY_BUTTON(n=batch)
         self.apply_button.setText(label)
         self.apply_button.setAccessibleName(label)
-        self.apply_button.setEnabled(count > 0 and not self._held_reason)
+        self.apply_button.setEnabled(ready)
         self.apply_button.setToolTip(
             with_key(
                 "apply",
@@ -238,7 +278,8 @@ class ReviewApplyBar(QFrame):
                 self._held_reason or self._note or words.APPLY_HELP(),
             )
         )
-        self.setVisible(count > 0)
+        self.continue_button.setEnabled(not self._held_reason)
+        self.setVisible(count > 0 or not self.continue_button.isHidden())
 
     @property
     def sample(self) -> bool:
@@ -248,6 +289,7 @@ class ReviewApplyBar(QFrame):
         """The tour's example: clearly an example, Apply shown but disabled."""
 
         self._sample = True
+        self.recovery_button.hide()
         self.summary_label.setText("Example: 3 approved and ready to write")
         self.detail_label.setText("Tags in 3 files · 1 move to album folders")
         self.show_button.setText("Review the 3")
@@ -308,7 +350,8 @@ class ReviewWorkspace(QWidget):
         outer.setContentsMargins(16, 16, 16, 0)
         outer.setSpacing(12)
 
-        title_row = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
+        # A narrow window puts the states on a line of their own (0.9.10: it cut their words).
+        title_row = WrappingRowLayout()
         title_row.setSpacing(12)
         title = QLabel(words.REVIEW_NAME())
         title.setObjectName("reviewTitle")
@@ -318,11 +361,12 @@ class ReviewWorkspace(QWidget):
         title_row.addWidget(title)
         self.filter_chips = ReviewStateSegment()
         self.state_segment = self.filter_chips
-        if not viewing_draft():
-            title_row.addWidget(self.filter_chips)
+        title_row.addWidget(self.filter_chips)
+        title_row.let_move_down(self.filter_chips)
         title_row.addStretch(1)
         self.progress = ReviewDecidedProgress()
         title_row.addWidget(self.progress)
+        title_row.let_shrink(self.progress)
         self.identify_button = QPushButton(words.IDENTIFY_MORE())
         self.identify_button.setObjectName("reviewIdentifyMoreButton")
         self.identify_button.setAccessibleName("Identify more tracks")
@@ -346,9 +390,6 @@ class ReviewWorkspace(QWidget):
         )
         title_row.addWidget(self.queue_toggle_button)
         outer.addLayout(title_row)
-        if viewing_draft():
-            # Keep each filter wide enough to read, even beside the F1 panel.
-            outer.addWidget(self.filter_chips)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -391,6 +432,8 @@ class ReviewWorkspace(QWidget):
         proposal_outer.addWidget(self.selection_summary, 1)
         proposal_scroll = QScrollArea()
         proposal_scroll.setObjectName("reviewProposalScroll")
+        proposal_scroll.setAccessibleName(self.inspector_panel.accessibleName())
+        stop_while_it_scrolls(proposal_scroll)
         proposal_scroll.setWidgetResizable(True)
         proposal_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         proposal_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
@@ -409,7 +452,6 @@ class ReviewWorkspace(QWidget):
         self.inspector_layout.setContentsMargins(16, 8, 16, 8)
         self.inspector_layout.setSpacing(3)
         proposal_pages.addWidget(self.metadata_proposal)
-        self.mood_proposal_layout = proposal_pages
         proposal_scroll.setWidget(proposal_content)
         # 0.8.65: "Why this proposal" is part of the top card, under its header,
         # opened by a downward caret and folded by default; ReviewPage places it under the
@@ -565,6 +607,7 @@ class ReviewWorkspace(QWidget):
             )
         )
         self.inspector_toggle_button.clicked.connect(self.toggle_evidence)
+        self._list_focus: QWidget | None = None  # had the focus when the evidence opened
 
         # 0.8.20: the Apply changes panel: the apply bar (while something is approved). 0.8.58:
         # the one amber bar at the bottom; the keys moved to the tooltips and the activity strip.
@@ -620,6 +663,12 @@ class ReviewWorkspace(QWidget):
     def toggle_evidence(self) -> None:
         self.set_evidence_visible(not self.evidence_visible)
 
+    def reveal_proposals(self) -> None:
+        """A jump from a result must leave the proposal list in view at any width."""
+        self.set_evidence_visible(False)
+        if self.queue_panel.isHidden() or self._queue_dragged_shut:
+            self._toggle_queue()
+
     def set_evidence_visible(self, visible: bool) -> None:
         """Open or close the evidence drawer; the proposal keeps its selection and scroll."""
 
@@ -627,6 +676,12 @@ class ReviewWorkspace(QWidget):
             self.inspector_toggle_button.setChecked(visible)
             return
         sizes = self.workspace_splitter.sizes()
+        focused = QApplication.focusWidget()
+        if visible:
+            in_list = focused is not None and self.queue_panel.isAncestorOf(focused)
+            self._list_focus = focused if in_list else None
+        closes_on_focus = focused is not None and self.evidence_drawer.isAncestorOf(focused)
+        list_was_hidden = self._queue_hidden_for_evidence
         if not visible:
             if len(sizes) > 2 and sizes[2] > 0:
                 self._evidence_restore_width = max(320, sizes[2])
@@ -644,6 +699,9 @@ class ReviewWorkspace(QWidget):
                 self._queue_hidden_for_evidence = True
             self.evidence_drawer.show()
         self.apply_split()
+        if not visible and (list_was_hidden or closes_on_focus) and self._list_focus is not None:
+            # 0.9.10: the arrow keys go on in the list; the focus was lost with its pane.
+            self._list_focus.setFocus(Qt.FocusReason.OtherFocusReason)
         self.inspector_toggle_button.setChecked(visible)
         self.evidence_visibility_changed.emit(visible)
 
@@ -707,7 +765,7 @@ class ReviewWorkspace(QWidget):
         else:
             self._queue_dragged_shut = False
             self.queue_panel.show()
-            self.filters_rail.show()
+            self._show_rail()
             self.queue_toggle_button.setText(words.HIDE_QUEUE())
         self.apply_split()
 
@@ -753,7 +811,14 @@ class ReviewWorkspace(QWidget):
             queue = round(rest * self.queue_share)
             if self._user_queue_share is None and rest - queue < PROPOSAL_COMFORT_WIDTH:
                 queue = max(rest - PROPOSAL_COMFORT_WIDTH, min(queue, QUEUE_WIDTH))
-            queue = min(queue, max(0, rest - PROPOSAL_MIN_WIDTH))
+            least = PROPOSAL_MIN_WIDTH
+            if self._user_queue_share is None:
+                # 0.9.10: what the proposal's fields need (they were cut at 1080 px and at
+                # Text size Large); it has no scroll bar for its width.
+                bar = self.proposal_scroll.verticalScrollBar().sizeHint().width()
+                fields = self.proposal_content.minimumSizeHint().width()
+                least = max(least, fields + bar + 2 * self.proposal_scroll.frameWidth())
+            queue = min(queue, max(0, rest - least))
         else:
             queue = 0
         splitter.setSizes((queue, rest - queue, drawer))
@@ -784,8 +849,16 @@ class ReviewWorkspace(QWidget):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         # Review's width changed: the panes keep their shares.
         if watched is self.workspace_splitter and event.type() == QEvent.Type.Resize:
+            self._show_rail()
             self.apply_split()
         return super().eventFilter(watched, event)
+
+    def _show_rail(self) -> None:
+        """The filters rail goes with the list. 0.9.10: with Help open in a narrow window it
+        leaves its room to the list, which had none."""
+
+        wide = self.width() >= RAIL_PAGE_WIDTH
+        self.filters_rail.setVisible(wide and not self.queue_panel.isHidden())
 
     def _on_splitter_moved(self, _position: int, index: int) -> None:
         """The user dragged a divider: between the queue and the proposal (1) its share is

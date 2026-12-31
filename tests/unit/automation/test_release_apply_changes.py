@@ -383,7 +383,9 @@ def test_history_only_keeps_an_original_when_old_release_fields_go(tmp_path, mon
             for entry in (adding, plan)
         ]
         assert apply_backup_count(mixed, False) == 1
-        assert "Only 1 of 2" in review_backup_note(mixed, retained=False)
+        note = review_backup_note(mixed, retained=False)
+        assert "The originals are kept" in note
+        assert note.endswith("For the other songs BeatNeat keeps the old tags.")
         assert plan["recovery_capacity"]["planned_file_count"] == 1
         receipt = _confirm(service, proposal, plan)
         assert receipt["backup_retained"] and Path(receipt["backup_path"]).read_bytes() == original

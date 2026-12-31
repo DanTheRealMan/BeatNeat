@@ -621,7 +621,9 @@ def read_home_configuration(
     )
 
 
-def read_home_provider_health(settings: UserSettings, data_dir: Path) -> HomeProviderHealth:
+def read_home_provider_health(
+    settings: UserSettings, data_dir: Path, *, session_factory: sessionmaker[Session] | None = None
+) -> HomeProviderHealth:
     """Report saved provider outcomes. Opening Home makes no requests to providers."""
 
     def saved(file: str, success: str, *, enabled: bool, fallback: bool = False) -> ProviderHealth:
@@ -639,6 +641,11 @@ def read_home_provider_health(settings: UserSettings, data_dir: Path) -> HomePro
             return ProviderHealth("ok", answered)
         return ProviderHealth("unknown")
 
+    servers = read_media_server_health(settings, data_dir)
+    if session_factory is not None:
+        from beatneat.application.home_files import current_waiting
+
+        servers = current_waiting(session_factory, settings, servers)
     return HomeProviderHealth(
         musicbrainz=saved(
             "musicbrainz-mirror-health.json",
@@ -647,7 +654,7 @@ def read_home_provider_health(settings: UserSettings, data_dir: Path) -> HomePro
             fallback=settings.musicbrainz_mirror_fallback == "public_rate_limited",
         ),
         plex=saved("plex-health.json", "last_ok_at", enabled=settings.plex_enabled),
-        other_servers=read_media_server_health(settings, data_dir),
+        other_servers=servers,
     )
 
 

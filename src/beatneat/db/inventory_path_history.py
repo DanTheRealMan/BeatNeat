@@ -168,8 +168,42 @@ def places_since(session: Session, path: Path, since: datetime) -> list[Path]:
     is followed to that one. What is at ``path`` itself now is not asked: the caller knows it is
     another song."""
 
+    return [
+        Path(record.path)
+        for record in _followed(session, path, since)
+        if record.status != "unavailable"
+    ]
+
+
+def song_since(session: Session, path: Path, since: datetime) -> list[Path]:
+    """0.9.10: where the song is now that was at ``path`` at ``since``, when it left that place.
+    Another song can have had the place after it, and a new name too: it is never named here."""
+
+    return [
+        Path(record.path)
+        for record in _followed(session, path, since, first=True)
+        if record.status != "unavailable"
+    ]
+
+
+def names_since(session: Session, path: Path, since: datetime) -> list[str]:
+    """0.9.10: every place where the song that was at ``path`` at ``since`` was known last, also
+    when it is gone from there: ``path`` itself first, as given and as the Library spells it."""
+
+    here = session.scalar(
+        select(InventoryRecordModel.path).where(
+            InventoryRecordModel.normalized_path == _normalize(path)
+        )
+    )
+    since_then = [record.path for record in _followed(session, path, since, first=True)]
+    return list(dict.fromkeys([str(path), *([here] if here else []), *since_then]))
+
+
+def _followed(
+    session: Session, path: Path, since: datetime, *, first: bool = False
+) -> list[InventoryRecordModel]:
     start = _normalize(path)
-    found: list[Path] = []
+    found: list[InventoryRecordModel] = []
     keys, seen = [start], {start}
     while keys and len(seen) <= _MAXIMUM_HOPS:
         key = keys.pop(0)
@@ -188,12 +222,15 @@ def places_since(session: Session, path: Path, since: datetime) -> list[Path]:
                 continue
             place = _normalize(record.path)
             if place in seen:
-                continue
+                if first and record.status != "unavailable":
+                    break  # it came back
+                continue  # or it is the record of an older file that was gone already
             seen.add(place)
+            found.append(record)
             if record.status == "unavailable":
                 keys.append(place)
-            else:
-                found.append(Path(record.path))
+            if first:
+                break
     return found
 
 
@@ -275,6 +312,7 @@ __all__ = [
     "former_paths",
     "inventory_path_history",
     "left_folder",
+    "names_since",
     "paths_left_since",
     "places_since",
     "record_path_left",

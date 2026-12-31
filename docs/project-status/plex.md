@@ -5,7 +5,7 @@
 | Capability | Current behavior |
 |---|---|
 | Setup | Fail-closed until integration is enabled and the keyring token, music library and both path roots pass a live test of the exact saved configuration (`plex.libraries.list`, `plex.status`) |
-| Sync | `plex.sync.preview` / `.execute` (and `plex.folder_sync.*`, `plex.sync.cancel`) publish written fields for up to 100,000 paths with scalar locks, hierarchy reparenting, artwork upload and full verification |
+| Sync | `plex.sync.preview` / `.execute` (and `plex.folder_sync.*`, `plex.sync.cancel`) compare large selections in parts, let the desktop select individual fields and split albums separately, and publish the confirmed changes with scalar locks, hierarchy reparenting, artwork upload and full verification |
 | Check | `plex.check` (read-only) compares every file with Plex: `synchronized`, `different`, `not_in_plex`, `misfiled`, `album_split`, `not_in_inventory` |
 | Resync and regroup | `plex.check.resync.*` re-syncs selected files in paced whole-folder batches; `plex.regroup.*` merges stray containers into the album the tags name |
 | Post-scan sweep | `plex_post_scan_sweep` = `automatic` checks the tracks any Plex scan created and repairs misfiled ones (`plex.post_scan_sweep.*`) |
@@ -24,9 +24,10 @@
 <summary>Sync, scans and verification</summary>
 
 - **Matching.** A visible **Plex Setup** indicator links to Integrations while blocked. Matching
-  requests nested Media/Part/file data and probes Plex's indexed physical `file=` field first for
-  every uncached scope; only genuinely unresolved paths may use the title-assisted or paged catalog
-  fallback (paging large catalogs is slow and overflows bounded caches). It canonicalizes case,
+  requests nested Media/Part/file data. Over 2,000 unknown paths can trigger one catalog read
+  for all parts of a comparison. Up to 500,000 identities are kept. For 30 minutes a complete
+  listing of new songs can settle missing paths. Smaller selections normally start with indexed
+  paths. A refresh can request a new catalog. Matching canonicalizes case,
   Unicode and smart/straight filename punctuation; Plex part files and library locations are read
   exactly (repeated and trailing spaces kept; empty, blank or NUL values rejected). Plex source
   identity needs complete normalized path authority or the single supported QNAP mount-prefix alias
@@ -63,9 +64,15 @@
   history per recipe and refuse more than 500 selected tracks. With artist names in your
   alphabet on, an artist under Plex's spelling in another alphabet is the same artist.
 - **The Plex tools' new pages** (0.9.9). Sync to Plex shows the value in the file, in Plex now and
-  after the sync, sends only the ticked tracks and compares again before it asks. A split album is
+  after the sync. Only split album merges start unticked. A split album is
   merged only when the confirmation named it, or inside one folder. Plex artist items also merges
   artists that Plex lists twice. A random playlist keeps its order when songs come or go.
+  0.9.10: Sync to Plex tests the saved Plex settings on its own page. Activity says in plain words
+  what a sync did, and that it has no Undo. The desktop checks scan neighbors outside the
+  current selection with all fields excluded for that pass. Each comparison can repeat twice.
+  If the selection still changes, the result distinguishes changed songs from unconfirmed ones.
+  Verification keeps the field names from `full_comparison_differences` across parts. Differences
+  outside the update appear as skipped and prevent a whole-song match.
 - **Former folders.** After a write moved files to other folders, Plex is asked to scan the folders
   they left (`plex_rescan_former_folders`, on; 0.8.37): the desktop's automatic sync,
   `review.apply.execute` and Full Auto (`plex_former_folder_rescan`) request the scans, not
@@ -256,7 +263,7 @@
     `placeholder_title`, `too_many_containers` (more than 256), `container_unreadable`; it also
     names album titles held by two or more Plex artists of one identity
     (`same_identity_artists`).
-  - Consolidation (`.consolidate.preview` / `.execute`, 1-256 groups) re-reads albums and tracks
+  - Consolidation (`.consolidate.preview` / `.execute`, all selected groups) re-reads albums and tracks
     fresh, binds containers, exact track keys and primary, recomputes and refuses any difference
     before the first request, journals each group, merges with
     `PUT /library/metadata/{primary}/merge?ids=...` and verifies
@@ -301,7 +308,9 @@
   locked in Plex Web, whole-item steps on items with non-inventory tracks, duplicates, aliases,
   partial names, "Last, First" tags, a diacritics title that is the MusicBrainz name, or joint
   credits (`plex_artist_repair_joint_credits` = `leave`); media files never change. Undo restores
-  titles, sort titles, locks and agent matches (refused when the title changed since). Settings
+  titles, sort titles, locks and agent matches. It checks all five against the recorded repair
+  before writing and checks again before restoring a match. After a failed Undo, the original
+  titles and locks with the repaired match also allow that last step. Settings
   `plex_artist_repair_lock_titles`, `plex_artist_repair_unmatch_contradicting`,
   `plex_artist_repair_refile_tracks` (all on). Re-files send ASCII punctuation as `plex.sync` does;
   a recorded spelling stays canonical.
@@ -395,6 +404,12 @@
   - The carry changes only Plex playlists. Local M3U and M3U8 playlist files follow the same
     confirmed moves in the write's own preview ([the write path](the-write-path-and-recovery.md),
     0.8.60).
+- **Restored songs.** The follower pages through restored journal entries by head sequence.
+  A return records the restore and removal IDs, path, size, modification time and file and audio
+  digests. The existing journals use the retryable `FAILED` state to save the intended change
+  before sending it. A restored Plex rating key gets one reconciliation and one Undo receipt.
+  An uncertain or capped transfer is partial. A playlist retry checks the ordered entry IDs and
+  rating keys against the saved digest, follows verified replacements and reuses its added entry.
 - **Ratings and plays of renamed files.** The same scope records each renamed file's
   Plex rating, plays, collections, labels and user-edited moods and genres
   (`rename_user_data_events`, migration 0088) and the `plex.sync.execute` that indexes the new path

@@ -19,7 +19,10 @@ if __package__ in (None, ""):
 
 from scripts.trial import answers, isolation, lock, prove, servers
 
-TITLE_MARK: Final = "Trial copy, made-up music"
+TITLE_MARK: Final = "Trial copy: made-up music and a made-up Plex, not your own"
+# In the empty field for an artist: a name of their own is in neither.
+ONE_ARTIST: Final = "For example Juniper Vale"
+SOME_ARTISTS: Final = f"{ONE_ARTIST}; Orla Penhallow"
 NOT_PROVEN: Final = 71
 ALREADY_OPEN: Final = 72
 PROOF: Final = "proof.txt"
@@ -63,18 +66,30 @@ def made_up_servers(data: Path) -> Iterator[dict[str, int]]:
 
 
 def connect_settings(data: Path, ports: dict[str, int]) -> None:
-    """The settings name the made-up servers, wherever they are this time."""
+    """The settings name the made-up servers, wherever they are this time. A Plex that passed its
+    test stays tested when its port had to change: BeatNeat keeps the test for one address."""
 
     from beatneat.config import AppPaths, UserSettings
     from beatneat.db.engine import create_database, create_session_factory
-    from beatneat.db.settings_repository import UserSettingsRepository
+    from beatneat.db.settings_repository import (
+        PlexVerificationRepository,
+        UserSettingsRepository,
+        plex_configuration_digest,
+        plex_configuration_signature,
+    )
 
     engine = create_database(AppPaths.from_platform().database_path)
     try:
         with create_session_factory(engine).begin() as session:
             repository = UserSettingsRepository(session)
-            document = repository.load().model_dump()
-            repository.save(UserSettings(**(document | servers.settings(data, ports))))
+            before = repository.load()
+            now = UserSettings(**(before.model_dump() | servers.settings(data, ports)))
+            tests = PlexVerificationRepository(session)
+            was, digest = plex_configuration_signature(before), plex_configuration_digest
+            tested = all(was) and tests.load_digest() == digest(was)
+            repository.save(now)
+            if tested:
+                tests.save_digest(digest(plex_configuration_signature(now)))
     finally:
         engine.dispose()
 
@@ -82,7 +97,7 @@ def connect_settings(data: Path, ports: dict[str, int]) -> None:
 def check(data: Path, ports: dict[str, int], *, low: bool) -> bool:
     """Prove the walls, keep the answer in ``logs/proof.txt`` and say whether all of it holds."""
 
-    lines = prove.Prover(ports, low=low).run()
+    lines = prove.Prover(ports, low=low, empty="--empty" in sys.argv).run()
     text = prove.report(lines)
     (data / "logs" / PROOF).write_text(text, encoding="utf-8")
     if sys.stdout is not None:
@@ -128,6 +143,27 @@ def mark_window(data: Path, opened: Callable[[Any], None] | None = None) -> None
     MainWindow.__init__ = started  # type: ignore[method-assign]
 
 
+def name_artists() -> None:
+    """The empty fields for an artist name some of the made-up ones."""
+
+    from PySide6.QtWidgets import QLineEdit
+
+    from beatneat.ui import review_messages as words
+
+    examples = {
+        words.PLEX_ARTISTS_NAMES_HINT.text: SOME_ARTISTS,
+        words.ALBUM_DUPLICATES_ARTISTS_HINT.text: SOME_ARTISTS,
+        words.ARTIST_NAMES_FIND_HINT.text: ONE_ARTIST,
+        words.MISSING_ALBUMS_ARTIST_HINT.text: ONE_ARTIST,
+    }
+    show = QLineEdit.setPlaceholderText
+
+    def hinted(field: QLineEdit, text: str) -> None:
+        show(field, examples.get(text, text))
+
+    QLineEdit.setPlaceholderText = hinted  # type: ignore[method-assign]
+
+
 def open_window(data: Path, opened: Callable[[Any], None] | None = None) -> int:
     """BeatNeat's desktop over the trial's data, as ``beatneat`` starts it, without the part that
     looks for an open window or an update."""
@@ -136,6 +172,7 @@ def open_window(data: Path, opened: Callable[[Any], None] | None = None) -> int:
 
     answers.install(servers.folder_of(data), pace=PACE)
     mark_window(data, opened)
+    name_artists()
     from beatneat.ui.app import end_desktop_process, launch_app
 
     return end_desktop_process(launch_app(paths=AppPaths.from_platform()))

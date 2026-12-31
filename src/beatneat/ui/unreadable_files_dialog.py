@@ -52,7 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.job_checkpoints import JobCheckpoint
-from beatneat.ui import lossless_repair_flow, unreadable_flow
+from beatneat.ui import lossless_repair_flow, messages_home, messages_tools_audio, unreadable_flow
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.background_workers import ScanCancellationToken
@@ -71,7 +71,7 @@ from beatneat.ui.write_confirmation import confirm_write
 HEADERS = ("File", "Why it can't be read", "Readable copy", "Backup", "State")
 INTRO = (
     "BeatNeat can't read the audio of these files. Remove the ones you have another readable "
-    "copy of. History can restore the batch from the recovery folder. "
+    "copy of. Activity can restore the batch from the recovery folder. "
     "When a backup copy decodes better, replace the file's audio "
     "from it instead."
 )
@@ -162,6 +162,14 @@ class UnreadableFilesDialog(QDialog):
         )
         self.check_backups_button.clicked.connect(lambda: self.refresh(check_backups=True))
         buttons.addWidget(self.check_backups_button)
+        self.repair_button = self._button(
+            messages_tools_audio.REPAIR_FILES_NAME(),
+            "unreadableRepairButton",
+            "quiet",
+            messages_home.CHECK_REPAIR(),
+        )
+        self.repair_button.clicked.connect(self._open_repairs)
+        buttons.addWidget(self.repair_button)
         buttons.addStretch(1)
         # 0.8.61: Cancel (it asks first) instead of Stop; 0.8.62: the replacement's (the
         # removal's are its shared controls above).
@@ -262,6 +270,25 @@ class UnreadableFilesDialog(QDialog):
         return [self._items[row] for row in rows if 0 <= row < len(self._items)]
 
     # -- the actions -----------------------------------------------------------------------------
+
+    def _repairable(self) -> tuple[Path, ...]:
+        from beatneat.automation.repair_files import repairs_for
+
+        return tuple(
+            Path(item["path"])
+            for item in self.selected_items()
+            if not item.get("empty")
+            and item.get("kind") not in {"drm_protected", "audio_all_zero", "not_audio"}
+            and repairs_for(Path(item["path"]))
+        )
+
+    def _open_repairs(self) -> None:
+        from beatneat.ui.tools_open_audio import open_flagged_repairs
+
+        paths = self._repairable()
+        if paths and not self.busy:
+            self.accept()
+            open_flagged_repairs(self._window.tools_wiring, paths)
 
     def _removable(self) -> list[dict[str, Any]]:
         chosen = self.selected_items() or self._items
@@ -486,7 +513,7 @@ class UnreadableFilesDialog(QDialog):
             )
         count = int(value.get("count") or 0)
         if not count:
-            return "BeatNeat can read every file it has fingerprinted." + decode_note
+            return messages_home.NO_FINGERPRINT_FAILURES() + decode_note
         removable = int(value.get("removable_count") or 0)
         text = (
             f"{plural(count, 'file', 'files')} can't be read · "
@@ -616,6 +643,7 @@ class UnreadableFilesDialog(QDialog):
         busy = self._runner.busy
         phase = self._runner.phase
         self.check_backups_button.setEnabled(not busy)
+        self.repair_button.setEnabled(not busy and bool(self._repairable()))
         self.remove_button.setEnabled(not busy and bool(self._removable()))
         self.replace_button.setEnabled(not busy and bool(self._replaceable()))
         # 0.8.62: the removal's Cancel is its shared controls' (with its Pause and Continue).

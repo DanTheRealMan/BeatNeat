@@ -220,7 +220,7 @@ def test_checkup_migration_round_trip_discards_only_derived_counts(tmp_path: Pat
     config = Config()
     config.set_main_option("script_location", str(migration_scripts().dir))
     config.set_main_option("sqlalchemy.url", f"sqlite:///{database.as_posix()}")
-    head = "0115_checkup_ranges"
+    head = "0120_checkup_file_changes"
     previous = "0114_plex_music_nfo"
     try:
         with factory.begin() as session:

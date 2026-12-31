@@ -412,7 +412,8 @@ def test_a_desktop_started_beside_a_live_server_leaves_its_work_alone(harness: _
         # 0.8.x (unreleased; part Y): the title says plainly who is writing; the holder's
         # process and id are in the details.
         assert title == "Read-only: the background server on this computer is writing"
-        assert SERVER_NAME in message and "Startup recovery was left to that process" in message
+        assert SERVER_NAME in message and "checks for interrupted work" in message
+        assert "writer lease" not in message
         # The server still holds the lease; the desktop never took it.
         assert _lease_row(server_engine) == (server.holder, SERVER_KIND)
         assert server.renew()

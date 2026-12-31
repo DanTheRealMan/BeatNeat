@@ -102,6 +102,34 @@ def read_editable_tags(
 ) -> dict[str, TagValue]:
     """Read editable native values and validate the selected custom text slots."""
     system, tags = _read_tag_data(path, suffix)
+    return _editable_values(path, suffix, custom_fields, system, tags)
+
+
+def read_form_tags(path: Path) -> dict[str, TagValue]:
+    """Read native values once. Comments are display-only, never part of a patch."""
+    system, tags = _read_tag_data(path, None)
+    values = _editable_values(path, None, (), system, tags)
+    if tags is None:
+        comments: TagValue = ()
+    elif system == "id3":
+        comments = tuple(
+            str(text) for frame in tags.getall("COMM") if not frame.desc for text in frame.text
+        )
+    elif system == "apev2":
+        comments = tuple(str(tags["Comment"]).split("\0")) if "Comment" in tags else ()
+    elif system == "matroska":
+        from beatneat.audio.matroska_media import _found, _texts
+
+        comments = _texts(_found(tags, "COMMENT"))
+    else:
+        key = {"mp4": "©cmt", "asf": "Description"}.get(system, "comment")
+        comments = tuple(str(value) for value in tags.get(key, ()))
+    return {**values, "comment": comments}
+
+
+def _editable_values(
+    path: Path, suffix: str | None, custom_fields: tuple[str, ...], system: str, tags: Any
+) -> dict[str, TagValue]:
     readers = {
         "vorbis": _vorbis_values,
         "mp4": _mp4_values,

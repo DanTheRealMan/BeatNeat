@@ -491,47 +491,44 @@ def test_the_workspace_stack_asks_its_pages_for_a_height_for_a_width_once(qtbot:
 def test_opening_duplicates_leaves_fingerprint_tools_unbuilt_until_requested(
     desktop: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from beatneat.ui import look_alikes_controller
+    from beatneat.application.duplicate_service import (
+        DuplicateAnalysisService,
+        LookAlikeCoverage,
+        LookAlikeListing,
+    )
 
-    reads: list[tuple[int, bool]] = []
+    reads: list[object] = []
 
-    def read_look_alikes(
-        _factory: SessionFactory, sort: tuple[int, bool], **_options: Any
-    ) -> tuple[int, tuple]:
-        # 0.8.61: the read also takes the video-track choice (video_tracks).
-        reads.append(sort)
-        return 0, ()
+    def list_look_alikes(_service: object, scope: object = None) -> LookAlikeListing:
+        reads.append(scope)
+        return LookAlikeListing((), LookAlikeCoverage())
 
-    monkeypatch.setattr(look_alikes_controller, "read_look_alikes", read_look_alikes)
+    monkeypatch.setattr(DuplicateAnalysisService, "list_look_alikes", list_look_alikes)
     desktop.show()
     desktop.navigation.setCurrentRow(Workspace.DUPLICATES)
-    workspace = desktop.duplicates_workspace
-    assert desktop.workspace_stack.currentWidget() is workspace
-    assert desktop.findChild(QWidget, "duplicatesLookAlikesView") is None
+    controller = desktop.look_alikes_controller
+    assert desktop.workspace_stack.currentWidget() is desktop.duplicates_workspace
+    assert controller.page is None
     assert "duplicateGroups" in desktop.track_menu_controller.installers
-    assert "lookAlikes" not in desktop.track_menu_controller.installers
 
     desktop._show_playback_status("Playing a copy", True)
     desktop.navigation.setCurrentRow(Workspace.TOOLS)
-    assert desktop.findChild(QWidget, "duplicatesLookAlikesView") is None
-    assert reads == []
+    assert controller.page is None and reads == []
 
     desktop.tools_wiring.open_look_alikes()
-    view = workspace.look_alikes
-    assert desktop.tools_workspace.pages.currentWidget() is workspace.look_alikes_scroll
-    assert "lookAlikes" in desktop.track_menu_controller.installers
-    assert desktop.look_alikes_controller.exact_job.bar is not None
-    assert view.stop_duplicate_playback_button.isEnabled()
-    qtbot.waitUntil(lambda: not desktop.look_alikes_controller._look_alikes_runner.busy)
-    assert len(reads) == 1
-    view.back_requested.emit()
+    page = controller.page
+    assert page is not None
+    assert desktop.tools_workspace.pages.currentWidget() is page
+    assert controller.exact_job.bar is page.run_line
+    # Opening reads no groups: that waits for Check.
+    qtbot.waitUntil(lambda: not controller._coverage.busy)
+    assert reads == [] and not page.checked
+    page.header.back_button.click()
     assert desktop.workspace_stack.currentIndex() == Workspace.TOOLS
-    assert desktop.tools_workspace.pages.currentWidget() is not workspace.look_alikes_scroll
+    assert desktop.tools_workspace.pages.currentWidget() is not page
 
     desktop.tools_wiring.open_look_alikes()
-    assert workspace.look_alikes is view
-    qtbot.waitUntil(lambda: not desktop.look_alikes_controller._look_alikes_runner.busy)
-    assert len(reads) == 2
+    assert controller.page is page and reads == []
 
 
 def test_the_desktop_builds_its_lazy_pages_ahead_one_at_a_time(

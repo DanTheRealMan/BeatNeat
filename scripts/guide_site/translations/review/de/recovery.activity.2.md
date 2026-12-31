@@ -2,7 +2,7 @@ In jeder Zeile finden Sie die jeweils verfügbaren Aktionen.
 
 | Aktion | Wirkung |
 |---|---|
-| **Rückgängig machen…** (bernsteinfarben) | Für Schreibvorgänge, die sich rückgängig machen lassen. Dazu gehören das letzte Anwenden, ein Stapel, das Einbetten eines Covers, eine Umbenennung, das Entfernen von Duplikaten mit verwalteter Wiederherstellung und Änderungen durch ein Werkzeug (Künstlernamen, Mitwirkende, Veröffentlichungs-IDs, Kommentar-Frames, FLAC-Konvertierung oder Reparatur des letzten Frames). Sie bestätigen den Vorgang einmal wie unter „Prüfen“. BeatNeat stellt die Dateien und Pfade exakt aus den geprüften Sicherungen wieder her. |
+| **Rückgängig machen…** (bernsteinfarben) | Für Schreibvorgänge, die sich rückgängig machen lassen. Dazu gehören das letzte Anwenden, ein Stapel, das Einbetten eines Covers, eine Umbenennung, das Entfernen von Duplikaten in den Wiederherstellungsordner und Änderungen durch ein Werkzeug (Interpretennamen, Mitwirkende, Veröffentlichungs-IDs, Kommentar-Frames, FLAC-Konvertierung oder Reparatur des letzten Frames). Sie bestätigen den Vorgang einmal wie unter „Prüfen“. BeatNeat stellt die Dateien und Pfade exakt aus den geprüften Sicherungen wieder her. |
 | **Freigabe zurückziehen** | Für noch nicht angewendete Freigaben. Die Vorschläge warten wieder auf eine Entscheidung. Keine Datei ändert sich. |
 | **Scan fortsetzen** | Bei einem unterbrochenen Scan setzen Sie den Vorgang mit den gespeicherten Ordnern fort. |
 
@@ -13,29 +13,28 @@ oder **Freigabe zurückziehen** für die Zeile (siehe [Kontextmenüs](the-deskto
 
 Klicken Sie auf eine Zeile oder ihren Pfeil oder drücken Sie auf dem Pfeil `Space`.
 Sie sehen die Titel, die beim Schreiben ersetzten Werte und den neuen Ordner oder Namen
-der Datei. Darunter können Sie mit **Protokoll: N geprüfte Schritte** das Protokoll der
-einzelnen Schritte ein- und ausklappen. **Alle Protokolleinträge öffnen** zeigt es
-vollständig an.
+der Datei. Darunter listet **Schritte: N geprüfte Schritte** die Schritte dieser Änderung
+auf. **Alle Protokolleinträge öffnen** zeigt sie vollständig an.
 
-Mit **Protokoll immer anzeigen** neben der Statuszeile unter der Liste legen Sie fest,
-ob das Protokoll beim Öffnen einer Zeile gleich mit aufgeht.
+Mit **Schritte immer anzeigen** neben der Statuszeile unter der Liste legen Sie fest,
+ob die Schritte beim Öffnen einer Zeile gleich mit aufgehen.
 
 - Ist die Option aktiviert, sehen Sie die geprüften Schritte sofort in jeder Zeile, die
   Sie öffnen, und auch in den bereits geöffneten Zeilen.
-- Ist sie deaktiviert (Voreinstellung), bleibt das Protokoll eingeklappt. Was Sie bereits
+- Ist sie deaktiviert (Voreinstellung), bleiben die Schritte eingeklappt. Was Sie bereits
   aufgeklappt haben, bleibt offen.
 - BeatNeat merkt sich die Auswahl wie die Spaltenbreiten einer Tabelle als Teil der
   Benutzeroberfläche. Sie gehört nicht zu den Einstellungen und wird nicht in
   Einstellungsprofile übernommen.
 
-Öffnen Sie einen Lauf von „Lautstärke anpassen“ oder „Formatkonvertierung“, um seine
+Öffnen Sie einen Lauf von „Lautstärke angleichen“ oder „Formatkonvertierung“, um seine
 Dateien zu sehen. Für jede Datei, deren Änderung das Werkzeug noch rückgängig machen kann,
 gibt es eine eigene bernsteinfarbene Schaltfläche. Bei der Lautstärkeanpassung heißt sie
 **Titel wiederherstellen…**, bei der Konvertierung **Datei wiederherstellen…**.
 
 - Sie bestätigen einmal wie unter „Werkzeuge“. Das jeweilige Werkzeug macht die Änderung
   an dieser einen Datei mit seiner eigenen Funktion rückgängig.
-- Die geänderte Datei kommt in den verwalteten Wiederherstellungsbereich. Das Original
+- Die geänderte Datei kommt in den Wiederherstellungsordner. Das Original
   steht wieder an seinem Platz.
 - Für eine fehlgeschlagene Datei und für ein Album, bei dem die App mittendrin stoppte, gibt
   es hier keine Möglichkeit zum Rückgängigmachen. Um ein solches Album kümmert sich BeatNeat
@@ -53,7 +52,7 @@ erscheint in einer Zeile, etwa *250 Titel gekürzt*.
   Titels rückgängig machen…**. Nachdem Sie das Kürzen bei drei Titeln rückgängig
   gemacht haben, steht in der Zeile *247 von 250 Titeln gekürzt · 3 rückgängig gemacht*.
 - Ist das Kürzen eines Titels noch nicht abgeschlossen, steht er an erster Stelle,
-  zusammen mit dem Grund und dem Speicherort des Originals in Ihrem Sicherungsordner.
+  zusammen mit dem Grund und dem Speicherort des Originals in Ihrem Wiederherstellungsordner.
 - Mit **Aktivität durchsuchen** finden Sie die Zeile über den Namen oder den Ordner
   eines beliebigen Titels daraus.
 - Wenn Sie das Kürzen pausiert und fortgesetzt haben, hat jeder Teil eine eigene Zeile.
@@ -80,6 +79,14 @@ in denen Titel, Künstler, Alben oder Ordner alle eingegebenen Wörter enthalten
 Seitenaufruf liest BeatNeat die Zeilen für diese Seite und die Anzahl der Treffer in
 den letzten Aktivitäten. Mit **Zeilen pro Seite** ändern Sie die Seitengröße. Wenn Sie
 den Filter oder die Suche ändern, beginnen Sie wieder auf Seite eins.
+
+Öffnen Sie eine Änderung, um Dateinamen, Ordner und gespeicherte Werte zu sehen. Bei **Rückgängig machen** zeigt die Frage die Änderungen in umgekehrter Richtung. Bei älteren Dateien ohne gespeicherte Werte zeigt sie, welche Datei zurückkommt. Sie können abbrechen, bevor etwas geändert wird.
+
+Die Suche erfasst auch ältere Schreibvorgänge, Entfernungen, Cover und Umbenennungen. Versuchen Sie den alten oder neuen Titel, einen Dateinamen oder den Namen einer Wiedergabeliste. Ältere Treffer außerhalb der aktuellen Liste sind nur lesbar. Neue Duplikatentfernungen speichern neben den Pfaden auch Lied-, Interpreten- und Albumnamen, selbst wenn die Dateien die Bibliothek verlassen. Suchen Sie bei älteren Entfernungen nach dem Datei- oder Ordnernamen.
+
+Ist auch die behaltene Kopie vermerkt, können Sie nach ihrem Pfad suchen. **Jetzt in der Bibliothek** zeigt den aktuell unter diesem Pfad geführten Titel oder Interpreten. Das kann sich nach dem Entfernen ändern. Nur der gespeicherte Eintrag zur Entfernung zeigt, welche Dateien betroffen waren.
+
+**Später rückgängig gemacht** kennzeichnet eine wieder zurückgenommene Änderung. Auch bei einem Abbruch von **Mit Plex synchronisieren** können Änderungen schon gesendet worden sein. Prüfen Sie die letzte Antwort, bevor Sie erneut senden.
 
 Unter **Alle Protokolleinträge** finden Sie ältere Aufzeichnungen. Öffnen Sie eine Zeile
 über „Start“ oder die Aktivitätsleiste, sehen Sie wieder alle Einträge. Gehört die Zeile

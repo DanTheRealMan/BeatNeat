@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -46,6 +46,22 @@ def _api_config(tmp_path, patch):
     cli._run_automation(
         SimpleNamespace(automation_command="api", host="127.0.0.1", port=0, token=None)
     )
+
+
+def test_api_output_and_diagnostics_share_one_utf8_log(tmp_path, monkeypatch):
+    # The installed server redirects both streams to the same file on Windows.
+    capture = BytesIO()
+    out = TextIOWrapper(capture, encoding="cp1252", write_through=True)
+    err = TextIOWrapper(capture, encoding="cp1252", errors="backslashreplace", write_through=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", out)
+        patch.setattr(sys, "stderr", err)
+        patch.setattr(uvicorn.Config, "configure_logging", Mock(side_effect=_Configured))
+        with pytest.raises(_Configured):
+            _api_config(tmp_path, patch)
+        print("Été", file=out)
+        print("Review · 東京", file=err)
+    assert capture.getvalue().decode("utf-8").splitlines()[-2:] == ["Été", "Review · 東京"]
 
 
 @pytest.mark.parametrize("review", [False, True], ids=["api", "browser-review"])

@@ -99,7 +99,7 @@ to permanent deletion, and `duplicate_recovery_events` records how to restore it
   counts. A restore is staged for the next start and keeps a rescue copy.
 - **Upgrades are checked.** A start brings the database to the current version before anything
   reads it, refuses to while another process writes, and checks every foreign key after a
-  migration.
+  migration. Each step is complete or not there at all, so the next start goes on after a stop.
 - **Diagnostics stay private.** Diagnostic commands open the database read-only and never print its
   path, source paths, cache contents or credentials.
 

@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.automation.plugin_runs import PLUGIN_RESULTS, PLUGIN_RUN
+from beatneat.ui import messages_tools_audio as choices
 from beatneat.ui.audit_controls import CANCEL_TEXT, CONTINUE_TEXT, PAUSE_TEXT
 from beatneat.ui.server_job_on_close import server_job_on_window_close
 from beatneat.ui.service_task import TaskRunner
@@ -282,10 +283,10 @@ class PluginRunDialog(QDialog):
         selected = len(self._selected_paths())
         self.scope.blockSignals(True)
         self.scope.clear()
-        self.scope.addItem("The whole Library", SCOPE_LIBRARY)
+        self.scope.addItem(choices.TOOL_MEASURE_LIBRARY(), SCOPE_LIBRARY)
         if selected:
             self.scope.addItem(
-                f"The {selected:,} track{'' if selected == 1 else 's'} selected in Library",
+                f"{choices.TOOL_MEASURE_SELECTED()} ({selected:,})",
                 SCOPE_SELECTION,
             )
         self.scope.blockSignals(False)

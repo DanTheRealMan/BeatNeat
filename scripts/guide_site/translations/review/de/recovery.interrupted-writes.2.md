@@ -26,14 +26,14 @@
   Bei einer Umbenennung muss der neue Name frei sein oder die Datei bezeichnen, die der
   spätere Schreibvorgang dorthin verschoben hat. Ist die fertige Kopie des gestoppten
   Vorgangs noch vorhanden, verschiebt BeatNeat sie in den Unterordner `interrupted-stage`
-  des Sicherungsordners. Eine Datei zählt nur einmal, auch wenn sie sowohl über ein
+  des Wiederherstellungsordners. Eine Datei zählt nur einmal, auch wenn sie sowohl über ein
   verbundenes Netzlaufwerk (`M:\Music\...`) als auch über ihren Netzwerkpfad
   (`\\nas\music\Music\...`) angegeben ist.
 - **Übrig gebliebene Kopien.** Eine versteckte Kopie namens `.<file name>.rollback`
   neben der Datei wird nur entfernt, wenn sie exakt die ursprünglichen Daten enthält.
   Diese bleiben in der Sicherung erhalten. Jede andere Kopie bleibt unberührt. Eine
   unfertige versteckte Kopie wird niemals gelöscht. BeatNeat verschiebt sie in den
-  Unterordner `interrupted-stage\<operation id>` des Sicherungsordners. Dort erklärt
+  Unterordner `interrupted-stage\<operation id>` des Wiederherstellungsordners. Dort erklärt
   eine Datei namens `receipt.json`, woher die Kopie stammt. Entfernen Sie diesen Ordner,
   wenn Sie ihn nicht mehr brauchen.
 - Unter Linux und macOS prüft BeatNeat eine übrig gebliebene Kopie vor dem Entfernen

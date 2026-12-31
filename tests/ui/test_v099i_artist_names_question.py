@@ -62,6 +62,47 @@ def _tags(folder: Path) -> list[str]:
     return sorted(str(ID3(path)["TPE1"]) for path in folder.glob("*.mp3"))
 
 
+@pytest.mark.parametrize("typed", [False, True])
+def test_reverse_a_listed_accent_in_the_plan_and_on_disk(
+    qtbot: Any, tmp_path: Path, typed: bool
+) -> None:
+    service, folder = _two_that_differ_by_an_accent(tmp_path)
+    before = _tags(folder)
+    key = "k:zoémarl"
+    try:
+        page, specs = _checked(qtbot, service)
+        assert page.select_key(key)
+        panel = _panel(page)
+        if typed:
+            page._ask_text = lambda *_: PLAIN
+            panel._type()
+        else:
+            button = next(b for b in panel.spellings.buttons if b.spelling.name == PLAIN)
+            assert button.isEnabled()
+            button.click()
+            qtbot.waitUntil(lambda: artist_of(page._rows_by_key[key]).used == PLAIN)
+        chosen = artist_of(page._rows_by_key[key])
+        assert chosen.used == PLAIN
+        assert chosen.to_change() == 8
+        assert _tags(folder) == before
+        apply(qtbot, page, [key])
+        assert specs[0].title == "Unify 8 files"
+        assert _tags(folder) == [PLAIN] * 11
+        page.undo_button.click()
+        idle(qtbot, page, lambda: "Undo restored" in page.message_label.text())
+        assert _tags(folder) == before
+    finally:
+        service.close()
+
+
+def test_artist_undo_does_not_promise_an_unconditional_sync() -> None:
+    from beatneat.ui.tool_model import ApplyOutcome
+
+    question = ArtistNamesTool().undo_spec(ApplyOutcome("Done", "op", 4))
+    assert "If Plex" in question.summary
+    assert "again" not in question.summary
+
+
 # Every ticked artist is written, or named with its reason -----
 
 
@@ -124,7 +165,7 @@ def test_an_artist_of_whom_no_file_is_planned_is_never_said_to_agree(
     text = page.message_label.text()
     assert not specs and "already" not in text
     assert text == (
-        "Nothing was written: 31 files can't be changed now. “Show each step” says why."
+        "Nothing was written: 31 files can't be changed now. “Show every step” says why."
         if refused
         else "1 artist changed since this check and is left out. Check again to see it."
     )

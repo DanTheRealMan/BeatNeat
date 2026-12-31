@@ -68,11 +68,11 @@ Artists, "Relax" onto "Maximum Joy"). Under ``approved_contradictions_spelling``
 (default; ``library_majority`` is 0.7.93):
 
 * an artist or album-artist spelling follows :class:`ArtistSpellingAuthority`: ruling bn's plain
-  name first names the act (``album_artist_accompaniment_credit`` = ``plain_name``), then a user
-  override of the artist-name authority, the preferred spellings
-  (``artist_name_preferred_spellings``, rule (af): ahead of Plex), the authority's recorded
-  canonical spelling (a Plex name when Plex decided it), else bn's plain name itself; the
-  Library's majority is no artist authority;
+  name first names the act (``album_artist_accompaniment_credit`` = ``plain_name``), then your own
+  pick (a user override of the artist-name authority), the preferred spellings
+  (``artist_name_preferred_spellings``, rule (af): ahead of Plex), the name in your alphabet, the
+  authority's recorded canonical spelling (a Plex name when Plex decided it), else bn's plain
+  name itself; the Library's majority is no artist authority;
 * an album title follows the release's own title (:class:`ReleaseTitles`: the album of the
   applied MusicBrainz research candidates of the album's copies, named by the 0.7.91
   release-title rule ``album_title_source``), the Library's majority only breaking a tie among
@@ -142,8 +142,10 @@ from beatneat.db.inventory_scope import normalize_path
 from beatneat.domain.album_title import album_title_key, base_album_title
 from beatneat.domain.artist_names import (
     NO_PREFERRED_SPELLINGS,
+    ChosenSpelling,
     PreferredSpellings,
     artist_spelling_key,
+    chosen_spelling,
     clean_spelling,
     repair_lookalikes,
 )
@@ -847,14 +849,12 @@ class ArtistSpellingAuthority:
 
     Ruling bn's plain name names the act of an album artist first (the orchestra or
     accompaniment credit dropped, ``album_artist_accompaniment_credit`` = ``plain_name``); that
-    act is then spelled by the preferred spelling (``artist_name_preferred_spellings``,
-    rule (af)), a user override of the artist-name authority, the authority's recorded canonical
-    spelling (a Plex name when Plex decided it), else bn's plain name itself. The Library's
-    majority is no authority: without one :meth:`spelling` gives ``(None, None)``.
+    act is then spelled by the order every place shares (``domain/artist_names.chosen_spelling``:
+    your own pick, the preferred spelling, the name in your alphabet), the authority's recorded
+    canonical spelling (a Plex name when Plex decided it), else bn's plain name itself. The
+    Library's majority is no authority: without one :meth:`spelling` gives ``(None, None)``.
 
-    0.7.95: the preferred spelling comes before a user override, the precedence of
-    ``application/rule_conflicts`` ("artist_spelling") and of the artist-name authority itself
-    (``application/artist_names._decide``); until 0.7.94 this audit asked the override first.
+    0.9.10: your own pick comes first again; from 0.7.95 to 0.9.9 the preferred spelling did.
     ``conflicts`` records ruling af winning over bn's plain name."""
 
     overrides: Mapping[str, str] = field(default_factory=dict)
@@ -908,17 +908,22 @@ class ArtistSpellingAuthority:
         stripped = clean_spelling(plain_album_artist(clean, spellings=self.known))
         if not stripped or stripped == clean:
             return None
-        preferred = self.preferred.spelling(stripped)
-        if not preferred or preferred == stripped:
+        chosen = self._chosen(stripped)
+        if chosen is None or chosen.step == "own_pick" or chosen.name == stripped:
             return None
         return rule_conflict_document(
             rules=("(af)", "(bn)"),
             winner="(af)",
             summary=(
                 f'the plain name "{stripped}" for "{clean}" (Orchestra in the album artist) is '
-                f'spelled by the preferred spelling "{preferred}" (Band\'s preferred spellings '
+                f'spelled by the preferred spelling "{chosen.name}" (Band\'s preferred spellings '
                 "wins over the plain Plex name)"
             ),
+        )
+
+    def _chosen(self, name: str) -> ChosenSpelling | None:
+        return chosen_spelling(
+            (artist_spelling_key(name),), picks=self.overrides.get, preferred=self.preferred
         )
 
     def spelling(
@@ -936,16 +941,13 @@ class ArtistSpellingAuthority:
             stripped = clean_spelling(plain_album_artist(clean, spellings=self.known))
             if stripped and stripped != clean:
                 name, plain = stripped, True
-        keys = (self.preferred.key(name), artist_spelling_key(name))
-        preferred = self.preferred.spelling(name)
-        if preferred:
-            return preferred, "preferred_spelling"
-        for key in keys:
-            if key and key in self.overrides:
-                return self.overrides[key], "name_authority"
-        for key in keys:
-            if key and key in self.recorded:
-                return self.recorded[key], "name_authority"
+        chosen = self._chosen(name)
+        if chosen is not None:
+            own = chosen.step == "own_pick"
+            return chosen.name, "name_authority" if own else "preferred_spelling"
+        recorded = self.recorded.get(artist_spelling_key(name))
+        if recorded:
+            return recorded, "name_authority"
         if plain:
             return name, "plain_name"
         return None, None

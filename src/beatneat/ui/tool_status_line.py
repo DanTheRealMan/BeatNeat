@@ -7,17 +7,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtGui import QHelpEvent, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +28,7 @@ from PySide6.QtWidgets import (
 from beatneat.messages import display_date, viewing_draft
 from beatneat.ui import review_messages as labels
 from beatneat.ui.action_icons import set_action_icon
+from beatneat.ui.change_names import file_result
 from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.window_jobs import WindowJob
 from beatneat.ui.wrapping_row import WrappingRowLayout
@@ -62,6 +66,12 @@ class ToolRunJob(WindowJob[QObject]):
 
     0.8.61: Pause, Continue and Cancel; the page keeps its own state. Cancel here has asked
     already (the shared bar asks), so ``on_cancel`` cancels without asking again."""
+
+    step: str = ""
+
+    def line(self, *, now: datetime | None = None) -> str:
+        line = super().line(now=now)
+        return f"{self.step} · {line}" if self.step and line else line
 
     def pause(self) -> bool:
         if not self.can_pause() or self.on_pause is None:
@@ -131,6 +141,8 @@ class ToolRunProgress(QWidget):
         row.addWidget(self.progress_bar, 1)
         self.progress_label = QLabel()
         self.progress_label.setObjectName("toolRunProgressText")
+        self.progress_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.progress_label.setWordWrap(True)
         self.progress_label.setProperty("typeStyle", "caption")
         row.addWidget(self.progress_label, 2)
         self.pause_button = QPushButton(labels.TOOL_RUN_PAUSE())
@@ -159,8 +171,7 @@ def _button(name: str, text: str, tip: str = "", *, kind: str = "") -> QPushButt
     button.setObjectName(name)
     if kind:
         button.setProperty("kind", kind)
-    button.setProperty("actionIcon", "none")
-    button.setAccessibleName(text)
+    button.setProperty("actionIcon", "none")  # a reader says the words that show now
     if tip:
         button.setToolTip(tip)
     return button
@@ -221,6 +232,9 @@ class RunLine(QFrame):
     """The running step where its results will stand: words, bar, Pause, Continue and Cancel.
     It is amber while the step changes something, so a look is enough."""
 
+    # Another step, or the line came or went (0.9.10: the focus and a screen reader follow it).
+    changed = Signal()
+
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("toolPageRunLine")
@@ -262,16 +276,39 @@ class RunLine(QFrame):
         column.addWidget(self.note_label)
         self.hide()
 
+    def follow_job(self, job: object, detail: str) -> None:
+        """A dedicated tool page can refresh from its strip job on its existing timer."""
+        if not isinstance(job, WindowJob) or not job.progress.started:
+            return
+        text = job.line()
+        if not job.progress.current:
+            text = " · ".join(filter(None, (text, detail.removesuffix(" · ETA calculating"))))
+        self.progress_label.setText(text)
+        self.progress_label.setAccessibleName(text)
+        self.progress_label.show()
+        if not job.progress.total:
+            self.progress_bar.setRange(0, 0)
+
     def set_step(self, title: str, note: str, *, writes: bool) -> None:
         """Name the running step; ``writes`` draws it in amber."""
 
-        self.title_label.setText(title)
+        if title != self.title_label.text():
+            self.title_label.setText(title)
+            self.changed.emit()
         self.note_label.setText(note)
         self.note_label.setVisible(bool(note))
         if self.property("writes") != writes:
             for widget in (self, self.progress_bar):
                 widget.setProperty("writes", writes)
                 restyle(widget)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.changed.emit()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        self.changed.emit()
 
 
 class _MessageLabel(QLabel):
@@ -298,11 +335,27 @@ class _MessageLabel(QLabel):
             self.keep_room()  # another Text size
 
 
+class _ReceiptFiles(QPlainTextEdit):
+    """One complete file or move per paragraph, even when a path wraps."""
+
+    def viewportEvent(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
+            line = self.cursorForPosition(event.pos()).block().text()
+            QToolTip.showText(event.globalPos(), line, self.viewport())
+            return True
+        return super().viewportEvent(event)
+
+
 class OutcomeCard(QFrame):
     """How a step ended, in a card with a mark and words: done, failed or cancelled. It can
-    lead on ("Open Duplicate albums") and shows what each step did when asked."""
+    lead on ("Open Duplicate albums") and shows what each step did when asked.
+
+    0.9.10: ``show_need`` says what the tool can't work without, such as a connection. It stands
+    whenever no other words do, whatever the person chooses on the page, until it is met."""
 
     log_toggled = Signal(bool)
+    # Other words, or none any more (0.9.10: the focus and a screen reader follow them).
+    changed = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -319,13 +372,24 @@ class OutcomeCard(QFrame):
         row.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignTop)
         self.message_label = _MessageLabel()
         self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        row.addWidget(self.message_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        self._message = QVBoxLayout()
+        self._message.setSpacing(4)
+        self._message.addWidget(self.message_label)
+        self.names_label = _label("toolPageFileNames")
+        self.names_label.hide()
+        self._message.addWidget(self.names_label)
+        self.files_list: QPlainTextEdit | None = None
+        row.addLayout(self._message, 1)
         self._actions = QWidget()
         self._actions.setObjectName("toolPageOutcomeActions")
         self._action_row = WrappingRowLayout(self._actions)
         self._action_row.setContentsMargins(0, 0, 0, 0)
         self._action_row.setSpacing(8)
         self.buttons: list[QPushButton] = []
+        self.files_button = _button("toolPageFiles", labels.CHANGE_FILE_LIST(), kind="quiet")
+        self.files_button.setCheckable(True)
+        self.files_button.hide()
+        self._action_row.addWidget(self.files_button)
         row.addWidget(self._actions, 0, Qt.AlignmentFlag.AlignVCenter)
         self.log_button = _button("toolPageLogButton", labels.TOOL_PAGE_LOG(), kind="quiet")
         self.log_button.setCheckable(True)
@@ -333,8 +397,13 @@ class OutcomeCard(QFrame):
         self.log_button.hide()
         self._action_row.addWidget(self.log_button)
         self.close_button = _button("toolPageDismissButton", labels.TOOL_PAGE_CLOSE(), kind="quiet")
-        self.close_button.clicked.connect(self.hide)
+        self.close_button.clicked.connect(lambda: self.show_outcome(""))
         self._action_row.addWidget(self.close_button)
+        self._need: tuple[str, Tone, Sequence[tuple[str, Callable[[], object]]]] = (
+            "",
+            "neutral",
+            (),
+        )
         self._mark("neutral")
         self.hide()
 
@@ -344,9 +413,19 @@ class OutcomeCard(QFrame):
         tone: Tone = "neutral",
         actions: Sequence[tuple[str, Callable[[], object]]] = (),
     ) -> None:
-        """Say how it ended (no text hides the card); ``actions`` are (words, what it does)."""
+        """Say how it ended; ``actions`` are (words, what it does). No text hides the card, or
+        leaves what the tool still needs."""
 
+        needed = not text and bool(self._need[0])
+        if needed:
+            text, tone, actions = self._need
+        self.close_button.setVisible(not needed)
         self.message_label.setText(text)
+        self.names_label.hide()
+        self.files_button.setChecked(False)
+        self.files_button.hide()
+        if self.files_list is not None:
+            self.files_list.clear()
         self.message_label.keep_room()
         self.setAccessibleName(text)
         if tone != self.tone:
@@ -363,12 +442,71 @@ class OutcomeCard(QFrame):
             self.buttons.append(button)
         # The way on comes first, for the eye and for Tab; the last two stay at the end.
         before: QWidget = self
-        for button in (*self.buttons, self.log_button, self.close_button):
+        for button in (*self.buttons, self.files_button, self.log_button, self.close_button):
             self._action_row.removeWidget(button)
             self._action_row.addWidget(button)
             QWidget.setTabOrder(before, button)
             before = button
         self.setVisible(bool(text))
+        self.changed.emit()
+
+    @property
+    def says_need(self) -> bool:
+        """Whether the card says what the tool needs, and nothing else."""
+
+        return bool(self._need[0]) and self.message_label.text() == self._need[0]
+
+    def show_need(
+        self,
+        text: str,
+        tone: Tone = "neutral",
+        actions: Sequence[tuple[str, Callable[[], object]]] = (),
+    ) -> None:
+        """What the tool can't work without ("": it has all it needs). It has no Close, and other
+        words stand in its place only until they go."""
+
+        shown = self.says_need or self.isHidden()
+        same = self._need[:2] == (text, tone) and self.says_need
+        self._need = (text, tone, actions)
+        if shown and not same:  # the same words keep their buttons, and the focus on them
+            self.show_outcome("")
+
+    def show_files(
+        self,
+        paths: Iterable[object],
+        *,
+        undo: bool = False,
+        destinations: Mapping[str, str] | None = None,
+        restored: bool = False,
+    ) -> None:
+        """Name the files in the receipt. Only confirmed successes go here."""
+
+        files = tuple(dict.fromkeys(str(path) for path in paths if path))
+        text = file_result("", files, undo=undo)
+        self.names_label.setText(text)
+        self.names_label.setVisible(bool(text))
+        self.setAccessibleName(" ".join(filter(None, (self.message_label.text(), text))))
+        self.files_button.setChecked(False)
+        self.files_button.setVisible(len(files) > 5 and not destinations)
+        if len(files) > 5 or destinations:
+            if self.files_list is None:
+                self.files_list = _ReceiptFiles()
+                self.files_list.setReadOnly(True)
+                self.files_list.setAccessibleName(labels.CHANGE_FILE_LIST())
+                self.files_list.setMaximumHeight(130)
+                self.files_list.hide()
+                self._message.addWidget(self.files_list)
+                self.files_button.toggled.connect(self.files_list.setVisible)
+            lines = []
+            for source in files:
+                target = destinations.get(source) if destinations else None
+                if target:
+                    before, after = (target, source) if restored else (source, target)
+                    lines.append(f"{before} → {after}")
+                else:
+                    lines.append(source)
+            self.files_list.setPlainText("\n".join(lines))
+            self.files_button.setChecked(bool(destinations))
 
     def set_tone(self, tone: Tone) -> None:
         """What followed changes how the same words are meant: the card is not green any more."""
@@ -377,7 +515,7 @@ class OutcomeCard(QFrame):
             self._mark(tone)
 
     def set_log(self, available: bool) -> None:
-        """Offer "Show each step" while there is something to show."""
+        """Offer "Show every step" while there is something to show."""
 
         self.log_button.setVisible(available)
         if not available:

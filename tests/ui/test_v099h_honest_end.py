@@ -8,8 +8,10 @@ Every name and answer is made up.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,7 +27,7 @@ from tests.ui.test_v099h_media_servers import (
     _refresh_preview,
     _Service,
 )
-from tests.ui.tool_pages import idle, open_page
+from tests.ui.tool_pages import audit, idle, open_page
 
 from beatneat.application.media_server_health import MediaServerHealth
 from beatneat.application.server_checks import _WAITING
@@ -301,10 +303,42 @@ def _table() -> dict[str, _Case]:
 CASES = _table()
 
 
-def _check(qtbot: Any, case: _Case) -> tuple[ToolRunPage, ToolAuditRecord]:
+class _Asked(_Service):
+    """0.9.10: the Overview asks each server now. ``servers``: how each answers, in their order;
+    one without a time never does."""
+
+    def __init__(self, servers: tuple[MediaServerHealth, ...], tags: str = "clear") -> None:
+        super().__init__()
+        self._servers, self.tags = iter(servers), tags
+
+    def _now(self) -> str:
+        server = next(self._servers)
+        if server.checked_at is None:
+            raise OSError("It does not answer.")
+        return server.state
+
+    def test_stored_credential(self, _name: str) -> Any:
+        return SimpleNamespace(status=self._now())
+
+    def test_kodi(self, *, device: str | None) -> dict[str, str]:
+        return {"status": self._now()}
+
+    def test_jriver(self) -> dict[str, str]:
+        return {"status": self._now()}
+
+    def check_lidarr_tag_settings(self) -> dict[str, str]:
+        return {"status": self.tags}
+
+
+def _check(
+    qtbot: Any, case: _Case, known: tuple[MediaServerHealth, ...] = ()
+) -> tuple[ToolRunPage, ToolAuditRecord]:
+    """``known``: what BeatNeat had saved about the Overview's servers before (else the same)."""
+
     saved: list[tuple[int, str]] = []
     if case.task == OVERVIEW:
-        page, _specs = open_page(qtbot, _Service(), MediaServersHome(lambda _service: case.answer))
+        tool = MediaServersHome(lambda _service: known or case.answer)
+        page, _specs = open_page(qtbot, _Asked(case.answer), tool)
     else:
         key = PREVIEWS.get(case.task, "covers.check")
         page, _specs = _open(qtbot, _Service(**{key: case.answer, **case.more}), case.task)
@@ -340,6 +374,64 @@ def test_nothing_unchecked_ends_as_all_clear(qtbot: Any, name: str) -> None:
     assert page._view is not None
     assert page._view.shell.steps.partial == {PAGE_CHECK, PAGE_REVIEW}
     assert not saved.clear
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "failed",
+        "history_not_carried",
+        "partial",
+        "refused",
+        "scan_problem",
+        "startup_scan",
+        "tag_settings",
+    ],
+)
+def test_a_connection_that_works_does_not_clear_another_problem(qtbot: Any, state: str) -> None:
+    """The Overview tests connections. That says nothing of a failed scan or a wrong setting."""
+
+    before = datetime(2026, 2, 1, 11, tzinfo=UTC)
+    known = (OK, MediaServerHealth("Attic", state, before))
+    page, saved = _check(qtbot, _Case(OVERVIEW, (OK, replace(OK, label="Attic"))), known)
+    assert page.headline_label.text().startswith(words.SERVERS_ANSWERED_NOTHING())
+    assert (page.left_open.unread, page.left_open.unsolved) == (0, 1)
+    assert "Attic" in page.note_label.text() and not saved.clear
+    answers = {row.cells[0]: row.cells[1] for row in page.rows}
+    assert answers["Den"].startswith(words.SERVERS_ANSWERED())
+    assert answers["Attic"].startswith(_ANSWERS[state]())
+
+
+def test_a_problem_with_the_connection_is_over_once_the_server_answers(qtbot: Any) -> None:
+    known = (OK, MediaServerHealth("Attic", "not_answering", NOW))
+    page, saved = _check(qtbot, _Case(OVERVIEW, (OK, replace(OK, label="Attic"))), known)
+    assert page.headline_label.text() == words.SERVERS_NOTHING() and saved.clear
+
+
+@pytest.mark.parametrize(
+    ("key", "tags", "said"),
+    [
+        ("ok", "clear", words.TOOL_RECEIPT_CLEAR),
+        ("ok", "unmapped", words.TOOL_RECEIPT_NONE),
+        ("ok", "warning", words.TOOL_RECEIPT_WARNING),
+        ("ok", "unavailable", words.TOOL_RECEIPT_UNAVAILABLE),
+        # Without a shared folder the check of its tag settings asks nobody.
+        ("unreachable", "unmapped", words.TOOL_RECEIPT_UNAVAILABLE),
+    ],
+)
+@pytest.mark.parametrize("before", ["clear", "warning"])
+def test_lidarr_answers_for_its_tag_settings(
+    qtbot: Any, before: str, key: str, tags: str, said: Message
+) -> None:
+    """Its line tells whether it writes tags. A key that works doesn't show that."""
+
+    known = MediaServerHealth("Lidarr", before, NOW)
+    service = _Asked((replace(known, state=key),), tags)
+    page, _specs = open_page(qtbot, service, MediaServersHome(lambda _service: (known,)))
+    audit(qtbot, page, 1)
+    assert page.rows[0].cells[1].startswith(said())
+    clear = key == "ok" and tags in {"clear", "unmapped"}
+    assert (page.headline_label.text() == words.SERVERS_NOTHING()) is clear
 
 
 WELL: dict[str, Any] = {
@@ -438,9 +530,10 @@ def test_two_kodis_of_one_name_have_a_row_each(qtbot: Any) -> None:
     assert len({row.key for row in page.rows}) == 2 and page.left_open.unread == 1
 
 
-def test_a_write_in_another_folder_is_not_one_of_this_folder(qtbot: Any) -> None:
+def test_a_write_in_another_folder_is_not_one_of_this_folder(qtbot: Any, tmp_path: Path) -> None:
     answer = _written(items=[], left_out=2, in_other_folders=2)
-    page, saved = _check(qtbot, _Case(REFRESH, answer, scope=IN_FOLDER))
+    there = {"scope": "folder", "scope_value": str(tmp_path)}
+    page, saved = _check(qtbot, _Case(REFRESH, answer, scope=there))
     assert page.headline_label.text() == words.SERVERS_WRITES_ELSEWHERE()
     assert saved.clear
 

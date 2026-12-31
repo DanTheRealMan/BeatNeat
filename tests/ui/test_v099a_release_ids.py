@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtWidgets import QCheckBox, QLineEdit
-from tests.ui.tool_pages import apply, idle, open_page
+from tests.ui.tool_pages import apply, folder_holds, idle, open_page, without_all
 from tests.unit.automation.test_v0750_release_identity import (
     RELEASE,
     _picard_seed,
@@ -158,7 +158,7 @@ def _checked(qtbot: Any, service: Any, **more: Any) -> tuple[ToolRunPage, list[A
 
 def _chips(page: ToolRunPage) -> dict[str, int | None]:
     chips = page._view.chips["show"]
-    return {chip.value: chips.count(chip.value) for chip in chips.chips}
+    return without_all({chip.value: chips.count(chip.value) for chip in chips.chips})
 
 
 def _shown(page: ToolRunPage) -> list[str]:
@@ -268,16 +268,43 @@ def test_ids_nothing_explains_are_offered_only_when_asked_for(qtbot: Any) -> Non
     assert service.called("execute")[0]["paths"] == [Path(unknown)]
 
 
-def test_a_folder_narrows_the_check(qtbot: Any) -> None:
+def test_an_absent_folder_cannot_get_a_clean_result(tmp_path: Path) -> None:
+    from beatneat.ui.earlier_writes_tools import CommentFramesTool, CreditsTool
+
+    for tool in (ReleaseIdsTool(), CreditsTool(), CommentFramesTool()):
+        service = _Service([])
+        outcome = tool.audit(
+            service, lambda *_: None, lambda: False, query={"folder": str(tmp_path / "missing")}
+        )
+        (row,) = outcome.rows
+        assert row.answer == "absent" and not row.selectable
+        assert not row.payload and "can't open this folder" in outcome.read_note
+        assert not service.calls
+
+
+def test_empty_folder_reports_zero_files_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder_holds(monkeypatch)
+    outcome = ReleaseIdsTool().audit(
+        _Service([]), lambda *_: None, lambda: False, query={"folder": str(tmp_path)}
+    )
+    assert "0" in outcome.read_note and "folder" in outcome.read_note
+
+
+def test_a_folder_narrows_the_check(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder_holds(monkeypatch, more=True)
     service = _Service(_ALL)
     page, _specs = open_page(qtbot, service, ReleaseIdsTool())
-    page.set_filter_values({"folder": "M:/Music/Paper Moons"})
+    page.set_filter_values({"folder": str(tmp_path)})
     field = page.findChild(QLineEdit, "toolRunFilter_folder")
     field.returnPressed.emit()  # Enter checks
     idle(qtbot, page, lambda: len(page.rows) == len(_ALL))
-    assert service.called("audit")[0]["folder"] == Path("M:/Music/Paper Moons")
+    assert service.called("audit")[0]["folder"] == tmp_path
     assert "in this folder" in page._view.shell.summary.note_label.text()
-    assert page._view.shell.steps.facts[0].text() == "M:/Music/Paper Moons"
+    assert page._view.shell.steps.facts[0].text() == str(tmp_path)
 
 
 def test_a_stopped_check_goes_on_at_the_next_file_and_adds_its_counts(qtbot: Any) -> None:
@@ -310,7 +337,11 @@ def test_apply_repairs_the_ticked_files_and_leads_to_duplicate_albums(qtbot: Any
 
     assert len(specs) == 1 and specs[0].title == "Repair 1 file"
     assert specs[0].summary.startswith("In 1 file, only the album IDs and their details change")
-    assert {row.field for row in specs[0].rows} == {"MusicBrainz release", "Album type"}
+    (song,) = specs[0].rows
+    assert (song.before, song.after) == ("Best Of", "Paper Moons")
+    assert _OLD in specs[0].extra_details and RELEASE in specs[0].extra_details
+    assert "Album type" in specs[0].extra_details
+    assert not specs[0].show_details
     assert service.called("execute")[0]["paths"] == [Path(_KEPT["path"])]
     assert service.called("execute")[0]["confirmation_id"] == "c" * 64
     outcome = page._view.shell.outcome
@@ -389,6 +420,54 @@ def test_a_repair_and_its_undo_on_a_written_library(
 def _stop_after(count: int) -> Callable[[], bool]:
     asked = iter(range(10_000))
     return lambda: next(asked) >= count
+
+
+def test_stop_while_counting_history_leaves_the_connection_usable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import text
+
+    from beatneat.application.write_history_progress import watching_history
+
+    service, _, _files = _written_library(tmp_path, monkeypatch, "history")
+    try:
+        checks: list[int] = []
+
+        def report(n: int) -> None:
+            checks.append(n)
+            if n == 0:
+                raise InterruptedError
+
+        from beatneat.application.release_id_audit import load_write_index
+
+        with pytest.raises(InterruptedError), watching_history(report):
+            load_write_index(service.session_factory, processes=1)
+        assert checks == [0]
+        with service.session_factory() as session:
+            assert session.execute(text("SELECT 1")).scalar_one() == 1
+    finally:
+        service.close()
+
+
+def test_earlier_writes_can_stop_before_comparing_any_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.ui.earlier_writes_tools import CommentFramesTool, CreditsTool
+
+    service, _, _files = _written_library(tmp_path, monkeypatch, "stopping")
+    reports: list[str] = []
+
+    def progress(done: int, total: int, step: str) -> None:
+        reports.append(step)
+
+    try:
+        for tool in (ReleaseIdsTool(), CreditsTool(), CommentFramesTool()):
+            reports.clear()
+            outcome = tool.audit(service, progress, lambda: bool(reports))
+            assert reports and "earlier" in reports[0].lower()
+            assert outcome.cancelled and not outcome.rows
+    finally:
+        service.close()
 
 
 def test_the_whole_check_loads_the_journal_once_and_pauses_between_files(

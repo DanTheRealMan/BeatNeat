@@ -27,6 +27,7 @@ from beatneat.ui.tool_run import (
     ToolRow,
     step_names,
 )
+from beatneat.ui.tool_steps import PAGE_STEP_NAMES
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 
@@ -90,10 +91,13 @@ def test_a_tool_with_nothing_to_audit_says_what_to_do(qtbot: Any) -> None:
 
 def test_a_change_without_undo_has_no_undo_step(qtbot: Any) -> None:
     assert step_names(writes=True, undo=False) == STEP_NAMES[:4]
-    page, _specs = open_page(qtbot, object(), BackupCompareTool())
+    page, _specs = open_page(qtbot, object(), _Tool(has_undo=False))
     assert page.steps.names == STEP_NAMES[:4]
     page, _specs = open_page(qtbot, object(), _Tool())
     assert page.steps.names == STEP_NAMES
+    # 0.9.10: a restore from backup copies has its own Undo now, on the redesigned page.
+    page, _specs = open_page(qtbot, object(), BackupCompareTool())
+    assert page.steps.names == PAGE_STEP_NAMES and "undo_here" in BackupCompareTool.touches
 
 
 def test_a_declined_button_named_for_its_action_is_not_called_apply(qtbot: Any) -> None:

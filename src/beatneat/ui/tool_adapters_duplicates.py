@@ -54,6 +54,7 @@ from beatneat.ui.duplicate_details import (
     why_text,
 )
 from beatneat.ui.gui_thread_priority import long_lived_build
+from beatneat.ui.path_words import path_end
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import AUDIT_PAGE, entries, mapping, plural, short_id, status_note
 from beatneat.ui.tool_run import (
@@ -119,8 +120,8 @@ class DuplicateCopiesTool:
         "Copies of the same recording (identical audio, the same fingerprint or the same "
         "reviewed recording), a page of look-alike groups at a time. In each group the copy with "
         "the best audio is kept, whole albums stay together, and the other copies go to the "
-        "Recycle Bin or managed recovery, never deleted; their Plex data and reviewed tags go to "
-        "the kept copy, and Restore brings them back."
+        "Recycle Bin or the recovery folder, never deleted; their Plex data and reviewed tags go "
+        "to the kept copy, and Restore brings them back."
     )
     help_topic = "duplicates"
     columns = ("Kept copy", "Status", "Proof", "Copies", "Frees")
@@ -395,6 +396,9 @@ class DuplicateCopiesTool:
         )
         undo = mapping(result.get("undo"))
         removed = int(result.get("files_removed") or 0)
+        from beatneat.ui.messages_duplicates import DUP_REVIEW_AFTER
+
+        proposals = int(result.get("proposals_removed") or 0)
         failed = int(result.get("files_failed") or 0)
         removed_paths = [
             str(entry.get("path"))
@@ -404,7 +408,8 @@ class DuplicateCopiesTool:
         return ApplyOutcome(
             f"Removed {plural(removed, 'copy', 'copies')} from "
             f"{plural(int(result.get('group_count') or 0), 'group')}, freeing "
-            f"{megabytes(result.get('bytes_freed'))}.",
+            f"{megabytes(result.get('bytes_freed'))}."
+            + (" " + DUP_REVIEW_AFTER(n=proposals) if proposals else ""),
             str(undo.get("run_id")) if undo.get("available") and undo.get("run_id") else None,
             removed,
             (f"{plural(failed, 'copy was', 'copies were')} not removed and stay.",)
@@ -412,6 +417,7 @@ class DuplicateCopiesTool:
             else (),
             lines=removal_lines(result),
             context={"paths": removed_paths},
+            result_files=tuple(removed_paths),
         )
 
     def undo(self, service: Any, operation_id: str) -> ActionOutcome:
@@ -432,29 +438,29 @@ class DuplicateCopiesTool:
             for entry in entries(result.get("metadata_carry_undo"))
         ]
         return ActionOutcome(
-            f"Restored {plural(restored, 'copy', 'copies')} from managed recovery.",
+            f"Restored {plural(restored, 'copy', 'copies')} from the recovery folder.",
             tuple(lines),
+            result_files=tuple(
+                str(i["path"]) for i in entries(result.get("restored")) if i.get("path")
+            ),
         )
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
+        from beatneat.ui.duplicates_presenter import trash_label
+
         paths = [str(path) for path in mapping(outcome.context).get("paths") or []]
         count = len(paths) or max(1, outcome.count)
         title = f"Restore {plural(count, 'copy', 'copies')}"
         return WriteConfirmationSpec(
             title=title,
             eyebrow="Restores files",
-            summary=(
-                "The copies this removal moved to managed recovery go back to their folders, "
-                "verified, and the Plex ratings, plays and tags it carried are taken back from "
-                "the kept copy. A copy moved to the Windows Recycle Bin is restored from the "
-                "Recycle Bin."
-            ),
+            summary=msg.DUP_RESTORE_SUMMARY(trash=trash_label()),
             rows=tuple(
                 ChangeRow(
                     PureWindowsPath(path).name,
                     "Location",
-                    "Recycle Bin or managed recovery",
-                    str(PureWindowsPath(path).parent),
+                    "Recycle Bin or the recovery folder",
+                    path_end(PureWindowsPath(path).parent),
                     tooltip=path,
                 )
                 for path in paths
@@ -462,12 +468,12 @@ class DuplicateCopiesTool:
             steps=(
                 "Check each recovery copy is the one the removal made.",
                 "Copy it back to its folder (never over a file that is there now) and verify it.",
-                "Undo the carries of Plex ratings, plays, tags and rating frames.",
+                msg.DUP_RESTORE_UNDO(),
                 "Record the restore.",
             ),
             unchanged=("every other file",),
             confirm_label=title,
-        )
+        ).for_files(paths, undo=True)
 
     def choose(self, service: Any, row: ToolRow, value: str) -> str:
         del service, row, value

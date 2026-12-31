@@ -79,7 +79,7 @@ for the CLI, HTTP API and MCP server.
   - [Delete files](user-guide/scanning-and-the-library.md#delete-files)
   - [Export a report or playlist](user-guide/scanning-and-the-library.md#export-a-report-or-playlist)
   - [Supported formats](user-guide/scanning-and-the-library.md#supported-formats)
-  - [The integrity audit](user-guide/scanning-and-the-library.md#the-integrity-audit)
+  - [The integrity check](user-guide/scanning-and-the-library.md#the-integrity-check)
   - [Repairing a truncated final frame](user-guide/scanning-and-the-library.md#repairing-a-truncated-final-frame)
   - [Files whose content does not match their name](user-guide/scanning-and-the-library.md#files-whose-content-does-not-match-their-name)
   - [Audio files the library does not read](user-guide/scanning-and-the-library.md#audio-files-the-library-does-not-read)
@@ -200,8 +200,7 @@ for the CLI, HTTP API and MCP server.
 - [Tools](user-guide/tools.md)
   - [Library check-up](user-guide/tools.md#library-check-up)
   - [The tool list](user-guide/tools.md#the-tool-list)
-  - [The five steps](user-guide/tools.md#the-five-steps)
-  - [The three steps of tools that only read](user-guide/tools.md#the-three-steps-of-tools-that-only-read)
+  - [The new tool page](user-guide/tools.md#the-new-tool-page)
   - [Which steps each tool uses](user-guide/tools.md#which-steps-each-tool-uses)
   - [Tempo and initial key estimates](user-guide/tools.md#tempo-and-initial-key-estimates)
     - [Fill the BPM and key tags for one track](user-guide/tools.md#fill-the-bpm-and-key-tags-for-one-track)
@@ -602,11 +601,10 @@ and set up identification. You can skip Plex and the Assistant. To return, choos
    researches the selection and finds artwork, without writing any file.
 5. **Review**: compare each proposal with the current values and its evidence, then approve the
    ones you agree with. Approving records a decision; it writes nothing.
-6. Check the files and backup choice before **Apply**. By default, BeatNeat asks before it
-   writes. Keep **Full file backup · Recommended** for Undo in
-   [Activity](user-guide/activity-undo-and-recovery.md#activity). **Database history only
-   (no file Undo after commit)** normally releases the backup. Some changes, such as
-   removing a field, always keep it.
+6. Check the files and the space needed before **Apply**. Open
+   [Activity](user-guide/activity-undo-and-recovery.md#activity) to undo the whole run.
+   **Full file backup** keeps the originals. **Database history** saves the old tags and keeps
+   copies for approved covers and any file it cannot rebuild exactly.
 
 > [!TIP]
 > Try BeatNeat on a backed-up copy of your library first. Enable **Full Auto Process** (see
@@ -639,6 +637,22 @@ uv run beatneat launch-uat --root $UatRoot
 > [!CAUTION]
 > Keep the sandbox while any recovery or Undo evidence is needed, and never substitute a real
 > library or your normal application database for it.
+
+## Working with a large selection
+<!-- help:start.working-with-a-large-selection -->
+
+Albums reads the selected track paths in the background. Copy paths, Research and Deep Research
+use the full list. If a track disappears from the inventory during the read, refresh Albums
+and select the tracks again. Show in Library keeps the entire list.
+
+When you rename more than 256 songs, the preview lists albums and keeps backup copies.
+Songs from partly selected albums stay in place. Check the held and unavailable rows before
+confirming. Use Undo in Activity to restore the selected albums together.
+
+A single Write a cover confirmation stays together in Activity and Home. Cancel leaves the
+finished files available for Undo and stops the next group from starting. Activity also keeps
+completed lossless repairs from one selection together. Repairs that still need attention
+keep their individual recovery actions.
 
 ## Current limitations
 <!-- help:start.current-limitations -->
@@ -674,12 +688,13 @@ See [Known limitations](project-status/known-limitations.md) for details and the
   selected files.
 - **Tests.** Deterministic tests use offline provider doubles; release acceptance testing separately
   exercises the approved live Cover Art Archive and Apple endpoints.
-- **Apply and Undo stay Review-driven.** Bulk Apply writes 2 to 256 approved files. If it
-  stops, Activity names the problem file and shows which writes stayed in place. Undo needs
-  the backups. A shared playlist can require the batch to put all the files back. Files it
+- **Apply and Undo stay Review-driven.** Bulk Apply works in groups of up to 256 files. If it
+  stops, Activity names the problem file and shows which writes stayed in place. Undo can recover tags from history at any size.
+  Either backup setting keeps the copies needed to undo approved covers and tags together.
+  A shared playlist can require the batch to put all the files back. Files it
   never started keep their approvals.
 - **Duplicate removal** is explicitly confirmed and recoverable only (the Recycle Bin or a verified
-  recovery copy). **Auto deduplicate all…** allows up to 100 groups and 256 moves per plan.
+  recovery copy). One removal in Fingerprint look-alikes moves up to 256 copies.
 - **Network destinations.** Host, path and resolved-address classification fails closed. Validated
   public addresses are pinned to the connection while hostname and TLS/SNI verification remain
   intact.

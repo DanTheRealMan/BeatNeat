@@ -24,9 +24,9 @@ from beatneat.messages import LANGUAGES, RESOURCES, Message, valid_form
 from beatneat.ui import review_messages
 
 if __package__:
-    from .message_inventory import TOOL_FILES, check_inventory
+    from .message_inventory import PAGE_FILES, TOOL_FILES, check_inventory
 else:
-    from message_inventory import TOOL_FILES, check_inventory
+    from message_inventory import PAGE_FILES, TOOL_FILES, check_inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "translations"
@@ -40,9 +40,10 @@ PLURALS = {
 
 
 def _tool_files() -> dict[str, str]:
-    """Which tool file declares a text, by the text's name. A name belongs to one file."""
+    """Which tool file declares a text, by the text's name. A name belongs to one file. A page's
+    own file has names of its own (``messages_home.ADD``)."""
 
-    files: dict[str, str] = {}
+    files = {name: name.partition(".")[0] for name, _msg in _page_texts()}
     for module in TOOL_FILES:
         for name, msg in vars(import_module(f"beatneat.ui.{module}")).items():
             if not isinstance(msg, Message):
@@ -51,6 +52,15 @@ def _tool_files() -> dict[str, str]:
                 raise ValueError(f"{name}: {module} and another message file declare it")
             files[name] = module
     return files
+
+
+def _page_texts() -> list[tuple[str, Message]]:
+    return [
+        (f"{module}.{name}", msg)
+        for module in PAGE_FILES
+        for name, msg in vars(import_module(f"beatneat.ui.{module}")).items()
+        if isinstance(msg, Message)
+    ]
 
 
 def extract(*, everything: bool = False) -> Entries:
@@ -83,7 +93,7 @@ def waiting(entries: Entries | None = None) -> tuple[str, ...]:
 
 def _declared() -> Entries:
     entries: Entries = {}
-    for name, msg in vars(review_messages).items():
+    for name, msg in (*vars(review_messages).items(), *_page_texts()):
         if not isinstance(msg, Message):
             continue
         key = msg.context
@@ -114,7 +124,7 @@ def _header(language: str) -> str:
 def _source(name: str, msg: Message, files: Mapping[str, str]) -> str:
     lines = [
         f"#. {msg.note}",
-        f"#: src/beatneat/ui/{files.get(name, 'review_messages')}.py:{name}",
+        f"#: src/beatneat/ui/{files.get(name, 'review_messages')}.py:{name.rpartition('.')[2]}",
         f"msgctxt {_quote(msg.context)}",
         f"msgid {_quote(msg.text)}",
     ]

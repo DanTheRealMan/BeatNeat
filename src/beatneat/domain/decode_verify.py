@@ -58,6 +58,11 @@ an earlier result of the same bytes stays. A file ffmpeg says holds no audio it 
 about the input, its audio stream or that stream's decoder) is its finding. A stored
 ``decoder_missing`` row of an earlier release is no result either (:data:`NO_RESULT`): its file is
 due again and counts as never checked.
+
+0.9.10 (a proven file is whole): when the checksum of all samples in a FLAC file is right and its
+decoded length is full (``audio_quality.samples_proven``), its audio is intact. The decoder's
+errors are then a **note** (often bytes after the audio), and digital silence is part of the
+recording: worth a look at most, never damage. This holds under every sensitivity.
 """
 
 from __future__ import annotations
@@ -66,6 +71,8 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
+
+from beatneat.domain.audio_quality import samples_proven
 
 VERIFY_VERSION: Final = "decode-verify-v3"
 # 0.8.64: the version before the warning kinds and the stream check. Its results stay current
@@ -107,6 +114,7 @@ _UNCHECKED_TEXT: Final[Mapping[str, str]] = {
 }
 type Verdict = Literal["verified", "attention", "damaged", "undecodable", "decoder_missing"]
 type Sensitivity = Literal["strict", "standard", "lenient"]
+type Severity = Literal["damage", "attention", "note"]
 type Md5State = Literal["match", "mismatch", "absent", "not_flac"]
 VERDICTS: Final[tuple[Verdict, ...]] = (
     "verified",
@@ -330,6 +338,12 @@ class DecodeMeasurement:
         return round(self.counted_errors / self.minutes, 2)
 
     @property
+    def proven(self) -> bool:
+        """0.9.10: every sample is there and right (see the module)."""
+
+        return samples_proven(self.md5 == "match", self.decoded_seconds, self.short_seconds)
+
+    @property
     def glitches(self) -> bool:
         """0.8.64: the stream breaks often enough to play with glitches (see the module)."""
 
@@ -497,10 +511,11 @@ def _integer(value: object) -> int | None:
 @dataclass(frozen=True, slots=True)
 class Finding:
     """One thing the decode found, in plain words; ``severity`` ``damage`` or ``attention``, or
-    (0.8.64) ``note``: something that was not checked, which changes no verdict."""
+    (0.8.64) ``note``: something that changes no verdict (what was not checked; 0.9.10: the
+    decoder's errors in a proven file)."""
 
     code: str
-    severity: Literal["damage", "attention", "note"]
+    severity: Severity
     text: str
 
     def document(self) -> dict[str, str]:
@@ -578,6 +593,7 @@ def verdict(
                 "the decoded FLAC audio does not match the MD5 signature stored in the file",
             )
         )
+    proven = measurement.proven
     # 0.8.64: the CRC mismatches of a stream whose encoder left its checksums empty do not count.
     errors = measurement.counted_errors
     if errors:
@@ -591,7 +607,8 @@ def verdict(
             errors >= limits.damage_errors
             and measurement.counted_errors_per_minute >= limits.damage_errors_per_minute
         )
-        findings.append(Finding("decoder_errors", "damage" if damaged else "attention", text))
+        severity: Severity = "damage" if damaged else "attention"
+        findings.append(Finding("decoder_errors", "note" if proven else severity, text))
     short = measurement.short_seconds
     if short > SHORT_ATTENTION_SECONDS:
         header = measurement.header_seconds or 0.0
@@ -605,7 +622,7 @@ def verdict(
             text += " (the header gives a wrong length: Repair duration header fixes it)"
         findings.append(Finding("decoded_short", "damage" if damaged else "attention", text))
     if measurement.zero_runs:
-        damaged = measurement.zero_runs >= limits.damage_zero_runs
+        damaged = not proven and measurement.zero_runs >= limits.damage_zero_runs
         findings.append(
             Finding(
                 "zero_runs",
@@ -630,9 +647,9 @@ def verdict(
     notes = _stream_notes(measurement)
     if any(finding.severity == "damage" for finding in findings):
         return Judgement("damaged", (*findings, *notes))
-    if findings:
+    if any(finding.severity == "attention" for finding in findings):
         return Judgement("attention", (*findings, *notes))
-    return Judgement("verified", notes)
+    return Judgement("verified", (*findings, *notes))
 
 
 def _stream_notes(measurement: DecodeMeasurement) -> tuple[Finding, ...]:

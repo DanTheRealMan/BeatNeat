@@ -95,8 +95,7 @@ class DamagedSourcesPanel(QWidget):
         layout.addLayout(heading_row)
 
         self.guidance = QLabel(
-            "Their audio-integrity audit found damage a tag write cannot fix. "
-            + DAMAGED_SOURCE_GUIDANCE
+            "Their integrity check found damage a tag write cannot fix. " + DAMAGED_SOURCE_GUIDANCE
         )
         self.guidance.setObjectName("reviewDamagedSourcesGuidance")
         self.guidance.setAccessibleName("What to do with a damaged source")

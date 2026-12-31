@@ -251,12 +251,12 @@ def test_the_apply_of_an_approval_keeps_the_file_identified(tmp_path: Path) -> N
 
     assert written.identification_state is IdentificationState.IDENTIFIED
     assert written.identified_at == approved_at
-    # The written bytes still need their fingerprint and research; the Review row is gone.
-    assert written.fingerprint_state.value == "not_started"
+    # 0.9.10: a verified tag write leaves the audio alone, so the song keeps its fingerprint and
+    # its research; the Review row is gone.
+    assert written.fingerprint_state.value == "ready"
     assert written.review_state is ReviewState.NOT_READY and written.candidate_count == 0
-    assert written.carried_identification is True
-    # Library processing researches the written bytes exactly as before the fix.
-    assert _needs_identification(written) is True
+    assert written.carried_identification is False
+    assert _needs_identification(written) is False
 
 
 def test_a_new_fingerprint_of_the_same_audio_keeps_it_and_other_audio_resets_it(

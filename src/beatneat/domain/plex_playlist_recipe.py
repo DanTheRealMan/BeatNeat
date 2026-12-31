@@ -19,6 +19,8 @@ from beatneat.domain.mood_measurements import EnergyChoice, ValenceChoice
 from beatneat.domain.playlist_recipe_fields import PlaylistMetadataRule, PlaylistRecipeSort
 from beatneat.domain.playlist_source_filters import PlaylistSourceFilter
 
+RECIPE_LIMIT: Final = 1_000_000
+
 PlaylistText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
 ]
@@ -126,7 +128,8 @@ class PlaylistRecipeInput(BaseModel):
 
     name: PlaylistText
     rule: PlaylistRule | None = None
-    track_ids: tuple[InventoryKey, ...] = Field(default=(), max_length=500)
+    track_ids: tuple[InventoryKey, ...] = Field(default=(), max_length=RECIPE_LIMIT)
+    review_existing: bool = False
     playlist_key: PlaylistKey | None = None
     file_path: str | None = Field(
         default=None,
@@ -138,6 +141,8 @@ class PlaylistRecipeInput(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize_recipe(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         document: dict[str, Any] = handler(self)
+        if not self.review_existing:
+            document.pop("review_existing", None)
         if self.sort is None:
             document.pop("sort", None)
         if self.file_path is None:

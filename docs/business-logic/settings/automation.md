@@ -12,7 +12,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
 | `full_auto_processing_enabled` | [Automation → Full Auto → Full Auto Process](#setting-full-auto-processing-enabled) | Off | On · Off | Master switch for automatic approval, artwork embedding and file changes. | yes |
-| `confirm_full_auto_processing` | [Automation → Full Auto → Full Auto confirmation](#setting-confirm-full-auto-processing) | On | On · Off | Ask for confirmation before each Full Auto batch started from the desktop. | yes |
+| `confirm_full_auto_processing` | [Automation → Full Auto → Full Auto confirmation](#setting-confirm-full-auto-processing) | On | On · Off | Ask about the songs left when you continue a paused Full Auto run. | yes |
 | `full_auto_moderate_evidence` | [Automation → Full Auto → Moderate evidence](#setting-full-auto-moderate-evidence) | Write confident fields | `apply_confident_fields` · `hold_track` | Choose whether Full Auto writes proven fields or holds the whole track for Review. | yes |
 | `kept_release_follow_up` | [Automation → Full Auto → Kept album after an identity-only write](#setting-kept-release-follow-up) | Send its proposal back to Review | `review` · `audit_only` | Send a better proposed album back to Review after Full Auto keeps the current album. | yes |
 | `full_auto_album_move_undo` | [Automation → Full Auto → Full Auto album move Undo](#setting-full-auto-album-move-undo) | Off | On · Off | Offer one verified Undo for the completed tracks and companions of a confirmed album move. | yes |
@@ -78,20 +78,22 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 <details>
 <summary><b>Full Auto Process</b> · <code>full_auto_processing_enabled</code> · default: Off</summary>
 
-**What it decides.** The master switch of Full Auto Process, the one workflow that approves and writes without a click per track: the Full Auto preview and confirmation (CLI, HTTP API, MCP) and the desktop's orange Full Auto Process button. The preview and the execute both check it, together with Network privacy, Embedding and a Backup directory. Every interface reads the same saved value; the settings update saves it. Review, Approve and Apply, research (Identify, Deep Research, Process To Approval), Embed and Plex sync do not depend on it.
+**What it decides.** The master switch of Full Auto Process, the one workflow that approves and writes without a click per track: the Full Auto preview and confirmation (CLI, HTTP API, MCP) and the desktop's orange Full Auto Process button. The preview and the execute both check it, together with Network privacy, Embedding and a Recovery folder. Every interface reads the same saved value.
+
+The settings update saves it. Review, Approve and Apply, research (Identify, Deep Research, Process To Approval), Embed and Plex sync do not depend on it.
 
 **Choices and their effect**
 
-- **On**: Full Auto may run: a confirmed batch of 1-256 selected tracks is researched, approved by the evidence rules, given artwork and written (tags, names, covers), with Plex synchronized when its update mode is automatic. The desktop enables Full Auto confirmation, Moderate evidence and Held tracks' covers, and the button starts a batch once the other three requirements are met.
-- **Off**: Full Auto is refused: the preview and the execute fail with the message that Full Auto Process is disabled in Settings \> Automation \> Full Auto, so a pending confirmation ID cannot be executed either. The desktop button opens the Auto Processing Studio at the missing requirement instead of starting. Nothing is approved or written automatically; every other workflow works as usual.
+- **On**: Full Auto researches the confirmed selection. Each track is approved by the evidence rules, given artwork and written (tags, names, covers), with Plex synchronized when its update mode is automatic. The desktop enables Full Auto confirmation, Moderate evidence and Held tracks' covers, and Activity offers one Undo with either backup setting.
+- **Off**: Full Auto is refused: the preview and the execute fail with the message that Full Auto Process is disabled in Settings \> Automation \> Full Auto, so a pending confirmation ID cannot be executed either. The Full Auto page shows the missing settings. Nothing is approved or written automatically.
 
 **Default.** Off: Full Auto is opt-in, so nothing is approved and written without a click per track until you turn it on on purpose.
 
 **Example.** With Full Auto off, you can research a selection and apply reviewed changes.
 
-**Works with other settings.** Needs Network privacy, Embedding and a Backup directory; the desktop also blocks Full Auto in Safe Mode, which turns it off for that session. The Full Auto rows of Settings (Full Auto confirmation Full Auto confirmation, Moderate evidence Moderate evidence, Held tracks' covers and the rows after it) shape what a Full Auto batch does, so they matter only while it is on; a few also serve other workflows (Reviewed covers: keep the bytes serves Embed and cover-only writes). It is not part of the preview's digest, but execute checks it again.
+**Works with other settings.** Needs Network privacy, Embedding and a Recovery folder. The desktop also blocks Full Auto in Safe Mode. You can choose how to handle uncertain proposals, covers and play history in Settings under Automation.
 
-**When to change it.** Turn it on once the other three requirements are set and you are ready to let the evidence rules write; turn it off to make sure no automation client (an MCP agent, a script) can start an automatic write batch.
+**When to change it.** Turn it on when you want BeatNeat to choose and apply changes for you. Leave it off if you prefer to check each proposal in Review.
 
 **What never changes.** Whatever the value, every Full Auto batch needs a preview and its confirmation ID, and each file is revalidated, backed up and written in a verified transaction recorded in Activity; an explicit manual approval is never overridden.
 
@@ -103,22 +105,22 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 <details>
 <summary><b>Full Auto confirmation</b> · <code>confirm_full_auto_processing</code> · default: On</summary>
 
-**What it decides.** When on, Confirm Full Auto Process shows the selected track count with No preselected, and only Yes lets the batch be previewed, researched and written; when off, the selection is previewed and executed at once. The question comes each time the orange Full Auto Process button starts a batch, once the Full Auto requirements are met. Only the desktop reads it. The CLI, HTTP API and MCP never do: Full Auto always needs the `confirmation_id` of a the Full Auto preview of the same batch.
+**What it decides.** The question before a stopped Full Auto run goes on with its last files. The first time you start Full Auto on a selection, BeatNeat checks the files and shows one question before it writes anything.
 
 **Choices and their effect**
 
-- **On**: Each desktop batch waits for Yes. No, or closing the question, cancels it (Full Auto Process cancelled, files unchanged): nothing is previewed, researched or written.
-- **Off**: Pressing Full Auto Process starts the batch at once: the desktop previews the selection and executes that preview immediately, with every per-file check unchanged.
+- **On**: Continue shows how many songs are left and asks before going on.
+- **Off**: Continue skips that reminder. New file moves may still need confirmation.
 
-**Default.** On: one batch can approve and write up to 256 files, so one explicit Yes guards against a stray click on the wrong selection.
+**Default.** On. You can check the remaining selection before allowing more changes.
 
-**Example.** Select twelve tracks and start Full Auto. When confirmation is on, the desktop shows the count and waits for Yes.
+**Example.** Pause after five of twelve songs. Continue asks about the seven songs left.
 
-**Works with other settings.** Editable only while Full Auto Process is on. Not bound into the Full Auto preview, so changing it never invalidates a confirmation ID; it affects only the desktop's Full Auto question.
+**Works with other settings.** This choice applies to the desktop while Full Auto is on. Automation clients still need the confirmation ID from the preview of the same selection.
 
-**When to change it.** Turn it off only when you run Full Auto often on selections you have just checked and the extra click adds nothing; keep it on when others use the desktop or selections are large.
+**When to change it.** Keep it on if you often return to a paused run after a break.
 
-**What never changes.** The question is an extra desktop step, not the safety itself: with it off every batch is still previewed, bound to its exact files and settings, revalidated per file, backed up and recorded in Activity, and Pause and Cancel still work.
+**What never changes.** BeatNeat still checks the files, makes verified copies and records each write in Activity. Declining the question leaves the remaining songs untouched.
 
 *Settings → Automation → Full Auto → Full Auto confirmation · exported and imported with settings profiles.*
 
@@ -178,7 +180,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 <details>
 <summary><b>Full Auto album move Undo</b> · <code>full_auto_album_move_undo</code> · default: Off</summary>
 
-**What it decides.** When a confirmed Full Auto plan sends every track of one album folder to the same destination, History lists the whole album as a single Undo, provided this is on before the preview.
+**What it decides.** When a confirmed Full Auto plan sends every track of one album folder to the same destination, Activity lists the whole album as a single Undo, provided this is on before the preview.
 
 **Choices and their effect**
 
@@ -187,9 +189,9 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 
 **Default.** Off. Turn it on before the Full Auto preview to record the album group.
 
-**Example.** A confirmed plan moves all eight tracks to one album folder. With this option on, History offers one Undo for the album.
+**Example.** A confirmed plan moves all eight tracks to one album folder. With this option on, Activity offers one Undo for the album.
 
-**Works with other settings.** Uses the known paths in the Full Auto preview and requires full-file backups. The desktop and all automation interfaces use the same setting. Per-track Undo remains available.
+**Works with other settings.** This separate album Undo needs Full file backup and known destinations. Undo for the whole Full Auto run works with either backup setting.
 
 **When to change it.** Turn it on if you want to undo completed album moves together.
 
@@ -284,13 +286,13 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 **Choices and their effect**
 
 - **1-256 tracks**: The batch size; an album larger than it but at most 256 tracks gets a batch of its own, a larger album is refused (`component_too_large`).
-- **128 tracks (default)**: Batches of 128 tracks, half of Full Auto's limit of 256 tracks per execute.
+- **128 tracks (default)**: Plan 128 tracks per batch, keeping albums together when possible.
 
-**Default.** 128 tracks: a batch of that size is small enough to review after it is written and well inside Full Auto's limit of 256 tracks per execute.
+**Default.** 128 tracks: a batch of that size is small enough to review after it is written and leaves room to keep larger albums together.
 
 **Example.** With a limit of 64, a 70-track album is planned as a batch of its own.
 
-**Works with other settings.** Full Auto's own limit stays 256 tracks per execute; standing refusals are skipped (Skip standing refusals); a failed batch follows Failed batch.
+**Works with other settings.** A planned batch holds up to 256 tracks. Standing refusals are skipped (Skip standing refusals); a failed batch follows Failed batch.
 
 **When to change it.** Lower it for smaller pilots; raise it to 256 for fewer, longer batches.
 
@@ -570,7 +572,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 
 **When to change it.** Choose Let each batch decide when most of a large component is held (the summary's `held_files`), typically chart collections and mixed folders linking hundreds of albums; keep Refuse when every group must be decided with all its copies at once.
 
-**What never changes.** Every batch keeps its own preview and confirmation: a batch whose files, groups or settings changed since the plan's preview is skipped (`batch_changed`), never written as planned, and the source checks, backups, journals, recovery and Undo of each write are unchanged. A copy is only ever removed for a copy kept in its own batch, an album only whole, and every removal goes to managed recovery or the Recycle Bin, restorable by the run's `batch_run_id`.
+**What never changes.** Every batch keeps its own preview and confirmation: a batch whose files, groups or settings changed since the plan's preview is skipped (`batch_changed`), never written as planned, and the source checks, backups, journals, recovery and Undo of each write are unchanged. A copy is only ever removed for a copy kept in its own batch, an album only whole, and every removal goes to the recovery folder or the Recycle Bin, restorable by the run's `batch_run_id`.
 
 *Settings → Automation → Batches and runs → Advanced → Duplicates: groups across batches · exported and imported with settings profiles.*
 
@@ -580,7 +582,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 <details>
 <summary><b>Skip standing refusals</b> · <code>batch_skip_standing_refusals</code> · default: On</summary>
 
-**What it decides.** Whether a planned run skips items refused for the same reason last time while they are unchanged: a Full Auto file the writer refuses (`write_refused`, `source_recovery_required`), a duplicate group refused for its own reason (proof, a damaged kept copy, a missing backup folder ...), a restore whose target is occupied. The refusal is remembered with the item's state (size and modification time, a group's members, the target's file).
+**What it decides.** Whether a planned run skips items refused for the same reason last time while they are unchanged: a Full Auto file the writer refuses (`write_refused`, `source_recovery_required`), a duplicate group refused for its own reason (proof, a damaged kept copy, no recovery folder ...), a restore whose target is occupied. The refusal is remembered with the item's state (size and modification time, a group's members, the target's file).
 
 **Choices and their effect**
 
@@ -781,9 +783,9 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 <details>
 <summary><b>Unreachable storage wait</b> · <code>source_outage_wait_seconds</code> · default: 120 s</summary>
 
-**What it decides.** How long a long-running job waits for storage that stopped answering before it pauses. A tranche job (Running a reviewed tranche) that meets a transient network error (`[WinError 1231] The network location cannot be reached`, WinError 53, 64, 67, 121 and the like, a path temporarily unavailable) or a file whose volume does not answer (a mapped drive's root or a share that cannot be listed) checks the volumes four times with growing pauses over this many seconds (and the recovery folder's volume). When they answer it reads the affected files again (a rescan of rows a read failure marked, a new integrity audit of rows it failed) and retries them; when they do not, it pauses at the item boundary with `stop_reason` `source_unreachable` and the items not finished stay `recorded`.
+**What it decides.** How long a long-running job waits for storage that stopped answering before it pauses. A tranche job (Running a reviewed tranche) that meets a transient network error (`[WinError 1231] The network location cannot be reached`, WinError 53, 64, 67, 121 and the like, a path temporarily unavailable) or a file whose volume does not answer (a mapped drive's root or a share that cannot be listed) checks the volumes four times with growing pauses over this many seconds (and the recovery folder's volume). When they answer it reads the affected files again (a rescan of rows a read failure marked, a new integrity check of rows it failed) and retries them; when they do not, it pauses at the item boundary with `stop_reason` `source_unreachable` and the items not finished stay `recorded`.
 
-No item is failed, skipped as missing or called `source_recovery_required` for an outage. Scans and integrity audits record nothing for a file whose volume does not answer, and the recovery folder's measurement retries network errors.
+No item is failed, skipped as missing or called `source_recovery_required` for an outage. Scans and integrity checks record nothing for a file whose volume does not answer, and the recovery folder's measurement retries network errors.
 
 **Choices and their effect**
 
@@ -1043,7 +1045,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 
 **Default.** Check them during the freeze: the job writes these files without a manual audit and a retry tranche, and only after their checks.
 
-**Example.** A tranche holds untagged FLAC clips (an advertising jingle, a novelty song) that no integrity audit has read: they are audited and fingerprinted during the freeze and written in the same job.
+**Example.** A tranche holds untagged FLAC clips (an advertising jingle, a novelty song) that no integrity check has read: they are audited and fingerprinted during the freeze and written in the same job.
 
 **Works with other settings.** Fingerprint decode fallback decides how a fingerprint fpcalc cannot finish is made; Tranche retry round runs the retry round; a damaged file stays refused and is listed with replacement copies (Damaged sources in the receipt).
 
@@ -1074,7 +1076,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 
 **When to change it.** Choose The damaged files only to keep receipts short.
 
-**What never changes.** Read-only: a replacement is never automatic; it goes through the duplicates lane's preview and confirmation (managed recovery, never a deletion).
+**What never changes.** Read-only: a replacement is never automatic; it goes through the duplicates lane's preview and confirmation (the recovery folder, never a deletion).
 
 *Settings → Automation → Batches and runs → Advanced → Damaged sources in the receipt · exported and imported with settings profiles.*
 

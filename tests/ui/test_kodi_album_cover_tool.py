@@ -420,6 +420,7 @@ def test_offer_scan_after_partial_save_lists_only_confirmed_new_folders(qtbot: Q
     assert not any(op in (SCAN, SCAN_PREVIEW) for op, _ in service.calls)
     shown = page._view.shell.outcome.message_label.text()
     assert "Scan saved folders" in shown and "2 of 3" in shown
+    undo = page._undo_operation
     assert any("Scan saved folders" in action.text() for action in page.more_menu.actions())
     page.run_action("scan")
     wait()
@@ -433,7 +434,39 @@ def test_offer_scan_after_partial_save_lists_only_confirmed_new_folders(qtbot: Q
     page.run_action("scan")
     wait()
     assert [args for op, args in service.calls if op == SCAN] == [{"confirmation_id": "scan-only"}]
+    assert page.job.unit == "folders"
+    assert not page._view.done and page._view.following_check == page._check_number
+    assert page._undo_operation == undo
     page.shutdown()
+
+
+def test_scan_asks_about_folders_and_waits_for_the_answer() -> None:
+    service = ScanService(_item(1))
+    tool = _tool()
+    rows = tool.audit(service, _progress, lambda: False, query=DEVICE).rows
+    tool.on_applied(tool.apply(service, tool.preview(service, rows, query=DEVICE), _progress))
+    plan = tool.run_action(service, "scan", (), DEVICE)
+    assert plan.spec and not any(row.before for row in plan.spec.rows)
+    assert "Clouds 1" in plan.spec.plain_text()
+    events = []
+    result = tool.apply_action(service, "scan", plan, lambda *event: events.append(event))
+    assert events and "Kodi" in events[0][2] and "folder" in events[0][2]
+    assert "started" not in result.message and result.context.run_id == "synthetic"
+    assert "Waiting for Kodi" in tool.job_progress({})
+    assert "scanning folder 1 of 1" in tool.job_progress({"message": "Kodi is scanning a folder"})
+    for status, tone in (("requested", "neutral"), ("finished", "ok")):
+        end = tool.job_ended(
+            None,
+            {
+                "status": "completed",
+                "result": {
+                    "status": "completed",
+                    "scan_status": status,
+                    "done_count": 1,
+                },
+            },
+        )
+        assert end.tone == tone
 
 
 def test_scan_requires_new_receipts_unchanged_device_and_the_same_returned_folders() -> None:

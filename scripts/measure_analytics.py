@@ -52,6 +52,7 @@ from beatneat.application.library_analytics import (
     read_home_health,
 )
 from beatneat.db import sqlite_library
+from beatneat.db.folded_text import register_folding_functions
 from beatneat.domain.analytics import AnalyticsFilters
 
 
@@ -64,6 +65,7 @@ def connect_read_only(database: Path, *, immutable: bool = False) -> Any:
     connection = module.connect(
         f"{database.resolve().as_uri()}?{query}", uri=True, timeout=30, check_same_thread=False
     )
+    register_folding_functions(connection)  # the names' key, as the application's own connections
     connection.execute("PRAGMA query_only=ON")
     if int(connection.execute("PRAGMA query_only").fetchone()[0]) != 1:
         connection.close()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,15 +14,16 @@ from beatneat.application.metadata_mutation import (
     capture_source_identity,
     receipt_from_event,
 )
+from beatneat.application.mutation_plan import PathIdentity
 from beatneat.application.playlist_audio_facts import inspect_with_playlist_tags
 from beatneat.audio.id3_reader import InspectionResult
 from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import (
+    MAXIMUM_PAYLOAD_CHARACTERS,
     FileTransactionEvent,
     FileTransactionEventStore,
 )
-from beatneat.db.identification_carry import SETTLED_IDENTIFICATION_STATES
-from beatneat.db.mood_observations import MoodObservations
+from beatneat.db.identification_carry import PRIOR_EVIDENCE, SETTLED_IDENTIFICATION_STATES
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
 
@@ -122,6 +124,7 @@ class FileProjectionService:
             target_path = receipt.target_path
             expected_identity = receipt.after
             previous_identity = receipt.before
+            before_write = None
         else:
             if event.parent_operation_id is None:
                 raise FileProjectionError("Undo projection has no durable Apply parent.")
@@ -142,6 +145,7 @@ class FileProjectionService:
                 source_path = target_path = inspect_path
             expected_identity = receipt.before
             previous_identity = receipt.after
+            before_write = parent_events[-1].payload.get(PRIOR_EVIDENCE)
         identity = capture_source_identity(inspect_path)
         if not _same_content(identity, expected_identity):
             # Before 0.8.65: "Projection source bytes do not match the durable transaction
@@ -167,15 +171,18 @@ class FileProjectionService:
                 if before is not None and before[0] in SETTLED_IDENTIFICATION_STATES
                 else None
             )
+            payload = dict(event.payload)
+            independent = event.transaction_kind == "file_undo"
             if event.transaction_kind == "file_apply":
+                payload = _with_evidence(
+                    payload, inventory.sound_evidence(source_path), previous_identity
+                )
                 try:
-                    if (
-                        IdentificationReviewRepository(session).mark_decision_applied(
-                            source_path,
-                            decision_id=receipt.manifest.decision_id,
-                        )
-                        and before is not None
-                    ):
+                    independent = not IdentificationReviewRepository(session).mark_decision_applied(
+                        source_path,
+                        decision_id=receipt.manifest.decision_id,
+                    )
+                    if not independent and before is not None:
                         carried = (
                             "identified",
                             before[1]
@@ -205,23 +212,39 @@ class FileProjectionService:
                     return
             # The musical-tag staging verifier proves audio and unmanaged tags are preserved.
             # Carry the Review facts only when the journal matches their exact previous bytes.
-            mood = MoodObservations(session)
-            previous_mood = (
-                mood.for_exact_source(previous_identity)
-                if receipt.manifest.managed_values.musical_tags is not None
-                and source_path == target_path
-                and inspection.status in {"ok", "no_id3"}
-                else None
-            )
+            hashes = (previous_identity.sha256_hex, identity.sha256_hex)
             letter_run = receipt.manifest.managed_values.letter_run_id
             patch = receipt.manifest.managed_values.tag_patch
+            if (
+                event.transaction_kind == "file_apply"
+                and before is not None
+                and letter_run is None
+                and not (patch and patch.release_fill)
+            ):
+                from beatneat.db.own_edits import note_edits
+
+                note_edits(session, receipt.manifest.decision_id, inspection.to_record(), payload)
             kept_open = (
+                independent
+                and source_path == target_path == receipt.source_path
+                and inventory.project_review_write(
+                    path=source_path,
+                    previous=(previous_identity.size_bytes, previous_identity.modified_time_ns),
+                    size_bytes=identity.size_bytes,
+                    modified_time_ns=identity.modified_time_ns,
+                    inspection=inspection,
+                    payload=payload,
+                    undo=before_write,
+                    hashes=hashes,
+                )
+            ) or (
                 (letter_run is not None or (patch is not None and patch.release_fill))
                 and source_path == target_path == receipt.source_path
                 and inspection.status == "ok"
                 and inventory.project_unchanged_audio(
                     path=source_path,
                     expected_run_id=letter_run,
+                    hashes=hashes,
                     previous=(previous_identity.size_bytes, previous_identity.modified_time_ns),
                     size_bytes=identity.size_bytes,
                     modified_time_ns=identity.modified_time_ns,
@@ -234,8 +257,14 @@ class FileProjectionService:
                     size_bytes=identity.size_bytes,
                     modified_time_ns=identity.modified_time_ns,
                     status=inspection.status,
+                    verified_previous=(
+                        previous_identity.size_bytes,
+                        previous_identity.modified_time_ns,
+                    ),
+                    hashes=hashes,
                 )
             inventory.mark_inspected(
+                keep_duration=before is not None,
                 path=target_path,
                 custom_tag_values=inspection.custom_tag_values
                 if inspection.custom_tag_identity
@@ -243,11 +272,17 @@ class FileProjectionService:
                 else None,
                 **inspection.to_record(),
             )
-            if previous_mood is not None:
-                mood.carry_after_tag_write(previous_mood, identity)
             if carried is not None and not kept_open:
                 inventory.carry_identification(
                     target_path, state=carried[0], identified_at=carried[1]
+                )
+            if event.transaction_kind == "file_undo":
+                # 0.9.10: the bytes from before the write are back, proven above.
+                inventory.project_restored_file(
+                    path=target_path,
+                    size_bytes=identity.size_bytes,
+                    modified_time_ns=identity.modified_time_ns,
+                    evidence=before_write,
                 )
             self._event_store.append_in_session(
                 session,
@@ -255,5 +290,23 @@ class FileProjectionService:
                 parent_operation_id=event.parent_operation_id,
                 transaction_kind=event.transaction_kind,
                 event_type="PROJECTION_UPDATED",
-                payload=event.payload,
+                payload=payload,
             )
+
+
+def _with_evidence(
+    payload: dict[str, object], known: dict[str, object], before: PathIdentity
+) -> dict[str, object]:
+    """The write's journal entry with what the Library knew of the song's sound before it. An
+    entry that has no room for it stays as it is: the Undo then has the song measured again."""
+
+    if known.get("current_fingerprint_id") is None and "audio_integrity_checked_at" not in known:
+        return payload  # nothing was measured
+    if (known.get("size_bytes"), known.get("modified_time_ns")) != (
+        before.size_bytes,
+        before.modified_time_ns,
+    ):
+        return payload
+    candidate = {**payload, PRIOR_EVIDENCE: known}
+    size = len(json.dumps(candidate, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
+    return candidate if size <= MAXIMUM_PAYLOAD_CHARACTERS else payload

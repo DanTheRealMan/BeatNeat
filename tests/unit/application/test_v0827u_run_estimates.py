@@ -150,7 +150,8 @@ def _replay(state: _RunState, clock: Clock) -> list[tuple[int, int, int | None, 
     rows = []
     for seconds, position, old in TIMELINE:
         clock.now = float(seconds)
-        state.position = {"done": position, "total": TOTAL}
+        # A real callback is news even while revisiting previously finished files.
+        state.position_progress(position, TOTAL)
         document = state.progress_document()
         rows.append((seconds, document["done"], document["eta_seconds"], old, FINISHED - seconds))
     return rows

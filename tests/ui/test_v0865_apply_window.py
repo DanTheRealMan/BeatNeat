@@ -488,3 +488,15 @@ def write_confirmation_tokens(widget: QWidget) -> dict[str, str]:
     from beatneat.ui.genres_time_style import tokens_of
 
     return tokens_of(widget)
+
+
+def test_first_covers_are_added_and_only_existing_ones_replaced() -> None:
+    from dataclasses import replace
+
+    spec = _spec(48)
+    rows = list(spec.rows)
+    at = next(i for i, row in enumerate(rows) if row.kind == "covers")
+    rows[at] = replace(rows[at], before=None)
+    summary = build_summary(replace(spec, rows=tuple(rows)))
+    care = " ".join(str(line) for line in summary.care if line.kind == "covers")
+    assert "1 cover is added" in care and "5 covers are replaced" in care

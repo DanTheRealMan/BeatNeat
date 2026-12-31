@@ -42,6 +42,12 @@ from beatneat.application.filename_rename import (
     extension_change_plan,
 )
 from beatneat.application.metadata_mutation import capture_source_identity
+from beatneat.application.playlists_left import (
+    PLAYLISTS_LEFT,
+    playlists_left_from,
+    playlists_left_in,
+    playlists_left_sentences,
+)
 from beatneat.audio import mp2_conversion
 from beatneat.automation.media_repairs import (
     MediaRepairs,
@@ -475,8 +481,11 @@ class Mp2InMp3Operations(MediaRepairs):
                 {"forward": forward, "problem": problem},
             )
             return {"state": "UNDO_FAILED", "error": problem, "journaled": True}
-        details = {"filename_undo": undone.get("operation_id")}
-        return self._record_undone(entry, "The original file is back.", details)
+        playlists = playlists_left_in([undone])
+        left = playlists_left_from(playlists.get(PLAYLISTS_LEFT))
+        details = {"filename_undo": undone.get("operation_id"), **playlists}
+        message = f"The original file is back. {playlists_left_sentences(left)}".strip()
+        return {**self._record_undone(entry, message, details), **playlists}
 
 
 def _tag_summary(path: Path) -> dict[str, Any]:

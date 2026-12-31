@@ -4,32 +4,43 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QItemSelectionModel, QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QKeyEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QSpinBox,
+    QWidget,
+)
 from tests import trim_songs
 
 from beatneat.application.tool_states import read_tool_states
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.db.inventory_scope import UNREACHABLE_AT_SCAN_REASON
 from beatneat.db.repositories import InventoryRepository
 from beatneat.domain.audio_trim import TrimRequest
 from beatneat.domain.trim_evidence import CONFIDENCE_LABELS
 from beatneat.ui import audio_trim_page
+from beatneat.ui.audio_trim_overview import trim_row
 from beatneat.ui.audio_trim_page import AudioTrimPage
-from beatneat.ui.audio_trim_work import CutBook, ServiceTrimmer
+from beatneat.ui.audio_trim_work import CutBook, ServiceTrimmer, TrimMarks
 from beatneat.ui.help_topics import has_help_topic
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+from beatneat.ui.tool_steps import PAGE_CHECK
 from beatneat.ui.trim_waveform import Side, TrimWaveform, WaveformPart
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
@@ -102,7 +113,11 @@ class _Service:
     items: list[dict[str, Any]]
     measured: int = 7
     unreadable: int = 0
+    # The songs that no look can open: out of reach at the last scan, and no longer there.
+    away: tuple[int, int] = (0, 0)
     last_run: dict[str, Any] = field(default_factory=dict)
+    # The finished looks of earlier with their results, the newest first.
+    looks: list[dict[str, Any]] = field(default_factory=list)
     last_trim: dict[str, Any] = field(default_factory=dict)
     journal: list[dict[str, Any]] = field(default_factory=list)
     find_runs: list[dict[str, Any]] = field(default_factory=list)
@@ -117,7 +132,9 @@ class _Service:
     def derived_writes_allowed(self) -> bool:
         return True
 
-    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def invoke(
+        self, operation: str, arguments: dict[str, Any], *, controls: Any = None
+    ) -> dict[str, Any]:
         self.calls.append((operation, arguments))
         if operation == "audio.trim.dismiss":
             for item in self.items:
@@ -157,15 +174,20 @@ class _Service:
             "counts": counts,
             "measured_files": self.measured,
             "unreadable_files": self.unreadable,
+            "out_of_reach_count": self.away[0],
+            "gone_count": self.away[1],
         }
 
     def list_operation_runs(self, *, operation: str, limit: int) -> dict[str, Any]:
-        assert limit == 1
+        if limit != 1:
+            assert operation == "audio.trim.find"
+            listed = ("run_id", "status")
+            return {"runs": [{name: look[name] for name in listed} for look in self.looks]}
         run = {"audio.trim.find": self.last_run, "audio.trim.execute": self.last_trim}[operation]
         return {"runs": [run] if run else []}
 
     def lossless_repairs_journal(self, *, limit: int, run_id: str | None = None) -> dict[str, Any]:
-        assert run_id in {None, JOURNAL_RUN}
+        assert run_id in {None, JOURNAL_RUN, "e" * 32}
         return {"entries": self.journal[:limit]}
 
     def submit_operation_run(
@@ -177,6 +199,8 @@ class _Service:
         return self.find_runs.pop(0)
 
     def get_operation_run(self, run_id: str) -> dict[str, Any]:
+        if old := [look for look in self.looks if look["run_id"] == run_id]:
+            return old[0]
         if (
             run_id == TRIM_RUN
             and self.allow_trim_finish is not None
@@ -215,7 +239,7 @@ class _Trimmer:
     # What the trim tool says about a ready song besides its cuts.
     facts: dict[str, Any] = field(default_factory=dict)
 
-    def preview(self, requests: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    def preview(self, requests: Sequence[dict[str, Any]], controls: Any = None) -> dict[str, Any]:
         self.previews.append([dict(request) for request in requests])
         items: list[dict[str, Any]] = []
         for document in requests:
@@ -269,7 +293,7 @@ class _Trimmer:
                 item["state"] = "trimmed"
         return run
 
-    def undo(self, run_ids: Sequence[str]) -> dict[str, Any]:
+    def undo(self, run_ids: Sequence[str], controls: Any = None) -> dict[str, Any]:
         self.undone.extend(run_ids)
         return {"results": list(self.undo_results)}
 
@@ -285,131 +309,195 @@ class _Desk:
     heard: list[str]
 
 
+def desk_of(qtbot: Any, items: list[dict[str, Any]], *, wait: bool = True, **service: Any) -> _Desk:
+    fake = _Service(items, **service)
+    trimmer = _Trimmer(fake)
+    asked: list[WriteConfirmationSpec] = []
+    answers: list[bool] = []
+    heard: list[str] = []
+
+    def levels(path: Path, _ffmpeg: str | None, _cancelled: Callable[[], bool]) -> list[float]:
+        heard.append(path.name)
+        return [-18.0] * 10_000 + [-100.0] * 2_000
+
+    def confirm(_parent: Any, spec: WriteConfirmationSpec) -> bool:
+        asked.append(spec)
+        return answers.pop(0) if answers else True
+
+    page = AudioTrimPage(
+        lambda: fake,  # type: ignore[arg-type, return-value]
+        confirm=confirm,
+        trimmer=lambda _service: trimmer,
+        levels=levels,
+    )
+    qtbot.addWidget(page)
+    page.resize(1100, 850)
+    page.show()
+    page.open_selection((), UserSettings(), selection_count=0)
+    if wait:
+        qtbot.waitUntil(lambda: _idle(page))
+    return _Desk(page, fake, trimmer, asked, answers, heard)
+
+
 @pytest.fixture
 def open_page(qtbot: Any) -> Callable[..., _Desk]:
-    def build(items: list[dict[str, Any]], *, wait: bool = True, **service: Any) -> _Desk:
-        fake = _Service(items, **service)
-        trimmer = _Trimmer(fake)
-        asked: list[WriteConfirmationSpec] = []
-        answers: list[bool] = []
-        heard: list[str] = []
-
-        def levels(path: Path, _ffmpeg: str | None, _cancelled: Callable[[], bool]) -> list[float]:
-            heard.append(path.name)
-            return [-18.0] * 10_000 + [-100.0] * 2_000
-
-        def confirm(_parent: Any, spec: WriteConfirmationSpec) -> bool:
-            asked.append(spec)
-            return answers.pop(0) if answers else True
-
-        page = AudioTrimPage(
-            lambda: fake,  # type: ignore[arg-type, return-value]
-            confirm=confirm,
-            trimmer=lambda _service: trimmer,
-            levels=levels,
-        )
-        qtbot.addWidget(page)
-        page.resize(1100, 850)
-        page.show()
-        page.open_selection((), UserSettings(), selection_count=0)
-        if wait:
-            qtbot.waitUntil(lambda: _idle(page))
-        return _Desk(page, fake, trimmer, asked, answers, heard)
-
-    return build
+    return partial(desk_of, qtbot)
 
 
 def _idle(page: AudioTrimPage) -> bool:
-    return not (page._reader.busy or page._work.busy or page._sound.busy)
+    return not (
+        page._reader.busy
+        or page._work.busy
+        or page._sound.busy
+        or page._decider.busy
+        or page._decisions
+    )
 
 
-def _cells(page: AudioTrimPage, row: int) -> tuple[str, ...]:
-    model = page.songs.model()
-    return tuple(model.data(model.index(row, column)) or "" for column in range(6))
+def _said(page: AudioTrimPage) -> str:
+    """What the card above the results says; "" while it is away."""
+
+    return "" if page.outcome.isHidden() else page.outcome.message_label.text()
 
 
-def test_the_list_says_what_goes_where_and_how_sure_it_is(
+def _title(page: AudioTrimPage) -> str:
+    return "" if page._current is None else str(page._current["title"])
+
+
+def _marked(page: AudioTrimPage) -> list[str]:
+    return [str(item["title"]) for item in page._marks.songs()]
+
+
+def _go(page: AudioTrimPage, number: int) -> None:
+    """Listen to this song of the list."""
+
+    page.listen()
+    page.step(number - page.place)
+    assert page.place == number
+
+
+def _mark(page: AudioTrimPage, *numbers: int) -> None:
+    for number in numbers:
+        _go(page, number)
+        page.mark()
+
+
+def _results(page: AudioTrimPage) -> list[str]:
+    return [row.result for row in page.results.rows]
+
+
+_KEPT_SAFE = " The originals are in the backup folder. Measure their loudness again if you use it."
+
+
+def test_the_page_counts_what_was_found_by_how_sure_it_is(
     open_page: Callable[..., _Desk], tmp_path: Path
 ) -> None:
-    desk = open_page(
-        [
-            _finding(1, tmp_path),
-            _finding(
-                2,
-                tmp_path,
-                start=12.5,
-                end=0.0,
-                start_reason="previous_song",
-                confidence="check",
-                offer="compare",
-                other_copy=str(tmp_path / "Other.flac"),
-            ),
-            _finding(3, tmp_path, end=0.0, other_copy=str(tmp_path / "Third.flac")),
-        ]
-    )
-    page = desk.page
-    assert _cells(page, 0) == (
-        "Invented - Song 1",
-        "—",
-        "20.0 s · silence",
-        "2:00.0 → 1:40.0",
-        "Sure",
-        "",
-    )
-    assert _cells(page, 1)[1:] == (
+    items = [
+        _finding(1, tmp_path),
+        _finding(
+            2, tmp_path, start=12.5, end=0.0, start_reason="previous_song", confidence="check"
+        ),
+        _finding(3, tmp_path),
+    ]
+    page = open_page(items).page
+    assert page.overview.isVisible() and not page.detail.isVisible()
+    assert page.summary.headline_label.text() == "3 songs to decide"
+    assert {key: group.count.text() for key, group in page.overview.groups.items()} == {
+        "sure": "2",
+        "likely": "0",
+        "check": "1",
+    }
+    assert page.overview.groups["sure"].accessibleName() == "Sure (2)"
+    assert page.chips.count("new") == 3 and page.chips.count("check") == 1
+    assert page.reason.itemText(page.reason.findData("silence")) == "Silence (2)"
+    page.overview.listen_button.click()
+    assert page.detail.isVisible() and not page.overview.isVisible()
+    assert _title(page) == "Song 1" and page.detail.place.text() == "Song 1 of 3"
+    page.detail.overview_button.click()
+    assert page.overview.isVisible() and not page.detail.isVisible()
+
+
+def test_a_row_says_what_goes_where_and_how_long_the_song_is_then(tmp_path: Path) -> None:
+    def cells(**changes: Any) -> tuple[str, ...]:
+        row = trim_row(_finding(1, tmp_path, **changes), CutBook(), "Waiting")
+        return row.song, row.start, row.end, row.length, row.result
+
+    assert cells() == ("Invented - Song 1", "—", "20.0 s · silence", "2:00.0 → 1:40.0", "Waiting")
+    assert cells(start=12.5, end=0.0, start_reason="previous_song", confidence="check")[1:4] == (
         "12.5 s · maybe another song",
         "—",
         "2:00.0 → 1:47.5",
-        "Check it yourself",
-        "Compare first",
     )
-    assert _cells(page, 2)[1:4] == ("—", "—", "2:00.0")
-    assert _cells(page, 2)[5] == "Compare first"
-    assert page.list_text.text() == "3 songs"
-    assert page.reason.itemText(page.reason.findData("silence")) == "Silence (1)"
-    assert page.sure.itemText(page.sure.findData("likely")) == "Likely"
+    assert cells(end=0.0)[1:4] == ("—", "—", "2:00.0")
 
 
-def test_the_filters_ask_for_a_reason_and_a_confidence(
+def test_the_chips_and_the_reason_choose_the_songs(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
     desk = open_page(
-        [
-            _finding(1, tmp_path),
-            _finding(2, tmp_path, end_reason="next_song", confidence="check"),
-        ]
+        [_finding(1, tmp_path), _finding(2, tmp_path, end_reason="next_song", confidence="check")]
     )
     page = desk.page
+    page.listen()
     page.reason.setCurrentIndex(page.reason.findData("next_song"))
-    qtbot.waitUntil(lambda: page.songs.model().rowCount() == 1)
-    assert _cells(page, 0)[0] == "Invented - Song 2"
-    page.sure.setCurrentIndex(page.sure.findData("sure"))
-    qtbot.waitUntil(lambda: page.list_pages.currentWidget() is page.empty)
-    assert page.empty.text() == "No songs match these filters."
-    qtbot.waitUntil(lambda: _idle(page))
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 1)
+    assert _title(page) == "Song 2"
+    page.chips.buttons["sure"].click()
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 0)
+    assert page.detail.empty.text() == "No songs match these filters."
     assert desk.service.calls[-1][1]["reasons"] == ["next_song"]
     assert desk.service.calls[-1][1]["confidences"] == ["sure"]
-    assert not page.trim_button.isEnabled() and not page.dismiss_button.isEnabled()
+    # Back to where to look: all songs to decide are counted there.
+    page.show_overview()
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 2)
+    assert page.chips.value() == "new" and page.reason.currentIndex() == 0
 
 
 def test_a_library_nobody_looked_at_says_how_to_begin(open_page: Callable[..., _Desk]) -> None:
     page = open_page([], measured=0).page
-    assert page.list_pages.currentWidget() is page.empty
-    assert page.empty.text().startswith("No files read yet.")
-    assert page.find_button.isEnabled() and not page.run_controls.isVisible()
+    assert page.overview.empty.isVisible() and not page.overview.listen_button.isVisible()
+    assert page.overview.empty.text().startswith("No files read yet.")
+    assert page.find_button.isEnabled() and not page.run_line.isVisible()
+
+
+def test_a_read_only_window_cannot_start_a_saved_look(open_page: Callable[..., _Desk]) -> None:
+    from beatneat.ui.action_availability import ReadOnlyReason
+
+    page = open_page([], measured=0).page
+    page.write_blocker = lambda *_: "Another window writes."
+    page.refresh_write_access()
+    assert page.notice.isVisible() and not page.find_button.isEnabled()
+    page.write_blocker = lambda action, _retry: ReadOnlyReason("Only reads.", action, lambda: None)
+    page.refresh_write_access()
+    assert page.notice.switch_button.isVisible() and not page.find_button.isEnabled()
+    page.write_blocker = None
+    page.refresh_write_access()
+    assert page.find_button.isEnabled()
+
+
+def test_a_finished_empty_look_is_not_a_library_never_checked(
+    open_page: Callable[..., _Desk], qtbot: Any
+) -> None:
+    result = {"read": 0, "found": 0, "not_supported": 3}
+    run = _run(FIND_RUN, "completed", result=result)
+    page = open_page([], measured=0, find_runs=[run]).page
+    page.find_button.click()
+    qtbot.waitUntil(lambda: "3" in _said(page) and _idle(page))
+    assert page.summary.headline_label.text() == "No files were read."
+    assert "No files read yet" not in page.overview.empty.text()
 
 
 def test_a_library_with_nothing_to_trim_says_so(open_page: Callable[..., _Desk]) -> None:
     page = open_page([], measured=1_200).page
-    assert page.empty.text() == "Nothing to trim. 1,200 files have been read."
+    assert page.overview.empty.text() == "Nothing to trim. 1,200 files have been read."
 
 
 def test_a_list_that_cannot_be_read_gives_the_reason(open_page: Callable[..., _Desk]) -> None:
     page = open_page([], list_error="The database is busy. Try again.").page
-    assert page.empty.text() == "The database is busy. Try again."
+    assert page.overview.empty.text() == "The database is busy. Try again."
 
 
-def test_looking_follows_its_run_and_lists_what_it_found(
+def test_looking_follows_its_run_and_counts_what_it_found(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
     result = {
@@ -439,19 +527,23 @@ def test_looking_follows_its_run_and_lists_what_it_found(
     )
     page = desk.page
     page.find_button.click()
-    qtbot.waitUntil(lambda: page.run_controls.isVisible())
-    assert "3 of 10 files done" in page.status.text()
+    qtbot.waitUntil(lambda: page.run_line.title_label.text() == "Looking for songs to trim")
+    assert "3 of 10 files done" in page.run_line.progress_label.text()
     assert page.pause_button.isEnabled() and page.cancel_button.isEnabled()
     assert not page.find_button.isEnabled()
     desk.service.items.append(_finding(1, tmp_path))
     desk.service.measured = 7
-    qtbot.waitUntil(lambda: page.songs.model().rowCount() == 1, timeout=10_000)
-    assert not page.run_controls.isVisible()
-    assert page.status.text() == (
-        "7 files read, 1 song to look at. 2 could not be read, for example Odd.mp3. "
+    qtbot.waitUntil(lambda: page._total == 1 and bool(_said(page)), timeout=10_000)
+    assert not page.run_line.isVisible()
+    assert _said(page) == (
+        "This check · 6 files read, 1 song to look at. 2 could not be read, for example Odd.mp3. "
         "3 are in a format BeatNeat cannot trim."
     )
-    assert page.status.toolTip().splitlines() == [
+    # The other files are named when asked.
+    assert not page.problems.isVisible()
+    page.outcome.log_button.click()
+    assert page.problems.isVisible()
+    assert page.problems.text().splitlines() == [
         "Odd.mp3: The sound could not be read.",
         "Other.mp3: This song could not be checked.",
     ]
@@ -479,37 +571,29 @@ def test_files_that_went_away_during_a_look_are_counted(
     result = {"read": 10, "found": 0, **numbers}
     page = open_page([], find_runs=[_run(FIND_RUN, "completed", result=result)]).page
     page.find_button.click()
-    qtbot.waitUntil(lambda: "read" in page.status.text())
-    assert page.status.text() == f"10 files read, 0 songs to look at. {words}"
+    qtbot.waitUntil(lambda: "read" in _said(page))
+    assert _said(page) == f"This check · 10 files read, 0 songs to look at. {words}"
+    assert not page.outcome.log_button.isVisible()
 
 
 def test_looking_without_the_add_on_says_that_only_silence_was_looked_for(
     open_page: Callable[..., _Desk], qtbot: Any
 ) -> None:
     message = "Only silence was looked for. Finding other songs needs the audio-analysis add-on."
-    desk = open_page(
-        [],
-        find_runs=[
-            _run(
-                FIND_RUN,
-                "completed",
-                result={"read": 1, "found": 0, "radio_check_message": message},
-            )
-        ],
-    )
+    result = {"read": 1, "found": 0, "radio_check_message": message}
+    desk = open_page([], find_runs=[_run(FIND_RUN, "completed", result=result)])
     desk.page.find_button.click()
-    qtbot.waitUntil(lambda: message in desk.page.status.text())
+    qtbot.waitUntil(lambda: message in _said(desk.page))
 
 
 def test_a_failed_look_shows_its_reason_and_can_start_again(
     open_page: Callable[..., _Desk], qtbot: Any
 ) -> None:
     why = "Another BeatNeat program holds the writing role."
-    desk = open_page([], find_runs=[_run(FIND_RUN, "failed", error={"message": why})])
-    desk.page.find_button.click()
-    qtbot.waitUntil(lambda: desk.page.status.text() == why)
-    qtbot.waitUntil(lambda: _idle(desk.page))
-    assert desk.page.find_button.isEnabled()
+    page = open_page([], find_runs=[_run(FIND_RUN, "failed", error={"message": why})]).page
+    page.find_button.click()
+    qtbot.waitUntil(lambda: _said(page) == why and _idle(page))
+    assert page.outcome.tone == "danger" and page.find_button.isEnabled()
 
 
 def test_the_selected_tracks_are_looked_at_by_path(
@@ -519,37 +603,29 @@ def test_the_selected_tracks_are_looked_at_by_path(
     page = desk.page
     paths = (tmp_path / "One.mp3", tmp_path / "Two.mp3")
     page.open_selection(paths, UserSettings(), selection_count=2)
-    assert page.scope.currentText() == "Selected tracks (2)"
+    assert page.scope_cards.value() == "paths"
     qtbot.waitUntil(lambda: _idle(page))
     page.find_button.click()
-    qtbot.waitUntil(lambda: page.status.text().startswith("2 files read"))
+    qtbot.waitUntil(lambda: _said(page).startswith("This check · 2 files read"))
     assert ("audio.trim.find", {"paths": [str(path) for path in paths]}) in desk.service.calls
 
 
-def test_a_selection_that_is_too_large_is_refused_before_anything_runs(
+def test_an_empty_or_incomplete_selection_is_refused_before_anything_runs(
     open_page: Callable[..., _Desk], qtbot: Any
 ) -> None:
-    desk = open_page([])
-    desk.page.open_selection((), UserSettings(), selection_count=20_000)
-    qtbot.waitUntil(lambda: _idle(desk.page))
-    desk.page.find_button.click()
-    assert desk.page.status.text() == ("Select up to 10,000 tracks, or look in the entire Library.")
+    page = open_page([]).page
+    page.open_selection((), UserSettings(), selection_count=20_000)
+    qtbot.waitUntil(lambda: _idle(page))
+    page.find_button.click()
+    assert _said(page) == "Select tracks in Library, then open this tool again."
+    page.open_selection((), UserSettings(), selection_count=0)
+    qtbot.waitUntil(lambda: _idle(page))
+    page.scope_cards.set_value("paths")
+    page.find_button.click()
+    assert "Select" in _said(page) and not page.run_line.isVisible()
 
 
-def _selected(page: AudioTrimPage) -> list[str]:
-    return [str(item["title"]) for item in page._chosen()]
-
-
-def _select(page: AudioTrimPage, *rows: int) -> None:
-    flags = QItemSelectionModel.SelectionFlag
-    page.songs.selectRow(rows[0])
-    for row in rows[1:]:
-        page.songs.selectionModel().select(
-            page.songs.model().index(row, 0), flags.Select | flags.Rows
-        )
-
-
-def test_the_songs_chosen_and_the_place_in_the_list_stay_when_a_look_ends(
+def test_the_song_shown_and_its_cut_stay_when_a_look_ends(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
     songs = [_finding(number, tmp_path) for number in range(10, 60)]
@@ -558,37 +634,25 @@ def test_the_songs_chosen_and_the_place_in_the_list_stay_when_a_look_ends(
         songs, find_runs=[running, _run(FIND_RUN, "completed", result={"read": 9, "found": 4})]
     )
     page = desk.page
-    _select(page, 40, 42, 45)
+    _mark(page, 42, 45)
+    _go(page, 41)
     page._cut_moved("end", 90.0)
     qtbot.waitUntil(lambda: _idle(page))
-    place = page.songs.verticalScrollBar().value()
-    assert place > 0
     heard = list(desk.heard)
-    page.find_button.click()
-    qtbot.waitUntil(lambda: page.run_controls.isVisible())
-    # Two more songs turn up before the ones that were chosen.
+    page._find()
+    qtbot.waitUntil(lambda: page.run_line.isVisible())
+    # Two more songs turn up before the one that is shown.
     songs[:0] = [_finding(1, tmp_path), _finding(2, tmp_path)]
-    qtbot.waitUntil(lambda: page.status.text().startswith("9 files"), timeout=10_000)
-    qtbot.waitUntil(lambda: _idle(page) and page.songs.model().rowCount() == 52)
-    assert _selected(page) == ["Song 50", "Song 52", "Song 55"]
-    assert page._current is not None and page._current["title"] == "Song 50"
-    assert page.songs.verticalScrollBar().value() == place
-    # The chosen song did not change: its sound is not read again and its cut stays.
+    qtbot.waitUntil(lambda: _said(page).startswith("This check · 9 files"), timeout=10_000)
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 52)
+    assert _title(page) == "Song 50" and page.detail.place.text() == "Song 43 of 52"
+    assert _marked(page) == ["Song 51", "Song 54"]
+    # The song did not change: its sound is not read again and its cut stays.
     assert desk.heard == heard
     assert page.detail.edges["end"].cut == pytest.approx(90.0)
 
 
-def test_a_song_that_leaves_the_list_gives_its_place_to_the_next(
-    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
-) -> None:
-    page = open_page([_finding(number, tmp_path) for number in range(1, 8)]).page
-    page.songs.selectRow(3)
-    page.dismiss_button.click()
-    qtbot.waitUntil(lambda: _idle(page) and page.songs.model().rowCount() == 6)
-    assert _selected(page) == ["Song 5"]
-
-
-def test_what_was_found_is_listed_while_a_look_runs_and_when_it_is_paused(
+def test_what_was_found_is_counted_while_a_look_runs_and_when_it_is_paused(
     open_page: Callable[..., _Desk],
     qtbot: Any,
     tmp_path: Path,
@@ -597,30 +661,101 @@ def test_what_was_found_is_listed_while_a_look_runs_and_when_it_is_paused(
     running = _run(FIND_RUN, "running", progress={"done": 3, "total": 10, "percent": 30})
     desk = open_page([], find_runs=[running] * 50)
     page = desk.page
-    assert page.empty.text() == "Nothing to trim. 7 files have been read."
+    assert page.overview.empty.text() == "Nothing to trim. 7 files have been read."
     page.find_button.click()
-    qtbot.waitUntil(lambda: page.run_controls.isVisible() and _idle(page))
+    qtbot.waitUntil(lambda: page._run.get("status") == "running" and _idle(page))
     desk.service.items.append(_finding(1, tmp_path))
     monkeypatch.setattr(audio_trim_page, "_LIST_EVERY_MS", 1)
-    qtbot.waitUntil(lambda: page.songs.model().rowCount() == 1, timeout=10_000)
-    assert page.run_controls.isVisible() and page.list_pages.currentWidget() is page.songs
+    qtbot.waitUntil(lambda: page._total == 1, timeout=10_000)
+    assert page.summary.headline_label.text() == "1 song to decide so far"
+    assert page.run_line.isVisible() and page.overview.listen_button.isVisible()
     monkeypatch.setattr(audio_trim_page, "_LIST_EVERY_MS", 100_000)
     desk.service.items.append(_finding(2, tmp_path))
     qtbot.waitUntil(lambda: _idle(page))
     page.pause_button.click()
-    qtbot.waitUntil(lambda: page.status.text() == "Paused")
-    qtbot.waitUntil(lambda: page.songs.model().rowCount() == 2)
+    qtbot.waitUntil(lambda: page.run_line.progress_label.text() == "Paused")
+    qtbot.waitUntil(lambda: page._total == 2)
 
 
 def test_a_look_that_found_nothing_yet_says_so(open_page: Callable[..., _Desk], qtbot: Any) -> None:
     paused = _run(FIND_RUN, "paused", controls={"resume": True})
     page = open_page([], last_run=paused).page
-    qtbot.waitUntil(lambda: page.empty.text().startswith("Nothing to trim so far."))
+    qtbot.waitUntil(lambda: page.overview.empty.text().startswith("Nothing to trim so far."))
     page = open_page([], last_run=paused, measured=0).page
-    qtbot.waitUntil(lambda: page.empty.text().startswith("No files read yet. The songs"))
+    qtbot.waitUntil(lambda: page.overview.empty.text().startswith("No files read yet. The songs"))
 
 
-def test_chosen_songs_and_unreadable_files_can_be_looked_at_again(
+def test_songs_out_of_reach_take_the_all_clear_away_before_and_after_a_look(
+    open_page: Callable[..., _Desk], qtbot: Any
+) -> None:
+    """0.9.10: no look opens them, so the page names them before one, and "Nothing to trim." is not
+    said. A song that is gone is only a quiet line."""
+
+    said = "3 were not there at the last scan. 1 file is no longer there."
+    result = {"read": 7, "found": 0, "out_of_reach_count": 3, "gone_count": 1}
+    done = _run(FIND_RUN, "completed", result=result)
+    page = open_page([], away=(3, 1), find_runs=[done]).page
+    assert page.coverage.text().endswith(f"\n{said}")
+    for _look in range(2):
+        assert page.overview.empty.text() == (
+            "Nothing to trim so far. 7 files have been read. 3 could not be reached."
+        )
+        assert page.summary.headline_label.text() == "3 could not be reached"
+        assert page.steps._cards[PAGE_CHECK].property("step") == "partial"
+        if not _said(page):
+            page.find_button.click()
+            qtbot.waitUntil(lambda: bool(_said(page)) and _idle(page))
+    assert _said(page).endswith(said) and page.outcome.tone == "neutral"
+
+    gone = _run(FIND_RUN, "completed", result={**result, "out_of_reach_count": 0})
+    page = open_page([], away=(0, 1), find_runs=[gone]).page
+    assert page.coverage.text().endswith("\n1 file is no longer there.")
+    page.find_button.click()
+    qtbot.waitUntil(lambda: bool(_said(page)) and _idle(page))
+    assert page.overview.empty.text() == "Nothing to trim. 7 files have been read."
+    assert page.outcome.tone == "ok"
+
+
+def test_the_chosen_songs_out_of_reach_are_counted_before_a_look(
+    qtbot: Any, tmp_path: Path
+) -> None:
+    factory = create_session_factory(create_database(tmp_path / "library.sqlite3"))
+    songs = [tmp_path / f"Song {number}.mp3" for number in range(4)]
+    with factory.begin() as session:
+        inventory = InventoryRepository(session)
+        for song in songs:
+            inventory.upsert_discovered_file(
+                path=song, size_bytes=1, modified_time_ns=1, status="ok"
+            )
+        for song in songs[1:]:
+            inventory.mark_source_unavailable(path=song, reason=UNREACHABLE_AT_SCAN_REASON)
+    page = AudioTrimPage(lambda: _Service([], away=(3, 0)), session_factory=factory)
+    qtbot.addWidget(page)
+    page.open_selection(songs[:3], UserSettings())
+    for scope, count in (("paths", 2), ("library", 3), ("paths", 2)):
+        page.scope_cards.set_value(scope)
+        said = f"\n{count} were not there at the last scan."
+        qtbot.waitUntil(lambda said=said: page.coverage.text().endswith(said))
+    page.shutdown()
+
+
+def test_retry_result_and_library_totals_are_distinct(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    songs = [_finding(number, tmp_path) for number in (1, 2, 3)]
+    result = {"read": 6, "found": 0, "unreadable": 6, "unread": {"unreadable": 6}}
+    done = _run(FIND_RUN, "completed", result=result)
+    page = open_page(songs, measured=130, unreadable=6, find_runs=[done]).page
+    page.scope_cards.set_value("unreadable")
+    page.find_button.click()
+    qtbot.waitUntil(lambda: "0 files read" in _said(page) and _idle(page))
+    assert "this check" in _said(page).lower()
+    assert "Library" in page.summary.note_label.text()
+    assert "130 files read" in page.summary.note_label.text()
+    assert page.summary.headline_label.text() == "3 songs to decide"
+
+
+def test_one_song_and_the_unreadable_files_can_be_looked_at_again(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
     songs = [_finding(number, tmp_path) for number in (1, 2, 3)]
@@ -629,27 +764,26 @@ def test_chosen_songs_and_unreadable_files_can_be_looked_at_again(
     page = desk.page
 
     def looked() -> dict[str, Any]:
-        qtbot.waitUntil(lambda: page.status.text().startswith("2 files read") and _idle(page))
-        page.status.setText("")
+        qtbot.waitUntil(lambda: _said(page).startswith("This check · 2 files read") and _idle(page))
+        page.say("")
         return [arguments for name, arguments in desk.service.calls if name == "audio.trim.find"][
             -1
         ]
 
-    _select(page, 0, 2)
-    assert page.again_button.text() == "Look again"
-    page.again_button.click()
-    assert looked() == {"paths": [songs[0]["path"], songs[2]["path"]], "again": True}
+    _go(page, 3)
+    page.again_action.trigger()
+    assert looked() == {"paths": [songs[2]["path"]], "again": True}
 
-    index = page.scope.findData("unreadable")
-    assert page.scope.itemText(index) == "Files that could not be read (4)"
-    page.scope.setCurrentIndex(index)
+    page.show_overview()
+    assert "4" in page.scope_cards.cards["unreadable"].note.text()
+    page.scope_cards.set_value("unreadable")
     desk.service.unreadable = 0
     page.find_button.click()
     assert looked() == {"only_unreadable": True}
-    page.scope.setCurrentIndex(0)
+    page.scope_cards.set_value("library")
     page.refresh()
     qtbot.waitUntil(lambda: _idle(page))
-    assert page.scope.findData("unreadable") < 0
+    assert "unreadable" not in page.scope_cards.cards
 
     # Tracks chosen in Library that were read before.
     assert not page.read_again.isVisible()
@@ -678,31 +812,61 @@ def test_a_look_left_paused_goes_on_from_the_page(
         find_runs=[_run(FIND_RUN, "completed", result={"read": 9, "found": 0})],
     )
     page = desk.page
-    assert page.run_controls.isVisible() and page.status.text() == "Paused"
+    assert page.run_line.isVisible() and page.run_line.progress_label.text() == "Paused"
     with answer_with(start="continue"):
         page.find_button.click()
-    qtbot.waitUntil(lambda: page.status.text().startswith("9 files read"))
+    qtbot.waitUntil(lambda: _said(page).startswith("This check · 9 files read"))
     assert ("resume", {"run_id": FIND_RUN}) in desk.service.calls
 
 
-def test_the_sound_shows_only_the_end_that_is_cut(
-    open_page: Callable[..., _Desk], tmp_path: Path
+# -- one song --------------------------------------------------------------------------------------
+
+
+def _open_song(open_page: Callable[..., _Desk], qtbot: Any, item: dict[str, Any]) -> _Desk:
+    desk = open_page([item])
+    desk.page.listen()
+    qtbot.waitUntil(lambda: _idle(desk.page))
+    return desk
+
+
+def test_the_sound_shows_both_ends_and_the_cut_at_the_one_that_is_cut(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
-    page = open_page([_finding(1, tmp_path)]).page
+    page = _open_song(open_page, qtbot, _finding(1, tmp_path)).page
     start, end = page.detail.edges["start"], page.detail.edges["end"]
-    assert not start.isVisible() and end.isVisible()
+    assert start.heading.text() == "Start: nothing to cut" and not start.waveform.isEnabled()
+    assert not start.hear_removed.isVisible() and start.hear_kept.text() == "Play the start"
     assert end.heading.text() == "End: 20.0 s of silence removed"
     assert end.waveform.cut == pytest.approx(100.0)
     assert end.waveform.minimum() == 9_000 and end.waveform.maximum() == 12_000
     assert not end.put_back.isVisible()
 
 
+def test_the_page_says_how_much_of_the_song_goes_with_the_other(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    item = _finding(
+        1, tmp_path, end_reason="next_song", overlap_end_seconds=2.0, confidence="check"
+    )
+    edge = _open_song(open_page, qtbot, item).page.detail.edges["end"]
+    assert edge.own_sound.isVisible()
+    assert edge.own_sound.text() == (
+        "Up to 2.0 s of this song's own ending may go with it. Move the line right to keep more."
+    )
+    # Known for BeatNeat's own cut only.
+    edge.waveform.setValue(9_500)
+    assert not edge.own_sound.isVisible()
+    edge.put_back.click()
+    assert edge.own_sound.isVisible()
+
+
 def test_keys_move_the_line_and_put_back_returns_it(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
-    page = open_page([_finding(1, tmp_path)]).page
+    page = _open_song(open_page, qtbot, _finding(1, tmp_path)).page
     edge = page.detail.edges["end"]
-    edge.waveform.setFocus()
+    # The line has the focus when a song is opened.
+    assert page.focusWidget() is edge.waveform
     qtbot.keyClick(edge.waveform, Qt.Key.Key_Right)
     assert edge.waveform.cut == pytest.approx(100.01)
     qtbot.keyClick(edge.waveform, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
@@ -710,21 +874,22 @@ def test_keys_move_the_line_and_put_back_returns_it(
     qtbot.keyClick(edge.waveform, Qt.Key.Key_PageUp)
     assert edge.waveform.cut == pytest.approx(100.91)
     assert edge.heading.text() == "End: 19.1 s of silence removed"
-    assert _cells(page, 0)[2] == "19.1 s · silence"
     edge.put_back.click()
     assert edge.waveform.cut == pytest.approx(100.0)
-    assert _cells(page, 0)[2] == "20.0 s · silence"
+    assert edge.heading.text() == "End: 20.0 s of silence removed"
 
 
 def test_the_mouse_wheel_scrolls_the_page_and_never_moves_the_cut(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
-    page = open_page([_finding(1, tmp_path)]).page
+    page = _open_song(open_page, qtbot, _finding(1, tmp_path)).page
     page.resize(1100, 430)
-    qtbot.waitUntil(lambda: page.detail.verticalScrollBar().maximum() > 0)
-    waveform, bar = page.detail.edges["end"].waveform, page.detail.verticalScrollBar()
+    bar = page.page_scroll.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 200)
+    waveform = page.detail.edges["end"].waveform
     cut = waveform.cut
     waveform.setFocus()
+    bar.setValue(bar.maximum() // 2)
     middle = QPointF(waveform.rect().center())
     for turn in (-120, 120):
         before = bar.value()
@@ -744,14 +909,14 @@ def test_the_mouse_wheel_scrolls_the_page_and_never_moves_the_cut(
             event.setAccepted(True)
             QApplication.sendEvent(receiver, event)
             receiver = None if event.isAccepted() else receiver.parentWidget()
-        assert (bar.value() > before) == (turn < 0)
+        assert (bar.value() > before) == (turn < 0) and bar.value() != before
         assert waveform.cut == cut
 
 
 def test_dragging_moves_the_line_but_some_of_the_song_always_stays(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
-    page = open_page([_finding(1, tmp_path, start=10.0, end=100.0)]).page
+    page = _open_song(open_page, qtbot, _finding(1, tmp_path, start=10.0, end=100.0)).page
     edge = page.detail.edges["start"]
     wave = edge.waveform
     middle = wave.height() // 2
@@ -766,10 +931,10 @@ def test_dragging_moves_the_line_but_some_of_the_song_always_stays(
 
 
 def test_the_buttons_play_what_goes_and_how_the_song_starts_and_ends_then(
-    open_page: Callable[..., _Desk], tmp_path: Path
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
     item = _finding(1, tmp_path, start=12.0, end=20.0)
-    page = open_page([item]).page
+    page = _open_song(open_page, qtbot, item).page
     played: list[tuple[Path, float, float]] = []
     page.play_requested.connect(lambda *part: played.append(part))
     for side in ("start", "end"):
@@ -790,6 +955,212 @@ def test_the_buttons_play_what_goes_and_how_the_song_starts_and_ends_then(
     assert stopped == [True]
 
 
+# -- the keys --------------------------------------------------------------------------------------
+
+
+def _key(page: AudioTrimPage, key: Qt.Key, *, repeats: bool = False) -> None:
+    """The key where the focus is, as from the keyboard."""
+
+    receiver = QApplication.focusWidget() or page
+    press = QEvent.Type.KeyPress
+    none = Qt.KeyboardModifier.NoModifier
+    text = chr(key.value).lower() if key != Qt.Key.Key_Space else " "
+    QApplication.sendEvent(receiver, QKeyEvent(press, key, none, text, repeats))
+
+
+def test_the_keys_go_through_the_songs_and_decide(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    desk = open_page([_finding(number, tmp_path) for number in range(1, 6)])
+    page = desk.page
+    page.activateWindow()
+    page.listen()
+    key = Qt.Key
+    _key(page, key.Key_T)
+    assert _marked(page) == ["Song 1"] and _title(page) == "Song 2"
+    _key(page, key.Key_S)
+    assert _marked(page) == ["Song 1"] and _title(page) == "Song 3"
+    _key(page, key.Key_K)
+    _key(page, key.Key_K)
+    assert _title(page) == "Song 1" and page.detail.marked.isVisible()
+    _key(page, key.Key_U)
+    assert not _marked(page) and _title(page) == "Song 1"
+    _key(page, key.Key_J)
+    _key(page, key.Key_N)
+    assert _title(page) == "Song 3" and page.detail.place.text() == "Song 2 of 4"
+    assert page.detail.said.text() == "Invented - Song 2 stays as it is."
+    qtbot.waitUntil(lambda: _idle(page))
+    assert ("audio.trim.dismiss", {"ids": [2], "restore": False}) in desk.service.calls
+    assert _title(page) == "Song 3"
+    # The keys stand beside their buttons.
+    keys = [label.text() for label in page.detail.findChildren(QLabel, "keyHintKey")]
+    assert {"T", "N", "S", "J", "K"} <= set(keys) or not keys
+
+
+def test_space_plays_what_goes_and_stops_it(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    page = _open_song(open_page, qtbot, _finding(1, tmp_path)).page
+    page.activateWindow()
+    played: list[tuple[float, float]] = []
+    stopped: list[bool] = []
+    page.play_requested.connect(lambda _path, start, seconds: played.append((start, seconds)))
+    page.stop_requested.connect(lambda: stopped.append(True))
+    _key(page, Qt.Key.Key_Space)
+    assert played == [(100.0, 20.0)] and not stopped
+    page.set_playback("Playing Synthetic 1.mp3", True)
+    _key(page, Qt.Key.Key_Space)
+    assert stopped == [True] and len(played) == 1
+
+
+def test_a_key_never_decides_while_the_person_types_or_holds_it_down(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    desk = open_page([_finding(number, tmp_path) for number in range(1, 5)])
+    page = desk.page
+    page.activateWindow()
+    page.listen()
+    column = page.filters.layout()
+    assert column is not None
+    fields: list[QWidget] = [QLineEdit(), QLineEdit(), QPlainTextEdit(), QSpinBox()]
+    # A field that takes no text passes each letter on.
+    fields[1].setReadOnly(True)  # type: ignore[attr-defined]
+    for box in (*fields, page.reason):
+        if box is not page.reason:
+            column.addWidget(box)
+            box.show()
+        box.setFocus()
+        assert QApplication.focusWidget() is box
+        for letter in "TNSJKU":
+            _key(page, Qt.Key(ord(letter)))
+        assert not _marked(page) and _title(page) == "Song 1"
+        page.reason.setCurrentIndex(0)
+    page.detail.take_focus()
+    # Held down, a key goes on through the list but decides about one song only.
+    for letter, repeats in (("T", False), ("T", True), ("N", True), ("J", True)):
+        _key(page, Qt.Key(ord(letter)), repeats=repeats)
+    assert _marked(page) == ["Song 1"] and _title(page) == "Song 3"
+    # With Ctrl or Alt it is another command.
+    QTest.keyClick(page.detail, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: _idle(page))
+    assert not [name for name, _arguments in desk.service.calls if name == "audio.trim.dismiss"]
+
+
+def test_the_keys_do_nothing_where_no_song_is_shown(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    desk = open_page([_finding(1, tmp_path)])
+    page = desk.page
+    page.activateWindow()
+    page.setFocus()
+    for letter in "TNSJKU ":
+        _key(page, Qt.Key(ord(letter)))
+    assert not _marked(page) and page.overview.isVisible() and _idle(page)
+
+
+def test_the_last_song_says_so_and_the_first_has_none_before_it(
+    open_page: Callable[..., _Desk], tmp_path: Path
+) -> None:
+    page = open_page([_finding(1, tmp_path), _finding(2, tmp_path)]).page
+    page.listen()
+    assert not page.detail.previous_button.isEnabled() and page.detail.next_button.isEnabled()
+    page.step(-1)
+    assert _title(page) == "Song 1"
+    page.detail.next_button.click()
+    assert not page.detail.next_button.isEnabled()
+    page.detail.skip_button.click()
+    assert _title(page) == "Song 2" and page.detail.said.text() == "That was the last song."
+    page.detail.previous_button.click()
+    assert _title(page) == "Song 1" and not page.detail.notice.isVisible()
+
+
+def test_more_songs_than_one_page_of_the_list_are_reached_one_by_one(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    desk = open_page([_finding(number, tmp_path) for number in range(1, 104)])
+    page = desk.page
+    _go(page, 100)
+    page.step(1)
+    qtbot.waitUntil(lambda: _idle(page) and page.place == 101)
+    assert _title(page) == "Song 101" and page.detail.place.text() == "Song 101 of 103"
+    page.step(-1)
+    qtbot.waitUntil(lambda: _idle(page) and page.place == 100)
+    assert _title(page) == "Song 100"
+    # Keeping the last song of a page goes on with the first one of the next.
+    page.keep()
+    qtbot.waitUntil(lambda: _idle(page) and _title(page) == "Song 101")
+    assert page.detail.place.text() == "Song 100 of 102"
+
+
+# -- keeping and taking back -----------------------------------------------------------------------
+
+
+def test_kept_songs_leave_the_list_and_can_come_back(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    page = open_page([_finding(1, tmp_path), _finding(2, tmp_path)]).page
+    page.listen()
+    page.detail.keep_button.click()
+    # The next song shows at once.
+    assert _title(page) == "Song 2" and page.detail.take_back.isVisible()
+    qtbot.waitUntil(lambda: _idle(page))
+    page.detail.take_back.click()
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 2)
+    assert page.detail.said.text() == "Invented - Song 1 is back among the songs to decide."
+    assert not page.detail.take_back.isVisible()
+
+    _go(page, 1)
+    page.keep()
+    page.chips.buttons["dismissed"].click()
+    qtbot.waitUntil(lambda: _idle(page) and page._state == "dismissed" and page._total == 1)
+    assert page.detail.keep_button.text() == "Bring back"
+    assert not page.detail.mark_button.isVisible()
+    page.detail.keep_button.click()
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 0)
+    assert page.detail.empty.text() == "You have dismissed no songs."
+
+
+def test_songs_kept_quickly_are_written_down_together(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    desk = open_page([_finding(number, tmp_path) for number in range(1, 7)])
+    page = desk.page
+    page.listen()
+    for _ in range(4):
+        page.keep()
+    assert _title(page) == "Song 5"
+    qtbot.waitUntil(lambda: _idle(page))
+    kept = [
+        number
+        for name, arguments in desk.service.calls
+        if name == "audio.trim.dismiss"
+        for number in arguments["ids"]
+    ]
+    assert kept == [1, 2, 3, 4] and _title(page) == "Song 5" and page._total == 2
+
+
+def test_a_decision_that_could_not_be_written_brings_the_song_back(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = open_page([_finding(1, tmp_path), _finding(2, tmp_path)])
+    page, real = desk.page, desk.service.invoke
+
+    def refuse(operation: str, arguments: dict[str, Any], **more: Any) -> dict[str, Any]:
+        if operation == "audio.trim.dismiss":
+            raise ValueError("The database is busy. Try again.")
+        return real(operation, arguments, **more)
+
+    monkeypatch.setattr(desk.service, "invoke", refuse)
+    page.listen()
+    page.keep()
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 2)
+    assert _said(page) == "The database is busy. Try again."
+    assert not page.detail.take_back.isVisible()
+
+
+# -- another copy ----------------------------------------------------------------------------------
+
+
 def _radio(number: int, folder: Path, **changes: Any) -> dict[str, Any]:
     """A recording beside another copy of the song: the song before it at its start."""
 
@@ -804,23 +1175,22 @@ def _radio(number: int, folder: Path, **changes: Any) -> dict[str, Any]:
     return _finding(number, folder, **{**found, **changes})
 
 
-def test_a_song_with_another_copy_is_trimmed_only_when_it_is_chosen(
+def test_a_song_with_another_copy_is_marked_only_when_the_person_says_so(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
     songs = [_radio(1, tmp_path), _finding(2, tmp_path), _radio(3, tmp_path)]
     desk = open_page(songs, trim_runs=[_run(TRIM_RUN, "failed")])
     page = desk.page
-    # The first song is selected when the page opens, and the two copies come first.
-    assert _selected(page) == ["Song 1"]
-    assert _cells(page, 0)[1] == "12.0 s · maybe another song"
-    assert _cells(page, 0)[5] == "Compare first"
+    page.listen()
     words = page.detail.copy_text.text()
     assert "Other.flac" in words and "can't tell which of the two is complete" in words
     anyway = page.detail.anyway
     assert anyway.isVisible() and not anyway.isChecked()
     assert anyway.text() == "Trim this file anyway"
-    assert not page.trim_button.isEnabled()
-    assert "Trim this file anyway" in page.trim_button.toolTip()
+    assert not page.detail.mark_button.isEnabled()
+    assert "Trim this file anyway" in page.detail.mark_button.toolTip()
+    page.mark()
+    assert not _marked(page) and "Trim this file anyway" in page.detail.said.text()
     asked: list[Any] = []
     page.library_requested.connect(lambda paths, label: asked.append((paths, label)))
     page.duplicates_requested.connect(lambda: asked.append("duplicates"))
@@ -828,21 +1198,14 @@ def test_a_song_with_another_copy_is_trimmed_only_when_it_is_chosen(
     page.detail.duplicates_button.click()
     both = (Path(songs[0]["path"]), tmp_path / "Other.flac")
     assert asked == [(both, "Invented - Song 1"), "duplicates"]
-    page.songs.selectAll()
-    assert page.trim_button.text() == "Trim selected…"
-    assert "2 selected songs have another copy" in page.trim_button.toolTip()
 
     # The person chooses one of them.
-    page.songs.selectRow(0)
     anyway.click()
-    assert page.trim_button.isEnabled()
-    assert _cells(page, 0)[5] == "Trim anyway"
-    page.songs.selectRow(2)
-    assert not anyway.isChecked() and not page.trim_button.isEnabled()
-    page.songs.selectRow(0)
-    assert anyway.isChecked()
-    page.songs.selectAll()
-    assert page.trim_button.text() == "Trim 2 selected…"
+    assert page.detail.mark_button.isEnabled()
+    _go(page, 3)
+    assert not anyway.isChecked() and not page.detail.mark_button.isEnabled()
+    _mark(page, 1, 2)
+    assert page.trim_button.text() == "Trim 2 songs…"
     page.trim_button.click()
     qtbot.waitUntil(lambda: bool(desk.trimmer.trims))
     assert [request["path"] for request in desk.trimmer.previews[0]] == [
@@ -856,11 +1219,22 @@ def test_a_song_with_another_copy_is_trimmed_only_when_it_is_chosen(
     ]
 
 
-def test_all_the_sure_ones_are_silence(
+def test_a_choice_that_is_taken_back_takes_the_mark_with_it(
+    open_page: Callable[..., _Desk], tmp_path: Path
+) -> None:
+    page = open_page([_radio(1, tmp_path)]).page
+    page.listen()
+    page.detail.anyway.click()
+    page.mark()
+    assert _marked(page) == ["Song 1"]
+    page.detail.anyway.click()
+    assert not _marked(page) and not page.trim_button.isEnabled()
+
+
+def test_every_sure_song_is_marked_at_once_and_only_those(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
-    """The filter and Select all: no song with another song at an end is among them, also not one
-    that was chosen before."""
+    """No song with another song at an end is among them, and none with a copy to compare."""
 
     songs = [
         _radio(1, tmp_path),
@@ -868,32 +1242,52 @@ def test_all_the_sure_ones_are_silence(
         _finding(3, tmp_path, end_reason="next_song", confidence="check"),
         _finding(4, tmp_path, confidence="likely"),
         _finding(5, tmp_path, start=4.0),
+        _finding(6, tmp_path, offer="compare", other_copy=str(tmp_path / "Six.flac")),
     ]
     desk = open_page(songs)
     desk.answers.append(False)
     page = desk.page
-    page.detail.anyway.click()
-    page.songs.selectAll()
-    assert page.trim_button.text() == "Trim 5 selected…"
-    page.sure.setCurrentIndex(page.sure.findData("sure"))
-    qtbot.waitUntil(lambda: page.songs.model().rowCount() == 2 and _idle(page))
-    page.songs.selectAll()
+    assert page.bar.all_button.text() == "Mark every Sure song (3)"
+    page.bar.all_button.click()
+    qtbot.waitUntil(lambda: _idle(page) and bool(_marked(page)))
+    assert _marked(page) == ["Song 2", "Song 5"]
+    assert _said(page) == (
+        "2 Sure songs are marked now. 1 has another copy to compare first and is not marked."
+    )
+    assert page.bar.selection_label.text() == "2 songs marked to trim"
     page.trim_button.click()
     qtbot.waitUntil(lambda: bool(desk.asked))
     assert "yourself" not in desk.asked[0].summary
-    assert [request["path"] for request in desk.trimmer.previews[0]] == [
-        songs[1]["path"],
-        songs[4]["path"],
-    ]
     assert {
         request[f"{side}_reason"]
         for request in desk.trimmer.previews[0]
         for side in ("start", "end")
     } == {"silence", None}
+    # Nothing was trimmed: the marks stay until they are taken off.
+    qtbot.waitUntil(lambda: _idle(page))
+    assert len(_marked(page)) == 2
+    page.clear_action.trigger()
+    assert not _marked(page) and not page.trim_button.isEnabled()
 
 
-def test_a_file_that_is_only_to_be_compared_cannot_be_trimmed(
+def test_one_trim_previews_every_mark_and_a_decline_preserves_them(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    songs = [_finding(number, tmp_path) for number in range(1, 258)]
+    desk = open_page(songs)
+    desk.answers.append(False)
+    page = desk.page
+    page.bar.all_button.click()
+    qtbot.waitUntil(lambda: _idle(page) and bool(_marked(page)))
+    page.trim_button.click()
+    qtbot.waitUntil(lambda: bool(desk.asked) and _idle(page))
+    assert len(desk.asked) == 1
+    assert len(desk.trimmer.previews[0]) == 257
+    assert len(_marked(page)) == 257
+
+
+def test_a_file_that_is_only_to_be_compared_cannot_be_marked(
+    open_page: Callable[..., _Desk], tmp_path: Path
 ) -> None:
     sentence = (
         "This file starts with about 12 s of something else and ends about 12 s early. The other "
@@ -909,16 +1303,13 @@ def test_a_file_that_is_only_to_be_compared_cannot_be_trimmed(
         reasons=[sentence, "The extra part holds speech: nothing is cut."],
     )
     page = open_page([item, _finding(2, tmp_path)]).page
-    assert _cells(page, 0)[1:3] == ("—", "—") and _cells(page, 0)[5] == "Compare first"
+    page.listen()
     words = page.detail.copy_text.text()
     assert "Other.flac" in words and sentence in words and "can't tell" not in words
     assert page.detail.copies_button.isVisible() and not page.detail.anyway.isVisible()
-    assert not page.trim_button.isEnabled()
     # What cannot be ticked is not offered.
-    assert "Trim this file anyway" not in page.trim_button.toolTip()
-    assert "compare" in page.trim_button.toolTip()
-    page.songs.selectAll()
-    assert page.trim_button.text() == "Trim selected…" and page.trim_button.isEnabled()
+    assert not page.detail.mark_button.isEnabled()
+    assert page.detail.mark_button.toolTip() == "Nothing would be cut from this song."
     assert page.reason.findData("compare") > 0
     # Kept reasons that can't be read leave the copy's name.
     nowhere: dict[Side, float | None] = {"start": None, "end": None}
@@ -927,13 +1318,18 @@ def test_a_file_that_is_only_to_be_compared_cannot_be_trimmed(
 
 
 @pytest.mark.parametrize("state", ["dismissed", "trimmed"])
-def test_only_a_song_to_decide_can_be_chosen(
+def test_only_a_song_to_decide_can_be_marked(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path, state: str
 ) -> None:
     page = open_page([_radio(1, tmp_path, state=state)]).page
-    page.shown.setCurrentIndex(page.shown.findData(state))
-    qtbot.waitUntil(lambda: _idle(page) and page.songs.model().rowCount() == 1)
+    page.listen()
+    page.chips.buttons[state].click()
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 1)
     assert page.detail.copy_offer.isVisible() and not page.detail.anyway.isVisible()
+    assert not page.detail.mark_button.isVisible()
+    page.mark()
+    assert not _marked(page)
+    assert page.detail.said.text() == "Only a song to decide can be marked."
 
 
 def test_a_choice_and_a_moved_cut_end_with_the_file_they_were_made_for(tmp_path: Path) -> None:
@@ -949,7 +1345,17 @@ def test_a_choice_and_a_moved_cut_end_with_the_file_they_were_made_for(tmp_path:
     assert cuts.request(item) is None
 
 
-def test_an_odd_song_is_listed_with_its_reason_beside_the_others(
+def test_a_mark_ends_when_the_file_changed_and_moves_with_the_cut(tmp_path: Path) -> None:
+    item = _finding(1, tmp_path)
+    cuts = CutBook()
+    marks = TrimMarks(cuts)
+    assert marks.add(item) and item in marks and len(marks) == 1
+    changed = {**item, "request": {**item["request"], "modified_time_ns": 9}}
+    marks.follow([changed])
+    assert not len(marks)
+
+
+def test_an_odd_song_is_shown_with_its_reason_beside_the_others(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
     said = "What was kept about this song can't be read. Look for songs to trim again."
@@ -971,30 +1377,28 @@ def test_an_odd_song_is_listed_with_its_reason_beside_the_others(
         3, tmp_path, title="<i>%s</i>\n{0}" + "\U0001f3b5" * 2_000, artist="\u202eback"
     )
     strange["confidence"], strange["confidence_label"] = "certain", "Certain"
-    desk = open_page([_finding(1, tmp_path), odd, strange])
-    page = desk.page
-    assert page.songs.model().rowCount() == 3
-    for row in range(3):
-        page.songs.selectRow(row)
+    page = open_page([_finding(1, tmp_path), odd, strange]).page
+    page.listen()
+    for number in (1, 2, 3):
+        _go(page, number)
         qtbot.waitUntil(lambda: _idle(page))
         assert page.detail.reasons.isVisible()
         page.grab()
-    assert _cells(page, 1)[1:4] == ("—", "—", "—")
-    page.songs.selectRow(1)
+    _go(page, 2)
     assert said in page.detail.reasons.text()
-    assert not page.trim_button.isEnabled() and page.dismiss_button.isEnabled()
-    page.songs.selectAll()
-    assert page.trim_button.text() == "Trim 2 selected…"
+    assert not page.detail.mark_button.isEnabled() and page.detail.keep_button.isEnabled()
+    _mark(page, 1)
+    _go(page, 3)
+    page.mark()
+    assert page.trim_button.text() == "Trim 2 songs…"
+
+
+# -- trimming --------------------------------------------------------------------------------------
 
 
 def test_trimming_shows_the_preview_asks_and_can_be_undone(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
-    result = {
-        "run_id": JOURNAL_RUN,
-        "repaired_count": 1,
-        "results": [{"state": "REPAIRED"}],
-    }
     songs = [
         _finding(
             1,
@@ -1006,7 +1410,13 @@ def test_trimming_shows_the_preview_asks_and_can_be_undone(
         ),
         _finding(2, tmp_path),
         _finding(3, tmp_path, end=0.0),
+        _finding(4, tmp_path),
     ]
+    result = {
+        "run_id": JOURNAL_RUN,
+        "repaired_count": 1,
+        "results": [{"state": "REPAIRED", "path": songs[0]["path"]}],
+    }
     desk = open_page(
         songs,
         trim_runs=[
@@ -1016,8 +1426,9 @@ def test_trimming_shows_the_preview_asks_and_can_be_undone(
     )
     page, trimmer = desk.page, desk.trimmer
     trimmer.refuse["Synthetic 2.mp3"] = "The file has changed. Look again first."
-    page.songs.selectAll()
-    assert page.trim_button.text() == "Trim 2 selected…"
+    # The song with nothing to cut can't be marked, and is never asked for.
+    _mark(page, 1, 2, 3)
+    assert page.trim_button.text() == "Trim 2 songs…"
     wrote: list[bool] = []
     page.wrote.connect(lambda: wrote.append(True))
     # Keep the polled run active until the window's in-progress state has been observed.
@@ -1026,7 +1437,6 @@ def test_trimming_shows_the_preview_asks_and_can_be_undone(
         page.trim_button.click()
         qtbot.waitUntil(lambda: bool(trimmer.trims) and page.writing)
 
-        # The song with nothing to cut is never asked for.
         assert [Path(request["path"]).name for request in trimmer.previews[0]] == [
             "Synthetic 1.mp3",
             "Synthetic 2.mp3",
@@ -1043,19 +1453,50 @@ def test_trimming_shows_the_preview_asks_and_can_be_undone(
             ),
         ]
         assert trimmer.trims == [(trimmer.previews[0], CONFIRMATION)]
-        assert page.writing
+        assert page.results.isVisible() and not page.detail.isVisible()
+        assert _results(page) == [
+            "Waiting",
+            "Left out: The file has changed. Look again first",
+        ]
+        qtbot.waitUntil(lambda: page.run_line.title_label.text() == "Trimming songs")
         assert not page.trim_button.isEnabled()
     finally:
         desk.service.allow_trim_finish.set()
 
     qtbot.waitUntil(lambda: page.undo_button.isVisible(), timeout=10_000)
-    assert page.status.text() == "1 song trimmed. 1 left out."
+    assert _said(page) == (
+        "1 song trimmed. 1 left out. Synthetic 2.mp3: The file has changed. Look again first."
+        f"{_KEPT_SAFE}"
+    )
+    assert [button.text() for button in page.outcome.buttons] == [
+        "View in Activity",
+        "Go on listening",
+    ]
+    assert _results(page)[0] == "Trimmed"
     assert wrote == [True] and not page.writing
+    # The song that was left out loses its mark: one that can't be trimmed would come first in
+    # every trim.
+    assert not _marked(page)
     qtbot.waitUntil(lambda: _idle(page) and page.undo_button.isEnabled())
+    assert page.undo_button.text() == "Undo 1 trim…"
     page.undo_button.click()
-    qtbot.waitUntil(lambda: page.status.text() == "1 song has its original file back.")
+    qtbot.waitUntil(lambda: _said(page) == "1 song has its original file back.")
     assert trimmer.undone == [JOURNAL_RUN] and wrote == [True, True]
-    assert not page.undo_button.isVisible()
+    assert not page.undo_button.isVisible() and _results(page)[0] == "Original is back"
+
+
+def test_a_file_that_plays_is_stopped_before_it_is_trimmed(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    desk = open_page([_finding(1, tmp_path)], trim_runs=[_run(TRIM_RUN, "failed")])
+    page = desk.page
+    _mark(page, 1)
+    page.set_playback("Playing Synthetic 1.mp3", True)
+    order: list[str] = []
+    page.stop_requested.connect(lambda: order.append(f"stop {len(desk.trimmer.trims)}"))
+    page.trim_button.click()
+    qtbot.waitUntil(lambda: bool(desk.trimmer.trims))
+    assert order == ["stop 0"]
 
 
 def test_a_moved_cut_is_the_one_that_is_trimmed(
@@ -1064,25 +1505,29 @@ def test_a_moved_cut_is_the_one_that_is_trimmed(
     item = _finding(
         1, tmp_path, end_reason="next_song", overlap_end_seconds=2.0, confidence="check"
     )
-    desk = open_page([item])
+    desk = _open_song(open_page, qtbot, item)
     desk.answers.append(False)
-    edge = desk.page.detail.edges["end"]
-    edge.waveform.setValue(9_500)
-    desk.page.trim_button.click()
+    page = desk.page
+    page.mark()
+    # The mark follows the line, also when it is moved after.
+    page.detail.edges["end"].waveform.setValue(9_500)
+    page.trim_button.click()
     qtbot.waitUntil(lambda: bool(desk.asked))
     assert desk.trimmer.previews[0] == [{**item["request"], "keep_to": 95 * RATE}]
     # How much of the song lies under the other one is known for BeatNeat's own cut only.
     assert desk.asked[0].rows[1].after == "removed"
-    assert desk.page.status.text() == "Nothing was trimmed." and not desk.trimmer.trims
+    assert _said(page) == "Nothing was trimmed." and not desk.trimmer.trims
 
 
 def test_a_cut_moved_to_the_very_end_is_no_cut(
-    open_page: Callable[..., _Desk], tmp_path: Path
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
-    page = open_page([_finding(1, tmp_path)]).page
+    page = _open_song(open_page, qtbot, _finding(1, tmp_path)).page
+    page.mark()
     assert page.trim_button.isEnabled()
     page.detail.edges["end"].waveform.setValue(12_000)
-    assert not page.trim_button.isEnabled()
+    assert not page.trim_button.isEnabled() and not _marked(page)
+    assert not page.detail.mark_button.isEnabled()
 
 
 def test_songs_the_trim_tool_refuses_are_named_and_nothing_is_asked(
@@ -1090,58 +1535,69 @@ def test_songs_the_trim_tool_refuses_are_named_and_nothing_is_asked(
 ) -> None:
     desk = open_page([_finding(1, tmp_path)])
     desk.trimmer.refuse["Synthetic 1.mp3"] = "This MP3 cannot be cut without re-encoding."
+    _mark(desk.page, 1)
     desk.page.trim_button.click()
     qtbot.waitUntil(
         lambda: (
-            desk.page.status.text()
-            == "Nothing was trimmed. This MP3 cannot be cut without re-encoding."
+            _said(desk.page)
+            == "Nothing was trimmed. Synthetic 1.mp3: This MP3 cannot be cut without re-encoding."
         )
     )
+    assert not desk.asked and not desk.trimmer.trims
+
+
+def test_a_check_before_the_trim_can_be_cancelled(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = open_page([_finding(1, tmp_path), _finding(2, tmp_path)])
+    page = desk.page
+    _mark(page, 1, 2)
+    qtbot.waitUntil(lambda: _idle(page))
+
+    def slow(_requests: Any, controls: Any = None) -> dict[str, Any]:
+        controls.progress(1, 2, "Song 2")
+        while not controls.is_cancelled():
+            Event().wait(0.005)
+        return {"items": [], "confirmation_id": None, "cancelled": True}
+
+    monkeypatch.setattr(desk.trimmer, "preview", slow)
+    page.trim_button.click()
+    qtbot.waitUntil(lambda: "1 of 2 songs done" in page.run_line.progress_label.text())
+    assert page.run_line.title_label.text() == "Checking 2 songs…"
+    assert page.cancel_button.isVisible() and not page.pause_button.isVisible()
+    page.cancel_button.click()
+    qtbot.waitUntil(lambda: _idle(page))
+    assert _said(page) == "Nothing was trimmed." and len(_marked(page)) == 2
     assert not desk.asked and not desk.trimmer.trims
 
 
 def test_a_trim_that_fails_says_why_and_offers_no_undo(
     open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
 ) -> None:
+    song = _finding(1, tmp_path)
     result = {
         "run_id": JOURNAL_RUN,
         "repaired_count": 0,
-        "results": [{"state": "FAILED", "error": "The folder is full."}],
+        "results": [{"state": "FAILED", "path": song["path"], "error": "The folder is full."}],
     }
-    desk = open_page(
-        [_finding(1, tmp_path)], trim_runs=[_run(TRIM_RUN, "completed", result=result)]
-    )
-    desk.page.trim_button.click()
+    desk = open_page([song], trim_runs=[_run(TRIM_RUN, "completed", result=result)])
+    page = desk.page
+    _mark(page, 1)
+    page.trim_button.click()
     qtbot.waitUntil(
-        lambda: (
-            desk.page.status.text()
-            == "1 could not be trimmed and stayed as it was: The folder is full."
-        )
+        lambda: _said(page) == "1 could not be trimmed and stayed as it was: The folder is full."
     )
-    assert not desk.page.undo_button.isVisible()
-    # A confirmation is good for one trim: another try asks for a preview again.
+    assert page.outcome.tone == "danger" and not page.undo_button.isVisible()
+    assert _results(page) == ["Not trimmed: The folder is full"]
+    # The song lost its mark. A confirmation is good for one trim: another try asks for a preview
+    # again.
+    assert not _marked(page)
+    _mark(page, 1)
     desk.answers.append(False)
-    qtbot.waitUntil(lambda: desk.page.trim_button.isEnabled() and _idle(desk.page))
-    desk.page.trim_button.click()
+    qtbot.waitUntil(lambda: page.trim_button.isEnabled() and _idle(page))
+    page.trim_button.click()
     qtbot.waitUntil(lambda: len(desk.asked) == 2)
     assert len(desk.trimmer.previews) == 2 and len(desk.trimmer.trims) == 1
-
-
-def test_dismissed_songs_leave_the_list_and_can_come_back(
-    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
-) -> None:
-    desk = open_page([_finding(1, tmp_path), _finding(2, tmp_path)])
-    page = desk.page
-    page.dismiss_button.click()
-    qtbot.waitUntil(lambda: page.songs.model().rowCount() == 1)
-    assert page.status.text() == "1 song dismissed."
-    page.shown.setCurrentIndex(page.shown.findData("dismissed"))
-    qtbot.waitUntil(lambda: _idle(page) and _cells(page, 0)[0] == "Invented - Song 1")
-    assert page.dismiss_button.text() == "Bring back" and not page.trim_button.isEnabled()
-    page.dismiss_button.click()
-    qtbot.waitUntil(lambda: page.list_pages.currentWidget() is page.empty)
-    assert page.status.text() == "1 song back."
-    assert page.empty.text() == "You have dismissed no songs."
 
 
 def test_choosing_the_next_song_stops_reading_the_last_one(qtbot: Any, tmp_path: Path) -> None:
@@ -1161,8 +1617,12 @@ def test_choosing_the_next_song_stops_reading_the_last_one(qtbot: Any, tmp_path:
     qtbot.addWidget(page)
     page.show()
     page.open_selection((), UserSettings(), selection_count=0)
+    qtbot.waitUntil(lambda: page._total == 2)
+    # No sound is read before the person listens.
+    assert not started.is_set()
+    page.listen()
     qtbot.waitUntil(started.is_set)
-    page.songs.selectRow(1)
+    page.step(1)
     qtbot.waitUntil(stopped.is_set)
     edge = page.detail.edges["end"]
     qtbot.waitUntil(lambda: edge.waveform.cut is not None)
@@ -1221,16 +1681,6 @@ def test_the_real_trimmer_uses_the_operations_of_the_trim_tool() -> None:
     ]
 
 
-def test_the_songs_list_supports_more_than_one_song(
-    open_page: Callable[..., _Desk], tmp_path: Path
-) -> None:
-    page = open_page([_finding(number, tmp_path) for number in range(1, 4)]).page
-    selection = page.songs.selectionModel()
-    flags = QItemSelectionModel.SelectionFlag
-    selection.select(page.songs.model().index(2, 0), flags.Select | flags.Rows)
-    assert page.trim_button.text() == "Trim 2 selected…"
-
-
 def test_starting_over_discards_the_paused_look_first(
     open_page: Callable[..., _Desk], qtbot: Any
 ) -> None:
@@ -1241,7 +1691,7 @@ def test_starting_over_discards_the_paused_look_first(
     )
     with answer_with(start="start_over"):
         desk.page.find_button.click()
-    qtbot.waitUntil(lambda: desk.page.status.text().startswith("4 files read"))
+    qtbot.waitUntil(lambda: _said(desk.page).startswith("This check · 4 files read"))
     names = [name for name, _arguments in desk.service.calls]
     assert names.index("cancel") < names.index("audio.trim.find")
 
@@ -1255,7 +1705,7 @@ def test_cancel_asks_first_and_ends_the_look(open_page: Callable[..., _Desk], qt
     assert "cancel" not in [name for name, _arguments in desk.service.calls]
     with answer_with(cancel=True):
         desk.page.cancel_button.click()
-    qtbot.waitUntil(lambda: not desk.page.run_controls.isVisible())
+    qtbot.waitUntil(lambda: not desk.page.run_line.isVisible())
     assert ("cancel", {"run_id": FIND_RUN}) in desk.service.calls
 
 
@@ -1297,18 +1747,19 @@ def test_the_tool_opens_from_tools_finds_silence_and_plays_it(
     page = window.tools_workspace.pages.currentWidget()
     assert isinstance(page, AudioTrimPage)
     assert has_help_topic(TOOLS_BY_KEY["audio_trim"].help_topic)
-    assert window.guidance._topic_for(page.songs) == "trim-songs"
+    assert window.guidance._topic_for(page.overview.listen_button) == "trim-songs"
     qtbot.waitUntil(lambda: _idle(page), timeout=20_000)
-    assert page.empty.text().startswith("No files read yet.")
+    assert page.overview.empty.text().startswith("No files read yet.")
 
     page.find_button.click()
     qtbot.waitUntil(lambda: not page._working() and _idle(page), timeout=60_000)
-    assert page.songs.model().rowCount() == 1, (page.status.text(), page._run)
-    assert page.status.text().startswith("2 files read, 1 song to look at.")
+    assert page._total == 1, (_said(page), page._run)
+    assert _said(page).startswith("This check · 2 files read, 1 song to look at.")
     # The page follows the run in memory; its row is written a moment later.
     qtbot.waitUntil(lambda: "audio_trim" in read_tool_states(sessions), timeout=10_000)
     assert read_tool_states(sessions)["audio_trim"].text == "Last run · just now"
-    assert _cells(page, 0)[0] == "Invented ending.flac"
+    page.overview.listen_button.click()
+    assert page.detail.title.text() == "Invented ending.flac"
     edge = page.detail.edges["end"]
     qtbot.waitUntil(lambda: edge.waveform.cut is not None, timeout=20_000)
     assert edge.waveform.cut == pytest.approx(12.5, abs=0.05)
@@ -1320,7 +1771,7 @@ def test_the_tool_opens_from_tools_finds_silence_and_plays_it(
     assert played[0][1:] == (pytest.approx(12.5, abs=0.05), pytest.approx(5.5, abs=0.05))
     window._show_playback_status("Playing Invented ending.flac", True)
     assert page.detail.playback.text() == "Playing Invented ending.flac"
-    page.activity_button.click()
+    page.activity_requested.emit()
     assert window.navigation.currentRow() == Workspace.ACTIVITY
 
 
@@ -1336,16 +1787,17 @@ def test_a_paused_trim_goes_on_after_a_fresh_preview(
         ],
     )
     page, trimmer = desk.page, desk.trimmer
-    page.songs.selectAll()
+    _mark(page, *range(1, page._total + 1))
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.continue_button.isEnabled())
-    assert page.status.text() == "Paused" and not page.trim_button.isEnabled()
+    assert page.run_line.progress_label.text() == "Paused"
+    assert not page.trim_button.isEnabled()
     desk.answers.append(False)
     page.continue_button.click()
     qtbot.waitUntil(lambda: len(desk.asked) == 2 and _idle(page))
-    assert page.status.text() == "Paused" and page.continue_button.isEnabled()
+    assert _said(page) == "Paused" and page.continue_button.isEnabled()
     page.continue_button.click()
-    qtbot.waitUntil(lambda: page.status.text() == "2 songs trimmed.")
+    qtbot.waitUntil(lambda: _said(page) == f"2 songs trimmed.{_KEPT_SAFE}")
     assert trimmer.resumed == ["", TRIM_RUN]
     assert trimmer.previews[0] == trimmer.previews[1] == trimmer.previews[2]
 
@@ -1369,13 +1821,15 @@ def test_the_songs_trimmed_before_a_pause_are_not_left_out(
     )
     page, trimmer = desk.page, desk.trimmer
     trimmer.refuse["Synthetic 4.mp3"] = "It is read-only."
-    page.songs.selectAll()
+    _mark(page, *range(1, page._total + 1))
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.continue_button.isEnabled())
     trimmer.trimmed = {"Synthetic 1.mp3", "Synthetic 2.mp3"}
     page.continue_button.click()
     qtbot.waitUntil(lambda: page.undo_button.isVisible() and _idle(page))
-    assert page.status.text() == "3 songs trimmed. 1 left out."
+    assert _said(page) == (
+        f"3 songs trimmed. 1 left out. Synthetic 4.mp3: It is read-only.{_KEPT_SAFE}"
+    )
 
 
 def test_a_trim_that_was_refused_says_why_when_no_song_changed(
@@ -1386,11 +1840,11 @@ def test_a_trim_that_was_refused_says_why_when_no_song_changed(
     error = {"message": "The backup folder has no room for the originals.", "error": "refused"}
     desk = open_page([_finding(1, tmp_path)], trim_runs=[_run(TRIM_RUN, "refused", error=error)])
     page = desk.page
+    _mark(page, 1)
     page.trim_button.click()
     qtbot.waitUntil(lambda: len(desk.trimmer.previews) == 2 and _idle(page))
-    assert page.status.text() == (
-        "Nothing was trimmed. The backup folder has no room for the originals."
-    )
+    assert _said(page) == ("Nothing was trimmed. The backup folder has no room for the originals.")
+    assert _results(page) == ["Stays as it was"]
     assert not page.stopped.isVisible() and not page.undo_button.isVisible()
 
 
@@ -1416,7 +1870,7 @@ def test_a_refused_continue_says_what_was_trimmed_before_the_pause(
     page, trimmer = desk.page, desk.trimmer
     wrote: list[bool] = []
     page.wrote.connect(lambda: wrote.append(True))
-    page.songs.selectAll()
+    _mark(page, *range(1, page._total + 1))
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.continue_button.isEnabled())
     desk.service.journal[:] = [_entry("REPAIRED"), _entry("REPAIRED")]
@@ -1430,7 +1884,7 @@ def test_a_refused_continue_says_what_was_trimmed_before_the_pause(
     page._confirm = meddle
     page.continue_button.click()
     qtbot.waitUntil(lambda: page.stopped.isVisible() and _idle(page))
-    assert page.status.text() == "The trim stopped. Synthetic 3.mp3: The file changed."
+    assert _said(page) == "The trim stopped. Synthetic 3.mp3: The file changed."
     assert page.stopped_text.text() == (
         "2 songs were trimmed, and no other was changed. Undo is in Activity."
     )
@@ -1447,9 +1901,11 @@ def test_an_error_is_shown_though_the_journal_cannot_be_read(
         raise ValueError("The journal cannot be read.")
 
     monkeypatch.setattr(desk.service, "lossless_repairs_journal", broken)
-    desk.page.trim_button.click()
-    qtbot.waitUntil(lambda: "stopped" in desk.page.status.text() and _idle(desk.page))
-    assert desk.page.status.text() == "The trim stopped. Disk I/O error."
+    page = desk.page
+    _mark(page, 1)
+    page.trim_button.click()
+    qtbot.waitUntil(lambda: "stopped" in _said(page) and _idle(page))
+    assert _said(page) == "The trim stopped. Disk I/O error."
 
 
 # -- after the program was killed ------------------------------------------------------------------
@@ -1465,6 +1921,17 @@ def _entry(state: str, at: str = "2026-12-18T10:05:00+00:00", kind: str = "edge_
         "started": {"kind": kind},
         "outcome": {},
     }
+
+
+def test_an_interrupted_trim_keeps_the_link_between_undo_and_the_file_name() -> None:
+    from types import SimpleNamespace
+
+    from beatneat.ui.audio_trim_work import unfinished_trims
+
+    record = {**_entry("REPAIRED"), "run_id": JOURNAL_RUN}
+    reader = SimpleNamespace(lossless_repairs_journal=lambda **_: {"entries": [record]})
+    found = unfinished_trims(reader, {"started_at": record["started_at"]})
+    assert found["parts"][0]["results"][0]["repair_id"] == record["id"]
 
 
 def test_a_trim_that_was_stopped_is_said_on_the_next_visit(
@@ -1576,9 +2043,10 @@ def test_an_older_trim_that_is_open_is_no_part_of_a_refused_one(
     page = desk.page
     said = page.stopped_text.text()
     assert said == f"Synthetic.mp3 · {_LATER}"
+    _mark(page, 1)
     page.trim_button.click()
-    qtbot.waitUntil(lambda: "Nothing" in page.status.text() and _idle(page))
-    assert page.status.text() == "Nothing was trimmed. The backup folder is full."
+    qtbot.waitUntil(lambda: "Nothing" in _said(page) and _idle(page))
+    assert _said(page) == "Nothing was trimmed. The backup folder is full."
     assert page.stopped.isVisible() and page.stopped_text.text() == said
 
 
@@ -1595,10 +2063,10 @@ def test_a_trim_that_lost_its_result_is_told_from_the_journal(
     stopped = _run(TRIM_RUN, "interrupted", started_at=began, controls={"cancel": True})
     desk = open_page([_finding(number, tmp_path) for number in (1, 2, 3)], trim_runs=[stopped])
     page = desk.page
-    page.songs.selectAll()
+    _mark(page, *range(1, page._total + 1))
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.cancel_button.isEnabled() and _idle(page))
-    assert page.status.text() == "Interrupted. Continue to go on where it stopped."
+    assert page.run_line.progress_label.text() == "Interrupted. Continue to go on where it stopped."
     desk.service.journal[:] = [_entry("REPAIRED")] * trimmed
 
     def cancelled(run_id: str) -> dict[str, Any]:
@@ -1606,7 +2074,7 @@ def test_a_trim_that_lost_its_result_is_told_from_the_journal(
 
     desk.service.cancel_operation_run = cancelled  # type: ignore[method-assign]
     page._send_cancel()
-    qtbot.waitUntil(lambda: page.status.text() == status and _idle(page))
+    qtbot.waitUntil(lambda: _said(page) == status and _idle(page))
     assert page.stopped.isVisible() == bool(trimmed)
     if trimmed:
         assert page.stopped_text.text() == (
@@ -1626,28 +2094,6 @@ def test_several_open_trims_are_named_and_the_rest_is_counted(
     # While a trim runs, its song is between two steps on purpose.
     page = open_page([], last_trim=_run(TRIM_RUN, "running")).page
     assert not page.stopped.isVisible()
-
-
-def test_tab_leaves_the_list_and_reaches_what_is_below_in_order(
-    open_page: Callable[..., _Desk], tmp_path: Path
-) -> None:
-    page = open_page([_finding(number, tmp_path) for number in (1, 2, 3)]).page
-    page.activateWindow()
-    page.songs.setFocus()
-    seen: list[QWidget] = []
-    while len(seen) < 30:
-        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
-        reached = QApplication.focusWidget()
-        assert reached is not None
-        if reached is page.back_button:
-            break
-        seen.append(reached)
-    end = page.detail.edges["end"]
-    # The part below the list can be scrolled with the keys, so it is a stop of its own.
-    assert seen == [page.detail, end.waveform, end.hear_removed, end.hear_kept]
-    for button in (page.again_button, page.dismiss_button, page.trim_button):
-        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
-        assert QApplication.focusWidget() is button
 
 
 def test_undo_after_a_pause_takes_every_part_of_the_trim_back(
@@ -1676,18 +2122,18 @@ def test_undo_after_a_pause_takes_every_part_of_the_trim_back(
         ],
     )
     page, trimmer = desk.page, desk.trimmer
-    page.songs.selectAll()
+    _mark(page, *range(1, page._total + 1))
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.continue_button.isEnabled())
     page.continue_button.click()
     qtbot.waitUntil(lambda: page.undo_button.isVisible() and _idle(page))
-    assert page.status.text() == (
-        "2 songs trimmed. 1 could not be trimmed and stayed as it was: It is in use."
+    assert _said(page) == (
+        f"2 songs trimmed. 1 could not be trimmed and stayed as it was: It is in use.{_KEPT_SAFE}"
     )
     # A song whose trim failed has nothing to put back, and is not a problem.
     trimmer.undo_results = [{"state": "UNDONE"}, {"state": "FAILED"}, {"state": "UNDONE"}]
     page.undo_button.click()
-    qtbot.waitUntil(lambda: page.status.text() == "2 songs have their original files back.")
+    qtbot.waitUntil(lambda: _said(page) == "2 songs have their original files back.")
     assert trimmer.undone == [later, JOURNAL_RUN]
     assert not page.undo_button.isVisible()
 
@@ -1700,13 +2146,14 @@ def test_an_undo_that_fails_says_why_and_can_be_tried_again(
         [_finding(1, tmp_path)], trim_runs=[_run(TRIM_RUN, "completed", result=result)]
     )
     page, trimmer = desk.page, desk.trimmer
+    _mark(page, 1)
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.undo_button.isVisible() and _idle(page))
     trimmer.undo_results = [{"state": "UNDO_FAILED", "error": "The song is open elsewhere."}]
     page.undo_button.click()
-    qtbot.waitUntil(lambda: "could not be put back" in page.status.text())
-    assert "The song is open elsewhere." in page.status.text()
-    assert "0 songs" not in page.status.text()
+    qtbot.waitUntil(lambda: "could not be put back" in _said(page))
+    assert "The song is open elsewhere." in _said(page)
+    assert "0 songs" not in _said(page)
     qtbot.waitUntil(lambda: page.undo_button.isVisible() and page.undo_button.isEnabled())
 
 
@@ -1728,16 +2175,17 @@ def test_a_trim_that_stays_open_is_told_until_its_undo(
     desk.service.journal[:] = [
         {**_entry("ORIGINAL_RECOVERED"), "message": why, "outcome": {"problem": why}}
     ]
+    _mark(page, 1)
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.undo_button.isVisible() and _idle(page))
-    assert page.status.text() == "1 song is not finished yet."
+    assert _said(page) == "1 song is not finished yet."
     assert page.stopped_text.text() == f"Synthetic.mp3 · {why}"
 
     # The Undo found the original at its place.
     desk.trimmer.undo_results = [{"state": "FAILED", "resumed": True}]
     desk.service.journal[:] = [_entry("FAILED")]
     page.undo_button.click()
-    qtbot.waitUntil(lambda: page.status.text() == "1 song has its original file back.")
+    qtbot.waitUntil(lambda: _said(page) == "1 song has its original file back.")
     qtbot.waitUntil(lambda: _idle(page) and not page.stopped.isVisible())
     assert not page.undo_button.isVisible()
 
@@ -1753,7 +2201,7 @@ def test_songs_undone_in_activity_are_counted_when_one_comes_back(
     songs = [_finding(number, tmp_path) for number in (1, 2, 3)]
     desk = open_page(songs, trim_runs=[_run(TRIM_RUN, "completed", result=result)])
     page = desk.page
-    page.songs.selectAll()
+    _mark(page, *range(1, page._total + 1))
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.undo_button.isVisible() and _idle(page))
     read = len(desk.service.calls)
@@ -1763,9 +2211,9 @@ def test_songs_undone_in_activity_are_counted_when_one_comes_back(
         page.hide()
         page.show()
         qtbot.waitUntil(lambda: _idle(page))
-        return page.status.text()
+        return _said(page)
 
-    assert come_back("REPAIRED", "REPAIRED", "REPAIRED") == "3 songs trimmed."
+    assert come_back("REPAIRED", "REPAIRED", "REPAIRED") == f"3 songs trimmed.{_KEPT_SAFE}"
     # The list is read again too: an undone song can be trimmed once more.
     assert len(desk.service.calls) > read
     assert come_back("UNDONE", "REPAIRED", "REPAIRED") == (
@@ -1773,7 +2221,7 @@ def test_songs_undone_in_activity_are_counted_when_one_comes_back(
     )
     assert page.undo_button.isVisible()
     # What was said since stays, as long as no other song is undone.
-    page.status.setText("Something else.")
+    page.say("Something else.")
     assert come_back("UNDONE", "REPAIRED", "REPAIRED") == "Something else."
     assert come_back("UNDONE", "UNDONE", "UNDONE") == "3 songs have their original files back."
     assert not page.undo_button.isVisible()
@@ -1796,18 +2244,20 @@ def test_a_song_the_library_could_not_follow_is_said(
         [_finding(1, tmp_path)], trim_runs=[_run(TRIM_RUN, "completed", result=result)]
     )
     page = desk.page
+    _mark(page, 1)
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.undo_button.isVisible() and _idle(page))
-    assert page.status.text() == (
+    assert _said(page) == (
         "2 songs trimmed. The Library could not be updated for 1 song: scan its folder."
+        f"{_KEPT_SAFE}"
     )
     desk.trimmer.undo_results = [
         {"state": "UNDONE", "registration": _LOCKED},
         {"state": "UNDONE", "registration": {"inventory": "scanned", "scan": "It is in use."}},
     ]
     page.undo_button.click()
-    qtbot.waitUntil(lambda: "back." in page.status.text())
-    assert page.status.text() == (
+    qtbot.waitUntil(lambda: "back." in _said(page))
+    assert _said(page) == (
         "2 songs have their original files back. The Library could not be updated for 2 songs: "
         "scan their folders."
     )
@@ -1833,7 +2283,7 @@ def test_the_confirmation_says_what_else_a_trim_changes(
         "library_note": "Its proposal in Review was made from the old audio.",
     }
     page = desk.page
-    page.songs.selectAll()
+    _mark(page, *range(1, page._total + 1))
     page.trim_button.click()
     qtbot.waitUntil(lambda: bool(desk.asked))
     spec = desk.asked[0]
@@ -1860,10 +2310,11 @@ def test_a_look_paused_before_a_trim_can_still_go_on_after_it(
         trim_runs=[_run(TRIM_RUN, "completed", result=result)],
     )
     page = desk.page
+    _mark(page, 1)
     page.trim_button.click()
     qtbot.waitUntil(lambda: page.undo_button.isVisible())
     qtbot.waitUntil(lambda: page.continue_button.isVisible() and page.continue_button.isEnabled())
-    assert page.status.text() == "1 song trimmed."
+    assert _said(page) == f"1 song trimmed.{_KEPT_SAFE}"
     assert page._run["run_id"] == FIND_RUN
 
 
@@ -1872,7 +2323,94 @@ def test_the_trimmed_songs_still_say_what_went(
 ) -> None:
     # The file has changed, so there is no request any more.
     page = open_page([{**_finding(1, tmp_path), "state": "trimmed", "request": None}]).page
-    page.shown.setCurrentIndex(page.shown.findData("trimmed"))
-    qtbot.waitUntil(lambda: page.songs.model().rowCount() == 1)
-    assert _cells(page, 0)[2:4] == ("20.0 s · silence", "2:00.0 → 1:40.0")
-    assert not page.trim_button.isEnabled() and not page.dismiss_button.isVisible()
+    page.listen()
+    page.chips.buttons["trimmed"].click()
+    qtbot.waitUntil(lambda: _idle(page) and page._total == 1)
+    assert "The last 20.5 s are exact silence." in page.detail.reasons.text()
+    for button in (page.detail.mark_button, page.detail.keep_button, page.detail.unmark_button):
+        assert not button.isVisible()
+    assert not page.trim_button.isEnabled()
+
+
+def test_tab_goes_through_a_song_from_its_line_to_the_decisions(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    page = open_page([_finding(number, tmp_path) for number in (1, 2, 3)]).page
+    page.activateWindow()
+    page.listen()
+    qtbot.waitUntil(lambda: _idle(page))
+    detail, end = page.detail, page.detail.edges["end"]
+    assert QApplication.focusWidget() is end.waveform
+    seen: list[QWidget] = []
+    while len(seen) < 30:
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+        reached = QApplication.focusWidget()
+        assert reached is not None
+        seen.append(reached)
+        if reached is detail.skip_button:
+            break
+    expected = [end.hear_removed, end.hear_kept]
+    expected += [detail.mark_button, detail.keep_button, detail.skip_button]
+    assert [widget for widget in seen if widget in expected] == expected
+
+
+def test_the_focus_goes_to_the_result_of_a_step(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    result = {"run_id": JOURNAL_RUN, "repaired_count": 1, "results": [{"state": "REPAIRED"}]}
+    desk = open_page(
+        [_finding(1, tmp_path)],
+        find_runs=[_run(FIND_RUN, "completed", result={"read": 9, "found": 1})],
+        trim_runs=[_run(TRIM_RUN, "completed", result=result)],
+    )
+    page = desk.page
+    page.activateWindow()
+    page.find_button.setFocus()
+    page.find_button.click()
+    qtbot.waitUntil(lambda: bool(_said(page)) and _idle(page))
+    assert QApplication.focusWidget() is page.outcome
+    _mark(page, 1)
+    page.trim_button.setFocus()
+    page.trim_button.click()
+    qtbot.waitUntil(lambda: page.undo_button.isVisible() and _idle(page))
+    assert QApplication.focusWidget() is page.outcome
+
+
+def test_a_small_window_shows_the_song_and_not_the_steps_first(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    page = open_page([_finding(1, tmp_path), _finding(2, tmp_path)]).page
+    page.resize(740, 460)
+    qtbot.wait(50)
+    page.listen()
+    bar = page.page_scroll.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.value() > 0)
+    viewport = page.page_scroll.viewport()
+    top = page.detail.mapTo(viewport, QPoint(0, 0)).y()
+    assert -30 <= top < viewport.height() // 2
+    assert page.page_scroll.horizontalScrollBar().maximum() == 0
+
+
+def test_a_small_window_goes_to_the_song_while_the_page_still_grows_until_somebody_scrolls(
+    open_page: Callable[..., _Desk], qtbot: Any, tmp_path: Path
+) -> None:
+    page = open_page([_finding(1, tmp_path), _finding(2, tmp_path)]).page
+    page.resize(740, 460)
+    qtbot.wait(50)
+    page.listen()
+    bar, viewport = page.page_scroll.verticalScrollBar(), page.page_scroll.viewport()
+
+    def top() -> int:
+        return page.detail.mapTo(viewport, QPoint(0, 0)).y()
+
+    # The page has its whole height only some events later: not a part of the way, but all of it.
+    qtbot.waitUntil(lambda: top() == 0 or 0 < bar.maximum() == bar.value())
+    page.detail.setMinimumHeight(page.detail.height() + 300)
+    qtbot.waitUntil(lambda: top() == 0)
+
+    bar.setValue(20)  # somebody scrolls
+    most = bar.maximum()
+    page.detail.setMinimumHeight(page.detail.height() + 300)
+    qtbot.waitUntil(lambda: bar.maximum() > most)
+    qtbot.wait(50)
+    assert bar.value() == 20

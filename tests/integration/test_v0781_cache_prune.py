@@ -229,8 +229,8 @@ def test_the_prune_runs_as_an_operation_run_and_reports_its_position(tmp_path: P
         # ``automation runs wait`` prints this line while the run goes on; 0.8.61: the shared
         # progress line, "X of Y <items> done · N%", over the whole scope.
         assert progress_line(stored) == (
-            f"maintenance.database.prune {run['run_id']}: completed, "
-            f"{expired} of {expired} rows done · 100%, {PHASE_CACHE}"
+            f"maintenance.database.prune {run['run_id']}: completed, Pruning the database · "
+            f"{expired} of {expired} rows done · 100% · Completed"
         )
     finally:
         service.close()

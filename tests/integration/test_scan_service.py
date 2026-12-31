@@ -14,6 +14,7 @@ from beatneat.db.repositories import (
     RootRepository,
     ScanJobRepository,
 )
+from beatneat.domain.library import metadata_inspection_current
 from beatneat.domain.scope import OperationScope, ScanRoot
 
 
@@ -111,6 +112,8 @@ def test_inventory_relocation_is_single_row_and_fails_closed_for_unknown_or_occu
 
 def test_scan_marks_unavailable_roots_without_aborting(tmp_path: Path) -> None:
     """Unavailable roots are persisted as offline instead of interpreted as deletion."""
+    from beatneat.application.activity_feed import ScanDescription, read_activity
+
     engine = create_database(tmp_path / "inventory.sqlite3")
     session_factory = create_session_factory(engine)
     missing = tmp_path / "missing"
@@ -125,6 +128,21 @@ def test_scan_marks_unavailable_roots_without_aborting(tmp_path: Path) -> None:
     assert roots[0].path == missing
     assert roots[0].available is False
     assert "unavailable" in (roots[0].last_error or "")
+    assert result.unavailable_roots == 1
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    online = ScanService(session_factory, inspector=RecordingInspector()).scan(
+        OperationScope(roots=(ScanRoot(empty),))
+    )
+    assert online.files_seen == 0 and online.unavailable_roots == 0
+    missing.mkdir()
+    scans = {
+        entry.key: entry.description
+        for entry in read_activity(session_factory).entries
+        if isinstance(entry.description, ScanDescription)
+    }
+    assert scans[f"scan:{result.job_id}"].unavailable_folders
+    assert not scans[f"scan:{online.job_id}"].unavailable_folders
 
 
 def test_scan_persists_per_file_errors_and_continues(tmp_path: Path) -> None:
@@ -191,7 +209,32 @@ def test_scan_reinspects_legacy_inventory_without_complete_credit_snapshot(tmp_p
     assert second.calls == [path]
     with session_factory() as session:
         record = InventoryRepository(session).get_by_path(path)
-    assert record is not None and record.metadata_inspection_version == 5
+    assert record is not None and record.metadata_inspection_version == 6
+
+
+def test_the_next_scan_reads_an_m4a_with_two_channels_once_more(tmp_path: Path) -> None:
+    """0.9.10: a mono AAC song was stored with two channels; Duplicates kept it from its MP3."""
+
+    session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    paths = [tmp_path / name for name in ("mono.m4a", "one.m4a", "song.flac")]
+    for path in paths:
+        path.write_bytes(b"synthetic")
+    scope = OperationScope(roots=(ScanRoot(tmp_path, recursive=False),))
+    ScanService(session_factory, inspector=RecordingInspector()).scan(scope)
+    with session_factory.begin() as session:
+        for path, channels in zip(paths, (2, 1, 2), strict=True):
+            model = session.scalar(
+                select(InventoryRecordModel).where(InventoryRecordModel.path == str(path))
+            )
+            assert model is not None
+            model.metadata_inspection_version, model.channels = 5, channels
+            # Its tags are current, so Review does not ask for a scan.
+            assert metadata_inspection_current(5, path)
+
+    again, later = RecordingInspector(), RecordingInspector()
+    ScanService(session_factory, inspector=again).scan(scope)
+    ScanService(session_factory, inspector=later).scan(scope)
+    assert again.calls == [paths[0]] and later.calls == []
 
 
 def test_scan_persists_completed_job_scope_and_progress(tmp_path: Path) -> None:
@@ -689,3 +732,18 @@ def test_resume_rejects_malformed_scope_snapshots(
 
     with pytest.raises(ValueError, match=r"scope|root|selected"):
         ScanService(session_factory, inspector=RecordingInspector()).resume(job.id)
+
+
+def test_finishing_counts_missing_file_checks_separately(tmp_path: Path) -> None:
+    for index in range(3):
+        _touch(tmp_path / f"Track {index}.mp3")
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    events = []
+    ScanService(factory, inspector=RecordingInspector(), report_finishing=True).scan(
+        OperationScope(roots=(ScanRoot(tmp_path, recursive=False),)),
+        progress_callback=events.append,
+    )
+    missing = [event for event in events if event.phase == "missing"]
+    assert missing[0].step_done == 0
+    assert missing[-1].step_done == missing[-1].step_total == 3
+    assert all(event.files_seen == 3 for event in missing)

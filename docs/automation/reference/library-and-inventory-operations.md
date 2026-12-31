@@ -27,12 +27,12 @@ The 61 operations of this area, generated from the code like the rest of the [op
 | [`library.albums.completeness.audit`](#op-library-albums-completeness-audit) | read-only |  | — | Compare current Library albums with their chosen exact editions using cached MusicBrainz tracklists. |
 | [`library.albums.add_to_musicbrainz.prepare`](#op-library-albums-add_to_musicbrainz-prepare) | read-only |  | — | Prepare MusicBrainz's Add Release form for a Library album research found no MusicBrainz release for, filled in from its reviewed tags and measured track lengths. |
 | [`library.missing_albums.report`](#op-library-missing_albums-report) | read-only | yes | — | List the release groups MusicBrainz knows for an artist that the Library lacks, grouped by release type: `album`, `ep`, `single`, `live` and `compilation` (Live and Compilation decide only for an album), and `other` (an interview, an audiobook, a DJ-mix, a remix or a demo among them). |
-| [`library.albums.mixed_covers.plan`](#op-library-albums-mixed_covers-plan) | read-only |  | — | Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under `mixed_covers_main_cover` `album_folder` the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is `reviewed`, `kept` (a reviewer kept the current cover), `waiting` (a reviewed cover still to be written) or `stand_in`, which are offered unchecked; and the albums left out with why: `compilation` (album artist Various Artists while `mixed_covers_compilations` is `leave`), `not_mixed`, `tie` (no clear main cover while `mixed_covers_ties` is `leave`), `stand_in_only`, `no_main_in_folder`, `small` (the main cover is under `albums_small_cover_min_pixels`: find a better cover instead), `nothing_to_write`, `too_many`, `choice_mismatch`. |
+| [`library.albums.mixed_covers.plan`](#op-library-albums-mixed_covers-plan) | read-only |  | — | Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under `mixed_covers_main_cover` `album_folder` the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is `reviewed`, `kept` (a reviewer kept the current cover), `waiting` (a reviewed cover still to be written) or `stand_in`, which are offered unchecked; and the albums left out with why: `compilation` (album artist Various Artists while `mixed_covers_compilations` is `leave`), `not_mixed`, `tie` (no clear main cover while `mixed_covers_ties` is `leave`), `stand_in_only`, `no_main_in_folder`, `small` (the main cover is under `albums_small_cover_min_pixels`: find a better cover instead), `nothing_to_write`, `choice_mismatch`. |
 | [`library.albums.mixed_covers.preview`](#op-library-albums-mixed_covers-preview) | preview |  | — | Prepare Use the album's main cover for the named albums and bind what the write will use. |
 | [`library.albums.mixed_covers.execute`](#op-library-albums-mixed_covers-execute) | writes media and database | yes | `preview_id` | Write the album's main cover to the odd tracks of a confirmed `library.albums.mixed_covers.preview`, through the artwork transaction (`artwork.embed`'s: an artwork-only authorization and execution snapshot, a verified backup of each file, the staged and verified copy, the artwork journal, the projection). |
 | [`library.inventory.get`](#op-library-inventory-get) | read-only |  | — | Read one inventory record by its exact path. |
 | [`library.pipeline.summary`](#op-library-pipeline-summary) | read-only |  | — | Read a mutually exclusive pipeline accounting whose categories sum to the inventory total, and whether it reconciles. |
-| [`library.delete.preview`](#op-library-delete-preview) | preview |  | — | Preview the recoverable removal of 1-256 exact current inventory files. |
+| [`library.delete.preview`](#op-library-delete-preview) | preview |  | — | Preview recoverable removal of the selected inventory files. |
 | [`library.delete.execute`](#op-library-delete-execute) | writes media and database | yes | `preview_id` | Remove the previewed files to verified managed recovery by default. |
 | [`library.unreadable.list`](#op-library-unreadable-list) | read-only |  | — | List the current Library files whose audio BeatNeat cannot read: their fingerprint failed and the failure was classified (`kind`: `drm_protected`, `audio_all_zero`, `not_audio`, `mostly_undecodable` or `damaged_frames`, with the plain `message`). |
 | [`library.unreadable.recycle.preview`](#op-library-unreadable-recycle-preview) | preview |  | — | Preview the recoverable removal of 1-256 unreadable files that have a readable copy. |
@@ -67,7 +67,7 @@ The 61 operations of this area, generated from the code like the rest of the [op
 | [`library.manifest.check`](#op-library-manifest-check) | read-only |  | — | Check the Library against its previous manifest check: write an incremental manifest of the Library roots (only new and changed files are read; the previous check's entries are reused) and compare it with the previous one. |
 | [`library.intake.run`](#op-library-intake-run) | writes database | yes | — | Find settled audio files in the configured intake folders, scan and research them through Process to approval, and compare them with current Library fingerprint groups. |
 | [`library.intake.list`](#op-library-intake-list) | read-only |  | — | List inventoried intake files and their comparison with matching Library fingerprints. |
-| [`library.backup_compare.audit`](#op-library-backup_compare-audit) | read-only |  | — | Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: `unexpected`, `removed_by_app` (Library Delete or an unreadable file), `poorer_duplicate` (a duplicate removal whose kept copy is in the Library) or `before_first_scan` (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted while the file is still as they left it. |
+| [`library.backup_compare.audit`](#op-library-backup_compare-audit) | read-only |  | — | Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: `unexpected`, `removed_by_app` (Library Delete or an unreadable file), `poorer_duplicate` (a duplicate removal whose kept copy is in the Library, proven by its records or else by its sound) or `before_first_scan` (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted while the file is still as they left it. |
 | [`library.paths.check`](#op-library-paths-check) | read-only |  | — | Find every current file whose path a write could not keep, by the same rules as the write: `path_too_long` (more than 240 characters below the library root, counted in UTF-16 units as Windows counts them, or the stricter limit `path_length_limit` leaves beside the root), `unsafe_name` or `unsafe_folder` (a forbidden character, a reserved name, a trailing dot or space, a part over 255 units) and `hidden_name` (a file name starting with '.'). |
 
 <a id="op-library-roots-list"></a>
@@ -463,9 +463,12 @@ Various Artists is refused.
   (title, `release_type`, first release date, `release_group_id`, `musicbrainz_url`, `in_library`,
   `matched_by`: `release_group` or `title`, the Library's `library_albums` and `same_title_albums`),
   `groups` (missing and in the Library per type), `counts`, `undated` (release groups of the chosen
-  types without a date while a year is set, so not compared), `read`, `total`, `next_offset` when
-  stopped, `limited` past 5,000 release groups (with a `csv_note`), and `csv` only when the run read
-  the whole discography from its first page (a stopped run never exports).
+  types without a date while a year is set, so not compared), `library` (the artist's `albums`,
+  `matched_files` and `unmatched_files`, `out_of_reach_count`: the artist's files that the last scan
+  could not reach, so an album of theirs can be listed as missing, and `gone_count`: files that are
+  no longer there), `read`, `total`, `next_offset` when stopped, `limited` past 5,000 release groups
+  (with a `csv_note`), and `csv` only when the run read the whole discography from its first page (a
+  stopped run never exports).
 - **Safety:** read-only. The discography's pages come from the MusicBrainz mirror when one is
   configured, else from musicbrainz.org at its rate limit, and are kept in the provider cache, or in
   memory while the database is read-only; nothing is downloaded and no file or Library record is
@@ -481,7 +484,7 @@ Various Artists is refused.
 
 <a id="op-library-albums-mixed_covers-plan"></a>
 <details>
-<summary><code>library.albums.mixed_covers.plan</code>: Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under <code>mixed_covers_main_cover</code> <code>album_folder</code> the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is <code>reviewed</code>, <code>kept</code> (a reviewer kept the current cover), <code>waiting</code> (a reviewed cover still to be written) or <code>stand_in</code>, which are offered unchecked; and the albums left out with why: <code>compilation</code> (album artist Various Artists while <code>mixed_covers_compilations</code> is <code>leave</code>), <code>not_mixed</code>, <code>tie</code> (no clear main cover while <code>mixed_covers_ties</code> is <code>leave</code>), <code>stand_in_only</code>, <code>no_main_in_folder</code>, <code>small</code> (the main cover is under <code>albums_small_cover_min_pixels</code>: find a better cover instead), <code>nothing_to_write</code>, <code>too_many</code>, <code>choice_mismatch</code>.</summary>
+<summary><code>library.albums.mixed_covers.plan</code>: Plan Use the album's main cover for Mixed covers albums (their tracks embed different pictures), from the database alone: the album's main cover (the picture most of its tracks carry, or under <code>mixed_covers_main_cover</code> <code>album_folder</code> the one the tracks in the folder holding most of the album carry; pictures are grouped by SHA-256 or difference hashes within 8 bits; a stand-in never votes), its largest rendition the album's own files carry and the file it comes from, how many tracks carry it and from which folders; each odd track (a different picture, no picture or a picture that does not read; a smaller copy of the main cover is not odd) with its current picture's size and whether its cover is <code>reviewed</code>, <code>kept</code> (a reviewer kept the current cover), <code>waiting</code> (a reviewed cover still to be written) or <code>stand_in</code>, which are offered unchecked; and the albums left out with why: <code>compilation</code> (album artist Various Artists while <code>mixed_covers_compilations</code> is <code>leave</code>), <code>not_mixed</code>, <code>tie</code> (no clear main cover while <code>mixed_covers_ties</code> is <code>leave</code>), <code>stand_in_only</code>, <code>no_main_in_folder</code>, <code>small</code> (the main cover is under <code>albums_small_cover_min_pixels</code>: find a better cover instead), <code>nothing_to_write</code>, <code>choice_mismatch</code>.</summary>
 
 A tie (the most carried pictures carried by the same number of tracks) under `mixed_covers_ties`
 `ask` (the default) is `needs_choice`: never decided automatically, it lists its `candidates` (two
@@ -489,7 +492,7 @@ or more; a stand-in is never one), each with its largest rendition, size, file, 
 carry it, from which folders, the odd tracks it would be written to and its `choice` (the SHA-256
 that `library.albums.mixed_covers.preview` takes in `choices`).
 
-- **Arguments:** *`keys`*, *`limit`*, *`offset`*, *`status`*. `keys` (1-500 album keys from
+- **Arguments:** *`keys`*, *`limit`*, *`offset`*, *`status`*. `keys` (album keys from
   `library.albums.list`; default: every Mixed covers album); `status` (`all`, default; `offered`;
   `needs_choice`; `skipped`); `limit` (1-500, default 50); `offset`.
 - **Result:** the page of albums (`status`, `main_cover`, `odd_tracks`, `tracks_offered`,
@@ -521,17 +524,16 @@ compilation flag is read too, and an album most of whose tracks carry it is left
 its picked picture is the main cover, checked and bound like any other, and a choice that names no
 candidate leaves it out (`choice_mismatch`).
 
-- **Arguments:** `keys`, *`choices`*. `keys` (1-500 album keys); `choices` (optional: album key ->
-  the `choice` of one of its candidates, the SHA-256 of the picked picture; every chosen album must
-  be among `keys`).
+- **Arguments:** `keys`, *`choices`*. `keys` (one or more album keys); `choices` (optional: album
+  key -> the `choice` of one of its candidates, the SHA-256 of the picked picture; every chosen
+  album must be among `keys`).
 - **Result:** each album's plan with `source_verified`, `tracks_left_out`, the counts,
   `albums_needing_choice` and `needs_choice_keys`, the `choices` bound, `skipped_by_reason`,
   `recovery_capacity`, `backup_retained` and the `confirmation_id`, which binds every main cover
   (file, size, time, SHA-256), every picked picture, every offered track (record, path, size, time,
   checked) and the write settings; it is held for 15 minutes and used once (an execute that names
   the same `keys` and `choices` rebuilds it in another process).
-- **Safety:** preview; reads tags only and writes nothing.
-- **Limits:** at most 5,000 offered tracks per preview.
+- **Safety:** preview; reads tags only and writes nothing. Writes use parts of up to 500 tracks.
 - **Effect:** preview.
 - **Interfaces:** MCP `library_albums_mixed_covers_preview` · HTTP `POST
   /v1/library/albums/mixed-covers/preview` · terminal `automation call
@@ -600,9 +602,9 @@ track must be as previewed, else the album is refused and nothing of it is writt
 
 <a id="op-library-delete-preview"></a>
 <details>
-<summary><code>library.delete.preview</code>: Preview the recoverable removal of 1-256 exact current inventory files.</summary>
+<summary><code>library.delete.preview</code>: Preview recoverable removal of the selected inventory files.</summary>
 
-- **Arguments:** `paths`, *`playlist_removal_choice`*. `paths` (1-256 exact inventory paths) and an
+- **Arguments:** `paths`, *`playlist_removal_choice`*. `paths` (exact inventory paths) and an
   optional `playlist_removal_choice`. When Windows Recycle Bin removal would affect local playlists,
   `playlist_choice_required` lists choices `use_recovery` and `leave_playlists` before a
   confirmation ID is issued. `playlist_problems` names any playlist or folder that could not be
@@ -634,13 +636,14 @@ use managed recovery. The execute rebuilds the preview and refuses a stale `conf
   playlist lines. Undo restores the associated files and exact playlist bytes. Optional
   `successor_paths` (removed path to the file that keeps its place, such as the kept duplicate)
   carry the removed files' Plex playlist entries to that file.
-- **Result:** the removed files, `failed` entries (each with its `operation_id`), `run_id`
-  (journaled per file as `library_delete_run_id`; `library.recovery.restore` restores the whole
-  run), `companion_completed` and `companion_failed` for approved orphaned files backed up before
-  removal, `playlist_carry` when a removed file was in a static playlist, and `plex_rescan`: with
-  Plex enabled, the folders the removed files left are rescanned once (deduplicated and paced like
-  the sync's targeted scans) and Plex is verified to list the removed paths no longer (`status`
-  `verified`, or `unverified` with `still_listed`).
+- **Result:** the removed files (with `playlists_left`, `path`, `code` and `message`, when another
+  program saved a playlist while the song left its folder: that playlist stays as it is), `failed`
+  entries (each with its `operation_id`), `run_id` (journaled per file as `library_delete_run_id`;
+  `library.recovery.restore` restores the whole run), `companion_completed` and `companion_failed`
+  for approved orphaned files backed up before removal, `playlist_carry` when a removed file was in
+  a static playlist, and `plex_rescan`: with Plex enabled, the folders the removed files left are
+  rescanned once (deduplicated and paced like the sync's targeted scans) and Plex is verified to
+  list the removed paths no longer (`status` `verified`, or `unverified` with `still_listed`).
 - **Safety:** writes media and database; recoverable; never deletes permanently and never falls back
   to permanent deletion.
 - **Limits:** the removal stands whatever Plex answers.
@@ -1378,23 +1381,26 @@ The server schedules background runs with Pause, Continue and Cancel.
 
 <a id="op-library-backup_compare-audit"></a>
 <details>
-<summary><code>library.backup_compare.audit</code>: Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: <code>unexpected</code>, <code>removed_by_app</code> (Library Delete or an unreadable file), <code>poorer_duplicate</code> (a duplicate removal whose kept copy is in the Library) or <code>before_first_scan</code> (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted while the file is still as they left it.</summary>
+<summary><code>library.backup_compare.audit</code>: Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: <code>unexpected</code>, <code>removed_by_app</code> (Library Delete or an unreadable file), <code>poorer_duplicate</code> (a duplicate removal whose kept copy is in the Library, proven by its records or else by its sound) or <code>before_first_scan</code> (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted while the file is still as they left it.</summary>
 
 `not_compared` names each backup folder, file or link that could not be looked into (`unread_path`,
 `problem`): nothing is known about it, so the Library is only complete without one, without a
-`skipped` mirror and with more than 0 `listed`. The latest Library manifest check's findings join
-the report. A finding whose managed-recovery copy can come back names its removal
-(`restore_operation_id`) for `library.recovery.restore.preview`.
+`skipped` mirror and with more than 0 `listed`. `clear` says that: it is true only when every song
+was found. The songs that BeatNeat removed are counted apart (`removed_in_app`), and with one of
+them `clear` is false.
+
+The latest Library manifest check's findings join the report. A finding whose managed-recovery copy
+can come back names its removal (`restore_operation_id`) for `library.recovery.restore.preview`.
 
 - **Arguments:** *`classes`*, *`fresh`*, *`kinds`*, *`limit`*, *`manifest_check`*, *`mirror_roots`*,
   *`offset`*, *`report_id`*. `mirror_roots` (lines `<library root>=<mirror folder>`; default the
   settings), `report_id` (page a kept report), `classes`, `kinds` (`missing`, `changed`,
   `zero_length`, `unreadable`), `limit`, `offset`, `fresh` (start over instead of going on from a
   stopped comparison), `manifest_check` (run `library.manifest.check` first).
-- **Result:** `report_id`, `counts`, `by_class`, `rows`, `restorable`, `restore_operation_ids`,
-  `mirrors`, `manifest_check`.
+- **Result:** `report_id`, `counts`, `by_class`, `removed_in_app`, `clear`, `rows`, `restorable`,
+  `restore_operation_ids`, `mirrors`, `manifest_check`.
 - **Safety:** read-only (the mirrors and the Library are listed, and read for hashes under
-  `backup_compare_depth` `hashes`).
+  `backup_compare_depth` `hashes`; a kept copy that no record proves is read for its sound).
 - **Settings:** `backup_compare_mirror_roots`, `genre_restore_mirror_roots`, `backup_compare_depth`.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_backup_compare_audit` · HTTP `POST /v1/library/backup-compare/audit`

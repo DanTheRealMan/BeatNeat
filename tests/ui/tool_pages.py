@@ -27,6 +27,25 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec
 WAIT_MS = 30_000
 
 
+def folder_holds(monkeypatch: Any, *paths: str, more: bool = False) -> None:
+    """0.9.10: the Library's files in the folder that a test chooses (``more``: too many for a
+    line for each)."""
+
+    if paths or more:
+        monkeypatch.setattr("beatneat.ui.whole_check_tool.folder_is_gone", lambda _folder: False)
+    monkeypatch.setattr(
+        "beatneat.ui.named_files.files_of",
+        lambda _service, _folder: None if more else list(paths),
+    )
+
+
+def without_all(counts: dict[str, int | None]) -> dict[str, int | None]:
+    """0.9.10: a tool's chips without **All**, which is only there after a check of what the person
+    named (``ToolFilter.named``)."""
+
+    return {value: count for value, count in counts.items() if value != "named"}
+
+
 def open_page(
     qtbot: Any,
     service: Any,

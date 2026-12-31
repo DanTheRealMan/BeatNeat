@@ -85,7 +85,7 @@ def test_card_bar_and_approval_survive_translation(
         qtbot.addWidget(bar)
         bar.set_pending(2, held_reason=words.SAFE_MODE())
         assert not bar.apply_button.isEnabled()
-        assert bar.apply_button.text() == words.APPLY_BUTTON(n=2)
+        assert bar.apply_button.text() == words.WRITE_FILES_BUTTON(n=2)
         bar.set_pending(1)
         bar.resize(1_000, bar.sizeHint().height())
         bar.show()
@@ -101,7 +101,7 @@ def test_card_bar_and_approval_survive_translation(
         assert str(seed.source_path) in confirmations[0]
         undo = window.findChild(QPushButton, "undoFileChangesButton")
         _undo_and_wait_for_it(qtbot, window, undo, factory)
-        assert words.UNDO_TITLE() in confirmations[-1]
+        assert words.REVIEW_UNDO_TITLE() in confirmations[-1]
         assert seed.source_path.read_bytes() == original
         window.close()
 
@@ -159,7 +159,7 @@ def test_stress_expansion_keeps_shortcut_letters() -> None:
         assert words.KEY_KEEP().split().count("K") == 2
 
 
-def test_unchanged_filename_wraps_in_narrow_draft(qtbot: Any) -> None:
+def test_an_unchanged_filename_wraps(qtbot: Any) -> None:
     from PySide6.QtWidgets import QGridLayout, QWidget
 
     from beatneat.messages import load_catalog, using_catalog
@@ -179,8 +179,9 @@ def test_unchanged_filename_wraps_in_narrow_draft(qtbot: Any) -> None:
     with using_catalog(load_catalog("fr")):
         ReviewFieldsController.set_comparison_pair_changed(proposed, changed=False)
         assert current.wordWrap()
+    current.setWordWrap(False)
     ReviewFieldsController.set_comparison_pair_changed(proposed, changed=False)
-    assert not current.wordWrap()
+    assert current.wordWrap()  # 0.9.10: in English too, or its end is cut at Text size Large
 
 
 @pytest.mark.parametrize("tag", ["de", "fr", "es", "pseudo"])
@@ -188,6 +189,7 @@ def test_visible_proposal_words_leave_state_ids_alone(qtbot: Any, tag: str) -> N
     from types import SimpleNamespace
 
     from beatneat.messages import load_catalog, using_catalog
+    from beatneat.ui import review_messages as words
     from beatneat.ui.appearance import appearance_stylesheet
     from beatneat.ui.fonts import register_bundled_fonts
     from beatneat.ui.help_cards import default_settings
@@ -216,9 +218,14 @@ def test_visible_proposal_words_leave_state_ids_alone(qtbot: Any, tag: str) -> N
         assert progress.bar.value() == 1 and progress.bar.maximum() == 2
         assert proposal_summary_text(["title", "album", "date"]) != "Changes title, album and date."
         candidate = SimpleNamespace(
-            confidence_score=0.92, evidence_confidence=None, evidence_confidence_json=None
+            title="Paper Moons",
+            provider="acoustid+musicbrainz",
+            confidence_score=0.92,
+            evidence_confidence=None,
+            evidence_confidence_json=None,
         )
-        meter, _ = review_confidence(candidate, default_settings())
+        meter, _ = review_confidence(candidate, default_settings(), current_title="Paper Moons")
         assert meter.word not in ("Confident", "Needs review")
+        assert meter.word == words.CONFIDENT()
         assert meter.percent == 92
     assert proposal_summary_text(["title", "album", "date"]) == "Changes title, album and date."

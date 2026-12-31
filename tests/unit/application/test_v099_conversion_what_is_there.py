@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -38,9 +39,10 @@ from beatneat.application import format_conversion_transactions as conversions
 from beatneat.application.activity_feed import read_activity, read_activity_detail
 from beatneat.application.recovery_memo import RecoveryMemo
 from beatneat.application.scan_service import ScanService
+from beatneat.automation import measured_writes
 from beatneat.db.operation_run_repository import OperationRunRepository
 from beatneat.domain.scope import OperationScope
-from beatneat.ui import audio_leveling_page, format_conversion_page
+from beatneat.ui.format_conversion_files import FileRow, with_results
 
 assert library  # the fixture: one song, converted under another name or the same one
 EDITED = CONVERTED + b" with other tags"
@@ -158,8 +160,80 @@ def test_undo_of_a_song_that_was_changed_since_says_so_and_keeps_it(
     row = conversions.FormatConversionTransactions(library.factory).journal.entry(ENTRY)
     assert row is not None
     document = {**row.document(), "gain_method": None}
-    assert format_conversion_page._receipt_row(document)[1] == "Converted"
-    assert audio_leveling_page._receipt_row(document)[1] == "Applied"
+    (shown,) = with_results(
+        [FileRow(row.scope, str(library.target), "done")], [{**document, "stays": True}]
+    )
+    assert shown.state == "done" and shown.why == undone.message
+    assert measured_writes._state_of(row) == "written"  # what the page of Audio leveling says
+
+
+def _written_anew(path: Path) -> None:
+    """What the Undo of a later change leaves: the same bytes in another file."""
+
+    fresh = path.with_name("fresh.tmp")
+    fresh.write_bytes(path.read_bytes())
+    fresh.replace(path)
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["first", "after a refused one"])
+def test_undo_takes_the_new_version_whatever_its_file_number(
+    library: Library, refused: bool
+) -> None:
+    """0.9.10: a later change of it was undone, so the song is another file with the same bytes."""
+
+    library.convert()
+    if refused:
+        _edit(library.target, in_place=False)
+        assert library.journaled.undo(ENTRY).state == "UNDO_FAILED"
+        library.target.write_bytes(CONVERTED)
+    _written_anew(library.target)
+    assert _undo(library).state == "UNDONE" and library.is_original()
+    saved = library.backup.with_name(f"converted{library.target.suffix}")
+    assert saved.read_bytes() == CONVERTED
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["before", "after"])
+def test_a_start_finishes_such_an_undo(
+    library: Library, monkeypatch: pytest.MonkeyPatch, before: bool
+) -> None:
+    def ends() -> None:
+        raise Killed
+
+    library.convert()
+    _written_anew(library.target)
+    with monkeypatch.context() as scoped:
+        _stop_at(scoped, "taken away", before, ends)
+        with pytest.raises(Killed):
+            _undo(library)
+    library.start()
+    assert library.entry().state == "UNDONE" and library.is_original()
+
+
+def test_a_start_never_takes_a_copy_away_that_the_person_put_there(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the Undo that the person asks for goes by the bytes alone."""
+
+    library.convert()
+    _edit(library.target, in_place=False)
+    assert library.journaled.undo(ENTRY).state == "UNDO_FAILED"
+    library.target.write_bytes(CONVERTED)
+    _written_anew(library.target)
+    for _time in range(2):
+        library.start()
+        assert library.files() == {library.target.name: CONVERTED}
+
+
+@pytest.mark.parametrize("kind", ["audio_leveling", None], ids=["leveling", "conversion"])
+def test_a_refused_undo_names_the_change(library: Library, kind: str | None) -> None:
+    library.convert()
+    entry = library.entry()
+    _edit(library.target, in_place=False)
+    transactions = conversions.FormatConversionTransactions(library.factory)
+    started = {**entry.started, **({"write_kind": kind} if kind else {})}
+    now = transactions._now(replace(entry, started=started), undo=True)
+    word = "leveling" if kind else "conversion"
+    assert f"was changed since the {word}, so it stays." in now.sentences(puts_back=False)
 
 
 def test_a_start_leaves_a_refused_undo_of_0_9_8_as_it_is(

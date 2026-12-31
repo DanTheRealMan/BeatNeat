@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import time
@@ -30,6 +31,52 @@ _PREVIEW_LIFETIME_SECONDS = 3600
 _MAX_RECIPE_DOCUMENT_LENGTH = 32_768
 
 
+def _encode_recipe(data: PlaylistRecipeInput) -> str:
+    document = data.model_dump_json()
+    if len(document) > _MAX_RECIPE_DOCUMENT_LENGTH and data.track_ids:
+        # Preserve order. Store consecutive inventory IDs as [first, count] within
+        # the existing JSON constraint. Never trim or reorder a selection to fit.
+        runs: list[list[int]] = []
+        for key in data.track_ids:
+            if runs and runs[-1][0] + runs[-1][1] == key:
+                runs[-1][1] += 1
+            else:
+                runs.append([key, 1])
+        value = data.model_dump(mode="json", exclude={"track_ids"})
+        value["track_runs"] = runs
+        document = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    if len(document) > _MAX_RECIPE_DOCUMENT_LENGTH:
+        raise ValueError(
+            "This recipe is too large to save. Narrow the imported filter "
+            "or select the tracks to include."
+        )
+    return document
+
+
+def _decode_recipe(document: str) -> PlaylistRecipeInput:
+    value = json.loads(document)
+    if not isinstance(value, dict) or "track_runs" not in value:
+        return PlaylistRecipeInput.model_validate_json(document)
+    runs = value.pop("track_runs")
+    problem = "The saved song selection is damaged."
+    if "track_ids" in value or not isinstance(runs, list) or not runs:
+        raise ValueError(problem)
+    tracks: list[int] = []
+    for run in runs:
+        if not isinstance(run, list) or len(run) != 2:
+            raise ValueError(problem)
+        first, count = run
+        if (
+            type(first) is not int
+            or type(count) is not int
+            or first < 1
+            or not 1 <= count <= 1_000_000 - len(tracks)
+        ):
+            raise ValueError(problem)
+        tracks.extend(range(first, first + count))
+    return PlaylistRecipeInput.model_validate({**value, "track_ids": tracks})
+
+
 class PlaylistRecipeRepository:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
@@ -49,7 +96,7 @@ class PlaylistRecipeRepository:
             ).scalar_one_or_none()
         if value is None:
             return None
-        return SavedPlaylistRecipe(recipe_id, PlaylistRecipeInput.model_validate_json(value), value)
+        return SavedPlaylistRecipe(recipe_id, _decode_recipe(value), value)
 
     def listing(self, limit: int) -> tuple[SavedPlaylistRecipe, ...]:
         if not 1 <= limit <= 500:
@@ -65,7 +112,7 @@ class PlaylistRecipeRepository:
         return tuple(
             SavedPlaylistRecipe(
                 row.recipe_id,
-                PlaylistRecipeInput.model_validate_json(row.recipe_document),
+                _decode_recipe(row.recipe_document),
                 row.recipe_document,
             )
             for row in rows
@@ -75,12 +122,7 @@ class PlaylistRecipeRepository:
         updating = recipe_id is not None
         identifier = recipe_id or uuid4().hex
         validate_hex_id(identifier, "The playlist recipe id")
-        document = data.model_dump_json()
-        if len(document) > _MAX_RECIPE_DOCUMENT_LENGTH:
-            raise ValueError(
-                "This recipe is too large to save. Narrow the imported filter "
-                "or select the tracks to include."
-            )
+        document = _encode_recipe(data)
         args = {
             "id": identifier,
             "name": data.name,
@@ -192,9 +234,9 @@ class PlaylistRecipeRepository:
                 {
                     "id": recipe.recipe_id,
                     "expected": recipe.stored_document,
-                    "next": recipe.data.model_copy(
-                        update={"playlist_key": playlist_key}
-                    ).model_dump_json(),
+                    "next": _encode_recipe(
+                        recipe.data.model_copy(update={"playlist_key": playlist_key})
+                    ),
                     "updated": datetime.now(UTC),
                 },
             ).scalar_one_or_none()

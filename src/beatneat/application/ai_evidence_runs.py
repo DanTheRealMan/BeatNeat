@@ -28,6 +28,7 @@ from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from threading import Lock
 from typing import Any, Final
@@ -45,7 +46,10 @@ from beatneat.application.ai_evidence import (
     report_settings,
     select_tracks,
 )
+from beatneat.application.lookup_consent import saved_consent
+from beatneat.config import UserSettings
 from beatneat.db.ai_evidence_repository import AiEvidenceStore, month_of, utc_now
+from beatneat.db.engine import SessionFactory
 from beatneat.domain.ai_evidence import (
     AiUsage,
     BudgetRefusal,
@@ -63,10 +67,19 @@ from beatneat.domain.ai_evidence import (
 )
 from beatneat.domain.assistant import AssistantError, provider_label
 from beatneat.providers.ai_evidence_clients import REPORT_MAX_TOKENS, EvidenceClient
+from beatneat.providers.outgoing import NOT_CONNECTED, Connect, open_transport
 
 # Errors after which every later request would fail the same way: the run ends.
 FATAL_KINDS: Final = frozenset(
-    {"no_key", "key_refused", "not_configured", "endpoint", "model", "rate_limited"}
+    {
+        "no_key",
+        "key_refused",
+        "not_configured",
+        "endpoint",
+        "model",
+        "rate_limited",
+        "switched_off",
+    }
 )
 MAX_ITEMS_REPORTED: Final = 500
 # Failures in a row after which the run ends (a provider that stopped answering, or a local
@@ -85,7 +98,31 @@ _GROK_REQUEST: Final = Lock()
 type ClientFactory = Callable[[FeatureSettings], EvidenceClient]
 
 
-def default_client(feature: FeatureSettings) -> EvidenceClient:
+def saved_connect(
+    session_factory: SessionFactory, settings: Any, feature: FeatureSettings
+) -> Connect:
+    """``feature``'s way out: open while the saved settings keep its provider, its address and
+    what it may be told."""
+
+    report = feature.feature == "research_report"
+
+    def unchanged(now: UserSettings) -> bool:
+        current = report_settings(now) if report else cover_settings(now)
+        return (current.provider, current.endpoint, current.sends) == (
+            feature.provider,
+            feature.endpoint,
+            feature.sends,
+        )
+
+    return partial(
+        open_transport,
+        "ai_report" if report else "ai_cover",
+        saved_consent(session_factory, settings),
+        only_while=unchanged,
+    )
+
+
+def default_client(feature: FeatureSettings, *, connect: Connect = NOT_CONNECTED) -> EvidenceClient:
     """Build a client, sharing each cloud key with the Assistant."""
 
     from beatneat.providers.additional_ai_clients import (
@@ -107,7 +144,9 @@ def default_client(feature: FeatureSettings) -> EvidenceClient:
             if feature.custom_free
             else assistant_setup.key_store_factory().key(feature.provider)
         )
-        return OpenAICompatibleEvidenceClient(feature.model, feature.endpoint, api_key=key)
+        return OpenAICompatibleEvidenceClient(
+            feature.model, feature.endpoint, api_key=key, connect=connect
+        )
     if feature.paid:
         from beatneat.application import assistant_setup
 
@@ -119,14 +158,14 @@ def default_client(feature: FeatureSettings) -> EvidenceClient:
                 "Choose that provider and use Store key… in Settings > AI providers > Assistant.",
             )
         if feature.provider == "claude":
-            return ClaudeEvidenceClient(api_key=key, model=feature.model)
+            return ClaudeEvidenceClient(api_key=key, model=feature.model, connect=connect)
         if feature.provider == "gemini":
-            return GeminiCoverClient(feature.model, key)
-        return ResponsesEvidenceClient(feature.provider, feature.model, key)
+            return GeminiCoverClient(feature.model, key, connect=connect)
+        return ResponsesEvidenceClient(feature.provider, feature.model, key, connect=connect)
     if feature.provider == "ollama":
-        return OllamaEvidenceClient(model=feature.model, endpoint=feature.endpoint)
+        return OllamaEvidenceClient(model=feature.model, endpoint=feature.endpoint, connect=connect)
     if feature.provider == "lm_studio":
-        return LMStudioEvidenceClient(feature.model, feature.endpoint)
+        return LMStudioEvidenceClient(feature.model, feature.endpoint, connect=connect)
     raise AssistantError("not_configured", "Choose the provider in Settings first.")
 
 
@@ -195,7 +234,11 @@ class _Run:
     ) -> None:
         self._session_factory = session_factory
         self._settings = settings
-        self._client_factory = client_factory or default_client
+        self._client_factory = client_factory or (
+            lambda feature: default_client(
+                feature, connect=saved_connect(session_factory, settings, feature)
+            )
+        )
         self._client: EvidenceClient | None = None
         self._now = now
         self.run_id = run_id or uuid.uuid4().hex

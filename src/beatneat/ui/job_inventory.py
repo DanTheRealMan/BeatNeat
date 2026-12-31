@@ -107,16 +107,6 @@ LONG_JOBS: Final[tuple[LongJob, ...]] = (
         False,
     ),
     LongJob(
-        "duplicate_recycle",
-        "look_alikes_controller",
-        "recycle_job",
-        "duplicates",
-        False,
-        False,
-        False,
-        True,
-    ),
-    LongJob(
         "library_delete", "library_delete_controller", "job", "library", True, True, True, True
     ),
     LongJob(
@@ -247,7 +237,6 @@ REVIEW_JOB_KEYS: Final = tuple(
     # Review's own progress line carries the approval and the Apply (its Stop included).
     if key not in {"review_approval", "file_preflight", "file_mutation"}
 )
-DUPLICATES_JOB_KEYS: Final = keys_for("duplicates")
 MAINTENANCE_JOB_KEYS: Final = keys_for("settings")
 
 
@@ -276,17 +265,18 @@ TOOL_AUDITS: Final[tuple[ToolAudit, ...]] = (
 TOOL_JOBS: Final[tuple[tuple[str, str], ...]] = (
     ("genre_repair", "ui/genres_page.py"),
     ("format_conversion", "ui/format_conversion_page.py"),
-    ("audio_leveling", "ui/audio_leveling_page.py"),
+    ("audio_leveling", "ui/leveling_workbench.py"),
     ("audio_trim", "ui/audio_trim_page.py"),
-    ("tempo_key", "ui/tempo_key_page.py"),
-    ("mood", "ui/tempo_key_page.py"),
+    ("tempo_key", "ui/tempo_key_workbench.py"),
+    ("mood", "ui/mood_page.py"),
     # 0.8.23: the remaining windows.
     ("tool_workflow", "ui/tool_run.py"),
     # 0.8.62: the cover facts read, an operation run the main window follows.
     ("cover_facts_read", "ui/cover_facts_dialog.py"),
-    # 0.8.63: checking files again, an operation run the main window follows.
-    ("integrity_recheck", "ui/integrity_recheck_dialog.py"),
+    # 0.8.63: Integrity check's run, an operation run the main window follows.
+    ("integrity_recheck", "ui/integrity_recheck.py"),
     ("changed_files", "ui/changed_files_page.py"),
+    ("changed_files_undo", "ui/changed_files_page.py"),
     ("reviewer_reconcile", "ui/reviewer_decisions.py"),
     ("duplicates_compare", "ui/duplicates_controller.py"),
     ("duplicates_write", "ui/duplicates_controller.py"),
@@ -301,7 +291,6 @@ TOOL_JOBS: Final[tuple[tuple[str, str], ...]] = (
 
 
 __all__ = [
-    "DUPLICATES_JOB_KEYS",
     "LIBRARY_JOB_KEYS",
     "LONG_JOBS",
     "MAINTENANCE_JOB_KEYS",

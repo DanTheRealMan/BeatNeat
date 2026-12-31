@@ -42,9 +42,12 @@ from beatneat.application.parallel_work import ordered_map
 from beatneat.application.review_queue_paths import PARALLEL_ROWS
 from beatneat.application.review_rows import review_row_facts
 from beatneat.application.review_rows import review_search_text as review_search_text
+from beatneat.application.review_warnings import approval_warnings, titles_disagree
 from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.scope import ScanRoot
+from beatneat.ui import messages_review
+from beatneat.ui import review_messages as words
 from beatneat.ui.review_facets import (
     BITS,
     ReviewFacets,
@@ -162,6 +165,8 @@ def review_duration_cell(
 
 def _changes_column(item: ReviewQueueItem, mask: int, kind: str) -> str:
     """Name removals first, without also counting their fields as ordinary edits."""
+    if item.candidate_status == "applied" and not item.apply_undone:
+        return words.STATE_APPLIED()
     if not item.cleared_fields:
         return changes_text(mask, kind)
     for field_name in item.cleared_fields:
@@ -215,7 +220,7 @@ def _row_drawing(
         threshold=confidence_threshold,
         evidence_json=item.evidence_confidence_json,
     )
-    attention = rechecks[0] or rechecks[1]
+    attention = rechecks[0] or rechecks[1] or bool(approval_warnings(item))
     if mask is None:
         mask = row_facet_mask(
             item,
@@ -239,14 +244,28 @@ def _row_drawing(
     )
     tone = (
         "success"
-        if item.candidate_status == "applied" or artwork_updated
+        if (item.candidate_status == "applied" and not item.apply_undone) or artwork_updated
         else "failure"
         if item.damaged_source
         else "attention"
         if attention
         else review_confidence_tone(shown)
     )
-    return pair, review_cells(texts, tone), mask
+    cells = review_cells(texts, tone)
+    warning = mask & (1 << BITS["issue:warning"])
+    if warning or item.apply_undone:
+        # Confidence stays visible in the narrow layout. Keep the numeric sort key.
+        painted = list(texts)
+        if warning:
+            painted[CONFIDENCE_COLUMN] = (
+                f"{texts[CONFIDENCE_COLUMN]} · {words.QUEUE_LOOK()}"
+                if titles_disagree(item.provider, item.current_title, item.proposed_title)
+                else messages_review.CHECK_ROW(score=texts[CONFIDENCE_COLUMN])
+            )
+        if item.apply_undone:
+            painted[CONFIDENCE_COLUMN] += f" · {messages_review.UNDONE_ROW()}"
+        cells = tuple(painted), tone, cells[CELL_KEYS]
+    return pair, cells, mask
 
 
 def _redrawn_cells(
@@ -301,7 +320,7 @@ class _Row:
     parent_key: str
     ancestors: tuple[str, ...]
     search_text: str
-    applied: bool
+    applied: bool  # written, and the change still stands
     decide: bool
     pending: bool
     user_action: bool
@@ -333,8 +352,10 @@ def _row_values(
     pending = bool(
         item.review_state == ReviewState.APPROVED.value
         and not is_applied
-        and item.effective_change_state != "no_changes"
-        and (has_changes or has_path_change)
+        and (
+            item.saved_cover
+            or (item.effective_change_state != "no_changes" and (has_changes or has_path_change))
+        )
     )
     # Each recheck is worked out once: the row's State, tone and facts use it.
     rechecks = (
@@ -367,8 +388,9 @@ def _row_values(
         parent_key=ancestors[0] if ancestors else absolute_text,
         ancestors=ancestors,
         search_text=review_search_text(item),
-        applied=is_applied,
-        decide=item.review_state == ReviewState.REQUIRED.value and not is_applied,
+        applied=is_applied and not item.apply_undone,
+        decide=item.apply_undone
+        or (item.review_state == ReviewState.REQUIRED.value and not is_applied),
         pending=pending,
         user_action=review_item_requires_user_action(item, has_path_change=has_path_change),
         mask=mask,
@@ -1279,9 +1301,13 @@ def redrawn_for(
         has_changes = index.has_changes[position]
         pending = bool(
             item.review_state == ReviewState.APPROVED.value
-            and not index.applied[position]
-            and item.effective_change_state != "no_changes"
-            and (has_changes or has_path_change)
+            and item.candidate_status != "applied"
+            and (
+                item.saved_cover
+                or (
+                    item.effective_change_state != "no_changes" and (has_changes or has_path_change)
+                )
+            )
         )
         if pending and has_path_change:
             pending_paths[item.path] = position

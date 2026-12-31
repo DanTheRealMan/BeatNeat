@@ -2,10 +2,10 @@
 
 When a job that ran at least ``LONG_JOB_SECONDS`` finishes while the window is not the active
 one, the completion message is also sent as a Windows notification
-(``QSystemTrayIcon.showMessage``) with the same title and detail. Clicking it brings the window
+with the same title and detail, silently. Clicking it brings the window
 forward and opens the same place the message's View opens.
 
-The setting ``windows_notifications`` (Settings > Appearance & diagnostics) turns them off. The
+The setting ``windows_notifications`` (Settings > Appearance > Notifications) turns them off. The
 notification icon is shown only while a notification is waiting and is removed when the window
 is active again, so BeatNeat keeps no permanent notification-area icon. Nothing here reads or
 writes files; no notification is sent for an error (errors stay in the window).
@@ -20,6 +20,8 @@ from typing import Final, Protocol
 from PySide6.QtCore import QObject, Slot
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QSystemTrayIcon, QWidget
+
+from beatneat.ui.notices import dismiss_notice, show_notice
 
 LONG_JOB_SECONDS: Final = 30.0
 NOTIFICATION_SHOWN_MS: Final = 10_000
@@ -108,13 +110,7 @@ class CompletionNotifier(QObject):
         ):
             return False
         tray = self._ensure_tray()
-        tray.show()
-        tray.showMessage(
-            title,
-            detail or title,
-            QSystemTrayIcon.MessageIcon.Information,
-            NOTIFICATION_SHOWN_MS,
-        )
+        show_notice("tray", tray, title, detail or title, completion=True)
         self._pending_view = view
         self.sent.append((title, detail))
         return True
@@ -150,8 +146,10 @@ class CompletionNotifier(QObject):
     def window_activated(self) -> None:
         """The window is in front again: no notification needs the notification-area icon."""
 
-        if self._tray is not None and self._tray.isVisible():
-            self._tray.hide()
+        if self._tray is not None:
+            dismiss_notice(self._tray)
+            if self._tray.isVisible():
+                self._tray.hide()
 
 
 __all__ = [

@@ -25,7 +25,9 @@ from beatneat.application.comparison_history import History, history
 from beatneat.application.comparison_reader import Interrupted, Read, Reader, sound_version
 from beatneat.application.file_checks import check_version
 from beatneat.audio import playback
+from beatneat.automation import comparison_undo
 from beatneat.automation.writer_permit import WriterPermit, WriterPermitRefused
+from beatneat.db import comparison_decisions
 from beatneat.db import file_comparisons as db
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.operation_run_repository import is_busy, retry_when_busy
@@ -42,7 +44,7 @@ RESULTS: Final = {
     "different": "Changed by itself",
     "sound": "The sound differs",
     "conflict": "Earlier records disagree",
-    "saved": "Saved since then",
+    "saved": "Saved since then. The sound was not compared.",
     "tags": (
         "Only the tags or the cover changed. That is normal after a save. "
         "BeatNeat can't tell a damaged tag from a changed one."
@@ -62,14 +64,21 @@ RESULTS: Final = {
     "same": "The file matches",
 }
 FINDINGS: Final = db.FINDINGS
-SAVES: Final = ("saved", "tags")
+# Saved since the record, and the sound still matches it: these can be accepted all at once.
+SAVES: Final = ("tags",)
+# Saved since the record, and nothing says whether the sound is whole: its earlier record has no
+# sound, or one that can't be compared. Each of them is a decision of its own.
+UNHEARD: Final = ("saved",)
 GROUPS: Final = {
-    "needs_look": FINDINGS,
+    # A song that is gone needs the first look of all.
+    "needs_look": (*FINDINGS, "missing"),
+    "sound_not_compared": UNHEARD,
     "saved_since": (*SAVES, "written", "accepted"),
     "unchanged": ("same", "audio_same"),
-    "could_not_read": ("missing", "unreadable", "unstable", "audio_unknown"),
+    "could_not_read": ("unreadable", "unstable", "audio_unknown"),
     "everything": tuple(RESULTS),
 }
+_READ_PROBLEMS: Final = frozenset({"missing", *GROUPS["could_not_read"]})
 SOURCES: Final = {
     "duplicates": "Duplicates",
     "manifest": "Manifest check",
@@ -102,9 +111,14 @@ def _number(token: str) -> int:
 
 
 def _selection(kind: str, cutoff: int) -> db.Selection:
+    if kind in UNHEARD:
+        raise ValueError(
+            "The sound of these files was not compared. Review them one at a time and accept "
+            "each with its own approval."
+        )
     if not isinstance(kind, str) or kind not in (*SAVES, "saved_since", "everything"):
         raise ValueError("Choose a filter that includes saved files.")
-    return db.Selection(kinds=(kind,) if kind in SAVES else SAVES, cutoff=cutoff)
+    return db.Selection(kinds=SAVES, cutoff=cutoff)
 
 
 def _rate(speed: str, hours: float | None) -> int:
@@ -125,7 +139,7 @@ def check_options(values: Mapping[str, Any]) -> None:
     give_up = values.get("give_up", False)
     accept = values.get("accept")
     if accept is not None and (not isinstance(accept, str) or not accept or values.get("remember")):
-        raise ValueError("Choose a reviewed save or Remember these files.")
+        raise ValueError("Accept a reviewed save or make records of files, not both.")
     if accept and accept.startswith("filter-"):
         parts = accept.split("-")
         if len(parts) == 5 and parts[2].isdecimal():
@@ -167,6 +181,8 @@ def _result(file: db.File) -> dict[str, Any]:
         "recorded_at": _date(record.at or record.audio_at),
         "checked_at": _date(row["checked_at_ns"]),
         "accept": agreement(file),
+        "recorded_size": row["size_bytes"],
+        "size": row["observed_size"],
     }
 
 
@@ -197,11 +213,13 @@ class ChangedFiles:
         rate = _rate(speed, hours)
         scope = db.Scope.read(self.factory, folder)
         total, size, _ = scope.counts(self.factory)
-        whole, audio, counts = db.stored(self.factory, scope)
+        saved = db.stored(self.factory, scope)
+        whole, audio, counts, recorded = saved.whole, saved.audio, saved.counts, saved.recorded_at
         for file in db.other_checks(self.factory, scope):
             record = earlier(file, None)
             whole += int(bool(record.whole))
             audio += int(bool(record.audio))
+            recorded = max(recorded, record.at or 0, record.audio_at or 0)
         return dict(
             **(
                 self._review(scope, use_filter, db.current_generation(self.factory))
@@ -213,16 +231,62 @@ class ChangedFiles:
             groups={key: sum(counts[k] for k in values) for key, values in GROUPS.items()},
             folder=folder,
             total=total,
+            # 0.9.10: they are in no other number. With one that could not be reached, no answer is
+            # an all-clear.
+            **scope.left_out(self.factory).document(),
             bytes=size,
             whole=whole,
             audio_only=audio,
             uncovered=max(0, total - whole - audio),
+            recorded_at=_date(recorded),
+            # When the first and the last of these files were checked, and whether the latest check
+            # of every chosen folder came to its end. An answer for all of them needs both.
+            checked_since=_date(saved.checked_since),
+            checked_at=_date(saved.checked_at),
+            check_complete=not saved.not_read_again and self._complete(scope),
+            latest_decision=self._latest(),
             speed=speed,
             hours=hours,
             estimated_seconds=math.ceil(size / rate) if rate else None,
             note="The check also looks for earlier records in manifest checks and Duplicates.",
             media_changed=False,
         )
+
+    def _complete(self, scope: db.Scope) -> bool:
+        """Whether the latest check of every folder in ``scope`` ended by itself. A check of one
+        folder says nothing about the others, and a cancelled one says nothing at all."""
+
+        waiting = {normalize_path(root.path) for root in scope.roots} or {""}
+        for folder, status in db.checks(self.factory, OPERATION):
+            covers = waiting if folder is None else waiting & {normalize_path(folder)}
+            if covers and status != "completed":
+                return False
+            waiting = waiting - covers
+            if not waiting:
+                break
+        return True  # what no saved run is about, the date of each file's own check tells
+
+    def _latest(self) -> dict[str, Any] | None:
+        """The newest use of present files that still has an Undo."""
+
+        newest = comparison_decisions.latest(self.factory)
+        if newest is None:
+            return None
+        return dict(
+            run_id=newest["run_id"],
+            count=newest["count"],
+            decided_at=_date(newest["decided_at_ns"]),
+        )
+
+    def _with_undo(self, items: list[dict[str, Any]], accepted: dict[int, int]) -> None:
+        """Name the decision behind each accepted record, or say that it has no Undo."""
+
+        made = comparison_decisions.made(self.factory, accepted)
+        for item in items:
+            number = item.pop("_accepted", None)
+            item["undo"] = (
+                None if number is None else comparison_undo.undo_note(made.get(int(number)))
+            )
 
     def _review(self, scope: db.Scope, use_filter: str, cutoff: int) -> dict[str, Any]:
         """Bind a whole filter to the exact versions the user agrees to replace.
@@ -274,6 +338,7 @@ class ChangedFiles:
         if start not in choices:
             raise ValueError("Choose a page for this result.")
         items: list[dict[str, Any]] = []
+        accepted: dict[int, int] = {}
         cursor = None
         for kind in choices[choices.index(start) :]:
             while True:
@@ -286,6 +351,7 @@ class ChangedFiles:
                     if not file.saved:
                         continue
                     if len(items) == limit:
+                        self._with_undo(items, accepted)
                         return {
                             "items": items,
                             "next": cursor,
@@ -293,10 +359,14 @@ class ChangedFiles:
                             "warning": GIVE_UP,
                         }
                     items.append(_result(file))
+                    if file.saved["source"] == "accepted" and kind in ("accepted", "same"):
+                        accepted[file.id] = file.saved["recorded_at_ns"]
+                        items[-1]["_accepted"] = file.id
                     cursor = f"{kind}-{last}"
                 if len(rows) < take:
                     break
             last = 0
+        self._with_undo(items, accepted)
         return {"items": items, "next": None, "next_step": NEXT_STEP, "warning": GIVE_UP}
 
     def _busy(self) -> bool:
@@ -487,7 +557,9 @@ class ChangedFiles:
             pass
         saved = latest or {}
         return dict(
+            **comparison_undo.receipt(saved.get("decision_run"), saved.get("counts", {})),
             total=saved.get("total", 0),
+            **saved.get("left_out", {}),
             processed=saved.get("done", 0),
             counts=saved.get("counts", {}),
             changed_during=saved.get("changed_during", 0),
@@ -556,9 +628,11 @@ class ChangedFiles:
             selection = _selection(kind, cutoff)
         elif accept is not None:
             one = self._accepted(scope, accept)
-            if one.saved["outcome"] not in SAVES:
+            if one.saved["outcome"] not in (*SAVES, *UNHEARD):
                 raise ValueError(GIVE_UP)
         run_id: str | None = getattr(controls, "run_id", None)
+        # One Undo covers the whole decision, also when a Pause split its run in two.
+        decision_run = None
         agreement_run = None
         expires = None
         if selection:
@@ -584,6 +658,9 @@ class ChangedFiles:
                         and finished > int((checkpoint or {}).get("done", 0))
                     ):
                         checkpoint = kept.payload
+        if one or selection:
+            kept_run = (checkpoint or {}).get("decision_run")
+            decision_run = kept_run or comparison_undo.decision_run(run_id)
         if checkpoint:
             total, size, last, after = (
                 int(checkpoint[n]) for n in ("total", "size", "last", "after")
@@ -619,6 +696,10 @@ class ChangedFiles:
             total, size, last = scope.counts(self.factory)
             after = 0
         saved = checkpoint or {}
+        # What this check never reads, counted with its total. A decision is about its files only.
+        left_out: dict[str, int] = saved.get("left_out") or (
+            {} if one or selection else scope.left_out(self.factory).document()
+        )
         done = int(saved.get("done", 0))
         counts: Counter[str] = Counter(saved.get("counts", {}))
         previous = int(saved.get("bytes_read", 0))
@@ -703,6 +784,7 @@ class ChangedFiles:
                 scope=key,
                 roots=[str(root.path) for root in scope.roots],
                 total=total,
+                left_out=left_out,
                 size=size,
                 last=last,
                 after=after,
@@ -713,6 +795,7 @@ class ChangedFiles:
                 retry_page=retry_page,
                 retry_after=retry_after,
                 **({"agreement_run": agreement_run} if agreement_run else {}),
+                **({"decision_run": decision_run} if decision_run else {}),
                 **({"retry_memory": memory} if not run_id and memory else {}),
                 changed_during=changed,
                 changed_items=new_changes,
@@ -727,7 +810,18 @@ class ChangedFiles:
                 wait.begin_immediate(session)
                 if not permit.holds_lease_in(session):
                     raise WriterPermitRefused("The Library writer changed.")
+                accepted = [row for row in pending if row["verdict"] == "accepted"]
+                before = comparison_decisions.earlier(
+                    session, [row["inventory_record_id"] for row in accepted]
+                )
                 rejected = db.save(session, pending)
+                if decision_run:
+                    comparison_decisions.record(
+                        session,
+                        decision_run,
+                        [r for r in accepted if r["inventory_record_id"] not in rejected],
+                        before,
+                    )
                 queue: dict[int, str] = {}
                 for row in pending:
                     number = row["inventory_record_id"]
@@ -806,11 +900,10 @@ class ChangedFiles:
             ):
                 use = None
             outcome, baseline = self._decision(file, prior, result, remember, use, writes)
-            keep = outcome in GROUPS["could_not_read"] and file.saved.get("outcome") in (
-                *FINDINGS,
-                *SAVES,
-            )
-            candidate = outcome in (*SAVES, *FINDINGS)
+            # A finding stays until the file is read again. Any other result gives way to what is
+            # true now: that the file is gone, or could not be read.
+            keep = outcome in _READ_PROBLEMS and file.saved.get("outcome") in FINDINGS
+            candidate = outcome in (*SAVES, *UNHEARD, *FINDINGS)
             observed = file.saved if keep else {}
             if keep:
                 baseline = Evidence.saved(file.saved)
@@ -915,7 +1008,9 @@ class ChangedFiles:
         flush()
         elapsed = max(0.000001, time.monotonic() - start)
         return dict(
+            **comparison_undo.receipt(decision_run, counts),
             total=total,
+            **left_out,
             processed=done,
             counts=dict(+counts),
             changed_during=changed_during,

@@ -1,17 +1,17 @@
-"""Settings > Appearance & diagnostics: Windows notifications for long jobs (0.8.4 part B).
-
-One selectable row below Diagnostics. Its tooltip, info button and search text come from its
+"""Settings > Appearance > Notifications. Each row gets its explanation from its
 settings-reference summary and its informational (``ui/setting_details/notifications.py``).
 """
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import Any, ClassVar, Final
 
 from PySide6.QtWidgets import QComboBox, QFormLayout, QWidget
 
 from beatneat.config import UserSettings
+from beatneat.ui import messages_pages as words
 from beatneat.ui.album_choice_settings import _Row
+from beatneat.ui.settings_captions import choice_caption, field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 
 ROWS: Final[tuple[_Row, ...]] = (
@@ -26,28 +26,86 @@ ROWS: Final[tuple[_Row, ...]] = (
         ),
         terms=("notification", "toast", "Action Center", "background", "long job"),
     ),
+    _Row(
+        "notification_sounds",
+        words.SOUNDS_FIELD.text,
+        "notificationSoundsComboBox",
+        words.SOUNDS_FIELD.text,
+        (
+            (words.SOUNDS_ATTENTION.text, "attention"),
+            (words.SOUNDS_NEVER.text, "never"),
+        ),
+        terms=(
+            "sound",
+            "chime",
+            "alert",
+            "warning",
+            "beep",
+            "mute",
+            "silent",
+            "notification",
+            "Ton",
+            "Töne",
+            "Klang",
+            "Klingelton",
+            "Gong",
+            "Glocke",
+            "Klingeln",
+            "Signalton",
+            "Piepton",
+            "Piepsen",
+            "stumm",
+            "stummschalten",
+            "lautlos",
+            "still",
+            "Benachrichtigung",
+            "son",
+            "carillon",
+            "sonnerie",
+            "bip",
+            "muet",
+            "sourdine",
+            "silence",
+            "couper le son",
+            "silencieux",
+            "sonido",
+            "campanilla",
+            "campana",
+            "campanada",
+            "timbre",
+            "pitido",
+            "silenciar",
+            "silencio",
+            "silencioso",
+            "notificación",
+            "notificacion",
+            "aviso",
+        ),
+    ),
 )
 ROW_LABELS: Final[dict[str, str]] = {row.field: row.label for row in ROWS}
 
 
 class NotificationSettingsGroup:
-    """Build, load and read the Windows notifications row."""
+    """Build, load and read the notification rows."""
+
+    search_terms: ClassVar = {row.field: row.terms for row in ROWS}
 
     def __init__(self, settings: UserSettings) -> None:
         self.controls: dict[str, QComboBox] = {}
         for row in ROWS:
             combo = QComboBox()
             for label, value in row.choices:
-                combo.addItem(label, value)
+                combo.addItem(choice_caption(row.field, value, label), value)
             combo.setObjectName(row.object_name)
-            combo.setAccessibleName(row.accessible)
+            combo.setAccessibleName(choice_caption(row.field, "accessible", row.accessible))
             set_search_terms(combo, *row.terms)
             self.controls[row.field] = combo
         self.set_values(settings)
 
     def add_rows(self, form: QFormLayout) -> None:
         for row in ROWS:
-            form.addRow(row.label, self.controls[row.field])
+            form.addRow(field_caption(row.field, row.label), self.controls[row.field])
 
     def set_values(self, settings: UserSettings) -> None:
         for field, control in self.controls.items():

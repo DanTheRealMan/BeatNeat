@@ -37,7 +37,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
@@ -222,6 +222,8 @@ class PlaybackRequest:
     artist: str | None = None
     album: str | None = None
     ffmpeg_executable: str = "ffmpeg"
+    # 0.9.10: whether the person asked for something else since.
+    cancelled: Callable[[], bool] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,12 +457,17 @@ class PlaybackEngine:
     def play(
         self, request: PlaybackRequest, *, wait_seconds: float = DEFAULT_WAIT_SECONDS
     ) -> dict[str, Any]:
-        """Stop what is playing and start ``request``; wait until it plays (or fails)."""
+        """Stop what is playing and start ``request``; wait until it plays (or fails).
+
+        Its ``cancelled`` is asked under the lock that :meth:`stop` takes too, so a stop that sets
+        it first always wins: nothing starts, and the answer is the player's status."""
 
         validate_window(request.start_seconds, request.preview_seconds)
         with self._condition:
             if self._closed:
                 raise PlaybackError("The player is shutting down.")
+            if request.cancelled is not None and request.cancelled():
+                return self._status_locked()
             self._generation += 1
             generation = self._generation
         self._ensure_worker()

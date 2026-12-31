@@ -30,9 +30,13 @@ from beatneat.application.path_readiness import (
     write_path_violations,
 )
 from beatneat.application.playlist_file_transactions import (
-    PlaylistSwap,
+    PlaylistSwaps,
+    SharedLines,
+    Songs,
+    confirm_undo_playlists,
     discard_prepared_playlist_swaps,
     discard_unrecorded_stages,
+    leave_changed_playlists,
     playlist_backup,
     playlist_before_is_intact,
     playlist_stage,
@@ -40,18 +44,20 @@ from beatneat.application.playlist_file_transactions import (
     playlist_swaps_from_evidence,
     prepare_playlist_swaps,
     publish_playlist_swap,
+    publish_undo_playlists,
+    require_own_lines_stage,
     require_playlist_backup,
     require_playlist_publication,
     require_shared_undo_stage,
-    require_written_playlist,
     settle_review_playlist_swaps,
-    undo_shared_playlist,
+    undo_leaves_playlist,
     unrecorded_playlist_stages,
 )
 from beatneat.application.playlist_file_updates import (
     require_playlist_original,
     require_playlist_roots,
 )
+from beatneat.application.playlists_left import PlaylistLeft
 from beatneat.application.plex_nfo_planning import NfoFileSnapshot
 from beatneat.audio.media import inspect_media
 from beatneat.config import UserSettings
@@ -83,12 +89,18 @@ def require_filename_playlist_paths(plan: FilenameRenamePlan, settings: UserSett
         raise FilenameRenameError("A filename playlist recovery or staging path is too long.")
 
 
+def returning_songs(plan: FilenameRenamePlan) -> Songs:
+    """What an Undo of this Rename takes back: each file that goes, and the one that returns."""
+
+    return {member.target_path: member.source.path for member in plan.members}
+
+
 def prepare_filename_playlists(
     plan: FilenameRenamePlan,
     intent: FilenameRenameEvent,
     store: FilenameRenameEventStore,
     factory: SessionFactory,
-) -> tuple[PlaylistSwap, ...]:
+) -> PlaylistSwaps:
     require_playlist_roots(plan.playlist_edits, factory)
     operation_id = intent.operation_id
     owner = intent.parent_operation_id or operation_id
@@ -101,6 +113,7 @@ def prepare_filename_playlists(
         undo=undo,
         # 0.9.8: the other albums' lines in a playlist this Rename shares with them.
         shared_lines=partial(store.shared_playlist_lines, owner),
+        songs=returning_songs(plan),
     )
     try:
         store.append_playlist_checkpoint(
@@ -115,21 +128,25 @@ def prepare_filename_playlists(
 def publish_filename_playlists(
     plan: FilenameRenamePlan,
     checkpoint: FilenameRenameEvent,
-    swaps: tuple[PlaylistSwap, ...],
+    swaps: PlaylistSwaps,
     store: FilenameRenameEventStore,
     factory: SessionFactory,
-) -> None:
+) -> PlaylistSwaps:
+    """Returns them as they ended: an Undo leaves one that something else saved since (0.9.10)."""
+
     require_playlist_roots(plan.playlist_edits, factory)
     _require_backups(plan, checkpoint)
     left = _omitted_lyrics(store, checkpoint)
-    destinations = _destination_evidence(
-        plan, undo=checkpoint.transaction_kind == "filename_undo", left=left
-    )
+    undo = checkpoint.transaction_kind == "filename_undo"
+    destinations = _destination_evidence(plan, undo=undo, left=left)
     store.append_playlist_checkpoint(checkpoint, "READY", destinations)
+    if undo:
+        return confirm_undo_playlists(publish_undo_playlists(swaps, checkpoint.operation_id))
     for swap in swaps:
         publish_playlist_swap(swap, checkpoint.operation_id)
     for swap in swaps:
         require_playlist_publication(swap)
+    return swaps
 
 
 def commit_filename_playlists(
@@ -139,8 +156,10 @@ def commit_filename_playlists(
     factory: SessionFactory,
     *,
     preflight: list[dict[str, object]] | None = None,
+    playlists_left: tuple[PlaylistLeft, ...] = (),
 ) -> None:
-    """Commit the parent receipt and its inventory projection in one database transaction."""
+    """Commit the parent receipt and its inventory projection in one database transaction, with
+    the playlists that an Undo left as they are."""
     from beatneat.application.filename_recovery import incoming_snapshot
 
     undo = checkpoint.transaction_kind == "filename_undo"
@@ -174,6 +193,9 @@ def commit_filename_playlists(
             parent_id=checkpoint.parent_operation_id,
             preflight=preflight,
         )
+        if playlists_left:
+            # The journal's own payload is the Rename's, word for word.
+            store.record_playlists_left(checkpoint, playlists_left, session=session)
         store.append_in_session(
             session,
             operation_id=checkpoint.operation_id,
@@ -278,21 +300,25 @@ def _recover_filename_playlists(
     require_playlist_roots(plan.playlist_edits, factory)
     prepared = store.playlist_checkpoint(operation_id, "PREPARED")
     ready = store.playlist_checkpoint(operation_id, "READY")
+    owner = checkpoint.parent_operation_id or operation_id
     if prepared is None:
         unproven = "Nothing proves where an unfinished playlist copy comes from."
         if checkpoint.event_type != "INTENT_RECORDED":
             raise FilenameRenameError(unproven)
-        owner = checkpoint.parent_operation_id or operation_id
-        copies = _unrecorded_copies(plan, operation_id, _recovery_path(plan, owner), undo=undo)
+        copies = _unrecorded_copies(
+            plan,
+            operation_id,
+            _recovery_path(plan, owner),
+            undo=undo,
+            others=partial(store.shared_playlist_lines, owner),
+        )
         _destination_evidence(plan, undo=not undo, left=_omitted_lyrics(store, checkpoint))
         for edit in plan.playlist_edits:
-            if undo and edit.shared:
+            if undo:
                 # 0.9.8: other albums' lines may have changed since; this Undo changed nothing.
                 backup = playlist_backup(_recovery_path(plan, owner), edit)
                 others = partial(store.shared_playlist_lines, owner, edit)
-                undo_shared_playlist(edit, backup, others)
-            elif undo:
-                require_written_playlist(edit)
+                undo_leaves_playlist(edit, backup, others, returning_songs(plan))
             else:
                 require_playlist_original(edit)
         if not discard_unrecorded_stages(copies, operation_id):
@@ -300,11 +326,12 @@ def _recover_filename_playlists(
         _record_outcome(checkpoint, store, recovery_required=False)
         return
     swaps = playlist_swaps_from_evidence(
-        plan.playlist_edits, prepared, undo=undo, operation_id=operation_id
+        plan.playlist_edits, prepared, undo=undo, operation_id=operation_id, own_lines=True
     )
     _require_backups(plan, checkpoint)
+    ours = leave_changed_playlists(swaps) if undo else swaps
     if ready is None:
-        if not all(playlist_before_is_intact(swap) for swap in swaps):
+        if not all(playlist_before_is_intact(swap) for swap in ours):
             raise FilenameRenameError("A playlist changed before the rename's publication intent.")
         from beatneat.application.filename_recovery import recover_filename_move
 
@@ -314,16 +341,22 @@ def _recover_filename_playlists(
             raise FilenameRenameError("A renamed file has changed. Its playlist recovery paused.")
         if undo:
             # 0.9.8: an Undo that puts back only its own lines checks its staged bytes first.
-            for swap in swaps:
+            for swap in ours:
                 require_shared_undo_stage(swap)
-        if not settle_review_playlist_swaps(swaps, operation_id, commit=True):
+                require_own_lines_stage(
+                    swap,
+                    returning_songs(plan),
+                    _recovery_path(plan, owner),
+                    partial(store.shared_playlist_lines, owner),
+                )
+        if not settle_review_playlist_swaps(ours, operation_id, commit=True):
             raise FilenameRenameError("A playlist changed during filename recovery.")
-        commit_filename_playlists(plan, checkpoint, store, factory)
+        commit_filename_playlists(plan, checkpoint, store, factory, playlists_left=ours.named)
     discard_prepared_playlist_swaps(swaps, operation_id)
 
 
 def _unrecorded_copies(
-    plan: FilenameRenamePlan, operation_id: str, recovery: Path, *, undo: bool
+    plan: FilenameRenamePlan, operation_id: str, recovery: Path, *, undo: bool, others: SharedLines
 ) -> tuple[NfoFileSnapshot, ...]:
     """0.9.9: the playlist copies this Rename (or its Undo) had prepared when the program ended
     before it recorded them; no song had moved yet. All are proven before the first one goes.
@@ -336,7 +369,12 @@ def _unrecorded_copies(
         copy
         for edit in plan.playlist_edits
         for copy in unrecorded_playlist_stages(
-            edit, operation_id, playlist_backup(recovery, edit), changes, undo=undo
+            edit,
+            operation_id,
+            playlist_backup(recovery, edit),
+            changes,
+            undo=undo,
+            others=partial(others, edit),
         )
     )
 

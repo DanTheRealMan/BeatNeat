@@ -13,6 +13,7 @@ from pathlib import Path
 from queue import SimpleQueue
 from threading import Lock
 from typing import TYPE_CHECKING, Any, cast
+from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
 
@@ -30,6 +31,7 @@ from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.repositories import InventoryRepository
 from beatneat.messages import Message, display_number
 from beatneat.ui import review_messages as words
+from beatneat.ui import run_capacity
 from beatneat.ui.cover_only_dialog import (
     CoverOnlyTrack,
     CoverPrefill,
@@ -99,6 +101,7 @@ class AuditedCover:
     unread_as: str = ""
     has_cover: bool = False
     record_id: int | None = None
+    cover_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +178,8 @@ def size_words(size: tuple[int, int] | None) -> str:
 
 
 def current_words(track: AuditedCover) -> str:
+    if track.problem and not track.has_cover and track.cover_size is None:
+        return words.COVER_CARDS_NOT_CHECKED()
     if track.cover_size is None and track.has_cover:
         return words.COVERS_WRITE_UNREADABLE()
     return size_words(track.cover_size)
@@ -361,6 +366,7 @@ def _audited_track(
         audited,
         cover_size=size,
         cover_digest=hashlib.sha256(front.data).hexdigest(),
+        cover_bytes=len(front.data),
         thumbnail=thumbnail,
         has_cover=True,
     )
@@ -375,6 +381,46 @@ class _HeldWrite:
     # did not fit into this write: both by row key.
     left_out: Mapping[str, str] = field(default_factory=dict)
     later: tuple[str, ...] = ()
+    folder: bool = False
+    raise_limits: bool = False
+
+
+def cover_batches(documents: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Partition reviewed plans without splitting or rebuilding any confirmation."""
+    batches: list[list[dict[str, Any]]] = []
+    used = 0
+    for doc in documents:
+        size = int(doc["cohort_count"])
+        if not 0 < size <= _SCOPE_LIMIT:
+            raise ValueError(words.COVERS_WRITE_CHANGED())
+        if not batches or used + size > _SCOPE_LIMIT:
+            batches.append([])
+            used = 0
+        batches[-1].append(doc)
+        used += size
+    return batches
+
+
+def picture_bytes(label: str, count: int) -> str:
+    return f"{label} · {words.COVER_BYTES(n=count)}" if count else label
+
+
+def folder_note(documents: Sequence[Mapping[str, Any]], *, done: bool) -> str:
+    notes: list[str] = []
+    for doc in documents:
+        names = [
+            Path(image["path"]).name
+            for image in doc.get("companion_images", ())
+            if image.get("kind") == "cover_front" and Path(image["path"]).stem.lower() == "folder"
+        ]
+        if names:
+            label = words.COVER_FOLDER_DONE if done else words.COVER_FOLDER_PLAN
+            notes.extend(label(name=name) for name in dict.fromkeys(names))
+        if doc.get("preserved_original"):
+            notes.append(words.COVER_FOLDER_KEEP())
+        if not names and not doc.get("preserved_original"):
+            notes.append(words.COVER_FOLDER_NONE())
+    return " ".join(dict.fromkeys(notes))
 
 
 class WriteCoverTool:
@@ -424,6 +470,7 @@ class WriteCoverTool:
         written: Callable[[frozenset[int]], None] | None = None,
     ) -> None:
         self.settings = settings
+        self.choose_library: Callable[[], None] | None = None
         self.apply_cancel_note = words.COVERS_WRITE_CANCEL_NOTE()
         self._factory = service_factory
         self._paths = tuple(dict.fromkeys(Path(path) for path in paths))
@@ -453,6 +500,9 @@ class WriteCoverTool:
         self._pending_undo: dict[str, tuple[str, Path]] = {}
         self._written_paths: set[Path] = set()
         self._held: _HeldWrite | None = None
+        self._parts: list[list[dict[str, Any]]] = []
+        self._part = 0
+        self._poster_notes: list[str] = []
         # The page's own Cancel names itself in the result; one from Activity does not.
         self._cancel_asked = False
         self._plex_written = False
@@ -470,8 +520,8 @@ class WriteCoverTool:
             and settings.plex_server_root
             and settings.plex_credential_ref
         )
-        # The box follows Settings: it starts ticked when they update Plex after changes.
-        self._plex = self.plex_configured and settings.plex_sync_mode == "automatic"
+        # Undo restores files, but it cannot restore a Plex poster.
+        self._plex = False
         # Without backups a cover can't be put back: its row waits for the person's tick.
         self.keeps_backup = settings.backup_strategy == "full_file"
         self.options: tuple[ToolOption, ...] = (
@@ -531,14 +581,34 @@ class WriteCoverTool:
 
     # What the page says -------------------------------------------------------------------------
 
+    def scope_reason(self, query: Mapping[str, Any]) -> str:
+        if not self._selected_count() and not query.get("path") and self._prepared is None:
+            return words.COVER_CARDS_START_EMPTY()
+        return ""
+
+    def selected_songs(self, query: Mapping[str, Any]) -> tuple[Path, ...]:
+        if self._paths:
+            return self._paths
+        if self.anchor:
+            return (self.anchor.path,)
+        return tuple(
+            dict.fromkeys(
+                Path(line).absolute()
+                for line in str(query.get("path") or "").splitlines()
+                if line.strip()
+            )
+        )
+
     def _selected_count(self) -> int:
         return len(self._record_ids) or len(self._paths) or int(self.anchor is not None)
 
     def scope_text(self, query: Mapping[str, Any]) -> str:
         if selected := self._selected_count():
             return words.COVER_CARDS_SCOPE(n=selected)
-        path = str(query.get("path") or "").strip()
-        return Path(path).name if path else words.COVERS_WRITE_NO_SELECTION()
+        songs = self.selected_songs(query)
+        if len(songs) > 1:
+            return words.COVER_CARDS_SCOPE(n=len(songs))
+        return songs[0].name if songs else words.COVERS_WRITE_NO_SELECTION()
 
     def found_in(self, rows: Sequence[ToolRow]) -> int:
         """Albums with a track that can get a cover: each has one card and gets one cover."""
@@ -625,16 +695,9 @@ class WriteCoverTool:
 
             return tuple(
                 Path(track.path)
-                for track in album_tracks(
-                    service.session_factory, self._record_ids[: _SCOPE_LIMIT + 1]
-                )
+                for track in album_tracks(service.session_factory, self._record_ids)
             )
-        path = str(query.get("path") or "").strip()
-        paths = (
-            self._paths
-            or ((self.anchor.path,) if self.anchor else ())
-            or ((Path(path).expanduser().absolute(),) if path else ())
-        )
+        paths = self.selected_songs(query)
         if len(paths) == 1 and query.get("whole_album", self.cohort):
             context = service._cover_only_context(paths[0], None)
             return service._cover_only_cohort(paths[0], context, "").paths
@@ -670,8 +733,6 @@ class WriteCoverTool:
             self.keeps_backup = service._settings().backup_strategy == "full_file"
         paths = self._scanned
         total = len(paths)
-        if total > _SCOPE_LIMIT:
-            raise ValueError(words.COVERS_WRITE_LIMIT(count=_SCOPE_LIMIT))
         if not paths and not self._lost:
             # Nothing was checked: that is no result to keep.
             raise ValueError(words.COVERS_WRITE_SELECT())
@@ -694,10 +755,17 @@ class WriteCoverTool:
         albums = len({fact.group for fact in facts if self.takes_cover(fact)})
         tracks = sum(not fact.problem for fact in facts)
         lost = self._lost if read == total else 0
+        requested = total + self._lost
+
+        def read_note() -> str:
+            if tracks < requested:
+                return words.COVER_CARDS_PARTIAL(done=tracks, n=requested)
+            return words.COVERS_WRITE_READ()
+
         return AuditOutcome(
             visible,
             f"{plural(tracks, 'track')} in {plural(albums, 'cover group')}",
-            words.COVERS_WRITE_READ.text,
+            read_note(),
             albums,
             cancelled=read < total,
             next_offset=read,
@@ -705,7 +773,7 @@ class WriteCoverTool:
             total=total + lost,
             display_summary=lambda: (
                 words.COVERS_WRITE_AUDIT(tracks=tracks, n=albums),
-                words.COVERS_WRITE_READ(),
+                read_note(),
             ),
             # Each number is of the whole check so far, also after a pause.
             counts_whole=True,
@@ -923,7 +991,11 @@ class WriteCoverTool:
                         or not (choice.arguments.get("sha256"))
                     ):
                         raise ValueError(words.COVERS_WRITE_SERVER())
-            waiting = list(grouped.items())
+            waiting = [
+                (group, songs[start : start + _SCOPE_LIMIT])
+                for group, songs in grouped.items()
+                for start in range(0, len(songs), _SCOPE_LIMIT)
+            ]
             for done, (group, paths) in enumerate(waiting):
                 if is_cancelled():
                     break
@@ -969,13 +1041,21 @@ class WriteCoverTool:
         if plex:
             also = words.COVER_PLEX_ALSO if retained else words.COVER_PLEX_ALSO_ONLY
             excluded.insert(0, also(n=len(documents)))
-        spec = _confirmation(documents, count, shown)
+        room = run_capacity.cover_allowance(
+            documents, getattr(self.settings, "recovery_limit_mode", "both")
+        )
+        spec = run_capacity.recovery_question(
+            _confirmation(documents, count, shown), {"raise_limits": room}
+        )
+        folder = bool(query.get("folder_original")) and self._prepared is None
+        if folder:
+            spec = replace(spec, summary=f"{spec.summary} {folder_note(documents, done=False)}")
         spec = replace(spec, problems=tuple(dict.fromkeys((*excluded, *spec.problems))))
         return PreviewOutcome(
             spec,
             count,
             words.COVERS_WRITE_READY(n=count),
-            _HeldWrite(service, tuple(documents), plex, left_out, later),
+            _HeldWrite(service, tuple(documents), plex, left_out, later, folder, bool(room)),
             (*excluded, *(f"{row.track} · {row.field} · {row.after}" for row in spec.rows)),
         )
 
@@ -1032,6 +1112,8 @@ class WriteCoverTool:
             choice.anchor if self._facts[normalize_path(choice.anchor)].group == group else paths[0]
         )
         arguments = dict(choice.arguments)
+        if local_anchor not in paths and _is_file_choice(arguments):
+            local_anchor = paths[0]
         if local_anchor != choice.anchor and "provider_key" in arguments:
             if choice.release_url is None:
                 raise ValueError(words.COVERS_WRITE_SEPARATELY())
@@ -1069,7 +1151,11 @@ class WriteCoverTool:
             raise ValueError(words.COVER_CARDS_LEFT_TRIM())
         if self.keeps_backup and not document.get("backup_retained", True):
             raise ValueError(words.COVER_CARDS_LEFT_NO_UNDO())
-        return document
+        # Display metadata only. Execution uses the service's original confirmation id.
+        source = (
+            Path(str(arguments["image_path"])).name if arguments.get("image_path") else choice.label
+        )
+        return {**document, "_cover_source": source}
 
     def apply(
         self, service: ToolService, preview: PreviewOutcome, progress: Progress
@@ -1089,16 +1175,25 @@ class WriteCoverTool:
             Path(path) for document in held.albums for path in document["cohort_paths"]
         )
         self._stale.update(map(normalize_path, self._run_remaining))
+        self._selection_id = uuid4().hex
+        self._parts = cover_batches(held.albums)
+        self._part = 0
+        self._poster_notes.clear()
+        return self._wait_for_apply(held, self._submit_part(held), progress)
+
+    def _submit_part(self, held: _HeldWrite) -> dict[str, Any]:
         run = held.service.execute_cover_only_batch(
             [
                 {"path": document["source"], "confirmation_id": document["confirmation_id"]}
-                for document in held.albums
+                for document in self._parts[self._part]
             ],
             synchronize_plex=held.synchronize_plex,
+            selection_id=self._selection_id,
             transport="desktop",
+            **({"raise_limits": True} if held.raise_limits else {}),
         )
         self._run_id = str(run["run_id"])
-        return self._wait_for_apply(held, run, progress)
+        return run
 
     def apply_control(self, action: str) -> None:
         self._cancel_asked = self._cancel_asked or action == "cancel"
@@ -1156,14 +1251,54 @@ class WriteCoverTool:
     def _wait_for_apply(
         self, held: _HeldWrite, run: dict[str, Any], progress: Progress
     ) -> ApplyOutcome:
-        run = wait_for_cover_run(held.service, run, self._apply_requests, progress)
-        result = run.get("result") or {}
-        for receipt in result.get("receipts", ()):
-            path = Path(receipt["source_path"])
-            self._written_paths.add(path)
-            if receipt.get("backup_retained", True):
-                operation = str(receipt["operation_id"])
-                self._pending_undo[operation] = (operation, path)
+        # Keep the Undo receipts of earlier parts even if a later part is refused.
+        total = len(self._run_remaining)
+        while True:
+            part = self._parts[self._part]
+            offset = sum(
+                int(d["cohort_count"]) for batch in self._parts[: self._part] for d in batch
+            )
+
+            def report(done: int, _total: int, label: str, base: int = offset) -> None:
+                progress(base + done, total, label)
+
+            try:
+                run = wait_for_cover_run(held.service, run, self._apply_requests, report)
+            except (OSError, RuntimeError, ValueError) as error:
+                if not self._part:
+                    raise
+                run = {"status": "failed", "error": {"message": str(error)}}
+            result = run.get("result") or {}
+            receipts = result.get("receipts", ())
+            for receipt in receipts:
+                path = Path(receipt["source_path"])
+                self._written_paths.add(path)
+                if receipt.get("backup_retained", True):
+                    operation = str(receipt["operation_id"])
+                    self._pending_undo[operation] = (operation, path)
+            if held.synchronize_plex and receipts:
+                self._plex_written |= plex_changed(result)
+                if run["status"] != "paused":
+                    self._poster_notes.append(plex_words(result))
+            reached = not_reached(run, [len(doc["cohort_paths"]) for doc in part])
+            if (
+                run["status"] != "completed"
+                or run.get("error")
+                or result.get("problems")
+                or len(receipts) != sum(len(doc["cohort_paths"]) for doc in part)
+                or self._part + 1 == len(self._parts)
+            ):
+                break
+            progress(len(self._written_paths), total, words.COVERS_WRITE_WRITING())
+            if self._cancel_asked:
+                break
+            self._part += 1
+            try:
+                run = self._submit_part(held)
+            except (OSError, RuntimeError, ValueError) as error:
+                part, reached = self._parts[self._part], 0
+                run = {"status": "failed", "error": {"message": str(error)}}
+                break
         written = len(self._written_paths)
         paused = run["status"] == "paused"
         if run["status"] == "cancelled" and not self._cancel_asked:
@@ -1174,11 +1309,19 @@ class WriteCoverTool:
             message = (words.COVERS_WRITE_PAUSED if paused else words.COVERS_WRITE_WROTE)(n=written)
             if len(self._pending_undo) < written:
                 message += " " + cover_backup_note(written, len(self._pending_undo))
+        if held.folder:
+            complete = written == sum(int(doc["cohort_count"]) for doc in held.albums)
+            message += " " + (
+                folder_note(held.albums, done=True)
+                if complete and not result.get("problems")
+                else words.COVER_FOLDER_CHECK()
+            )
         if held.synchronize_plex and written:
-            self._plex_written = plex_changed(result)
-            message += " " + plex_words(result)
-        reached = not_reached(run, [len(document["cohort_paths"]) for document in held.albums])
-        waiting = [path for document in held.albums[reached:] for path in document["cohort_paths"]]
+            message += " " + " ".join(self._poster_notes or [plex_words(result)])
+        unreached = part[reached:] + [
+            doc for batch in self._parts[self._part + 1 :] for doc in batch
+        ]
+        waiting = [path for document in unreached for path in document["cohort_paths"]]
         problems = list(result.get("problems", ()))
         if run.get("error"):
             problems.append(str(run["error"].get("message")))
@@ -1247,7 +1390,13 @@ class WriteCoverTool:
             self._forgotten.update(fact.group for fact in self._facts.values())
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
-        return cover_undo_spec(len(self._pending_undo))
+        spec = cover_undo_spec(len(self._pending_undo))
+        albums = dict.fromkeys(
+            fact.album
+            for _, path in self._pending_undo.values()
+            if (fact := self._facts.get(normalize_path(path))) is not None
+        )
+        return replace(spec, scope=" · ".join(albums)) if albums else spec
 
     def _require_prepared(self) -> None:
         if self._prepared_check is not None and (reason := self._prepared_check()) is not None:
@@ -1314,7 +1463,22 @@ def _confirmation(
     )
     # What can't be undone is said in view, not only under How this is done.
     specs = tuple(
-        replace(spec, no_undo=retained < count, rows=_with_current(document, spec.rows, shown))
+        replace(
+            spec,
+            no_undo=retained < count,
+            rows=_with_current(document, spec.rows, shown),
+            scope=" · ".join(
+                filter(
+                    None,
+                    (
+                        shown[normalize_path(Path(document["cohort_paths"][0]))].payload.album,
+                        document.get("cohort_artist"),
+                        document.get("_cover_source"),
+                    ),
+                )
+            )
+            or spec.scope,
+        )
         for document in documents
         for spec in (cover_write_spec(document),)
     )
@@ -1323,7 +1487,7 @@ def _confirmation(
     rows = tuple(
         replace(
             row,
-            track=f"{document.get('cohort_album') or words.TRACK()} · {row.track}",
+            track=f"{spec.scope} · {row.track}",
             field=(
                 words.COVERS_WRITE_NO_UNDO(field=row.field)
                 if not document.get("backup_retained", True)
@@ -1349,7 +1513,11 @@ def _confirmation(
         summary=words.COVERS_WRITE_SUMMARY(),
         reversibility=cover_backup_note(count, retained),
         rows=rows,
-        scope=words.COVERS_WRITE_GROUPS(n=len(documents)),
+        scope=words.COVER_CARDS_ALBUMS(
+            n=len(
+                {shown[normalize_path(Path(d["cohort_paths"][0]))].payload.group for d in documents}
+            )
+        ),
         confirm_label=words.COVERS_WRITE_TITLE(n=count),
         problems=tuple(problem for spec in specs for problem in spec.problems),
     )
@@ -1362,7 +1530,13 @@ def _with_current(
 
     tracks = [shown.get(normalize_path(Path(path))) for path in document["cohort_paths"]]
     named = (
-        row if track is None else replace(row, before=current_words(track.payload))
+        row
+        if track is None
+        else replace(
+            row,
+            before=picture_bytes(current_words(track.payload), track.payload.cover_bytes),
+            after=picture_bytes(row.after or "", int(document.get("byte_count") or 0)),
+        )
         for row, track in zip(rows, tracks, strict=False)
     )
     return (*named, *rows[len(tracks) :])

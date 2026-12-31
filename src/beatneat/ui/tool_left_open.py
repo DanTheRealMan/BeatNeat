@@ -100,6 +100,17 @@ class LeftOpen:
         return LeftOpen(self.unread, self.unsolved).words()
 
 
+def files_left_out(away: int, gone: int, *, named: Message = labels.PLEX_SYNC_AWAY_N) -> str:
+    """The files that a check of saved facts never sees, in sentences (0.9.10; "": none): those
+    that the last scan could not reach (``away``), and quietly those that are no longer there."""
+
+    said = (
+        named(n=away).rstrip(".") + "." if away else "",
+        labels.TAGS_GONE(n=gone) if gone else "",
+    )
+    return " ".join(part for part in said if part)
+
+
 def counted(reason: Message, count: int) -> str:
     """The reason in words. One that stands for no number of files, such as a server that gave no
     answer, has no plural and says none."""
@@ -140,4 +151,5 @@ __all__ = [
     "UNREADABLE",
     "LeftOpen",
     "counted",
+    "files_left_out",
 ]

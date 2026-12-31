@@ -44,6 +44,7 @@ from beatneat.domain.assistant import (
     local_endpoint_problem,
     model_name_problem,
 )
+from beatneat.ui.exact_values import show_number
 from beatneat.ui.settings_workspace import clear_invalid, mark_invalid, set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -368,7 +369,7 @@ class AiEvidenceSettingsGroup:
         self.cover_other_model.setText(settings.ai_cover_reading_model)
         self.report_searches.setValue(settings.ai_research_report_searches_per_track)
         for field, spin in self.money.items():
-            spin.setValue(float(getattr(settings, field)))
+            show_number(spin, getattr(settings, field))
         for field, edit in self.custom_prices.items():
             price = getattr(settings, field)
             edit.setText("" if price is None else f"{price:.6f}".rstrip("0").rstrip("."))
@@ -404,7 +405,7 @@ class AiEvidenceSettingsGroup:
             "ai_evidence_custom_free": self.custom_free.isChecked(),
             "ai_evidence_in_research": str(self.in_research.currentData()),
             "ai_evidence_tracks": str(self.tracks.currentData()),
-            **{field: round(float(spin.value()), 3) for field, spin in self.money.items()},
+            **{field: float(spin.value()) for field, spin in self.money.items()},
             **{field: _read_optional_price(edit) for field, edit in self.custom_prices.items()},
         }
 

@@ -49,8 +49,8 @@ map cannot place count in **Other**.
 Selecting works the same way in every view.
 
 - **Hover** a mark to see its exact numbers.
-- **Click** selects it and shows what is known about it beside the chart. **Ctrl+click**
-  (Cmd+click on a Mac) adds more; **Esc** clears. The **Clicking a chart** setting doesn't
+- **Click** replaces the previous selection, even if it came from another view. **Ctrl+click**
+  (Cmd+click on a Mac) adds or removes a mark. **Esc** clears. The **Clicking a chart** setting doesn't
   change this: it is for the other Analytics charts.
 - **Double-click** a mark, or press **Enter** on it, to open its tracks at once. This works in
   every view, also before Show tracks has counted the mark.
@@ -233,7 +233,8 @@ A sankey of your artists' main genre family, decade by decade.
   the mouse wheel, a drag, or Page Up and Page Down.
 - **Radial** draws it round a circle, like a genre poster. Scroll to zoom, drag to move and use
   **Fit** to see the whole circle.
-- Click a name to select its tracks.
+- Click a name to select its tracks. An artist under **House**, for example, selects only that
+  artist's House tracks, not the artist's tracks in other genres.
 
 ### Names to families
 

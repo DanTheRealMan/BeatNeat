@@ -11,12 +11,14 @@ containers right after its edits, with the merge Plex documents
 (``PUT /library/metadata/{primary}/merge?ids=...``, the request
 ``plex.album_duplicates.consolidate`` has used and verified since 0.7.44).
 
-Two passes, both journaled in ``plex_album_merge_events`` (migration 0061; the ``STARTED``
-details name the ``origin`` and the ``cause``) before the merge request, and both verified:
+Three passes, all journaled in ``plex_album_merge_events`` (migration 0061; the ``STARTED``
+details name the ``origin`` and the ``cause``) before the merge request, and all verified:
 
 - ``exact_release_cohort`` (the in-sync consolidation since 0.6.x): the operation's tracks of one
   album artist, album and date under one Plex artist whose album containers hold exactly those
   tracks;
+- ``own_pieces`` (0.9.10): the containers that a confirmed sync's own edits made of one album, or
+  that the confirmed rows let join an album already in Plex (``plex_moved_albums``);
 - ``same_folder_split`` (0.7.49): the album containers of one Plex artist with one album-title
   identity that hold tracks of one folder. The artist's containers are the library catalog's
   (``PlexClient.list_albums_of_artist``, 0.7.69): the artist's ``/children`` leaves out the
@@ -43,7 +45,7 @@ still holds tracks, carries an agent match or another title is left and reported
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath, PurePosixPath
 from typing import Any, ClassVar, Final, Literal, cast
@@ -75,6 +77,7 @@ from beatneat.domain.plex_album_duplicates import (
     artist_identity_key,
     choose_primary,
     rating_key_order,
+    unify_punctuation,
 )
 
 # One sync checks at most this many cohorts and merges at most this many groups.
@@ -83,6 +86,8 @@ TAG_READ_BUDGET: Final = 2_000
 _HELD_PER_ROW: Final = 20
 EXACT_RELEASE_COHORT: Final = "exact_release_cohort"
 SAME_FOLDER_SPLIT: Final = "same_folder_split"
+OWN_PIECES: Final = "own_pieces"
+_MOST_DUPLICATES: Final = 255  # of one merge request
 # 0.7.89: an album container a Various Artists album's track left, merged once empty.
 VARIOUS_ARTISTS_LEFTOVER: Final = "various_artists_leftover"
 LEFTOVER_REASONS: Final[Mapping[str, str]] = {
@@ -114,6 +119,11 @@ REMAINING_REASONS: Final[Mapping[str, str]] = {
     "cancelled": "The operation was cancelled before this group was merged.",
     "limit": f"Only {MAX_SPLIT_COHORTS} cohorts are checked per operation.",
 }
+
+
+class AlbumsChanged(PlexIntegrationError):
+    """The albums are not as they were when the merge was decided: no request is sent."""
+
 
 SleepFunction = Callable[[float], None]
 MutationRunner = Callable[..., Any]
@@ -231,30 +241,15 @@ class MergeableSplits:
     again whatever its folders. A disc folder ("CD1") is a folder of its own.
     """
 
-    confirmed: tuple[frozenset[str], ...] | None
-    # The tracks and the album containers of the comparison.
-    before_tracks: frozenset[str]
-    before_albums: frozenset[str]
-    # Each track's album before the sync's edits, also of a track that its scan added.
+    confirmed: frozenset[frozenset[tuple[str, str]]] | None
     together: Mapping[str, str]
-    watermark: str | None
 
-    def _own(self, album: str, tracks: set[str], reparented: Collection[str]) -> bool:
-        """Whether the sync's own edits or scan made this container: it is newer than the start,
-        and each of its tracks was moved by the sync or was not in Plex before."""
-
-        if album in self.before_albums:
-            return False
-        if self.watermark is None:  # the start is not known: only an edit proves it
-            return tracks.issubset(reparented)
-        return (
-            album.isdigit()
-            and int(album) > int(self.watermark)
-            and not any(key in self.before_tracks and key not in reparented for key in tracks)
-        )
+    @staticmethod
+    def members(items: Sequence[dict[str, Any]]) -> frozenset[tuple[str, str]]:
+        return frozenset((item["rating_key"], item["artwork_rating_key"]) for item in items)
 
     def decide(
-        self, items: Sequence[dict[str, Any]], reparented: Collection[str]
+        self, items: Sequence[dict[str, Any]]
     ) -> tuple[list[list[dict[str, Any]]], Literal["", "unconfirmed", "other_folders"]]:
         """The parts of one split album (its comparison ``items``) to merge, each into one
         container, and why anything stays apart ("": nothing does)."""
@@ -265,13 +260,15 @@ class MergeableSplits:
                 part for part in parts if len({item["artwork_rating_key"] for item in part}) > 1
             ]
             return several, "other_folders" if len(parts) > 1 else ""
-        tracks: dict[str, set[str]] = {}
-        for item in items:
-            tracks.setdefault(str(item["artwork_rating_key"]), set()).add(str(item["rating_key"]))
-        there = {album for album, keys in tracks.items() if not self._own(album, keys, reparented)}
-        if len(there) < 2 or any(there <= listed for listed in self.confirmed):
+        here = self.members(items)
+        if here in self.confirmed:
             return [list(items)], ""
-        return [], "unconfirmed"
+        # A song that this sync moved can land beside a confirmed split: that one stays confirmed.
+        listed = [split for split in self.confirmed if split < here]
+        return [
+            [item for item in items if (item["rating_key"], item["artwork_rating_key"]) in split]
+            for split in listed
+        ], "unconfirmed"
 
     def _linked(self, items: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         """The items in parts: containers that share a folder, or that were one album before the
@@ -417,6 +414,19 @@ class PlexAlbumSplitRepair:
         self._budget = TagReadBudget(TAG_READ_BUDGET)
         self._artist_albums: dict[str, tuple[PlexAlbum, ...] | None] = {}
         self._members: dict[str, tuple[PlexTrack, ...] | None] = {}
+        self._apart_tracks: set[str] = set()
+        self._apart_albums: set[str] = set()
+
+    def leave_apart(self, items: Iterable[Mapping[str, Any]]) -> None:
+        """Keep a declined split out of every merge, including post-edit repairs."""
+        tracks, parents = rating_keys_in(items)
+        self._apart_tracks.update(tracks)
+        self._apart_albums.update(parents)
+
+    def left_out(self, tracks: Iterable[str], parents: Iterable[str]) -> bool:
+        return not self._apart_tracks.isdisjoint(tracks) or not self._apart_albums.isdisjoint(
+            parents
+        )
 
     # -- shared --------------------------------------------------------------------------------
 
@@ -501,6 +511,7 @@ class PlexAlbumSplitRepair:
         folder: str | None,
         primary: _Container,
         duplicates: Sequence[_Container],
+        on_dispatch: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Journal, merge and verify one group (one ``plex_album_merge_events`` operation)."""
 
@@ -525,6 +536,8 @@ class PlexAlbumSplitRepair:
             "duplicate_rating_keys": duplicate_keys,
             "expected_track_count": len(expected),
         }
+        if self._cancelled():
+            return outcome | {"operation_id": None, "outcome": "cancelled"}
         try:
             self._store.append(
                 operation_id=operation_id,
@@ -558,20 +571,31 @@ class PlexAlbumSplitRepair:
                 "outcome": "failed",
                 "message": f"Not journaled, so not merged: {exc}",
             }
+
+        def dispatch() -> None:
+            if self._cancelled():
+                raise PlexIntegrationError("Cancelled")
+            if on_dispatch is not None:
+                on_dispatch()
+            self._client.merge_metadata_items(primary.album.rating_key, tuple(duplicate_keys))
+
         try:
-            self._run_mutation(
-                self._client.merge_metadata_items, primary.album.rating_key, tuple(duplicate_keys)
-            )
+            self._run_mutation(dispatch)
         except Exception as exc:  # one group's refusal never stops the others
             message = str(exc) or type(exc).__name__
+            changed = isinstance(exc, AlbumsChanged)
             self._store.append(
                 operation_id=operation_id,
                 event_type="FAILED",
                 group_id=group_id,
-                message=f"Plex refused the merge of {label}: {message}",
+                message=(
+                    f"The merge of {label} was not sent: {message}"
+                    if changed
+                    else f"Plex refused the merge of {label}: {message}"
+                ),
                 details={"error": message},
             )
-            return outcome | {"outcome": "failed", "message": message}
+            return outcome | {"outcome": "not_sent" if changed else "failed", "message": message}
         self._store.append(
             operation_id=operation_id,
             event_type="MERGED",
@@ -665,6 +689,8 @@ class PlexAlbumSplitRepair:
         expected_tracks: set[str],
         expected_paths: set[str],
         path_key: Callable[[str], str],
+        expected_members: frozenset[tuple[str, str]] | None = None,
+        on_dispatch: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Merge one exact release cohort's parents (their membership is exactly the cohort).
 
@@ -703,6 +729,12 @@ class PlexAlbumSplitRepair:
         )
         if actual_tracks != expected_tracks or actual_paths != expected_paths or not exact_parents:
             return {"status": "skipped", "reason": "wider"}
+        if expected_members is not None and expected_members != {
+            (track.rating_key, container.album.rating_key)
+            for container in containers
+            for track in container.tracks
+        }:
+            return {"status": "skipped", "reason": "unconfirmed"}
         try:
             albums = {album.rating_key: album for album in self._client.read_albums(parents)}
         except (PlexIntegrationError, ValueError, TypeError):
@@ -733,6 +765,7 @@ class PlexAlbumSplitRepair:
             "status": "merged",
             "outcome": self.merge(
                 cause=EXACT_RELEASE_COHORT,
+                on_dispatch=on_dispatch,
                 artist_rating_key=artist_rating_key,
                 artist_title=artist_title,
                 folder=None,
@@ -740,6 +773,110 @@ class PlexAlbumSplitRepair:
                 duplicates=duplicates,
             ),
         }
+
+    # -- 0.9.10: the pieces of an album that a confirmed sync took apart ------------------------
+
+    def where(self, tracks: Sequence[str]) -> dict[str, tuple[str, str]] | None:
+        """``{track: (its album, its artist)}`` as Plex has it now; None: no answer."""
+
+        try:
+            found = self._client.list_tracks_by_rating_keys(tracks, is_cancelled=self._is_cancelled)
+        except (PlexIntegrationError, ValueError, TypeError, AttributeError):
+            return None
+        return {
+            track.rating_key: (track.parent_rating_key or "", track.artist_rating_key or "")
+            for track in found
+        }
+
+    def _holding(self, albums: Mapping[str, frozenset[str]]) -> list[_Container]:
+        """The albums, read now, if each holds exactly these tracks."""
+
+        containers = []
+        for key, expected in albums.items():
+            tracks = self._client.list_album_tracks(key)
+            if {track.rating_key for track in tracks} != expected or any(
+                track.parent_rating_key != key for track in tracks
+            ):
+                raise AlbumsChanged("An album in Plex holds other songs by now.")
+            bare = PlexAlbum(rating_key=key, title="", artist_rating_key=None, artist_title=None)
+            containers.append(
+                _Container(album=bare, tracks=tracks, artifact=True, not_artifact_reason=None)
+            )
+        return containers
+
+    def put_together(
+        self,
+        pieces: Mapping[str, frozenset[str]],
+        *,
+        before: Container[str] | None,
+        into: tuple[str, frozenset[str]] | None = None,
+        on_dispatch: Callable[[], object] | None = None,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Merge ``pieces`` (``{album: its tracks}``) into one of them, or ``into`` the album that
+        the confirmed rows named. ``before``: every album before the sync; None: not known.
+
+        The pieces were one album before the sync, so no rule about editions or years keeps them
+        apart now. An album that was there before keeps those rules. What the albums hold is read
+        here and once more right before the request. Returns the album that holds all of them ("":
+        they are not all together) and the journaled outcomes."""
+
+        if (
+            before is None
+            or not self.supported()
+            or self._cancelled()
+            or any(key in before for key in pieces)
+            or (into is not None and into[0] not in before)
+        ):
+            return "", []
+        held = dict(pieces) if into is None else {into[0]: into[1], **pieces}
+        try:
+            containers = self._holding(held)
+            albums = {album.rating_key: album for album in self._client.read_albums(list(held))}
+        except (PlexIntegrationError, ValueError, TypeError):
+            return "", []
+        artists = {album.artist_rating_key for album in albums.values()}
+        titles = {unify_punctuation(album.title).casefold() for album in albums.values()}
+        if albums.keys() != held.keys() or len(artists) != 1 or None in artists or len(titles) != 1:
+            return "", []
+        for container in containers:
+            container.album = albums[container.album.rating_key]
+        artist_key = cast(str, artists.pop())
+        artist = next((album.artist_title for album in albums.values() if album.artist_title), None)
+        if into is None:
+            containers.sort(
+                key=lambda one: (-len(one.tracks), *rating_key_order(one.album.rating_key))
+            )
+        else:
+            containers[0].artifact = False
+            decision = self._decide(artist_key, artist, list(albums.values())).decision
+            if decision.status != "consolidate":
+                return "", []
+        primary, rest = containers[0], containers[1:]
+        outcomes: list[dict[str, Any]] = []
+        for start in range(0, len(rest), _MOST_DUPLICATES):
+            part = rest[start : start + _MOST_DUPLICATES]
+            now = {one.album.rating_key: frozenset(one.track_keys) for one in (primary, *part)}
+
+            def check(now: dict[str, frozenset[str]] = now) -> None:
+                self._holding(now)
+                if on_dispatch is not None:
+                    on_dispatch()
+
+            outcomes.append(
+                self.merge(
+                    cause=OWN_PIECES,
+                    artist_rating_key=artist_key,
+                    artist_title=artist,
+                    folder=None,
+                    primary=primary,
+                    duplicates=part,
+                    on_dispatch=check,
+                )
+            )
+            if outcomes[-1]["outcome"] != "verified":
+                return "", outcomes
+            primary.tracks += tuple(track for one in part for track in one.tracks)
+        return primary.album.rating_key, outcomes
 
     # -- 0.7.89: containers a Various Artists album's tracks left ------------------------------
 
@@ -812,7 +949,9 @@ class PlexAlbumSplitRepair:
                     {"rating_key": leftover, **self._leftover_reason("holds_tracks")}
                 )
                 continue
-            if not merge:
+            if not merge or self.left_out(
+                (track.rating_key for track in primary_tracks), (target, leftover)
+            ):
                 report["kept"].append(
                     {"rating_key": leftover, "reason": "merge_disabled"}
                     | {"message": REMAINING_REASONS["merge_disabled"]}
@@ -1031,6 +1170,11 @@ class PlexAlbumSplitRepair:
             ],
         }
         self._note(f"Album split · {artist_title or artist_key} - {sample.album}")
+        if self.left_out(
+            (track.rating_key for container in containers for track in container.tracks),
+            (container.album.rating_key for container in containers),
+        ):
+            return {"remaining": base | self._reason("merge_disabled")}
         if unreadable:
             return {"remaining": base | self._reason("unreadable")}
         artifacts = [container for container in containers if container.artifact]
@@ -1202,9 +1346,11 @@ __all__ = [
     "HELD_IN_FOLDERS",
     "LEFTOVER_REASONS",
     "MAX_SPLIT_COHORTS",
+    "OWN_PIECES",
     "REMAINING_REASONS",
     "SAME_FOLDER_SPLIT",
     "VARIOUS_ARTISTS_LEFTOVER",
+    "AlbumsChanged",
     "MergeableSplits",
     "PlexAlbumSplitRepair",
     "SplitTrack",

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from contextlib import suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -40,7 +41,11 @@ from PySide6.QtGui import QAction, QDesktopServices, QStandardItem
 from PySide6.QtWidgets import QPushButton
 
 from beatneat.application.ai_evidence import TrackAiEvidence, why_sources
-from beatneat.application.cohort_service import AlbumCohortScope, CollectionCohortService
+from beatneat.application.cohort_service import (
+    AlbumCohortAnalysis,
+    AlbumCohortScope,
+    CollectionCohortService,
+)
 from beatneat.application.evidence_confidence import confidence_threshold_of
 from beatneat.application.home_overview import plural
 from beatneat.application.marker_names import plain_summary
@@ -57,7 +62,12 @@ from beatneat.application.review_rows import (
     filename_disagreement_guidance,
     review_item_approved_not_written,
 )
-from beatneat.db.review_repository import IdentificationReviewRepository, ReviewDecisionRecord
+from beatneat.application.review_warnings import approval_warnings
+from beatneat.db.review_repository import (
+    IdentificationReviewRepository,
+    ReviewDecisionRecord,
+    ReviewDecisionTarget,
+)
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.external_links import build_review_links
 from beatneat.domain.identification import (
@@ -71,18 +81,21 @@ from beatneat.domain.plugin_provider import PLUGIN_REVIEW_REASON, badge_of
 from beatneat.domain.why import WhyDocument, WhyReviewReason, WhySource
 from beatneat.messages import display_date, display_number, viewing_draft
 from beatneat.providers.lastfm_top_tags import lastfm_tags_attribution_ready
+from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as review_text
 from beatneat.ui.action_availability import set_action_blocker, waits_for
 from beatneat.ui.desktop_writer import review_status_words
 from beatneat.ui.join_status import display_cue
+from beatneat.ui.messages_pages import LIBRARY_EDIT_SELECTION
 from beatneat.ui.recognition_evidence import AUDD_EVIDENCE_LABEL, recognition_evidence_text
 from beatneat.ui.review_bulk import SUMMARY_DETAIL_LIMIT, summarise_selection
-from beatneat.ui.review_confidence import review_confidence
+from beatneat.ui.review_confidence import review_confidence, warning_text
 from beatneat.ui.review_gemini import ReviewGeminiController
 from beatneat.ui.review_items import (
     REVIEW_REFRESH_HOLD_TEXT,
     SKIP_APPROVED_TOOLTIP,
     SKIP_TOOLTIP,
+    applied_summary,
     candidate_choice_presentations,
     review_damage_lines,
     review_item_requires_album_recheck,
@@ -91,7 +104,7 @@ from beatneat.ui.review_items import (
 from beatneat.ui.review_keys import with_key
 from beatneat.ui.review_proposal_rows import queue_path_at
 from beatneat.ui.review_queue_controller import review_apply_hint
-from beatneat.ui.review_records import ReviewSelectionLoad
+from beatneat.ui.review_records import ReviewRowIdentity, ReviewSelectionLoad
 from beatneat.ui.review_selection_facts import ReviewViewFacts, SelectedSpans
 from beatneat.ui.review_selection_reads import current_tags_or_row, read_review_selection
 from beatneat.ui.review_why_panel import ReviewWhyPanel, WhyShown, review_why_extras
@@ -114,6 +127,18 @@ if TYPE_CHECKING:
 type _SelectionWork = Callable[[Progress], ReviewSelectionLoad]
 type _QueueRecheck = Literal["original albums", "filename-conflicting proposals"]
 
+
+@dataclass(frozen=True, slots=True)
+class ReviewClick:
+    rows: frozenset[ReviewRowIdentity]
+    alternative: str | None
+    draft: tuple[ReviewDecisionTarget, tuple[str, ...], str] | None
+
+
+def _row_identity(item: ReviewQueueItem) -> ReviewRowIdentity:
+    return item.inventory_record_id, item.path, item.top_candidate_id
+
+
 SELECTION_READ_FAILED_TEXT = "The proposal could not be read · select it again"
 # 0.8.65: what a window connected to the automation server says beside its decisions: the
 # server records them for one song at a time, and Approve as is for several.
@@ -134,7 +159,12 @@ def _written_proposal_hint(item: ReviewQueueItem) -> str:
         return ""
     if not item.apply_undone:
         return "Applied"
-    return "Undone · This proposal is closed. Choose More > Research again for a fresh check."
+    stamp = (
+        review_text.UNDONE_AT(time=item.undone_at.astimezone().strftime("%H:%M"))
+        if item.undone_at
+        else review_text.UNDONE_ROW()
+    )
+    return f"{stamp} · {review_text.UNDO_AGAIN()}"
 
 
 _ACOUSTID = "contribute to AcoustID"
@@ -149,6 +179,9 @@ class ReviewSelectionController(WindowController):
         self._selection_runner = TaskRunner(window)
         self._selection_runner.succeeded.connect(self._on_selection_loaded)
         self._selection_runner.failed.connect(self._on_selection_load_failed)
+        self._album_read = TaskRunner(window)
+        self._album_read.succeeded.connect(self._show_album_analysis)
+        self._album_read.failed.connect(self._album_read_failed)
         self._queue_recheck = TaskRunner(window)
         self._queue_recheck.progress.connect(self._show_queue_recheck_progress)
         self._queue_recheck.succeeded.connect(self._start_queue_recheck)
@@ -158,8 +191,9 @@ class ReviewSelectionController(WindowController):
         self._selection_generation = 0
         self._selection_running = 0
         self._selection_waiting: tuple[int, _SelectionWork] | None = None
+        self._cover_only_path: Path | None = None
         self._selection_loading = False
-        self._after_shown: list[tuple[int, Callable[[], object]]] = []
+        self._after_shown: list[tuple[ReviewClick, Callable[[], object]]] = []
         self._rendering_load: ReviewSelectionLoad | None = None
         # 0.8.64: Review's status line (its ``revision``) when the first selection read not
         # shown yet was asked for. Showing it empties the line only if nothing was said since:
@@ -195,6 +229,7 @@ class ReviewSelectionController(WindowController):
         """The window is closing: a selection read still running is shown nowhere."""
 
         self._selection_runner.discard()
+        self._album_read.close()
         self._queue_recheck.close()
         self._selection_waiting = None
         self._after_shown.clear()
@@ -209,15 +244,114 @@ class ReviewSelectionController(WindowController):
 
         return self._selection_loading
 
-    def after_selection_shown(self, callback: Callable[[], object]) -> None:
-        """Run ``callback`` once the selected row's proposal is shown: now when nothing is being
-        read, else right after the read of the current selection is shown. A later selection
-        (the reviewer chose another row meanwhile) drops it: it never acts on another row."""
+    def _alternative(self, item: ReviewQueueItem, spans: SelectedSpans) -> str | None:
+        """Only a choice from this row's own list can override its proposal."""
+        shown = self._shown_approval
+        picker = self._window.review_page.review_candidate_combo
+        if spans.count != 1 or picker.currentIndex() <= 0 or shown is None:
+            return None
+        candidates = self._window.review_selection.candidates
+        if (
+            _row_identity(shown[0]) == _row_identity(item)
+            and candidates
+            and candidates[0].id == item.top_candidate_id
+        ):
+            return next((c.id for c in candidates if c.id == picker.currentData()), None)
+        return None
 
+    def shows_selection(self, spans: SelectedSpans) -> bool:
+        """The inspector must show the selected row or its explicit alternative."""
+        if self._selection_loading or spans.first is None:
+            return False
+        item = self._window.review_queue_controller.review_item_at_row(spans.first)
+        choice = self._alternative(item, spans) or item.top_candidate_id
+        page = self._window.review_page
+        state = self._window.review_selection
+        shown = self._shown_approval
+        target = page.review_inline_values.target
+        return bool(
+            shown is not None
+            and _row_identity(shown[0]) == _row_identity(item)
+            and state.candidates
+            and state.candidates[0].id == item.top_candidate_id
+            and state.review_path == Path(item.path)
+            and shown[1]
+            == state.candidate_id
+            == page.review_candidate_combo.currentData()
+            == choice
+            and (
+                target is None
+                or (
+                    spans.count == 1
+                    and target.path == state.review_path
+                    and target.candidate_id == choice
+                )
+            )
+        )
+
+    def decision_held(self) -> bool:
+        """Check again at dispatch. A row patch need not emit a selection signal."""
+        if self._window.review_queue_controller.review_refresh_holds():
+            return True
+        spans = self.selection_spans()
+        if spans and not self.shows_selection(spans):
+            if not self._selection_loading:
+                self._stale_proposal()
+            return True
+        return False
+
+    def selection_click(self) -> ReviewClick | None:
+        """Freeze all selected rows only for a click, never for a large selection redraw."""
+        spans = self.selection_spans()
+        if spans.first is None:
+            return None
+        item_at = self._window.review_queue_controller.review_item_at_row
+        try:
+            rows = frozenset(_row_identity(item_at(row)) for row in spans.rows())
+            if len(rows) != spans.count:
+                return None
+            return ReviewClick(
+                rows,
+                self._alternative(item_at(spans.first), spans),
+                self._window.review_page.review_inline_values.draft(),
+            )
+        except IndexError:
+            return None
+
+    def after_selection_shown(self, callback: Callable[[], object]) -> None:
+        """Run once for precisely the proposals and draft visible at the click."""
         if not self._selection_loading:
-            callback()
+            if self.shows_selection(self.selection_spans()):
+                callback()
+            else:
+                self._window.review_page.review_action_status.setText(LIBRARY_EDIT_SELECTION())
             return
-        self._after_shown.append((self._selection_generation, callback))
+        click = self.selection_click()
+        if click is None:
+            self._window.review_page.review_action_status.setText(SELECTION_READ_FAILED_TEXT)
+            return
+        self._after_shown.append((click, callback))
+        if len(click.rows) > 1 and len(self._after_shown) == 1:
+            # The in-flight read knows only the first song. Include the rest on its worker.
+            self.on_review_selection_changed()
+
+    def _check_waiting_clicks(self, *, cleared: bool = False) -> None:
+        if not self._after_shown:
+            return
+        current = None if cleared else self.selection_click()
+        waiting = self._after_shown
+        self._after_shown = [action for action in waiting if action[0] == current]
+        if len(self._after_shown) != len(waiting):
+            self._window.review_queue_controller.reload_review_queue(after_write=False)
+            self._window.review_page.review_action_status.setText(LIBRARY_EDIT_SELECTION())
+
+    def _stale_proposal(self) -> None:
+        """A newer list cannot authorize another click through an old row."""
+        self._after_shown.clear()
+        page = self._window.review_page
+        page.review_table.clearSelection()
+        self._window.review_queue_controller.reload_review_queue(restore_selection=False)
+        page.review_action_status.setText(LIBRARY_EDIT_SELECTION())
 
     def shown_approval(
         self, item: ReviewQueueItem, candidate_id: str
@@ -313,7 +447,12 @@ class ReviewSelectionController(WindowController):
             or item.current_artist
             or ""
         )
-        meter, mode = review_confidence(candidate or item, self._window._user_settings)
+        meter, mode = review_confidence(
+            candidate or item,
+            self._window._user_settings,
+            warning=bool(approval_warnings(item)),
+            current_title=item.current_title,
+        )
         for label in (page.review_proposal_confidence, page.review_evidence_confidence):
             label.setText(f"{meter.value} · {meter.word}")
             label.setToolTip(mode)
@@ -413,7 +552,17 @@ class ReviewSelectionController(WindowController):
                     "none",
                 ),
             )
-        confidence, mode = review_confidence(candidate, self._window._user_settings)
+        warning = bool(
+            document.review.reasons
+            or reasons
+            or (candidate.id == item.top_candidate_id and approval_warnings(item))
+        )
+        confidence, mode = review_confidence(
+            candidate,
+            self._window._user_settings,
+            warning=warning,
+            current_title=item.current_title,
+        )
         shown = WhyShown(
             document=document,
             state=state,
@@ -806,6 +955,7 @@ class ReviewSelectionController(WindowController):
     @Slot()
     def on_review_selection_changed(self) -> None:
         page = self._window.review_page
+        page.review_written_button.hide()
         if self._gemini is not None:
             self._gemini.set_selection(None)
         if self._wikidata is not None:
@@ -813,13 +963,12 @@ class ReviewSelectionController(WindowController):
         # 0.8.62: the selection's ranges (a model index per selected row, listed a dozen times
         # per change, was most of a 10,000-row Shift-click's 6 s).
         spans = self.selection_spans()
+        self._album_read.discard()
         self.selection_requests += 1
         self._window.review_queue_controller.sync_review_header_checkbox()
         self._window.library_actions_controller.update_filename_rename_action()
         page.cohort_evidence_model.removeRows(0, page.cohort_evidence_model.rowCount())
-        page.cohort_analysis_status.setText(
-            "Select at least two Review rows for current selected-scope cohort evidence."
-        )
+        page.cohort_analysis_status.setText(review_text.REVIEW_ALBUM_GROUP_CHOOSE())
         # 0.8.58: several rows show their summary and the bulk bar.
         self.show_selection_overview(spans)
         if not spans or spans.first is None:
@@ -829,6 +978,7 @@ class ReviewSelectionController(WindowController):
         if spans.count != 1:
             self._window.review_fields_controller.reset_field_locks()
         item = self._window.review_queue_controller.review_item_at_row(spans.first)
+        alternative = self._alternative(item, spans)
         settings = self._window._user_settings
         threshold = confidence_threshold_of(settings)
         calibrated_meters = settings.research_confidence_routing == "calibrated"
@@ -840,6 +990,7 @@ class ReviewSelectionController(WindowController):
                     self._window._session_factory,
                     generation=self._selection_generation,
                     path=item.path,
+                    candidate_id=alternative,
                     confidence_threshold=threshold,
                     calibrated_meters=calibrated_meters,
                     settings=settings,
@@ -855,10 +1006,13 @@ class ReviewSelectionController(WindowController):
         path = item.path
 
         def work_for(generation: int) -> _SelectionWork:
+            waiting = self._after_shown[0][0].rows if self._after_shown else frozenset()
             return lambda _progress: read_review_selection(
                 factory,
                 generation=generation,
                 path=path,
+                candidate_id=alternative,
+                waiting_rows=waiting,
                 decision_paths=decision_paths,
                 read_decisions=reader,
                 confidence_threshold=threshold,
@@ -881,15 +1035,15 @@ class ReviewSelectionController(WindowController):
 
         self._selection_generation += 1
         generation = self._selection_generation
-        work = work_for(generation)
         if self._status_revision is None or self._status_revision_path != path:
             # A read of another row than the one noted: what the line says now is that row's
             # (or older) and goes when this row is shown; the same row read again keeps it.
             self._status_revision = self._status_line_revision()
             self._status_revision_path = path
         self._selection_loading = True
-        # An action waiting for an older selection is dropped: it never acts on this row.
-        self._after_shown = []
+        # A refresh can replace the read without changing the songs the click was for.
+        self._check_waiting_clicks()
+        work = work_for(generation)
         if self._selection_runner.busy:
             self._selection_waiting = (generation, work)
         else:
@@ -918,7 +1072,7 @@ class ReviewSelectionController(WindowController):
         self._selection_generation += 1
         self._selection_waiting = None
         self._selection_loading = False
-        self._after_shown = []
+        self._check_waiting_clicks(cleared=True)
         self._status_revision = None
 
     def _start_waiting_selection_read(self) -> None:
@@ -934,31 +1088,33 @@ class ReviewSelectionController(WindowController):
 
     @Slot(str, object)
     def _on_selection_loaded(self, _phase: str, result: object) -> None:
-        if isinstance(result, ReviewSelectionLoad) and self._selection_read_is_current():
+        if (
+            isinstance(result, ReviewSelectionLoad)
+            and result.generation == self._selection_generation
+            and self._selection_read_is_current()
+        ):
             self._selection_loading = False
-            callbacks = [
-                callback
-                for generation, callback in self._after_shown
-                if generation == result.generation
-            ]
-            self._after_shown = []
             self._apply_selection_load(result)
-            if self._selection_loading:
-                # The rows were redrawn meanwhile: the same selection is read again, and the
-                # waiting actions wait for that read.
-                self._after_shown.extend(
-                    (self._selection_generation, callback) for callback in callbacks
-                )
-            else:
-                for callback in callbacks:
-                    callback()
+            # A callback can start another read. Its remaining clicks wait for that read.
+            while self._after_shown and result.generation == self._selection_generation:
+                self._check_waiting_clicks()
+                if not self._after_shown:
+                    break
+                if not self.shows_selection(self.selection_spans()):
+                    self._after_shown.clear()
+                    self._window.review_page.review_action_status.setText(
+                        SELECTION_READ_FAILED_TEXT
+                    )
+                    break
+                _, callback = self._after_shown.pop(0)
+                callback()
         self._start_waiting_selection_read()
 
     @Slot(str, str)
     def _on_selection_load_failed(self, _phase: str, message: str) -> None:
         if self._selection_read_is_current():
             self._selection_loading = False
-            self._after_shown = []
+            self._after_shown.clear()
             self._status_revision = None
             self.clear_review_selection()
             page = self._window.review_page
@@ -983,28 +1139,15 @@ class ReviewSelectionController(WindowController):
             # row selected now.
             self.on_review_selection_changed()
             return
-        if load.candidates is not None:
-            self._show_selection(item, load)
-            return
-        details = load.details
-        candidate = next(
-            (
-                value
-                for value in self._window.review_selection.candidates
-                if details is not None and value.id == details.candidate_id
-            ),
-            None,
-        )
-        if candidate is not None and spans.count == 1:
-            self._candidate_load = load
-            self.show_review_candidate(item, candidate)
+        self._show_selection(item, load)
 
     def _show_selection(self, item: ReviewQueueItem, load: ReviewSelectionLoad) -> None:
-        """Show the selected rows from a read of the first one (its candidates and the first
-        candidate's details), and keep the actions in step."""
-
+        """A picker change and a row reread use exactly the same rendering and controls."""
         spans = self.selection_spans()
-        candidates = list(load.candidates or ())
+        candidates = list(load.candidates)
+        if load.selection_changed or (candidates and candidates[0].id != item.top_candidate_id):
+            self._stale_proposal()
+            return
         self._rendering_load = load
         try:
             self._show_selection_rows(item, load, spans, candidates)
@@ -1019,8 +1162,13 @@ class ReviewSelectionController(WindowController):
         candidates: list[CandidateRecord],
     ) -> None:
         page = self._window.review_page
-        if not candidates:
+        if not candidates or load.details is None or load.details.dossier is None:
             self.clear_review_selection()
+            return
+        choice = load.details.candidate_id
+        index = next((i for i, value in enumerate(candidates) if value.id == choice), None)
+        if index is None or choice != (self._alternative(item, spans) or item.top_candidate_id):
+            self._stale_proposal()
             return
         if self._window.review_selection.review_path != Path(item.path):
             self._window.review_fields_controller.reset_field_locks()
@@ -1029,7 +1177,9 @@ class ReviewSelectionController(WindowController):
         page.review_candidate_combo.clear()
         for candidate, (label, tooltip) in zip(
             candidates,
-            candidate_choice_presentations(candidates, self._window._user_settings),
+            candidate_choice_presentations(
+                candidates, self._window._user_settings, current_title=item.current_title
+            ),
             strict=True,
         ):
             page.review_candidate_combo.addItem(label, candidate.id)
@@ -1038,19 +1188,19 @@ class ReviewSelectionController(WindowController):
                 tooltip,
                 Qt.ItemDataRole.ToolTipRole,
             )
-        page.review_candidate_combo.setCurrentIndex(0)
+        page.review_candidate_combo.setCurrentIndex(index)
         page.review_candidate_combo.blockSignals(False)
         selected_count = spans.count
         page.review_candidate_combo.setEnabled(selected_count == 1 and bool(candidates))
         self._candidate_load = load
-        self.show_review_candidate(item, candidates[0])
+        self.show_review_candidate(item, candidates[index])
         self._show_review_damage_banner(spans)
         self._window.review_fields_controller.set_field_locks_enabled(
             selected_count == 1
             and item.review_state in {ReviewState.REQUIRED.value, ReviewState.APPROVED.value}
         )
-        page.analyze_cohort_button.setEnabled(2 <= selected_count <= 500)
-        page.analyze_cohort_button.setToolTip("Select 2 to 500 proposals to analyze as a group.")
+        page.analyze_cohort_button.setEnabled(selected_count >= 2)
+        page.analyze_cohort_button.setToolTip(review_text.REVIEW_ALBUM_GROUP_CHOOSE())
         page.research_selected_review_action.setEnabled(selected_count >= 1)
         page.group_tools_button.setEnabled(True)
         page.approve_button.setText(review_text.APPROVE())
@@ -1076,7 +1226,7 @@ class ReviewSelectionController(WindowController):
         self.update_review_operator_guidance()
         self.update_file_write_actions()
         self.refresh_reviewer_decision_panel()
-        self.update_review_proposal_header(item)
+        self.update_review_proposal_header(item, candidate=candidates[index])
 
     def _show_review_damage_banner(self, spans: SelectedSpans) -> None:
         """Badge the inspector when a selected proposal's file is a damaged source (0.7.40).
@@ -1109,16 +1259,70 @@ class ReviewSelectionController(WindowController):
         page.review_damage_banner.setText("\n".join(lines))
         page.review_damage_banner.show()
 
+    def _sync_cover_choice(self, item: ReviewQueueItem | None) -> None:
+        """Count a matching proposal only while its own cover is included in the selection."""
+        selection = self._window.review_selection
+        queue = self._window.review_queue_controller
+        path = (
+            Path(item.path)
+            if item is not None
+            and item.matching_proposal
+            and item.candidate_status == "proposed"
+            and selection.candidate_id == item.top_candidate_id
+            and selection.review_path == Path(item.path)
+            and selection.artwork_candidate is not None
+            and not self._window.review_page.keep_current_artwork_checkbox.isChecked()
+            else None
+        )
+        previous = self._cover_only_path
+        if previous == path and (
+            path is None or (item is not None and item.review_state == ReviewState.REQUIRED)
+        ):
+            return
+        self._cover_only_path = path
+
+        def project(row: ReviewQueueItem) -> ReviewQueueItem:
+            if not row.matching_proposal or row.candidate_status != "proposed":
+                return row
+            state = ReviewState.REQUIRED if Path(row.path) == path else ReviewState.NOT_READY
+            return replace(row, review_state=state.value)
+
+        paths = tuple(key for key in (previous, path) if key is not None)
+        queue.replace_loaded_rows(paths, project)
+        queue.update_review_apply_bar()
+        if item is not None and item.matching_proposal:
+            self._window.review_fields_controller.sync_review_row_state(project(item))
+
     def update_review_decision_actions(self) -> None:
         """Refresh approval controls after proposal or artwork choices change."""
 
         page = self._window.review_page
         spans = self.selection_spans()
         count = spans.count
+        self._sync_cover_choice(
+            self._window.review_queue_controller.review_item_at_row(spans.first)
+            if count == 1 and spans.first is not None
+            else None
+        )
         page.approve_values_action.setEnabled(count == 1)
         page.review_letters_action.setVisible(self._window._user_settings.review_garbled_letters)
         page.review_letters_action.setEnabled(False)
         skip_button = getattr(page, "review_skip_button", None)
+        if skip_button is not None:
+            skip_button.setEnabled(
+                bool(spans)
+                and (
+                    count > 1
+                    or (
+                        spans.first is not None
+                        and self._window.review_queue_controller.review_item_at_row(
+                            spans.first
+                        ).candidate_status
+                        != "applied"
+                    )
+                )
+            )
+
         if not spans or spans.first is None:
             if skip_button is not None:
                 skip_button.setToolTip(SKIP_TOOLTIP)
@@ -1134,7 +1338,7 @@ class ReviewSelectionController(WindowController):
         album_recheck_rows: list[int] = []
         if count == 1:
             first = queue.review_item_at_row(spans.first)
-            required = int(first.review_state == ReviewState.REQUIRED.value)
+            required = int(first.decision_state == ReviewState.REQUIRED.value)
             approved = int(first.review_state == ReviewState.APPROVED.value)
             album_recheck_required = review_item_requires_album_recheck(first)
             identity_recheck_required = review_item_requires_identity_recheck(first)
@@ -1196,7 +1400,7 @@ class ReviewSelectionController(WindowController):
         # 0.8.33: while the rows shown predate a change or the selected row is still being read,
         # every decision below is held whatever this says: the approval is not read for it.
         refresh_hold = self._window.review_queue_controller._review_rows_predate_write
-        reading = self._selection_loading or (
+        reading = not self.shows_selection(spans) or (
             count == 1 and self._window.review_fields_controller.waiting_for_folder()
         )
         if one_approved and not (refresh_hold or reading):
@@ -1355,6 +1559,13 @@ class ReviewSelectionController(WindowController):
             page.approve_values_action.setToolTip(
                 with_key("correct", "Edit proposal values", read_only)
             )
+        if (as_is or several_as_is) and (
+            self._window.review_approvals_controller.busy()
+            or self._window.review_apply_controller.busy()
+        ):
+            # This is only a decision, so there is no queued write to carry it later.
+            page.approve_and_apply_button.setEnabled(False)
+            page.approve_and_apply_button.setToolTip(run_words.KEEP_BUSY())
         if refresh_hold or reading:
             # 0.7.80: the rows shown predate the last change; decisions wait for the refresh.
             # 0.8.33: so do they while the selected row's proposal is read (they act on it).
@@ -1475,13 +1686,14 @@ class ReviewSelectionController(WindowController):
             editor.ready()
             and page.approve_values_action.isEnabled()
             and not self._window._safe_mode
-            and not self._selection_loading
+            and self.shows_selection(self.selection_spans())
             and not self._window.review_queue_controller._review_rows_predate_write
             and not self._window.review_approvals_controller.busy()
             and not self.selection_is_busy()
         )
         page.approve_and_apply_button.setEnabled(False)
         self.sync_approve_menu_button()
+        self.update_review_operator_guidance()
 
     def keep_filename_for_approval(self) -> None:
         self._window.review_page.lock_filename_field_checkbox.setChecked(True)
@@ -1525,6 +1737,7 @@ class ReviewSelectionController(WindowController):
                     review_text.DECIDE()
                     if (
                         self._window.review_selection.candidate_has_metadata_changes
+                        or (item.matching_proposal and item.review_state == ReviewState.REQUIRED)
                         or self._window.review_fields_controller.selected_target_path_has_change()
                     )
                     # 0.8.65: it said approval was unnecessary, and the row could only wait.
@@ -1545,6 +1758,9 @@ class ReviewSelectionController(WindowController):
                 )
             if alias_note := filename_artist_alias_guidance(item):
                 message = f"{message} {alias_note}"
+            if warnings := approval_warnings(item):
+                message = " · ".join((review_text.WHY_CHECK(), *map(warning_text, warnings)))
+
         page.filename_disagreement_actions.setVisible(filename_conflict)
         if filename_conflict:
             keep_name = page.lock_filename_field_checkbox.isChecked()
@@ -1586,6 +1802,9 @@ class ReviewSelectionController(WindowController):
         # 0.8.65: the automation server records the decisions of a window connected to it.
         lease = self._window.writer_lease_controller
         read_only = lease.review_read_only_hint("approve")
+        editor = self._window.review_page.review_inline_values
+        if editor.target is not None and not editor.note.text().strip():
+            message = review_text.REVIEW_EDIT_NOTE()
         if read_only and lease.tool_server_connected():
             message = (
                 f"{message} {_SERVER_RECORDS}"
@@ -1633,10 +1852,9 @@ class ReviewSelectionController(WindowController):
         page.apply_file_changes_button.setEnabled(
             (available or queueable_apply)
             and approved_selection
-            and selection_count <= 256
             and not held
             # 0.8.33: Apply writes the shown candidate: it waits while the row is read.
-            and not self._selection_loading
+            and self.shows_selection(spans)
         )
         page.apply_file_changes_button.setText("Apply")
         page.delete_review_files_button.setEnabled(
@@ -1649,9 +1867,7 @@ class ReviewSelectionController(WindowController):
         page.delete_review_files_button.setText(
             f"Remove {selection_count:,} selected…" if selection else "Remove files…"
         )
-        bulk_available = (
-            available and approved_selection and 2 <= selection_count <= 256 and not held
-        )
+        bulk_available = available and approved_selection and selection_count >= 2 and not held
         page.bulk_apply_button.setEnabled(bulk_available)
         if held and selection:
             page.apply_file_changes_button.setToolTip(REVIEW_REFRESH_HOLD_TEXT)
@@ -1660,9 +1876,7 @@ class ReviewSelectionController(WindowController):
             page.apply_file_changes_button.setToolTip(
                 "Select one approved Review row to prepare an exact Apply preview."
             )
-            page.bulk_apply_button.setToolTip(
-                "Select 2-256 approved Review rows to prepare a Bulk Apply preview."
-            )
+            page.bulk_apply_button.setToolTip(run_words.RUN_TIP())
         else:
             page.apply_file_changes_button.setToolTip(
                 "This exact track is still being processed; select another row or retry when "
@@ -1678,10 +1892,7 @@ class ReviewSelectionController(WindowController):
                 "One selected track is still being processed; deselect it or retry after its "
                 "active read completes."
                 if conflict
-                else (
-                    "Validate 2-256 selected approvals and prepare one all-or-restored "
-                    "batch preview."
-                )
+                else (run_words.RUN_TIP())
             )
         if hint := review_apply_hint(self._window.writer_lease_controller):
             for button in (page.apply_file_changes_button, page.bulk_apply_button):
@@ -1689,7 +1900,10 @@ class ReviewSelectionController(WindowController):
                     button.setToolTip(hint)
         page.undo_file_changes_button.setEnabled(
             not self._window._safe_mode
-            and self._window._last_file_receipt is not None
+            and (
+                self._window._last_file_receipt is not None
+                or self._window.full_auto_controller.last_run is not None
+            )
             and not self._window._has_active_job(
                 ignore_identification=True, ignore_cover_discovery=True
             )
@@ -1717,31 +1931,40 @@ class ReviewSelectionController(WindowController):
     @Slot()
     def analyze_selected_review_cohort(self) -> None:
         page = self._window.review_page
-        selected = sorted(
-            page.review_table.selectionModel().selectedRows(),
-            key=lambda index: index.row(),
-        )
-        if not 2 <= len(selected) <= 500:
-            page.cohort_analysis_status.setText(
-                "Select between 2 and 500 Review rows for cohort evidence."
-            )
+        spans = self.selection_spans()
+        if spans.count < 2:
+            page.cohort_analysis_status.setText(review_text.REVIEW_ALBUM_GROUP_CHOOSE())
             return
-        scope = AlbumCohortScope(
-            tuple(
-                self._window.review_queue_controller.review_item_at_row(
-                    index.row()
-                ).inventory_record_id
-                for index in selected
-            )
-        )
-        try:
-            analysis = CollectionCohortService(self._window._session_factory).infer_scope(scope)
-        except ValueError:
-            page.cohort_evidence_model.removeRows(0, page.cohort_evidence_model.rowCount())
-            page.cohort_analysis_status.setText(
-                "Cohort scope is stale; refresh Review and select current rows again."
-            )
+        # Freeze the mapping before handing work to the worker. It never reads a widget.
+        rows = tuple(page.review_model.rows)
+        items = tuple(self._window._review_items)
+        factory = self._window._session_factory
+
+        def compare(_progress: Progress) -> AlbumCohortAnalysis:
+            ids = tuple(items[rows[row]].inventory_record_id for row in spans.rows())
+            return CollectionCohortService(factory).infer_scope(AlbumCohortScope(ids))
+
+        page.cohort_analysis_status.setText(review_text.REVIEW_ALBUM_GROUP_READING())
+        page._cohort_dialog.show()
+
+        def start() -> None:
+            self._album_read.start("album_group", compare)
+
+        self._album_read.replace_when_idle(start)
+
+    @Slot(str, str)
+    def _album_read_failed(self, _phase: str, _error: str) -> None:
+        page = self._window.review_page
+        page.cohort_evidence_model.removeRows(0, page.cohort_evidence_model.rowCount())
+        page.cohort_analysis_status.setText(review_text.REVIEW_ALBUM_GROUP_RETRY())
+
+    @Slot(str, object)
+    def _show_album_analysis(self, _phase: str, analysis: object) -> None:
+        page = self._window.review_page
+        if not isinstance(analysis, AlbumCohortAnalysis):
+            self._album_read_failed(_phase, "")
             return
+        scope = analysis.scope
         cohorts = analysis.cohorts
         page.cohort_evidence_model.removeRows(0, page.cohort_evidence_model.rowCount())
         for cohort in cohorts:
@@ -1777,8 +2000,6 @@ class ReviewSelectionController(WindowController):
             f"{len(analysis.excluded_inventory_record_ids)} excluded · evidence only; "
             "unselected library tracks were not searched"
         )
-        page._cohort_dialog.show()
-        page._cohort_dialog.raise_()
 
     @Slot()
     def research_selected_review_group(self) -> None:
@@ -1940,44 +2161,8 @@ class ReviewSelectionController(WindowController):
 
     @Slot(int)
     def on_candidate_choice_changed(self, _index: int) -> None:
-        selected = self._window.review_page.review_table.selectionModel().selectedRows()
-        if len(selected) != 1:
-            return
-        candidate_id = self._window.review_page.review_candidate_combo.currentData()
-        candidate = next(
-            (item for item in self._window.review_selection.candidates if item.id == candidate_id),
-            None,
-        )
-        row = selected[0].row()
-        if candidate is not None and 0 <= row < len(self._window._review_items):
-            item = self._window.review_queue_controller.review_item_at_row(row)
-            if not self._window._defer_startup_work:
-                self.show_review_candidate(item, candidate)
-                return
-            # 0.8.33: the chosen candidate's details are read off the GUI thread.
-            factory = self._window._session_factory
-            path = item.path
-            candidate_id = candidate.id
-            candidates = tuple(self._window.review_selection.candidates)
-            settings = self._window._user_settings
-            threshold = confidence_threshold_of(settings)
-            calibrated_meters = settings.research_confidence_routing == "calibrated"
-
-            def work_for(generation: int) -> _SelectionWork:
-                return lambda _progress: read_review_selection(
-                    factory,
-                    generation=generation,
-                    path=path,
-                    candidate_id=candidate_id,
-                    candidates=candidates,
-                    confidence_threshold=threshold,
-                    calibrated_meters=calibrated_meters,
-                    settings=settings,
-                )
-
-            self._request_selection_read(work_for, path)
-            self.update_review_decision_actions()
-            self.update_file_write_actions()
+        if self.selected_count() == 1:
+            self.on_review_selection_changed()
 
     def show_review_candidate(self, item: ReviewQueueItem, candidate: CandidateRecord) -> None:
         """Show one candidate of the selected row: from the selection read that brought it, or
@@ -1996,12 +2181,20 @@ class ReviewSelectionController(WindowController):
                 generation=self._selection_generation,
                 path=item.path,
                 candidate_id=candidate.id,
-                candidates=tuple(self._window.review_selection.candidates) or (candidate,),
                 confidence_threshold=confidence_threshold_of(settings),
                 calibrated_meters=settings.research_confidence_routing == "calibrated",
                 settings=settings,
             )
         self._render_candidate(item, candidate, load)
+
+    def open_selected_write(self) -> None:
+        selection = self._window.review_selection
+        spans = self.selection_spans()
+        if spans.count != 1 or spans.first is None or not selection.applied_operation:
+            return
+        row = self._window.review_queue_controller.review_item_at_row(spans.first)
+        if row.top_candidate_id == selection.candidate_id and not row.apply_undone:
+            self._window.activity_controller.focus_operation(selection.applied_operation)
 
     def _render_candidate(
         self, item: ReviewQueueItem, candidate: CandidateRecord, load: ReviewSelectionLoad
@@ -2011,7 +2204,13 @@ class ReviewSelectionController(WindowController):
 
         page = self._window.review_page
         self._window.review_selection.render_epoch += 1
-        page.review_inline_values.close()
+        target = page.review_inline_values.target
+        if target is not None and (
+            target.path != Path(item.path)
+            or target.candidate_id != candidate.id
+            or self.selected_count() != 1
+        ):
+            page.review_inline_values.close()
         details = load.details
         if details is not None and details.candidate_id != candidate.id:
             details = None
@@ -2022,6 +2221,16 @@ class ReviewSelectionController(WindowController):
             self.clear_review_selection()
             return
         self._shown_approval = (item, candidate.id, approval)
+        written = (
+            item.candidate_status == "applied"
+            and not item.apply_undone
+            and item.top_candidate_id == candidate.id
+        )
+        selection = self._window.review_selection
+        selection.applied_summary = applied_summary(item, load.matched_tags) if written else ""
+        selection.applied_operation = load.applied_operation if written else None
+        page.review_written_button.setVisible(bool(selection.applied_operation))
+
         self.update_review_proposal_header(item, candidate=candidate)
         preserve_artwork = bool(
             self._window.review_selection.review_path == Path(item.path)
@@ -2044,6 +2253,7 @@ class ReviewSelectionController(WindowController):
         current_tags = current_tags_or_row(load.current_tags, item.current_genre)
         self._window.review_selection.current_tags = current_tags
         self._window.review_selection.album_artist_keeps = load.album_artist_keeps
+        self._window.review_selection.artist_spelling = load.artist_spelling
         for current_label, current_value in (
             (
                 page.current_genre_value,
@@ -2063,10 +2273,11 @@ class ReviewSelectionController(WindowController):
             ),
         ):
             current_label.setText(current_value or "—")
-        self._window.review_fields_controller.restore_field_locks_from_approval(
-            item, candidate, approval
-        )
-        self._window.review_fields_controller.refresh_review_field_presentation(item, candidate)
+        if page.review_inline_values.target is None:
+            self._window.review_fields_controller.restore_field_locks_from_approval(
+                item, candidate, approval
+            )
+            self._window.review_fields_controller.refresh_review_field_presentation(item, candidate)
         page.original_release_value.setText(
             candidate.original_release_date
             or candidate.release_date
@@ -2173,7 +2384,11 @@ class ReviewSelectionController(WindowController):
             )
 
     def clear_review_selection(self) -> None:
+        self._sync_cover_choice(None)
         page = self._window.review_page
+        page.review_written_button.hide()
+        self._window.review_selection.applied_summary = ""
+        self._window.review_selection.applied_operation = None
         page.review_inline_values.close()
         if self._gemini is not None:
             self._gemini.set_selection(None)
@@ -2189,6 +2404,7 @@ class ReviewSelectionController(WindowController):
         self._window.review_selection.links = None
         self._window.review_selection.current_tags = None
         self._window.review_selection.album_artist_keeps = {}
+        self._window.review_selection.artist_spelling = None
         self._window.review_selection.candidate_has_metadata_changes = False
         page.review_filename_value.setText(review_text.DETAIL_SELECT())
         page.review_path_value.setText("—")

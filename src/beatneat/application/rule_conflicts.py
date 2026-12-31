@@ -311,10 +311,15 @@ PRECEDENCE: Final[Mapping[str, tuple[PrecedenceTier, ...]]] = {
         PrecedenceTier("plain name", ("(bn)",), "the album artist without accompaniment"),
     ),
     "artist_spelling": (
+        # 0.9.10: the first three are ``domain/artist_names.chosen_spelling``, which every place
+        # that spells an artist asks.
+        PrecedenceTier("user override", ("override",), "your own pick in Artist names"),
+        PrecedenceTier("preferred spelling", ("(af)",), "the band's own preferred spelling (98°)"),
         PrecedenceTier(
-            "preferred spelling", ("(af)",), "the band's own preferred spelling (98°) wins"
+            "your alphabet",
+            ("Artist names in your alphabet",),
+            "the artist's name in your alphabet, only while that setting is on",
         ),
-        PrecedenceTier("user override", ("override",), "a spelling the user recorded"),
         PrecedenceTier(
             "release billing",
             ("(cg)", "(bd)"),
@@ -1429,7 +1434,7 @@ _V0797A_PAIRS: Final[tuple[_Pair, ...]] = (
                 if s.album_artist_convergence_scope == "same_act"
                 else "for any related name on an album of the same title"
             )
-            + ", over the Plex name and the preferred spelling."
+            + ", over the Plex name and the preferred spelling. Your own pick for an artist stays."
         ),
         "MC Hammer's 'Too Legit to Quit' with two 'hammer' copies is written 'hammer'.",
     ),

@@ -395,16 +395,14 @@ def test_a_damaged_kept_copy_and_different_albums_are_not_removable(
     assert group["not_removable"] == ["different_albums"]
     assert group["remove_paths"] == [str(copy)]
 
-    # The 0.7.87 ranking (bit rate before integrity) keeps the damaged 320 kbps copy and refuses
-    # the removal; 0.7.88 part B's detailed model keeps the intact copy instead
-    # (tests/unit/automation/test_v0788b_duplicate_quality.py).
+    # Basic also holds the group until the alternative to a damaged copy is measured.
     service.update_settings(
         {"duplicate_copies_album_scope": "any_album", "duplicate_copies_quality_model": "basic"}
     )
     _integrity(service, kept, "fail", "mpeg_frame_sync_lost")
     (group,) = _copies(_audit(service))
-    assert group["kept_path"] == str(kept)
-    assert group["not_removable"] == ["kept_copy_damaged"]
+    assert group["kept_path"] == str(copy)
+    assert group["not_removable"] == ["kept_copy_unmeasured"]
 
 
 def test_hashing_is_bounded_and_a_page_reads_only_its_clusters(
@@ -480,6 +478,36 @@ def _network(monkeypatch: pytest.MonkeyPatch) -> None:
         "beatneat.application.duplicate_recycle.is_network_path", lambda _path: True
     )
     monkeypatch.setattr("beatneat.automation.service.is_network_path", lambda _path: True)
+
+
+def test_removal_counts_only_proposals_on_copies_that_leave(library):
+    from tests.integration.test_file_projection import _candidate
+
+    from beatneat.db.review_repository import IdentificationReviewRepository
+
+    service, music = library
+    kept = _mp3(music / "Main Library" / "Song.mp3", title="Song")
+    copy = music / "Device Copies" / "Song.mp3"
+    copy.parent.mkdir()
+    shutil.copy2(kept, copy)
+    _scan(service, music)
+    service.update_settings({"local_removal_destination": "managed_recovery"})
+    paths = [kept, copy]
+    before = service.preview_duplicate_copies_removal(paths=paths)
+    with service.session_factory.begin() as session:
+        for path in paths:
+            IdentificationReviewRepository(session).replace_candidates(path, (_candidate(),))
+    plan = service.preview_duplicate_copies_removal(paths=paths)
+    assert plan["files_removed"] == 1
+    assert plan["proposals_removed"] == 1
+    assert before["confirmation_id"] != plan["confirmation_id"]
+    result = service.execute_duplicate_copies_removal(
+        paths=paths, confirmation_id=plan["confirmation_id"]
+    )
+    assert result["proposals_removed"] == 1
+    assert service.restore_duplicate_copies(result["run_id"])["restored_count"] == 1
+    with service.session_factory() as session:
+        assert all(IdentificationReviewRepository(session).get_queue_item(path) for path in paths)
 
 
 def test_removal_preview_binds_each_destination_and_counts_only_recovery_writes(
@@ -854,6 +882,8 @@ def test_removal_carries_reviewed_metadata_removes_the_copy_and_restore_returns_
         assert details["duplicate_run_id"] == result["run_id"]
         assert details["duplicate_group_id"] == group["group_id"]
         assert details["duplicate_kept_path"] == str(filed)
+        assert details["duplicate_removed_song"][0]
+        assert details["duplicate_kept_song"][0]
 
         restored = service.restore_duplicate_copies(str(result["run_id"]))
 
@@ -1054,6 +1084,21 @@ def _flac(path: Path, *, album: str = "Cosmic Thing", genre: str = "Rock") -> Pa
         sample_rate=44_100,
         channels=2,
     )
+
+
+def test_every_format_kept_has_no_removal_confirmation(
+    library: tuple[AutomationService, Path],
+) -> None:
+    service, music = library
+    filed = _flac(music / "Archive" / "Harbor.flac")
+    mp3 = _mp3(music / "Travel" / "Harbor.mp3", title="Harbor", kbps=320)
+    _scan(service, music)
+    _fingerprint(service, [filed, mp3], "a" * 64)
+    (group,) = _copies(_audit(service))
+    assert group["remove_paths"] == []
+    plan = service.preview_duplicate_copies_removal(paths=[filed, mp3])
+    assert plan["confirmation_id"] is None
+    assert not group["removable"]
 
 
 def test_lossless_copies_are_identical_audio_and_outrank_an_mp3(

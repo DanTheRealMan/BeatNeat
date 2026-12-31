@@ -37,6 +37,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from beatneat.application import run_capacity
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
@@ -52,6 +53,7 @@ from beatneat.application.over_long_paths import (
     kept_write_target,
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
+from beatneat.application.playlists_left import playlists_left_in
 from beatneat.application.plex_integration import PlexIntegrationError, normalize_plex_path
 from beatneat.application.release_id_audit import (
     AUDIT_STATUSES,
@@ -245,8 +247,8 @@ class ReleaseIdOperations:
 
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
             raise ValueError(f"A release-id audit page holds 1-{MAX_AUDIT_LIMIT} files.")
-        if paths is not None and not 1 <= len(paths) <= MAX_AUDIT_LIMIT:
-            raise ValueError(f"paths names 1-{MAX_AUDIT_LIMIT} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         wanted = _statuses(statuses)
         started = time.monotonic()
         factory = self._service.session_factory
@@ -645,8 +647,7 @@ class ReleaseIdOperations:
         confirmation_id = _digest(authority) if planned["confirmation_id"] is not None else None
         fields = Counter(change["field"] for plan in files for change in plan.changes)
         return {
-            "confirmation_id": confirmation_id,
-            "preview_id": confirmation_id,
+            **run_capacity.repair_fields(planned, confirmation_id, capacity),
             "files": [plan.document() for plan in files],
             "file_count": len(files),
             "by_status": dict(sorted(Counter(plan.status for plan in files).items())),
@@ -690,9 +691,9 @@ class ReleaseIdOperations:
 
         planned = self._plan(paths=paths, include_unverified=include_unverified)
         preview = self._preview_document(planned, check_plex_albums=check_plex_albums)
-        if preview["confirmation_id"] is None:
+        if run_capacity.repair_token(preview) is None:
             raise ValueError("Nothing to repair; no file was written.")
-        if confirmation_id != preview["confirmation_id"]:
+        if confirmation_id != run_capacity.repair_token(preview):
             raise ValueError(
                 "The files or their identifiers changed since the preview; nothing was written. "
                 "Preview again."
@@ -701,13 +702,14 @@ class ReleaseIdOperations:
         settings = cast(UserSettings, planned["settings"])
         backup_root = cast(Path, planned["backup_root"])
         check_unread_moves(self._service, files)
-        self._service._require_recovery_capacity(
-            self._service._recovery_capacity(
-                backup_root,
-                planned_file_count=len(files),
-                planned_bytes=sum(plan.size_bytes for plan in files),
+        with run_capacity.allowed_for_run(preview.get("raise_limits")):
+            self._service._require_recovery_capacity(
+                self._service._recovery_capacity(
+                    backup_root,
+                    planned_file_count=len(files),
+                    planned_bytes=sum(plan.size_bytes for plan in files),
+                )
             )
-        )
         operation_id = uuid4().hex
         try:
             outcome = self._writer().write_isolating(
@@ -975,6 +977,7 @@ class ReleaseIdOperations:
             "kind": kind,
             "restored_count": len(receipts),
             "restored": [path for path in paths if path],
+            **playlists_left_in([restored]),
             "undo": restored,
         }
 

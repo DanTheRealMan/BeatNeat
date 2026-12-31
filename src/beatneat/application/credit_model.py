@@ -49,6 +49,7 @@ from beatneat.domain.artist_credit import (
     artist_credit_for_policy,
 )
 from beatneat.domain.identification import CandidateProposal, EvidenceItem
+from beatneat.domain.name_lists import split_names
 
 # Moderate (route review_only): the file's artist tag names the song's composer, and the recording
 # the file's fingerprint names credits its performer, who is proposed as the artist.
@@ -693,10 +694,10 @@ def credit_model_proposal(proposal: object) -> bool:
 
 
 def parse_composer_names(value: str) -> tuple[str, ...]:
-    """The setting's extra composer names: comma or semicolon separated, each once."""
+    """The setting's extra composer names (``name_lists``), each once."""
 
     names: list[str] = []
-    for part in re.split(r"[;,]", value or ""):
+    for part in split_names(value):
         name = " ".join(part.split())
         if name and fold_name(name) not in {fold_name(other) for other in names}:
             names.append(name)

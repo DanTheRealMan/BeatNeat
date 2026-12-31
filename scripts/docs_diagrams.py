@@ -94,13 +94,13 @@ DIAGRAMS: tuple[Diagram, ...] = (
     Diagram(
         name="review-states",
         title="From proposal to applied",
-        subtitle="Approve records a decision. Apply writes. Undo needs the backup.",
+        subtitle="Approve records a decision. Apply writes. Undo restores the original.",
         description=(
             "A proposal (Ready) is approved with A, which freezes its values and writes nothing; "
             "U undoes the decision. By default, Apply and Approve and apply now show one "
             "confirmation that lists every change with problems first, then a verified write "
             "(backup, staged copy, verification, promotion). The track is then Applied, listed in "
-            "Activity, where Undo can restore it if the backup was kept. Keep as is leaves "
+            "Activity, where Undo restores it with either backup setting. Keep as is leaves "
             "the track Unresolved with its current tags."
         ),
         kind="flowchart",
@@ -111,7 +111,7 @@ DIAGRAMS: tuple[Diagram, ...] = (
             Node("C", "Confirm by default", "Problems first, then changes", 1, 1, "neutral"),
             Node("W", "Verified write", "Backup, stage, verify, promote", 2, 1, "write"),
             Node("D", "Applied", "Listed in Activity", 3, 1, "ok"),
-            Node("R", "Restored", "From the backup", 3, 2, "neutral"),
+            Node("R", "Restored", "Original file", 3, 2, "neutral"),
             Node("U", "Unresolved", "Current tags kept", 0, 2, "neutral"),
         ),
         edges=(
@@ -121,7 +121,7 @@ DIAGRAMS: tuple[Diagram, ...] = (
             Edge("A", "C", "Apply bar (Ctrl+Enter)"),
             Edge("C", "W"),
             Edge("W", "D"),
-            Edge("D", "R", "Undo if kept"),
+            Edge("D", "R", "Undo in Activity"),
             Edge("P", "U", "Keep as is"),
         ),
         pages=("docs/user-guide/review-and-apply.md",),
@@ -140,7 +140,7 @@ DIAGRAMS: tuple[Diagram, ...] = (
             "of each format class (audio quality, then the location priority, folder fit, "
             "reviewed tags, standard name and shorter path), or the copy you choose. The preview "
             "shows which copy stays and why; if you confirm, the other copies go to the Recycle "
-            "Bin or verified managed recovery, never deleted, and their playlist entries, ratings "
+            "Bin or the recovery folder, never deleted, and their playlist entries, ratings "
             "and plays move to the kept copy. Undo restores the copies and takes the carries back."
         ),
         kind="flowchart",
@@ -187,7 +187,7 @@ DIAGRAMS: tuple[Diagram, ...] = (
             Node(
                 "R",
                 "Remove the other copies",
-                "Recycle Bin or managed recovery, never deleted; playlists, ratings and plays "
+                "Recycle Bin or the recovery folder, never deleted; playlists, ratings and plays "
                 "move to the kept copy",
                 3,
                 2,
@@ -257,7 +257,8 @@ DIAGRAMS: tuple[Diagram, ...] = (
             Node(
                 "H",
                 "Backup released",
-                "Ordinary write with Database history only. Activity keeps the record.",
+                "Database history only. Activity keeps the record, and an Apply its old tags for "
+                "Undo.",
                 3,
                 1,
                 "neutral",

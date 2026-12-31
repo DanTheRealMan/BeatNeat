@@ -221,8 +221,9 @@ def test_no_file_goes_unchecked_without_a_word(
                     assert "| 0 read |" in words and " Read 0 " in words, words
                 page.set_filter_values({"folder": ""})
         # A folder none of the files is in is not "all right" either, and nor is it "not checked".
-        words = _check(qtbot, page, tmp_path / "Other")
-        assert _heading(page) in {"BeatNeat wrote no file here", "The Library has no file here"}
+        other = tmp_path / "Other"
+        words = _check(qtbot, page, other)
+        assert _heading(page) == f"{other} isn't there.", words
         # The same file, there again: it was read, and the page says what it found.
         page.set_filter_values({"folder": ""})
         words = _check(qtbot, page)
@@ -267,9 +268,21 @@ def test_a_file_that_is_gone_is_only_named(
         service.scan(roots=[folder.parent])
         for scope in (None, folder):
             words = _check(qtbot, page, scope)
-            assert not page.left_open and page.rows == (), words
-            assert _heading(page) in {"BeatNeat wrote no file here", "The Library has no file here"}
-            assert "1 file is no longer there." in words and "not checked" not in words
+            assert not page.left_open and "not checked" not in words, words
+            if scope is None:
+                assert page.rows == (), words
+                assert _heading(page) in {
+                    "BeatNeat wrote no file here",
+                    "The Library has no file here",
+                }
+                assert "1 file is no longer there." in words
+            else:  # the folder that the person chose has a line of its own
+                assert [(row.key, row.answer) for row in page.rows] == [(str(folder), "absent")]
+                assert _heading(page) == (
+                    f"{folder} isn't there."
+                    if how == "folder deleted"
+                    else f"Your library has no song in “{folder}”."
+                )
         words = _check(qtbot, page, tmp_path / "Other")
         assert "no longer there" not in words  # the number belongs to its scope too
     finally:
@@ -290,11 +303,14 @@ def test_a_file_whose_drive_is_away_is_not_gone(
         drive.rename(unplugged)
         service.scan(roots=[drive])
         page, _specs = open_page(qtbot, service, tool)
-        for scope in (None, drive):
-            words = _check(qtbot, page, scope)
-            _no_all_clear(page, words)
-            assert _heading(page) == "1 was not there at the last scan", words
-            assert "no longer there" not in words
+        words = _check(qtbot, page)
+        _no_all_clear(page, words)
+        assert _heading(page) == "1 was not there at the last scan", words
+        assert "no longer there" not in words
+        # The folder that the person chose: it says that this folder, or its file, isn't there.
+        words = _check(qtbot, page, drive)
+        assert _heading(page) in {f"{drive} isn't there.", "1 was not there at the last scan"}
+        assert "no longer there" not in words and "right" not in words
         unplugged.rename(drive)
         service.scan(roots=[drive])
         page.set_filter_values({"folder": ""})
@@ -355,12 +371,20 @@ def test_the_all_clear_is_still_said_when_every_file_was_read(
         page, _specs = open_page(qtbot, service, tool)
         for folder in (None, target.parent):
             _check(qtbot, page, folder)
-            assert _heading(page) == "Every album ID is right" and not page.left_open
-            assert page.steps.fact(PAGE_REVIEW) == "Nothing found"
+            assert not page.left_open
+            assert _heading(page) == (
+                "Every album ID is right"
+                if folder is None
+                else f"{target.name}: everything is right."
+            )
+            assert page.steps.fact(PAGE_REVIEW) == (
+                "Nothing found" if folder is None else "1 is right"
+            )
         # A folder's answer never stands for the Library's: the other file is only outside of it.
         other = tmp_path / "Other"
+        other.mkdir()
         _check(qtbot, page, other)
-        assert _heading(page) == "BeatNeat wrote no file here"
+        assert _heading(page) == f"Your library has no song in “{other}”."
     finally:
         service.close()
 
@@ -406,12 +430,14 @@ def test_a_file_the_check_did_not_get_to_is_named(qtbot: Any) -> None:
 
 
 @pytest.mark.parametrize("end", ["pause", "cancel"])
-@pytest.mark.parametrize("folder", ["", "M:/Music/Paper Moons"])
-def test_a_check_that_was_stopped_is_not_finished(qtbot: Any, end: str, folder: str) -> None:
+@pytest.mark.parametrize("folder", [False, True], ids=["library", "one folder"])
+def test_a_check_that_was_stopped_is_not_finished(
+    qtbot: Any, tmp_path: Path, end: str, folder: bool
+) -> None:
     fine = [item for item in _ALL if item["status"] == "ok"] * 3
     service = _Service(fine, right=3, stop_at=1)
     page, _specs = open_page(qtbot, service, ReleaseIdsTool())
-    page.set_filter_values({"folder": folder})
+    page.set_filter_values({"folder": str(tmp_path) if folder else ""})
     page.audit_button.click()
     qtbot.waitUntil(lambda: bool(service.calls))
     page.pause_button.click() if end == "pause" else page._cancel_now()

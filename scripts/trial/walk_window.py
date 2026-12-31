@@ -1239,7 +1239,11 @@ class Walk:
         from PySide6.QtWidgets import QFrame
 
         cards = [card for card in page.findChildren(QFrame, "toolPageOutcome") if card.isVisible()]
-        said = [card.message_label.text() for card in cards if card.tone == "danger"]
+        said = [
+            card.message_label.text()
+            for card in cards
+            if getattr(card, "tone", "") == "danger" and hasattr(card, "message_label")
+        ]
         label = getattr(page, "message_label", None)
         if label is not None and label.isVisible() and label.property("tone") == "danger":
             said.append(label.text())

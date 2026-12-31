@@ -225,12 +225,8 @@ def test_workspace_corners_show_the_enclosing_surface(
         job.advance(74, 200)
         try:
             window.job_surface_controller.refresh_job_bars()
-            check_corners(
-                "surface",
-                "activityStripPauseButton",
-                "activityStripContinueButton",
-                "activityStripCancelButton",
-            )
+            # Continue shows only while the job is paused.
+            check_corners("surface", "activityStripPauseButton", "activityStripCancelButton")
         finally:
             job.thread = None
             window.job_surface_controller.refresh_job_bars()

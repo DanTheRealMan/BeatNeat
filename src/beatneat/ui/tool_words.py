@@ -10,7 +10,6 @@ from beatneat.ui import review_messages as m
 from beatneat.ui.tool_texts import tool_text
 
 _CATALOG: dict[str, tuple[Message, Message]] = {
-    "plex": (m.TOOLS_CATALOG_PLEX_NAME, m.TOOLS_CATALOG_PLEX_DESCRIPTION),
     "plex_sync": (m.TOOLS_CATALOG_PLEX_SYNC_NAME, m.TOOLS_CATALOG_PLEX_SYNC_DESCRIPTION),
     "plex_artists": (m.TOOLS_CATALOG_PLEX_ARTISTS_NAME, m.TOOLS_CATALOG_PLEX_ARTISTS_DESCRIPTION),
     "album_duplicates": (
@@ -30,23 +29,14 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
         m.TOOLS_CATALOG_PLEX_SIDECARS_DESCRIPTION,
     ),
     "media_servers": (m.SERVERS_NAME, m.SERVERS_ENTRY),
-    "tags": (m.TOOLS_CATALOG_TAGS_NAME, m.TOOLS_CATALOG_TAGS_DESCRIPTION),
     "artist_names": (m.TOOLS_CATALOG_ARTIST_NAMES_NAME, m.TOOLS_CATALOG_ARTIST_NAMES_DESCRIPTION),
     "release_ids": (m.TOOLS_CATALOG_RELEASE_IDS_NAME, m.TOOLS_CATALOG_RELEASE_IDS_DESCRIPTION),
     "credits": (m.TOOLS_CATALOG_CREDITS_NAME, m.TOOLS_CATALOG_CREDITS_DESCRIPTION),
-    "comment_frames": (
-        m.TOOLS_CATALOG_COMMENT_FRAMES_NAME,
-        m.TOOLS_CATALOG_COMMENT_FRAMES_DESCRIPTION,
-    ),
     "genres": (m.TOOLS_CATALOG_GENRES_NAME, m.TOOLS_CATALOG_GENRES_DESCRIPTION),
     "research": (m.TOOLS_CATALOG_RESEARCH_NAME, m.TOOLS_CATALOG_RESEARCH_DESCRIPTION),
     "missing_albums": (
         m.TOOLS_CATALOG_MISSING_ALBUMS_NAME,
         m.TOOLS_CATALOG_MISSING_ALBUMS_DESCRIPTION,
-    ),
-    "rolled_back_approvals": (
-        m.TOOLS_CATALOG_ROLLED_BACK_APPROVALS_NAME,
-        m.TOOLS_CATALOG_ROLLED_BACK_APPROVALS_DESCRIPTION,
     ),
     "musicbrainz_recheck": (
         m.TOOLS_CATALOG_MUSICBRAINZ_RECHECK_NAME,
@@ -55,14 +45,8 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
     "folder_art": (m.TOOLS_CATALOG_FOLDER_ART_NAME, m.TOOLS_CATALOG_FOLDER_ART_DESCRIPTION),
     "cover_only": (m.TOOLS_CATALOG_COVER_ONLY_NAME, m.TOOLS_CATALOG_COVER_ONLY_DESCRIPTION),
     "cover_facts": (m.TOOLS_CATALOG_COVER_FACTS_NAME, m.TOOLS_CATALOG_COVER_FACTS_DESCRIPTION),
-    "audio": (m.TOOLS_CATALOG_AUDIO_NAME, m.TOOLS_CATALOG_AUDIO_DESCRIPTION),
     "look_alikes": (m.TOOLS_CATALOG_LOOK_ALIKES_NAME, m.TOOLS_CATALOG_LOOK_ALIKES_DESCRIPTION),
-    "integrity": (m.TOOLS_CATALOG_INTEGRITY_NAME, m.TOOLS_CATALOG_INTEGRITY_DESCRIPTION),
     "changed_files": (m.CHANGED_TITLE, m.CHANGED_DESCRIPTION),
-    "integrity_recheck": (
-        m.TOOLS_CATALOG_INTEGRITY_RECHECK_NAME,
-        m.TOOLS_CATALOG_INTEGRITY_RECHECK_DESCRIPTION,
-    ),
     "decode_verify": (
         m.TOOLS_CATALOG_DECODE_VERIFY_NAME,
         m.TOOLS_CATALOG_DECODE_VERIFY_DESCRIPTION,
@@ -74,16 +58,6 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
     "audio_trim": (m.TOOLS_CATALOG_AUDIO_TRIM_NAME, m.TOOLS_CATALOG_AUDIO_TRIM_DESCRIPTION),
     "tempo_key": (m.TOOLS_CATALOG_TEMPO_KEY_NAME, m.TOOLS_CATALOG_TEMPO_KEY_DESCRIPTION),
     "mood": (m.TOOLS_CATALOG_MOOD_NAME, m.TOOLS_CATALOG_MOOD_DESCRIPTION),
-    "final_frames": (m.TOOLS_CATALOG_FINAL_FRAMES_NAME, m.TOOLS_CATALOG_FINAL_FRAMES_DESCRIPTION),
-    "duration_header": (
-        m.TOOLS_CATALOG_DURATION_HEADER_NAME,
-        m.TOOLS_CATALOG_DURATION_HEADER_DESCRIPTION,
-    ),
-    "flac_rebuild": (m.TOOLS_CATALOG_FLAC_REBUILD_NAME, m.TOOLS_CATALOG_FLAC_REBUILD_DESCRIPTION),
-    "mp4_container": (
-        m.TOOLS_CATALOG_MP4_CONTAINER_NAME,
-        m.TOOLS_CATALOG_MP4_CONTAINER_DESCRIPTION,
-    ),
     "lossless": (m.TOOLS_CATALOG_LOSSLESS_NAME, m.TOOLS_CATALOG_LOSSLESS_DESCRIPTION),
     "content_mismatch": (
         m.TOOLS_CATALOG_CONTENT_MISMATCH_NAME,
@@ -96,15 +70,22 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
 }
 
 
+# The groups of the list that have no text of their own among the tools' words.
+_GROUPS: dict[str, Message] = {
+    "plex": m.TOOLS_CATALOG_PLEX_NAME,
+    "tags": m.TOOLS_CATALOG_TAGS_NAME,
+    "audio": m.TOOLS_CATALOG_AUDIO_NAME,
+}
+
+
 def tool_name(key: str, original: str) -> str:
     labels = _CATALOG.get(key)
-    return labels[0]() if labels and original == labels[0].text else tool_text(original)
+    name = labels[0] if labels else _GROUPS.get(key)
+    return name() if name is not None and original == name.text else tool_text(original)
 
 
 def tool_description(key: str, original: str) -> str:
     labels = _CATALOG.get(key)
-    if key == "mood" and original == m.TOOLS_HUB_MOOD_AVAILABLE.text:
-        return m.TOOLS_HUB_MOOD_AVAILABLE()
     return labels[1]() if labels and original == labels[1].text else tool_text(original)
 
 

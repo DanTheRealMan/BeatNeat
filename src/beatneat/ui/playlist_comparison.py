@@ -7,7 +7,6 @@ stay (the longest run in the old order stays put), so one song moved to the top 
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -22,7 +21,10 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
+    QPushButton,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -79,29 +81,6 @@ def _key(track: Mapping[str, Any]) -> str:
     return str(track["rating_key"]) if "rating_key" in track else normalize_path(track["path"])
 
 
-def _staying(places: Sequence[int]) -> set[int]:
-    """The places of the longest run that already is in order; the others have to move."""
-
-    ends: list[int] = []
-    positions: list[int] = []
-    previous: list[int] = []
-    for index, place in enumerate(places):
-        at = bisect_left(ends, place)
-        previous.append(positions[at - 1] if at else -1)
-        if at == len(ends):
-            ends.append(place)
-            positions.append(index)
-        else:
-            ends[at] = place
-            positions[at] = index
-    found = set()
-    index = positions[-1] if positions else -1
-    while index >= 0:
-        found.add(places[index])
-        index = previous[index]
-    return found
-
-
 def compare_orders(
     before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]
 ) -> tuple[list[OrderRow], dict[str, int]]:
@@ -109,7 +88,6 @@ def compare_orders(
 
     old = {_key(track): place for place, track in enumerate(before, 1)}
     new = {_key(track) for track in after}
-    staying = _staying([old[key] for track in after if (key := _key(track)) in old])
     leaving = [(place, track) for place, track in enumerate(before, 1) if _key(track) not in new]
     rows: list[OrderRow] = []
     shown = 0
@@ -118,7 +96,7 @@ def compare_orders(
         if place is None:
             rows.append(OrderRow("added", None, position, track))
             continue
-        kept = place in staying
+        kept = place == position
         while kept and shown < len(leaving) and leaving[shown][0] < place:
             rows.append(OrderRow("removed", leaving[shown][0], None, leaving[shown][1]))
             shown += 1
@@ -172,13 +150,20 @@ class ComparisonModel(QAbstractTableModel):
         super().__init__(view)
         self._view = view
         self._all: list[OrderRow] = []
+        self.filtered: list[OrderRow] = []
+        self.offset = 0
         self.rows: list[OrderRow] = []
         self._icons: dict[tuple[str, bool], QIcon] = {}
 
     def show_rows(self, rows: list[OrderRow], kind: str) -> None:
-        self.beginResetModel()
         self._all = rows
-        self.rows = rows if kind == ALL else [row for row in rows if row.kind == kind]
+        self.filtered = rows if kind == ALL else [row for row in rows if row.kind == kind]
+        self.show_page(0)
+
+    def show_page(self, offset: int) -> None:
+        self.beginResetModel()
+        self.offset = offset
+        self.rows = self.filtered[offset : offset + 250]
         self.endResetModel()
 
     def show_kind(self, kind: str) -> None:
@@ -299,6 +284,23 @@ class PlaylistComparison(QWidget):
         self.order_label = _label("caption")
         self.order_label.setAccessibleName(words.RECIPE_EDITOR_TRANSITIONS())
         column.addWidget(self.order_label)
+        self.skipped = QPlainTextEdit()
+        self.skipped.setReadOnly(True)
+        self.skipped.setAccessibleName(words.PLAYLIST_SKIPPED_TITLE())
+        self.skipped.setMaximumHeight(88)
+        column.addWidget(self.skipped)
+        self.pager = QWidget()
+        row = QHBoxLayout(self.pager)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.previous_page = QPushButton(words.M3U_PREVIOUS())
+        self.next_page = QPushButton(words.M3U_NEXT())
+        self.page_label = _label("caption")
+        row.addWidget(self.previous_page)
+        row.addWidget(self.page_label, 1)
+        row.addWidget(self.next_page)
+        self.previous_page.clicked.connect(lambda: self._turn(-250))
+        self.next_page.clicked.connect(lambda: self._turn(250))
+        column.addWidget(self.pager)
         self.table = QTableView()
         self.table.setObjectName("plexPlaylistOrder")
         self.table.setAccessibleName(words.RECIPE_EDITOR_CHANGES())
@@ -357,11 +359,15 @@ class PlaylistComparison(QWidget):
         empty: str,
         creating: bool = False,
         ordering: str = "",
+        prepared: tuple[list[OrderRow], dict[str, int]] | None = None,
+        left_out: str = "",
     ) -> None:
         """Compare two orders. A new playlist (``creating``) has no place now and no changes to
         tell apart; ``ordering`` describes an order by key and energy and shows its columns."""
 
-        rows, self.counts = compare_orders(before, after)
+        rows, self.counts = prepared or compare_orders(before, after)
+        self.skipped.setPlainText(left_out)
+        self.skipped.setVisible(bool(left_out))
         self.creating = creating
         self.heading.setText(heading)
         self.chips.setVisible(bool(rows) and not creating)
@@ -383,7 +389,22 @@ class PlaylistComparison(QWidget):
         self.model.show_kind(kind)
         self._describe()
 
+    def _turn(self, step: int) -> None:
+        self.model.show_page(max(0, self.model.offset + step))
+        self.table.scrollToTop()
+        self._describe()
+
     def _describe(self) -> None:
+        size, offset = len(self.model.filtered), self.model.offset
+        self.pager.setVisible(size > 250)
+        if size > 250:
+            self.previous_page.setEnabled(offset > 0)
+            self.next_page.setEnabled(offset + 250 < size)
+            self.page_label.setText(
+                words.PLAYLIST_PAGES(
+                    first=f"{offset + 1:,}", last=f"{min(size, offset + 250):,}", total=f"{size:,}"
+                )
+            )
         self.empty_label.setVisible(not self.model.rows)
         index = self.table.currentIndex()
         self.caption.setVisible(index.isValid())

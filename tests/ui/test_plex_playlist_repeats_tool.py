@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtWidgets import QWidget
 
 from beatneat.automation.plex_playlist_repeats import UNVERIFIED
-from beatneat.ui.tool_catalog import ADAPTERS
+from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
@@ -90,14 +90,15 @@ def test_unverified_preview_names_songs_and_verification_asks_separately(qtbot: 
 
     page = ToolRunPage(lambda: service, confirm=confirm)
     qtbot.addWidget(page)
-    page.open_tool(ADAPTERS["plex_playlist_repeats"], last_audit=None)
+    # The audit remembers this synthetic server's verification state on the adapter.
+    page.open_tool(PlexPlaylistRepeatsTool(), last_audit=None)
     page.audit()
     qtbot.waitUntil(lambda: not page.busy)
     assert not page.checked_rows()
     page.set_checked(["10"])
     page.apply_checked()
     qtbot.waitUntil(lambda: not page.busy)
-    assert "Removing waits for a test on this Plex server." in page.message_label.text()
+    assert len(asked) == 1 and "test playlist" in asked.pop().plain_text()
     assert page.adapter is not None
     lines = page.adapter.preview(service, page.checked_rows()).lines
     assert "Sample artist · First song · Keep Position 1 of 3" in lines
@@ -109,9 +110,13 @@ def test_unverified_preview_names_songs_and_verification_asks_separately(qtbot: 
     page.run_action("verify")
     qtbot.waitUntil(lambda: bool(asked))
     spec = asked[0].plain_text()
-    assert "Exact scratch playlist" in spec
+    assert "small test playlist" in spec and "Absent" not in spec
+    from beatneat.ui import review_messages
+
+    assert not review_messages.UNCHANGED(items=asked[0].unchanged[0]).endswith("..")
+    assert "your own playlists" in asked[0].unchanged[0]  # 0.9.10: what stays, and no Undo
     assert "Sample artist · First song" in spec
     assert "Sample artist · Second song" in spec
     assert "40, 41" not in spec
-    assert all(word in spec.lower() for word in ("create", "re-add", "compare", "delete"))
+    assert "deletes" in spec
     assert "plex.playlists.repeats.verify.execute" not in service.calls

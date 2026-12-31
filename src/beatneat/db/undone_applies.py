@@ -10,10 +10,19 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func, literal, select, text
+from sqlalchemy.orm import Session, aliased
+from sqlalchemy.sql.selectable import ScalarSelect
+
+from beatneat.db.models import (
+    FileTransactionEventModel,
+    IdentificationCandidateModel,
+    InventoryRecordModel,
+    ReviewDecisionModel,
+)
 
 # The newest committed Apply of a proposal's approvals (``ix_review_decisions_candidate``, then
 # ``ix_file_event_apply_decision_id``), and the Undos of one Apply (``ix_file_event_undo_parent``).
@@ -52,7 +61,7 @@ _NEWEST_APPLIES_SQL: Final = (
     "ORDER BY event.sequence DESC LIMIT 1) FROM json_each(:candidates) AS wanted"
 )
 _UNDOS_OF_SQL: Final = (
-    "SELECT event.parent_operation_id, event.operation_id, event.event_type "
+    "SELECT event.parent_operation_id, event.operation_id, event.event_type, event.occurred_at "
     "FROM json_each(:operations) AS wanted "
     "CROSS JOIN file_transaction_events AS event INDEXED BY ix_file_event_undo_parent "
     "ON event.transaction_kind = 'file_undo' AND event.parent_operation_id = wanted.value "
@@ -61,6 +70,66 @@ _UNDOS_OF_SQL: Final = (
 _READ_BY_PROPOSAL: Final = 250
 # An Undo that ended so failed before it changed the file (``db/written_twin_repository``).
 _FAILED_UNDO_EVENTS: Final = frozenset({"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED"})
+
+
+def latest_applied_id() -> ScalarSelect[str]:
+    """One standing Apply per song, or the last reversed one for Review's Undone row.
+
+    Order by the journal, never by a random proposal id. As in undo_times, use only the
+    newest committed Apply per proposal and the final event of each attempt to undo it.
+    """
+    candidate = aliased(IdentificationCandidateModel)
+    decision = ReviewDecisionModel
+    event = FileTransactionEventModel
+    write, undo, last = aliased(event), aliased(event), aliased(event)
+    newest = (
+        select(func.max(event.sequence))
+        .join(decision, event.manifest_decision_id == decision.id)
+        .where(
+            decision.candidate_id == candidate.id,
+            event.transaction_kind == literal("file_apply", literal_execute=True),
+            event.event_type.in_(("COMMITTED", "RECOVERED_COMMITTED")),
+        )
+        .correlate(candidate)
+        .scalar_subquery()
+    )
+    reversed_write = (
+        select(1)
+        .where(
+            undo.transaction_kind == literal("file_undo", literal_execute=True),
+            undo.parent_operation_id == write.operation_id,
+            undo.sequence
+            == select(func.max(last.sequence))
+            .where(last.operation_id == undo.operation_id)
+            .correlate(undo)
+            .scalar_subquery(),
+            undo.event_type.not_in(_FAILED_UNDO_EVENTS),
+        )
+        .correlate(write)
+        .exists()
+    )
+    scope = (
+        candidate.inventory_record_id == InventoryRecordModel.id,
+        candidate.status == "applied",
+    )
+    latest = (
+        select(candidate.id)
+        .outerjoin(write, write.sequence == newest)
+        .where(*scope)
+        .order_by(
+            reversed_write, write.sequence.desc(), candidate.retrieved_at.desc(), candidate.id
+        )
+        .limit(1)
+        .correlate(InventoryRecordModel)
+        .scalar_subquery()
+    )
+    # Only read the journal to break a tie. The common single proposal fits in the scope index.
+    return (
+        select(case((func.count() > 1, latest), else_=func.min(candidate.id)))
+        .where(*scope)
+        .correlate(InventoryRecordModel)
+        .scalar_subquery()
+    )
 
 
 def newest_apply(session: Session, candidate_id: str) -> tuple[str, bool] | None:
@@ -78,7 +147,18 @@ def newest_apply(session: Session, candidate_id: str) -> tuple[str, bool] | None
     return str(operation), undone
 
 
+def all_undone_candidates(session: Session) -> frozenset[str]:
+    """0.9.10: every proposal whose newest Apply an Undo reverted. The work grows with the Undos."""
+
+    touched = session.execute(text(_UNDONE_CANDIDATES_SQL)).scalars()
+    return undone_candidates(session, [str(row) for row in touched])
+
+
 def undone_candidates(session: Session, candidate_ids: Sequence[str]) -> frozenset[str]:
+    return frozenset(undo_times(session, candidate_ids))
+
+
+def undo_times(session: Session, candidate_ids: Sequence[str]) -> dict[str, datetime | None]:
     """The proposals among ``candidate_ids`` whose newest Apply an Undo reverted, in two reads.
     For more than a page of them, the proposals of every Undo in the journal are read first, so
     the work grows with the Undos made, never with the applied tracks of the library."""
@@ -89,7 +169,7 @@ def undone_candidates(session: Session, candidate_ids: Sequence[str]) -> frozens
         asked = touched.intersection(candidate_ids)
     wanted = sorted(set(asked))
     if not wanted:
-        return frozenset()
+        return {}
     newest = {
         str(candidate): str(operation)
         for candidate, operation in session.execute(
@@ -98,11 +178,18 @@ def undone_candidates(session: Session, candidate_ids: Sequence[str]) -> frozens
         if operation is not None
     }
     if not newest:
-        return frozenset()
-    latest: dict[tuple[str, str], str] = {}
-    for parent, undo, event_type in session.execute(
+        return {}
+    latest: dict[tuple[str, str], tuple[str, str]] = {}
+    for parent, undo, event_type, occurred in session.execute(
         text(_UNDOS_OF_SQL), {"operations": json.dumps(sorted(set(newest.values())))}
     ):
-        latest[str(parent), str(undo)] = str(event_type)
-    undone = {parent for (parent, _), last in latest.items() if last not in _FAILED_UNDO_EVENTS}
-    return frozenset(candidate for candidate, applied in newest.items() if applied in undone)
+        latest[str(parent), str(undo)] = str(event_type), str(occurred)
+    # A started but uncertain Undo still blocks reuse. Only claim a time for a verified result.
+    undone: dict[str, datetime | None] = {}
+    for (parent, _), (last, occurred) in latest.items():
+        if last not in _FAILED_UNDO_EVENTS:
+            undone.setdefault(parent, None)
+        if last in {"COMMITTED", "RECOVERED_COMMITTED"}:
+            at = datetime.fromisoformat(occurred)
+            undone[parent] = at if at.tzinfo else at.replace(tzinfo=UTC)
+    return {candidate: undone[op] for candidate, op in newest.items() if op in undone}

@@ -82,6 +82,7 @@ from beatneat.providers.http import (
     current_limiter_caller,
     tagged_cancellation,
 )
+from beatneat.providers.presence import ProviderAwayError
 from beatneat.providers.representative_sources import (
     DeezerArtistGateway,
     DiscogsArtistImageGateway,
@@ -454,7 +455,7 @@ class RepresentativeArtworkService:
         outcomes: dict[str, ArtworkSourceOutcome] = {}
 
         def outcome(source: str, state: str, summary: str) -> None:
-            if state not in {"succeeded", "no_match", "failed"}:
+            if state not in {"succeeded", "no_match", "failed", "away"}:
                 raise AssertionError(state)
             previous = outcomes.get(source)
             if previous is not None and previous.state == "succeeded" and state != "failed":
@@ -615,6 +616,8 @@ class RepresentativeArtworkService:
                 pending.extend(
                     self._deezer_albums(query, act, artist, target, album_key, is_cancelled)
                 )
+            except ProviderAwayError as exc:
+                outcome("Deezer artist", "away", str(exc))
             except Exception as exc:
                 outcome("Deezer artist", "failed", f"{type(exc).__name__}: {exc}")
             else:
@@ -897,6 +900,8 @@ class RepresentativeArtworkService:
         if self._deezer is not None:
             try:
                 artist, refused = self.chosen_deezer_artist(query, act, is_cancelled)
+            except ProviderAwayError as exc:
+                outcome("Deezer artist", "away", str(exc))
             except Exception as exc:
                 outcome("Deezer artist", "failed", f"{type(exc).__name__}: {exc}")
             else:

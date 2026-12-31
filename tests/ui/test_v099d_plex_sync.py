@@ -1,4 +1,4 @@
-"""Sync to Plex on the redesigned page: compare, tick the tracks, update, what needs you."""
+"""Sync to Plex on the redesigned page: compare, tick the changes, update, what needs you."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QLabel, QPushButton, QStyle, QStyleOptionViewItem
 
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.db.sync_tracks import ListedTracks
 from beatneat.db.writer_lease import LeaseHolder
 from beatneat.ui import review_messages as msg
 from beatneat.ui.main_window import MainWindow
@@ -122,8 +123,9 @@ def test_updates_that_are_off_in_settings_are_listed_but_not_sent() -> None:
     assert {row.left_out for row in review.rows} == {"Kept: tag updates are off"}
 
 
-def test_a_split_album_and_another_plex_artist_are_changes() -> None:
-    """0.9.8: the tags match, but the sync would merge an album and check an artist."""
+def test_a_split_album_is_a_change_and_another_plex_artist_is_not() -> None:
+    """0.9.8: the tags match, but the sync would merge an album. 0.9.10: an artist that Plex names
+    itself is listed; a sync can't change it (from an older server too)."""
 
     result = _result(
         _item("Cinder"),
@@ -149,9 +151,10 @@ def test_a_split_album_and_another_plex_artist_are_changes() -> None:
     split, artist = review.rows
     assert (split.title, split.where) == ("Paper Moons", "Mara Quill · 2 tracks")
     assert (split.label, split.plex_value, split.after) == ("Split album", "2 albums", "One album")
-    assert (artist.title, artist.file_value) == ("Pier", "Mara Quill")
-    assert (artist.plex_value, artist.after) == ("Example Stranger", "Checked after the update")
-    assert review.changes_plex and review.changing == {0, 1}
+    assert (artist.title, artist.where) == ("Mara Quill", "1 track")
+    assert (artist.file_value, artist.plex_value) == ("Mara Quill", "Example Stranger")
+    assert artist.left_out == "Needs Plex artist items"
+    assert review.sent == (split,) and review.changing == {0, 1}
 
 
 # The page -----------------------------------------------------------------------------------------
@@ -187,7 +190,7 @@ class _Controller:
         self.compared: list[tuple[bool, tuple[Path, ...], int | None, bool]] = []
         self.applied: list[list[str]] = []
         self.owned = self.left = False
-        self.setup = ""
+        self.setup = self.problem = ""
         self.selected = 0
 
     def owns_tool_job(self, _form: object) -> bool:
@@ -197,6 +200,9 @@ class _Controller:
 
     def setup_reason(self) -> str:
         return self.setup
+
+    def connection_problem(self) -> str:
+        return self.problem
 
     def selected_track_count(self) -> int:
         return self.selected
@@ -279,7 +285,7 @@ def test_with_nothing_selected_no_scope_is_chosen(qtbot: Any) -> None:
     page.set_scope(0, roots[:1], roots)
 
     assert page.scope_cards.value() == ""
-    assert not page.scope_cards.cards[TRACKS].isEnabled()
+    assert page.scope_cards.cards[TRACKS].isEnabled(), "it leads to Library"
     assert not page.compare_button.isEnabled()
     assert page.coverage.text() == msg.PLEX_SYNC_CHOOSE()
     page.compare()  # as Try again and Library's menu do, past the button that is off
@@ -294,13 +300,13 @@ def test_with_nothing_selected_no_scope_is_chosen(qtbot: Any) -> None:
     assert controller.compared == [(True, roots[:1], None, False), (True, roots, None, False)]
 
 
-def test_the_folder_cards_count_their_tracks_and_stop_at_the_limit(qtbot: Any) -> None:
+def test_the_folder_cards_count_their_tracks_and_have_no_limit(qtbot: Any) -> None:
     roots = (Path("C:/Synthetic/Music"), Path("C:/Synthetic/More"))
     counts = {roots[:1]: 2410, roots: 100_001}
     page, _controller = _page(qtbot, tracks=0, count_tracks=lambda wanted: counts[wanted])
     page.set_scope(0, roots[:1], roots)
     qtbot.waitUntil(
-        lambda: page.scope_cards.cards[LIBRARY].note.text() == "100,001 · in 2 folders",
+        lambda: page.scope_cards.cards[LIBRARY].note.text() == "100,001 · Music, More",
         timeout=WAIT_MS,
     )
     page.scope_cards.cards[FOLDERS].button.click()
@@ -308,8 +314,8 @@ def test_the_folder_cards_count_their_tracks_and_stop_at_the_limit(qtbot: Any) -
     assert page.compare_button.isEnabled()
 
     page.scope_cards.cards[LIBRARY].button.click()
-    assert not page.compare_button.isEnabled()
-    assert "100,000 at most" in page.compare_button.toolTip()
+    assert page.compare_button.text() == "Compare 100,001 tracks"
+    assert page.compare_button.isEnabled(), "0.9.10: more than 100,000 are compared in parts"
 
 
 def test_a_comparison_lists_ticks_and_counts_its_changes(qtbot: Any) -> None:
@@ -328,7 +334,11 @@ def test_a_comparison_lists_ticks_and_counts_its_changes(qtbot: Any) -> None:
         ("Cinder", "Cover"),
         ("Pier", "Not in Plex yet"),
     ]
-    assert page.bar.selection_label.text() == "3 tracks chosen · 4 changes"
+    assert page.bar.selection_label.text() == "3 of 3 tracks chosen"
+    page.bar.all_button.click()
+    assert page.bar.selection_label.text() == "0 of 3 tracks chosen"
+    page.bar.all_button.click()
+    assert page.bar.selection_label.text() == "3 of 3 tracks chosen"
     assert page.apply_button.text() == "Update Plex for 3 tracks…"
     assert "1 track waits until Plex has scanned its folder." in page.bar.why_label.text()
     page.chips.buttons[KEPT].click()
@@ -339,7 +349,7 @@ def test_a_comparison_lists_ticks_and_counts_its_changes(qtbot: Any) -> None:
     qtbot.waitUntil(lambda: len(_shown(page)) == 1, timeout=WAIT_MS)
 
 
-def test_a_tick_takes_every_change_of_its_track(qtbot: Any) -> None:
+def test_a_tick_takes_only_its_change(qtbot: Any) -> None:
     page, controller = _page(qtbot)
     page.show_comparison(sync_review(_result(_LANTERN, _CINDER, _PIER)))
 
@@ -349,9 +359,11 @@ def test_a_tick_takes_every_change_of_its_track(qtbot: Any) -> None:
 
     model = page.table.model()
     model.setData(model.index(0, TICK), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
-    assert _tick(page, 1) == Qt.CheckState.Unchecked, "the other change of the same track"
+    assert _tick(page, 1) == Qt.CheckState.Checked, "the other change of the same track"
     page.apply_button.click()
-    assert controller.applied[1] == ["Cinder", "Pier"] and not page.everything_chosen()
+    assert (
+        controller.applied[1] == ["Lantern Song", "Cinder", "Pier"] and not page.everything_chosen()
+    )
 
     page.bar.all_button.click()  # all again
     page.bar.all_button.click()  # none
@@ -372,7 +384,7 @@ def test_the_detail_pane_says_why_with_all_changes_of_the_track(qtbot: Any) -> N
         ("Title", "Lantern", "Lantern Song"),
         ("Date", "(empty)", "1994"),
     ]
-    assert why.note == msg.PLEX_SYNC_TOGETHER()
+    assert not why.note
     assert ("Plex item number", "4711") in why.technical
 
     page.chips.buttons[KEPT].click()
@@ -396,7 +408,7 @@ def test_plex_already_matches_only_when_a_sync_would_do_nothing(qtbot: Any) -> N
 
     split = {"album": "Paper Moons", "plex_album_count": 2, "paths": [_path("Cinder")]}
     page.show_comparison(sync_review(_result(_item("Cinder"), album_split_merges=[split])))
-    assert page.summary.headline_label.text() == "1 track would change in Plex"
+    assert page.summary.headline_label.text() == "1 change in 1 track"
     page.bar.all_button.click()  # a merge never starts ticked
     assert page.apply_button.isEnabled()
 
@@ -417,15 +429,18 @@ def test_the_page_works_with_the_keyboard_alone(qtbot: Any) -> None:
     page.compare_button.setFocus()
     page.show_comparison(sync_review(_result(_LANTERN, _CINDER)))
 
+    for ticked in (Qt.CheckState.Unchecked, Qt.CheckState.Checked):
+        qtbot.keyClick(page.bar.all_button, Qt.Key.Key_Space)
+        assert _tick(page, 0) == _tick(page, 1) == ticked
     page.table.setFocus()
     qtbot.keyClick(page.table, Qt.Key.Key_Space)
     assert _tick(page, 0) == Qt.CheckState.Unchecked
     qtbot.keyClick(page.table, Qt.Key.Key_Down)
     qtbot.keyClick(page.table, Qt.Key.Key_Space)
-    assert _tick(page, 0) == Qt.CheckState.Checked, "a row of the same track ticks it again"
+    assert _tick(page, 0) == _tick(page, 1) == Qt.CheckState.Unchecked
     page.apply_button.setFocus()
     qtbot.keyClick(page.apply_button, Qt.Key.Key_Return)
-    assert controller.applied == [["Lantern Song", "Cinder"]]
+    assert controller.applied == [["Cinder"]]
     left: list[bool] = []
     page.back_requested.connect(lambda: left.append(True))
     page.begin("preview")
@@ -455,7 +470,7 @@ def test_a_paused_comparison_goes_on_or_ends(qtbot: Any, monkeypatch: pytest.Mon
 
     asked: list[bool] = []
     monkeypatch.setattr(
-        plex_sync_form, "cancel_after_asking", lambda _page, _job: asked.append(True)
+        plex_sync_form, "cancel_after_asking", lambda _page, _job, **_kwargs: asked.append(True)
     )
     page.run_line.cancel_button.click()
     assert asked == [True]
@@ -513,10 +528,16 @@ def test_done_counts_what_plex_shows_and_lists_what_needs_you(qtbot: Any) -> Non
 
     assert page.steps.current == PAGE_DONE and not page.writing
     text = page.outcome.message_label.text()
-    assert text.startswith("Plex shows 2 tracks as your files say. Read back from Plex at ")
+    # Counts and one attention item give no evidence about the other two tracks.
+    assert "Plex shows" not in text and "Read back from Plex at" not in text
+    assert "Compare again" in text
     assert "1 needs you." in text and "no Undo" in text
-    assert page.summary.headline_label.text() == "1 result needs you"
-    assert page.table.model().rowCount() == 1
+    assert page.summary.headline_label.text() == "3 results need you"
+    assert page.table.model().rowCount() == 3
+    assert {row[:2] for row in _shown(page)[1:]} == {
+        ("Cinder", msg.PLEX_SYNC_UNREAD()),
+        ("Lantern Song", msg.PLEX_SYNC_UNREAD()),
+    }
     assert page.table.model().index(0, TRACK).data() == "Pier"
     assert page.table.model().index(0, AFTER).data() == reason
     assert page.why.why is not None and page.why.why.text == reason
@@ -528,11 +549,16 @@ def test_done_counts_what_plex_shows_and_lists_what_needs_you(qtbot: Any) -> Non
         "Verified",
         verified=True,
         ending="done",
-        result={"track_count": 1, "attention_count": 0, "failed_count": 0},
+        result={
+            "track_count": 1,
+            "attention_count": 0,
+            "failed_count": 0,
+            "verification": {"items": [_item("Lantern Song")]},
+        },
     )
     assert page.outcome.tone == "ok"
-    assert page.outcome.message_label.text().startswith("Plex shows 1 track as your files say.")
-    assert page.table.model().rowCount() == 0
+    assert page.outcome.message_label.text().startswith(msg.PLEX_SYNC_DONE(n=1))
+    assert [row.kind for row in page.review.rows] == ["sent"]
 
 
 def test_the_confirmation_lists_every_change_and_says_no_undo() -> None:
@@ -551,8 +577,9 @@ def test_the_confirmation_lists_every_change_and_says_no_undo() -> None:
         ("Cover", "Another picture", _COVER),
         ("Not in Plex yet", "Not listed", "Scan folder, then update"),
     ]
-    assert spec.scope == "Title 1 · Date 1 · Cover 1 · Not in Plex yet 1 · Split album 1"
-    assert "4 changes in Plex, locked" in spec.summary
+    assert spec.scope == "Not in Plex yet 1 · Title 1 · Date 1 · Cover 1 · Split album 1"
+    assert "4 changes" not in spec.summary
+    assert msg.PLEX_SYNC_STEP_SEND() in spec.steps
     assert "1 track is not in Plex yet" in spec.summary
     assert spec.no_undo and spec.reversibility.startswith("No Undo:")
     assert msg.SCOPE_MERGES() in spec.reversibility
@@ -600,6 +627,7 @@ class _Plex:
         self.sent: list[tuple[list[str], str]] = []
         self.hold: threading.Event | None = None
         self.missing = False
+        self.verify = False
         self.old: dict[str, str] = {}
         self.same: set[str] = set()  # Plex shows what these files say
         self.scope: dict[str, Any] = {}
@@ -657,6 +685,11 @@ class _Plex:
             "failed_count": 0,
             "metadata_update_count": len(paths),
             "album_consolidation_skipped_items": self.skipped,
+            **(
+                {"verification": {"items": [_item(path.stem) for path in paths]}}
+                if self.verify
+                else {}
+            ),
         }
 
 
@@ -684,12 +717,27 @@ def opened(qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     selection = window.library_actions_controller
     monkeypatch.setattr(selection, "inventory_selection_count", lambda: len(paths))
     monkeypatch.setattr(selection, "selected_inventory_paths", lambda: paths)
+
+    def read(_session_factory: Any, folders: Any, tracks: Any, _tell: Any) -> Any:
+        # The window's own database holds none of these files.
+        named = paths if folders else tracks
+        return ListedTracks.of((str(one), one.stem, "", "", None) for one in named), []
+
+    monkeypatch.setattr("beatneat.ui.tools_open_plex._read_songs", read)
     window.tools_wiring.open_plex_sync_scope()
     page = window.tools_workspace.pages.currentWidget()
     assert isinstance(page, PlexSyncForm)
 
+    def idle() -> bool:
+        return not (page.reading or page.busy or controller.sync_job.active())
+
     def ended() -> None:
-        qtbot.waitUntil(lambda: not page.busy and not controller.sync_job.active(), timeout=WAIT_MS)
+        qtbot.waitUntil(idle, timeout=WAIT_MS)
+        qtbot.wait(20)
+        # After its last comparison the page asks on the next turn of the event loop.
+        while not idle():
+            qtbot.waitUntil(idle, timeout=WAIT_MS)
+            qtbot.wait(20)
 
     page.compare_button.click()
     ended()
@@ -732,6 +780,7 @@ def _update(opened: Any) -> None:
 
 @pytest.mark.parametrize("merges", [True, False])
 def test_all_ticked_is_compared_once_more_while_a_sync_can_merge(opened: Any, merges: bool) -> None:
+    opened.plex.verify = True
     opened.plex.scope = {"merge_album_splits": merges}
     _again(opened)
     _update(opened)
@@ -741,7 +790,7 @@ def test_all_ticked_is_compared_once_more_while_a_sync_can_merge(opened: Any, me
     assert opened.plex.sent == [(list(_NAMES), f"preview-{asked}")]
     assert [spec.title for spec in opened.specs] == ["Update Plex for 3 tracks"]
     assert opened.page.steps.current == PAGE_DONE
-    assert opened.page.outcome.message_label.text().startswith("Plex shows 3 tracks as your files")
+    assert opened.page.outcome.message_label.text().startswith(msg.PLEX_SYNC_DONE(n=3))
 
 
 def test_some_ticked_plans_confirms_and_sends_exactly_those(opened: Any) -> None:
@@ -953,7 +1002,7 @@ def _parted(name: str, parent: str, differences: dict[str, Any] | None = None) -
     )
 
 
-def test_a_split_album_never_starts_ticked_and_its_tracks_go_together(qtbot: Any) -> None:
+def test_a_split_album_never_starts_ticked_and_has_its_own_tick(qtbot: Any) -> None:
     page, controller = _page(qtbot)
     page.show_comparison(
         sync_review(
@@ -963,15 +1012,15 @@ def test_a_split_album_never_starts_ticked_and_its_tracks_go_together(qtbot: Any
     assert _shown(page)[2][0] == "Cinder"
     ticks = [_tick(page, row) for row in range(5)]
     on, off = Qt.CheckState.Checked, Qt.CheckState.Unchecked
-    assert ticks == [on, on, off, on, off], "an update of Cinder would merge its album"
+    assert ticks == [on, on, on, on, off], "the cover is separate from the merge"
     assert msg.PLEX_SYNC_MERGES_UNTICKED(n=1) in page.bar.why_label.text()
     page.apply_button.click()
-    assert controller.applied == [["Lantern Song", "Pier"]]
+    assert controller.applied == [["Lantern Song", "Cinder", "Pier"]]
 
-    page.table.selectRow(2)
-    assert msg.PLEX_SYNC_ALBUM_TOGETHER() in page.why.note.text()
+    page.table.selectRow(4)
+    assert "Gull" in str(page.why.why.facts)
     model = page.table.model()
-    model.setData(model.index(2, TICK), on, Qt.ItemDataRole.CheckStateRole)
+    model.setData(model.index(4, TICK), on, Qt.ItemDataRole.CheckStateRole)
     assert [_tick(page, row) for row in range(5)] == [on] * 5, "the album and its other track"
     said = page.bar.why_label.text()
     assert said.startswith("Merges 1 split album. Plex has no Undo for a merge.")
@@ -1000,7 +1049,7 @@ def test_only_a_split_album_waits_for_its_tick(qtbot: Any) -> None:
     page.show_comparison(
         sync_review(_result(_item("Cinder"), album_split_merges=[_split("Cinder", "Gull")]))
     )
-    assert page.summary.headline_label.text() == "2 tracks would change in Plex"
+    assert page.summary.headline_label.text() == "1 change in 2 tracks"
     assert not page.apply_button.isEnabled()
     assert _why(page) == [msg.PLEX_SYNC_MERGES_UNTICKED(n=1), msg.PLEX_SYNC_BAR_NO_UNDO()]
     page.bar.all_button.click()
@@ -1029,6 +1078,9 @@ def _ticked_all(opened: Any) -> None:
 def _again(opened: Any) -> None:
     opened.page.compare_button.click()
     opened.ended()
+    for row in opened.page.review.sent:
+        if row.kind != "split":
+            opened.page.table.rows.tick(row, True)
 
 
 def test_a_split_album_that_changed_since_is_left_out(opened: Any) -> None:
@@ -1044,7 +1096,7 @@ def test_a_split_album_that_changed_since_is_left_out(opened: Any) -> None:
     assert spec.problems == (left,)
     assert [paths for paths, _id in opened.plex.sent] == [["Lantern Song"]]
     assert left in opened.page.outcome.message_label.text()
-    assert [row[0] for row in _shown(opened.page)] == ["Paper Moons"]
+    assert [row[0] for row in _shown(opened.page)] == ["Paper Moons", "Lantern Song"]
 
 
 def test_a_ticked_merge_that_did_not_change_is_sent(opened: Any) -> None:
@@ -1107,23 +1159,6 @@ def test_when_all_of_it_changed_nothing_is_sent(opened: Any) -> None:
     assert msg.PLEX_SYNC_LEFT_TRACKS(n=1) in said
 
 
-def test_an_artist_that_plex_does_not_answer_for_is_no_change() -> None:
-    """The comparison lists no artist check both when all is well and when Plex gives no answer."""
-
-    check = {
-        "plex_artist": "Example Stranger",
-        "expected_album_artist": "Mara Quill",
-        "paths": [_path("Pier")],
-    }
-    shown = sync_review(_result(_LANTERN, _item("Pier"), artist_container_checks=[check]))
-    again = shown.recheck({0, 1}, sync_review(_result(_LANTERN, _item("Pier"))))
-    asked = again.review
-    assert again.changed == again.matched == frozenset()
-    assert [row.kind for row in sync_review(_result(_item("Pier"))).rows] == []
-    assert [(row.title, row.label) for row in asked.sent][-1] == ("Pier", "Plex artist")
-    assert asked.changing == {0, 1}
-
-
 def test_a_track_shown_as_new_that_plex_lists_now_is_no_change() -> None:
     """A folder comparison looks tracks up by path only; that of ticked tracks looks further."""
 
@@ -1149,7 +1184,10 @@ def test_a_merge_that_plex_did_not_get_is_listed_at_done(opened: Any) -> None:
     _ticked_all(opened)
 
     assert msg.PLEX_SYNC_DONE_SPLIT(n=1) in opened.page.outcome.message_label.text()
-    assert [row[0] for row in _shown(opened.page)] == ["Paper Moons"]
+    album, *songs = _shown(opened.page)
+    assert album[0] == "Paper Moons"
+    assert {row[0] for row in songs} == set(_NAMES)
+    assert all(row[1] == msg.PLEX_SYNC_UNREAD() for row in songs)
     assert "Synthetic reason." in opened.page.log.toPlainText()
 
 
@@ -1213,12 +1251,14 @@ def test_a_paused_folder_update_goes_on_as_folders_or_ends_for_ticked_tracks(
     )
     controller.preview_tool_scope(page, True, (_FOLDER,))
     opened.ended()
+    page.table.rows.tick_all(True)
     page.apply_button.click()
     opened.ended()
     assert page.paused and server.runs[-1][0] == "plex.folder_sync.execute"
 
     page.run_line.continue_button.click()  # compares again, then asks again
     opened.ended()
+    page.table.rows.tick_all(True)
     if some:
         _untick(page, 0)
     page.apply_button.click()
@@ -1354,9 +1394,7 @@ def test_a_new_track_among_the_ticked_ones_has_its_folder_scanned(opened: Any) -
     [spec] = opened.specs
     assert msg.PLEX_SYNC_CONFIRM_NEW(n=1) in spec.summary
     assert msg.PLEX_SYNC_STEP_SCAN() in spec.steps
-    assert spec.problems == (
-        "Plex scans only 1 folder this time, because not every change is sent.",
-    )
+    assert any("Lantern Song" in note and "Title" in note for note in spec.problems)
 
 
 def test_with_tag_updates_off_the_button_counts_no_folder_of_the_other_tracks(
@@ -1411,7 +1449,9 @@ def test_the_cover_changes_of_one_album_are_ticked_together(qtbot: Any) -> None:
     items = (_new_cover("Cinder", "1"), _new_cover("Pier", "2"), _new_cover("Gull", "1"))
     page.show_comparison(sync_review(_result(*items)))
     assert [row[4] for row in _shown(page)] == [_COVER] * 3
-    assert page.why.why is not None and page.why.why.note == msg.PLEX_SYNC_COVERS_TOGETHER()
+    assert page.why.why is not None and page.why.why.note == msg.PLEX_SYNC_COVERS_TOGETHER(
+        n=2, album="Paper Moons"
+    )
 
     _untick(page, 2)
     on, off = Qt.CheckState.Checked, Qt.CheckState.Unchecked
@@ -1420,11 +1460,11 @@ def test_the_cover_changes_of_one_album_are_ticked_together(qtbot: Any) -> None:
     assert controller.applied == [["Pier"]]
 
 
-def test_a_cover_that_belongs_to_a_merge_waits_for_its_tick() -> None:
+def test_a_cover_that_belongs_to_a_merge_has_its_own_tick() -> None:
     items = (_new_cover("Cinder", "1"), _parted("Pier", "2"), _new_cover("Gull", "1"))
     review = sync_review(_result(*items, album_split_merges=[_split("Cinder", "Pier")]))
-    assert review.starts == frozenset(), "Gull's cover is the one of the album that is merged"
-    assert review.together({2}) == {0, 1, 2}
+    assert {t for row in review.sent if row.kind != "split" for t in row.tracks} == {0, 2}
+    assert review.together({2}) == {0, 2}
 
 
 def _moves(name: str, parent: str, **more: Any) -> dict[str, Any]:
@@ -1456,7 +1496,7 @@ def test_a_track_that_joins_an_album_already_in_plex_says_so() -> None:
 
     [row] = review.rows
     says = "Mara Quill · joins the album Paper Moons already in Plex"
-    assert row.result == says and review.starts == {2}
+    assert row.result == says and review.changing == {2}
     assert [change.after for change in sync_confirmation(review).rows] == [says]
     assert review.joined({2}) == {0, 1}, "its tracks are compared along, so that it joins"
 

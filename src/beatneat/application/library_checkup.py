@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -15,6 +16,7 @@ from beatneat.application.cover_facts import FACTS_TABLE, current_join_condition
 from beatneat.application.duplicate_service import fingerprint_group_ids
 from beatneat.application.library_checkup_sources import (
     PROJECTED_AUDIT_TOOLS,
+    RETIRED_AUDIT_TOOLS,
     STORED_AUDIT_TOOLS,
     read_projected_audit,
 )
@@ -24,8 +26,10 @@ from beatneat.application.unchecked_files import (
     read_unchecked_counts,
     unchecked_by_tool,
 )
+from beatneat.db.analytics_expressions import missing_expression
 from beatneat.db.audit_currency_sql import current_audit_expression
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.library_checkup_repository import (
     MAX_RANGES_TO_REFRESH,
     RANGE_BITS,
@@ -35,6 +39,7 @@ from beatneat.db.library_checkup_repository import (
     CheckupRepository,
 )
 from beatneat.db.models import InventoryRecordModel
+from beatneat.db.settings_repository import junk_genres_in
 from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
 from beatneat.domain.cover_facts import FACTS_VERSION
 
@@ -42,6 +47,11 @@ if TYPE_CHECKING:
     from beatneat.config import UserSettings
 
 RANGED_CHECKUP_TOOLS = ("look_alikes", "integrity", "genres", "cover_facts")
+# 0.9.10: these count the Library's files alone and a junk genre as none. A file can come under
+# them by its new place or its new tags, which only the files' clock tells.
+_BY_FILE = frozenset({"integrity", "genres"})
+# An older version saved these without their folders, and it counted the right files.
+_RIGHT_BEFORE = frozenset({"research", "content_mismatch", "repair_files"})
 CHECKUP_TOOLS = (*RANGED_CHECKUP_TOOLS, *STORED_AUDIT_TOOLS, *PROJECTED_AUDIT_TOOLS)
 # 0.9.9: the checks of the whole Library, and of the whole Plex library. Only when each of them
 # is clear does nothing need the person. The others speak of the last sync, a server or a folder.
@@ -130,9 +140,7 @@ def _without_cover_facts(session: Session) -> int:
 
     repository = CheckupRepository(session)
     saved = repository.load(("cover_facts",)).get("cover_facts")
-    if saved is not None and _current(
-        "cover_facts", saved, repository.generations()["cover_facts"]
-    ):
+    if saved is not None and _current("cover_facts", saved, _observe(session, repository)):
         return saved.audit.found
     return sum(_count_ranges(session, "cover_facts", ()).values())
 
@@ -230,7 +238,9 @@ def read_checkup_audits(session: Session) -> dict[str, ToolAuditRecord]:
 def read_saved_audits(session: Session) -> SavedAudits:
     # 0.9.9: the tasks of Media servers have a check each, and the tool has one result.
     audits = fold_server_checks(session, ToolAuditRepository(session).load_all())
-    checks = CheckupRepository(session).load(CHECKUP_TOOLS)
+    repository = CheckupRepository(session)
+    checks = repository.load(CHECKUP_TOOLS)
+    observed = _observe(session, repository) if checks else None
     quick: set[str] = set()
     for key, record in checks.items():
         if key == "plex_sync" and not record.audit.attention:
@@ -241,6 +251,10 @@ def read_saved_audits(session: Session) -> SavedAudits:
             continue
         if previous is None or previous.at <= record.audit.at:
             audits[key] = record.audit
+            if observed is not None and not _same_files(key, record, observed):
+                # 0.9.10: it counted other files, or counted them in another way. Its number is
+                # wrong now, not just old: check again.
+                audits[key] = replace(record.audit, found=0, unread=0, never=0, whole=False)
             quick.add(key)
     return SavedAudits(audits, frozenset(quick))
 
@@ -251,13 +265,22 @@ def stale_checkup_audits(session: Session, audits: Mapping[str, ToolAuditRecord]
 
     repository = CheckupRepository(session)
     clock = repository.file_clock()
-    ranges = repository.load(RANGED_CHECKUP_TOOLS)
-    generations = repository.generations()
+    checks = repository.load(CHECKUP_TOOLS)
+    observed = _observe(session, repository)
     stale: set[str] = set()
     for key, audit in audits.items():
-        ranged = ranges.get(key)
+        saved = checks.get(key)
+        if (
+            saved is not None
+            and saved.audit.revision == audit.revision
+            and not _same_files(key, saved, observed)
+        ):
+            continue  # It counted other files, and asks for a new check itself.
+        ranged = saved if key in RANGED_CHECKUP_TOOLS else None
         if ranged is not None and audit == ranged.audit:
-            if not _current(key, ranged, generations[key]):
+            if not _current(key, ranged, observed) and not _still_right(
+                session, repository, key, ranged, observed
+            ):
                 stale.add(key)
         elif audit.older_than(clock.changed_at):
             stale.add(key)
@@ -279,19 +302,96 @@ def summarize_audits(audits: Mapping[str, ToolAuditRecord]) -> CheckupSummary:
     )
 
 
-def _scope(key: str, observed: CheckupGeneration) -> str:
-    # Bump the prefix if a check's eligibility changes. A new cover reader also
-    # changes what counts as current even if no cover record changed.
-    cover_version = FACTS_VERSION if key == "cover_facts" else 0
-    return f"ranges-v1:{observed.scope_generation}:{cover_version}"
+@dataclass(frozen=True, slots=True)
+class _Observed:
+    """What the saved counts depend on, read together."""
+
+    generations: Mapping[str, CheckupGeneration]
+    files: int
+    # Nothing is known of the changes before this moment of the files' clock any more.
+    files_known_since: int
+    junk_genres: tuple[str, ...]
+
+    @property
+    def folders(self) -> int:
+        """Moves with every change of the saved folders. Only one trigger counts them."""
+
+        return self.generations["cover_facts"].scope_generation
 
 
-def _current(key: str, record: CheckupRecord | None, observed: CheckupGeneration) -> bool:
+def _observe(session: Session, repository: CheckupRepository) -> _Observed:
+    clock = repository.file_clock()
+    return _Observed(
+        repository.generations(),
+        clock.generation,
+        clock.checked_generation or 0,
+        junk_genres_in(session),
+    )
+
+
+def _scope(key: str, observed: _Observed) -> str:
+    """Which files a check counts, and how. Bump the prefix if a check's eligibility changes. A
+    new cover reader also changes what counts as current even if no cover record changed."""
+
+    match key:
+        case "look_alikes":
+            return f"library-v1:{observed.folders}"
+        case "cover_facts":
+            return f"ranges-v1:{observed.folders}:{FACTS_VERSION}"
+        case "genres":
+            return f"library-v1:{observed.folders}:{json.dumps(observed.junk_genres)}"
+        case "lossless":
+            return f"conversion:{observed.folders}"
+        case "integrity" | "decode_verify" | "research" | "content_mismatch" | "repair_files":
+            return f"library-v1:{observed.folders}"
+    return ""
+
+
+def _same_files(key: str, record: CheckupRecord, observed: _Observed) -> bool:
+    if not record.scope and key in _RIGHT_BEFORE:
+        return True
+    return record.scope == _scope(key, observed)
+
+
+def _current(key: str, record: CheckupRecord | None, observed: _Observed) -> bool:
     return (
         record is not None
-        and record.generation == observed.generation
-        and record.scope == _scope(key, observed)
+        and record.generation == observed.generations[key].generation
+        and _same_files(key, record, observed)
+        and (key not in _BY_FILE or record.files == observed.files)
     )
+
+
+def _changed_ranges(
+    repository: CheckupRepository, key: str, record: CheckupRecord, observed: _Observed
+) -> dict[int, int] | None:
+    """The ranges to count again, with their last counts. None: every range."""
+
+    ranges = repository.dirty_ranges(key)
+    if key in _BY_FILE and record.files != observed.files:
+        if record.files < observed.files_known_since:
+            return None
+        ranges |= repository.changed_ranges(key, record.files)
+    return None if len(ranges) > MAX_RANGES_TO_REFRESH else ranges
+
+
+def _still_right(
+    session: Session,
+    repository: CheckupRepository,
+    key: str,
+    record: CheckupRecord,
+    observed: _Observed,
+) -> bool:
+    """Files changed after a count by file, and the count is the same: most writes change neither
+    the place of a file nor its genre."""
+
+    if key not in _BY_FILE or record.generation != observed.generations[key].generation:
+        return False
+    ranges = _changed_ranges(repository, key, record, observed)
+    if ranges is None:
+        return False
+    counts = _count_ranges(session, key, tuple(ranges)) if ranges else {}
+    return all(counts.get(part, 0) == found for part, found in ranges.items())
 
 
 def checkup_due(session_factory: SessionFactory) -> bool:
@@ -299,10 +399,10 @@ def checkup_due(session_factory: SessionFactory) -> bool:
         session.connection().exec_driver_sql("BEGIN")
         repository = CheckupRepository(session)
         cached = repository.load(CHECKUP_TOOLS)
-        generations = repository.generations()
+        observed = _observe(session, repository)
         clock = repository.file_clock()
         return clock.checked_generation != clock.generation or any(
-            not _current(key, cached.get(key), current) for key, current in generations.items()
+            not _current(key, cached.get(key), observed) for key in observed.generations
         )
 
 
@@ -318,7 +418,7 @@ def run_checkup(
     """Count findings using saved facts only, recording each finished check separately."""
 
     selected = tuple(dict.fromkeys(CHECKUP_TOOLS if checks is None else checks))
-    if not selected or any(key not in CHECKUP_TOOLS for key in selected):
+    if not selected or not set(selected) <= {*CHECKUP_TOOLS, *RETIRED_AUDIT_TOOLS}:
         raise ValueError("Choose a Library check-up check listed by the operation.")
 
     started = _start_checkup(session_factory, every=checks is None)
@@ -398,7 +498,7 @@ def _extended_check(
         changed_at = clock.changed_at
         exact = ToolAuditRepository(session).load_all().get(key)
         saved = repository.load((key,)).get(key)
-        scope = repository.generations()["cover_facts"].scope_generation if key == "lossless" else 0
+        marker = _scope(key, _observe(session, repository))
     if exact is not None:
         # 0.9.9: a result that may come from one folder asks for a new check too.
         old = exact.older_than(changed_at) or not (exact.whole or exact.found)
@@ -406,9 +506,8 @@ def _extended_check(
     if key in STORED_AUDIT_TOOLS:
         return None, True, "never_run", False
     # Conversion eligibility is tied only to file names, availability and saved roots.
-    marker = f"conversion:{scope}" if key == "lossless" else ""
     if (
-        marker
+        key == "lossless"
         and saved is not None
         and saved.scope == marker
         and saved.generation == clock.generation
@@ -431,7 +530,8 @@ def _extended_check(
         and (saved.audit.found, saved.audit.unread, saved.audit.never)
         == (audit.found, audit.unread, audit.never)
         and saved.audit.summary == audit.summary
-        and not marker
+        and saved.scope == marker
+        and key != "lossless"
         and (changed_at is None or saved.audit.at >= changed_at or stale)
     ):
         return saved.audit, True, "stale" if stale else "current", False
@@ -443,9 +543,7 @@ def _extended_check(
             current = repository.load((key,)).get(key)
             if (
                 observed.generation == clock.generation
-                and (
-                    not marker or scope == repository.generations()["cover_facts"].scope_generation
-                )
+                and marker == _scope(key, _observe(session, repository))
                 # Preserve a concurrent refresh of the same facts or a new exact audit.
                 and current == saved
                 and ToolAuditRepository(session).load_all().get(key) is None
@@ -463,22 +561,21 @@ def _refresh(
         # Bind the range journal, prior count and indexed facts to one read snapshot.
         session.connection().exec_driver_sql("BEGIN")
         repository = CheckupRepository(session)
-        observed = repository.generations()[key]
+        observed = _observe(session, repository)
         previous = repository.load((key,)).get(key)
         if previous is not None and _current(key, previous, observed):
             return previous.audit, True
 
         scope = _scope(key, observed)
-        dirty = repository.dirty_ranges(key)
+        dirty = None if previous is None else _changed_ranges(repository, key, previous, observed)
         full = (
             previous is None
             or previous.scope != scope
             or not dirty
-            or len(dirty) > MAX_RANGES_TO_REFRESH
             or previous.audit.found < sum(dirty.values())
         )
-        counts = _count_ranges(session, key, () if full else tuple(dirty))
-        if full or previous is None:
+        counts = _count_ranges(session, key, () if full else tuple(dirty or ()))
+        if full or previous is None or dirty is None:
             found = sum(counts.values())
         else:
             found = previous.audit.found - sum(dirty.values()) + sum(counts.values())
@@ -491,16 +588,18 @@ def _refresh(
             # The expensive read is over before entering this short writer transaction.
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             repository = CheckupRepository(session)
-            if repository.generations()[key] == observed:
+            generation = observed.generations[key]
+            if repository.generations()[key] == generation:
                 repository.save_ranges(key, counts, full=full)
-                repository.save(key, CheckupRecord(observed.generation, audit, scope))
+                record = CheckupRecord(generation.generation, audit, scope, observed.files)
+                repository.save(key, record)
     return audit, False
 
 
 def _count_ranges(session: Session, key: str, ranges: tuple[int, ...]) -> dict[int, int]:
     bounds = tuple((part * RANGE_SIZE, (part + 1) * RANGE_SIZE) for part in ranges)
     if key == "look_alikes":
-        eligible = fingerprint_group_ids(ranges=bounds)
+        eligible = fingerprint_group_ids(session, ranges=bounds)
     else:
         eligible = _eligible_ids(session, key)
     if bounds and key != "look_alikes":
@@ -523,16 +622,16 @@ def _eligible_ids(session: Session, key: str) -> Select[int]:
     match key:
         case "integrity":
             return select(record.id).where(
-                record.status != "unavailable",
                 record.audio_integrity_state.in_(("attention", "fail")),
                 # 0.8.63: a verdict from an older audit version is not counted as damage.
                 current_audit_expression(),
+                *library_files(session),
             )
         case "genres":
+            # The files that Library > Needs > No genre lists: a junk genre is none.
             return select(record.id).where(
-                record.status != "unavailable",
-                record.metadata_state == "read",
-                func.nullif(func.trim(record.genre), "").is_(None),
+                missing_expression(record, "genre", junk_genres_in(session)),
+                *library_files(session),
             )
         case "cover_facts":
             return (

@@ -28,7 +28,7 @@ from typing import Any, Final, Literal, cast
 from beatneat.audio import song_artists, tag_preservation
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.tag_preservation import TagItem, TagSnapshot, WriteScope
-from beatneat.domain.loudness import TAG_NAMES
+from beatneat.domain.loudness import managed_name
 
 type TagAction = Literal["removed", "set"]
 
@@ -150,7 +150,7 @@ def stale_value(key: str) -> str | None:
     name = _name(key)
     if name is not None:
         flat = name.replace(" ", "_")
-        if name in TAG_NAMES or flat.startswith("REPLAYGAIN_"):
+        if managed_name(name) is not None or flat.startswith("REPLAYGAIN_"):
             return LOUDNESS
         if flat in {"MP3GAIN_MINMAX", "MP3GAIN_ALBUM_MINMAX"}:
             return LOUDNESS

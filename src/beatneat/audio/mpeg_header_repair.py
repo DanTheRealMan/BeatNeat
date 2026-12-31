@@ -36,7 +36,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, cast
 
-from beatneat.audio.mpeg_duration import FrameHeader, parse_frame_header
+from beatneat.audio.mpeg_duration import FrameHeader, parse_frame_header, read_vbr_header
 from beatneat.audio.mpeg_frame_damage import (
     FrameCheck,
     FrameDamage,
@@ -55,6 +55,8 @@ _XING_FLAGS: Final = 0x0000_0007
 _TOC_ENTRIES: Final = 100
 # The readers' tolerance: a header length within this of the frames' length is right.
 LENGTH_TOLERANCE_SECONDS: Final = 1.0
+# 0.9.10: audio in another format around the counted frames, from this length on, is the listener's.
+OTHER_AUDIO_SECONDS: Final = 0.5
 # Correct a short TLEN beyond this tolerance. A longer claim may signal lost audio.
 TLEN_TOLERANCE_MS: Final = 1_000
 # A VBR header's byte count this far from the stream's describes another stream.
@@ -396,6 +398,8 @@ class Rebuild:
     damage: tuple[FrameDamage, ...] = ()
     length_evidence: str | None = None
     tlen_warning: str | None = None
+    # 0.9.10: what the file plays besides the counted stream (``other_audio_seconds``).
+    other_audio_seconds: float = 0.0
 
     def document(self) -> dict[str, Any]:
         return {
@@ -413,6 +417,11 @@ class Rebuild:
             **({"damage": [hit.document() for hit in self.damage]} if self.damage else {}),
             **({"length_evidence": self.length_evidence} if self.length_evidence else {}),
             **({"tlen_warning": self.tlen_warning} if self.tlen_warning else {}),
+            **(
+                {"other_audio_seconds": self.other_audio_seconds}
+                if self.other_audio_seconds
+                else {}
+            ),
         }
 
 
@@ -1214,6 +1223,44 @@ def _patched_tag(data: bytes, layout: MpegStreamLayout, milliseconds: int) -> by
     return bytes(header) + rebuilt_body
 
 
+def _seconds_between(data: bytes, start: int, end: int) -> float:
+    """The seconds of every MPEG frame between two positions, whatever its format: such a stretch
+    can hold pieces of several. A frame counts when another one stands right before or behind it,
+    because single bytes can look like a frame. Xing, Info and VBRI headers play nothing."""
+
+    seconds, position, behind = 0.0, start, -1
+    while (position := data.find(b"\xff", position, end - 3)) >= 0:
+        header = parse_frame_header(data, position)
+        follows = position == behind  # a counted frame ends here
+        after = position + (header.length if header is not None else 1)
+        if header is None or not (
+            follows or (after + 4 <= end and parse_frame_header(data, after) is not None)
+        ):
+            position += 1
+            continue
+        if read_vbr_header(data[position:after], header) is None:
+            seconds += header.samples / header.sample_rate
+        position = behind = after
+    return seconds
+
+
+def other_audio_seconds(data: bytes, layout: MpegStreamLayout) -> float:
+    """0.9.10: the seconds of MPEG audio around the counted frames, in any other format: a few mono
+    frames of a jingle before a stereo song, or more recordings behind the first. The header would
+    not count them, and players then show, and may play, only the shorter length."""
+
+    around = [(layout.audio_start, layout.first_frame), (layout.frames_end, layout.audio_end)]
+    if layout.gap_bytes:
+        end = layout.frames_start
+        for offset in layout.frame_offsets:
+            if offset > end:
+                around.append((end, offset))
+            header = parse_frame_header(data, offset)
+            end = offset + (header.length if header is not None else 0)
+    seconds = sum(_seconds_between(data, start, end) for start, end in around if start < end)
+    return round(seconds, 1) if seconds >= OTHER_AUDIO_SECONDS else 0.0
+
+
 def rebuild(
     data: bytes,
     layout: MpegStreamLayout,
@@ -1221,8 +1268,24 @@ def rebuild(
     decoded_seconds: float | None = None,
     repair_checksums: bool = True,
 ) -> Rebuild:
-    """The repaired bytes (see the module); raises ``HeaderRepairError`` for a refused file."""
+    """The repaired bytes (see the module); raises ``HeaderRepairError`` for a refused file. A
+    file that plays more than the new header counts needs the listener's choice."""
 
+    rebuilt = _rebuild(
+        data, layout, decoded_seconds=decoded_seconds, repair_checksums=repair_checksums
+    )
+    if other := other_audio_seconds(data, layout):
+        return replace(rebuilt, other_audio_seconds=other, length_evidence="unknown")
+    return rebuilt
+
+
+def _rebuild(
+    data: bytes,
+    layout: MpegStreamLayout,
+    *,
+    decoded_seconds: float | None,
+    repair_checksums: bool,
+) -> Rebuild:
     length = check_lengths(layout, decoded_seconds=decoded_seconds)
     refusal = _refusal(layout, length, repair_checksums=repair_checksums)
     if refusal == "damaged_audio_frames":  # only the whole diagnosis knows whether it matters

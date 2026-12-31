@@ -32,7 +32,8 @@ comprueban las carpetas de las canciones que se van a mover. Se comprueban la ca
 canción y todas las carpetas superiores hasta la carpeta de la biblioteca que la contiene.
 Para el resto se usa la última comprobación completa. La vista previa indica cuánto tiempo ha
 pasado desde entonces («Última comprobación de las listas
-de reproducción hace 2 h»).
+de reproducción hace 2 h»). Si BeatNeat ha cambiado una lista desde esa comprobación, la vuelve
+a leer, esté donde esté.
 
 - Si han pasado más de 24 horas desde la última comprobación o nunca se ha hecho ninguna, antes
   de aplicar los cambios se comprueban todas las carpetas.

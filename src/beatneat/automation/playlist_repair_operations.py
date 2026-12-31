@@ -56,6 +56,13 @@ from beatneat.application.plex_integration import (
     PlexPlaylistItem,
     plex_path_match_key,
 )
+from beatneat.application.plex_playlist_writer import (
+    Items,
+    RecordedEntries,
+    append_verified,
+    identities,
+)
+from beatneat.automation.playlist_settlements import PlaylistSettlements, paused_repair
 from beatneat.automation.plex_playlist_operations import _APPLY_LOCK
 from beatneat.db.models import DuplicateRecoveryEventModel
 from beatneat.db.plex_repair_journal import (
@@ -71,6 +78,7 @@ from beatneat.domain.duplicate_playlist_target import (
     RetainedCopy,
     choose_playlist_target,
 )
+from beatneat.ui.messages_tools_plex import PLAYLIST_ADD_UNCONFIRMED, PLAYLIST_ENTRY_ADDED
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -84,6 +92,7 @@ MAX_REPAIR_EDITS: Final = 2_000
 MAX_LISTED: Final = 5_000
 ACTIONS: Final = ("replace", "remove_stale")
 ACTION_MESSAGES: Final[Mapping[str, str]] = {
+    "unconfirmed_add": PLAYLIST_ADD_UNCONFIRMED.text,
     "replace": "The retained copy takes the stale entry's place (added, moved there, the stale "
     "entry removed).",
     "remove_stale": "The playlist already holds the retained copy; the stale entry is removed "
@@ -452,6 +461,13 @@ class DuplicatePlaylistRepair:
         target_keys = self._rating_keys(
             client, mapper, str(settings.plex_library_key or ""), targets
         )
+        blocked = (
+            PlaylistSettlements(self._service).blocked(
+                client.status().machine_identifier, client.server_url
+            )
+            if stale
+            else set()
+        )
         # Plan per playlist in order: never a second copy of the target.
         for key, entries in entries_by_playlist.items():
             present_keys = {entry.rating_key for entry in entries}
@@ -459,6 +475,9 @@ class DuplicatePlaylistRepair:
                 (item for item in stale if item.playlist.rating_key == key),
                 key=lambda value: value.position,
             ):
+                if key in blocked:
+                    item.action = "unconfirmed_add"
+                    continue
                 if item.action == "no_retained_copy":
                     continue
                 item.target_key = target_keys.get(normalize_path(Path(cast(str, item.target))))
@@ -690,6 +709,8 @@ class DuplicatePlaylistRepair:
                     tally[result["result"]] += 1
                     results.append(result)
                     done += 1
+                    if result["result"] == "failed":
+                        break
                     if progress is not None:
                         progress(done, len(bound), f"Playlist {item.playlist.title}")
         edited = int(tally.get("replaced", 0)) + int(tally.get("removed_stale", 0))
@@ -712,7 +733,7 @@ class DuplicatePlaylistRepair:
             "edited_count": edited,
             "items": results,
             "undo": {
-                "available": edited > 0,
+                "available": edited > 0 or any(row.get("new_playlist_item_id") for row in results),
                 "operation": UNDO_OPERATION,
                 "operation_id": run_id,
                 "note": UNDO_NOTE,
@@ -749,6 +770,11 @@ class DuplicatePlaylistRepair:
             }
         index = order.index(stale.playlist_item_id)
         edit_id = uuid4().hex
+        backup_id = None
+        if len(current) > 1000:
+            backup_id = PlaylistSettlements(self._service).repair_backup(
+                edit_id, key, item.playlist.title, machine_identifier, list(identities(current))
+            )
         journal.append(
             NewJournalEvent(
                 entry_id=edit_id,
@@ -762,43 +788,78 @@ class DuplicatePlaylistRepair:
                 details={
                     **document,
                     "position": index + 1,
+                    "machine": machine_identifier,
+                    "entry_receipts": True,
+                    "adding": item.action == "replace",
+                    "before": identities(current) if len(current) <= 1000 else None,
+                    "before_digest": plan_digest(identities(current)),
+                    "backup_id": backup_id,
                     "before_item_ids": order[max(0, index - 8) : index][::-1],
                     "after_item_ids": order[index + 1 : index + 9],
                 },
             )
         )
         run = self._service._run_plex_mutation
-        try:
-            new_entry: int | None = None
-            if item.action == "replace":
-                before = set(order)
-                run(
-                    client.add_playlist_item,
+        new_entry: int | None = None
+
+        def received(rows: Items) -> None:
+            nonlocal new_entry
+            # EDITED makes this append undoable even if the very next move is interrupted.
+            added = rows[-1]
+            journal.append(
+                NewJournalEvent(
+                    edit_id,
+                    "EDITED",
+                    run_id,
                     key,
-                    cast(str, item.target_key),
-                    machine_identifier=machine_identifier,
+                    PLAYLIST_ENTRY_ADDED.text,
+                    {
+                        "new_playlist_item_id": added.playlist_item_id,
+                        "new_rating_key": added.rating_key,
+                        "position": index + 1,
+                        "result": "added",
+                    },
                 )
-                current = client.list_playlist_items(key)
-                added = [
-                    entry
-                    for entry in current
-                    if entry.rating_key == item.target_key and entry.playlist_item_id not in before
-                ]
-                if not added:
-                    raise PlexIntegrationError(
-                        "Plex did not add the retained copy to the playlist."
-                    )
-                new_entry = added[-1].playlist_item_id
-                run(client.move_playlist_item, key, new_entry, after_item_id=stale.playlist_item_id)
-            run(client.remove_playlist_item, key, stale.playlist_item_id)
+            )
+            new_entry = added.playlist_item_id
+
+        try:
+            reviewed = (item.entry.playlist_item_id, item.entry.rating_key)
+            recorded = RecordedEntries([reviewed])
+            if item.action == "replace":
+                current = append_verified(
+                    client,
+                    key,
+                    machine_identifier,
+                    identities(current),
+                    (cast(str, item.target_key),),
+                    received,
+                    run=run,
+                )
+                if new_entry is None:
+                    raise PlexIntegrationError(PLAYLIST_ADD_UNCONFIRMED.text)
+                recorded = RecordedEntries([reviewed, (new_entry, cast(str, item.target_key))])
+                recorded.move(client, key, new_entry, stale.playlist_item_id, run)
+            recorded.remove(client, key, stale.playlist_item_id, run)
             current = client.list_playlist_items(key)
             after = [entry.playlist_item_id for entry in current]
             position = after.index(new_entry) + 1 if new_entry in after else None
             verified = stale.playlist_item_id not in after and (
                 item.action != "replace" or position == index + 1
             )
+            if not verified:
+                raise PlexIntegrationError(PLAYLIST_ADD_UNCONFIRMED.text)
         except (PlexIntegrationError, ValueError) as exc:
             message = str(exc) or type(exc).__name__
+            if item.action == "replace":
+                # Leave the Add intent open if the reply or its read-back was lost.
+                return current, {
+                    **document,
+                    "result": "failed",
+                    "edit_id": edit_id,
+                    "message": PLAYLIST_ADD_UNCONFIRMED.text if new_entry is None else message,
+                    "new_playlist_item_id": new_entry,
+                }
             journal.append(
                 NewJournalEvent(
                     entry_id=edit_id,
@@ -813,26 +874,23 @@ class DuplicatePlaylistRepair:
                 current = client.list_playlist_items(key)
             return current, {**document, "result": "failed", "edit_id": edit_id, "message": message}
         result = "replaced" if item.action == "replace" else "removed_stale"
-        journal.append(
-            NewJournalEvent(
-                entry_id=edit_id,
-                event_type="EDITED",
-                run_id=run_id,
-                scope=key,
-                message=(
-                    f'"{item.playlist.title}": the retained copy holds entry {position}.'
-                    if item.action == "replace"
-                    else f'"{item.playlist.title}": the stale entry was removed.'
-                ),
-                details={
-                    "result": result,
-                    "new_playlist_item_id": new_entry,
-                    "new_rating_key": item.target_key if item.action == "replace" else None,
-                    "position": position,
-                    "verified": verified,
-                },
+        if item.action != "replace":
+            journal.append(
+                NewJournalEvent(
+                    edit_id,
+                    "EDITED",
+                    run_id,
+                    key,
+                    f'"{item.playlist.title}": the stale entry was removed.',
+                    {
+                        "result": result,
+                        "new_playlist_item_id": None,
+                        "new_rating_key": None,
+                        "position": position,
+                        "verified": verified,
+                    },
+                )
             )
-        )
         return current, {
             **document,
             "result": result,
@@ -852,7 +910,7 @@ class DuplicatePlaylistRepair:
         entries = [
             entry
             for entry in journal.run_entries(operation_id)
-            if entry.state in {"EDITED", "UNDO_FAILED"}
+            if entry.state in {"STARTED", "EDITED", "UNDO_FAILED"}
         ]
         if not entries and not journal.run_entries(operation_id):
             raise ValueError("No playlist repair run has this operation_id.")
@@ -861,8 +919,13 @@ class DuplicatePlaylistRepair:
         results: list[dict[str, Any]] = []
         tally = Counter[str]()
         with _APPLY_LOCK:
+            blocked: set[str] = set()
             for entry in sorted(entries, key=lambda value: value.sequence, reverse=True):
+                if entry.scope in blocked:
+                    continue
                 result = self._undo_one(client, journal, entry, machine_identifier)
+                if result["result"] == "undo_failed":
+                    blocked.add(entry.scope)
                 tally[result["result"]] += 1
                 results.append(result)
         return {
@@ -892,83 +955,98 @@ class DuplicatePlaylistRepair:
         new_entry = entry.outcome.get("new_playlist_item_id")
         stale_key = started.get("stale_rating_key")
         run = self._service._run_plex_mutation
-        removed_new = False
-        restored = False
-        stale_gone = False
-        try:
-            current = client.list_playlist_items(key)
-            ids = [item.playlist_item_id for item in current]
-            if isinstance(new_entry, int) and new_entry in ids:
-                run(client.remove_playlist_item, key, new_entry)
-                removed_new = True
-            exists = False
-            if isinstance(stale_key, str) and stale_key:
-                try:
-                    exists = any(
-                        track.rating_key == stale_key
-                        for track in client.list_tracks_by_rating_keys([stale_key])
-                    )
-                except PlexIntegrationError:
-                    exists = False
-            stale_gone = not exists
-            current = client.list_playlist_items(key)
-            if exists and not any(item.rating_key == stale_key for item in current):
-                before = {item.playlist_item_id for item in current}
-                run(
-                    client.add_playlist_item,
-                    key,
-                    cast(str, stale_key),
-                    machine_identifier=machine_identifier,
-                )
-                current = client.list_playlist_items(key)
-                added = [
-                    item
-                    for item in current
-                    if item.rating_key == stale_key and item.playlist_item_id not in before
-                ]
-                if not added:
-                    raise PlexIntegrationError("Plex did not add the stale item back.")
-                anchor = next(
-                    (
-                        value
-                        for value in started.get("before_item_ids") or []
-                        if value in {item.playlist_item_id for item in current}
-                    ),
-                    None,
-                )
-                if anchor is not None:
-                    run(
-                        client.move_playlist_item,
-                        key,
-                        added[-1].playlist_item_id,
-                        after_item_id=anchor,
-                    )
-                elif int(started.get("position") or 0) == 1:
-                    run(
-                        client.move_playlist_item,
-                        key,
-                        added[-1].playlist_item_id,
-                        after_item_id=None,
-                    )
-                restored = True
-        except (PlexIntegrationError, ValueError) as exc:
-            message = str(exc) or type(exc).__name__
-            journal.append(
-                NewJournalEvent(
-                    entry_id=entry.entry_id,
-                    event_type="UNDO_FAILED",
-                    run_id=entry.run_id,
-                    scope=key,
-                    message=f"The undo failed: {message}",
-                    details={"error": message, "new_playlist_item_id": new_entry},
-                )
-            )
+        problem = PLAYLIST_ADD_UNCONFIRMED.text
+
+        def failure(reason: str) -> dict[str, Any]:
             return {
                 "edit_id": entry.entry_id,
                 "playlist_key": key,
                 "result": "undo_failed",
-                "message": message,
+                "message": reason,
             }
+
+        if paused_repair(entry) or started.get("machine") != machine_identifier:
+            return failure(problem)
+
+        removed_new = False
+        restored = False
+        stale_gone = False
+        stale_id = started["playlist_item_id"]
+        restored_id = entry.outcome.get("restored_id")
+        pending = False
+
+        def checkpoint(adding: bool, returned: int | None, error: str = problem) -> None:
+            # This journal permits repeated UNDO_FAILED checkpoints until Undo is verified.
+            journal.append(
+                NewJournalEvent(
+                    entry.entry_id,
+                    "UNDO_FAILED",
+                    entry.run_id,
+                    key,
+                    error,
+                    {"adding": adding, "new_playlist_item_id": new_entry, "restored_id": returned},
+                )
+            )
+
+        def received(rows: Items) -> None:
+            nonlocal restored_id, pending
+            restored_id = rows[-1].playlist_item_id
+            checkpoint(False, restored_id)
+            pending = False
+
+        try:
+            current = client.list_playlist_items(key)
+            ids = dict(identities(current))
+            RecordedEntries(identities(current))
+            if new_entry in ids and ids[new_entry] != started.get("target_rating_key"):
+                return failure(problem)
+            if stale_id in ids and ids[stale_id] != stale_key:
+                return failure(problem)
+            if not isinstance(stale_key, str) or not stale_key:
+                return failure(problem)
+            if stale_id not in ids:
+                if restored_id is not None:
+                    if ids.get(restored_id) != stale_key:
+                        return failure(problem)
+                elif any(
+                    row.rating_key == stale_key
+                    for row in client.list_tracks_by_rating_keys([stale_key])
+                ):
+                    checkpoint(True, None)
+                    pending = True
+                    current = append_verified(
+                        client,
+                        key,
+                        machine_identifier,
+                        identities(current),
+                        (stale_key,),
+                        received,
+                        run=run,
+                    )
+                else:
+                    stale_gone = True
+                if restored_id is not None:
+                    anchor = next(
+                        (value for value in started["before_item_ids"] if value in ids), None
+                    )
+                    if anchor is not None or started["position"] == 1:
+                        targets = [(restored_id, stale_key)]
+                        if anchor is not None:
+                            targets.append((anchor, ids[anchor]))
+                        RecordedEntries(targets).move(client, key, restored_id, anchor, run)
+                    restored = True
+            if isinstance(new_entry, int) and new_entry in ids:
+                RecordedEntries([(new_entry, ids[new_entry])]).remove(client, key, new_entry, run)
+                removed_new = True
+            live = dict(identities(client.list_playlist_items(key)))
+            if new_entry in live or (
+                not stale_gone and live.get(restored_id or stale_id) != stale_key
+            ):
+                raise PlexIntegrationError(problem)
+        except (PlexIntegrationError, ValueError) as exc:
+            message = problem if pending else str(exc) or type(exc).__name__
+            checkpoint(pending, restored_id, message)
+            return failure(message)
         journal.append(
             NewJournalEvent(
                 entry_id=entry.entry_id,

@@ -19,6 +19,7 @@ from beatneat.application.credit_spelling import LibraryArtistSpellings
 from beatneat.application.worker_reads import writes_pending
 from beatneat.config import UserSettings
 from beatneat.db.data_generations import Generations, read_session_generations
+from beatneat.db.inventory_scope import library_sql
 from beatneat.db.rehearsal import active_rehearsal
 from beatneat.db.review_spelling_index import (
     ALBUM_ARTIST_INDEX,
@@ -59,6 +60,29 @@ class _InventorySpellings:
         self.album_artist_keys = _KeyCounts[Counter[str]]()
         self.album_keys = _KeyCounts[Counter[tuple[str, str]]]()
         self.loose_keys = _KeyCounts[set[str]]()
+        self._outside = _Counts[bool]()
+
+    def outside(self, session: Session) -> bool:
+        """0.9.10: whether the indexes hold songs that are not the library's (a folder taken off,
+        a hidden one): their spellings have no vote. Without any, a read needs only the index."""
+
+        return self._outside.read(lambda: _songs_outside(session))
+
+    @property
+    def only_library(self) -> bool:
+        """Whether a read of all names has found none outside. A read of a few names does not ask
+        for it: looking at the rows of those names is quicker than at all paths."""
+
+        return self._outside.peek() is False
+
+
+def _songs_outside(session: Session) -> bool:
+    library, values = library_sql(session, intake=True)
+    statement = (
+        "SELECT EXISTS (SELECT 1 FROM inventory_records "  # nosec B608 # bound values
+        f"WHERE NOT {library} AND status NOT IN ('unavailable', 'error'))"
+    )
+    return bool(session.scalar(text(statement), values))
 
 
 class _KeyCounts[T]:
@@ -197,17 +221,21 @@ def review_spelling_sources(
     return (
         ReviewSpellingSource(
             counts.artists if artist_values is None else _Counts(),
-            lambda: artist_values if artist_values is not None else _read_whole_credits(session),
+            lambda: (
+                artist_values if artist_values is not None else _read_whole_credits(session, counts)
+            ),
         ),
         ReviewSpellingSource(
             counts.albums if album_values is None else _Counts(),
-            lambda: album_values if album_values is not None else _read_whole_albums(session),
+            lambda: (
+                album_values if album_values is not None else _read_whole_albums(session, counts)
+            ),
         ),
     )
 
 
-def _read_whole_credits(session: Session) -> LibraryArtistSpellings:
-    if spelling_indexes_available(session):
+def _read_whole_credits(session: Session, counts: _InventorySpellings) -> LibraryArtistSpellings:
+    if spelling_indexes_available(session) and not counts.outside(session):
         with suppress(SQLAlchemyError):
             found = LibraryArtistSpellings()
             for index, credits in (
@@ -225,8 +253,8 @@ def _read_whole_credits(session: Session) -> LibraryArtistSpellings:
     return LibraryArtistSpellings.read_session(session)
 
 
-def _read_whole_albums(session: Session) -> LibraryAlbumSpellings:
-    if spelling_indexes_available(session):
+def _read_whole_albums(session: Session, counts: _InventorySpellings) -> LibraryAlbumSpellings:
+    if spelling_indexes_available(session) and not counts.outside(session):
         with suppress(SQLAlchemyError):
             found = LibraryAlbumSpellings()
             for key, album, artist, count in session.execute(
@@ -241,24 +269,41 @@ def _read_whole_albums(session: Session) -> LibraryAlbumSpellings:
 
 # Plain statements: a page asks for several names its rows don't carry (an artist's other names),
 # and one through SQLAlchemy's statement cache costs three times as much.
-def _of_one_key(session: Session, index: SpellingIndex, key: str) -> Iterable[Any]:
-    return session.connection().exec_driver_sql(index.grouped_sql(), {"key": key})
-
-
-def _of_keys(session: Session, index: SpellingIndex, keys: list[str]) -> Iterable[Any]:
+def _of_one_key(
+    session: Session, counts: _InventorySpellings, index: SpellingIndex, key: str
+) -> Iterable[Any]:
+    if counts.only_library:
+        return session.connection().exec_driver_sql(index.grouped_sql(), {"key": key})
+    library, values = library_sql(session, intake=True)
     return session.connection().exec_driver_sql(
-        index.grouped_keys_sql(), {"keys": json.dumps(keys)}
+        index.grouped_sql(library=library), {"key": key, **values}
+    )
+
+
+def _of_keys(
+    session: Session, counts: _InventorySpellings, index: SpellingIndex, keys: list[str]
+) -> Iterable[Any]:
+    wanted = {"keys": json.dumps(keys)}
+    if counts.only_library:
+        return session.connection().exec_driver_sql(index.grouped_keys_sql(), wanted)
+    library, values = library_sql(session, "item", intake=True)
+    return session.connection().exec_driver_sql(
+        index.grouped_keys_sql(library), {**wanted, **values}
     )
 
 
 def _prefetch_exact(
-    session: Session, index: SpellingIndex, cache: _KeyCounts[Counter[str]], wanted: set[str]
+    session: Session,
+    counts: _InventorySpellings,
+    index: SpellingIndex,
+    cache: _KeyCounts[Counter[str]],
+    wanted: set[str],
 ) -> None:
     keys = cache.missing(wanted)
     if not keys:
         return
     grouped: dict[str, Counter[str]] = {key: Counter() for key in keys}
-    for key, raw, count in _of_keys(session, index, keys):
+    for key, raw, count in _of_keys(session, counts, index, keys):
         grouped[key][clean_spelling(raw)] += int(count)
     cache.remember(grouped)
 
@@ -269,7 +314,7 @@ def _prefetch_loose(session: Session, counts: _InventorySpellings, wanted: set[s
         return
     identities: dict[str, set[str]] = {key: set() for key in keys}
     for index in (LOOSE_ALBUM_ARTIST_INDEX, LOOSE_ARTIST_INDEX):
-        for key, raw, _count in _of_keys(session, index, keys):
+        for key, raw, _count in _of_keys(session, counts, index, keys):
             identities[key].add(artist_spelling_key(clean_spelling(raw)))
     counts.loose_keys.remember(identities)
 
@@ -281,7 +326,7 @@ def _prefetch_albums(session: Session, counts: _InventorySpellings, albums: set[
     if not keys:
         return
     grouped: dict[str, Counter[tuple[str, str]]] = {key: Counter() for key in keys}
-    for key, album, artist, count in _of_keys(session, ALBUM_INDEX, keys):
+    for key, album, artist, count in _of_keys(session, counts, ALBUM_INDEX, keys):
         grouped[key][clean_spelling(album), clean_spelling(artist)] += int(count)
     counts.album_keys.remember(grouped)
 
@@ -300,12 +345,14 @@ def _indexed_artist_spellings(
         return [name for name in names if sum((cache.known(keys[name]) or Counter()).values()) < 2]
 
     def album_artists_together() -> None:
-        _prefetch_exact(session, ALBUM_ARTIST_INDEX, counts.album_artist_keys, set(keys.values()))
+        wanted = set(keys.values())
+        _prefetch_exact(session, counts, ALBUM_ARTIST_INDEX, counts.album_artist_keys, wanted)
 
     def artists_together() -> None:
         album_artists_together()
         names = undecided(counts.album_artist_keys, keys)
-        _prefetch_exact(session, ARTIST_INDEX, counts.artist_keys, {keys[name] for name in names})
+        wanted = {keys[name] for name in names}
+        _prefetch_exact(session, counts, ARTIST_INDEX, counts.artist_keys, wanted)
 
     def loose_together() -> None:
         artists_together()
@@ -316,7 +363,7 @@ def _indexed_artist_spellings(
 
     def exact(index: SpellingIndex, key: str) -> Counter[str]:
         found: Counter[str] = Counter()
-        for raw, count in _of_one_key(session, index, key):
+        for raw, count in _of_one_key(session, counts, index, key):
             found[clean_spelling(raw)] += int(count)
         return found
 
@@ -324,7 +371,7 @@ def _indexed_artist_spellings(
         return {
             artist_spelling_key(clean_spelling(raw))
             for index in (LOOSE_ALBUM_ARTIST_INDEX, LOOSE_ARTIST_INDEX)
-            for raw, _ in _of_one_key(session, index, key)
+            for raw, _ in _of_one_key(session, counts, index, key)
         }
 
     return LibraryArtistSpellings(
@@ -345,7 +392,7 @@ def _indexed_album_spellings(
 ) -> LibraryAlbumSpellings:
     def peers(key: str) -> Counter[tuple[str, str]]:
         found: Counter[tuple[str, str]] = Counter()
-        for album, artist, count in _of_one_key(session, ALBUM_INDEX, key):
+        for album, artist, count in _of_one_key(session, counts, ALBUM_INDEX, key):
             found[clean_spelling(album), clean_spelling(artist)] += int(count)
         return found
 

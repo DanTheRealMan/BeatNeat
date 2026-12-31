@@ -256,6 +256,7 @@ def test_files_in_a_format_that_cannot_be_cut_are_only_counted(library: _Library
     library.register(path, duration_seconds=100)
     result = library.find()
     assert (result["not_supported"], result["read"], library.read) == (1, 0, [])
+    assert result["unread"] == {}
 
 
 def test_a_file_the_scan_could_not_read_is_counted_and_named(library: _Library) -> None:
@@ -266,6 +267,7 @@ def test_a_file_the_scan_could_not_read_is_counted_and_named(library: _Library) 
     for _ in range(2):  # also when nothing else is to be read
         result = library.find()
         assert (result["scope_count"], result["unreadable"], result["found"]) == (2, 1, 1)
+        assert result["unread"] == {"scan": 1}
         assert result["problems"] == [
             {"path": str(damaged), "message": "The last scan could not read this file."}
         ]
@@ -291,16 +293,34 @@ def test_a_repairs_hidden_files_beside_a_song_are_no_songs(library: _Library) ->
     assert [item["path"] for item in library.findings()] == [str(path)]
 
 
+def test_trim_progress_waits_for_exact_measurements(library: _Library) -> None:
+    for number in range(2):
+        library.add(f"Songs/Wave {number}.flac", _with_silence(20 + number, 4, 0))
+    reports: list[tuple[int, int, str]] = []
+    result = library.find(progress=lambda *args: reports.append(args))
+    assert result["found"] == 2
+    measuring = [done for done, _, message in reports if message.startswith("Measuring ")]
+    assert measuring == [0, 1]
+    assert all(total == 2 for _, total, _ in reports)
+    counts = [done for done, _, _ in reports]
+    assert counts == sorted(counts)
+    assert counts[-1] == 2
+
+
 def test_a_stopped_run_keeps_what_it_read(library: _Library) -> None:
     for number in range(3):
         library.add(f"{number}/Song.flac", _with_silence(20 + number, 4, 0), title="Song")
     read: list[int] = []
     stopped = library.find(
         is_cancelled=lambda: len(read) >= 1,
-        progress=lambda done, _total, _message: read.append(done) if done else None,
+        progress=lambda done, _total, name: (
+            read.append(done) if name.endswith("Song.flac") else None
+        ),
     )
-    assert stopped["cancelled"]
+    assert read == [0]  # The first edge read is saved, but it still needs measuring.
+    assert stopped["cancelled"] and stopped["unread"] == {"not_reached": 2}
     finished = library.find()
+    assert finished["unread"] == {}
     assert finished["reused"] >= 1
     assert finished["found"] == 3
 
@@ -362,11 +382,13 @@ def test_a_folder_that_goes_away_is_counted_and_read_the_next_time(library: _Lib
     result = TrimFinder(library.sessions, FindOptions(ffmpeg(), 1), after_read=after).run(ids)
     # Two were read quickly and went away before they were measured; each file counts once.
     assert (result["read"], result["unreachable"], result["changed_or_unavailable"]) == (2, 4, 4)
+    assert result["unread"] == {"unreachable": 4}
     assert library.findings() == []
     away.rename(folder)
     os.utime(folder / "0.wav", ns=(9_000_000_000, 9_000_000_000))
     result = library.find()
     assert (result["found"], result["unreachable"], result["changed_or_unavailable"]) == (3, 0, 1)
+    assert result["unread"] == {"changed": 1}
 
 
 def test_nothing_is_saved_while_another_program_holds_the_writing_role(library: _Library) -> None:
@@ -557,8 +579,10 @@ def test_a_decoder_that_fails_for_one_look_says_nothing_about_the_files(library:
         library.add(f"A/{number}.flac", joined(silence(5), song(number, 100)))
     bad = TrimFinder(library.sessions, FindOptions(sys.executable, 1)).run([1, 2, 3])
     assert (bad["read"], bad["found"], bad["unreadable"]) == (0, 0, 3)
+    assert bad["unread"] == {"unreadable": 3}
     good = library.find()
     assert (good["read"], good["reused"], good["found"]) == (3, 0, 3)
+    assert good["unread"] == {}
 
 
 def test_a_failed_read_never_takes_a_finding_away(

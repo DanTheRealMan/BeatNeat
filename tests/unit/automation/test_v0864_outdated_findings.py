@@ -151,7 +151,7 @@ def unjudgeable(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Path]]:
 
 def _plain(message: str) -> None:
     assert "older version" in message
-    assert "Check files again" in message
+    assert "Integrity check" in message
     assert not any(code in message for code in CODES)
 
 
@@ -785,12 +785,12 @@ def test_source_recovery_reviews_next_step_follows_its_rows(
             )
         )
         only_unknown = service.source_recovery_review([unknown, healthy])["next_step"]
-        assert "Check files again" in only_unknown
+        assert "Integrity check" in only_unknown
         assert "known-good source" not in only_unknown and "backup" not in only_unknown
         only_damaged = service.source_recovery_review([damaged])["next_step"]
-        assert "known-good source" in only_damaged and "Check files again" not in only_damaged
+        assert "known-good source" in only_damaged and "Integrity check" not in only_damaged
         both = service.source_recovery_review([unknown, damaged])["next_step"]
-        assert "known-good source" in both and "Check files again" in both
+        assert "known-good source" in both and "Integrity check" in both
         assert service.source_recovery_review([healthy])["next_step"] == "No action is needed."
     finally:
         service.close()

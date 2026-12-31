@@ -352,7 +352,7 @@ def _undo_sidecar_from_activity(
 
                 stale.setattr(StructuredWriteDialog, "exec", lose_writer)
                 dialog.undo_button.click()
-                assert "database writer changed" in dialog.status.text().lower()
+                assert "write access changed" in dialog.status.text().lower()
                 assert sidecar.read_bytes() != original
             dialog.undo_button.click()
             qtbot.waitUntil(lambda: not dialog._runner.busy, timeout=10000)
@@ -428,7 +428,7 @@ def _replace_audio_and_undo(
                 stale.setattr(StructuredWriteDialog, "exec", lose_writer)
                 decode.replace_from_backup()
                 qtbot.waitUntil(
-                    lambda: "database writer changed" in decode.status_text.lower(),
+                    lambda: "write access changed" in decode.status_text.lower(),
                     timeout=12000,
                 )
                 assert damaged.read_bytes() == damaged_bytes
@@ -505,19 +505,21 @@ def _repair_and_undo_final_frame(
     qtbot.waitUntil(lease.tool_server_connected, timeout=12000)
     with monkeypatch.context() as stale:
         change_holder_at_confirmation(stale)
-        window.tools_wiring.open_tool_window("final_frames")
+        window.tools_wiring.open_scoped_audio_tool_from_library("final_frames")
         page = window.tools_workspace.run_page
-        assert page.adapter is not None and page.adapter.key == "final_frames"
+        assert page.adapter is not None and page.adapter.key == "repair_files"
         page.audit_button.click()
         qtbot.waitUntil(lambda: not page.busy and len(page.rows) == 1, timeout=20_000)
-        page.preview_button.click()
-        qtbot.waitUntil(page.apply_button.isEnabled, timeout=20_000)
+        # Sound may be missing at a broken ending, so the row waits for the person's tick.
+        assert not page.checked_rows()
+        page.set_checked([row.key for row in page.rows])
+        # 0.9.10: Apply plans on the server, then asks.
         page.apply_button.click()
         # The recheck after the confirmation refuses: the server no longer holds the writer.
         qtbot.waitUntil(
             lambda: any(
                 words in page.message_label.text().lower()
-                for words in ("database writer changed", "check the server")
+                for words in ("write access changed", "check the server")
             ),
             timeout=12000,
         )

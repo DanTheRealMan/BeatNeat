@@ -409,8 +409,19 @@ uv run beatneat automation call plex.folder_sync.execute --input-file plex-folde
 | `plex.folder_sync.preview` | `POST /v1/plex/folder-sync/preview` | `plex_folder_sync_preview` |
 | `plex.folder_sync.execute` | `POST /v1/plex/folder-sync/execute` | `plex_folder_sync_execute` |
 
-The folder form pages up to 100,000 current inventory records and is not limited by the desktop
-table page. The operation never edits media bytes or changes Plex library-wide preferences.
+The folder form reads every page of current inventory records. For a large selection, submit all
+paths together to `plex.sync.preview`. The service compares in parts of about 5,000 and returns
+one confirmation for the ordered selection. The execute call checks that selection again before
+sending changes. Separate previews of parts cannot authorize a whole selection. HTTP accepts up
+to 1,000,000 paths per request. For CLI calls, use `--input-file` for the JSON. The operation
+leaves media bytes and Plex library-wide preferences alone.
+
+**Keep a split album separate.** In the confirmed execute call, put `album_merge` in
+`leave_out` for any song in that split. The other changes for the song are still sent.
+For example, `"leave_out": {"D:/Music/Side/Song.mp3": ["album_merge", "date"]}` also keeps
+the date in Plex. Use the exact path in the preview. This works with the CLI's
+`automation call plex.sync.execute --input-file`, HTTP and MCP, including folder sync.
+`album_merge` is only an exclusion. It cannot be included in the list of fields to write.
 
 **What else a sync does (0.9.8).** Besides the comparison, a `plex.sync.preview` that is not an
 automatic follow-up returns two lists. Sync to Plex shows both.
@@ -422,6 +433,20 @@ automatic follow-up returns two lists. Sync to Plex shows both.
 - `artist_container_checks`: each Plex artist that does not name the tracks' album artist, read
   once by rating key (`artist_rating_key`, `plex_artist`, `expected_album_artist`, `paths`); see
   the [album-artist container check](#plex-artist-container-check). The sync reads it again.
+- `plex_artist_changes` (0.9.10): the artists that Plex shows under a name of its own, in the same
+  form. A sync can't change those: Plex finds the same artist again and keeps its name. Repair the
+  artist (`plex.artists.repair.preview` with its `artist_rating_key`), and give the files'
+  `album_artist` to `leave_out`, so that the sync doesn't wait for it. Sync to Plex does that.
+
+**One cover for each album (0.9.10).** Plex has one cover for an album. When its files carry
+several, the album's cover is the one of its own cover file, else the one that most files carry,
+else the one that Plex shows. A file with another cover compares as `synchronized`, with
+`artwork_content_status` `other_album_cover` and `album_cover` (`album`, `album_artist`, `folder`,
+`covers`, `files`, `files_with_the_cover`, `chosen_by`: `cover_file`, `most_files`, `plex` or
+`first_file`). No sync sends it.
+
+**A cancelled sync (0.9.10)** has `status` `cancelled` and says what Plex had got by then:
+`sent_paths`, `part_sent_paths` and `unsent_paths`. Compare again to see what Plex took over.
 
 **What was not compared (0.9.9).** `not_compared` lists what a comparison has no answer about. An
 empty `differences` means a match only for a track that is not in it.
@@ -429,13 +454,16 @@ empty `differences` means a match only for a track that is not in it.
 - `plex.sync.preview` and `plex.folder_sync.preview` return it. Each item of the comparison also has
   its own `not_compared` (`{check: reason}`).
 - `plex.sync.execute` returns it for the tracks that it read back after the update.
-  `plex.folder_sync.execute` adds what its folders leave out, as its preview does: `not_found` and
-  `folder`.
+  `plex.folder_sync.execute` adds what its folders leave out, as its preview does: `not_found`,
+  `not_reached` and `folder`.
+- In a folder sync, `not_found` files are no longer there and need nothing. Of the `not_reached`
+  files nothing is known, so don't say that Plex matches.
 - One entry for each check and reason: `check`, `reason`, `count`, `paths` and `message`.
 
 | `check` | `reason` | What happened |
 | --- | --- | --- |
 | `tags` | `unreadable`, `not_scanned`, `not_found` | The last scan could not read the file, or has not read it yet, or did not find it. |
+| `tags` | `not_reached` | The last scan could not reach the file: its drive, share or folder did not answer (0.9.10, folder sync only). |
 | `artwork` | `no_answer` | The cover in the file or the one in Plex could not be read. |
 | `artist` | `no_answer` | Plex gave no answer about the artist that it lists the track under. |
 | `folder` | `not_scanned` | No scan has read the whole folder by the current scan rules (folder sync only). |
@@ -692,19 +720,21 @@ overwrite a known performer; a specific Album Artist remains the fallback when t
 empty or itself generic. Desktop, MCP, HTTP API, and CLI all use this same comparison and update
 rule.
 
-**Indexed path reads first.** All uncached selections use bounded indexed physical-file Plex reads
-before any fallback, including large reconciliation runs. Why: paging the whole catalog for a large
-selection would spend minutes in lookup and overflow the 100,000-entry identity-cache bound.
+**Finding songs in a large library.** With over 2,000 unknown paths and catalog lookup
+enabled, BeatNeat reads the whole catalog once. Smaller selections start with indexed paths.
+A complete pass keeps up to 500,000 path identities for 30 days. Every hit needs fresh metadata
+in batches of up to 64 items and a check of the file path. No tags are taken from the cache.
 
-Exact `file=` probes are proportional to the requested selection and populate the cache only with
-identities that the operation needs. Only paths that Plex cannot resolve through its media-part
-index fall through to title-assisted and paged catalog matching. A 30-day persistent
-path-to-rating-key identity cache avoids repeating physical-path discovery, but every cache hit is
-re-read from Plex in fresh bounded 64-ID metadata requests before comparison.
+For 30 minutes the same service can check missing paths against the songs Plex has added since
+that pass. A partial reply leaves the ordinary lookups in place. A scan cancels this shortcut.
+Set `refresh_catalog` to true in `plex.sync.preview` to read the catalog again. When comparing
+in parts in a desktop worker, use one service and wrap the calls in
+`with service.plex_sync_comparison():`. Request a refresh on the first part only. The service
+writes changed identities in pieces at the end and replaces the cache file after it closes.
 
 Stale or path-mismatched identities are evicted and fall back to indexed path lookup, followed by
 title-assisted and full paged exact-path fallbacks only for unresolved paths. Catalog fallback pages
-in 2,000-track windows. The client:
+in 1,000-track windows. The client:
 
 - explicitly requests every nested Media/Part/file value required by PMS API 1.x;
 - compares case-, Unicode-, and display-punctuation-normalized canonical paths;
@@ -754,7 +784,11 @@ fallback refreshes. Response fields are restricted to the metadata and media-pat
 comparison. These optimizations and fail-closed rules are shared by CLI, API, MCP, and desktop
 calls.
 
-**The Artist-level refresh.** After a verified Artist or Album Artist correction, synchronization:
+**The Artist-level refresh.** A reviewed sync skips this refresh because Plex can reread
+unlocked fields on every song by the artist. Discovery stays in the requested folders, even
+if Plex rejects a scan. Check `attention_items` for skipped fields that changed or could
+not be verified. Unrestricted background synchronization can still take these steps after
+a verified Artist or Album Artist correction:
 
 1. resolves the current Plex Artist rating key;
 2. sends one deduplicated Artist-level Refresh Metadata request per Artist cohort. This uses the
@@ -949,7 +983,7 @@ it (the applied proposal, a written twin's values or a reviewer's own values nam
 Artists album artist in any language), research decided the song's original is a soundtrack or
 compilation (the applied proposal carries `original release is a soundtrack or compilation v1`),
 a reviewer kept the tags with "Verified correct as is", or its album is one of
-`plex_various_artists_convention_albums` (comma-separated titles, default `Comedy, Test Tones`,
+`plex_various_artists_convention_albums` (titles separated by commas, or one per line; default `Comedy, Test Tones`,
 matched without case or extra spaces). Every other Various Artists-tagged file is undecided:
 
 | Where | Undecided Various Artists tags (`decided_only`) |
@@ -1104,7 +1138,7 @@ edits (`automation/plex_album_split_repair.py`).
 
 **When.** Inside `plex.sync.execute` (and `plex.folder_sync.execute`, Full Auto's Plex lanes, the
 artist-name unification's sync and its Undo), after the verification polls, the residual retries
-and the Artist enrichment refresh with its wait and re-verification, before the artist-container
+and any Artist enrichment refresh with its wait and re-verification, before the artist-container
 check. Every sync runs it; a sync that reparented nothing makes no extra Plex request apart from
 one read at its start.
 
@@ -1149,8 +1183,8 @@ so Plex finds the artist by name instead of creating it twice.
 
 **Journal and verification.** Each merge is one `plex_album_merge_events` operation (the
 duplicate-album journal; `plex.album_duplicates.journal` lists it): `STARTED` before the request
-with `origin` (`plex.sync` or `library.artist_names.unify`), `cause` (`exact_release_cohort` or
-`same_folder_split`), `batch_id` (the sync's or unification's operation id), `folder`, the primary
+with `origin` (`plex.sync` or `library.artist_names.unify`), `cause` (`exact_release_cohort`,
+`same_folder_split` or, for an album that a confirmed sync took apart, `own_pieces`), `batch_id` (the sync's or unification's operation id), `folder`, the primary
 and every container with its title, year, guid, added date, album-level play count and rating,
 folders, exact track rating keys and whether it is the operation's own; `MERGED` or `FAILED`; then
 `VERIFIED` or `UNVERIFIED` (primary present, no duplicate left, exactly the union of the tracks
@@ -1163,6 +1197,10 @@ unification's `plex_sync` and `plex_album_splits`):
 |---|---|
 | `album_consolidation_group_count`, `album_container_merge_count` | Verified merges and the containers they removed (both passes). |
 | `album_consolidation_skipped_count`, `album_consolidation_skipped_items` | Exact cohorts left apart: wider membership, unreadable, or the keep-separate rules (with their reasons). |
+| `album_splits` | The albums that Plex split when a confirmed sync moved their songs: `album_rating_key` (the album that they left), `release`, `source_paths` and `together` (true: one album again). Counted from what Plex answers after the last request. `needs_one_date`: a new preview offers no merge, because the dates of the songs differ or are missing. |
+| `songs_apart` | Songs in an album of their own beside the one that they belong to: they did not get into the album that the preview's `album_joins` named, or Plex listed them only after the preview. `path`, `release`, `album_rating_key` (the album that they left) and `needs_one_date`. |
+| `album_locations` | For each listed file, `path`, the song's `rating_key`, its first album key (`before`), whether the album had a title (`titled`), and the album and artist keys from the final read (`after`, `artist`). An empty key means unknown. |
+| `album_unconfirmed` | Files whose final album Plex did not confirm. A completed sync with any such file returns `attention`. An album can be reported together only when all its songs have the same confirmed final album key. |
 | `album_consolidation_checked` | The same-folder check ran (false only for a client that cannot read albums). |
 | `album_consolidation_split_count` | Same-folder splits found for the reparented tracks. |
 | `album_consolidation_verified_count`, `_unverified_count`, `_failed_count` | Outcomes of every journaled merge; an unverified or failed merge is also in `failed_items` (status `attention`). |
@@ -1246,7 +1284,9 @@ the preview's `confirmation_id`: exactly that sync, for exactly those files; it 
 waiting playlist entries. `plex_album_splits` and `plex_sync.exact_credits` name their files the
 same way. **`plex.sync.preview` / `.execute`** take optional `scan_roots` (folders the targeted
 scan covers) and `scan_required` (default `true`); `.execute` takes optional `fields` (`title`,
-`artist`, `album_artist`, `album`, `date`, `artwork`; all by default). HTTP
+`artist`, `album_artist`, `album`, `date`, `artwork`; all by default) and `leave_out`
+(`{path: [fields]}`, fields of single files that it doesn't change; also for
+`plex.folder_sync.execute`). HTTP
 `POST /v1/plex/sync/preview` / `execute`, MCP `plex_sync_preview` / `plex_sync_execute`, CLI
 `automation call plex.sync.preview --input '{...}'`.
 
@@ -1350,7 +1390,7 @@ only), the values with counts, `missing`, the `target` (the primary's most commo
 group's) and `files_to_change`; `plan.files` (at most 500) gives each file's path, field, current
 and target value. That is the data a later tag write would need; this version writes no tags.
 
-**Consolidation.** `plex.album_duplicates.consolidate.preview` takes `group_ids` (1-256, distinct),
+**Consolidation.** `plex.album_duplicates.consolidate.preview` takes all selected distinct `group_ids`,
 re-reads each artist's albums (the section listing filtered by the artist,
 `/library/sections/{key}/all?type=9&artist.id={artist}`) and the groups' containers,
 refuses groups that are no longer duplicates, whose artist cannot be read or that must stay
@@ -1441,6 +1481,11 @@ album's two containers in one folder merge, while its container in another act's
 
 ## Plex artist items
 
+When submitted as an operation run, `plex.artists.audit` reports the number of tracks
+read from Plex, even when Plex gives no total. Pause or Cancel asks the reader to
+stop between requests. Continue can read the catalog again. An unanswered request
+may still have to time out. Use `operations.runs.get` for the latest count and wait.
+
 Plex files tracks under artist items by their album-artist tag, and its online agent can rename an
 item (an item titled "JAŸ-Z" while its files are tagged "Jay‐Z") or file another act's tracks under
 one ("Dan O'Day" holding Alan O’Day's "Undercover Angel"). `plex.sync` reported these
@@ -1451,10 +1496,17 @@ repair without touching a file. ([How it works](../business-logic/plex-synchroni
 catalog (`GET /library/sections/{id}/all?type=10` with only the rating keys and file paths, one
 page of 2,000 at a time), the inventory and the artist-name model, and caches them for ten
 minutes (`refresh: true` reads again). Arguments: `classes` (default `title_differs`,
-`unrelated`, `mixed`, `duplicate_items`; also `ok`, `unknown_tracks`, `empty`), `query` (title or
-canonical spelling), `rating_keys` (1-1,000, any class), `repairable_only`, `limit` (1-500),
+`unrelated`, `mixed`, `duplicate_items`; also `ok`, `unknown_tracks`, `empty`), `query` (a title or
+canonical spelling, or a part of one; since 0.9.10 case, accents, punctuation, a leading "The" and
+`&` or "and" make no difference), `rating_keys` (1-1,000, any class), `repairable_only`, `limit` (1-500),
 `offset`, `report` (every selected item to `<data>/reports/plex-artists-<UTC>-<id>.jsonl`: a
-`header`, one `item` line each, a `summary`). An item (illustrative, one identity):
+`header`, one `item` line each, a `summary`).
+
+On a large library the first check reads for minutes. Submit it with `operations.runs.submit`: the
+run counts the library's songs over the whole check, says which step it is in, and ends within a
+moment of `operations.runs.cancel`.
+
+An item (illustrative, one identity):
 
 ```json
 {"rating_key": "185471", "title": "JAŸ-Z", "guid": "plex://artist/5d07bbfc403c6402904a5cd8",
@@ -1928,6 +1980,8 @@ Every removal rescans the folders of the removed copies once and verifies Plex:
 | `library.duplicates.remove.batches.execute` (with `synchronize_plex`) | once after the last batch, every removed copy's folder of the whole run (deduplicated across batches; the batches do not rescan on their own) | `plex_rescan` of the run |
 | `library.delete.execute` (Plex enabled) | each folder the removed files left | `plex_rescan` |
 | `library.recovery.restore.execute` (with `synchronize_plex`) | the restored copies' folders, before the paced resync, so it finds them indexed | `plex_rescan` (`kind` `restored`) |
+| `library.duplicates.restore` and `duplicates.restore` (Plex enabled) | the restored copies' folders; they wait at most a moment | `plex_rescan` (`status` `requested`) and `plex_songs` |
+| `library.recovery.restore.undo.execute` (with `synchronize_plex`) | the folders the songs left again | `plex_rescan` (`kind` `removed`) |
 
 Each folder is scanned once, through the same Plex request coordinator as the sync's targeted scans
 (`GET /library/sections/<library>/refresh?path=`):
@@ -1936,7 +1990,7 @@ Each folder is scanned once, through the same Plex request coordinator as the sy
 - a folder that no longer exists is scanned through its nearest existing parent inside the library
   roots;
 - when Plex rejects a folder scan, one full music-library scan covers the rest
-  (`library_scan_fallback`), as the sync does.
+  (`library_scan_fallback`). This fallback does not apply to reviewed Sync to Plex changes.
 
 The wait for Plex's scan uses the sync's settings (`plex_scan_wait_max_seconds`,
 `plex_scan_end_on_activity`) and ends early once every path converged. Then Plex is asked for each
@@ -1954,6 +2008,8 @@ path (exact path, no catalog pass). The `status` is:
 The removal or restore stands whatever Plex answers. Other fields: `kind`, `origin`, `path_count`,
 `folder_count`, `scanned` (the Plex folders), `scan_count`, `covered_by_sync`, `unmapped`, `failed`,
 `elapsed_seconds`, `operation_id` (the workflow activity history's `plex_sync` events).
-`library.duplicates.restore` (the per-run restore without a Plex step) is unchanged.
+
+Every restore ends with the songs' own values in Plex: see `plex_songs` in
+[Duplicates](duplicates.md).
 
 **[Automation](../automation.md)** · Previous: [Tags, names and identifiers](tags-names-and-identifiers.md) · Next: [Playback and track links](playback-and-track-links.md)

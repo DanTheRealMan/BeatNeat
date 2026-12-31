@@ -31,11 +31,12 @@ from beatneat.automation.plex_artist_repair_operations import (
     PlexArtistRepairOperations,
     invalidate_plex_artist_cache,
 )
+from beatneat.domain.near_names import NearNames
 from beatneat.ui.plex_artists_tool import PlexArtistsTool, merge_preview, repair_preview
 from beatneat.ui.tool_model import ToolRow
 from beatneat.ui.tool_page_view import on_new_page
 from beatneat.ui.tool_run import ToolRunPage
-from beatneat.ui.tool_steps import PAGE_DONE, PAGE_REVIEW
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_DONE, PAGE_REVIEW
 
 BATCH = "b" * 32
 
@@ -172,6 +173,9 @@ class Service:
         self.refused: list[dict[str, Any]] = []
         self.outcome = "verified"
         self.moved: list[str] = []
+        # The files of an artist that Plex doesn't list, and tracks on other artists' albums.
+        self.library: dict[str, list[str]] = {}
+        self.elsewhere: dict[str, int] = {}
         self.right: set[str] = set()  # what a repair put right, or a merge took away
         self.undone = [
             {"rating_key": "10", "outcome": "undone"},
@@ -319,6 +323,19 @@ class Service:
     def _plex_artists(self) -> Service:
         return self
 
+    def names_not_found(self, names: Sequence[str], *, is_cancelled: Any) -> list[dict[str, Any]]:
+        self._record("not_found", names=list(names))
+        near = NearNames(entry["title"] for entry in self.items)
+        return [
+            {
+                "name": name,
+                "near": near.of(name),
+                "paths": self.library.get(name, []),
+                "elsewhere": self.elsewhere.get(name, 0),
+            }
+            for name in names
+        ]
+
     def items_now(self, rating_keys: Sequence[str], *, is_cancelled: Any) -> list[dict[str, Any]]:
         self._record("again", rating_keys=list(rating_keys))
         fine = {"class": "ok", "repairable": False, "merge": None}
@@ -363,21 +380,30 @@ def test_the_check_reads_the_whole_library_and_counts_every_chip(qtbot: Any) -> 
     chips = page._view.chips["show"]
     counts = {value: chips.count(value) for value in chips.buttons}
     assert counts == {
+        "named": 10,  # its chip is not shown, because nobody named anything
         "repairs": 4,
-        "merge": 2,
+        "merge": 1,
         "title": 2,
         "other": 1,
         "several": 1,
-        "left": 1,
+        "left": 2,
         "agree": 3,
     }
     assert "5 artists to repair or merge" in page._view.shell.summary.headline_label.text()
-    assert "12 artist items read" in page._view.shell.summary.note_label.text()
+    assert "12 artists read" in page._view.shell.summary.note_label.text()
     assert headers(page)[1:] == ["Plex artist", "What is wrong", "Now → after", "Tracks"]
     assert listed(page) == ["PAPER MOON5", "Copper Kite", "Marlow Finch", "The Glass Pines"]
     show(page, "agree")
     assert listed(page) == ["Artist 000", "Artist 001", "Artist 002"]
     assert not any(row.selectable for row in page.rows if row.key in {"100", "101", "102"})
+
+
+def test_read_includes_an_artist_whose_tracks_could_not_all_be_checked(qtbot: Any) -> None:
+    partial = {**FINE[0], "unknown_track_count": 1}
+    page, _ = checked(qtbot, Service([STYLED, partial]))
+    assert "2 artists read" in page._view.shell.summary.note_label.text()
+    assert page.left_open.unread == 1
+    assert page._view._facts(PAGE_REVIEW)[PAGE_CHECK] == "2 read"
 
 
 def test_a_row_says_what_changes_and_the_detail_says_why(qtbot: Any) -> None:
@@ -413,9 +439,13 @@ def test_the_question_has_a_line_for_each_step_of_a_repair() -> None:
     spec = repair_preview(plan, ["11", "12"]).spec
     assert spec is not None
     assert [(row.track, row.field, row.before, row.after) for row in spec.rows] == [
+        ("The Glass Pines", "Title", "The Glass Pines", "The Glass Pines"),
+        ("The Glass Pines", "Title lock", "Unlocked", "Locked"),
         ("The Glass Pines", "Sorts as", None, "Glass Pines, The"),
+        ("The Glass Pines", "Sort title lock", "Unlocked", "Locked"),
         ("Copper Kite", "Online match", "Matched online", None),
         ("Copper Kite", "Title", "Copper Kite", "Night Ferry"),
+        ("Copper Kite", "Title lock", "Unlocked", "Locked"),
     ]
     # A step the page does not know still names its item.
     unknown = {**plan, "items": [item("50", "Tin Harbor", "title_differs", {"kind": "new"})]}
@@ -427,23 +457,25 @@ def test_the_question_has_a_line_for_each_step_of_a_repair() -> None:
 def test_apply_repairs_only_the_ticked_items_and_undo_takes_them_back(qtbot: Any) -> None:
     service = Service()
     page, specs = checked(qtbot, service)
-    assert page.apply_button.text() == "Repair 4 artist items…"
+    assert page.apply_button.text() == "Repair 3 artists…"
+    assert "13" not in {row.key for row in page.checked_rows()}
+    assert page.adapter.undo_kind(next(row for row in page.rows if row.key == "13")) == "no_undo"
     apply(qtbot, page, ["10", "13"])
     assert service.called("repair_preview") == [{"rating_keys": ["10", "13"]}]
     assert service.called("repair") == [{"rating_keys": ["10", "13"], "confirmation_id": "c" * 64}]
     [spec] = specs
-    assert spec.title == "Repair 2 Plex artist items" and spec.eyebrow == "Changes Plex"
+    assert spec.title == "Repair 2 Plex artists" and spec.eyebrow == "Changes Plex"
     assert (spec.rows[0].before, spec.rows[0].after) == ("PAPER MOON5", "Paper Moons")
-    assert spec.rows[1].after == "Move 1 track to The Strays"
+    assert spec.rows[2].after == "Move 1 track to The Strays"
     assert "media files" in spec.unchanged and not spec.no_undo
     assert page.current_step() == PAGE_DONE
-    assert "Repaired 2 artist items." in page.message_label.text()
+    assert "Repaired 2 artists." in page.message_label.text()
     assert "Before (10): verified" in log(page)
     assert page.undo_button.isVisible() and page.undo_button.text() == "Undo repairs…"
     page.undo_button.click()
     idle(qtbot, page, lambda: bool(service.called("undo")))
     assert service.called("undo") == [{"operation_id": BATCH}]
-    assert "1 artist item is back as it was." in page.message_label.text()
+    assert "1 artist is back as it was." in page.message_label.text()
     assert "1 item changed in Plex since the repair" in page.message_label.text()
     assert specs[1].kind == "change"
 
@@ -459,12 +491,25 @@ def test_only_what_was_written_is_read_again_and_the_rest_stays_ready(qtbot: Any
     assert "10" not in {row.key for row in page.rows}
     assert page.adapter is not None and page._view.chips["show"].count("repairs") == 3
     page.set_checked(["12", "13"])
-    assert page.apply_button.text() == "Repair 2 artist items…" and page.apply_button.isEnabled()
+    assert page.apply_button.text() == "Repair 2 artists…" and page.apply_button.isEnabled()
     page.undo_button.click()
     idle(qtbot, page, lambda: bool(service.called("undo")))
     assert service.called("again")[1:] == [{"rating_keys": ["10"]}]
     assert [row.key for row in page.rows] == before
     assert len(service.called("audit")) == listings  # the library was read once
+
+
+def test_a_merge_that_edits_the_kept_name_lists_every_field() -> None:
+    preview = Service().preview_plex_artist_merge(["30"])
+    preview["groups"][0]["retitle"] = retitle("The Ferry", sort="Ferry, The")
+    spec = merge_preview(preview, ["30"]).spec
+    assert spec is not None
+    assert [row.field for row in spec.rows[1:]] == [
+        "Title",
+        "Title lock",
+        "Sorts as",
+        "Sort title lock",
+    ]
 
 
 def test_a_declined_question_changes_nothing_and_keeps_the_ticks(qtbot: Any) -> None:
@@ -479,7 +524,7 @@ def test_an_artist_listed_twice_is_one_row_that_merges(qtbot: Any) -> None:
     service = Service()
     page, specs = checked(qtbot, service)
     show(page, "merge")
-    assert listed(page) == ["Ferry Lights", "Low Harbor"]
+    assert listed(page) == ["Ferry Lights"]
     assert cell(page, 0, 2) == "2 items for one artist"
     assert cell(page, 0, 3) == "1 item joins Ferry Lights" and cell(page, 0, 4) == "42"
     twins, apart = (row for row in page.rows if row.key.startswith("merge:"))
@@ -506,6 +551,19 @@ def test_an_artist_listed_twice_is_one_row_that_merges(qtbot: Any) -> None:
     assert spec.no_undo and spec.required_acknowledgement
     assert "Merged 1 artist." in page.message_label.text()
     assert not page.undo_button.isVisible()
+    assert "no_undo" in page._view.touches
+
+
+def test_blocked_artist_opens_artist_names_with_that_name(qtbot: Any) -> None:
+    page, _ = checked(qtbot, Service())
+    show(page, "left")
+    assert "Low Harbor" in listed(page)
+    page.table.selectRow(listed(page).index("Low Harbor"))
+    [button] = page._view.why.buttons
+    assert button.text() == "Open Artist names"
+    with qtbot.waitSignal(page.open_filtered_requested) as opened:
+        button.click()
+    assert opened.args == ["artist_names", {"query": "Low Harbor"}]
 
 
 def test_a_merge_leaves_the_undo_of_the_repairs_before_it(qtbot: Any) -> None:
@@ -534,6 +592,18 @@ def test_a_merge_leaves_the_undo_of_the_repairs_before_it(qtbot: Any) -> None:
     assert not page.undo_button.isVisible()
 
 
+def test_a_named_repaired_artist_agrees_without_a_lost_tick(qtbot: Any) -> None:
+    service = Service()
+    page, _ = open_page(qtbot, service, PlexArtistsTool())
+    page.set_filter_values({"artists": "paper"})
+    page.audit_button.click()
+    idle(qtbot, page, lambda: page._audit_summary is not None)
+    apply(qtbot, page, ["10"])
+    assert page.rows[0].answer == "right"
+    assert not page.why_unticked("10")
+    assert "without its tick" not in page._view.shell.summary.note_label.text()
+
+
 def test_a_name_reads_only_that_artist_with_all_its_items(qtbot: Any) -> None:
     service = Service()
     page, _specs = open_page(qtbot, service, PlexArtistsTool())
@@ -547,8 +617,8 @@ def test_a_name_reads_only_that_artist_with_all_its_items(qtbot: Any) -> None:
     assert page._view.chips["show"].count("merge") == 1
     names.setText("nobody")
     page.audit_button.click()
-    idle(qtbot, page, lambda: not page.rows)
-    assert "No Plex artist has such a name" in page._view.shell.summary.note_label.text()
+    idle(qtbot, page, lambda: [row.key for row in page.rows] == ["name:nobody"])
+    assert "no artist called “nobody”" in page._view.shell.summary.headline_label.text()
 
 
 def test_a_merge_member_the_name_does_not_match_is_read_too() -> None:
@@ -657,7 +727,8 @@ def test_the_keyboard_alone_checks_ticks_and_applies(qtbot: Any) -> None:
     page.apply_button.setFocus()
     qtbot.keyClick(page.apply_button, Qt.Key.Key_Space)
     idle(qtbot, page, lambda: bool(service.called("repair")))
-    assert service.called("repair")[0]["rating_keys"] == ["12", "13", "11"]
+    # Moving tracks has no Undo and the keyboard never chose it.
+    assert service.called("repair")[0]["rating_keys"] == ["12", "11"]
 
 
 # The review of 0.9.9: what can't be undone is never merged unseen ---------------------------------
@@ -783,7 +854,7 @@ def test_an_undo_that_plex_did_not_answer_says_so_and_can_be_repeated(qtbot: Any
         {"rating_key": "13", "outcome": "refused"},
     ]
     said = undo(qtbot, page, service)
-    assert "1 artist item is back as it was." in said
+    assert "1 artist is back as it was." in said
     assert "1 item changed in Plex since the repair" in said
     assert "1 item is not back yet: Plex did not answer or refused." in said
     assert page.undo_button.isVisible() and page.undo_button.isEnabled()
@@ -792,9 +863,27 @@ def test_an_undo_that_plex_did_not_answer_says_so_and_can_be_repeated(qtbot: Any
         {"rating_key": "12", "outcome": "undone"},
     ]
     said = undo(qtbot, page, service)
-    assert specs[-1].title == "Undo the repair of 1 artist item"
-    assert said.startswith("1 artist item is back as it was.") and "not back yet" not in said
+    assert specs[-1].title == "Undo the repair of 1 artist"
+    assert said.startswith("1 artist is back as it was.") and "not back yet" not in said
     assert not page.undo_button.isVisible()
+
+
+def test_undo_names_the_plex_fields_it_left_alone_and_offers_no_retry(qtbot: Any) -> None:
+    service = Service()
+    page, _specs = checked(qtbot, service)
+    apply(qtbot, page, ["10", "12"])
+    service.undone = [
+        {"rating_key": "10", "outcome": "refused", "title": "Pier", "changed_fields": ["guid"]},
+        {
+            "rating_key": "12",
+            "outcome": "unverified",
+            "title": "River",
+            "changed_fields": ["title_sort_locked"],
+        },
+    ]
+    said = undo(qtbot, page, service)
+    assert "Pier (Online match)" in said and "River (Sort title lock)" in said
+    assert "no repair left" not in said and not page.undo_button.isVisible()
 
 
 def test_an_item_plex_no_longer_lists_is_not_offered_again(qtbot: Any) -> None:

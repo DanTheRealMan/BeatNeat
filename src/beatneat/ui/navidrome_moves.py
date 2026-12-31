@@ -142,6 +142,7 @@ class NavidromeMoves(JobController):
     def _moved(self, result: object) -> None:
         if self._current is None or not isinstance(result, dict):
             return
+        applied = self._current.operation_id
         self._current = None
         window = self._window
         moved = [(Path(row["source"]), Path(row["target"])) for row in result["moves"]]
@@ -161,18 +162,22 @@ class NavidromeMoves(JobController):
                 changed_paths=tuple(path for pair in moved for path in pair)
             )
         operations = {row["operation_id"] for row in result["moves"]}
-        rename = window.filename_rename_controller
+        undo = None
+        if len(operations) == 1:
+            receipt = window._last_file_receipt
+            if receipt is not None and receipt.operation_id == applied:
+                undo = partial(window.review_apply_controller.preview_last_change, apply_id=applied)
+            else:
+                undo = partial(
+                    window.filename_rename_controller._undo_filename_change, operations.pop()
+                )
         window.shell.announce(
             f"Moved {plural(len(moved), 'file')}."
             if moved
             else f"{plural(result['left_count'], 'file')} stayed in place.",
             str(result["message"]),
             view=window.shell.view_history("filename"),
-            undo=(
-                partial(rename._undo_filename_change, operations.pop())
-                if len(operations) == 1
-                else None
-            ),
+            undo=undo,
             job=self.job.thread,
         )
         window.history_controller.reload_all_history()

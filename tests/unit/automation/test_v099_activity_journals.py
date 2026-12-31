@@ -21,6 +21,7 @@ from tests.unit.application import test_jriver_removed_copies, test_kodi_library
 from tests.unit.application.test_kodi_library import SERVER_ROOT, Setup
 from tests.unit.automation import (
     test_m3u_playlists,
+    test_plex_entry_receipts,
     test_plex_playlist_recipes,
     test_plex_playlist_repeats,
     test_v0789_playlist_repair,
@@ -43,6 +44,8 @@ from beatneat.application.activity_feed import (
 from beatneat.application.kodi_follow_up import FollowUpRefused
 from beatneat.application.plex_integration import PlexIntegrationError
 from beatneat.application.program_activity import clear_program_cache
+from beatneat.automation import plex_playlist_recipes
+from beatneat.automation.playlist_settlements import PlaylistSettlements
 from beatneat.automation.plex_playlist_recipes import PlexPlaylistRecipes
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
 from beatneat.db.media_server_follow_up import MediaServerFollowUpJournal
@@ -412,7 +415,7 @@ def test_a_playlist_recipe_in_plex_until_its_undo(recipes: Any) -> None:
     assert (row().outcome, row().undo_operation) == ("undone", None)
 
 
-@pytest.mark.parametrize("ends", ["undone", "gone"])
+@pytest.mark.parametrize("ends", ["restored", "left", "gone"])
 def test_a_playlist_recipe_that_plex_interrupted(recipes: Any, ends: str) -> None:
     service, plex, settings, ids, _folder = recipes
     settings.plex_playlist_refresh_existing = True
@@ -429,18 +432,80 @@ def test_a_playlist_recipe_that_plex_interrupted(recipes: Any, ends: str) -> Non
 
     assert (row().outcome, row().detail) == ("interrupted", "Not finished")
     change = str(row().undo_operation_id)
-    if ends == "undone":
-        with pytest.raises((ValueError, PlexIntegrationError)):
-            ops.undo(change)  # Plex stops the Undo, too
-        assert row().detail == UNDO_OPEN and row().undo_operation
     plex.failure = False
     if ends == "gone":
         plex.lists.clear()
         assert ops.undo(change)["status"] == "gone"
         assert "no longer in Plex" in row().detail and row().undo_operation is None
         return
-    assert ops.undo(change)["status"] == "undone"
-    assert (row().outcome, row().detail) == ("undone", "1 → 1 song")
+    # 0.9.10: Plex never confirmed the song it was to add, so the person chooses on Playlists.
+    with pytest.raises(ValueError, match="until you choose"):
+        ops.undo(change)
+    assert (row().outcome, row().detail) == ("interrupted", "Not finished")
+    test_plex_entry_receipts._choose(service, change, "restore" if ends == "restored" else "leave")
+    rows = [r for r in _rows(service.session_factory) if r.source == "plex_playlist"]
+    if ends == "left":
+        [row_left] = rows
+        assert row_left.detail == "1 → 1 song · Kept as it was"
+        assert row_left.undo_operation is None
+        return
+    # The restore is a change of its own. Its Undo is on the Playlists page.
+    assert [(r.outcome, r.detail, r.undo_operation) for r in rows] == [
+        ("done", "0 → 1 song", None),
+        ("undone", "1 → 1 song", None),
+    ]
+    test_plex_entry_receipts._choose(service, change, "undo")
+    assert [r.outcome for r in _rows(service.session_factory) if r.source == "plex_playlist"] == [
+        "undone",
+        "undone",
+    ]
+
+
+def test_the_undo_of_a_playlist_recipe_that_plex_interrupted(recipes: Any) -> None:
+    service, plex, settings, ids, _folder = recipes
+    settings.plex_playlist_refresh_existing = True
+    plex.lists["9"] = ("Road Songs", [plex._item("101")])
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "New mix", "track_ids": [ids[1]], "playlist_key": "9"})["recipe_id"]
+    change = ops.execute(key, ops.preview(key)["confirmation_id"])["change_id"]
+
+    def row() -> ActivityEntry:
+        [found] = [r for r in _rows(service.session_factory) if r.source == "plex_playlist"]
+        return found
+
+    assert row().detail == "1 → 1 song" and row().undo_operation
+    plex.failure = True
+    with pytest.raises((ValueError, PlexIntegrationError)):
+        ops.undo(change)
+    assert row().detail == UNDO_OPEN and row().undo_operation
+
+
+def test_the_order_that_a_repair_saves_is_no_change_of_a_playlist(recipes: Any) -> None:
+    service, _plex, _settings, _ids, _folder = recipes
+    before = _rows(service.session_factory)
+
+    PlaylistSettlements(service).repair_backup("1" * 32, "9", "Road Songs", "machine", [(1, "101")])
+
+    assert _rows(service.session_factory) == before
+
+
+def test_a_long_playlist_says_how_many_songs_it_had(
+    recipes: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its orders are saved in parts, so the first event has only the counts."""
+
+    service, plex, settings, ids, _folder = recipes
+    settings.plex_playlist_refresh_existing = True
+    monkeypatch.setattr(plex_playlist_recipes, "MAX_STATIC_PLAYLIST_ITEMS", 1)
+    plex.lists["9"] = ("Road Songs", [plex._item("101")])
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "Mix", "track_ids": list(ids), "playlist_key": "9"})["recipe_id"]
+    change = ops.execute(key, ops.preview(key)["confirmation_id"])["change_id"]
+    entry = ops.journal.entry(change)
+    assert entry is not None and entry.started["paged"] and not entry.started["before_order"]
+
+    [row] = [r for r in _rows(service.session_factory) if r.source == "plex_playlist"]
+    assert row.detail == f"1 → {len(ids)} songs"
 
 
 def test_a_playlist_that_plex_never_made_is_open_until_it_is_closed(

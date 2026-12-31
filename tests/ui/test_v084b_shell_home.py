@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QWidget,
 )
-from tests.ui.lazy_pages import build_everything, build_page
+from tests.ui.lazy_pages import build_everything
 from tests.ui.test_uat_workflow import _accept_confirmations, _select_and_approve
 
 from beatneat.application.home_overview import RecentChange
@@ -65,6 +65,30 @@ def _window(qtbot: Any, tmp_path: Path) -> MainWindow:
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
     return window
+
+
+def test_refresh_retires_the_previous_totals_until_the_read_arrives(
+    qtbot: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    window = _window(qtbot, tmp_path)
+    home = window.home_workspace
+    window.shell.refresh_home()
+    previous = home.status_label.text()
+    assert "No tracks" in previous
+    monkeypatch.setattr(window, "_defer_startup_work", True)
+    monkeypatch.setattr(window, "_when_constructed", lambda *_: None)
+    window.shell.refresh_home()
+    assert "Updating" in home.status_label.text()
+    assert home._first_steps.isHidden()
+    assert "Updating" in home._figures._cards["library"].accessibleName()
+    window.shell._home_wanted = False  # the queued read starts
+    window.shell._on_home_read_failed("library", "busy")
+    assert "Updating" not in home.status_label.text()
+    assert "Updating" not in home._figures._cards["library"].accessibleName()
+    monkeypatch.setattr(window, "_defer_startup_work", False)
+    window.shell.refresh_home()
+    assert home.status_label.text() == previous
+    assert not home._first_steps.isHidden()
 
 
 def _counts(**values: int) -> PipelineCounts:
@@ -225,7 +249,7 @@ def test_home_in_an_empty_library(qtbot: Any, tmp_path: Path, monkeypatch: Any) 
     # 0.8.6: the library health panel says plainly that there is no snapshot yet.
     panel = window.findChild(QFrame, "homeHealthPanel")
     assert panel is not None
-    assert "first statistics snapshot" in panel.findChild(QLabel, "homeHealthNote").text()
+    assert "saved its first statistics" in panel.findChild(QLabel, "homeHealthNote").text()
     # Read-only: the only amber (write) control Home may show is Undo, and there is none.
     assert not [
         widget for widget in home.findChildren(QPushButton) if widget.property("kind") == "write"
@@ -234,25 +258,25 @@ def test_home_in_an_empty_library(qtbot: Any, tmp_path: Path, monkeypatch: Any) 
     button.click()
 
     assert chosen == [True]
-    assert window.current_workspace() == Workspace.LIBRARY
+    assert window.current_workspace() == Workspace.HOME
 
 
 @pytest.mark.parametrize(
     ("counts", "action", "title", "button"),
     [
         (_counts(), "add_folder", "Add your music folder", "Add folder"),
-        (_counts(scope_items=1), "scan", "Scan your library", "Scan"),
+        (_counts(scope_items=1), "scan", "Scan your library", "Scan now"),
         (
             _counts(indexed=10, not_fingerprinted=4),
-            "filter_not_fingerprinted",
-            "Fingerprint 4 tracks",
-            "Show tracks to fingerprint",
+            "process",
+            "Find out what my songs are",
+            "Identify 10 songs",
         ),
         (
             _counts(indexed=10, ready_to_identify=1),
-            "filter_ready_to_identify",
-            "Identify 1 track",
-            "Show tracks to identify",
+            "process",
+            "Find out what my songs are",
+            "Identify 10 songs",
         ),
         (
             _counts(indexed=10, awaiting_review=14),
@@ -267,7 +291,7 @@ def test_home_in_an_empty_library(qtbot: Any, tmp_path: Path, monkeypatch: Any) 
             "Open approvals",
         ),
         (_counts(indexed=10, applied=2), "open_applied", "2 files written", "View applied files"),
-        (_counts(indexed=10), "scan", "Your library is up to date", "Scan for changes"),
+        (_counts(indexed=10), "scan", "No proposals waiting", "Scan for changes"),
     ],
 )
 def test_the_next_step_follows_the_pipeline_rule(
@@ -318,6 +342,10 @@ def test_home_opens_the_write_in_activity_for_undo_through_confirmation(
     _accept_confirmations(monkeypatch, confirmations)
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
+    # Home fits the recent activity rows into the visible height.
+    window.resize(1500, 1100)
+    window.show()
+    original = seeded.source_path.read_bytes()
     _select_and_approve(window)
     window.findChild(QPushButton, "applySelectedChangesButton").click()
     qtbot.waitUntil(
@@ -353,7 +381,9 @@ def test_home_opens_the_write_in_activity_for_undo_through_confirmation(
 
     monkeypatch.setattr(QMessageBox, "question", decline_on_home)
     home_undo.click()
-    assert asked_on_home == ["Undo managed tag/path change"]
+    # The click reads the latest change off the window's thread, then asks.
+    qtbot.waitUntil(lambda: bool(asked_on_home), timeout=_WAIT_MS)
+    assert asked_on_home == ["Undo this Review change"]
     assert seeded.source_path.read_bytes() == applied
     row.findChild(QPushButton, "homeChangeViewButton").click()
     activity = window.activity_workspace
@@ -374,19 +404,37 @@ def test_home_opens_the_write_in_activity_for_undo_through_confirmation(
 
     monkeypatch.setattr(QMessageBox, "question", decline)
     undo.click()
-    assert asked and asked[0][0] == "Undo managed tag/path change"
+    qtbot.waitUntil(lambda: bool(asked), timeout=_WAIT_MS)
+    assert [title for title, _text in asked] == ["Undo this Review change"]
     assert seeded.source_path.read_bytes() == applied
 
-    # Confirmed: the same Undo path restores the backup, and Home shows both changes.
+    # Confirmed: the same Undo path restores the backup. Activity now groups the
+    # restoration with the original write, and Home shows that same entry.
     _accept_confirmations(monkeypatch, confirmations)
+    prior_questions = len(confirmations)
     undo.click()
-    qtbot.waitUntil(lambda: window._file_mutation_thread is None, timeout=_WAIT_MS)
+    qtbot.waitUntil(lambda: len(confirmations) > prior_questions, timeout=_WAIT_MS)
+    assert len(confirmations) == prior_questions + 1
+    qtbot.waitUntil(
+        lambda: (
+            window._file_mutation_thread is None
+            and not window.activity_controller._undo_runner.busy
+        ),
+        timeout=_WAIT_MS,
+    )
+    assert seeded.source_path.read_bytes() == original
     window.navigation.setCurrentRow(Workspace.HOME)
-    qtbot.waitUntil(lambda: len(home.change_rows()) == 2, timeout=_WAIT_MS)
-    titles = [row.findChild(QLabel, "homeChangeTitle").text() for row in home.change_rows()]
-    assert titles == ["Restored 1 track", "Wrote 1 track"]
-    assert home.change_rows()[1].findChild(QLabel, "homeChangeState").text() == "Undone"
-    assert home.change_rows()[1].findChild(QPushButton, "homeUndoButton") is None
+    qtbot.waitUntil(
+        lambda: any(row.entry.outcome == "undone" for row in home.change_rows()),
+        timeout=_WAIT_MS,
+    )
+    (restored,) = home.change_rows()
+    assert restored.entry.operation_ids == change.operation_ids
+    ((journal, undo_id),) = restored.entry.related_steps
+    assert journal == "file" and undo_id and undo_id not in change.operation_ids
+    assert restored.findChild(QLabel, "homeChangeTitle").text() == "Wrote 1 track"
+    assert restored.findChild(QLabel, "homeChangeState").text() == "Undone"
+    assert restored.findChild(QPushButton, "homeUndoButton") is None
     assert window.toast_host.toasts[-1].message.title == "Restored 1 track."
 
 
@@ -684,29 +732,31 @@ def test_the_window_focuses_the_newest_message_with_its_shortcut(
     assert window.focusWidget() is toast.dismiss_button
 
 
+@pytest.mark.parametrize("stay_on_page", [True, False])
 def test_a_duplicate_removal_finishes_with_a_message_instead_of_a_dialog(
-    qtbot: Any, tmp_path: Path, monkeypatch: Any
+    qtbot: Any, tmp_path: Path, monkeypatch: Any, stay_on_page: bool
 ) -> None:
     window = _window(qtbot, tmp_path)
     dialogs: list[str] = []
     monkeypatch.setattr(QMessageBox, "information", lambda _p, title, *_a: dialogs.append(title))
-    from beatneat.application.duplicate_recycle import DuplicateRecycleReceipt
+    from beatneat.ui.look_alikes_controller import Removed
 
-    receipt = DuplicateRecycleReceipt(
-        path=tmp_path / "copy.mp3",
-        size_bytes=10,
-        remaining_group_members=1,
-        destination="managed_recovery",
-        recovery_path=tmp_path / "recovery" / "copy.mp3",
-    )
-    build_page(window, Workspace.DUPLICATES)
-    window.look_alikes_controller._duplicate_recycle_action = "remove"
-    window.look_alikes_controller._on_duplicate_recycle_finished(receipt)
+    controller = window.look_alikes_controller
+    controller.open_tool()
+    if not stay_on_page:
+        window.navigation.setCurrentRow(Workspace.HOME)
+    controller._on_auto_deduplicate_finished(Removed({tmp_path / "copy.mp3": "1" * 32}))
 
     assert dialogs == []
+    if stay_on_page:
+        assert not window.toast_host.toasts
+        assert "the recovery folder" in controller.page.outcome.message_label.text()
+        assert controller._undoable == {"1" * 32: tmp_path / "copy.mp3"}
+        return
     message = window.toast_host.toasts[-1]
-    assert message.message.title == "Removed 1 duplicate copy."
+    assert message.message.title == "1 copy removed"
     assert "the recovery folder" in message.message.detail
+    assert message.message.detail == controller.page.outcome.message_label.text()
     assert message.undo_button is not None  # a managed removal can be restored
 
 

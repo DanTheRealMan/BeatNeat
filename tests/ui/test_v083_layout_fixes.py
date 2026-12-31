@@ -15,9 +15,11 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QToolButton,
@@ -185,6 +187,18 @@ def test_library_actions_keep_their_width_and_the_rest_move_to_more(
     assert all(not widget.isVisible() and not widget.isHidden() for widget in bar.overflowed)
 
 
+def _listed(menu: QMenu) -> dict[str, QAction]:
+    """The menu's actions by name, with those of its groups (0.9.10)."""
+    found: dict[str, QAction] = {}
+    for action in menu.actions():
+        group = action.menu()
+        if group is not None:
+            found |= _listed(group)
+        elif not action.isSeparator():
+            found[action.objectName()] = action
+    return found
+
+
 def test_the_more_menu_mirrors_and_clicks_the_hidden_buttons(
     window: MainWindow, qtbot: Any
 ) -> None:
@@ -192,11 +206,7 @@ def test_the_more_menu_mirrors_and_clicks_the_hidden_buttons(
     _settle(qtbot)
     bar = _bar(window)
     bar.more_menu.aboutToShow.emit()
-    actions = {
-        action.objectName(): action
-        for action in bar.more_menu.actions()
-        if not action.isSeparator()
-    }
+    actions = _listed(bar.more_menu)
 
     export = window.findChild(QPushButton, "exportLibraryButton")
     assert export is not None
@@ -224,13 +234,13 @@ def test_a_button_hidden_by_state_stays_hidden_and_is_not_listed(
     _settle(qtbot)
     assert setup.isHidden()
     bar.more_menu.aboutToShow.emit()
-    assert "openPlexSetupButtonMenuAction" not in {a.objectName() for a in bar.more_menu.actions()}
+    assert "openPlexSetupButtonMenuAction" not in _listed(bar.more_menu)
 
     setup.setVisible(True)
     _settle(qtbot)
     assert not setup.isHidden()
     bar.more_menu.aboutToShow.emit()
-    assert "openPlexSetupButtonMenuAction" in {a.objectName() for a in bar.more_menu.actions()}
+    assert "openPlexSetupButtonMenuAction" in _listed(bar.more_menu)
 
 
 def test_the_bar_shows_everything_when_it_has_room(qtbot: Any) -> None:

@@ -35,7 +35,7 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
 import shiboken6
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QAbstractButton, QAbstractItemView, QWidget
 
@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from beatneat.application.activity_feed import ActivityEntry
     from beatneat.ui.activity_workspace import ActivityRow
     from beatneat.ui.duplicates_workspace import CopyCard
+    from beatneat.ui.look_alikes_cards import CopyPanel
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.tool_model import ToolRow
     from beatneat.ui.tool_run import ToolRunPage
@@ -98,6 +99,14 @@ UNDO = TrackGroup.UNDO
 def _menu_action(count: int, one: Message, many: Message) -> str:
     """One selection has a shorter command with no printed count."""
     return one() if count == 1 else many(n=count)
+
+
+def _is_a_file(adapter: object, row: ToolRow) -> bool:
+    """Whether a row's key is the path of its file. A folder without a song has a row too."""
+
+    return (
+        bool(getattr(adapter, "rows_are_files", False)) and bool(row.key) and row.answer != "absent"
+    )
 
 
 class TrackMenuController(WindowController):
@@ -158,9 +167,6 @@ class TrackMenuController(WindowController):
         if duplicates is not None and "duplicateGroups" not in self.installers:
             self._install("duplicateGroups", duplicates.group_list, self.duplicate_group_menu)
             duplicates.comparison.card_menu_hook = self.attach_copy_card
-        look_alikes = getattr(duplicates, "look_alikes", None)
-        if look_alikes is not None and "lookAlikes" not in self.installers:
-            self._install("lookAlikes", look_alikes.duplicate_member_table, self.look_alikes_menu)
         tools = getattr(window, "tools_workspace", None)
         # 0.8.34 (part SB): the five-step page is built when the first tool opens; its menu is
         # attached then (Tools calls ``install`` again).
@@ -392,6 +398,7 @@ class TrackMenuController(WindowController):
                     text=words.LIBRARY_MENU_RESUME(label=label, counts=counts),
                     # The window writes nothing itself: the automation server runs the job.
                     trigger=partial(runs.offer_job, job),
+                    requires_selection=False,
                     tooltip=(words.LIBRARY_CONTINUE_TIP()),
                 )
             )
@@ -401,6 +408,7 @@ class TrackMenuController(WindowController):
                     group=IDENTIFY,
                     text=words.LIBRARY_MENU_CANCEL(label=label, counts=counts),
                     trigger=partial(self._cancel_paused_server_job, job),
+                    requires_selection=False,
                     tooltip=(words.LIBRARY_CANCEL_SERVER_TIP()),
                 )
             )
@@ -481,6 +489,7 @@ class TrackMenuController(WindowController):
             key="stop",
             group=PLAY,
             text=words.LIBRARY_STOP(),
+            requires_selection=False,
         )
 
     def open_folder_item(self, paths: Sequence[Path]) -> TrackMenuItem:
@@ -508,7 +517,7 @@ class TrackMenuController(WindowController):
         )
 
     def show_in_library_item(self, paths: Sequence[Path], *, source: str) -> TrackMenuItem:
-        chosen = tuple(paths[:MAX_SHOWN_TRACKS])
+        chosen = tuple(paths)
         label = (
             PureWindowsPath(str(chosen[0])).name
             if len(chosen) == 1
@@ -526,12 +535,7 @@ class TrackMenuController(WindowController):
                 len(paths), words.LIBRARY_MENU_LIBRARY, words.LIBRARY_MANY_MENU_LIBRARY
             ),
             trigger=show,
-            tooltip=words.LIBRARY_MENU_LIBRARY_TIP()
-            + (
-                " " + words.LIBRARY_MENU_LIMIT(max=MAX_SHOWN_TRACKS)
-                if len(paths) > MAX_SHOWN_TRACKS
-                else ""
-            ),
+            tooltip=words.LIBRARY_MENU_LIBRARY_TIP(),
         )
 
     def show_in_review_item(self, paths: Sequence[Path]) -> TrackMenuItem:
@@ -586,6 +590,73 @@ class TrackMenuController(WindowController):
             tooltip=words.LIBRARY_COPY_PATHS_TIP(),
         )
 
+    def _song_tools(
+        self,
+        paths: Sequence[Path],
+        *,
+        albums: Sequence[Any] = (),
+        mirrors: Sequence[TrackMenuItem] = (),
+    ) -> TrackMenuItem:
+        from beatneat.ui.selection_tools import SONG_TOOLS
+        from beatneat.ui.tool_catalog import TOOL_GROUPS
+        from beatneat.ui.tool_words import tool_name
+
+        selected = tuple(paths)
+        entries = tuple(albums)
+        count = sum(entry.tracks for entry in entries) if entries else len(selected)
+
+        def launch(key: str) -> None:
+            def opened(files: tuple[Path, ...]) -> None:
+                if files and len(files) == count:
+                    self._window.tools_wiring.open_for_files(key, files)
+                else:
+                    self._status(words.LIBRARY_MENU_SOME())
+
+            if entries:
+                self._window.albums_controller.read_paths(entries, "tool", opened=opened)
+            else:
+                opened(selected)
+
+        aliases = {
+            "plex_sync": "sync_plex",
+            "integrity": "audit",
+            "cover_only": "write_cover",
+            "plex_sidecars": "plex_music_sidecars",
+        }
+        by_key = {item.key: item for item in mirrors}
+        children: list[TrackMenuItem] = []
+        for group in TOOL_GROUPS:
+            section = tool_name(group.key, group.name)
+            for tool in group.tools:
+                key = tool.key
+                if key not in SONG_TOOLS:
+                    continue
+                if not count and key == "plex_playlists":
+                    # The list's own action can import its filter without selected songs.
+                    continue
+                action = aliases.get(key, key)
+                item = by_key.get(action) or TrackMenuItem(action, PLAY, "", partial(launch, key))
+                if key == "plex_sidecars" and count != 1:
+                    item = replace(item, enabled=False, tooltip=words.LIBRARY_MENU_ONE())
+                children.append(
+                    replace(
+                        item,
+                        tool_key=key,
+                        text=tool_name(key, tool.name),
+                        section=section,
+                        trigger=partial(launch, key),
+                    )
+                )
+                section = ""
+        return TrackMenuItem(
+            "open_in_tool",
+            PLAY,
+            words.LIBRARY_OPEN_IN_TOOL(),
+            lambda: None,
+            children=tuple(children),
+            enabled=bool(count),
+        )
+
     def path_items(
         self, paths: Sequence[Path], *, source: str, surface: str = "library"
     ) -> list[TrackMenuItem | None]:
@@ -600,6 +671,7 @@ class TrackMenuController(WindowController):
             self.show_in_review_item(paths),
             self.show_in_albums_item(paths),
             self.copy_paths_item(paths),
+            self._song_tools(paths),
         ]
 
     def show_in_activity_item(self, paths: Sequence[Path]) -> TrackMenuItem:
@@ -934,7 +1006,34 @@ class TrackMenuController(WindowController):
             self.last_cover_undo_item(paths),
             self.show_in_activity_item(paths),
         ]
-        return TrackMenuSpec("library", count, items)
+        present = [item for item in items if item is not None]
+        tools = self._song_tools(paths, mirrors=present)
+        moved = {item.key for item in tools.children}
+        common = {"identify", "edit_tags", "rename", "recycle", "local_lyrics", "release_fill"}
+        first = [
+            item
+            for item in present
+            if item.key not in moved
+            and (
+                item.group in {PLAY, UNDO}
+                or item.key in common
+                or (not count and item.key == "plex_playlists")
+            )
+        ]
+        rest = tuple(item for item in present if item.key not in moved and item not in first)
+        first.append(tools)
+        if rest:
+            first.append(
+                TrackMenuItem(
+                    "more",
+                    TAGS,
+                    words.LIBRARY_MORE(),
+                    lambda: None,
+                    children=rest,
+                    requires_selection=all(child.requires_selection for child in rest),
+                )
+            )
+        return TrackMenuSpec("library", count, first)
 
     def _missing_albums_item(self, artist: str, origin: Workspace) -> TrackMenuItem | None:
         """0.8.61: Missing albums for the selection's artist (read-only; Tools runs it). None for
@@ -1000,19 +1099,19 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="plex_playlists",
             group=PLEX,
-            text=words.LIBRARY_PLAYLISTS(),
+            text=words.LIBRARY_PLAYLISTS_BLOCKED(action=words.LIBRARY_PLAYLISTS(), reason=blocker)
+            if blocker
+            else words.LIBRARY_PLAYLISTS(),
             tooltip=(
                 blocker
                 or (
-                    words.LIBRARY_PLAYLIST_LIMIT()
-                    if len(selected) > 500
-                    else words.LIBRARY_PLAYLIST_NEW()
+                    words.LIBRARY_PLAYLIST_NEW()
                     if selected
                     else words.LIBRARY_PLAYLIST_RULES(source=source)
                 )
             ),
             trigger=trigger,
-            enabled=blocker is None and len(selected) <= 500,
+            enabled=blocker is None,
             changes="records",
             writer_blocker=self.server_change_blocker,
             requires_selection=False,
@@ -1104,6 +1203,7 @@ class TrackMenuController(WindowController):
                 window.review_workspace.inspector_toggle_button,
                 key="toggle_evidence",
                 group=PLAY,
+                requires_selection=False,
             ),
             *self._review_evidence_items(),
             mirror(
@@ -1343,6 +1443,7 @@ class TrackMenuController(WindowController):
             self.last_cover_undo_item(paths),
             self.show_in_activity_item(paths),
         ]
+        items.append(self._song_tools(paths))
         return TrackMenuSpec("review", count, items)
 
     def _review_rename_item(self, paths: tuple[Path, ...]) -> TrackMenuItem | None:
@@ -1484,6 +1585,7 @@ class TrackMenuController(WindowController):
             mirror(view.recycle_button, key="recycle", group=FILES, changes="files"),
             mirror(view.sync_plex_button, key="sync_plex", group=PLEX, changes="records"),
         ]
+        items.append(self._song_tools((), albums=entries))
         return TrackMenuSpec("albums", count, items)
 
     def album_details_menu(self) -> TrackMenuSpec | None:
@@ -1520,16 +1622,15 @@ class TrackMenuController(WindowController):
             ),
             mirror(more.get("sync_plex"), key="sync_plex", group=PLEX, changes="records"),
         ]
+        items.append(self._song_tools((), albums=entries[:1]))
         return TrackMenuSpec("albumDetails", 1, items)
-
-    def _album_paths(self, entries: Sequence[Any]) -> tuple[Path, ...]:
-        return tuple(self._window.albums_controller._paths(list(entries), MAX_SHOWN_TRACKS))
 
     def _album_folder_item(self, entries: Sequence[Any]) -> TrackMenuItem:
         def open_folder() -> None:
-            paths = self._album_paths(entries[:1])
-            if paths:
-                self.open_folder_item(paths[:1]).trigger()
+            def opened(name: str, _n: int) -> None:
+                self.open_folder_item((Path(name),)).trigger()
+
+            self._window.albums_controller.read_paths(entries[:1], "open_folder", opened)
 
         return TrackMenuItem(
             key="open_folder",
@@ -1544,9 +1645,13 @@ class TrackMenuController(WindowController):
         tracks = sum(int(getattr(entry, "tracks", 0)) for entry in entries)
 
         def copy() -> None:
-            paths = self._album_paths(entries)
-            if paths:
-                self.copy_paths_item(paths).trigger()
+            def copied(text: str, count: int) -> None:
+                QGuiApplication.clipboard().setText(text)
+                self._status(
+                    words.LIBRARY_COPIED() if count == 1 else words.LIBRARY_MENU_COPIED(n=count)
+                )
+
+            self._window.albums_controller.read_paths(entries, "copy", copied)
 
         return TrackMenuItem(
             key="copy_path",
@@ -1580,6 +1685,7 @@ class TrackMenuController(WindowController):
             mirror(comparison.byte_check_button, key="byte_check", group=FILES),
             mirror(comparison.remove_button, key="remove_copies", group=FILES, changes="files"),
         ]
+        items.append(self._song_tools(paths))
         return TrackMenuSpec("duplicateGroups", len(paths), items)
 
     def _keep_items(self, actions: Sequence[Any]) -> list[TrackMenuItem | None]:
@@ -1626,54 +1732,49 @@ class TrackMenuController(WindowController):
                 ),
                 mirror(comparison.remove_button, key="remove_copies", group=FILES, changes="files"),
             ]
+            items.append(self._song_tools([path]))
             return TrackMenuSpec("duplicateCopy", 1, items)
 
         install_track_menu(
             card, provider, blocker=self.change_blocker, status=self._status, ask=self._ask
         )
 
-    def look_alikes_menu(self) -> TrackMenuSpec | None:
-        controller = self._window.duplicates_workspace.look_alikes
-        table = controller.duplicate_member_table
-        model = controller.duplicate_member_model
-        paths: list[Path] = []
-        for index in sorted(table.selectionModel().selectedRows(), key=lambda value: value.row()):
-            item = model.item(index.row(), 0)
-            value = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-            if isinstance(value, str) and value:
-                paths.append(Path(value))
-        if not paths:
-            return None
-        items: list[TrackMenuItem | None] = [
-            mirror(
-                controller.play_duplicate_member_button,
-                key="play",
-                group=PLAY,
-                text=words.LIBRARY_PLAY(),
-            ),
-            mirror(
-                controller.stop_duplicate_playback_button,
-                key="stop",
-                group=PLAY,
-                text=words.LIBRARY_STOP(),
-            ),
-            self.open_folder_item(paths),
-            self.show_in_library_item(paths, source="Duplicates"),
-            self.copy_paths_item(paths),
-            mirror(
-                controller.recycle_duplicate_member_button,
-                key="recycle",
-                group=FILES,
-                changes="files",
-            ),
-            mirror(
-                controller.undo_duplicate_recovery_button,
-                key="undo_removal",
-                group=UNDO,
-                changes="files",
-            ),
-        ]
-        return TrackMenuSpec("lookAlikes", len(paths), items)
+    def attach_look_alike_copy(self, card: CopyPanel) -> None:
+        """One copy of Fingerprint look-alikes: play it, show it, keep it or mark it to remove."""
+
+        def provider() -> TrackMenuSpec | None:
+            page = self._window.look_alikes_controller.page
+            if page is None or not shiboken6.isValid(card):
+                return None
+            keep, remove = card.choice.button("keep"), card.choice.button("remove")
+            marked = remove is not None and remove.isChecked()
+            paths = [card.path]
+            items: list[TrackMenuItem | None] = [
+                mirror(card.play_button, key="play", group=PLAY, text=words.LIBRARY_PLAY_COPY()),
+                self.spectrogram_item(paths),
+                self.stop_item(),
+                self.open_folder_item(paths),
+                self.show_in_library_item(paths, source="Tools"),
+                self.copy_paths_item(paths),
+                None
+                if card.choice.isHidden()
+                else mirror(
+                    keep if marked else remove,
+                    key="mark_remove",
+                    group=FILES,
+                    text=words.LIBRARY_KEEP_COPY() if marked else words.LIBRARY_MARK_COPY(),
+                ),
+                mirror(page.bar.apply_button, key="remove_copies", group=FILES, changes="files"),
+                None
+                if page.bar.done.isHidden()
+                else mirror(page.bar.undo_button, key="undo_removal", group=UNDO, changes="files"),
+            ]
+            items.append(self._song_tools(paths))
+            return TrackMenuSpec("lookAlikes", 1, items)
+
+        install_track_menu(
+            card, provider, blocker=self.change_blocker, status=self._status, ask=self._ask
+        )
 
     # -- a tool's results ----------------------------------------------------------------------
 
@@ -1702,7 +1803,7 @@ class TrackMenuController(WindowController):
             paths = tuple(row_paths(row)) if callable(row_paths) else ()
             if paths:
                 items.extend(self.path_items(list(paths), source="Tools"))
-            elif getattr(adapter, "rows_are_files", False) and row.key:
+            elif _is_a_file(adapter, row):
                 items.extend(self.path_items([Path(row.key)], source="Tools"))
             for position, value in enumerate(row.choices):
                 items.append(
@@ -1727,8 +1828,7 @@ class TrackMenuController(WindowController):
             if callable(row_paths):
                 paths = tuple(row_paths(row))
             else:
-                rows_are_files = bool(getattr(page.adapter, "rows_are_files", False))
-                paths = (Path(row.key),) if rows_are_files and row.key else ()
+                paths = (Path(row.key),) if _is_a_file(page.adapter, row) else ()
             if not paths:
                 return []
             offered = [self.show_in_library_item(paths, source="Tools")]

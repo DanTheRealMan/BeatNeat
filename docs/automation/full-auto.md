@@ -22,6 +22,24 @@ Full Auto never adds a conductor, an orchestra or soloists. Use a separate
 [Fill preview](tags-names-and-identifiers.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 for earlier approvals. It checks the exact recording and needs a new confirmation.
 
+## Large selections
+
+Choose a recovery folder. Both backup settings work with the entire selection.
+The preview checks space for temporary copies, retained originals and approved covers.
+Check companion moves and any increase in recovery limits before confirming the run.
+Activity offers one Undo for completed writes. Conversions have separate receipts.
+A paused run asks again about the remaining files.
+
+## Results and Undo
+
+For each local execution, `song_results` counts `written`, `unchanged`, `left_out` and `failed`.
+A file can have a successful write and a note about its unchanged name in `path_kept`.
+The preview's `keep_album_paths` lists protected names, including local playlist references.
+Use `review.bulk_undo` with the Full Auto workflow's `operation_id` from Activity to undo
+the recorded file, rename and artwork transactions newest first. Inspect `left_out` on a
+partial result. Individual item and album Undo remain available. Separate executions
+and conversions have separate receipts.
+
 ## Jellyfin and Emby history
 
 `library.full_auto.preview` includes [the per-server counts](review-and-apply.md#jellyfin-and-emby-warnings)
@@ -865,7 +883,9 @@ cover (see [business logic](../business-logic/artwork-and-covers.md#reviewer-alb
   and with nothing else to write the item is `manual_release_review` with `recovery_classification`
   `{"reason": "file_much_longer_than_recording"}` (Lou Rawls "World of Trouble", 441.6 s, for the
   191.5 s take on *Black and Blue*). A saved automatic approval of such a proposal is replayed with
-  its release kept. Shorter files (edits) and files up to half again as long are unchanged.
+  its release kept. Since 0.9.10 a length that Review warns about holds the whole song instead
+  (`manual_release_review`, for a file that is longer or shorter than the recording): Full Auto
+  writes nothing until a person approves it. That includes many radio edits and longer album versions.
 - `library.process`, `library.deep_research` and Full Auto's research: a proposal the file is that
   much longer than does not carry *identity from the edit's own recording v1*. The recordings the
   file's fingerprint names that research did not open are read (at most 12; cached or already read
@@ -1132,25 +1152,31 @@ execute reports. Submitted as an operation run, the plan stops between tracks.
 
 **Planned batches.** Three operation pairs take any number of files and plan their own batches:
 
-- `library.duplicates.remove.batches.preview` (2-100,000 `paths`): the named files' look-alike
+- `library.duplicates.remove.batches.preview` (two or more `paths`): the named files' look-alike
   clusters (database facts only) and every track of each whole album they touch (read from the
   database: the split-expansion loop in one step, `added_album_files`) form components that are
   never split, packed under `duplicates_batch_max_groups` and `duplicates_batch_max_files`; each
   batch is previewed now (`library.duplicates.remove.preview`; a batch that finds more groups than
   planned is halved along its components) and its `confirmation_id` bound into the plan's.
-- `library.full_auto.batches.preview` (1-100,000 `paths`, the naming override and
+- `library.full_auto.batches.preview` (one or more `paths`, the naming override and
   `artwork_choices`): the tracks of one album (folder and album tag; album artist and album tag
   when the album artist is not Various Artists) and the copies of one recording (one stored
   fingerprint: one identity decision) are one component; batches of `full_auto_batch_size`
   (default 128; an album of up to 256 tracks gets a batch of its own, a larger one is refused
   `component_too_large`); each batch's `library.full_auto.preview` binds its sources and settings.
-- `library.recovery.restore.preview` (1-256 `run_ids`, and/or 1-100,000 `operation_ids`): every
+- `library.recovery.restore.preview` (`run_ids`, `operation_ids` or both): every
   completed removal of the runs (a duplicates removal's `run_id`, a planned removal's
   `batch_run_id`, a Library Delete's `run_id`) or the named removals (with
   `recovery_restore_whole_albums`, the other removals of the same album in the same run:
   `album_companion_count`); each is restorable, `already_restored`, `recycle_bin`, `folder_art` or
   refused (`target_occupied`, `recovery_missing`, `recovery_changed`); restorable ones are batched
-  by folder (`recovery_restore_batch_size`).
+  by folder (`recovery_restore_batch_size`). A refused one keeps no other one back.
+  `recovery_away` on a `recovery_missing` item means that the recovery folder can't be reached now.
+  `playlists_left` names the playlists that stay as they are, as in
+  [the restore of duplicates](duplicates.md#duplicate-copies-0761).
+  `playlists_waiting` (`path`, `code`, `message`) names playlists that can't be opened now
+  (`playlist_busy`, `playlist_folder_away`, `playlist_unfinished`). Then nothing is restorable and
+  there is no `confirmation_id`. It is not kept as a refusal: preview again later.
 
 The executes take the preview's `batches` back with the plan's `confirmation_id` (the plan digest
 proves they are the previewed batches, in any order of their paths) and run them one after another
@@ -1162,6 +1188,44 @@ restore re-plans before it starts (any change: preview again), restores each rem
 verified `duplicates.restore` path, undoes each metadata carry whose copies are all back
 (`undo_metadata_carry`) and re-synchronizes the restored files with Plex in paced batches
 (`synchronize_plex`, default `recovery_restore_plex_sync`).
+
+**Undo of a restore.** The result's `undo` names the `restore_run_id` and says whether an Undo is
+`available`:
+
+1. `library.recovery.restore.undo.preview` (`restore_run_id`; without it, the newest restore that
+   has one) lists the songs that can go back (`undoable`), the ones that stay with a reason
+   (`refused`), the playlist changes and what each kept copy gets back (`gives_back`).
+2. `library.recovery.restore.undo.execute` takes the `restore_run_id` and the `confirmation_id`.
+   A playlist BeatNeat can't change exactly needs the preview's
+   `playlist_exception_confirmation_id` too.
+
+Songs that share a rating or a tag write go back together or stay together. The songs move to the
+managed recovery folder; the result's `operation_ids` (songs and companion files) restore them
+again. A confirmation works once. Restores made before 0.9.10 have no Undo and are refused.
+
+The result's `status`:
+
+| `status` | Meaning |
+|---|---|
+| `completed` | Every song of the plan moved |
+| `partial` | Some moved; `failed` names the ones that stayed |
+| `failed` | None moved, and the kept copies are as they were |
+| `stopped` | A Stop between songs or while the files were read; `remaining_count` are left |
+
+`unfinished` (`unfinished_count`) lists songs that left the Library without a finished record, each
+with its `recovery_path`:
+
+- The next start of BeatNeat finishes them, or of its server when the server does the writing. The
+  kept copy keeps what it got.
+- The Undo stops there (`remaining_count` songs wait). Preview it again after the restart.
+- A finished song is then refused as `already_undone`. The message names each playlist that
+  another program saved in the meantime; BeatNeat leaves it as it is.
+- A song still refused as `move_unfinished` names its recovery copy.
+
+`gives_back.ratings[].since_restore` names the rating, plays and Plex tags a song got after the
+restore. They go to the kept copy with the rest. When they can't, `duplicate_copies_carry_user_data`
+decides: `carry_or_refuse` refuses the song (`plex_data_stays`, or `plex_not_checked` when Plex
+doesn't answer); `carry_best_effort` leaves them behind and names them in `notes`.
 
 ```powershell
 uv run beatneat automation call library.duplicates.remove.batches.preview --input-file named.json
@@ -1295,7 +1359,7 @@ works](../business-logic/tags-and-names-a-write-produces.md#write-path-0797a):
 | `review.approve`, `review.approve_values` | `approval_conflict` (`previous_decision_id`, `seconds_apart`, `previous`, `current`, `note`) when another approval of the file with other values was recorded within `approval_conflict_seconds` |
 | `library.approved_contradictions.audit` | `superseded_approvals` (`path`, `written_decision_id`, `later_decision_id`, `seconds_apart`, `written`, `later`) and `superseded_approval_count`; `linked_recording_ids` (`recording_ids`, `paths`, `basis`); a pair's `identity` may carry `window_class` (`fingerprint_window_compare`) |
 | `library.stale_frames.rewrite.execute` | `skipped` entries add `other_change` (`field`, `current`, `written`, `rule`); the reason names the values (`other_change: album_artist ('The Go-Go's' -> 'Go-Go's')`) |
-| `library.title_repeats.audit` (read-only) | `paths` (1-1,000) or `limit` (1-1,000 albums) / `offset`: `albums` (`folder`, `album`, `album_artist`, `repeated`: `title`, `tracks` with `path`, `title`, `disc`, `track`, `proposed_title`), `count`, `albums_total`, `next_offset`, `title_repeat_suffix`, `tranche_items`, `tranche_item_count`, `setting` (`title_repeat_suffix`) and `rule` (`Repeated titles`) |
+| `library.title_repeats.audit` (read-only) | `paths` or `limit` (1-1,000 albums) / `offset`: `albums` (`folder`, `album`, `album_artist`, `repeated`: `title`, `tracks` with `path`, `title`, `disc`, `track`, `proposed_title`), `count`, `albums_total`, `next_offset`, `title_repeat_suffix`, `tranche_items`, `tranche_item_count`, `setting` (`title_repeat_suffix`) and `rule` (`Repeated titles`) |
 | `library.fingerprint.missing` | `deferred_stale` (the rows `library.deep_research.deferred` lists for a stale or missing fingerprint; no `paths`) and `va_first` (Various Artists rows first); the result adds `deferred_stale`, `va_first`, `decode_fallback`; after a complete `deferred_stale` run `next_step` names `library.deep_research` with `paths` and `complete_deferred` |
 | `library.fingerprint` and every fingerprinting path | A file fpcalc cannot read to its end (an error, or a fingerprint under 80 % of min(length, 120 s)) is fingerprinted from ffmpeg's error-tolerant decode (`fingerprint_decode_fallback`) |
 | Deep Research | Research version `41-recording-signals-0797`: the near match of Soundtrack mix close to the album version (`album_choice_near_match_mix`) must be another mix of the same take by the 15-second windows; a stereo file whose lead predates `stereo_era_first_year` carries the stereo re-recording marker (an identity hold under `hold`, reason `stereo_rerecording`); a Wikidata film or TV entity linked as the album dates nothing |

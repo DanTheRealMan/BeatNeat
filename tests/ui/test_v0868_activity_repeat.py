@@ -277,7 +277,7 @@ def test_a_changed_table_is_built_and_the_others_stay(
     assert built == {"files": 2}
     assert _model(window, "files").item(0, 0).text() == "RECOVERY REQUIRED"
     assert window.history_controller.file_transaction_status.text() == (
-        "Latest 2 managed tag/path transaction events · 1 requires attention"
+        "Latest 2 managed tag/path transaction events · 1 needs attention"
     )
 
 
@@ -362,7 +362,7 @@ def test_one_event_and_multiple_recovery_notices(window: MainWindow, journal: _J
         for n in (1, 2)
     )
     history._render_file_transaction_history(events)
-    assert history.file_transaction_status.text().endswith(" · 2 require attention")
+    assert history.file_transaction_status.text().endswith(" · 2 need attention")
 
 
 def test_one_blocked_reconciliation_and_one_item_needing_review(

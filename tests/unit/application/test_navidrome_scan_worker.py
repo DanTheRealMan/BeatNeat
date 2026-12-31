@@ -529,3 +529,15 @@ def test_retry_after_scan_problem_is_never_early_even_on_a_fractional_second(dat
     scanner.now += 0.99
     assert _run(database, scanner, connection)["reason"] == "scan_error"
     assert read_scan_snapshot(database, SCOPE).next_attempt_at >= scanner.now + 3600
+
+
+def test_manual_scan_stops_after_one_minute_without_proof(database, tmp_path):
+    connection = _connection(tmp_path)
+    _save(database, connection)
+    scanner = _Scanner(_status())
+    notes = []
+    result = _worker(database, scanner, connection).scan(force=True, wait=True, report=notes.append)
+    assert scanner.requests == [()] and scanner.now == 1060
+    assert result["status"] == "waiting" and result["accepted"]
+    assert notes[-1] == "idle"
+    assert read_scan_snapshot(database, SCOPE).problem == "unconfirmed"

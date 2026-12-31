@@ -24,7 +24,6 @@ from beatneat.ui.missing_albums_tool import (
     CHANGE_ARTIST,
     EXPORT_CSV,
     OPEN_PAGE,
-    USE_ARTIST,
     MissingAlbumsTool,
 )
 from beatneat.ui.tool_page_view import on_new_page
@@ -195,12 +194,79 @@ def test_an_artist_with_everything_says_so_and_a_missing_artist_is_asked_for(qtb
     assert page.headline_label.text() == (
         "Nothing missing for Mara Quill in what you chose: Albums, EPs · Official only"
     )
-    assert _chips(page)[0] == "Missing  0" and _listed(page) == []
+    # 0.9.10: no empty list beside that. It starts with the albums you have, checked off.
+    assert _chips(page)[:2] == ["Missing  0", "In your library  1"]
+    assert _listed(page) == [_ALBUMS[1]["title"]]
+    assert page.filter_value("show") == "owned" and page.rows[0].answer == "right"
 
     page, _specs = open_page(qtbot, service := _Service(), MissingAlbumsTool())
+    assert not page.audit_button.isEnabled()
+    assert "Type an artist" in page.note_label.text()
+    page.set_filter_values({"artist": "Mara Quill"})
+    assert page.audit_button.isEnabled() and service.calls == []
+
+
+def test_the_next_artist_starts_with_what_is_missing_again(qtbot: Any) -> None:
+    service = _Service(albums=[_ALBUMS[1]], groups=[_GROUPS[0]])
+    page = _checked(qtbot, service)
+    assert page.filter_value("show") == "owned"
+    service.report = {}
+    page.set_filter_values({"artist": "Juniper Vale"})
     page.audit_button.click()
-    idle(qtbot, page, lambda: "Type an artist" in page.message_label.text())
-    assert service.calls == [] and page.current_step() == PAGE_CHECK
+    idle(qtbot, page, lambda: len(page.rows) == 5)
+    assert page.filter_value("show") == "missing" and len(_listed(page)) == 3
+
+
+def test_a_name_that_musicbrainz_does_not_know_is_listed_with_help(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "beatneat.ui.missing_albums_tool.names_of", lambda _service, _name: (False, ("Mara Quill",))
+    )
+    service = _Service()
+    real = service.missing_albums_report
+
+    def report(**arguments: Any) -> dict[str, Any]:
+        answer = real(**arguments)
+        if arguments["artist"] == "Mara Quil":
+            return {"status": "choose_artist", "artist": answer["artist"], "candidates": []}
+        return answer
+
+    monkeypatch.setattr(service, "missing_albums_report", report)
+    page = _checked(qtbot, service, artist="Mara Quil")
+    assert page.headline_label.text() == "MusicBrainz knows no artist named Mara Quil"
+    [row] = page.rows
+    assert row.cells == ("Mara Quil", "Artist", "", "Not in MusicBrainz")
+    assert _listed(page) == ["Mara Quil"]
+    why = page.adapter.why(row)
+    assert "Your library has: Mara Quill" in why.text
+    [step] = why.steps
+    assert step.text == "Check Mara Quill"
+    assert page._view is not None
+    page._view.go_on(step)
+    idle(qtbot, page, lambda: len(page.rows) == 5)
+    assert service.calls[-1]["artist"] == "Mara Quill"
+
+
+def test_files_out_of_reach_leave_the_question_open(qtbot: Any) -> None:
+    """0.9.10: an album whose drive was away is listed as missing, so the page says how many of
+    the artist's files the check could not see. A file that is gone is only a quiet line."""
+
+    away = {"out_of_reach_count": 2, "gone_count": 1}
+    page = _checked(qtbot, _Service(library=away))
+    assert "2 files could not be reached at the last scan" in page.headline_label.text()
+    assert "3 " in page.headline_label.text() and len(_listed(page)) == 3
+    assert "1 file is no longer there." in page.note_label.text()
+
+    page = _checked(qtbot, _Service(albums=[_ALBUMS[1]], groups=[_GROUPS[0]], library=away))
+    headline = page.headline_label.text()
+    assert "in what you chose" not in headline
+    assert "2 files could not be reached at the last scan" in headline
+
+    quiet = {"out_of_reach_count": 0, "gone_count": 1}
+    page = _checked(qtbot, _Service(albums=[_ALBUMS[1]], groups=[_GROUPS[0]], library=quiet))
+    assert page.headline_label.text().endswith("in what you chose: Albums, EPs · Official only")
+    assert "1 file is no longer there." in page.note_label.text()
 
 
 def test_an_artist_is_chosen_and_can_be_chosen_again(qtbot: Any) -> None:
@@ -220,7 +286,12 @@ def test_an_artist_is_chosen_and_can_be_chosen_again(qtbot: Any) -> None:
     assert not page.busy
 
     # The box may say something else by then: the choice is for the artist that was checked.
-    run_menu_action(qtbot, page, USE_ARTIST)
+    from PySide6.QtWidgets import QPushButton
+
+    use = next(
+        b for b in page.findChildren(QPushButton) if b.text() == "Use this artist" and b.isVisible()
+    )
+    use.click()
     idle(qtbot, page, lambda: len(page.rows) == 5)
     assert service.calls[-1]["artist_id"] == _PRODUCER["musicbrainz_id"]
     assert "Delta Fenwick · producer (your choice)" in page.note_label.text()

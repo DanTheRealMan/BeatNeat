@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ def _page(qtbot: Any, factory: SessionFactory) -> DuplicatesWorkspace:
     def unused(*args: object) -> None:
         pytest.fail("Unexpected duplicate operation")
 
-    page = DuplicatesWorkspace(factory, DuplicatesCallbacks(*([unused] * 8)))
+    page = DuplicatesWorkspace(factory, DuplicatesCallbacks())
     qtbot.addWidget(page)
     return page
 
@@ -90,6 +91,7 @@ def test_copy_evidence_is_display_only(qtbot: Any, factory: SessionFactory, lang
     from tests.ui.test_v0864_duplicates_panes import _two_copies
 
     from beatneat.ui import duplicates_presenter as presentation
+    from beatneat.ui.duplicate_why import decided_words
     from beatneat.ui.duplicates_workspace import GROUP_SORT_ROLE
 
     title = "Keep · your choice {n} <file>"
@@ -104,7 +106,9 @@ def test_copy_evidence_is_display_only(qtbot: Any, factory: SessionFactory, lang
         page.set_groups([item], more=False)
         after = presentation.group_view(item, format_duration=str)
         assert after.title == title and after.proof != before.proof
-        assert after.why != before.why
+        if language == "pseudo":
+            assert after.why != before.why
+        assert [copy.path for copy in after.why.kept] == [copy.path for copy in before.why.kept]
         assert after.copies[0].tag != before.copies[0].tag
         assert after.copies[0].decoded != before.copies[0].decoded
         assert after.copies[0].tags != before.copies[0].tags
@@ -117,7 +121,7 @@ def test_copy_evidence_is_display_only(qtbot: Any, factory: SessionFactory, lang
         )
         for index in (2, 3, 4, 5):
             assert page.group_model.item(0, index).data(GROUP_SORT_ROLE) == sort_data[index - 1]
-        assert page.group_model.item(0, 4).text() == after.why
+        assert page.group_model.item(0, 4).text() == decided_words(item)
         assert "groups" not in presentation.summary_text([item, item])
         assert "video track" not in presentation.video_note_text(5, 1)
         assert "decoder" not in presentation.decoded_summary(
@@ -133,11 +137,12 @@ def test_copy_evidence_is_display_only(qtbot: Any, factory: SessionFactory, lang
 def test_patterns_and_steps_keep_identifiers_and_data(qtbot: Any, language: str) -> None:
     from dataclasses import asdict
 
-    from PySide6.QtWidgets import QLabel
+    from tests.duplicate_group_fixtures import CASES
 
     from beatneat.application.duplicate_patterns import PATTERNS
     from beatneat.ui.duplicate_patterns_view import DuplicatePatternsView
-    from beatneat.ui.duplicate_ranking_view import DuplicateRankingView
+    from beatneat.ui.duplicate_why import why_view
+    from beatneat.ui.duplicate_why_panel import DuplicateWhyPanel
 
     rows = [dict(asdict(p), groups=2000, removable_groups=1000) for p in PATTERNS]
     custom = "label · Keep {n} <custom>"
@@ -151,29 +156,32 @@ def test_patterns_and_steps_keep_identifiers_and_data(qtbot: Any, language: str)
             assert cell.data(Qt.ItemDataRole.UserRole) == p.id
             assert not cell.text().startswith(p.label + "   ")
             assert cell.toolTip() != p.rule
+        assert view.rail.count() == len(rows)
+        view.subset_buttons["kept"].click()
+        view.set_counts(rows, "bitrate", pilot_count=300, stale=False)
         assert view.rail.item(len(rows)).text().startswith(custom)
+        assert not view.remove.isEnabled()
+        view.subset_buttons["kept"].click()
+        view.set_counts(rows, "bitrate", pilot_count=300, stale=False)
         assert view.remove.isEnabled()
         view.subset_buttons["lossless"].click()
         assert view.selected_filters() == ("", ("lossless",))
         assert not view.remove.isEnabled()
         assert "Clear all" not in view.remove.toolTip()
-        ladder = DuplicateRankingView(ladder=True)
-        qtbot.addWidget(ladder)
-        stages = [
-            {
-                "id": "bitrate",
-                "label": "Bit rate",
-                "state": "decides",
-                "values": ["320 kbps", "128 kbps"],
-            },
-            {"id": "novel", "label": custom, "state": "tie", "values": [custom, None]},
-        ]
-        ladder.set_ranking(
-            (), [{"paths": ["C:/kept.mp3", "C:/copy.mp3"], "kept": "C:/kept.mp3", "steps": stages}]
-        )
-        labels = {label.text() for label in ladder.findChildren(QLabel)}
-        assert custom in labels and "Bit rate" not in labels
-        assert "Tie" not in labels and "Decides" not in labels
+        item = CASES["owner"]()
+        found = item["ranking"]["rounds"][-1]
+        found["steps"] = steps = list(found["steps"])
+        # A step of a newer version keeps the name and the values the plan saved.
+        steps.insert(5, dict(id="novel", label=custom, state="tie", out=[], values=[custom] * 3))
+        panel = DuplicateWhyPanel()
+        qtbot.addWidget(panel)
+        panel.show_view(why_view(item))
+        panel.set_steps_open(True)
+        (table,) = (table for table in panel.steps_tables if not table.isHidden())
+        said = table.accessibleDescription()
+        assert custom in said and "128" in said
+        if language == "pseudo":
+            assert "Bit rate" not in said and "Same" not in said and "Decides" not in said
 
 
 @pytest.mark.parametrize("language", ["de", "fr", "es", "pseudo"])
@@ -257,14 +265,22 @@ def test_read_only_restore_errors_and_undo_go_through_the_dialog(
 
 
 def test_all_builtin_duplicate_refusals_have_receiver_local_text() -> None:
+    from scripts.message_catalog import waiting
+
     from beatneat.automation.duplicate_copy_operations import REFUSAL_MESSAGES
-    from beatneat.ui.duplicate_refusals import display_reasons
+    from beatneat.ui.duplicate_refusals import _REASONS, display_reasons, refusal_text
 
     assert dict(display_reasons) == REFUSAL_MESSAGES
+    # A new tool text waits for its drafts until the join; only its release gate fails for it.
+    open_texts = set(waiting())
     for lang in ("de", "fr", "es", "pseudo"):
         with using_catalog(load_catalog(lang)):
             for key, english in REFUSAL_MESSAGES.items():
+                if lang != "pseudo" and _REASONS[key].context in open_texts:
+                    continue
                 assert display_reasons[key] != english, key
+                assert refusal_text(english) == display_reasons[key]
+            assert refusal_text("The disk is full.") == "The disk is full."
             assert display_reasons.get("private", "private") == "private"
 
 
@@ -481,106 +497,24 @@ def test_large_group_uses_numeric_sort_values_and_the_same_english_title_key(
 
 
 @pytest.mark.parametrize("lang", ["de", "fr", "es", "pseudo"])
-def test_detailed_audio_and_album_reasons_preserve_supplied_data(lang: str) -> None:
+def test_the_short_reasons_preserve_supplied_data(lang: str) -> None:
     from copy import deepcopy
 
-    from beatneat.ui.duplicates_presenter import group_view, ranking_reason
+    from tests.duplicate_group_fixtures import CASES, STANDARD, audited
 
-    reason = "the kept copy has a higher effective bit rate (320 kbps; this copy: 180 kbps)"
-    other = "D:/Folder/Keep {n}.mp3"
-    data = {
-        "kept_path": "E:/One/Name.mp3",
-        "members": [
-            {
-                "rank": 2,
-                "kept": False,
-                "path": other,
-                "quality_reason": reason,
-                "deciding_stage": "bitrate.lossy",
-                "quality": {"summary": "MP3 180 kbps, 44.1 kHz, DR 9, -15.3 LUFS"},
-            },
-            {
-                "rank": 1,
-                "kept": True,
-                "path": "E:/One/Name.mp3",
-                "quality": {"summary": "MP3 320 kbps, 44.1 kHz"},
-            },
-        ],
-        "kept_because": f"Kept MP3 320 kbps, 44.1 kHz; removed MP3 180 kbps, 44.1 kHz: {reason}.",
-    }
-    before = deepcopy(data)
-    assert ranking_reason(data) == data["kept_because"]
-    unit = {
-        "unit_id": "a",
-        "album": "{n} & Live",
-        "album_artist": "One",
-        "folder": "E:/One",
-        "track_count": 12,
-        "decision": "kept_only",
-    }
-    unit["because"] = 'The whole album "{n} & Live" (One, 12 tracks) in E:/One is kept whole.'
-    album = {
-        "album_rule": "whole_album",
-        "album_units": [unit],
-        "kept_because": unit["because"]
-        + " The loose copies that rank below the kept copy can be removed.",
-    }
-    chosen = {
-        "kept_by": "you",
-        "kept_because": "You chose this copy; Keep {n}.mp3 is kept as the best MP3 copy.",
-        "members": [{"kept": True, "path": other}],
-    }
+    from beatneat.ui.duplicates_presenter import group_view
+
+    name = "Keep {n} · your choice.mp3"
+    item = audited([STANDARD, replace(STANDARD, place=f"Downloads/{name}", kbps=64)])
+    before = deepcopy(item)
     with using_catalog(load_catalog(lang)):
-        view = group_view(data, format_duration=str)
-        assert "Kept MP3" not in view.why and "the kept copy" not in view.copies[1].reason
-        assert "320 kbps" in view.why and "180 kbps" in view.copies[1].reason
-        assert data == before
-        assert "Keep {n}.mp3" in ranking_reason(chosen) and "best MP3" not in ranking_reason(chosen)
-        assert "{n} & Live" in ranking_reason(album) and "E:/One" in ranking_reason(album)
-        assert "whole album" not in ranking_reason(album) and "loose copies" not in ranking_reason(
-            album
-        )
-        supplied = "Kept MP3 320 kbps; removed untouched personal decision {n}."
-        assert ranking_reason(dict(data, kept_because=supplied)) == supplied
-        unknown = "You chose this copy; custom text and {file}.mp3"
-        assert ranking_reason(dict(chosen, kept_because=unknown)) == unknown
-
-
-def test_duplicate_reasons_only_substitute_known_measurements_and_albums() -> None:
-    from beatneat.ui.duplicate_explanations import audio_text, loss_reason
-    from beatneat.ui.duplicates_presenter import ranking_reason
-
-    audio = "a 16.0 kHz cutoff (upconverted, about 128 kbps of audio), 2 decoder error(s)"
-    early = "ends at about 7.9 kHz (an old recording or a converted MP3), 2 decoder error(s)"
-    unit = {
-        "unit_id": "a",
-        "album": "A",
-        "album_artist": "B",
-        "folder": "X:/A",
-        "track_count": 3,
-        "decision": "kept_best",
-        "albums_in_cluster": 2,
-        "decided_by": "format_class",
-        "detail": {"format_class": "lossless"},
-    }
-    intro = (
-        'The whole album "A" (B, 3 tracks) in X:/A is the best lossless album '
-        "of 2 whole copies of the album. "
-    )
-    entry = {
-        "kept_because": intro
-        + "Your Duplicate copies: formats setting keeps the best album of each format class whole.",
-        "album_units": [unit],
-    }
-    before = ranking_reason(entry)
-    with using_catalog(load_catalog("de")):
-        assert "16,0 kHz" in audio_text(audio) and "128" in audio_text(audio)
-        assert "decoder" not in audio_text(audio)
-        assert "7,9 kHz" in audio_text(early) and "decoder" not in audio_text(early)
-        assert audio_text("unfamiliar {n}, metadata") == "unfamiliar {n}, metadata"
-        assert loss_reason({"quality_reason": "custom {n}"}) == "custom {n}"
-        result = ranking_reason(entry)
-        assert "X:/A" in result and "best lossless" not in result and result != before
-        assert (
-            ranking_reason(dict(entry, kept_because=before + " My note.")) == before + " My note."
-        )
+        view = group_view(item, format_duration=str)
+        (low,) = view.why.removed
+        assert name in low.place and "64" in low.title
+        assert low.evidence is not None and "128" in low.evidence.other
+        assert view.copies[1].reason == low.reason != ""
+        if lang == "pseudo":
+            assert "Lower bit rate" not in low.reason and "Best copy" not in view.why.kept[0].badge
+        for case in CASES.values():
+            group_view(case(), format_duration=str)
+    assert item == before

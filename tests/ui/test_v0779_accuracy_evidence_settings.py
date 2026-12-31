@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QPlainTextEdit,
     QSpinBox,
 )
 from tests.ui.settings_layout_check import assert_placed
@@ -88,6 +89,8 @@ def _value(control: Any) -> Any:
         return control.value()
     if isinstance(control, QCheckBox):
         return control.isChecked()
+    if isinstance(control, QPlainTextEdit):
+        return control.toPlainText()
     return control.text()
 
 
@@ -98,6 +101,8 @@ def _set(control: Any, value: Any) -> None:
         control.setValue(value)
     elif isinstance(control, QCheckBox):
         control.setChecked(value)
+    elif isinstance(control, QPlainTextEdit):
+        control.setPlainText(value)
     else:
         control.setText(value)
 

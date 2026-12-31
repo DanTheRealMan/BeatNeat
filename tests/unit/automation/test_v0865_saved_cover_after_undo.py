@@ -7,7 +7,9 @@ chooses it. Invented names only; the fixtures are the part's own.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from shutil import copyfile
 from typing import Any
 
 import pytest
@@ -36,7 +38,8 @@ _ONE = (
 
 def _states(service: AutomationService) -> list[str]:  # noqa: F811
     page = service.invoke("review.queue.page", {"state": "all", "limit": 10})
-    return [str(row["state"]) for row in page["rows"]]
+    # The time of the Undo is another one in each run.
+    return [re.sub(r"^Undone at \d\d:\d\d", "Undone", str(row["state"])) for row in page["rows"]]
 
 
 @pytest.mark.parametrize("written", [True, False])
@@ -125,12 +128,22 @@ def test_the_undone_rows_are_found_from_the_undos_by_their_indexes(
     assert any(step.startswith("SEARCH decision") for step in plan), plan
 
 
+@pytest.mark.parametrize("with_run", [False, True])
 def test_a_batch_undo_says_it_too(
     service: AutomationService,  # noqa: F811
     seeded: Any,  # noqa: F811
+    with_run: bool,
 ) -> None:
     _approve_with_cover(service, seeded)
-    second, candidate = _second_track(service, seeded, "Second Source.mp3", "Second Title")
+    if with_run:
+        second = seeded.source_path.with_name("Second Source.mp3")
+        copyfile(seeded.source_path, second)
+        service.scan(selected_files=[second])
+        candidate = service.approve_values(
+            second, title="Second Title", evidence_note="Synthetic second song"
+        )["candidate_id"]
+    else:
+        second, candidate = _second_track(service, seeded, "Second Source.mp3", "Second Title")
     selections = [
         {"path": str(seeded.source_path), "candidate_id": seeded.candidate_id},
         {"path": str(second), "candidate_id": candidate},
@@ -164,4 +177,4 @@ def test_the_guide_the_changelog_and_the_help_say_the_same() -> None:
     ):
         words = " ".join((root / name).read_text(encoding="utf-8").replace('"', " ").split())
         assert "It is used only if you choose it in a new approval." in words, name
-        assert "Undone · Cover kept" in words, name
+        assert "Undone at 14:05 · Cover kept" in words or "Undone · Cover kept" in words, name

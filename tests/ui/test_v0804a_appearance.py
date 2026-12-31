@@ -46,6 +46,7 @@ _EXPECTED_STATES = {
     "ready": ("Ready", "accent", "solid", "→"),
     "approved": ("Approved", "accent", "outline", "✓"),
     "applied": ("Applied", "ok", "solid", "✓"),
+    "undone": ("Undone", "neutral", "solid", "↻"),
     "blocked": ("Blocked", "danger", "outline", "!"),
     "failed": ("Failed", "danger", "solid", "✕"),
 }
@@ -61,6 +62,7 @@ _EXPECTED_SHAPES = {
     "ready": "arrow",
     "approved": "check",
     "applied": "check",
+    "undone": "cycle",
     "blocked": "exclamation",
     "failed": "cross",
 }

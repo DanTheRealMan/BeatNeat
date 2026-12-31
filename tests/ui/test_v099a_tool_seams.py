@@ -21,7 +21,6 @@ from beatneat.ui import (
     tools_open_audio,
     tools_open_plex,
     tools_open_tags,
-    tools_wiring,
 )
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
@@ -38,7 +37,7 @@ _GROUPS = {
     "audio": (tools_open_audio.AUDIO_TOOLS, tools_open_audio.AUDIO_OPENERS),
 }
 # Opened by the workspace or the wiring itself: Genres and the tools of the Library's selection.
-_ELSEWHERE = {"genres", *tools_wiring._SCOPED_AUDIO_TOOLS}
+_ELSEWHERE = {"genres", *tools_open_audio.SCOPED_AUDIO_TOOLS}
 
 
 def test_every_tool_is_registered_once_and_can_be_opened() -> None:
@@ -134,7 +133,7 @@ def test_an_old_key_opens_the_new_tool_at_its_scope(
     monkeypatch.setitem(
         tool_catalog.TOOL_ALIASES, "old_ids", ToolAlias("release_ids", {"folder": "C:/Music"})
     )
-    monkeypatch.setitem(tool_catalog.TOOL_ALIASES, "old_repair", ToolAlias("flac_rebuild"))
+    monkeypatch.setitem(tool_catalog.TOOL_ALIASES, "old_repair", ToolAlias("repair_files"))
 
     window.navigation.setCurrentRow(Workspace.TOOLS)
     # From Tools itself (a card, the check-up) and from Library > More.
@@ -143,7 +142,7 @@ def test_an_old_key_opens_the_new_tool_at_its_scope(
     assert page.adapter is ADAPTERS["release_ids"]
     assert page.query()["folder"] == "C:/Music"
     window.tools_wiring.open_tool("old_repair")
-    assert page.adapter is not None and page.adapter.key == "flac_rebuild"
+    assert page.adapter is not None and page.adapter.key == "repair_files"
 
 
 def test_a_tool_with_its_own_page_opens_in_the_shared_frame(window: MainWindow, qtbot: Any) -> None:

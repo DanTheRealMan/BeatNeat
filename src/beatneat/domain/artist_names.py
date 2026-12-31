@@ -15,6 +15,8 @@ exactly, so each spelling becomes its own Plex artist. These rules are pure:
   "X ft. Y", "X featuring Y", "X (feat. Y)", "X with Y") and of an accompaniment credit
   (:func:`split_accompaniment`: "X & His Orchestra", "X and Her Band");
 - what kind of difference separates a spelling from the canonical one (:func:`variant_kinds`);
+- the order every place that writes an artist's name begins with (:func:`chosen_spelling`): your
+  own pick, the band's preferred spelling, the name in your alphabet;
 - which exact spelling is canonical, from which source, and when a person must decide
   (:func:`choose_canonical`): a user override; else (``preference="plex"``, the default) the
   title of the Plex agent-matched artist with its look-alikes written as the real characters;
@@ -29,10 +31,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Container, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
-from typing import Final, Literal
+from typing import Final, Literal, NamedTuple
 
 VariantClass = Literal["auto", "featured", "review", "needs_decision", "keep_separate"]
 # 0.9.8: "alphabet" is a name in your alphabet (``domain/artist_alphabet``); it is never recorded
@@ -41,6 +43,10 @@ CanonicalSource = Literal["user_override", "alphabet", "plex", "musicbrainz", "m
 CanonicalPreference = Literal["plex", "musicbrainz"]
 IdentityStatus = Literal["ok", "needs_decision", "keep_separate"]
 ArtistField = Literal["artist", "album_artist"]
+# 0.9.10: which step of :func:`chosen_spelling` gave the name.
+SpellingStep = Literal["own_pick", "preferred", "alphabet"]
+# The spelling a person picked in Artist names for an identity key, or None.
+OwnPicks = Callable[[str], str | None]
 
 VARIANT_CLASSES: Final[tuple[VariantClass, ...]] = (
     "auto",
@@ -352,6 +358,9 @@ class PreferredSpellings:
     alphabet: frozenset[str] = frozenset()
     # 0.9.8: the MusicBrainz artist of each of those keys.
     artist_ids: Mapping[str, str] = field(default_factory=dict)
+    # 0.9.10: the identity keys the band's list names as one artist, by each of them; the
+    # preferred spelling's comes first.
+    one_artist: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
     def of(cls, pairs: Iterable[tuple[str, str]]) -> PreferredSpellings:
@@ -367,7 +376,18 @@ class PreferredSpellings:
             by_key[variant_key] = clean
             if variant_key != preferred_key:
                 remap[variant_key] = preferred_key
-        return cls(by_key=by_key, remap=remap)
+        variants: dict[str, list[str]] = {}
+        for variant_key, preferred_key in remap.items():
+            variants.setdefault(preferred_key, []).append(variant_key)
+        return cls(
+            by_key=by_key,
+            remap=remap,
+            one_artist={
+                key: (preferred_key, *sorted(variants[preferred_key]))
+                for key in by_key
+                if (preferred_key := remap.get(key, key)) in variants
+            },
+        )
 
     def key(self, value: str | None) -> str:
         """The identity key of ``value``, a listed variant's being the preferred spelling's."""
@@ -379,6 +399,30 @@ class PreferredSpellings:
         """The preferred spelling of ``value``'s identity, or None when none is listed."""
 
         return self.by_key.get(artist_spelling_key(value)) if value else None
+
+    def own_pick(self, key: str, picks: OwnPicks) -> str | None:
+        """0.9.10: the spelling you picked for the artist ``key`` stands for: this identity's
+        own, else the one you picked for another spelling the band's list names as the same
+        artist ("Quiet Fox = Quiet Fox Collective": a pick of "Quiet Fox" decides both)."""
+
+        for identity in (key, *self.one_artist.get(key, ())):
+            name = picks(identity) if identity else None
+            if name and artist_spelling_key(name) == identity:
+                return name
+        return None
+
+    def with_picks(self, picks: OwnPicks) -> PreferredSpellings:
+        """0.9.10: these spellings for the Artist names model, which keeps one identity per
+        artist: a listed artist you picked a spelling for has that spelling's identity."""
+
+        picked = {key: name for key in self.by_key if (name := self.own_pick(key, picks))}
+        if not picked:
+            return self
+        remap = {key: target for key, target in self.remap.items() if key not in picked}
+        for key, name in picked.items():
+            if (target := artist_spelling_key(name)) != key:
+                remap[key] = target
+        return replace(self, by_key={**self.by_key, **picked}, remap=remap)
 
     def digest(self) -> list[list[str]]:
         return sorted(
@@ -447,7 +491,8 @@ class PreferredSpellings:
                 artist_ids[original_key] = artist_id
                 if name_key not in self.by_key:
                     artist_ids.setdefault(name_key, artist_id)
-        return PreferredSpellings(
+        return replace(
+            self,
             by_key=by_key,
             remap=remap,
             alphabet=frozenset(alphabet),
@@ -461,7 +506,8 @@ class PreferredSpellings:
         drop = {key for key in self.alphabet if self.artist_ids.get(key) not in artist_ids}
         if not drop:
             return self
-        return PreferredSpellings(
+        return replace(
+            self,
             by_key={key: value for key, value in self.by_key.items() if key not in drop},
             remap={key: value for key, value in self.remap.items() if key not in drop},
             alphabet=self.alphabet - drop,
@@ -470,6 +516,55 @@ class PreferredSpellings:
 
 
 NO_PREFERRED_SPELLINGS: Final = PreferredSpellings()
+
+
+class ChosenSpelling(NamedTuple):
+    """The name to write for one artist and the step of :func:`chosen_spelling` that gave it."""
+
+    name: str
+    step: SpellingStep
+
+
+def chosen_spelling(
+    keys: Sequence[str],
+    *,
+    picks: OwnPicks | None,
+    preferred: PreferredSpellings = NO_PREFERRED_SPELLINGS,
+) -> ChosenSpelling | None:
+    """0.9.10: the one order in which an artist's spelling is decided, wherever a name is written:
+
+    1. your own pick in Artist names (``picks``);
+    2. the band's preferred spelling (``artist_name_preferred_spellings``);
+    3. the name in your alphabet, while that setting is on (``artist_names_alphabet``).
+
+    ``keys`` are the identity keys (:func:`artist_spelling_key`) of the names one artist goes by
+    here; a step is asked for all of them before the next one. None: no step names a spelling,
+    and the caller goes on with its own rest (the release's billing, Plex's name, the Library).
+
+    Example: the list says "Тихий Лис = Quiet Fox" and MusicBrainz's English name is "Tikhiy
+    Lis". "Quiet Fox" is written, also with your alphabet on; without the pair, "Tikhiy Lis";
+    and with "Тихий Лис" as your own pick, that is written instead of either.
+    """
+
+    if picks is not None:
+        for key in keys:
+            if (name := preferred.own_pick(key, picks)) is not None:
+                return ChosenSpelling(name, "own_pick")
+    listed = [key for key in keys if key in preferred.by_key]
+    for key in listed:
+        if key not in preferred.alphabet:
+            return ChosenSpelling(preferred.by_key[key], "preferred")
+    return ChosenSpelling(preferred.by_key[listed[0]], "alphabet") if listed else None
+
+
+def approval_artist_changed(shown: str, now: str) -> str:
+    """0.9.10: why an approval of several tracks leaves one out: the artist Review showed is no
+    longer the one an approval writes (you picked a spelling in between, or took one back)."""
+
+    return (
+        f'Review showed "{shown}" for this artist, but approving it now would write "{now}". '
+        "Look at the track again, then approve it."
+    )
 
 
 def agent_artist_guid(guid: str | None) -> str | None:
@@ -631,7 +726,7 @@ def choose_canonical(
     clean_override = clean_spelling(override) if override else ""
     if clean_override:
         return CanonicalDecision(
-            canonical=repair_lookalikes(clean_override),
+            canonical=clean_override,
             source="user_override",
             status="ok",
             alternatives=alternatives,
@@ -741,15 +836,19 @@ __all__ = [
     "CanonicalDecision",
     "CanonicalPreference",
     "CanonicalSource",
+    "ChosenSpelling",
     "FeaturedCredit",
     "IdentityStatus",
     "MusicBrainzArtist",
+    "OwnPicks",
     "PlexArtistItem",
     "PreferredSpellings",
+    "SpellingStep",
     "VariantClass",
     "agent_artist_guid",
     "artist_spelling_key",
     "choose_canonical",
+    "chosen_spelling",
     "clean_spelling",
     "featured_target",
     "folded_spelling",

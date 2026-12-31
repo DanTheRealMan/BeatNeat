@@ -153,7 +153,7 @@ DETAILS: dict[str, SettingDetails] = {
             level(
                 "A folder path",
                 "That folder, for example D:\\Plugins. It must be outside every library folder "
-                "and the backup folder; an install is refused otherwise.",
+                "and the recovery folder. An install is refused otherwise.",
             ),
         ),
         default="Empty: the data folder's plugins folder, private to your account.",

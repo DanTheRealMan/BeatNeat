@@ -19,7 +19,7 @@ from beatneat.audio.id3_reader import (
     InspectionResult,
     TechnicalMetadata,
 )
-from beatneat.audio.mp4_samples import read_mp4_audio_samples
+from beatneat.audio.mp4_samples import read_mp4_audio_samples, read_mp4_decoder_config
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.metadata import normalize_position
 
@@ -34,6 +34,8 @@ _COVER = "covr"
 _COMPILATION = "cpil"
 _PRODUCER = "----:com.apple.iTunes:PRODUCER"
 _PUBLISHER = "----:com.apple.iTunes:PUBLISHER"
+# After the two bytes of an AAC-LC configuration: the SBR extension, and that it is not used.
+_NO_SBR = b"\x56\xe5\x00"
 
 
 def inspect_mp4(path: str | PathLike[str]) -> InspectionResult:
@@ -184,8 +186,28 @@ def _technical(audio: Any, path: str | PathLike[str]) -> TechnicalMetadata:
         duration_seconds=duration,
         bitrate=bitrate,
         sample_rate=_positive_int(getattr(info, "sample_rate", None)),
-        channels=_positive_int(getattr(info, "channels", None)),
+        channels=mp4_channels(info, path),
     )
+
+
+def mp4_channels(info: Any, path: str | PathLike[str]) -> int | None:
+    """The channels of a loaded file. 0.9.10: the sample entry of an AAC file says 2 for a mono
+    song too (FFmpeg before 7 and iTunes write that), and Mutagen takes it where mono AAC could
+    hide parametric stereo. That needs SBR: an AAC-LC track that says it has none, or whose rate
+    is above 24 kHz, is mono."""
+
+    channels = _positive_int(getattr(info, "channels", None))
+    if channels != 2 or getattr(info, "codec_description", "") != "AAC LC":
+        return channels
+    from beatneat.audio.aac_global_gain import parse_audio_specific_config
+
+    data = read_mp4_decoder_config(path)
+    try:
+        config = parse_audio_specific_config(data)
+    except ValueError:
+        return channels
+    plain = config.sample_rate > 24_000 or data[2:5] == _NO_SBR
+    return 1 if config.channel_configuration == 1 and plain else channels
 
 
 def _texts(tags: Any, key: str) -> tuple[str, ...]:

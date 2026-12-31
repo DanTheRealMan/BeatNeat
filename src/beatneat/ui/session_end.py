@@ -54,7 +54,11 @@ class DesktopPause:
 
 
 def _tick(seconds: float) -> None:
+    # 0.9.10: held meanwhile. This can run inside the event of a window that nobody holds, and the
+    # collector's timer may have its turn here.
+    held = QApplication.topLevelWidgets()
     QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents, 10)
+    del held
     time.sleep(seconds)
 
 

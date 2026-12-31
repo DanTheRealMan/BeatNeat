@@ -90,6 +90,8 @@ class DesktopPlaybackController(QObject):
         self._fallback = fallback
         self._lock = threading.Lock()
         self._pending = 0
+        # 0.9.10: which start is wanted: each new one, and Stop, ends the ones before it.
+        self._ticket = 0
         self._samples: deque[Path | _SwapSample] = deque()
         self._swap_cancelled = threading.Event()
         self._swap_label = ""
@@ -189,11 +191,13 @@ class DesktopPlaybackController(QObject):
         operations = self._ensure_operations()
         with self._lock:
             self._pending += 1
+            self._ticket += 1
+            ticket = self._ticket
             self._outcome = None
         self._emit(f"Loading {path.name}…", True)
         threading.Thread(
             target=self._play_in_background,
-            args=(operations, path, start_seconds, preview_seconds),
+            args=(operations, path, start_seconds, preview_seconds, ticket),
             name="mp3-cleaner-desktop-play",
             daemon=True,
         ).start()
@@ -201,6 +205,10 @@ class DesktopPlaybackController(QObject):
 
     def stop(self) -> None:
         self._clear_samples()
+        with self._lock:
+            # A file that is still being checked must not begin to play after this.
+            self._ticket += 1
+            self._outcome = None
         if self._operations is None:
             self._emit("Nothing is playing.", False)
             return
@@ -224,17 +232,23 @@ class DesktopPlaybackController(QObject):
         path: Path,
         start_seconds: float | None,
         preview_seconds: float | None,
+        ticket: int,
     ) -> None:
         outcome: tuple[str, Path, str] | None = None
+
+        def cancelled() -> bool:
+            return self._ticket != ticket
+
         try:
             if start_seconds is None and preview_seconds is None:
-                operations.play(path=str(path), player="builtin")
+                operations.play(path=str(path), player="builtin", cancelled=cancelled)
             else:
                 operations.play(
                     path=str(path),
                     player="builtin",
                     start_seconds=start_seconds,
                     preview_seconds=preview_seconds,
+                    cancelled=cancelled,
                 )
         except PlaybackUnavailable as exc:
             if start_seconds is None and preview_seconds is None:
@@ -245,7 +259,7 @@ class DesktopPlaybackController(QObject):
             outcome = ("error", path, str(exc) or type(exc).__name__)
         with self._lock:
             self._pending -= 1
-            if outcome is not None:
+            if outcome is not None and not cancelled():
                 self._outcome = outcome
 
     @Slot()

@@ -45,7 +45,8 @@ class Line:
 
 
 class Prover:
-    def __init__(self, ports: Mapping[str, int], *, low: bool) -> None:
+    def __init__(self, ports: Mapping[str, int], *, low: bool, empty: bool = False) -> None:
+        self.empty = empty
         self.walls: Walls = isolation.active()
         self.data = self.walls.data
         self.ports = dict(ports)
@@ -308,9 +309,20 @@ class Prover:
         what = "Every file name in the database"
         database = AppPaths.from_platform().database_path
         checked, outside = stored_paths(database, self.inside)
+        empty = False
+        if self.empty and checked == 0:
+            with contextlib.closing(
+                sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+            ) as library:
+                empty = bool(
+                    library.execute(
+                        "SELECT NOT EXISTS(SELECT 1 FROM inventory_records) "
+                        "AND NOT EXISTS(SELECT 1 FROM scan_roots)"
+                    ).fetchone()[0]
+                )
         self.say(
             what,
-            checked > 0 and not outside,
+            (checked > 0 or empty) and not outside,
             f"{checked} full names, all in the trial"
             if not outside
             else f"{len(outside)} outside, such as {outside[0]}",
@@ -432,8 +444,12 @@ def _is_folder(name: str, value: str) -> bool:
 def stored_paths(database: Path, inside: Callable[[object], bool]) -> tuple[int, list[str]]:
     """How many full file names the database holds, and those outside the trial."""
 
+    from beatneat.audio.mood_detector import installed_mood_model_root
     from beatneat.db.compressed_text import decode, is_compressed
+    from beatneat.filesystem.executables import find_executable
 
+    model = str(installed_mood_model_root() / "clap")
+    ffmpeg = find_executable("ffmpeg")
     checked, outside = 0, []
     with contextlib.closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as library:
         tables = [
@@ -442,8 +458,51 @@ def stored_paths(database: Path, inside: Callable[[object], bool]) -> tuple[int,
             if not str(row[0]).startswith("sqlite_")
         ]
         for table in tables:
-            for row in library.execute(f'SELECT * FROM "{table}"'):
-                for text in _row_texts(row, decode, is_compressed):
+            jriver = set()
+            if table == "media_server_follow_up_events":
+                jriver = {
+                    r[0]
+                    for r in library.execute(
+                        "SELECT follow_up_id FROM media_server_follow_up_events "
+                        "WHERE event_type='STARTED' AND "
+                        "json_extract(payload_document, '$.details.server')='jriver'"
+                    )
+                }
+            cursor = library.execute('SELECT * FROM "' + table.replace('"', '""') + '"')
+            columns = [col[0] for col in cursor.description]
+            for row in cursor:
+                payload = None
+                if jriver and row[columns.index("follow_up_id")] in jriver:
+                    payload = columns.index("payload_document")
+                preview = payload is not None and row[columns.index("event_type")] == "PREVIEWED"
+                audio = None
+                if table in ("operation_runs", "provider_cache_entries"):
+                    fields = dict(zip(columns, row, strict=True))
+                    if table == "operation_runs":
+                        role = fields.get("operation")
+                        field = {
+                            "library.mood.batch.measure": "arguments_document",
+                            "library.leveling.measure": "result_document",
+                        }.get(role)
+                    else:
+                        role = fields.get("provider")
+                        field = (
+                            "payload"
+                            if role in ("mood-tag-preview", "mood-tag-batch-preview")
+                            else None
+                        )
+                    if field in columns:
+                        audio = (columns.index(field), role)
+                for text in _row_texts(
+                    row,
+                    decode,
+                    is_compressed,
+                    jriver_payload=payload,
+                    preview=preview,
+                    audio=audio,
+                    model=model,
+                    ffmpeg=ffmpeg,
+                ):
                     if not _is_folder("", text) or len(text) > 1000 or "\n" in text:
                         continue
                     checked += 1
@@ -452,21 +511,111 @@ def stored_paths(database: Path, inside: Callable[[object], bool]) -> tuple[int,
     return checked, outside
 
 
+def _audio_history(document: Any, role: str, model: str, ffmpeg: str | None) -> None:
+    """Omit only exact installed tool references in the decoded copy, never media fields."""
+    if not isinstance(document, dict):
+        return
+    if role == "library.leveling.measure":
+        if ffmpeg and document.get("ffmpeg") == ffmpeg:
+            del document["ffmpeg"]
+    elif role == "library.mood.batch.measure":
+        settings = document.get("_mood_settings")
+        if isinstance(settings, dict) and settings.get("model") == model:
+            del settings["model"]
+    elif role == "mood-tag-preview":
+        policies = document.get("policies")
+        if isinstance(policies, list) and policies and policies[0] == model:
+            policies.pop(0)
+    elif role == "mood-tag-batch-preview" and isinstance(document.get("items"), list):
+        for item in document["items"]:
+            if isinstance(item, dict):
+                _audio_history(item.get("payload"), "mood-tag-preview", model, ffmpeg)
+
+
 def _row_texts(
-    row: Iterable[object], decode: Callable[[Any], str], is_compressed: Callable[[Any], bool]
+    row: Iterable[object],
+    decode: Callable[[Any], str],
+    is_compressed: Callable[[Any], bool],
+    *,
+    audio: tuple[int, str] | None,
+    model: str,
+    ffmpeg: str | None,
+    jriver_payload: int | None = None,
+    preview: bool = False,
 ) -> Iterator[str]:
-    for value in row:
+    for column, value in enumerate(row):
         text = decode(value) if isinstance(value, bytes) and is_compressed(value) else value
         if not isinstance(text, str):
             continue
         if text[:1] in "[{":
             with contextlib.suppress(ValueError):
                 # The made-up JRiver's and Plex's own names are kept with their history.
-                yield from (
-                    item for key, item in texts(json.loads(text)) if key not in _SERVER_SIDE
-                )
+                document = json.loads(text)
+                if column == jriver_payload:
+                    yield from _jriver_texts(document, preview_path=() if preview else None)
+                else:
+                    if audio and column == audio[0]:
+                        _audio_history(document, audio[1], model, ffmpeg)
+                    yield from (item for key, item in texts(document) if key not in _SERVER_SIDE)
                 continue
         yield text
+
+
+def _jriver_texts(
+    value: Any,
+    key: str = "",
+    *,
+    remote: bool = False,
+    preview_path: tuple[str | None, ...] | None = None,
+) -> Iterator[str]:
+    """Exclude only JRiver's server fields in its own journal. Never grant file access."""
+    if isinstance(value, dict):
+        point = value.get("action") == "point" and value.get("field") == "Filename"
+        playlist = preview_path == ("details", "lines", None) and value.get("action") == "playlist"
+        for name, item in value.items():
+            if name in _SERVER_SIDE:
+                continue
+            if playlist and name in {"paths", "targets"} and isinstance(item, dict):
+                # Entry key -> [server filename, separator], for verification and Undo.
+                for entry, pair in item.items():
+                    if (
+                        re.fullmatch(r"[1-9][0-9]*", entry)
+                        and isinstance(pair, list)
+                        and len(pair) == 2
+                        and isinstance(pair[0], str)
+                        and pair[1] == "\\"
+                    ):
+                        yield from _jriver_texts(pair[0], remote=True)
+                    else:
+                        yield from _jriver_texts(pair)
+                continue
+            server_field = (
+                name in {"server_path", "old_server_path"}
+                or (name == "source_path" and value.get("action") == "carry")
+                or (name == "Filename" and key in {"values", "after", "now", "source_now"})
+                or (point and name in {"now", "new"})
+            )
+            path = (*preview_path, name) if preview_path is not None else None
+            yield from _jriver_texts(item, name, remote=server_field, preview_path=path)
+    elif isinstance(value, list):
+        for element in value:
+            path = (*preview_path, None) if preview_path is not None else None
+            yield from _jriver_texts(element, key, preview_path=path)
+    elif isinstance(value, str):
+        prefix = "M:\\Music\\"
+        if (
+            remote
+            and value.startswith(prefix)
+            and all(
+                part
+                and not part.endswith((" ", "."))
+                and not re.search(r'[<>:"/|?*\x00-\x1f]', part)
+                and not re.match(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)", part)
+                for part in value[len(prefix) :].split("\\")
+            )
+        ):
+            return
+        yield value
 
 
 def announced(event: str, *details: object) -> Callable[[], object]:

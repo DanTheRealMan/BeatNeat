@@ -36,11 +36,11 @@ from beatneat.domain.audit_currency import AUDIT_VERSION
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.source_damage import OUTDATED_LABEL
 from beatneat.ui.home_decisions import DecisionsPanel
-from beatneat.ui.integrity_recheck_dialog import IntegrityRecheckDialog
+from beatneat.ui.integrity_check_page import OUTDATED, IntegrityCheckPage
 from beatneat.ui.inventory_table_model import InventoryTableModel
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY, resolve_tool
 
 OLD_DAMAGE = [
     {
@@ -169,27 +169,23 @@ def test_check_files_again_runs_from_tools_and_makes_the_badges_current(
             _audit(service.session_factory, song, OLD_DAMAGE, version="media-structural-v6")
         before = {song: song.read_bytes() for song in songs}
         assert count_outdated(service.session_factory) == 2
-        assert TOOLS_BY_KEY["integrity_recheck"].writes is False
+        # 0.9.10: part of Integrity check; the old key opens it on these files.
+        assert resolve_tool("integrity_recheck") == ("integrity", {"scope": OUTDATED})
+        assert TOOLS_BY_KEY["integrity"].writes is False
 
         window = MainWindow(service.session_factory)
         qtbot.addWidget(window)
         window.show()
         window.shell._home_destination("integrity_recheck")
         assert window.navigation.currentRow() == Workspace.TOOLS
-        dialog = window.findChild(IntegrityRecheckDialog, "integrityRecheckDialog")
-        assert dialog is not None
-        assert tuple(label.text() for label in dialog.steps.labels) == (
-            "Choose what to check",
-            "Run",
-            "Results",
-        )
-        qtbot.waitUntil(lambda: dialog._finished, timeout=30_000)
-        assert dialog.status_label.text().startswith("Checked 2 files again")
+        page = window.findChild(IntegrityCheckPage, "integrityCheckPage")
+        assert page is not None and page.cards.value() == OUTDATED
+        assert page.steps.names == ("Scope", "Check", "Review")
+        qtbot.waitUntil(lambda: page.outcome.isVisible(), timeout=30_000)
+        assert page.outcome.message_label.text() == "Checked 2 files. No file changed."
         assert count_outdated(service.session_factory) == 0
-        qtbot.waitUntil(lambda: dialog.outdated == 0, timeout=10_000)
-        assert dialog.count_label.text() == (
-            "Every checked file was checked by today's integrity audit."
-        )
+        qtbot.waitUntil(lambda: not page.start_button.isEnabled(), timeout=10_000)
+        assert page.start_button.toolTip() == "No track waits for a check with today's version."
         with service.session_factory() as session:
             records = [InventoryRepository(session).get_by_path(song) for song in songs]
         assert all(record is not None for record in records)
@@ -235,14 +231,14 @@ def test_a_paused_check_continues_after_a_restart_with_exactly_the_files_left(
     first = MainWindow(factory)
     qtbot.addWidget(first)
     first.open_integrity_recheck()
-    dialog = first._integrity_recheck_dialog
-    assert dialog is not None and dialog.start()
-    assert holding.wait(10)
-    qtbot.waitUntil(lambda: dialog.pause_button.isEnabled(), timeout=10_000)
-    dialog.toggle_pause()
+    page = first._integrity_check_page
+    assert page is not None and page.start()
+    qtbot.waitUntil(holding.is_set, timeout=10_000)
+    qtbot.waitUntil(page.pause_button.isEnabled, timeout=10_000)
+    page.pause()
     release.set()
-    qtbot.waitUntil(lambda: dialog.paused, timeout=20_000)
-    assert dialog.pause_button.text() == "Continue"
+    qtbot.waitUntil(lambda: page.paused, timeout=20_000)
+    assert page.continue_button.isEnabled() and page.continue_button.text() == "Continue"
     left = count_outdated(factory)
     assert left == 2  # the two files read before the Pause are current
     first.close()
@@ -277,8 +273,9 @@ def test_the_mp4_container_repair_runs_from_tools_with_preview_apply_and_undo(
         service.add_root(tmp_path / "Music")
         service.scan(roots=[tmp_path / "Music"])
         service.update_settings({"backup_directory": str(tmp_path / "backups")})
-        entry = TOOLS_BY_KEY["mp4_container"]
-        assert entry.group == "audio" and entry.opens == "run" and entry.writes
+        # 0.9.10: one of the repairs of Repair files; the old key looks for it alone.
+        assert resolve_tool("mp4_container") == ("repair_files", {"repairs": "mp4_container"})
+        assert TOOLS_BY_KEY["repair_files"].writes
 
         window = MainWindow(service.session_factory)
         qtbot.addWidget(window)
@@ -291,27 +288,21 @@ def test_the_mp4_container_repair_runs_from_tools_with_preview_apply_and_undo(
             if window.inventory_model.record_at(index).path == song
         )
         table.selectRow(row)
-        window.tools_wiring.open_tool_window("mp4_container")
+        window.tools_wiring.open_scoped_audio_tool_from_library("mp4_container")
         page = window.tools_workspace.run_page
-        assert page.adapter is not None and page.adapter.key == "mp4_container"
-        assert len(page.steps.labels) == 5
-        # Audit: the file is listed ready; nothing changes.
+        assert page.adapter is not None and page.adapter.key == "repair_files"
+        # Check: the file is listed ready; nothing changes.
         page.audit_button.click()
         qtbot.waitUntil(lambda: not page.busy and len(page.rows) == 1, timeout=30_000)
         assert page.rows[0].key == str(song) and page.rows[0].selectable
         assert song.read_bytes() == stale
-        # Preview: the exact change; nothing changes yet.
-        page.preview_button.click()
-        qtbot.waitUntil(page.apply_button.isEnabled, timeout=30_000)
-        assert song.read_bytes() == stale
-        # Apply: one structured confirmation, then only the size field changes.
+        # Apply plans, asks once, then only the size field changes.
         asked: list[Any] = []
         page._confirm = lambda _parent, spec: asked.append(spec) or True
         page.apply_button.click()
         qtbot.waitUntil(lambda: not page.busy and page.undo_button.isEnabled(), timeout=60_000)
         (spec,) = asked
-        assert spec.title == "Repair 1 MP4 container"
-        assert spec.rows[0].field == "MP4 container size"
+        assert spec.title == "Repair 1 file" and len(spec.rows) == 1
         repaired = song.read_bytes()
         assert len(repaired) == len(stale) and repaired != stale
         _kind, offset, _size = _top_boxes(stale)[-1]

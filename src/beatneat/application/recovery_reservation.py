@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import functools
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
 
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from beatneat.application.mutation_plan import MutationManifest
 
 TAG: Final = "tag"
+COVER: Final = "cover"
 CONVERSION: Final = "conversion"
 ROLLBACK: Final = "rollback"
 PARKED: Final = "parked"
@@ -210,13 +211,18 @@ class ApplyReservation:
                 self._held = [entry for entry in self._held if entry[0] != part]
 
     def after_write_succeeded(
-        self, *, retained: bool, manifests: tuple[MutationManifest, ...] = ()
+        self,
+        *,
+        retained: bool,
+        manifests: tuple[MutationManifest, ...] = (),
+        cover_paths: Collection[Path] = (),
     ) -> None:
         """The write committed: its backups stay counted only while they stay (``retained``);
         the conversions' originals stay; no conversion was put back."""
 
+        self.give_back(COVER)  # Artwork checks and reserves the actual tagged sizes.
         if not retained and manifests:
-            temporary = [m for m in manifests if not requires_review_backup(m)]
+            temporary = [m for m in manifests if not requires_review_backup(m, cover_paths)]
             if len(temporary) < len(manifests):
                 # A mixed batch keeps the room for exactly the originals it retains.
                 # Unsized reservations stay conservatively counted until the next walk.
@@ -244,6 +250,7 @@ class ApplyReservation:
     def after_write_failed(self) -> None:
         """The write stopped: what it left stays counted (see the class)."""
 
+        self.give_back(COVER)
         if self.writing:
             self.keep(TAG)
         else:
@@ -374,6 +381,7 @@ def owns_batch_reservation[**P, R](method: Callable[P, R]) -> Callable[P, R]:
 
 __all__ = [
     "CONVERSION",
+    "COVER",
     "PARKED",
     "ROLLBACK",
     "TAG",

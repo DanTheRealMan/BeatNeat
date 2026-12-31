@@ -19,7 +19,7 @@ from beatneat.application.duplicate_copies import AuditSettings
 from beatneat.application.intake_inbox import IntakeFile, discover_intake_files, settled_file
 from beatneat.config import UserSettings
 from beatneat.db.intake_repository import IntakeRepository, IntakeVerdict, intake_membership
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import library_files, normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.audio_quality import LossyOrigin
 from beatneat.domain.audit_currency import effective_verdict
@@ -211,6 +211,8 @@ def _comparisons(
                     table.current_fingerprint_id.in_(fingerprints),
                     table.fingerprint_state == "ready",
                     table.status.in_(_AVAILABLE),
+                    # 0.9.10: a copy that is not in your library keeps no new song out of it.
+                    *library_files(session),
                     ~intake_membership(),
                 )
                 .order_by(table.normalized_path)

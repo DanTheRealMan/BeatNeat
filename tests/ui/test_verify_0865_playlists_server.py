@@ -254,7 +254,7 @@ def test_lost_execute_response_follows_the_same_run_and_offers_undo(
         qtbot.waitUntil(
             lambda: (
                 disconnected.is_set()
-                and "may still be running" in dialog.run_line.progress_label.text()
+                and "may still be working" in dialog.run_line.progress_label.text()
             ),
             timeout=12_000,
         )

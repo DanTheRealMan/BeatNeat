@@ -32,6 +32,35 @@ from beatneat.ui.operation_run_job import OperationRunJob
 from beatneat.ui.track_server_runs import TrackServerRuns
 
 
+def test_a_slow_close_stays_responsive_and_explains_the_wait(window, monkeypatch):
+    import time
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QLabel
+
+    service = window._create_ui_automation_service()
+    manager = service.operation_runs
+    monkeypatch.setattr(manager, "pause_live_runs", lambda: ["one"])
+    monkeypatch.setattr(manager, "wait_live", lambda *_: time.sleep(0.7) or True)
+    seen = []
+    timer = QTimer(window)
+
+    def tick():
+        label = window.findChild(QLabel, "closeWaitReason")
+        if label and label.isVisible():
+            seen.append(label.text())
+
+    timer.timeout.connect(tick)
+    timer.start(50)
+    window.show()
+    try:
+        window.close()
+    finally:
+        timer.stop()
+    assert len(seen) > 2 and "pause" in seen[-1] and "seconds" in seen[-1]
+    assert window.apply_close_policy().local_paused == ["one"]
+
+
 class _Server(DesktopServer):
     """A DesktopServer whose requests go to one in-memory run (no network)."""
 

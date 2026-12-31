@@ -82,6 +82,7 @@ from beatneat.automation.plex_agent_file_ids import (
     identifier_write_plan,
 )
 from beatneat.config import UserSettings
+from beatneat.db.inventory_scope import library_sql
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.joint_credit_ids import (
@@ -458,12 +459,17 @@ class JointCreditIdsOperations:
 
         wanted = None if paths is None else {normalize_path(Path(path)) for path in paths}
         rows: list[tuple[int, str, str]] = []
+        statement = (
+            "SELECT id, path, normalized_path, album_artist, status FROM inventory_records "
+            "WHERE album_artist IS NOT NULL AND album_artist != ''"
+        )
         with self._service.session_factory() as session:
+            values: dict[str, Any] = {}
+            if wanted is None:
+                library, values = library_sql(session)
+                statement += f" AND {library}"
             for record_id, path, normalized, album_artist, status in session.execute(
-                text(
-                    "SELECT id, path, normalized_path, album_artist, status FROM inventory_records "
-                    "WHERE album_artist IS NOT NULL AND album_artist != ''"
-                )
+                text(statement), values
             ):
                 if str(status) in _UNUSABLE:
                     continue

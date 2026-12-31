@@ -16,9 +16,11 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QPoint, Qt
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QProgressBar, QTableView
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QProgressBar
 from sqlalchemy import event
+from tests.duplicate_group_fixtures import CASES
 from tests.ui.lazy_pages import build_page
+from tests.ui.look_alikes_pages import check_look_alikes, seed_look_alikes
 from tests.ui.test_v08xl_duplicates_refresh import _groups_with_local_files, _member, _settle
 from tests.ui.test_v0864_duplicates_panes import SONGS, SavedComparison, _two_copies
 
@@ -27,7 +29,8 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.writer_lease import WriterLease
 from beatneat.ui.appearance import apply_appearance
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND, DesktopWriter
-from beatneat.ui.duplicate_ranking_view import DuplicateRankingView
+from beatneat.ui.duplicate_why import why_view
+from beatneat.ui.duplicate_why_panel import DuplicateWhyPanel
 from beatneat.ui.duplicates_controller import PLANNING_NOTE
 from beatneat.ui.duplicates_presenter import group_view
 from beatneat.ui.duplicates_workspace import CopyCard
@@ -424,6 +427,13 @@ def _visible_texts(widget: Any) -> list[str]:
     return [label.text() for label in widget.findChildren(QLabel) if label.isVisible()]
 
 
+def _steps(comparison: Any) -> str:
+    """The opened steps as a screen reader hears them."""
+
+    tables = [table for table in comparison.why.steps_tables if table.isVisible()]
+    return "\n".join(table.accessibleDescription() for table in tables)
+
+
 def test_the_ladder_does_not_credit_the_ranking_for_a_copy_the_person_chose(
     qtbot: Any, tmp_path: Path
 ) -> None:
@@ -446,7 +456,8 @@ def test_the_ladder_does_not_credit_the_ranking_for_a_copy_the_person_chose(
     service = _open_duplicates(window, qtbot, [group])
     controller = window.duplicates_controller
     comparison = window.duplicates_workspace.comparison
-    assert "Decides" in _visible_texts(comparison.ranking)
+    comparison.why.set_steps_open(True)
+    assert "Decides" in _steps(comparison)
 
     controller.choose_keep(OTHER)
     _settle(
@@ -458,14 +469,16 @@ def test_the_ladder_does_not_credit_the_ranking_for_a_copy_the_person_chose(
         ),
         _WAIT_MS,
     )
-    assert comparison.why_label.text().startswith("You chose this copy")
+    assert comparison.why.kept_rows[0].reason.words() == "You chose this copy."
     kept_card = comparison.cards[0]
     assert kept_card.copy.path == OTHER and kept_card.copy.keep
-    reasons = _visible_texts(comparison.reasons_scroll)
-    names_the_rankings_copy = any("01 - Coldwater.mp3" in words for words in reasons) and any(
-        "Northern Lines" in words and "second rip" not in words for words in reasons
-    )
-    assert "Decides" not in reasons or names_the_rankings_copy, reasons
+    # The other copy says that the ranking would have kept it, and so do the steps.
+    (other,) = comparison.why.removed_rows
+    assert other.copy.path == KEPT
+    assert other.reason.words().startswith("BeatNeat would keep this one.")
+    assert comparison.why.steps_note.isVisible()
+    assert "which one BeatNeat would keep" in comparison.why.steps_note.words()
+    assert "BeatNeat's pick" in _steps(comparison)
     window.close()
 
 
@@ -612,70 +625,30 @@ def test_the_rows_per_page_picker_is_whole_under_the_groups_list(
 # -- A silent refusal left beside the one that was fixed -------------------------------------------
 
 
-def test_auto_deduplicate_all_says_what_it_waits_for(
+def test_keeping_the_suggested_copies_waits_for_no_job_and_remove_says_what_it_waits_for(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """T1029 made Auto deduplicate (the selected groups) unavailable with the reason while a job
-    runs. Auto deduplicate all, the button beside it, is only refreshed when the selection
-    changes: it stays enabled when a job starts, and a click then returns without a word
-    (``_auto_deduplicate_all_groups``). A fix must guarantee: the button is unavailable with the
-    reason, or the click says what it waits for."""
+    """0.8.65: Auto deduplicate all stayed on while a job ran, and a click returned without a
+    word. 0.9.10: its successor only marks copies, which no job holds up; Remove is off and says
+    what it waits for."""
 
-    from datetime import UTC, datetime
-
-    from beatneat.db.identification_repository import IdentificationWorkRepository
-    from beatneat.db.repositories import InventoryRepository
     from beatneat.ui.home_workspace import RunningJob
 
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    with session_factory() as session:
-        inventory = InventoryRepository(session)
-        work = IdentificationWorkRepository(session)
-        for name in ("first.mp3", "second.mp3"):
-            path = tmp_path / name
-            path.write_bytes(b"synthetic audio")
-            record = inventory.upsert_discovered_file(
-                path=path,
-                size_bytes=path.stat().st_size,
-                modified_time_ns=path.stat().st_mtime_ns,
-                status="ok",
-            )
-            work.attach_fingerprint(
-                inventory_record_id=record.id,
-                fingerprint_payload="shared-test-fingerprint",
-                duration_seconds=180.0,
-                generated_at=datetime(2026, 7, 26, tzinfo=UTC),
-                algorithm_version="2",
-            )
-        session.commit()
-
+    seed_look_alikes(session_factory, [[tmp_path / "first.mp3", tmp_path / "second.mp3"]])
     window = MainWindow(session_factory)
     qtbot.addWidget(window)
-    window.navigation.setCurrentRow(Workspace.DUPLICATES)
-    window.duplicates_workspace.show_look_alikes(True)
-    controller = window.look_alikes_controller
-    window.findChild(QTableView, "duplicateGroupsTable").selectRow(0)
-    button = controller.auto_deduplicate_all_button
-    assert button.isEnabled()
-
-    label = "Scanning folders"
+    page = check_look_alikes(window)
     monkeypatch.setattr(window, "_has_active_job", lambda **_options: True)
-    monkeypatch.setattr(window.shell, "running_jobs", lambda: (RunningJob(label, key="scan"),))
-    previews: list[object] = []
     monkeypatch.setattr(
-        controller, "_preview_auto_deduplicate", lambda groups, **_options: previews.append(groups)
+        window.shell, "running_jobs", lambda: (RunningJob("Scanning folders", key="scan"),)
     )
     window.job_surface_controller.strip_jobs.timer.timeout.emit()  # the shared job refresh
-    before = window.status_label.text()
-    if button.isEnabled():
-        button.click()
-    assert not previews
-    said = window.status_label.text() != before and "finish" in window.status_label.text()
-    assert not button.isEnabled() or said, "enabled, and the click said nothing"
-    if not button.isEnabled():
-        assert "finish" in button.toolTip()
-        controller._auto_deduplicate_all_groups()
-        assert "finish" in window.status_label.text()
+    assert page.bar.all_button.isEnabled()
+    page.bar.all_button.click()
+    assert len(page.marked_copies()) == 1
+    assert not page.bar.apply_button.isEnabled()
+    assert "Scanning folders finishes" in page.bar.why_label.text()
     window.close()
 
 
@@ -852,7 +825,7 @@ def test_the_decides_chip_marks_what_the_ranking_says_decided_among_three_copies
     assert keeper.path == KEPT and next_best.path == second
     assert keeper.format_line == next_best.format_line == "MP3 320 kbps · 44.1 kHz"
     assert keeper.deciding_field == "Tags", (
-        f"the ranking says {winner.decided_by!r} decided ({view.why!r}); "
+        f"the ranking says {winner.decided_by!r} decided ({view.why.reason(KEPT)!r}); "
         f"the card marks {keeper.deciding_field!r}: {keeper.deciding_fact!r}"
     )
 
@@ -883,40 +856,23 @@ def test_the_page_still_says_on_what_proof_the_copies_are_grouped(
     window.close()
 
 
-def test_the_ladder_shows_the_rule_that_decided_and_not_only_in_a_tooltip(qtbot: Any) -> None:
-    """When the whole-album rule decides a group, the audit says so in the ranking's rules
-    ("Whole albums stay together. This rule decided which copies stay in this group."). 0.8.64
-    showed those sentences above the ranking steps. The ladder puts them in a tooltip on its
-    caption, so the steps (with a highlighted "Decides") stand alone under "Why this copy is
-    kept" for a group the steps did not decide. A fix must guarantee: the rule sentences are
-    readable on the page, by keyboard and screen reader too."""
+def test_the_steps_say_that_whole_albums_came_first(qtbot: Any) -> None:
+    """When the whole-album rule decides a group, the ranking steps alone would explain another
+    decision ("Decides" at a step that did not decide). A fix must guarantee: the rule stands
+    beside the steps, readable by keyboard and screen reader too."""
 
-    rule = "Whole albums stay together. This rule decided which copies stay in this group."
-    ladder = DuplicateRankingView(ladder=True)
-    qtbot.addWidget(ladder)
-    ladder.set_ranking(
-        (rule,),
-        [
-            {
-                "paths": (KEPT, OTHER),
-                "kept": OTHER,
-                "steps": [
-                    {
-                        "id": "bitrate",
-                        "label": "Bit rate",
-                        "state": "decides",
-                        "values": ("192 kbps", "320 kbps"),
-                    }
-                ],
-            }
-        ],
-    )
-    ladder.resize(320, 400)
-    ladder.show()
+    panel = DuplicateWhyPanel()
+    qtbot.addWidget(panel)
+    panel.show_view(why_view(CASES["single"]()))
+    panel.set_steps_open(True)
+    panel.resize(320, 700)
+    panel.show()
     QCoreApplication.processEvents()
-    shown = _visible_texts(ladder)
-    assert "Decides" in shown
-    assert any(rule in words for words in shown), shown
+    assert panel.lead.isVisible() and "whole albums" in panel.lead.words()
+    assert panel.steps_note.isVisible()
+    assert panel.steps_note.words().startswith("Whole albums came first.")
+    (table,) = [table for table in panel.steps_tables if table.isVisible()]
+    assert "Decides" in table.accessibleDescription()
 
 
 def test_the_first_stacked_card_is_whole_at_the_largest_text_size(

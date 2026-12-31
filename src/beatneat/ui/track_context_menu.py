@@ -44,8 +44,8 @@ from pathlib import Path
 from typing import Final, Literal
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt
-from PySide6.QtGui import QAction, QIcon, QKeyEvent
+from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, Qt
+from PySide6.QtGui import QAction, QContextMenuEvent, QIcon, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -139,6 +139,8 @@ class TrackMenuItem:
     writer_blocker: Blocker | None = field(default=None, compare=False)
     # Some tools can use the current list's filter without a selection.
     requires_selection: bool = True
+    section: str = ""
+    tool_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +187,7 @@ def mirror(
     single: bool = False,
     shortcut: str = "",
     include_hidden: bool = False,
+    requires_selection: bool = True,
 ) -> TrackMenuItem | None:
     """An item that does exactly what ``source`` does, with its enabled state and tooltip.
 
@@ -218,6 +221,7 @@ def mirror(
         shortcut=shortcut,
         icon=source.icon(),
         source=source,
+        requires_selection=requires_selection,
     )
 
 
@@ -293,8 +297,13 @@ def build_track_menu(
             if tooltip:
                 submenu.menuAction().setToolTip(tooltip)
                 submenu.menuAction().setStatusTip(tooltip)
+            submenu.setAccessibleName(item.text)
             for child in item.children:
-                _add_action(submenu, child, spec.count, refuse, ask)
+                if child.section:
+                    submenu.addSection(child.section)
+                action = _add_action(submenu, child, spec.count, refuse, ask)
+                if child.tool_key:
+                    action.setData(child.tool_key)
             continue
         _add_action(menu, item, spec.count, refuse, ask)
     if status is not None:
@@ -347,16 +356,19 @@ def item_icon(item: TrackMenuItem) -> QIcon:
 def _add_action(
     menu: QMenu, item: TrackMenuItem, count: int, refuse: Blocker, ask: Ask | None = None
 ) -> QAction:
-    words = item.text.replace("&", "&&")
+    enabled, tooltip = item_state(item, count, refuse, asks=ask is not None)
+    label = item.text
+    if item.key == "plex_playlists" and item.enabled and not enabled and tooltip:
+        label = words.LIBRARY_PLAYLISTS_BLOCKED(action=label, reason=tooltip)
+    label = label.replace("&", "&&")
     if item.shortcut:
         # After a tab, Qt shows the words as the item's key; nothing is bound here.
-        words = f"{words}\t{item.shortcut}"
-    action = menu.addAction(item_icon(item), words)
+        label = f"{label}\t{item.shortcut}"
+    action = menu.addAction(item_icon(item), label)
     action.setObjectName(f"{ACTION_PREFIX}{item.key}")
     action.setProperty("trackGroup", item.group.name.lower())
     action.setProperty("changes", item.changes)
     _mark(action, item)
-    enabled, tooltip = item_state(item, count, refuse, asks=ask is not None)
     action.setEnabled(enabled)
     if tooltip:
         action.setToolTip(tooltip)
@@ -376,10 +388,13 @@ def _add_action(
 def menu_action(menu: QMenu, key: str) -> QAction | None:
     """The menu's item for ``key`` (tests, the tour)."""
 
-    return next(
-        (action for action in menu.actions() if action.objectName() == ACTION_PREFIX + key),
-        None,
-    )
+    for action in menu.actions():
+        if action.objectName() == ACTION_PREFIX + key:
+            return action
+        submenu = action.menu()
+        if isinstance(submenu, QMenu) and (child := menu_action(submenu, key)) is not None:
+            return child
+    return None
 
 
 def menu_groups(menu: QMenu) -> list[list[str]]:
@@ -439,6 +454,8 @@ class TrackMenuInstaller(QObject):
         widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         widget.customContextMenuRequested.connect(self._requested)
         widget.installEventFilter(self)
+        if isinstance(widget, QAbstractItemView):
+            widget.viewport().installEventFilter(self)
 
     @property
     def widget(self) -> QWidget:
@@ -458,6 +475,19 @@ class TrackMenuInstaller(QObject):
         self.open_at(source.mapToGlobal(position))
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            # A native keyboard request can land over a different row. Intercept it
+            # before customContextMenuRequested drops the reason and only keeps the point.
+            event.type() == QEvent.Type.ContextMenu
+            and isinstance(event, QContextMenuEvent)
+            and event.reason() == QContextMenuEvent.Reason.Keyboard
+            and isinstance(self._widget, QAbstractItemView)
+        ):
+            event.accept()
+            # Some platforms also delivered the key press that opened this menu.
+            if self.menu is None or not shiboken6.isValid(self.menu) or not self.menu.isVisible():
+                self.open_from_keyboard()
+            return True
         if (
             watched is self._widget
             and event.type() == QEvent.Type.KeyPress
@@ -486,6 +516,18 @@ class TrackMenuInstaller(QObject):
         return widget.mapToGlobal(QPoint(16, min(24, max(0, widget.height() - 1))))
 
     def open_from_keyboard(self) -> QMenu | None:
+        widget = self._widget
+        if isinstance(widget, QAbstractItemView):
+            selection = widget.selectionModel()
+            current = widget.currentIndex()
+            if (
+                selection is not None
+                and not selection.hasSelection()
+                and current.isValid()
+                and widget.selectionMode() != QAbstractItemView.SelectionMode.NoSelection
+            ):
+                flags = QItemSelectionModel.SelectionFlag
+                selection.select(current, flags.Select | flags.Rows)
         return self.open_at(self.keyboard_position())
 
     def build(self) -> QMenu | None:

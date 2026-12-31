@@ -6,7 +6,7 @@ to write mode." The page's steps that write (Preview, Apply, Undo, a chosen valu
 that saves or plans a change) used to fail with "The preview did not finish..." in a read-only
 window that no automation server writes for (an AI app's helper or another window writes). They
 now say why at the click and ask "Switch this window to writing?" once; the actions that only
-read (Show my choices, Show the merge journal, Missing albums' Use this artist and Export) run on
+read (Show my choices, Show earlier merges, Missing albums' Use this artist and Export) run on
 the read service without the writer.
 
 Everything is synthetic: fake tools and services, the 0.7.80 lease harness.
@@ -66,7 +66,7 @@ class _Tool:
     cancellable = False
     has_full_tool = False
     actions = (
-        ToolAction("journal", "Show the journal", "Reads.", reads_only=True),
+        ToolAction("journal", "Show earlier changes", "Reads.", reads_only=True),
         ToolAction("forget", "Remove my choice", "Saves a decision.", needs_row=True),
     )
 
@@ -388,10 +388,19 @@ def test_every_writing_tool_asks_at_preview_in_a_read_only_window(
     # A row the tool can change (Plex artist items previews only repairable ones). The chips and
     # the find box of a redesigned page read what is in a real row: this one is listed whatever
     # they say, so a tool that moves to that page needs nothing here.
-    page._rows = (
-        ToolRow("synthetic-row", ("Example",) * width, "why", payload={"repairable": True}),
-    )
-    monkeypatch.setattr(page, "visible_rows", lambda: page._rows)
+    payload: dict[str, Any] = {"repairable": True}
+    if key == "plex_playlist_repeats":
+        payload.update(
+            repeats=1,
+            total=2,
+            repeated_tracks=1,
+            tracks=[("Paper Moons", 1, [2])],
+            keep="first",
+            blocked="",
+            untested=False,
+        )
+    page._rows = (ToolRow("synthetic-row", ("Example",) * width, "why", payload=payload),)
+    monkeypatch.setattr(page, "_visible", lambda _facts=None: page.facts.whole)
     page._fill_table()
     page.set_checked(["synthetic-row"])
 
@@ -443,7 +452,7 @@ def test_show_the_merge_journal_runs_in_a_read_only_window(
 
     assert questions.asked == []
     assert seen == ["AutomationService"]
-    assert "merges are in the journal" in page.message_label.text()
+    assert "earlier merges" in page.message_label.text()
 
 
 # -- the source audit ---------------------------------------------------------------------------

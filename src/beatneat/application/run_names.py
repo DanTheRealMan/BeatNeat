@@ -79,7 +79,20 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     ),
     "plex.playlists.tags.read": RunKind("Reading BPM, key and mood tags", "files", "scan", False),
     "library.mood.batch.measure": RunKind("Measuring mood", "tracks", "chart", False),
+    "library.tempo_key.batch.preview": RunKind(
+        "Checking the BPM and key tags", "files", "check", False, title="BPM and key tags checked"
+    ),
     "library.tempo_key.batch.execute": RunKind("Writing BPM and key tags", "files", "apply", True),
+    "library.tempo_key.batch.undo": RunKind(
+        "Undoing BPM and key tags", "files", "undo", True, title="BPM and key tags undone"
+    ),
+    "library.mood.batch.preview": RunKind(
+        "Planning mood tags", "songs", "scan", False, title="Mood tags preview"
+    ),
+    "library.mood.batch.execute": RunKind("Writing mood tags", "songs", "apply", True),
+    "library.mood.batch.undo": RunKind(
+        "Undoing mood tags", "songs", "undo", True, title="Mood tags undone"
+    ),
     "library.rename.batch.preview": RunKind(
         "Checking names in the whole library",
         "steps",
@@ -118,8 +131,14 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Exporting a saved view", "tracks", "export", False, title="Saved view export"
     ),
     "library.leveling.measure": RunKind("Measuring loudness", "tracks", "chart", False),
+    "library.leveling.preview": RunKind(
+        "Checking the leveling changes", "files", "check", False, title="Leveling changes checked"
+    ),
     "library.leveling.execute": RunKind("Leveling audio", "files", "apply", True),
     "library.convert_formats.execute": RunKind("Converting formats", "files", "export", True),
+    "library.convert_formats.preview": RunKind(
+        "Planning a conversion", "files", "check", False, title="Plan a conversion"
+    ),
     "artwork.cover_only_batch.execute": RunKind("Embedding covers", "albums", "artwork", True),
     "library.loudness_tags.audit": RunKind("Checking ReplayGain tags", "files", "check", False),
     "library.loudness_tags.preview": RunKind("Measuring ReplayGain", "files", "chart", False),
@@ -169,7 +188,11 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Removing copied comments", "files", "apply", True
     ),
     "plex.artists.merge.execute": RunKind("Merging Plex artists", "artists", "plex", False),
+    "plex.artists.audit": RunKind("Checking Plex artists", "tracks", "plex", False),
     "plex.artists.repair.execute": RunKind("Repairing Plex artists", "items", "plex", False),
+    "plex.album_duplicates.consolidate.preview": RunKind(
+        "Checking duplicate Plex albums", "albums", "plex", False
+    ),
     "plex.album_duplicates.consolidate.execute": RunKind(
         "Merging duplicate Plex albums", "albums", "plex", False
     ),
@@ -314,7 +337,7 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Refreshing Kodi's covers", "covers", "sync", False, title="Kodi covers refreshed"
     ),
     "media_servers.kodi.album_covers.scan": RunKind(
-        "Scanning folders in Kodi", "folders", "sync", False, title="Kodi album folders scanned"
+        "Requesting scans in Kodi", "folders", "sync", False, title="Kodi folder scan requests"
     ),
     "library.content_mismatch.audit": RunKind(
         "Finding files named as another format", "files", "search", False
@@ -410,10 +433,21 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "audio.repair_mp4_container.execute": RunKind(
         "Repairing MP4 containers", "files", "apply", True
     ),
+    "audio.repair_files.preview": RunKind("Looking at songs to repair", "songs", "scan", False),
+    "audio.repair_files.execute": RunKind(
+        "Repairing songs", "songs", "apply", True, title="Repair files"
+    ),
+    "audio.repair_files.undo": RunKind(
+        "Undoing repairs", "repairs", "undo", True, title="Repairs undone"
+    ),
     "audio.trim.execute": RunKind("Trimming songs", "songs", "apply", True, title="Trim songs"),
+    "audio.trim.preview": RunKind(
+        "Checking the cuts of songs", "songs", "check", False, title="Check the cuts of songs"
+    ),
     "library.unreadable.recycle.execute": RunKind(
         "Removing unreadable files", "files", "delete", True
     ),
+    "library.artist_names.audit": RunKind("Checking artist names", "files", "search", False),
     "plex.posters.audit": RunKind("Checking Plex posters", "albums", "plex", False),
     "plex.posters.misidentified.audit": RunKind(
         "Finding misidentified albums", "albums", "plex", False
@@ -443,9 +477,16 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.changed_files.run": RunKind(
         "Comparing files", "files", "shield", False, title="Files that changed by themselves"
     ),
-    # 0.8.63: the files an older version of the integrity audit checked.
+    "library.changed_files.undo.execute": RunKind(
+        "Bringing earlier records back",
+        "files",
+        "undo",
+        False,
+        title="Undo of accepted files",
+    ),
+    # 0.8.63: the files an older version of the integrity audit checked. 0.9.10: others too.
     "library.integrity_recheck.run": RunKind(
-        "Checking files again", "files", "shield", False, title="Check files again"
+        "Checking files for damage", "files", "shield", False, title="Integrity check"
     ),
     "library.duplicates.reaudit.execute": RunKind(
         "Re-auditing past removals", "files", "duplicate", True
@@ -491,6 +532,7 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Running Full Auto", "files", "spark", True, title="Full Auto"
     ),
     "library.recovery.restore.execute": RunKind("Restoring removed files", "files", "undo", True),
+    "library.recovery.restore.undo.execute": RunKind("Undoing a restore", "files", "undo", True),
     "library.conductor_research.run": RunKind(
         "Researching conductor credits", "recordings", "search", False
     ),

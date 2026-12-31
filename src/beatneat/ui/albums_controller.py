@@ -36,11 +36,12 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
+from time import monotonic
 from typing import Any, Final
 
 import shiboken6
@@ -54,6 +55,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QGuiApplication, QImage, QImageReader, QImageWriter, QPixmap
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import mixed_covers
@@ -80,11 +82,15 @@ from beatneat.application.album_index import (
     read_album_index,
 )
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.job_progress import progress_text, time_left_text
+from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.media import read_media_embedded_front_cover
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRecord
 from beatneat.db.ui_state_repository import AlbumsViewState, AlbumsViewStateRepository
 from beatneat.domain.saved_views import AlbumViewLayout
 from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import messages_albums
 from beatneat.ui import review_messages as words
 from beatneat.ui.albums_view import (
     ALBUM_ROLE,
@@ -93,9 +99,11 @@ from beatneat.ui.albums_view import (
     AlbumsView,
     DetailsFacts,
     album_filter_label,
+    cover_badge_key,
     local_day,
     plural,
 )
+from beatneat.ui.gui_thread_priority import full_collections_paused
 from beatneat.ui.image_decode import decode_image, decode_to_fit
 from beatneat.ui.mixed_covers_flow import MixedCoversFlow, MixedCoversHost
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -112,9 +120,6 @@ THUMBNAIL_LANES: Final = 2
 PENDING_THUMBNAILS: Final = 240
 # Bounds of the window's existing flows.
 MAX_SHOWN_TRACKS: Final = 500
-MAX_RECYCLED_FILES: Final = 256
-MAX_DEEP_RESEARCH: Final = 256
-COHORT_LIMIT: Final = 500
 DETAIL_TRACK_LINES: Final = 100
 _META_KEY: Final = "mp3c-cover"
 REFRESH_DELAY_MS: Final = 400
@@ -819,22 +824,41 @@ def details_facts(
         )
         # Only the operation's refusal determines availability, never a translated label.
         can_add_release = not add_release
-    reason = ""
-    if entry.tracks > COHORT_LIMIT:
-        reason = words.LIBRARY_ALBUM_OVERSIZED(max=COHORT_LIMIT)
     return DetailsFacts(
         title=entry.title or words.LIBRARY_UNTITLED_ALBUM(),
         subtitle=" · ".join(subtitle),
-        badge=states.badge,
+        badge=cover_badge_key(states),
         rows=tuple(rows),
         why=_album_explanation(entry, states, rules, facts),
         choose_enabled=True,
-        choose_reason=reason,
+        choose_reason="",
         in_review=states.in_review > 0,
         main_cover="reading" if states.mixed_covers else None,
         add_to_musicbrainz=can_add_release,
         add_to_musicbrainz_reason=add_release,
     )
+
+
+def mixed_pictures(tracks: Sequence[AlbumTrack]) -> list[tuple[str, QImage | None]]:
+    """Only show current pictures. Keep file access and decoding on the details worker."""
+    pictures: list[tuple[str, QImage | None]] = []
+    for track in tracks:
+        pause_for_gui()
+        try:
+            front = (
+                read_media_embedded_front_cover(track.path)
+                if _matches_cover_source(track)
+                else None
+            )
+            if front is not None and _matches_cover_source(track):
+                decoded = scaled_cover(front.data, 64)
+                if decoded is not None:
+                    pictures.append((hashlib.sha256(front.data).hexdigest(), decoded[0]))
+                    continue
+        except (ValueError, OSError, ID3WriteError):
+            pass
+        pictures.append(("", None))
+    return pictures
 
 
 def main_cover_facts(facts: DetailsFacts, plan: mixed_covers.AlbumCoverPlan | None) -> DetailsFacts:
@@ -865,12 +889,6 @@ _EMPTY_DETAILS: Final = DetailsFacts(
 )
 
 
-def mixed_covers_limit() -> int:
-    """How many albums one Use the album's main cover takes (its preview's bound)."""
-
-    return mixed_covers.MAX_ALBUMS
-
-
 class AlbumsController(QObject):
     """Read, filter, sort and act for the Albums view (see the module)."""
 
@@ -884,6 +902,7 @@ class AlbumsController(QObject):
         self.runner = TaskRunner(self)
         self.runner.succeeded.connect(self._on_read)
         self.runner.failed.connect(self._on_read_failed)
+        self.path_runner = TaskRunner(self)
         self.details_runner = TaskRunner(self)
         self.details_runner.succeeded.connect(self._on_details_read)
         self.details_runner.busy_changed.connect(self._details_idle)
@@ -1182,6 +1201,9 @@ class AlbumsController(QObject):
     ) -> None:
         previous = self.index
         self.index = index
+        # An album can keep its key and track IDs through a write or Undo. Its song
+        # lines and mixed-cover plan belong to the old inventory snapshot.
+        self._forget_details()
         self._completeness = None
         self._completeness_failed = False
         self.view.model.set_completeness(None)
@@ -1211,6 +1233,9 @@ class AlbumsController(QObject):
             self._adopt_index(value, prepared=prepared)
         elif phase == "facts" and isinstance(value, AlbumFacts):
             self.facts = value
+            # The same selection can gain or lose the mixed-cover comparison.
+            if self._details_key is not None:
+                self._forget_details()
             self._rebuild(prepared)
         elif phase == "classify" and self._unclassified:
             self._rebuild(prepared)
@@ -1400,15 +1425,13 @@ class AlbumsController(QObject):
         if index is None:
             return words.LIBRARY_ALBUM_LOADING()
         total = len(index.albums)
-        if album_filter == "needs_attention":
-            head = words.LIBRARY_ALBUM_NEED_ATTENTION(n=shown)
-        elif album_filter == "all":
-            head = words.HOME_ALBUM_COUNT(n=shown)
-        else:
-            head = f"{words.HOME_ALBUM_COUNT(n=shown)} · {album_filter_label(album_filter)}"
-        parts = [head]
+        # 0.9.10: a list with less than all albums says so first, then what makes it shorter.
         if album_filter != "all" or self.text or self.in_singles:
-            parts.append(words.LIBRARY_ALBUM_OF_TOTAL(total=total))
+            parts = [words.LIBRARY_ALBUM_SHOWN(shown=shown, n=total)]
+        else:
+            parts = [words.HOME_ALBUM_COUNT(n=shown)]
+        if album_filter != "all":
+            parts.append(album_filter_label(album_filter))
         if index.tracks_without_album:
             parts.append(words.LIBRARY_ALBUM_TAG_MISSING(n=index.tracks_without_album))
         coverage = self.facts.coverage
@@ -1453,8 +1476,19 @@ class AlbumsController(QObject):
         if saved.album_filter == INCOMPLETE_FILTER:
             self._start_completeness()
 
-    def set_filter(self, album_filter: str) -> None:
-        if album_filter in FACT_FILTERS and not self.facts.facts_available:
+    def set_filter(self, album_filter: str, *, from_result: bool = False) -> None:
+        if from_result and album_filter in FACT_FILTERS:
+            # Keep the requested filter through the background facts read. The link
+            # counts the whole library, independently of a previous Albums search.
+            self.typing_timer.stop()
+            self.text = self._typed = ""
+            with QSignalBlocker(self.view.search_box):
+                self.view.search_box.clear()
+            self.in_singles = False
+            if album_filter == "small_cover" and self.state.one_track != "show":
+                self._update_state(one_track="show")
+                self.view.set_one_track_choice("show")
+        elif album_filter in FACT_FILTERS and not self.facts.facts_available:
             self.view.set_filter_choice(self.state.filter)
             return
         if album_filter != self.state.filter:
@@ -1529,7 +1563,9 @@ class AlbumsController(QObject):
 
     def selected_entries(self) -> list[AlbumEntry]:
         selection_model = self.view.grid.selectionModel()
-        rows = sorted({index.row() for index in selection_model.selectedIndexes()})
+        from beatneat.ui.table_widgets import selected_rows
+
+        rows = selected_rows(selection_model)
         entries = []
         for row in rows:
             entry = self.view.model.entry(row)
@@ -1623,6 +1659,8 @@ class AlbumsController(QObject):
         one = words.LIBRARY_ALBUM_ONE_STANDIN()
         view.set_action_state("research", count > 0, none)
         mixed = [entry for entry in entries if self._mixed(entry)]
+        view.main_cover_button.setText(words.LIBRARY_ALBUM_MAIN())
+        view.main_cover_button.setAccessibleName(words.LIBRARY_ALBUM_MAIN())
         flow = self.main_covers
         if flow is None:
             view.set_action_state("main_cover", False, words.LIBRARY_ALBUM_UNAVAILABLE())
@@ -1633,12 +1671,8 @@ class AlbumsController(QObject):
         else:
             view.set_action_state(
                 "main_cover",
-                bool(mixed) and len(mixed) <= mixed_covers_limit(),
-                none
-                if count == 0
-                else words.LIBRARY_ALBUM_NONE_MIXED()
-                if not mixed
-                else words.LIBRARY_ALBUM_MIXED_LIMIT(max=mixed_covers_limit()),
+                bool(mixed),
+                none if count == 0 else words.LIBRARY_ALBUM_NONE_MIXED() if not mixed else "",
             )
         view.set_action_state("choose_cover", count > 0, none if count == 0 else "")
         view.set_action_state("stand_in", count == 1, none if count == 0 else one)
@@ -1649,10 +1683,11 @@ class AlbumsController(QObject):
             "play", count == 1, none if count == 0 else words.LIBRARY_ALBUM_JUST_ONE()
         )
         too_many = words.LIBRARY_ALBUM_SELECTION_LIMIT(max=MAX_SHOWN_TRACKS)
-        for name in ("identify", "show_tracks", "sync_plex"):
-            view.set_action_state(
-                name, count > 0 and tracks <= MAX_SHOWN_TRACKS, none if count == 0 else too_many
-            )
+        for name in ("identify", "show_tracks"):
+            view.set_action_state(name, count > 0, none)
+        view.set_action_state(
+            "sync_plex", count > 0 and tracks <= MAX_SHOWN_TRACKS, none if count == 0 else too_many
+        )
         view.set_action_state("deep_research", count > 0, none)
         view.set_action_state(
             "show_in_review",
@@ -1662,17 +1697,13 @@ class AlbumsController(QObject):
         blocker = self.host.media_blocker()
         if count == 0:
             view.set_action_state("recycle", False, none)
-        elif tracks > MAX_RECYCLED_FILES:
-            view.set_action_state(
-                "recycle",
-                False,
-                words.LIBRARY_ALBUM_REMOVAL_LIMIT(max=MAX_RECYCLED_FILES, count=tracks),
-            )
         elif blocker is not None:
             view.set_action_state("recycle", False, blocker)
         else:
             view.set_action_state("recycle", True)
         view.set_action_state("clear_selection", count > 0)
+        # Ctrl-click and Clear selection can leave the keyboard current index unchanged.
+        self._current_changed()
 
     def _mixed(self, entry: AlbumEntry) -> bool:
         selection = self.selection
@@ -1683,6 +1714,11 @@ class AlbumsController(QObject):
         selection = self.selection
         states = None if selection is None else selection.states.get(entry.key)
         return 0 if states is None else states.in_review
+
+    def _forget_details(self) -> None:
+        self.details_runner.discard()
+        self._details_key = None
+        self._details_plan = None
 
     def _current_changed(self) -> None:
         view = self.view
@@ -1733,7 +1769,12 @@ class AlbumsController(QObject):
                 if rules is None:
                     return key, tracks
                 plan = mixed_covers.plan_mixed_covers(factory, rules, [key])
-                return key, tracks, (plan.albums[0] if plan.albums else None)
+                return (
+                    key,
+                    tracks,
+                    (plan.albums[0] if plan.albums else None),
+                    mixed_pictures(tracks),
+                )
 
             self.details_runner.start("tracks", read)
 
@@ -1745,8 +1786,11 @@ class AlbumsController(QObject):
 
     def _details_entry(self) -> AlbumEntry | None:
         model = self.view.model
-        index = self.view.grid.selectionModel().currentIndex()
-        entry = model.entry(index.row()) if index.isValid() else None
+        selection = self.view.grid.selectionModel()
+        index = selection.currentIndex()
+        entry = (
+            model.entry(index.row()) if index.isValid() and selection.isSelected(index) else None
+        )
         if entry is None or entry.key == SINGLES_KEY:
             selected = self.selected_entries()
             return selected[0] if selected else None
@@ -1756,10 +1800,10 @@ class AlbumsController(QObject):
         return mixed_covers.MixedCoverRules.from_settings(self.host.settings())
 
     def _on_details_read(self, _phase: str, result: object) -> None:
-        if self._closed or not isinstance(result, tuple) or len(result) not in {2, 3}:
+        if self._closed or not isinstance(result, tuple) or len(result) not in {2, 3, 4}:
             return
         key, tracks = result[0], result[1]
-        if len(result) == 3:
+        if len(result) >= 3:
             self._details_plan = (str(key), result[2])
         entry = self._details_entry()
         if entry is None or entry.key != key:
@@ -1767,6 +1811,17 @@ class AlbumsController(QObject):
             self._details_key = None
             self._current_changed()
             return
+        images = result[3] if len(result) == 4 else ()
+        counts = Counter(digest for digest, image in images if image is not None).most_common()
+        frequent = ""
+        if (
+            len(tracks) == entry.tracks
+            and len(counts) > 1
+            and counts[0][1] > counts[1][1]
+            and sum(n for _, n in counts) == entry.with_cover
+        ):
+            frequent = counts[0][0]
+        pictures: list[QPixmap | None] = []
         lines = []
         for number, track in enumerate(tracks, start=1):
             cover = (
@@ -1774,15 +1829,35 @@ class AlbumsController(QObject):
                 if track.artwork_count
                 else words.LIBRARY_ALBUM_MISSING_COVER()
             )
+            if images:
+                digest, image = images[number - 1]
+                pixmap = QPixmap.fromImage(image) if image is not None else None
+                if pixmap is not None:
+                    pixmap.setDevicePixelRatio(2)
+                elif track.artwork_count:
+                    cover = words.COVER_CARDS_NOT_CHECKED()
+                pictures.append(pixmap)
+                if digest and digest == frequent:
+                    cover = words.COVER_FREQUENT()
             lines.append(f"{number}. {track.title or Path(track.path).name} · {cover}")
         if entry.tracks > len(tracks):
             lines.append(words.LIBRARY_ALBUM_MORE_TRACKS(n=entry.tracks - len(tracks)))
         shown = lines or [words.LIBRARY_ALBUM_NO_TRACKS()]
-        self.view.details.set_tracks(shown)
-        self.view.show_album_tracks(entry, shown)
+        self.view.details.set_tracks(shown, pictures)
+        self.view.show_album_tracks(entry, shown, pictures)
         plan = self._details_plan
         if plan is not None and plan[0] == key:
             panel = self.view.details
+            if (
+                frequent
+                and plan[1] is not None
+                and plan[1].offered
+                and plan[1].main is not None
+                and plan[1].main.picture.sha256 == frequent
+                and self.selected_entries() == [entry]
+            ):
+                self.view.main_cover_button.setText(words.COVER_USE_MAIN())
+                self.view.main_cover_button.setAccessibleName(words.COVER_USE_MAIN())
             facts = main_cover_facts(replace(_EMPTY_DETAILS, main_cover="reading"), plan[1])
             panel.set_main_cover(facts.main_cover, facts.main_cover_tracks, facts.main_cover_reason)
 
@@ -1813,16 +1888,105 @@ class AlbumsController(QObject):
 
     # -- actions -------------------------------------------------------------------------------
 
-    def _paths(self, entries: Sequence[AlbumEntry], limit: int | None = None) -> tuple[Path, ...]:
-        records: list[int] = []
-        for entry in entries:
-            records.extend(entry.record_ids)
-            if limit is not None and len(records) >= limit:
-                break
-        if limit is not None:
-            records = records[:limit]
-        tracks = album_tracks(self.host.session_factory(), records)
-        return tuple(Path(track.path) for track in tracks)
+    def read_paths(
+        self,
+        entries: Sequence[AlbumEntry],
+        action: str,
+        copy: Callable[[str, int], None] | None = None,
+        *,
+        opened: Callable[[tuple[Path, ...]], None] | None = None,
+    ) -> None:
+        """Resolve the original selection away from the window. Never send a partial set."""
+        if self._closed or self.path_runner.busy:
+            return
+        factory = self.host.session_factory()
+        chosen = tuple(entries)
+        started = monotonic()
+        runner = self.path_runner
+
+        def read(progress: Progress) -> object:
+            records = [record for entry in chosen for record in entry.record_ids]
+            if action in {"play", "folder_posters", "open_folder"}:
+                records = records[:1]
+            elif len(records) != sum(entry.tracks for entry in chosen):
+                raise ValueError(messages_albums.SELECTION_CHANGED())
+            names: list[str] = []
+            selected: list[Path] = []
+            model = InventoryRecordModel
+            with full_collections_paused(large_selection=len(records) > 900), factory() as session:
+                for first in range(0, len(records), 900):
+                    chunk = records[first : first + 900]
+                    paths = dict(
+                        session.execute(select(model.id, model.path).where(model.id.in_(chunk)))
+                        .tuples()
+                        .all()
+                    )
+                    if any(key not in paths for key in chunk):
+                        raise ValueError(messages_albums.SELECTION_CHANGED())
+                    if copy is not None:
+                        names.extend(paths[key] for key in chunk)
+                    else:
+                        selected.extend(Path(paths[key]) for key in chunk)
+                    progress(first + len(chunk), len(records), "")
+                    pause_for_gui()
+            if copy is not None:
+                return ("\n".join(names), len(names))
+            return tuple(selected)
+
+        def update(_phase: str, done: int, total: int, _label: str) -> None:
+            if not self._closed:
+                eta = (monotonic() - started) * (total - done) / done if done else None
+                self.view.set_reading(
+                    " · ".join(
+                        (
+                            messages_albums.READING_SELECTION(),
+                            progress_text(done, total),
+                            time_left_text(eta),
+                        )
+                    )
+                )
+
+        def clear() -> None:
+            runner.progress.disconnect(update)
+            runner.succeeded.disconnect(finish)
+            runner.failed.disconnect(failed)
+            if not self._closed:
+                self.view.set_reading("")
+
+        def failed(_phase: str, message: str) -> None:
+            clear()
+            if not self._closed:
+                self.view.set_count_line(words.LIBRARY_ALBUM_READ_FAILED())
+                self.view.count_line.setToolTip(message)
+
+        def finish(_phase: str, result: Any) -> None:
+            clear()
+            if self._closed or not result:
+                return
+            if opened is not None:
+                opened(result)
+            elif copy is not None:
+                copy(*result)
+            elif action in {"identify", "show_tracks"}:
+                getattr(self.host, action)(result, self._label(chosen))
+            elif action == "play":
+                self.host.play(result[0])
+            elif action == "folder_posters":
+                self.host.folder_posters(result[0].parent)
+            elif action in {
+                "research",
+                "deep_research",
+                "show_in_review",
+                "sync_plex",
+                "recycle",
+            } and (action != "recycle" or self.host.media_blocker() is None):
+                getattr(self.host, action)(result)
+
+        runner.progress.connect(update)
+        runner.succeeded.connect(finish)
+        runner.failed.connect(failed)
+        self.view.set_reading(messages_albums.READING_SELECTION())
+        runner.start(action, read)
 
     @staticmethod
     def _label(entries: Sequence[AlbumEntry]) -> str:
@@ -1868,7 +2032,7 @@ class AlbumsController(QObject):
                 entries = [current] if current is not None else []
             keys = [entry.key for entry in entries if self._mixed(entry)]
             if self.main_covers is not None and keys and self.host.media_blocker() is None:
-                self.main_covers.start(keys[: mixed_covers_limit()])
+                self.main_covers.start(keys)
             return
         if action in {"choose_cover", "stand_in"}:
             if action == "stand_in":
@@ -1882,26 +2046,17 @@ class AlbumsController(QObject):
                         self._cover_written(key)
 
             self.host.choose_cover(ids, action == "stand_in", written)
-        elif action == "research":
-            self.host.research(self._paths(entries))
-        elif action == "deep_research":
-            self.host.deep_research(self._paths(entries, MAX_DEEP_RESEARCH))
-        elif action == "identify":
-            self.host.identify(self._paths(entries, MAX_SHOWN_TRACKS), self._label(entries))
-        elif action == "show_tracks":
-            self.host.show_tracks(self._paths(entries, MAX_SHOWN_TRACKS), self._label(entries))
-        elif action == "show_in_review":
-            self.host.show_in_review(self._paths(entries))
-        elif action == "sync_plex":
-            self.host.sync_plex(self._paths(entries, MAX_SHOWN_TRACKS))
-        elif action == "play":
-            paths = self._paths(entries[:1], 1)
-            if paths:
-                self.host.play(paths[0])
-        elif action == "folder_posters":
-            paths = self._paths(entries[:1], 1)
-            if paths:
-                self.host.folder_posters(paths[0].parent)
+        elif action in {
+            "research",
+            "deep_research",
+            "show_in_review",
+            "show_tracks",
+            "identify",
+            "sync_plex",
+            "play",
+            "folder_posters",
+        }:
+            self.read_paths(entries, action)
         elif action == "add_to_musicbrainz":
             # The details panel's album (the More menu is the panel's), one at a time.
             current = self._details_entry() or (entries[0] if len(entries) == 1 else None)
@@ -1909,8 +2064,8 @@ class AlbumsController(QObject):
                 self.host.add_to_musicbrainz(current.key)
         elif action == "recycle":
             tracks = sum(entry.tracks for entry in entries)
-            if tracks <= MAX_RECYCLED_FILES and self.host.media_blocker() is None:
-                self.host.recycle(self._paths(entries, MAX_RECYCLED_FILES))
+            if tracks and self.host.media_blocker() is None:
+                self.read_paths(entries, "recycle")
 
     def _activated_entry(self) -> AlbumEntry | None:
         index = self.view.current_view().currentIndex()
@@ -1962,6 +2117,7 @@ class AlbumsController(QObject):
         self.refresh_timer.stop()
         self.runner.discard()
         self.details_runner.discard()
+        self.path_runner.discard()
         self.thumbnails.shutdown()
         if self.main_covers is not None:
             self.main_covers.shutdown()
@@ -1978,7 +2134,6 @@ class AlbumsController(QObject):
 
 
 __all__ = [
-    "MAX_RECYCLED_FILES",
     "MAX_SHOWN_TRACKS",
     "THUMBNAIL_FOLDER",
     "THUMBNAIL_SIDE",

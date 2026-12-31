@@ -29,11 +29,7 @@ la ventana, lo primero que ves es un resumen.
    dejó de estar vigente, esa pista se excluye y sigue en Revisión. Si ya existe el destino,
    se conserva el nombre del archivo. Aquí también se indica si queda poco espacio para las
    copias de seguridad.
-3. La franja de escritura indica cuántos archivos y cambios hay y qué se va a escribir.
-   BeatNeat primero hace una copia de seguridad de cada archivo y la verifica. Si no se conservan
-   las copias, Actividad guarda el registro, pero no te permite deshacer los cambios en los archivos.
-   La ventana cuenta las carátulas guardadas que se pueden incrustar y muestra la canción, la fuente,
-   las dimensiones y el tamaño en kB de cada una.
+3. La franja de escritura indica cuántos archivos y cambios hay y qué se va a escribir. BeatNeat primero hace una copia de seguridad de cada archivo y la verifica. La ventana cuenta las carátulas guardadas que se pueden incrustar y muestra la canción, la fuente, las dimensiones y el tamaño en kB de cada una.
 4. Si hay dos o más archivos, verás **Changes by kind (Cambios por tipo)** (los archivos que
    reciben nuevas etiquetas, nombres, carpetas, carátulas o géneros y los que se quitan) y
    **Fields changed most (Campos con más cambios)** (los cambios por campo). Después aparecen

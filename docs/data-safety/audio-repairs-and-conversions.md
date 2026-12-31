@@ -117,7 +117,7 @@ In Full Auto the repair is part of the write, not of the preflight:
   exactly like a **Repair Frames** repair. You can undo it with `audio.repair.undo`.
 - After a committed write, the Full Auto item Undo restores the repaired file, and
   `audio.repair.undo` then restores the original bytes.
-- A saved finding from an older version of the integrity audit is never enough to trim. Full
+- A saved finding from an older version of the integrity check is never enough to trim. Full
   Auto, its source-health gate and Write a cover check the file again first (read-only, in
   memory) and decide on today's result. A file they cannot check again is left as it is and
   says so: "Checked by an older version: check again".
@@ -142,7 +142,7 @@ append-only, with a transition trigger):
 4. Promotion renames without replacing (Windows `MoveFileEx` without replace; elsewhere a hard link)
    and re-verifies the SHA-256 at the final name.
 5. With **Converted originals** on (`lossless_conversion_replace_originals`, the default), the
-   original moves to `<backup folder>/lossless-conversion-recovery/<id>/` through the same verified
+   original moves to `<recovery folder>/lossless-conversion-recovery/<id>/` through the same verified
    managed recovery as Library Delete (byte-verified copy first, then removal), whether the file is
    local or on a share. It is never deleted permanently; a refused move keeps it.
 6. Undo needs the FLAC to still have its converted SHA-256 and the original's path to be free; it
@@ -158,6 +158,27 @@ append-only, with a transition trigger):
 
 Sidecar files (.txt, .md5, .ffp, .cue ...) are reported and never touched. ffmpeg runs locally; no
 audio leaves the machine.
+
+## How a new file is checked against its song
+
+This is about Format conversion and Audio leveling, whenever the sound is encoded again.
+
+- **The song itself comes first** (0.9.10). Nothing is written when it fails a checksum of its own: the
+  MD5 of the samples in a FLAC (the checksums of its frames, when it has no MD5), or the checksums of
+  the blocks in a WavPack. The result names the file: "The FLAC's audio does not match its own checksum:
+  the file is damaged." The song stays, and the others go on.
+- MP3, AAC, Opus, Vorbis, ALAC, AIFF and WAV have no such checksum. BeatNeat then claims nothing about
+  the song. It still refuses one that FFmpeg can't decode without an error.
+- **The new file is decoded from start to end.** A lossless one must have exactly the samples it was
+  meant to have. A lossy one must have the right length and a matching fingerprint.
+- **Its level is held against the song as it is** (0.9.10), not only against a copy that went through the
+  same filter: for every half second and for the whole song, with the gain that was wanted.
+    - Silence where the song has sound, a gap, a missing end, noise or a level that is off refuse the
+      new file: "The new file has a gap, noise or a wrong level at 1:20." The song stays.
+    - The room is 1.5 dB for a lossless file and more for a lossy one, because its encoder changes the
+      level a little. An encoder that makes a song much quieter or louder is refused, too.
+    - A song of a lossy format is judged by what FFmpeg decodes. If FFmpeg itself reads it wrong each
+      time, nothing in the file can tell.
 
 ## A conversion that stopped in the middle
 
@@ -223,10 +244,11 @@ Layer II audio under an `.mp3` name through `library.mp2_in_mp3.execute`. The co
 overwrites or deletes a file:
 
 - The Layer III copy is encoded under a hidden staging name and verified (Layer III frames, a clean
-  decode, the length within 50 ms, the same ID3v2 frames) before anything changes.
+  decode, the length within 50 ms, the same level from half second to half second, the same ID3v2
+  frames) before anything changes.
 - The steps, a stop in the middle and Undo are [the same for every
   repair](#one-repair-from-start-to-undo). They are journaled in `mp2_container_events`, and the
-  original stays in `<backup folder>/mp2-conversion-recovery/<id>/`.
+  original stays in `<recovery folder>/mp2-conversion-recovery/<id>/`.
 - The rename fallback (`rename_to_mp2`) is the existing filename-only transaction: verified backup,
   journal, Undo and playlist carry.
 - The recovery capacity check runs before the first file.
@@ -242,7 +264,7 @@ audio sits in a RIFF/WAVE container under an `.mp3` name:
   count and duration, a clean ffmpeg decode, the same tags) before anything else changes.
 - The steps, a stop in the middle and Undo are [the same for every
   repair](#one-repair-from-start-to-undo). They are journaled in `riff_mp3_repair_events`, and the
-  original stays in `<backup folder>/riff-mp3-repair-recovery/<id>/`.
+  original stays in `<recovery folder>/riff-mp3-repair-recovery/<id>/`.
 
 ## Lossless audio repairs
 
@@ -270,6 +292,9 @@ The duration header repair (`audio.repair_duration_header.execute`), the FLAC re
     - A FLAC needs no repair only when its audio is proven: it matches the MD5 in the file, or the
       checksum of every frame fits. A clean decode alone proves nothing. A damaged frame refuses
       the file (`damaged_audio_frames`).
+    - A file whose audio does not match its own checksum (or that has none) waits for the person's
+      choice. The preview names the seconds that no longer decode. The repair runs only when the
+      file's path is in `accept_possible_loss`, in the preview and in the execute.
     - A block whose size does not fit its content gets the right size: a stray byte after the
       comments, bytes after a picture, a picture that was cut short. Copied as it is, it would hide
       every tag after it from most programs.
@@ -280,15 +305,48 @@ The duration header repair (`audio.repair_duration_header.execute`), the FLAC re
     Library file (empty write scope) and decodes to the copy's PCM. The copy is only read.
 - The steps, a stop in the middle and Undo are [the same for every
   repair](#one-repair-from-start-to-undo). They are journaled in `audio_repair_events`, and the original
-  stays in `<backup folder>/audio-repair-recovery/<id>/`, whatever `backup_strategy` says.
+  stays in `<recovery folder>/audio-repair-recovery/<id>/`, whatever `backup_strategy` says.
 - The inventory row keeps its record, evidence and decisions: the identification runs bound to the
   old size and time move to the new ones (as after a truncated-frame repair), and only the technical
   facts and fingerprint are read again.
 - Full Auto repairs a header only under `duration_header_handling = repair`, only for a file it
   writes and immediately before that write, through the same verified repair; the write is then
   bound to the repaired bytes. FLAC repairs and backup-copy audio are never automatic.
-- Like the trim, a wrong header found by an older version of the integrity audit is checked
+- Like the trim, a wrong header found by an older version of the integrity check is checked
   again first; a file that cannot be checked again is left as it is, with the reason.
+
+## Repair files: several repairs behind one confirmation
+
+`audio.repair_files.execute` runs the trim of a cut-short last frame, the duration header repair, the
+FLAC repair and the MP4 size repair from one preview. It has no way of its own to change a file. Each
+repair is the one described on this page, with its own checks, backup, receipt and Undo.
+
+- **The order** is the one Apply uses. Only an MP3 can need two repairs. The preview plans the second
+  one on a temporary copy that already has the first one. Before it runs, the real file is looked at
+  again: it must hold exactly the bytes the first repair left, and the repair must be the confirmed
+  one.
+- **The confirmation** binds each file's size, time and SHA-256, every planned repair, the backup
+  settings, the FLAC compression level, and each song's earlier repair receipts. It works once, also
+  after an Undo gave a file its old bytes and time back.
+- **Repairs that may lose audio** wait for a choice per song (`accept_possible_loss`). The song's other
+  repairs wait with them. They are an MP3 whose gaps may once have been audio, and a FLAC that must be
+  encoded again and does not match its own checksum (the MD5 of its audio), or has none.
+  - For an MP3, that is also a file that plays pieces of other formats beside the counted ones. All
+    of them count, whatever their format: the new header would tell players to stop before them.
+  - One changed byte can decode to as many samples as before, but wrong ones. The number of samples
+    alone proves nothing.
+  - The new file gets a new checksum, so afterwards only the backup still shows the damage.
+- **A stop between two repairs** of a song is safe: the first one is finished, the song plays, and the
+  Library follows it. The next preview offers what is left.
+- **A repair that fails** ends the work on its song. The repairs before it stay and can be undone.
+  When the Library could not follow the first repair, the second one waits, so the song's approval and
+  research are never tied to other bytes. This also holds for a later run: it lets the Library follow
+  the earlier trim first, and refuses the header repair while that does not work.
+- **A trim that ends with an error** after the file was replaced is reported as unfinished, with its
+  receipt for Undo. It is never reported as not done.
+- **Undo** is the list of the receipts. It starts with the newest and uses each repair's own Undo.
+  When one cannot go back, the older repairs of that song stay, because their files are not there yet.
+  Other songs go on. The older Undo operations take the same receipts.
 
 ## Trimming the start and end of a song
 
@@ -349,7 +407,7 @@ trim, the MPEG Layer II conversion and the RIFF remux.
 **The steps.** Nothing is deleted before the last one.
 
 1. The new file is made beside the song under a hidden name, and verified.
-2. The original is copied to the backup folder, and the copy is verified (SHA-256).
+2. The original is copied to the recovery folder, and the copy is verified (SHA-256).
 3. The original gets a hidden name beside its place.
 4. The new file takes the free place, never over another file, and is verified. The hidden original
    then gets a second hidden name (`.replaced.`), which tells a later start that this step was done.
@@ -403,7 +461,7 @@ finished, and so does Undo:
   again. All that the journal says about the entry counts, not only its last event.
 - A backup copy is never renamed or removed. One that is not needed does no harm.
 - Before the original goes back, the new file gets another hidden name (`.unused.`), and a copy from the
-  backup folder is made as `.copied.` first. So after a stop at any moment of that, a song that a
+  recovery folder is made as `.copied.` first. So after a stop at any moment of that, a song that a
   person renamed or deleted meanwhile does not come back.
 - Hidden files stay as long as the song's place is empty. One that cannot go later, because another
   program holds it open or it is write-protected, does not change the result. Each start tries it once
@@ -413,7 +471,7 @@ finished, and so does Undo:
   acts on it.
 
 **Undo** is the same replacement, the other way round, with the same rules. The repaired file is copied to
-the backup folder too.
+the recovery folder too.
 
 - It journals first what it is about to do. The journal has no state of its own for that: it is an
   `UNDO_FAILED` event whose `undo_began` is true. The next start finishes such an Undo.
@@ -425,7 +483,7 @@ the backup folder too.
 - **The song is nowhere to be found:** Undo puts the original back at its old place, from the backup copy. Only
   a person's Undo does that, no start. A copy that was moved to a folder BeatNeat hasn't scanned stays there.
   When an earlier Undo of the same repair had stopped halfway, Undo names the backup copy instead.
-- Each refusal names the original's place in the backup folder and changes nothing. An Undo that ended
+- Each refusal names the original's place in the recovery folder and changes nothing. An Undo that ended
   with a reason is not tried again by itself.
 - Of several Undos at once, one puts the original back. The others answer `UNDONE` with
   `already_undone`.
@@ -448,7 +506,7 @@ older file, and the next scan reads the file as a new one.
 
 **One confirmation, one execution.** A confirmation binds each file's newest journal entry, so it does not
 work again after the repair or its Undo. An attempt that failed and changed nothing, such as with a
-full backup folder, does not use it up.
+full recovery folder, does not use it up.
 
 **Repairs of BeatNeat 0.9.0 and before** did not keep a hidden original. Their open entries are settled by
 the same rules, from the backup copy:
@@ -460,7 +518,7 @@ the same rules, from the backup copy:
 - The journal ends at `STAGED`, and the original's bytes are nowhere else: it is not known who took the
   song away. The entry stays open and says so. Undo then puts the original back.
 - An Undo that stopped in the middle can be asked again. It finishes when the original is ready beside
-  the empty place and the repaired file is in the backup folder.
+  the empty place and the repaired file is in the recovery folder.
 
 ## Another container under an MP3 name
 

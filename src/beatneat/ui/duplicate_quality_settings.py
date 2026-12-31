@@ -20,7 +20,15 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QFormLayout, QLineEdit, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLineEdit,
+    QPlainTextEdit,
+    QSpinBox,
+    QWidget,
+)
 
 from beatneat.config import UserSettings
 from beatneat.domain.audio_quality import (
@@ -28,6 +36,8 @@ from beatneat.domain.audio_quality import (
     validate_codec_equivalence,
     validate_factors,
 )
+from beatneat.ui.exact_values import entered_lines, show_lines, show_number
+from beatneat.ui.fingerprint_run_settings import SKIP_FOLDERS_EXAMPLE, unique_folders
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -128,19 +138,6 @@ def codecs_values(text: str) -> dict[str, int]:
             found[name] = int(number.strip())
         except ValueError:
             found[name] = DEFAULT_CODEC_EQUIVALENCE.get(name, 100)
-    return found
-
-
-def skip_text(values: list[str]) -> str:
-    return f"{SEPARATOR} ".join(values)
-
-
-def skip_values(text: str) -> list[str]:
-    found: list[str] = []
-    for part in text.split(SEPARATOR):
-        value = part.strip()
-        if value and value.casefold() not in {item.casefold() for item in found}:
-            found.append(value)
     return found
 
 
@@ -304,12 +301,11 @@ class DuplicateQualitySettingsGroup:
         self.preview_max.setRange(1, 1_024)
         self.preview_max.setSuffix(" files")
         set_search_terms(self.preview_max, "audio analysis", "preview")
-        self.skip = QLineEdit()
+        self.skip = QPlainTextEdit()
+        self.skip.setMaximumHeight(96)
         self.skip.setObjectName("audioAnalysisSkipFoldersEdit")
-        self.skip.setAccessibleName(
-            "Folders the audio analysis leaves out, separated by semicolons"
-        )
-        self.skip.setPlaceholderText("Audio Books; Podcasts")
+        self.skip.setAccessibleName("Folders the audio analysis leaves out, one per line")
+        self.skip.setPlaceholderText(SKIP_FOLDERS_EXAMPLE)
         set_search_terms(self.skip, "audio analysis", "skip folders")
         self.decode.toggled.connect(self._follow_decode_enablement)
         self.set_values(settings)
@@ -356,9 +352,9 @@ class DuplicateQualitySettingsGroup:
         self.codecs.setText(codecs_text(dict(settings.duplicate_copies_quality_codec_equivalence)))
         self._select(self.transcode, settings.duplicate_copies_transcode_sensitivity)
         self.origin_audit.setChecked(settings.lossy_origin_duplicate_ranking)
-        self.clipping.setValue(settings.duplicate_copies_quality_clipping_per_minute)
-        self.quiet.setValue(settings.duplicate_copies_quality_quiet_margin_lu)
-        self.dynamic.setValue(settings.duplicate_copies_quality_dr_margin_db)
+        show_number(self.clipping, settings.duplicate_copies_quality_clipping_per_minute)
+        show_number(self.quiet, settings.duplicate_copies_quality_quiet_margin_lu)
+        show_number(self.dynamic, settings.duplicate_copies_quality_dr_margin_db)
         self._select(self.remaster, settings.duplicate_copies_quality_remaster)
         self._select(self.repairable, settings.duplicate_copies_repairable_defects)
         self.repair_steps.setValue(settings.duplicate_copies_repair_bitrate_steps)
@@ -370,7 +366,7 @@ class DuplicateQualitySettingsGroup:
         self.workers.setValue(settings.duplicate_copies_analysis_workers)
         self._select(self.on_preview, settings.duplicate_copies_analysis_on_preview)
         self.preview_max.setValue(settings.duplicate_copies_analysis_preview_max_files)
-        self.skip.setText(skip_text(list(settings.duplicate_copies_analysis_skip_folders)))
+        show_lines(self.skip, settings.duplicate_copies_analysis_skip_folders)
 
     def values(self) -> dict[str, Any]:
         """The UserSettings fields these controls own (the factors and codecs are validated
@@ -402,7 +398,7 @@ class DuplicateQualitySettingsGroup:
             "duplicate_copies_analysis_workers": self.workers.value(),
             "duplicate_copies_analysis_on_preview": self.on_preview.currentData(),
             "duplicate_copies_analysis_preview_max_files": self.preview_max.value(),
-            "duplicate_copies_analysis_skip_folders": skip_values(self.skip.text()),
+            "duplicate_copies_analysis_skip_folders": unique_folders(entered_lines(self.skip)),
         }
 
     def field_widgets(self) -> dict[str, QWidget]:

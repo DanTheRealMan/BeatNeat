@@ -2,6 +2,13 @@
 
 from beatneat.messages import Message
 
+# 0.9.10: the texts of Duplicates' "Why this copy is kept" have a file too.
+from beatneat.ui.messages_duplicates import *  # noqa: F403
+
+# 0.9.10: the texts of the other pages that got plainer words.
+from beatneat.ui.messages_pages import *  # noqa: F403
+from beatneat.ui.messages_review import *  # noqa: F403
+
 # 0.9.9: the texts of the tool pages have their own files, one for each group of tools.
 from beatneat.ui.messages_tools_audio import *  # noqa: F403
 from beatneat.ui.messages_tools_plex import *  # noqa: F403
@@ -383,8 +390,8 @@ APPLY_RETAINED_STATUS = Message(
 )
 APPLY_HISTORY_STATUS = Message(
     "apply.history_status",
-    "Changes applied in {elapsed} s · database history recorded; no file Undo retained",
-    "Status after Apply when only the database record remains.",
+    "Changes applied in {elapsed} s · Undo available",
+    "Status after Apply when BeatNeat keeps the old tags instead of a whole backup.",
     fields={"elapsed": "text"},
 )
 APPLY_BATCH_STATUS = Message(
@@ -398,12 +405,11 @@ APPLY_BATCH_UNDO = Message(
     "Undo is available for the whole batch.",
     "All members retain a verified original.",
 )
-APPLY_MIXED_ORIGINALS = Message(
-    "apply.mixed_originals",
-    "Verified backups stay for {kept} of {count} files. "
-    "Undo is available for those files only. Bulk Undo is unavailable.",
-    "A mixed batch never promises whole-batch Undo.",
-    fields={"kept": "number", "count": "number"},
+APPLY_HISTORY_UNDO = Message(
+    "apply.history_undo",
+    "Each file is backed up and verified first. BeatNeat then keeps the old tags, so Activity "
+    "can undo the change.",
+    "Apply of one or more songs whose whole backups go after the write.",
 )
 APPLY_MIXED_COVERS = Message(
     "apply.mixed_covers",
@@ -412,10 +418,11 @@ APPLY_MIXED_COVERS = Message(
     "Cover backups retained for a subset only.",
     fields={"kept": "number", "count": "number"},
 )
-APPLY_MIXED_STEPS = Message(
-    "apply.mixed_steps",
-    "Keep the backups of files with fields removed. Release the other temporary backups.",
-    "Only files with explicit removals retain their originals in this mixed batch.",
+APPLY_HISTORY_STEP = Message(
+    "apply.history_step",
+    "Keep the old tags for Undo, record the change in Activity, then release the temporary "
+    "backups.",
+    "Last step of an Apply whose whole backups go after the write.",
 )
 APPLY_REMOVE_FIELDS = Message(
     "apply.remove_fields",
@@ -1127,70 +1134,10 @@ UNDO_INFO = Message(
 )
 
 # undo
-UNDO_TITLE = Message(
-    "undo.undo_title",
-    "Undo managed tag/path change",
-    "Undo a committed change to tags or file location.",
-)
-UNDO_SUMMARY = Message(
-    "undo.undo_summary",
-    "Restore the exact verified backup and original path.",
-    "Undo restores the exact backup to its original location.",
-)
-UNDO_MP3 = Message(
-    "undo.undo_mp3",
-    "MP3 content",
-    "Undo table, contents of the MP3 file.",
-)
-UNDO_NOW = Message(
-    "undo.undo_now",
-    "current committed version",
-    "Undo table, the last change that finished successfully.",
-)
-UNDO_PATH = Message(
-    "undo.undo_path",
-    "Path",
-    "Undo table, full file path.",
-)
 SETTINGS = Message(
     "undo.settings",
     "Settings",
     "Undo leaves the settings unchanged.",
-)
-HISTORY = Message(
-    "undo.history",
-    "Immutable transaction history",
-    "Undo does not erase or rewrite earlier records.",
-)
-VERIFY = Message(
-    "undo.verify",
-    "Revalidate current target and backup identities.",
-    "Undo rechecks identity, not only the names.",
-)
-OCCUPIED = Message(
-    "undo.occupied",
-    "Refuse restoration if the original path is occupied.",
-    "Undo cannot overwrite another file.",
-)
-RESTORE_STEP = Message(
-    "undo.restore_step",
-    "Stage and atomically restore the exact backup.",
-    "Stage first, then put the backup in place as one operation.",
-)
-RECORD = Message(
-    "undo.record",
-    "Record the linked Undo transaction in Activity.",
-    "Keep the link to Apply.",
-)
-LINKED = Message(
-    "undo.linked",
-    "The apply and Undo remain linked and auditable in Activity.",
-    "Undo leaves both records in Activity.",
-)
-RESTORE = Message(
-    "undo.restore",
-    "Restore Backup",
-    "Confirmation button. This writes the original file back.",
 )
 
 # decision
@@ -1469,7 +1416,7 @@ KEY_SKIP = Message(
 )
 KEY_UNDO = Message(
     "keys.key_undo",
-    "Undo the decision: an approval not written yet waits again",
+    "Undo the decision: an approval not written yet, or a skip, waits again",
     "Review U key. Withdraw a decision before writing.",
 )
 KEY_CORRECT = Message(
@@ -1681,11 +1628,6 @@ APPROVE_NOW_TIP = Message(
     "Approve the selected proposals and open the confirmation to write them now.",
     "The menu action opens a separate confirmation.",
 )
-LETTERS_FIELD = Message(
-    "settings.field.review_garbled_letters",
-    "Garbled letters",
-    "Settings row for the optional Review filter and repair.",
-)
 LETTERS_SETTING = Message(
     "review.letters_setting",
     "Find and fix garbled letters in Review",
@@ -1732,20 +1674,15 @@ LETTERS_STEP = Message(
     "Only the checked fields will change.",
     "Confirmation excludes all other fields.",
 )
-LETTERS_DONE = Message(
-    "review.letters_done",
-    "Letters fixed. You can undo this change in History.",
-    "A successful repair.",
-)
 LETTERS_REPAIRED = Message(
     "review.letters_repaired",
     "Garbled letters repaired",
-    "Name of a completed spelling repair in History and Activity.",
+    "Name of a completed spelling repair in Activity.",
 )
 LETTERS_UNDONE = Message(
     "review.letters_undone",
     "Garbled letter repair undone",
-    "Name of a restored spelling repair in History and Activity.",
+    "Name of a restored spelling repair in Activity.",
 )
 LETTERS_WAIT = Message(
     "review.letters_wait",
@@ -2272,7 +2209,7 @@ SETUP_RECOVERY_FOLDER = Message(
 )
 SETUP_RECOVERY_LATER = Message(
     "setup.recovery_later",
-    "You can choose a recovery folder now or before your first removal.",
+    "Undo needs a Recovery folder for copies of your songs.",
     "No destination selected yet.",
 )
 SETUP_RECOVERY_OUTSIDE = Message(
@@ -3066,13 +3003,6 @@ DIALOG_APPLY_CHANGES = Message(
     "Apply changes",
     "File-writing action in the separate confirmation after approval.",
 )
-DIALOG_RESTORE_FILES = Message(
-    "dialog.restore_files",
-    "Restore {n} Files",
-    "Undo a batch. Keep the existing English button even for one file.",
-    plural="Restore {n} Files",
-    fields={"n": "number"},
-)
 DIALOG_CANCEL_JOB = Message(
     "dialog.cancel_job",
     "Cancel the job",
@@ -3168,11 +3098,6 @@ NAV_HOME_TIP = Message(
     "See where your library stands, the next step and recent changes.",
     "Home rail tooltip.",
 )
-NAV_LIBRARY_TIP = Message(
-    "nav.library_tip",
-    "Open scan scope, inventory, and pipeline actions.",
-    "Library rail tooltip.",
-)
 NAV_REVIEW_TIP = Message(
     "nav.review_tip",
     "Compare proposals, evidence, artwork, and decisions.",
@@ -3182,11 +3107,6 @@ NAV_DUPLICATES_TIP = Message(
     "nav.duplicates_tip",
     "Inspect acoustic and exact-byte duplicate evidence.",
     "Duplicates rail tooltip, evidence only.",
-)
-NAV_TOOLS_TIP = Message(
-    "nav.tools_tip",
-    "Maintenance tools for your files and Plex: audit, review, preview, apply, undo.",
-    "Tools rail tooltip.",
 )
 NAV_ACTIVITY_TIP = Message(
     "nav.activity_tip",
@@ -3589,11 +3509,6 @@ HOME_SCAN = Message(
     "Scan",
     "Suggested next step on Home.",
 )
-HOME_INVENTORY = Message(
-    "home.inventory",
-    "Inventory the selected scope.",
-    "Suggested next step on Home.",
-)
 HOME_FINGERPRINT = Message(
     "home.fingerprint",
     "Fingerprint {n} track",
@@ -3819,31 +3734,6 @@ HOME_SPAN_DAYS = Message(
     "Trend over the 7 or 30 day period.",
     fields={"days": "number"},
 )
-HOME_OLD_SNAPSHOT = Message(
-    "home.old_snapshot",
-    "since the oldest snapshot",
-    "Home library figures.",
-)
-HOME_WAITING_SNAPSHOT = Message(
-    "home.waiting_snapshot",
-    "Waiting for a snapshot",
-    "Home library figures.",
-)
-HOME_JOURNAL_ERROR = Message(
-    "home.journal_error",
-    "Could not read the journals",
-    "Home library figures.",
-)
-HOME_SNAPSHOT = Message(
-    "home.snapshot",
-    "Snapshot",
-    "Home library figures.",
-)
-HOME_SNAPSHOT_MISSING = Message(
-    "home.snapshot_missing",
-    "Snapshot unavailable",
-    "Home library figures.",
-)
 HOME_LAST_PERIOD = Message(
     "home.last_period",
     "In the last {days} days",
@@ -3870,11 +3760,6 @@ HOME_ALL_ACTIVITY = Message(
 HOME_OPEN_ACTIVITY = Message(
     "home.open_activity",
     "Open Activity",
-    "Home recent activity.",
-)
-HOME_ACTIVITY_TIP = Message(
-    "home.activity_tip",
-    "Open Activity: one row per thing you did, with Undo and the full journal.",
     "Home recent activity.",
 )
 HOME_READING_ACTIVITY = Message(
@@ -4226,11 +4111,6 @@ HOME_OUTDATED = Message(
     "Home decision stages and queues.",
     plural="files were checked by an older version",
 )
-HOME_INTEGRITY = Message(
-    "home.integrity",
-    "today's integrity audit may judge them differently",
-    "Home decision stages and queues.",
-)
 HOME_SUGGESTIONS = Message(
     "home.suggestions",
     "BPM and key suggestion ready to review",
@@ -4295,19 +4175,6 @@ HOME_DECIDED_TIP = Message(
     "Auto's are not counted).",
     "Home review pace and historical accuracy.",
     fields={"approved": "number", "count": "number"},
-)
-HOME_ACCURACY = Message(
-    "home.accuracy",
-    "96.9% of confident whole proposals matched the decisions in the last cross-validation "
-    "(22,630 decided, 95% threshold)",
-    "Historical cross-validation, not a prediction or guarantee.",
-)
-HOME_ACCURACY_TIP = Message(
-    "home.accuracy_tip",
-    "The calibrated model's last cross-validation: of the whole proposals it was confident "
-    "about, 96.9% matched the decisions made (22,630 decided proposals, at the 95% "
-    "threshold).",
-    "Accuracy tooltip. Historical agreement, not confidence about a future change.",
 )
 HOME_SINGLE_PACE = Message(
     "home.single_pace",
@@ -4621,11 +4488,6 @@ HOME_WRITE_READY = Message(
     "Ready",
     "Home configuration status and actions.",
 )
-HOME_READ_ONLY_DETAIL = Message(
-    "home.read_only_detail",
-    "This window can read while another writer holds the library.",
-    "Home configuration status and actions.",
-)
 HOME_WRITE_DETAIL = Message(
     "home.write_detail",
     "This window can apply confirmed changes",
@@ -4634,12 +4496,6 @@ HOME_WRITE_DETAIL = Message(
 HOME_READONLY_NEED = Message(
     "home.readonly_need",
     "This window is read-only",
-    "Home configuration status and actions.",
-)
-HOME_READONLY_WHY = Message(
-    "home.readonly_why",
-    "It can read while another writer holds the library, but it cannot record decisions or "
-    "apply changes.",
     "Home configuration status and actions.",
 )
 HOME_ACTIVITY_OPEN = Message(
@@ -5342,34 +5198,6 @@ HOME_HEALTH_ERROR = Message(
     "Library health could not be read. Open Home again to retry.",
     "Home library charts, snapshots and table.",
 )
-HOME_NO_SNAPSHOT = Message(
-    "home.no_snapshot",
-    "Library health appears after the first statistics snapshot, which BeatNeat takes the "
-    "first time each day it can write to the library database.",
-    "Home library charts, snapshots and table.",
-)
-HOME_SNAPSHOT_TAKEN = Message(
-    "home.snapshot_taken",
-    "Snapshot {when}",
-    "Home library charts, snapshots and table.",
-    fields={"when": "text"},
-)
-HOME_LATEST_SNAPSHOT = Message(
-    "home.latest_snapshot",
-    "Latest snapshot",
-    "Home library charts, snapshots and table.",
-)
-HOME_SOURCE = Message(
-    "home.source",
-    "The formats above are from the statistics snapshot of {when}.",
-    "Home library charts, snapshots and table.",
-    fields={"when": "text"},
-)
-HOME_LATEST = Message(
-    "home.latest",
-    "The formats above are from the latest statistics snapshot.",
-    "Home library charts, snapshots and table.",
-)
 HOME_REFRESH_NOTE = Message(
     "home.refresh_note",
     "The lines below are read each time Home refreshes.",
@@ -5888,11 +5716,6 @@ HOME_RUN_ACTIVITY = Message(
     "Open in Activity",
     "Home running jobs and schedule.",
 )
-HOME_RUN_TIP = Message(
-    "home.run_tip",
-    "Open Activity at this run: its items and its journal.",
-    "Home running jobs and schedule.",
-)
 HOME_WAIT_SERVER = Message(
     "home.wait_server",
     "Waits for the server",
@@ -6178,16 +6001,6 @@ HOME_NAMES_ONLY = Message(
     "names only; tags unchanged",
     "Home recent activity filters and change rows.",
 )
-HOME_RECOVERABLE = Message(
-    "home.recoverable",
-    "removed to recoverable storage",
-    "Home recent activity filters and change rows.",
-)
-HOME_MANAGED = Message(
-    "home.managed",
-    "to managed recovery",
-    "Home recent activity filters and change rows.",
-)
 HOME_LATER_UNDONE = Message(
     "home.later_undone",
     "undone later",
@@ -6240,11 +6053,6 @@ HOME_VIEW_NAME = Message(
     "View in Activity: {title}",
     "Home recent activity filters and change rows.",
     fields={"title": "text"},
-)
-HOME_VIEW_CHANGE = Message(
-    "home.view_change",
-    "Open Activity at this change: its tracks and its journal.",
-    "Home recent activity filters and change rows.",
 )
 HOME_UNDO = Message(
     "home.undo",
@@ -6481,213 +6289,11 @@ MOOD_ENERGY = Message(
     "Energy",
     "Review > Mood. A measured axis: how energetic a track sounds.",
 )
-MOOD_VALENCE = Message(
-    "review.mood.valence",
-    "Valence",
-    "Review > Mood. A measured axis: how positive or negative a track feels.",
-)
-MOOD_STRONG = Message(
-    "review.mood.strong",
-    "Strong",
-    "Review > Mood. A confidence of 95 % or more.",
-)
-MOOD_GOOD = Message(
-    "review.mood.good",
-    "Good",
-    "Review > Mood. A confidence of 80 % to 94 %.",
-)
-MOOD_CHECK = Message(
-    "review.mood.check",
-    "Check",
-    "Review > Mood. A confidence under 80 %: worth a listen.",
-)
-MOOD_NO_ESTIMATE = Message(
-    "review.mood.no_estimate",
-    "No estimate",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_NO_ESTIMATE_DETAIL = Message(
-    "review.mood.no_estimate_detail",
-    "no estimate",
-    "Review > Mood. Why panel: an axis without a confidence; lower case inside a line.",
-)
-MOOD_CONFIDENCE = Message(
-    "review.mood.confidence",
-    "{word} · {percent}%",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-    fields={"word": "text", "percent": "number"},
-)
-MOOD_PERCENT_CONFIDENCE = Message(
-    "review.mood.percent_confidence",
-    "{percent}% confidence",
-    "Review > Mood. Why panel: an axis's confidence.",
-    fields={"percent": "number"},
-)
 MOOD_BAND_PERCENT = Message(
     "review.mood.band_percent",
     "{band} · {percent}%",
     "Review > Mood. A table cell: the band and its confidence.",
     fields={"band": "text", "percent": "number"},
-)
-MOOD_MEASURED = Message(
-    "review.mood.measured",
-    "Measured",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_MEASURED_AXIS = Message(
-    "review.mood.measured_axis",
-    "Measured {axis}",
-    "Review > Mood. Screen-reader name; axis is Energy or Valence.",
-    fields={"axis": "text"},
-)
-MOOD_CONFIRMED = Message(
-    "review.mood.confirmed",
-    "Confirmed",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_CONFIRMED_AXIS = Message(
-    "review.mood.confirmed_axis",
-    "Confirmed {axis}",
-    "Review > Mood. Screen-reader name; axis is Energy or Valence.",
-    fields={"axis": "text"},
-)
-MOOD_CALIBRATED = Message(
-    "review.mood.calibrated",
-    "Calibrated {axis} confidence",
-    "Review > Mood. Screen-reader name of a confidence bar; axis is Energy or Valence.",
-    fields={"axis": "text"},
-)
-MOOD_CONFIRM_AS = Message(
-    "review.mood.confirm_as",
-    "Confirm {axis} as {band}",
-    "Review > Mood. Screen-reader name of a band button.",
-    fields={"axis": "text", "band": "text"},
-)
-MOOD_CLEAR_TIP = Message(
-    "review.mood.clear_tip",
-    "Clear the confirmed {axis} band.",
-    "Review > Mood. Tooltip of Unknown: removes the user's confirmation.",
-    fields={"axis": "text"},
-)
-MOOD_TO_CONFIRM = Message(
-    "review.mood.to_confirm",
-    "Mood to confirm",
-    "Review > Mood. A filter: tracks with a low-confidence axis.",
-)
-MOOD_TO_CONFIRM_TIP = Message(
-    "review.mood.to_confirm_tip",
-    "Show tracks with an unresolved low-confidence axis.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_TABLE = Message(
-    "review.mood.table",
-    "Review tracks with local mood measurements",
-    "Review > Mood. Screen-reader name of the track table.",
-)
-MOOD_STATUS = Message(
-    "review.mood.status",
-    "Mood Review status",
-    "Review > Mood. Screen-reader name of the status line.",
-)
-MOOD_CARD = Message(
-    "review.mood.card",
-    "Mood Proposal",
-    "Review > Mood. Screen-reader name of the selected track's card.",
-)
-MOOD_PROPOSAL = Message(
-    "review.mood.proposal",
-    "Proposal",
-    "Review > Mood. Heading of the selected track's card.",
-)
-MOOD_COVER = Message(
-    "review.mood.cover",
-    "Current embedded cover art",
-    "Review > Mood. Screen-reader name of the cover.",
-)
-MOOD_MEASURED_MOOD = Message(
-    "review.mood.measured_mood",
-    "Measured mood",
-    "Review > Mood. Screen-reader name of the measured mood.",
-)
-MOOD_PREVIEW_TAG = Message(
-    "review.mood.preview_tag",
-    "Preview mood tag…",
-    "Review > Mood. Opens the exact preview of the mood tag write.",
-)
-MOOD_JOB = Message(
-    "review.mood.job",
-    "Mood Review",
-    "Review > Mood. The job's name in the activity strip.",
-)
-MOOD_PAUSE_NOTE = Message(
-    "review.mood.pause_note",
-    "Mood Review reads one track or writes one verified tag at a time, in a moment: there is "
-    "no point to pause at.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_STOP_NOTE = Message(
-    "review.mood.stop_note",
-    "One read or one verified tag write: it can't be cancelled part-way, and Undo reverses a "
-    "written tag.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_WAIT = Message(
-    "review.mood.wait",
-    "Available when the mood review request finishes.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_READING = Message(
-    "review.mood.reading",
-    "Reading local mood measurements…",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_SELECT = Message(
-    "review.mood.select",
-    "Select a track to confirm its mood.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_CLEARED = Message(
-    "review.mood.cleared",
-    "Cleared the confirmed {axis} band.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-    fields={"axis": "text"},
-)
-MOOD_CONFIRMED_DONE = Message(
-    "review.mood.confirmed_done",
-    "Confirmed {axis} as {band}.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-    fields={"axis": "text", "band": "text"},
-)
-MOOD_CONFIRMING = Message(
-    "review.mood.confirming",
-    "Checking this track and confirming {axis}…",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-    fields={"axis": "text"},
-)
-MOOD_STATE_OPEN = Message(
-    "review.mood.state_open",
-    "To confirm",
-    "Review > Mood. A track's state: no axis confirmed.",
-)
-MOOD_STATE_ONE = Message(
-    "review.mood.state_one",
-    "1 confirmed",
-    "Review > Mood. A track's state: one of its two axes confirmed.",
-)
-MOOD_STATE_BOTH = Message(
-    "review.mood.state_both",
-    "Confirmed",
-    "Review > Mood. A track's state: both axes confirmed.",
-)
-MOOD_NONE_LOW = Message(
-    "review.mood.none_low",
-    "No tracks on this page need low-confidence review.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
-)
-MOOD_MEASURE_FIRST = Message(
-    "review.mood.measure_first",
-    "Measure tracks in Tools → Mood to review your results here.",
-    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
 )
 HOME_MOOD = Message(
     "home.mood",
@@ -6826,11 +6432,6 @@ HOME_BAD_AUDIO = Message(
     "Home library quality summary details.",
     plural="{n} can't be decoded",
     fields={"n": "number"},
-)
-HOME_NO_ISSUES = Message(
-    "home.no_issues",
-    "No files failed the full decode check",
-    "Home library quality summary details.",
 )
 
 # Home read progress, updated on the UI thread
@@ -7373,16 +6974,6 @@ WHY_SHOW = Message(
 WHY_HIDE = Message(
     "why.hide",
     "Hide why this proposal",
-    "Review explanation, states and actions for the selected proposal.",
-)
-WHY_MEASURED = Message(
-    "why.measured",
-    "Measured Energy and Valence evidence",
-    "Review explanation, states and actions for the selected proposal.",
-)
-WHY_MOOD = Message(
-    "why.mood",
-    "Select a track to see its measured evidence.",
     "Review explanation, states and actions for the selected proposal.",
 )
 WHY_CHECK = Message(
@@ -8416,12 +8007,6 @@ STANDING_RECORD_NAME = Message(
     "Record a reviewer decision for the selected tracks",
     "Review evidence, decision menu and availability for the selected tracks.",
 )
-STANDING_RECORD_HINT = Message(
-    "standing.record_hint",
-    "Record a durable decision for the selected track or tracks: it survives new research and "
-    "renames and leads Full Auto. Nothing is written to the files.",
-    "Review evidence, decision menu and availability for the selected tracks.",
-)
 STANDING_MENU = Message(
     "standing.menu",
     "Reviewer Decision",
@@ -9034,12 +8619,6 @@ ACTIVITY_CONTROL_NO_PAUSE = Message(
     "This job doesn't pause. Start goes over the whole scope again.",
     "Job controls. Pausing keeps progress. Cancelling discards it after confirmation.",
 )
-ACTIVITY_CONTROL_WRITE = Message(
-    "activity.control.write",
-    "This step is one verified write (backup, verification and journal). It can't pause or be "
-    "cancelled part-way. Check Activity for available Undo actions.",
-    "Job controls. Pausing keeps progress. Cancelling discards it after confirmation.",
-)
 ACTIVITY_CONTROL_SINGLE = Message(
     "activity.control.single",
     "This job works on one item and finishes it in a few seconds: there is no point between"
@@ -9329,22 +8908,6 @@ ACTIVITY_FEED_BACK = Message(
     "Back to Activity",
     "Activity workspace. Filter labels and screen reader names.",
 )
-ACTIVITY_FEED_ALWAYS = Message(
-    "activity.feed.always",
-    "Always show the journal",
-    "Activity workspace. Filter labels and screen reader names.",
-)
-ACTIVITY_FEED_ALWAYS_NAME = Message(
-    "activity.feed.always_name",
-    "Always show the journal steps when a row is opened",
-    "Activity workspace. Filter labels and screen reader names.",
-)
-ACTIVITY_FEED_ALWAYS_TIP = Message(
-    "activity.feed.always_tip",
-    "Open each row's journal with the row, so its verified steps show at once. BeatNeat"
-    " remembers this choice.",
-    "Activity workspace. Filter labels and screen reader names.",
-)
 
 
 # Activity list status. The row count refers to matches across all pages.
@@ -9462,36 +9025,9 @@ ACTIVITY_ROW_CLOSE = Message(
     "A row and its journal. The summary and control name include the same title.",
     fields={"title": "text"},
 )
-ACTIVITY_ROW_TIP = Message(
-    "activity.row.tip",
-    "Show the tracks and the journal of this change",
-    "A row and its journal. The summary and control name include the same title.",
-)
 ACTIVITY_ROW_UNDONE = Message(
     "activity.row.undone",
     "Undone later",
-    "A row and its journal. The summary and control name include the same title.",
-)
-ACTIVITY_ROW_JOURNAL = Message(
-    "activity.row.journal",
-    "Journal",
-    "A row and its journal. The summary and control name include the same title.",
-)
-ACTIVITY_ROW_READING = Message(
-    "activity.row.reading",
-    "Journal: reading…",
-    "A row and its journal. The summary and control name include the same title.",
-)
-ACTIVITY_ROW_VERIFIED = Message(
-    "activity.row.verified",
-    "Journal: {n} verified step",
-    "A row and its journal. The summary and control name include the same title.",
-    plural="Journal: {n} verified steps",
-    fields={"n": "number"},
-)
-ACTIVITY_ROW_READ_ERROR = Message(
-    "activity.row.read_error",
-    "Journal: could not be read · open the row again",
     "A row and its journal. The summary and control name include the same title.",
 )
 ACTIVITY_ROW_MORE = Message(
@@ -9516,11 +9052,6 @@ ACTIVITY_ROW_SINGLE = Message(
 ACTIVITY_ROW_OPEN_ALL = Message(
     "activity.row.open_all",
     "Open all journal entries",
-    "A row and its journal. The summary and control name include the same title.",
-)
-ACTIVITY_ROW_OPEN_ALL_TIP = Message(
-    "activity.row.open_all_tip",
-    "Open the step-level journal (Activity > All journal entries) at this kind.",
     "A row and its journal. The summary and control name include the same title.",
 )
 
@@ -9730,21 +9261,10 @@ ACTIVITY_ACTION_SONG_TIP = Message(
     "Review the Undo for this song alone. Earlier audio repairs stay in place.",
     "Activity actions. Undo restores a completed write. Revoke withdraws an unused approval.",
 )
-ACTIVITY_ACTION_PICTURE_TIP = Message(
-    "activity.action.picture_tip",
-    "Move just this matching picture into managed recovery after confirmation.",
-    "Activity actions. Undo restores a completed write. Revoke withdraws an unused approval.",
-)
 ACTIVITY_ACTION_TRACK_TIP = Message(
     "activity.action.track_tip",
     "Put this song's original back from the backup folder. The other songs stay trimmed. A"
     " confirmation follows.",
-    "Activity actions. Undo restores a completed write. Revoke withdraws an unused approval.",
-)
-ACTIVITY_ACTION_FILE_TIP = Message(
-    "activity.action.file_tip",
-    "Undo this file with its tool's own Undo: the changed file goes to managed recovery and"
-    " the original is in its place again. A confirmation follows.",
     "Activity actions. Undo restores a completed write. Revoke withdraws an unused approval.",
 )
 ACTIVITY_ACTION_PREVIOUS = Message(
@@ -9773,13 +9293,6 @@ ACTIVITY_ACTION_CHUNK_TIP = Message(
     "activity.action.chunk_tip",
     "Restore only this chunk's files from their verified backups. The row's Undo restores"
     " every chunk of the run, newest first.",
-    "Activity actions. Undo restores a completed write. Revoke withdraws an unused approval.",
-)
-ACTIVITY_RECYCLE_INFO = Message(
-    "activity.recycle.info",
-    "These files stay in the Windows Recycle Bin, including items removed before managed"
-    " recovery became the default. Right-click a file in the Recycle Bin and choose Restore"
-    " to put it back.",
     "Activity actions. Undo restores a completed write. Revoke withdraws an unused approval.",
 )
 ACTIVITY_RECYCLE_LIST = Message(
@@ -9841,11 +9354,6 @@ ACTIVITY_BANNER_REVIEW_TIP = Message(
 ACTIVITY_BANNER_DETAILS = Message(
     "activity.banner.details",
     "Details",
-    "Activity banner. An interrupted change needs a decision before further writes.",
-)
-ACTIVITY_BANNER_DETAILS_TIP = Message(
-    "activity.banner.details_tip",
-    "Open each interrupted transaction in the journal's recovery list.",
     "Activity banner. An interrupted change needs a decision before further writes.",
 )
 ACTIVITY_BANNER_COUNT = Message(
@@ -10290,26 +9798,6 @@ ACTIVITY_WRITE_NAMES = Message(
     "original names restored",
     "Verified writes. The change and its source are kept distinct from later Undo.",
 )
-ACTIVITY_WRITE_RECOVERED = Message(
-    "activity.write.recovered",
-    "restored from managed recovery",
-    "Verified writes. The change and its source are kept distinct from later Undo.",
-)
-ACTIVITY_WRITE_RECOVERABLE = Message(
-    "activity.write.recoverable",
-    "removed to recoverable storage",
-    "Verified writes. The change and its source are kept distinct from later Undo.",
-)
-ACTIVITY_WRITE_FOLDER_ART = Message(
-    "activity.write.folder_art",
-    "Folder posters · kept in managed recovery",
-    "Verified writes. The change and its source are kept distinct from later Undo.",
-)
-ACTIVITY_WRITE_REMOVAL = Message(
-    "activity.write.removal",
-    "to the Recycle Bin or managed recovery",
-    "Verified writes. The change and its source are kept distinct from later Undo.",
-)
 ACTIVITY_WRITE_CHUNKS = Message(
     "activity.write.chunks",
     "in {n} chunk",
@@ -10596,27 +10084,6 @@ ACTIVITY_JOURNAL_REFRESH = Message(
     "Refresh",
     "Journal navigation and accessible table names. The journal grants no write permission.",
 )
-ACTIVITY_JOURNAL_REFRESH_NAME = Message(
-    "activity.journal.refresh_name",
-    "Refresh the journal",
-    "Journal navigation and accessible table names. The journal grants no write permission.",
-)
-ACTIVITY_JOURNAL_REFRESH_TIP = Message(
-    "activity.journal.refresh_tip",
-    "Read the decisions, transaction events and recovery items again.",
-    "Journal navigation and accessible table names. The journal grants no write permission.",
-)
-ACTIVITY_JOURNAL_SAFETY = Message(
-    "activity.journal.safety",
-    "Immutable decisions and transaction steps, times local · the journal is evidence:"
-    " nothing here authorizes a write.",
-    "Journal navigation and accessible table names. The journal grants no write permission.",
-)
-ACTIVITY_JOURNAL_TABS = Message(
-    "activity.journal.tabs",
-    "Journal categories",
-    "Journal navigation and accessible table names. The journal grants no write permission.",
-)
 ACTIVITY_JOURNAL_OPERATIONS = Message(
     "activity.journal.operations",
     "Operations",
@@ -10655,11 +10122,6 @@ ACTIVITY_JOURNAL_RECENT = Message(
 ACTIVITY_JOURNAL_EMPTY = Message(
     "activity.journal.empty",
     "Nothing recorded here yet.",
-    "Journal navigation and accessible table names. The journal grants no write permission.",
-)
-ACTIVITY_JOURNAL_ERROR = Message(
-    "activity.journal.error",
-    "The journal could not be read · open Activity again",
     "Journal navigation and accessible table names. The journal grants no write permission.",
 )
 ACTIVITY_JOURNAL_DECISIONS_NAME = Message(
@@ -10853,57 +10315,14 @@ ACTIVITY_COLUMN_SCOPE = Message(
 
 
 # Journal recovery. Reconciliation updates the library inventory and leaves media untouched.
-ACTIVITY_RESOLVE_EMPTY = Message(
-    "activity.resolve.empty",
-    "No transaction recovery attention required.",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
 ACTIVITY_RESOLVE_OPEN = Message(
     "activity.resolve.open",
     "View Recovery Items",
     "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
 )
-ACTIVITY_RESOLVE_OPEN_NAME = Message(
-    "activity.resolve.open_name",
-    "Open transaction recovery attention",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
-ACTIVITY_RESOLVE_OPEN_TIP = Message(
-    "activity.resolve.open_tip",
-    "Show the exact current operations behind the startup recovery warning.",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
-ACTIVITY_RESOLVE_CHECKING = Message(
-    "activity.resolve.checking",
-    "Checking current transaction state…",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
-ACTIVITY_RESOLVE_EXPLANATION = Message(
-    "activity.resolve.explanation",
-    "These are current transaction heads, not every historical warning. Projection items"
-    " mean a verified file write may already be durable while Library or Review still needs"
-    " reconciliation. Activity never authorizes another file write.",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
-ACTIVITY_RESOLVE_SELECT = Message(
-    "activity.resolve.select",
-    "Select one or more rows to see the safe resolution available for each item.",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
-ACTIVITY_RESOLVE_REVIEW_TIP = Message(
-    "activity.resolve.review_tip",
-    "Open affected files in Review. Activity never authorizes a media write.",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
 ACTIVITY_RESOLVE_INVENTORY = Message(
     "activity.resolve.inventory",
     "Reconcile inventory",
-    "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
-)
-ACTIVITY_RESOLVE_INVENTORY_TIP = Message(
-    "activity.resolve.inventory_tip",
-    "Revalidate an already-durable file and finish only its Library/Review projection. This"
-    " does not write media.",
     "Journal recovery. Reconciliation updates the library inventory and leaves media untouched.",
 )
 ACTIVITY_RESOLVE_CHECK = Message(
@@ -11092,13 +10511,6 @@ ACTIVITY_STATUS_OPERATIONAL = Message(
     "Latest {n} operational event",
     "Journal event counts. Report the number of currently displayed transaction events.",
     plural="Latest {n} operational events",
-    fields={"n": "number"},
-)
-ACTIVITY_STATUS_NEEDS_ATTENTION = Message(
-    "activity.status.needs_attention",
-    "{n} requires attention",
-    "Journal event counts. Report the number of currently displayed transaction events.",
-    plural="{n} require attention",
     fields={"n": "number"},
 )
 ACTIVITY_STATUS_NONE_ARTWORK = Message(
@@ -11568,36 +10980,11 @@ ACTIVITY_RESOLVE_ID = Message(
     "Recovery selection. These actions may record an existing outcome without writing media.",
     fields={"id": "text"},
 )
-ACTIVITY_RESOLVE_CURRENT = Message(
-    "activity.resolve.current",
-    "{n} current transaction needs attention",
-    "Recovery selection. These actions may record an existing outcome without writing media.",
-    plural="{n} current transactions need attention",
-    fields={"n": "number"},
-)
-ACTIVITY_RESOLVE_PROJECT = Message(
-    "activity.resolve.project",
-    "{count} projection-stage",
-    "Recovery selection. These actions may record an existing outcome without writing media.",
-    fields={"count": "number"},
-)
-ACTIVITY_RESOLVE_RECOVER = Message(
-    "activity.resolve.recover",
-    "{count} recovery-required",
-    "Recovery selection. These actions may record an existing outcome without writing media.",
-    fields={"count": "number"},
-)
 ACTIVITY_RESOLVE_PROMPT = Message(
     "activity.resolve.prompt",
     "{summary}. Select a row to inspect its full path and explanation.",
     "Recovery selection. These actions may record an existing outcome without writing media.",
     fields={"summary": "text"},
-)
-ACTIVITY_RESOLVE_NONE = Message(
-    "activity.resolve.none",
-    "No current transaction requires recovery attention. Historical events remain available"
-    " in the other tabs.",
-    "Recovery selection. These actions may record an existing outcome without writing media.",
 )
 ACTIVITY_RESOLVE_CHECK_COUNT = Message(
     "activity.resolve.check_count",
@@ -11617,21 +11004,6 @@ ACTIVITY_RESOLVE_RECONCILE_COUNT = Message(
     "Recovery selection. These actions may record an existing outcome without writing media.",
     fields={"count": "number"},
 )
-ACTIVITY_RESOLVE_SELECTED = Message(
-    "activity.resolve.selected",
-    "{n} selected item can revalidate durable bytes and finish Library/Review projection,"
-    " or close an interrupted Apply that never wrote the file, without writing media.",
-    "Recovery selection. These actions may record an existing outcome without writing media.",
-    plural="{n} selected items can revalidate durable bytes and finish Library/Review projection,"
-    " or close an interrupted Apply that never wrote the file, without writing media.",
-    fields={"n": "number"},
-)
-ACTIVITY_RESOLVE_REVIEW_REQUIRED = Message(
-    "activity.resolve.review_required",
-    "These selected states require a fresh Review decision. Activity cannot authorize or"
-    " retry a media write.",
-    "Recovery selection. These actions may record an existing outcome without writing media.",
-)
 ACTIVITY_RESOLVE_INCOMPLETE = Message(
     "activity.resolve.incomplete",
     "Inventory Reconciliation Incomplete",
@@ -11641,14 +11013,6 @@ ACTIVITY_RESOLVE_COMPLETE = Message(
     "activity.resolve.complete",
     "Inventory Reconciliation Complete",
     "Recovery selection. These actions may record an existing outcome without writing media.",
-)
-ACTIVITY_RESOLVE_OPENED = Message(
-    "activity.resolve.opened",
-    "Opened {matched} of {n} affected file · Review creates fresh authority before any media write",
-    "Recovery selection. These actions may record an existing outcome without writing media.",
-    plural="Opened {matched} of {n} affected files · Review creates fresh authority before any"
-    " media write",
-    fields={"matched": "number", "n": "number"},
 )
 
 
@@ -11819,11 +11183,6 @@ ACTIVITY_UNDO_REPLACE = Message(
     "Put the verified copy from before the change back in place and verify it.",
     "Activity Undo confirmations. Keep a change distinct from cancelling the dialog.",
 )
-ACTIVITY_UNDO_RECORD = Message(
-    "activity.undo.record",
-    "Record the Undo in the journal, so Activity keeps both.",
-    "Activity Undo confirmations. Keep a change distinct from cancelling the dialog.",
-)
 ACTIVITY_UNDO_CONFIRM = Message(
     "activity.undo.confirm",
     "Undo {n} file",
@@ -11839,11 +11198,6 @@ ACTIVITY_UNDO_AUDIO = Message(
 ACTIVITY_UNDO_UNCHANGED = Message(
     "activity.undo.unchanged",
     "files the change did not write",
-    "Activity Undo confirmations. Keep a change distinct from cancelling the dialog.",
-)
-ACTIVITY_UNDO_REVERSIBILITY = Message(
-    "activity.undo.reversibility",
-    "The Undo is journaled; the files' backups stay until backup cleanup.",
     "Activity Undo confirmations. Keep a change distinct from cancelling the dialog.",
 )
 
@@ -12340,11 +11694,6 @@ ACTIVITY_PICTURE_CHECK = Message(
     "Check that the picture still matches the file that was written.",
     "Tool Undo. Keep the restore target and the unchanged files explicit.",
 )
-ACTIVITY_PICTURE_RECOVER = Message(
-    "activity.picture.recover",
-    "Save it in managed recovery and restore any picture it replaced.",
-    "Tool Undo. Keep the restore target and the unchanged files explicit.",
-)
 ACTIVITY_PICTURE_RECORD = Message(
     "activity.picture.record",
     "Verify the album folder and record the Undo in Activity.",
@@ -12393,21 +11742,9 @@ ACTIVITY_ARTIST_FILES = Message(
 
 
 # Conversion and leveling use their own verified Undo for one file.
-ACTIVITY_FILE_LEVEL_SUMMARY = Message(
-    "activity.file.level_summary",
-    "The changed file goes to managed recovery and the original is in its place again with"
-    " its tags, as before the leveling. Activity keeps both the change and its Undo.",
-    "Conversion and leveling use their own verified Undo for one file.",
-)
 ACTIVITY_FILE_LEVEL_CHECK = Message(
     "activity.file.level_check",
     "Check the file is exactly as the leveling left it; a file changed since is refused.",
-    "Conversion and leveling use their own verified Undo for one file.",
-)
-ACTIVITY_FILE_CONVERT_SUMMARY = Message(
-    "activity.file.convert_summary",
-    "The changed file goes to managed recovery and the original is in its place again with"
-    " its tags, as before the conversion. Activity keeps both the change and its Undo.",
     "Conversion and leveling use their own verified Undo for one file.",
 )
 ACTIVITY_FILE_CONVERT_CHECK = Message(
@@ -12430,16 +11767,6 @@ ACTIVITY_FILE_CONVERTED = Message(
     "converted",
     "Conversion and leveling use their own verified Undo for one file.",
 )
-ACTIVITY_FILE_RESTORE = Message(
-    "activity.file.restore",
-    "Save the changed file to managed recovery and put back an original it replaced, verified.",
-    "Conversion and leveling use their own verified Undo for one file.",
-)
-ACTIVITY_FILE_RECORD = Message(
-    "activity.file.record",
-    "Record the Undo in the journal and update the Library.",
-    "Conversion and leveling use their own verified Undo for one file.",
-)
 ACTIVITY_FILE_LEVEL_CONFIRM = Message(
     "activity.file.level_confirm",
     "Undo leveling",
@@ -12458,11 +11785,6 @@ ACTIVITY_FILE_UNCHANGED = Message(
 ACTIVITY_FILE_COPIES = Message(
     "activity.file.copies",
     "the recovery copies",
-    "Conversion and leveling use their own verified Undo for one file.",
-)
-ACTIVITY_FILE_REVERSIBILITY = Message(
-    "activity.file.reversibility",
-    "The changed copy stays in managed recovery.",
     "Conversion and leveling use their own verified Undo for one file.",
 )
 
@@ -12531,12 +11853,6 @@ ACTIVITY_TRIM_DETAIL = Message(
 
 
 # The repaired file stays in managed recovery when its original is restored.
-ACTIVITY_REPAIR_SUMMARY = Message(
-    "activity.repair.summary",
-    "The original file comes back from managed recovery, byte for byte; the repaired file"
-    " goes to recovery in its place. Activity keeps both the repair and its Undo.",
-    "The repaired file stays in managed recovery when its original is restored.",
-)
 ACTIVITY_REPAIR_REPAIRED = Message(
     "activity.repair.repaired",
     "repaired",
@@ -12547,24 +11863,9 @@ ACTIVITY_REPAIR_CHECK = Message(
     "Check the file is exactly as the repair left it; a file changed since is refused.",
     "The repaired file stays in managed recovery when its original is restored.",
 )
-ACTIVITY_REPAIR_RESTORE = Message(
-    "activity.repair.restore",
-    "Move the repaired file to managed recovery and copy the original back, verified.",
-    "The repaired file stays in managed recovery when its original is restored.",
-)
-ACTIVITY_REPAIR_RECORD = Message(
-    "activity.repair.record",
-    "Record the Undo in the journal and read the file's facts again.",
-    "The repaired file stays in managed recovery when its original is restored.",
-)
 ACTIVITY_REPAIR_CONFIRM = Message(
     "activity.repair.confirm",
     "Undo the repair",
-    "The repaired file stays in managed recovery when its original is restored.",
-)
-ACTIVITY_REPAIR_REVERSIBILITY = Message(
-    "activity.repair.reversibility",
-    "The repaired file stays in managed recovery.",
     "The repaired file stays in managed recovery when its original is restored.",
 )
 
@@ -12671,12 +11972,6 @@ ACTIVITY_NOTICE_UNAVAILABLE = Message(
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
-ACTIVITY_NOTICE_WRITER = Message(
-    "activity.notice.writer",
-    "The database writer changed. Review Undo again.",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
 ACTIVITY_NOTICE_CHECK_PICTURES = Message(
     "activity.notice.check_pictures",
     "Checking the saved pictures…",
@@ -12686,12 +11981,6 @@ ACTIVITY_NOTICE_CHECK_PICTURES = Message(
 ACTIVITY_NOTICE_READ_STATES = Message(
     "activity.notice.read_states",
     "Reading both file states…",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
-ACTIVITY_NOTICE_PICTURES_WRITER = Message(
-    "activity.notice.pictures_writer",
-    "The writer changed. Review the pictures again.",
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
@@ -12710,12 +11999,6 @@ ACTIVITY_NOTICE_COMPARISON_CLOSED = Message(
 ACTIVITY_NOTICE_CHOICE_GONE = Message(
     "activity.notice.choice_gone",
     "The choice is no longer available. Check the folder again.",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
-ACTIVITY_NOTICE_FOLDER_WRITER = Message(
-    "activity.notice.folder_writer",
-    "The database writer changed. Check the folder again.",
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
@@ -12753,12 +12036,6 @@ ACTIVITY_NOTICE_CHANGE_DONE = Message(
 ACTIVITY_NOTICE_GROUP_CHANGED = Message(
     "activity.notice.group_changed",
     "The group changed. Open Activity again.",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
-ACTIVITY_NOTICE_BUSY_WRITER = Message(
-    "activity.notice.busy_writer",
-    "The writer changed or is busy. Review Undo again.",
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
@@ -12848,21 +12125,9 @@ ACTIVITY_NOTICE_SONGS = Message(
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
-ACTIVITY_NOTICE_ORIGINAL = Message(
-    "activity.notice.original",
-    "The changed file went to managed recovery; the original is in its place.",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
 ACTIVITY_NOTICE_SIDECAR_FAILED = Message(
     "activity.notice.sidecar_failed",
     "The sidecar Undo did not verify.",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
-ACTIVITY_NOTICE_SIDECAR_RECOVERED = Message(
-    "activity.notice.sidecar_recovered",
-    "The written sidecar was saved to managed recovery.",
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
@@ -12915,12 +12180,6 @@ ACTIVITY_NOTICE_NAVIDROME = Message(
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
-ACTIVITY_NOTICE_UNREADABLE = Message(
-    "activity.notice.unreadable",
-    "Undo result unavailable",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
 ACTIVITY_NOTICE_REFUSED = Message(
     "activity.notice.refused",
     "Undo refused",
@@ -12936,12 +12195,6 @@ ACTIVITY_NOTICE_CHECK_FOLDER = Message(
 ACTIVITY_NOTICE_FOLDER_UNCONFIRMED = Message(
     "activity.notice.folder_unconfirmed",
     "Could not confirm the folder choice · check Activity",
-    "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
-    " verbatim.",
-)
-ACTIVITY_NOTICE_CHECK_RESULT = Message(
-    "activity.notice.check_result",
-    "Undo result unavailable · check Activity",
     "Activity notices. Service outcomes, recovery notes and individual failure reasons stay"
     " verbatim.",
 )
@@ -13030,11 +12283,6 @@ ACTIVITY_NOTICE_NO_SCAN = Message(
 
 
 # Saved-cover notices. Receipt text from the automation server is displayed as received.
-ACTIVITY_COVERS_WRITER = Message(
-    "activity.covers.writer",
-    "The database writer changed. Open Activity again.",
-    "Saved-cover notices. Receipt text from the background server is displayed as received.",
-)
 ACTIVITY_COVERS_NONE = Message(
     "activity.covers.none",
     "No confirmed cover is waiting to be written.",
@@ -13053,11 +12301,6 @@ ACTIVITY_COVERS_UPDATE = Message(
 ACTIVITY_COVERS_CHECKING = Message(
     "activity.covers.checking",
     "Checking the waiting covers with the background server…",
-    "Saved-cover notices. Receipt text from the background server is displayed as received.",
-)
-ACTIVITY_COVERS_INTERRUPTED = Message(
-    "activity.covers.interrupted",
-    "The waiting covers or writer changed. Open Activity again.",
     "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_WRITING = Message(
@@ -13225,11 +12468,6 @@ ACTIVITY_SIDECAR_RESTORE = Message(
     "Keep the written bytes and restore the verified original when there was one.",
     "The separate confirmation for restoring a written sidecar.",
 )
-ACTIVITY_SIDECAR_RECORD = Message(
-    "activity.sidecar.record",
-    "Record the Undo in the journal.",
-    "The separate confirmation for restoring a written sidecar.",
-)
 ACTIVITY_SIDECAR_COPIES = Message(
     "activity.sidecar.copies",
     "The verified copies stay in the recovery folder.",
@@ -13261,19 +12499,9 @@ ACTIVITY_PICTURES_GUIDANCE = Message(
     " Scan the folder in Kodi to show an embedded picture again.",
     "Matching album pictures only. Rejected pictures stay listed with the reasons supplied.",
 )
-ACTIVITY_PICTURES_RECEIPTS = Message(
-    "activity.pictures.receipts",
-    "The picture receipts could not be verified. Check Activity.",
-    "Matching album pictures only. Rejected pictures stay listed with the reasons supplied.",
-)
 ACTIVITY_PICTURES_FIELD = Message(
     "activity.pictures.field",
     "Album picture",
-    "Matching album pictures only. Rejected pictures stay listed with the reasons supplied.",
-)
-ACTIVITY_PICTURES_MOVE = Message(
-    "activity.pictures.move",
-    "Move to managed recovery",
     "Matching album pictures only. Rejected pictures stay listed with the reasons supplied.",
 )
 ACTIVITY_PICTURES_NONE = Message(
@@ -13286,13 +12514,6 @@ ACTIVITY_PICTURES_CONFIRM = Message(
     "Undo {n} picture",
     "Matching album pictures only. Rejected pictures stay listed with the reasons supplied.",
     plural="Undo {n} pictures",
-    fields={"n": "number"},
-)
-ACTIVITY_PICTURES_SUMMARY = Message(
-    "activity.pictures.summary",
-    "Move {n} picture into managed recovery. Leave all other files in place.",
-    "Matching album pictures only. Rejected pictures stay listed with the reasons supplied.",
-    plural="Move {n} pictures into managed recovery. Leave all other files in place.",
     fields={"n": "number"},
 )
 ACTIVITY_PICTURES_VERIFY = Message(
@@ -13394,11 +12615,6 @@ ACTIVITY_STRIP_CANCEL_PROCESSING = Message(
     "Cancelling automated processing after the current file...",
     "The bottom strip names the pending work and the next safe point for cancellation.",
 )
-ACTIVITY_STRIP_CANCEL_INTEGRITY = Message(
-    "activity.strip.cancel_integrity",
-    "Cancelling integrity audit after the current file...",
-    "The bottom strip names the pending work and the next safe point for cancellation.",
-)
 ACTIVITY_STRIP_CANCEL_BYTES = Message(
     "activity.strip.cancel_bytes",
     "Cancelling exact-byte verification...",
@@ -13491,19 +12707,9 @@ ACTIVITY_CLOSING_ART_CHECK = Message(
     "Waiting for artwork safety checks before exit...",
     "Closing the desktop waits for these operations. Each remains under its existing controller.",
 )
-ACTIVITY_CLOSING_ART_WRITE = Message(
-    "activity.closing.art_write",
-    "Waiting for artwork transaction before exit...",
-    "Closing the desktop waits for these operations. Each remains under its existing controller.",
-)
 ACTIVITY_CLOSING_NAME_CHECK = Message(
     "activity.closing.name_check",
     "Waiting for filename safety checks before exit...",
-    "Closing the desktop waits for these operations. Each remains under its existing controller.",
-)
-ACTIVITY_CLOSING_NAME_WRITE = Message(
-    "activity.closing.name_write",
-    "Waiting for filename transaction before exit...",
     "Closing the desktop waits for these operations. Each remains under its existing controller.",
 )
 ACTIVITY_CLOSING_BIN = Message(
@@ -13536,19 +12742,9 @@ ACTIVITY_CLOSING_FILE_CHECK = Message(
     "Waiting for file safety checks before exit...",
     "Closing the desktop waits for these operations. Each remains under its existing controller.",
 )
-ACTIVITY_CLOSING_TAGS = Message(
-    "activity.closing.tags",
-    "Waiting for tag/path transaction before exit...",
-    "Closing the desktop waits for these operations. Each remains under its existing controller.",
-)
 ACTIVITY_CLOSING_ARTWORK = Message(
     "activity.closing.artwork",
     "Cancelling artwork lookup before exit...",
-    "Closing the desktop waits for these operations. Each remains under its existing controller.",
-)
-ACTIVITY_CLOSING_INTEGRITY = Message(
-    "activity.closing.integrity",
-    "Cancelling integrity audit before exit...",
     "Closing the desktop waits for these operations. Each remains under its existing controller.",
 )
 ACTIVITY_CLOSING_FINGERPRINT = Message(
@@ -13631,11 +12827,6 @@ ACTIVITY_GROUP_COMPLETE = Message(
     "All the songs in this group are already back.",
     "Grouped Review Undo. Counts and unavailability belong only to this group.",
 )
-ACTIVITY_GROUP_NO_BACKUP = Message(
-    "activity.group.no_backup",
-    "None of these songs has a backup to go back to.",
-    "Grouped Review Undo. Counts and unavailability belong only to this group.",
-)
 
 # Library
 LIBRARY_PAGE_CONTROLS = Message(
@@ -13678,11 +12869,6 @@ LIBRARY_PAGE_END = Message(
     "You have reached the end of the loaded results.",
     "Navigation of a paged list. The page size is a number of rows.",
 )
-LIBRARY_PAGE_LIMIT = Message(
-    "library.page_limit",
-    "The audit reached its result limit. Narrow the audit to see more results.",
-    "Navigation of a paged list. The page size is a number of rows.",
-)
 LIBRARY_PAGE_COUNTING = Message(
     "library.page_counting",
     "The last page is available once all results are counted.",
@@ -13713,16 +12899,6 @@ LIBRARY_ROW_REVIEW = Message(
 LIBRARY_ROW_SCOPE = Message(
     "library.row_scope",
     "Scan scope",
-    "Accessible table control. Selecting rows makes them available for a later action.",
-)
-LIBRARY_ROW_GROUPS = Message(
-    "library.row_groups",
-    "duplicate candidate groups",
-    "Accessible table control. Selecting rows makes them available for a later action.",
-)
-LIBRARY_ROW_DUPLICATES = Message(
-    "library.row_duplicates",
-    "files in the selected duplicate group",
     "Accessible table control. Selecting rows makes them available for a later action.",
 )
 LIBRARY_ROW_TABLE = Message(
@@ -13938,11 +13114,6 @@ LIBRARY_SIMILAR_AUDIO_TIP = Message(
 LIBRARY_ALBUM_GAPS_TIP = Message(
     "library.album_gaps_tip",
     "The album's single-disc track tags agree and some positions are missing.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_OUTSIDE_TIP = Message(
-    "library.outside_tip",
-    "A later scan found file changes without a matching BeatNeat journal entry.",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
 LIBRARY_STATE_ALL = Message(
@@ -14421,28 +13592,10 @@ LIBRARY_FILTER_STATE = Message(
     "Show only the tracks in one state.",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
-LIBRARY_FILTER_DAMAGE = Message(
-    "library.filter_damage",
-    "Failed audits with damage a tag write cannot fix (a truncated MP4, no MPEG audio "
-    "header, unreadable bit rate or length). Never written automatically.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_FILTER_REPAIR = Message(
-    "library.filter_repair",
-    "Failed audits whose only failure is a truncated final MP3 frame, which Repair frames trims.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
 LIBRARY_FILTER_VIDEO = Message(
     "library.filter_video",
     "Files with a video track (a music video saved as an MP4, M4A or WMA file). Duplicates "
     "leaves them out: they are never grouped, kept or removed as copies of a song.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_FILTER_OLD = Message(
-    "library.filter_old",
-    "Files an older version of the integrity audit checked. Today's audit judges some files "
-    "differently, so their saved verdict is not trusted: check them again (Home > Check "
-    "again, or Tools > Audio files > Check files again).",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
 LIBRARY_FILTER_GLITCH = Message(
@@ -14601,17 +13754,7 @@ LIBRARY_TABLE_TIP = Message(
 )
 LIBRARY_SHORTCUTS = Message(
     "library.shortcuts",
-    "/ Search  ·  Space Play  ·  Enter Details  ·  F2 Edit tags",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_INTEGRITY_NOTE = Message(
-    "library.integrity_note",
-    "Integrity audit · select up to 256 files for bounded read-only checks.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_INTEGRITY_STATUS = Message(
-    "library.integrity_status",
-    "Audio integrity audit status",
+    "/ Search  ·  Space Play or stop  ·  Enter Details  ·  F2 Edit tags",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
 LIBRARY_IDENTIFY_CONTROLS = Message(
@@ -14849,12 +13992,6 @@ LIBRARY_PROCESS_NAME = Message(
     "Process selected tracks to Review approval",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
-LIBRARY_PROCESS_TIP = Message(
-    "library.process_tip",
-    "Audit, fingerprint, identify, research, and conditionally deepen research for the "
-    "exact selected tracks. MP3 files are not changed.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
 LIBRARY_AUTO = Message(
     "library.auto",
     "Full Auto Process",
@@ -14891,17 +14028,6 @@ LIBRARY_AUDIT = Message(
     "Check audio integrity",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
-LIBRARY_AUDIT_NAME = Message(
-    "library.audit_name",
-    "Audit selected audio integrity",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_AUDIT_TIP = Message(
-    "library.audit_tip",
-    "Read bounded file regions and parser facts for up to 256 selected files; media bytes "
-    "are never changed or uploaded.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
 LIBRARY_FRAMES = Message(
     "library.frames",
     "Repair truncated frames…",
@@ -14912,13 +14038,6 @@ LIBRARY_FRAMES_NAME = Message(
     "Repair truncated final MP3 frames",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
-LIBRARY_FRAMES_TIP = Message(
-    "library.frames_tip",
-    "Trim the incomplete last MP3 frame (at most ~26 ms that cannot be decoded) of the "
-    "selected files whose integrity audit reports it. Every complete frame and the tags "
-    "stay byte-for-byte; Undo follows the Safety backup setting.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
 LIBRARY_DURATION = Message(
     "library.duration",
     "Repair duration header…",
@@ -14927,13 +14046,6 @@ LIBRARY_DURATION = Message(
 LIBRARY_DURATION_NAME = Message(
     "library.duration_name",
     "Repair the length header of the selected MP3 files",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_DURATION_TIP = Message(
-    "library.duration_tip",
-    "Give each selected MP3 whose header shows players a wrong playing time a correct "
-    "header. Every audio frame stays byte for byte and the decoded audio is checked to be "
-    "identical; the original goes to managed recovery and Undo is in Activity.",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
 LIBRARY_FLAC = Message(
@@ -15062,13 +14174,6 @@ LIBRARY_WRITE_COVER = Message(
 LIBRARY_WRITE_COVER_NAME = Message(
     "library.write_cover_name",
     "Write a reviewed cover to the selected track without changing its tags",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_WRITE_COVER_TIP = Message(
-    "library.write_cover_tip",
-    "Review and write front covers for selected tracks without a Review candidate: an image "
-    "file, an image URL with its SHA-256, a reviewed-cover store pin or a discovered image. "
-    "Preview, confirm, write; Undo is available.",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
 LIBRARY_SYNC = Message(
@@ -15498,13 +14603,6 @@ LIBRARY_UNCREDITED = Message(
     "(no artist)",
     "Library inventory, column or value. The English header remains the saved layout key.",
 )
-LIBRARY_INTEGRITY_HINT = Message(
-    "library.integrity_hint",
-    "Integrity is not proven by Scan. Run Audit selected to perform bounded structural, "
-    "parser, and technical checks against the exact current file size and modified time; "
-    "any later file change resets the result.",
-    "Library inventory, column or value. The English header remains the saved layout key.",
-)
 LIBRARY_SIMILAR_COUNT = Message(
     "library.similar_count",
     "Sounds like {n} other",
@@ -15822,12 +14920,6 @@ LIBRARY_PLAYLIST_LIMIT = Message(
 LIBRARY_PLAYLIST_NEW = Message(
     "library.playlist_new",
     "Open Plex playlists with the exact selection for a new recipe.",
-    "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
-)
-LIBRARY_RENAME_TIP = Message(
-    "library.rename_tip",
-    "Preview the new names from the saved naming format, then confirm one byte-preserving "
-    "rename with Undo.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_WHY = Message(
@@ -16316,39 +15408,9 @@ LIBRARY_SELECT_FIRST = Message(
     "Select tracks first.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
-LIBRARY_QUEUE_PROCESS_TIP = Message(
-    "library.queue_process_tip",
-    "Snapshot and queue these disjoint Inventory rows behind the active read/research "
-    "batch. A disjoint Full Auto batch may continue in parallel.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_SELECTION_TIP = Message(
-    "library.selection_tip",
-    "Audit, fingerprint, identify, research, and conditionally Deep Research only the "
-    "selected Inventory rows. The exact selection is snapshotted at start; MP3 tags are not "
-    "changed. A disjoint Full Auto batch may run beside it.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_RESCAN_PROCESS_TIP = Message(
-    "library.rescan_process_tip",
-    "Rescan the current Scan Scope, then audit, fingerprint, identify, research, and "
-    "conditionally Deep Research every current Library file.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
 LIBRARY_AUTO_OFF = Message(
     "library.auto_off",
-    "Full Auto Process is disabled. Click to open the Auto Processing Studio and continue "
-    "to its exact Settings requirement.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_AUTO_SELECT = Message(
-    "library.auto_select",
-    "Select one or more Inventory tracks to run Full Auto Process.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_AUTO_LIMIT = Message(
-    "library.auto_limit",
-    "Full Auto Process accepts at most 256 exact tracks per safety-gated batch.",
+    "Full Auto is disabled. Click to see which settings it needs.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
 LIBRARY_AUTO_ONLINE = Message(
@@ -16365,7 +15427,7 @@ LIBRARY_AUTO_COVER = Message(
 )
 LIBRARY_AUTO_BACKUP = Message(
     "library.auto_backup",
-    "Choose a backup directory in Settings > Backups and recovery > Backups and Undo before "
+    "Choose a Recovery folder in Settings > Backups and recovery > Backups and Undo before "
     "Full Auto Process.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
@@ -16390,13 +15452,6 @@ LIBRARY_OVERLAP = Message(
     "run both jobs in parallel.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
-LIBRARY_AUTO_ENABLED = Message(
-    "library.auto_enabled",
-    "Process the exact selected tracks, choose the strongest artwork, approve the best "
-    "proposals, and apply verified changes with backup and transaction history. A disjoint "
-    "Process to approval batch may run beside it.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
 LIBRARY_SYNCING = Message(
     "library.syncing",
     "Syncing Plex…",
@@ -16405,17 +15460,6 @@ LIBRARY_SYNCING = Message(
 LIBRARY_PLEX_READY = Message(
     "library.plex_ready",
     "Plex setup is complete and verified for this session.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_PLEX_SELECT = Message(
-    "library.plex_select",
-    "Select Inventory tracks to sync with Plex.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_PLEX_SELECTION = Message(
-    "library.plex_selection",
-    "Compare the exact selection, directly update changed Plex fields in parallel, and "
-    "verify without changing MP3 files or Plex-wide policy.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
 LIBRARY_PLEX_SCOPE = Message(
@@ -16445,11 +15489,6 @@ LIBRARY_DEEP_READY = Message(
     "matching. Results require Review and no tags are written.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
-LIBRARY_SELECT_PRINTED = Message(
-    "library.select_printed",
-    "Select one or more fingerprinted inventory rows.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
 LIBRARY_PRINT_FIRST = Message(
     "library.print_first",
     "Fingerprint every selected file before identification.",
@@ -16476,12 +15515,6 @@ LIBRARY_RENAME_ANY = Message(
     "Rename selected files with the saved naming format",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
-LIBRARY_RENAME_CHOOSE = Message(
-    "library.rename_choose",
-    "Select 1-256 proposal rows in Apply. If none are selected there, the exact Library "
-    "selection is used as a fallback.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
 LIBRARY_RENAME_SAFE = Message(
     "library.rename_safe",
     "Filename updates are disabled in Safe Mode.",
@@ -16497,55 +15530,9 @@ LIBRARY_RENAME_BACKUP = Message(
     "Choose a backup directory in Settings > Backups and recovery before renaming files.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
-LIBRARY_RENAME_LIMIT = Message(
-    "library.rename_limit",
-    "Filename updates are bounded to 256 selected files per transaction.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_RENAME_APPLY = Message(
-    "library.rename_apply",
-    "These selected Apply proposal rows take precedence over any Library selection.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_RENAME_SCOPE = Message(
-    "library.rename_scope",
-    "No Apply rows are selected, so the Library selection is the exact scope.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_INTEGRITY_SELECT = Message(
-    "library.integrity_select",
-    "Integrity is separate from Scan · select up to 256 files, then run Audit selected.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_INTEGRITY_NOTE_TIP = Message(
-    "library.integrity_note_tip",
-    "Scan inventories files and reads tags. Audit selected performs bounded structural, "
-    "parser, technical-quality, and duration checks.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
 LIBRARY_INTEGRITY_RESULT = Message(
     "library.integrity_result",
     "Results are Pass, Attention, or Fail and reset after a later file change.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_NO_AUDIT = Message(
-    "library.no_audit",
-    "No integrity audit has been run for this file.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_RUN_AUDIT = Message(
-    "library.run_audit",
-    "Run Audit selected to check it.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_REPEAT_AUDIT = Message(
-    "library.repeat_audit",
-    "Audit selected reruns the checks against the current file.",
-    "Library selection. Explain what an action does or why it is unavailable.",
-)
-LIBRARY_LATEST_AUDIT = Message(
-    "library.latest_audit",
-    "Audit selected checks it with today's audit.",
     "Library selection. Explain what an action does or why it is unavailable.",
 )
 LIBRARY_SCAN_SOME_TIP = Message(
@@ -16587,13 +15574,6 @@ LIBRARY_QUEUE_COUNT = Message(
     "Library action state or accessible name. The count comes from the current selection.",
     fields={"n": "number"},
 )
-LIBRARY_PROCESS_SELECTION = Message(
-    "library.process_selection",
-    "Process {count} selected Inventory track to Review approval",
-    "Library action state or accessible name. The count comes from the current selection.",
-    plural="Process {count} selected Inventory tracks to Review approval",
-    fields={"count": "text"},
-)
 LIBRARY_PROCESS_LIBRARY = Message(
     "library.process_library",
     "Rescan and process {count} current Library track to Review approval",
@@ -16632,28 +15612,6 @@ LIBRARY_RENAME_COUNT = Message(
     plural="Rename {count} selected {source} files with the saved naming format",
     fields={"count": "text", "source": "text"},
 )
-LIBRARY_RENAME_PREVIEW = Message(
-    "library.rename_preview",
-    "{precedence} Preview the saved Naming format, then confirm one byte-preserving, "
-    "undoable filename transaction.",
-    "Library action state or accessible name. The count comes from the current selection.",
-    fields={"precedence": "text"},
-)
-LIBRARY_AUDIT_COUNT = Message(
-    "library.audit_count",
-    "{count} file selected · Audit selected checks its current exact snapshot without "
-    "changing media.",
-    "Library action state or accessible name. The count comes from the current selection.",
-    plural="{count} files selected · Audit selected checks their current exact snapshots without "
-    "changing media.",
-    fields={"count": "text"},
-)
-LIBRARY_AUDIT_OLD = Message(
-    "library.audit_old",
-    "an older version of the audit said: {summary}",
-    "Library action state or accessible name. The count comes from the current selection.",
-    fields={"summary": "text"},
-)
 LIBRARY_SCAN_FOLDERS = Message(
     "library.scan_folders",
     "Scan {n} folder now",
@@ -16667,6 +15625,12 @@ LIBRARY_SCAN_ITEMS = Message(
     "Library action state or accessible name. The count comes from the current selection.",
     plural="Scan {count} selected scope items",
     fields={"count": "text"},
+)
+LIBRARY_SELECTING = Message(
+    "library.selecting",
+    "Preparing selection · {done} of {total} tracks read",
+    "Progress while the filtered Library selection is being read.",
+    fields={"done": "number", "total": "number"},
 )
 LIBRARY_PREPARING = Message(
     "library.preparing",
@@ -17035,22 +15999,6 @@ LIBRARY_DAMAGE_BADGE = Message(
     "Damaged source",
     "Track integrity warning.",
 )
-LIBRARY_OLD_GUIDANCE = Message(
-    "library.old_guidance",
-    "An older version of the integrity audit checked this file, and today's audit judges "
-    "some files differently, so its saved verdict is not trusted. Check it again: Home > "
-    "Check again, Tools > Audio files > Check files again, or select it in Library and run "
-    "Integrity audit. Checking reads the file and changes nothing in it.",
-    "Why an older integrity verdict is no longer used.",
-)
-LIBRARY_DAMAGE_GUIDANCE = Message(
-    "library.damage_guidance",
-    "Replace this file from a known-good source (the original CD, a purchase, a download of "
-    "the audio itself or a backup), then scan and audit it again. BeatNeat will not write a "
-    "damaged source automatically: Full Auto refuses it, and Approve All and multi-row "
-    "approvals skip it.",
-    "Advice for a damaged source. No automatic repair is implied.",
-)
 LIBRARY_ART_UPDATE = Message(
     "library.art_update",
     "Identified · Update Needed",
@@ -17117,16 +16065,6 @@ LIBRARY_BY_CATALOG = Message(
     "Catalog only",
     "Library, saved facts about audio, identification and cover states.",
 )
-LIBRARY_NOT_AUDITED = Message(
-    "library.not_audited",
-    "Not checked · select this row and run Audit selected.",
-    "Library, saved facts about audio, identification and cover states.",
-)
-LIBRARY_OLD_RESULTS = Message(
-    "library.old_results",
-    "The older audit said:",
-    "Library, saved facts about audio, identification and cover states.",
-)
 LIBRARY_LOSSLESS_VALUE = Message(
     "library.lossless_value",
     "{format} · Lossless",
@@ -17179,20 +16117,6 @@ LIBRARY_CHECKED = Message(
     "Checked: {time}",
     "Library inventory tooltip. Keep supplied diagnostics, format and fingerprint ID exact.",
     fields={"time": "text"},
-)
-LIBRARY_FIX_DURATION = Message(
-    "library.fix_duration",
-    "{label} · Repair duration header (or Full Auto, under the Safety setting) rewrites the "
-    "header; the audio does not change.",
-    "Library inventory tooltip. Keep supplied diagnostics, format and fingerprint ID exact.",
-    fields={"label": "text"},
-)
-LIBRARY_FIX_FRAMES = Message(
-    "library.fix_frames",
-    "{label} · Repair Frames (or Full Auto, under the Safety setting) trims the cut-short "
-    "last frame.",
-    "Library inventory tooltip. Keep supplied diagnostics, format and fingerprint ID exact.",
-    fields={"label": "text"},
 )
 
 # Library
@@ -17856,7 +16780,7 @@ LIBRARY_ALBUM_DEEP = Message(
 )
 LIBRARY_ALBUM_DEEP_TIP = Message(
     "library.album_deep_tip",
-    "Deep research of the selected albums' tracks (at most 256). Nothing is written.",
+    "Deep research of the selected albums' tracks. Nothing is written.",
     "Library, Albums. A tile represents one album or the Singles group. Keep the action "
     "distinct from a confirmed write.",
 )
@@ -18266,12 +17190,6 @@ LIBRARY_ALBUM_EMBEDDED_SOURCE = Message(
     "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
     "and user tags separate.",
 )
-LIBRARY_ALBUM_JOURNALS_READING = Message(
-    "library.album_journals_reading",
-    " · the journals are being read",
-    "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
-    "and user tags separate.",
-)
 LIBRARY_ALBUM_SOURCE = Message(
     "library.album_source",
     "Source",
@@ -18387,21 +17305,9 @@ LIBRARY_ALBUM_LOADING = Message(
     "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
     "and user tags separate.",
 )
-LIBRARY_ALBUM_JOURNALS = Message(
-    "library.album_journals",
-    "Reading the cover journals…",
-    "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
-    "and user tags separate.",
-)
 LIBRARY_ALBUM_READ_FAILED = Message(
     "library.album_read_failed",
     "Albums could not be read · open Albums again to retry",
-    "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
-    "and user tags separate.",
-)
-LIBRARY_ALBUM_JOURNAL_FAILED = Message(
-    "library.album_journal_failed",
-    "The cover journals could not be read; Check cover stays empty for now",
     "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
     "and user tags separate.",
 )
@@ -18580,21 +17486,6 @@ LIBRARY_ALBUM_NO_FILTERED = Message(
     "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
     "and user tags separate.",
     fields={"filter": "text"},
-)
-LIBRARY_ALBUM_NEED_ATTENTION = Message(
-    "library.album_need_attention",
-    "{n} album needs attention",
-    "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
-    "and user tags separate.",
-    plural="{n} albums need attention",
-    fields={"n": "number"},
-)
-LIBRARY_ALBUM_OF_TOTAL = Message(
-    "library.album_of_total",
-    "of {total}",
-    "Library, Albums. Describe album evidence and available actions. Keep reasons, limits "
-    "and user tags separate.",
-    fields={"total": "number"},
 )
 LIBRARY_ALBUM_TAG_MISSING = Message(
     "library.album_tag_missing",
@@ -18792,7 +17683,7 @@ LIBRARY_PLAYS_YOUR_RATING = Message(
 )
 LIBRARY_PLAYS_NOT_IN = Message(
     "library.plays_not_in",
-    "Not in Plex",
+    "Not in Plex yet",
     "Library, track details. Labels and explanations for saved evidence. Preserve tags, "
     "rating scale, account scopes and raw history notes.",
 )
@@ -18990,22 +17881,9 @@ LIBRARY_APPLY_STAGE = Message(
     "Library track view, drill-down chips and status. User paths, genre tags, export "
     "settings and stage identifiers never change.",
 )
-LIBRARY_APPLIED_STAGE = Message(
-    "library.applied_stage",
-    "Applied stage · completed files are grouped at the top; Activity has Undo available "
-    "for durable transactions",
-    "Library track view, drill-down chips and status. User paths, genre tags, export "
-    "settings and stage identifiers never change.",
-)
 LIBRARY_REVIEW_NONE = Message(
     "library.review_none",
     "None of the selected tracks waits in Review.",
-    "Library track view, drill-down chips and status. User paths, genre tags, export "
-    "settings and stage identifiers never change.",
-)
-LIBRARY_CUSTOM_WRITER = Message(
-    "library.custom_writer",
-    "Custom tag indexing needs the database writer.",
     "Library track view, drill-down chips and status. User paths, genre tags, export "
     "settings and stage identifiers never change.",
 )
@@ -19106,12 +17984,6 @@ LIBRARY_LEVEL_ARTISTS_COUNT = Message(
     "settings and stage identifiers never change.",
     plural="{n} artists",
     fields={"n": "number"},
-)
-LIBRARY_STAGE_AUDIT = Message(
-    "library.stage_audit",
-    "Auditing…",
-    "Library track view, drill-down chips and status. User paths, genre tags, export "
-    "settings and stage identifiers never change.",
 )
 LIBRARY_STAGE_FINGERPRINT = Message(
     "library.stage_fingerprint",
@@ -20364,7 +19236,7 @@ WHY_RULE_NAME_IDENTITY_OTHER_VERSION = Message(
 
 WHY_RULE_NAME_IDENTITY_OTHER_ACT_RECORDING = Message(
     "why.rule.name.identity.other_act_recording",
-    "Another act's recording is only offered for Review",
+    "Check the artist and title",
     "Finding that requires a decision in Review.",
 )
 
@@ -21988,8 +20860,7 @@ WHY_REASON_IDENTITY_OTHER_VERSION = Message(
 )
 WHY_REASON_IDENTITY_OTHER_ACT_RECORDING = Message(
     "why.reason.identity.other_act_recording",
-    "This is another act's recording of the song; neither the file nor its fingerprint names "
-    "that act.",
+    "The artist or title may differ. The fingerprint did not confirm this recording.",
     "Why Review asks for a decision about the song or recording.",
 )
 WHY_REASON_IDENTITY_LATER_REMAKE = Message(
@@ -23064,11 +21935,6 @@ QUEUE_LOAD_FAILED = Message(
 TOOLS_CATALOG_PLEX_NAME = Message(
     "tools.catalog.plex.name", "Plex", "Name shown in the Tools catalog."
 )
-TOOLS_CATALOG_PLEX_DESCRIPTION = Message(
-    "tools.catalog.plex.description",
-    "Sync and organize Plex or configure another server",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
 TOOLS_CATALOG_PLEX_SYNC_NAME = Message(
     "tools.catalog.plex_sync.name", "Sync to Plex", "Name shown in the Tools catalog."
 )
@@ -23082,7 +21948,7 @@ TOOLS_CATALOG_PLEX_ARTISTS_NAME = Message(
 )
 TOOLS_CATALOG_PLEX_ARTISTS_DESCRIPTION = Message(
     "tools.catalog.plex_artists.description",
-    "Artist items that disagree with their tracks, and duplicate artists to merge",
+    "Artists that disagree with their tracks, and duplicate artists to merge",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_ALBUM_DUPLICATES_NAME = Message(
@@ -23122,11 +21988,6 @@ TOOLS_CATALOG_PLEX_SIDECARS_DESCRIPTION = Message(
 TOOLS_CATALOG_TAGS_NAME = Message(
     "tools.catalog.tags.name", "Tags and names", "Name shown in the Tools catalog."
 )
-TOOLS_CATALOG_TAGS_DESCRIPTION = Message(
-    "tools.catalog.tags.description",
-    "the tags BeatNeat reads and writes",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
 TOOLS_CATALOG_ARTIST_NAMES_NAME = Message(
     "tools.catalog.artist_names.name", "Artist names", "Name shown in the Tools catalog."
 )
@@ -23149,14 +22010,6 @@ TOOLS_CATALOG_CREDITS_NAME = Message(
 TOOLS_CATALOG_CREDITS_DESCRIPTION = Message(
     "tools.catalog.credits.description",
     "Credits an older write dropped or joined",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_COMMENT_FRAMES_NAME = Message(
-    "tools.catalog.comment_frames.name", "Comment frames", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_COMMENT_FRAMES_DESCRIPTION = Message(
-    "tools.catalog.comment_frames.description",
-    "Comments an older write copied from the ID3v1 trailer",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_GENRES_NAME = Message(
@@ -23183,16 +22036,6 @@ TOOLS_CATALOG_MISSING_ALBUMS_DESCRIPTION = Message(
     "tools.catalog.missing_albums.description",
     "Albums, EPs and singles MusicBrainz lists for an artist that your library lacks; "
     "read-only, with a CSV export",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_ROLLED_BACK_APPROVALS_NAME = Message(
-    "tools.catalog.rolled_back_approvals.name",
-    "Approvals put back by a failed Apply",
-    "Name shown in the Tools catalog.",
-)
-TOOLS_CATALOG_ROLLED_BACK_APPROVALS_DESCRIPTION = Message(
-    "tools.catalog.rolled_back_approvals.description",
-    "Files a failed Apply put back but marked as written: their approvals go back to Review",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_MUSICBRAINZ_RECHECK_NAME = Message(
@@ -23227,11 +22070,6 @@ TOOLS_CATALOG_COVER_FACTS_DESCRIPTION = Message(
 TOOLS_CATALOG_AUDIO_NAME = Message(
     "tools.catalog.audio.name", "Audio files", "Name shown in the Tools catalog."
 )
-TOOLS_CATALOG_AUDIO_DESCRIPTION = Message(
-    "tools.catalog.audio.description",
-    "never changes audio unless the tool says so",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
 TOOLS_CATALOG_LOOK_ALIKES_NAME = Message(
     "tools.catalog.look_alikes.name", "Fingerprint look-alikes", "Name shown in the Tools catalog."
 )
@@ -23240,31 +22078,8 @@ TOOLS_CATALOG_LOOK_ALIKES_DESCRIPTION = Message(
     "Compare tracks that share an acoustic fingerprint",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
-TOOLS_CATALOG_INTEGRITY_NAME = Message(
-    "tools.catalog.integrity.name", "Integrity audit", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_INTEGRITY_DESCRIPTION = Message(
-    "tools.catalog.integrity.description",
-    "Check the tracks selected in Library for damage; saves what it finds, changes no file",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_INTEGRITY_RECHECK_NAME = Message(
-    "tools.catalog.integrity_recheck.name", "Check files again", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_INTEGRITY_RECHECK_DESCRIPTION = Message(
-    "tools.catalog.integrity_recheck.description",
-    "Audit again the files an older version of the integrity audit checked, so their badges "
-    "are current; read-only",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
 TOOLS_CATALOG_DECODE_VERIFY_NAME = Message(
     "tools.catalog.decode_verify.name", "Full decode check", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_DECODE_VERIFY_DESCRIPTION = Message(
-    "tools.catalog.decode_verify.description",
-    "Decode every file to find damage inside the audio (decoder errors, a FLAC's MD5, silence "
-    "runs); read-only",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_AUDIO_LEVELING_NAME = Message(
     "tools.catalog.audio_leveling.name", "Audio leveling", "Name shown in the Tools catalog."
@@ -23297,41 +22112,6 @@ TOOLS_CATALOG_MOOD_DESCRIPTION = Message(
     "tools.catalog.mood.description",
     "Mood analysis needs the optional mood add-on. Open Add or remove add-ons in Settings to "
     "use the guided uv installer.",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_FINAL_FRAMES_NAME = Message(
-    "tools.catalog.final_frames.name", "Repair final frames", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_FINAL_FRAMES_DESCRIPTION = Message(
-    "tools.catalog.final_frames.description",
-    "Trim an incomplete last MP3 frame of the selected tracks (under 26 ms)",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_DURATION_HEADER_NAME = Message(
-    "tools.catalog.duration_header.name",
-    "Repair MP3 duration headers",
-    "Name shown in the Tools catalog.",
-)
-TOOLS_CATALOG_DURATION_HEADER_DESCRIPTION = Message(
-    "tools.catalog.duration_header.description",
-    "Fix duration headers for the MP3 files selected in Library",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_FLAC_REBUILD_NAME = Message(
-    "tools.catalog.flac_rebuild.name", "Repair FLAC files", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_FLAC_REBUILD_DESCRIPTION = Message(
-    "tools.catalog.flac_rebuild.description",
-    "Repair a FLAC padding layout after reviewing the selected files",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_MP4_CONTAINER_NAME = Message(
-    "tools.catalog.mp4_container.name", "Repair MP4 containers", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_MP4_CONTAINER_DESCRIPTION = Message(
-    "tools.catalog.mp4_container.description",
-    "Correct the container size of the M4A files selected in Library when audio taken from a "
-    "video still counts the removed video; every sample is kept",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_LOSSLESS_NAME = Message(
@@ -23385,11 +22165,6 @@ TOOLS_HUB_GROUP = Message(
     "{group} tools",
     "Tools catalog, search and navigation.",
     fields={"group": "text"},
-)
-TOOLS_HUB_MOOD_AVAILABLE = Message(
-    "tools.hub.mood_available",
-    "Measure mood locally, then preview and fill an empty mood tag",
-    "Tools catalog, search and navigation.",
 )
 TOOLS_HUB_READING = Message(
     "tools.hub.reading", "Reading…", "Tools catalog, search and navigation."
@@ -23587,7 +22362,7 @@ TOOLS_BADGE_NO_REPAIR = Message(
 )
 TOOLS_BADGE_NO_ARTIST = Message(
     "tools.badge.no_artist",
-    "No Plex artist item was repaired yet.",
+    "No Plex artist was repaired yet.",
     "State of a tool in the catalog. Historical summaries stay as recorded.",
 )
 TOOLS_BADGE_NO_MERGE = Message(
@@ -23628,11 +22403,6 @@ TOOLS_BADGE_CHOOSE = Message(
 TOOLS_BADGE_UP_TO_DATE = Message(
     "tools.badge.up_to_date",
     "Up to date",
-    "State of a tool in the catalog. Historical summaries stay as recorded.",
-)
-TOOLS_BADGE_RECHECKED = Message(
-    "tools.badge.rechecked",
-    "Every checked track was checked by today's integrity audit.",
     "State of a tool in the catalog. Historical summaries stay as recorded.",
 )
 TOOLS_BADGE_NO_AUDIO = Message(
@@ -23754,13 +22524,6 @@ TOOLS_BADGE_PRESET = Message(
 )
 
 # Integrity and cover checks
-TOOLS_BADGE_EARLIER = Message(
-    "tools.badge.earlier",
-    "{n} track was checked by an older version of the integrity audit.",
-    "Details of the read-only integrity and cover checks.",
-    plural="{n} tracks were checked by an older version of the integrity audit.",
-    fields={"n": "number"},
-)
 TOOLS_BADGE_DAMAGED_COUNT = Message(
     "tools.badge.damaged_count",
     "{count} of {total} checked tracks need attention{age}.",
@@ -24617,19 +23380,9 @@ TOOL_ADAPTER_READING_CHOICES = Message(
     "Reading the spellings you chose…",
     "Tools adapter, static column, filter or option. Never translate user data.",
 )
-TOOL_ADAPTER_JOURNAL = Message(
-    "tools.adapter.journal",
-    "Show the journal",
-    "Tools adapter, static column, filter or option. Never translate user data.",
-)
 TOOL_ADAPTER_JOURNAL_TIP = Message(
     "tools.adapter.journal_tip",
     "List the newest unifications, Plex artist merges and choices, in the Results tab.",
-    "Tools adapter, static column, filter or option. Never translate user data.",
-)
-TOOL_ADAPTER_READING_JOURNAL = Message(
-    "tools.adapter.reading_journal",
-    "Reading the artist-name journal…",
     "Tools adapter, static column, filter or option. Never translate user data.",
 )
 TOOL_ADAPTER_ALPHABET = Message(
@@ -24957,7 +23710,7 @@ TOOL_ADAPTER_UNDO_SUMMARY = Message(
 )
 TOOL_ADAPTER_UNDO_PLEX = Message(
     "tools.adapter.undo_plex",
-    "Plex is synchronized again; Plex artist merges are not undone.",
+    "If Plex is enabled, BeatNeat updates it. Artists merged in Plex stay merged.",
     "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
 )
 TOOL_ADAPTER_UNDO_VERIFY = Message(
@@ -24968,11 +23721,6 @@ TOOL_ADAPTER_UNDO_VERIFY = Message(
 TOOL_ADAPTER_UNDO_BACKUP = Message(
     "tools.adapter.undo_backup",
     "Put the verified backup back in place and verify it.",
-    "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
-)
-TOOL_ADAPTER_UNDO_LOG = Message(
-    "tools.adapter.undo_log",
-    "Record the Undo in the journal, so Activity keeps both.",
     "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
 )
 TOOL_ADAPTER_UNDO_NAME = Message(
@@ -25061,11 +23809,6 @@ TOOL_ADAPTER_RENAME_ARTIST = Message(
     "Rename files whose name follows the artist, by your template.",
     "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
 )
-TOOL_ADAPTER_LOG_ARTIST = Message(
-    "tools.adapter.log_artist",
-    "Record the unification in the journal.",
-    "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
-)
 TOOL_ADAPTER_SYNC_ARTIST = Message(
     "tools.adapter.sync_artist",
     "Synchronize Plex for the written files, then merge emptied duplicate artists.",
@@ -25076,19 +23819,9 @@ TOOL_ADAPTER_TAG_REPAIR = Message(
     "Write the planned values into a copy, verify it and put it in place.",
     "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
 )
-TOOL_ADAPTER_LOG_REPAIR = Message(
-    "tools.adapter.log_repair",
-    "Record the repair in the journal.",
-    "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
-)
 TOOL_ADAPTER_CHECK_RENAME = Message(
     "tools.adapter.check_rename",
     "Check each file is exactly as the preview read it and the new name is free.",
-    "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
-)
-TOOL_ADAPTER_LOG_RENAME = Message(
-    "tools.adapter.log_rename",
-    "Rename each file, verify it and record the rename in the journal.",
     "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
 )
 TOOL_ADAPTER_WRITE_PLAYLISTS = Message(
@@ -25697,11 +24430,6 @@ RECIPE_EDITOR_SOURCE = Message(
     "Track source",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_TRACKS = Message(
-    "recipe.editor.tracks",
-    "Tracks",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_ORDER = Message(
     "recipe.editor.order",
     "Playlist order",
@@ -25840,11 +24568,6 @@ RECIPE_EDITOR_MINIMUM = Message(
 RECIPE_EDITOR_MAXIMUM = Message(
     "recipe.editor.maximum",
     "Maximum",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_WRITER_CHANGED = Message(
-    "recipe.editor.writer_changed",
-    "The database writer changed. Reopen Plex playlists.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_REQUEST_CANCEL = Message(
@@ -26156,9 +24879,7 @@ RECIPE_FIELD_MUSICAL_KEY = Message(
 )
 RECIPE_FIELD_MOOD = Message("recipe.field.mood", "Mood", "Playlist rule field and sort key.")
 RECIPE_FIELD_ENERGY = Message("recipe.field.energy", "Energy", "Playlist rule field and sort key.")
-RECIPE_FIELD_VALENCE = Message(
-    "recipe.field.valence", "Valence", "Playlist rule field and sort key."
-)
+RECIPE_FIELD_VALENCE = Message("recipe.field.valence", "Feel", "Playlist rule field and sort key.")
 RECIPE_FIELD_RECENTLY_FIXED = Message(
     "recipe.field.recently_fixed", "Recently fixed", "Playlist rule field and sort key."
 )
@@ -26608,11 +25329,6 @@ AUDIO_GAIN_CLOSED = Message(
     "Loudness tags closed before the operation started.",
     "Tools. ReplayGain tags and their audit, preview and verified writes.",
 )
-AUDIO_GAIN_WRITER = Message(
-    "tools.audio.gain.writer",
-    "The Library writer must be available for this operation.",
-    "Tools. ReplayGain tags and their audit, preview and verified writes.",
-)
 AUDIO_GAIN_PREPARING = Message(
     "tools.audio.gain.preparing",
     "Preparing the operation…",
@@ -26837,16 +25553,6 @@ AUDIO_LEVEL_TAGS = Message(
     "Tags only",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_LOSSLESS = Message(
-    "tools.audio.level.lossless",
-    "Lossless gain for MP3 and AAC",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_REENCODE = Message(
-    "tools.audio.level.reencode",
-    "Re-encode audio",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_TAGS_HELP = Message(
     "tools.audio.level.tags_help",
     "Write playback loudness tags and keep the audio unchanged.",
@@ -26895,24 +25601,9 @@ AUDIO_LEVEL_PAUSED = Message(
     "Paused",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_CANCELLED = Message(
-    "tools.audio.level.cancelled",
-    "Cancelled",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_INTERRUPTED = Message(
     "tools.audio.level.interrupted",
     "Interrupted",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_FAILED = Message(
-    "tools.audio.level.failed",
-    "Run failed",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_REFUSED = Message(
-    "tools.audio.level.refused",
-    "Not started · nothing changed",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_READY = Message(
@@ -26920,29 +25611,9 @@ AUDIO_LEVEL_READY = Message(
     "Ready",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_BLOCKED = Message(
-    "tools.audio.level.blocked",
-    "Blocked",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_SKIPPED = Message(
     "tools.audio.level.skipped",
     "Skipped",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_APPLIED = Message(
-    "tools.audio.level.applied",
-    "Applied",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_FAILURE = Message(
-    "tools.audio.level.failure",
-    "Failed",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_RECOVERY = Message(
-    "tools.audio.level.recovery",
-    "Recovery needed",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_UNDONE = Message(
@@ -26950,60 +25621,14 @@ AUDIO_LEVEL_UNDONE = Message(
     "Undone",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_CHECK = Message(
-    "tools.audio.level.check",
-    "Check track",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_OUTPUT = Message(
-    "tools.audio.level.output",
-    "Output {name}",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    fields={"name": "text"},
-)
 AUDIO_LEVEL_CHECK_LEVEL = Message(
     "tools.audio.level.check_level",
     "Check leveling",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_WRITER = Message(
-    "tools.audio.level.writer",
-    "The Library writer must be ready to preview or apply audio leveling.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_TITLE = Message(
     "tools.audio.level.title",
     "Audio leveling",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_STATUS = Message(
-    "tools.audio.level.status",
-    "Audio leveling status",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_BACK = Message(
-    "tools.audio.level.back",
-    "Back",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_CHOOSE = Message(
-    "tools.audio.level.choose",
-    "Choose method",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_WRITE = Message(
-    "tools.audio.level.write",
-    "Apply leveling…",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_CHOOSE_SCOPE = Message(
-    "tools.audio.level.choose_scope",
-    "Choose tracks, an album, a folder tree or the Library.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_SCOPE_LABEL = Message(
-    "tools.audio.level.scope_label",
-    "Leveling scope",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_SELECTED_TRACKS = Message(
@@ -27056,34 +25681,9 @@ AUDIO_LEVEL_MISSING = Message(
     "Only tracks without loudness tags",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_SELECTED_COUNT = Message(
-    "tools.audio.level.selected_count",
-    "Selected track count",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_SCOPE = Message(
-    "tools.audio.level.scope",
-    "Scope",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_ARTIST = Message(
-    "tools.audio.level.artist",
-    "Album artist",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_FOLDER = Message(
     "tools.audio.level.folder",
     "Folder",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_METHOD_LABEL = Message(
-    "tools.audio.level.method_label",
-    "Leveling method",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_MODE_LABEL = Message(
-    "tools.audio.level.mode_label",
-    "Leveling mode",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_TRACK = Message(
@@ -27101,11 +25701,6 @@ AUDIO_LEVEL_TARGET = Message(
     "Target loudness",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_METHOD_INFO = Message(
-    "tools.audio.level.method_info",
-    "Leveling method information",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_LOSSY = Message(
     "tools.audio.level.lossy",
     "Allow re-encoding lossy files, which can reduce quality",
@@ -27116,78 +25711,9 @@ AUDIO_LEVEL_METHOD = Message(
     "Method",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_MODE = Message(
-    "tools.audio.level.mode",
-    "Mode",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_LOUDNESS = Message(
     "tools.audio.level.loudness",
     "Loudness",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_EXPLAIN = Message(
-    "tools.audio.level.explain",
-    (
-        "Measurement reads each track without changing it. Album mode preserves the "
-        "album's dynamics. Peak protection limits true peaks to -1 dBTP. Plex sonic "
-        "analysis is unaffected."
-    ),
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_EXPLAIN_LABEL = Message(
-    "tools.audio.level.explain_label",
-    "How audio leveling works",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_PREVIEW = Message(
-    "tools.audio.level.preview",
-    "Audio leveling preview",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_GAIN = Message(
-    "tools.audio.level.gain",
-    "Applied gain",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_PEAK = Message(
-    "tools.audio.level.peak",
-    "Projected true peak",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_STATE = Message(
-    "tools.audio.level.state",
-    "Status",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_RESULTS = Message(
-    "tools.audio.level.results",
-    "Audio leveling results",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_RESULT = Message(
-    "tools.audio.level.result",
-    "Result",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_DETAILS = Message(
-    "tools.audio.level.details",
-    "Details",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_UNDO = Message(
-    "tools.audio.level.undo",
-    "Undo selected change…",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_PROGRESS = Message(
-    "tools.audio.level.progress",
-    "Audio leveling progress",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_CANCEL_NAME = Message(
-    "tools.audio.level.cancel_name",
-    "Cancel: Audio leveling",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_SELECTED = Message(
@@ -27197,41 +25723,9 @@ AUDIO_LEVEL_SELECTED = Message(
     plural="{n} tracks selected in Library.",
     fields={"n": "number"},
 )
-AUDIO_LEVEL_CHOOSE_FOLDER = Message(
-    "tools.audio.level.choose_folder",
-    "Choose a source folder",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_ONLY_TAGS = Message(
     "tools.audio.level.only_tags",
     "Available for tags only in your settings.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_BOTH_HELP = Message(
-    "tools.audio.level.both_help",
-    " Apply album gain, then measure and write track and album tags.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_TOO_MANY = Message(
-    "tools.audio.level.too_many",
-    "Select up to {n} tracks or choose an album or folder tree.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    plural="Select up to {n} tracks or choose an album or folder tree.",
-    fields={"n": "number"},
-)
-AUDIO_LEVEL_MISSING_SCOPE = Message(
-    "tools.audio.level.missing_scope",
-    "Choose the tracks, album or folder to level.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_HOW = Message(
-    "tools.audio.level.how",
-    "Choose how the tracks will be leveled.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_COUNTING = Message(
-    "tools.audio.level.counting",
-    "Counting tracks in the selected scope…",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_MEASURING = Message(
@@ -27239,27 +25733,10 @@ AUDIO_LEVEL_MEASURING = Message(
     "Measuring loudness",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_READING = Message(
-    "tools.audio.level.reading",
-    "Starting read-only measurement…",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_MEASURED = Message(
-    "tools.audio.level.measured",
-    "Measurement finished. Preview the planned changes.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_CONFIRM_TITLE = Message(
     "tools.audio.level.confirm_title",
     "Apply previewed audio leveling?",
     "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_CONFIRM_COUNT = Message(
-    "tools.audio.level.confirm_count",
-    "Apply the reviewed changes to {n} track.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    plural="Apply the reviewed changes to {n} tracks.",
-    fields={"n": "number"},
 )
 AUDIO_LEVEL_BACKUP = Message(
     "tools.audio.level.backup",
@@ -27281,94 +25758,12 @@ AUDIO_LEVEL_UNDO_HELP = Message(
     "Undo restores the exact original file.",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_STARTING = Message(
-    "tools.audio.level.starting",
-    "Starting the confirmed leveling run…",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_ELIGIBLE = Message(
-    "tools.audio.level.eligible",
-    "{count} of {n} track is eligible for measurement.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    plural="{count} of {n} tracks are eligible for measurement.",
-    fields={"count": "number", "n": "number"},
-)
 AUDIO_LEVEL_LIMIT = Message(
     "tools.audio.level.limit",
     "Choose a scope with at most {n} eligible tracks.",
     "Tools. Audio leveling, loudness measurements and gain changes.",
     plural="Choose a scope with at most {n} eligible tracks.",
     fields={"n": "number"},
-)
-AUDIO_LEVEL_READY_COUNT = Message(
-    "tools.audio.level.ready_count",
-    "{count} ready out of {n} track.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    plural="{count} ready out of {n} tracks.",
-    fields={"count": "number", "n": "number"},
-)
-AUDIO_LEVEL_APPLYING = Message(
-    "tools.audio.level.applying",
-    "Applying leveling",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_RUNNING = Message(
-    "tools.audio.level.running",
-    "Measuring",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_FINISHED = Message(
-    "tools.audio.level.finished",
-    "Leveling finished",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_COMPLETE = Message(
-    "tools.audio.level.complete",
-    "Measurement finished",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_STOPPED = Message(
-    "tools.audio.level.stopped",
-    (
-        "Cancelled · nothing more was written; the files already written stay "
-        "written, with their Undo"
-    ),
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_REPORT = Message(
-    "tools.audio.level.report",
-    "{state} · {written} written · {omitted} left out",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    fields={"state": "text", "written": "number", "omitted": "number"},
-)
-AUDIO_LEVEL_REMAINING = Message(
-    "tools.audio.level.remaining",
-    " · {n} still to level",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    plural=" · {n} still to level",
-    fields={"n": "number"},
-)
-AUDIO_LEVEL_SUMMARY = Message(
-    "tools.audio.level.summary",
-    "{measured} of {n} track measured. Preview changes to review its gain.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-    plural="{measured} of {n} tracks measured. Preview changes to review their gains.",
-    fields={"measured": "number", "n": "number"},
-)
-AUDIO_LEVEL_LEVELING = Message(
-    "tools.audio.level.leveling",
-    "Leveling audio",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_UNDO_TITLE = Message(
-    "tools.audio.level.undo_title",
-    "Undo this leveling change?",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_UNDO_TRACK = Message(
-    "tools.audio.level.undo_track",
-    "Restore the selected track from its verified backup.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_UNDO_GUARD = Message(
     "tools.audio.level.undo_guard",
@@ -27380,34 +25775,14 @@ AUDIO_LEVEL_UNDO_LEVEL = Message(
     "Undo leveling",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_COUNT = Message(
-    "tools.audio.level.count",
-    "Count tracks",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_MEASURE = Message(
-    "tools.audio.level.measure",
-    "Measure tracks",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_DESTINATION = Message(
     "tools.audio.level.destination",
     "Destination",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
-AUDIO_LEVEL_QUALITY = Message(
-    "tools.audio.level.quality",
-    "Quality warning",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
 AUDIO_LEVEL_LOWER = Message(
     "tools.audio.level.lower",
     "This lossy re-encode loses audio quality.",
-    "Tools. Audio leveling, loudness measurements and gain changes.",
-)
-AUDIO_LEVEL_KEPT = Message(
-    "tools.audio.level.kept",
-    "The original is kept in managed recovery for Undo.",
     "Tools. Audio leveling, loudness measurements and gain changes.",
 )
 AUDIO_LEVEL_UNREADABLE = Message(
@@ -27449,52 +25824,14 @@ AUDIO_LEVEL_REMOVE = Message(
 )
 
 # Tools. Format conversion, its preview and exact file placement.
-AUDIO_CONVERT_LEGACY = Message(
-    "tools.audio.convert.legacy",
-    "WAV and SHN to FLAC preset",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_BESIDE = Message(
     "tools.audio.convert.beside",
     "Beside the original",
     "Tools. Format conversion, its preview and exact file placement.",
 )
-AUDIO_CONVERT_MIRROR = Message(
-    "tools.audio.convert.mirror",
-    "Mirror tree",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_REPLACE = Message(
     "tools.audio.convert.replace",
     "Replace the original",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_EXPORT = Message(
-    "tools.audio.convert.export",
-    "Export only",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CONVERTED = Message(
-    "tools.audio.convert.converted",
-    "Converted",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_FAILED = Message(
-    "tools.audio.convert.failed",
-    "Conversion failed",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_RUNNING = Message(
-    "tools.audio.convert.running",
-    "Converting",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CANCELLED = Message(
-    "tools.audio.convert.cancelled",
-    (
-        "Cancelled · nothing more was converted; the files already converted stay "
-        "converted, with their Undo"
-    ),
     "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_FINISHED = Message(
@@ -27507,21 +25844,6 @@ AUDIO_CONVERT_TITLE = Message(
     "Format conversion",
     "Tools. Format conversion, its preview and exact file placement.",
 )
-AUDIO_CONVERT_STATUS = Message(
-    "tools.audio.convert.status",
-    "Format conversion status",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_NEXT = Message(
-    "tools.audio.convert.next",
-    "Next",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CONVERT = Message(
-    "tools.audio.convert.convert",
-    "Convert files…",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_SCOPE = Message(
     "tools.audio.convert.scope",
     "Conversion scope",
@@ -27532,26 +25854,6 @@ AUDIO_CONVERT_FILTER = Message(
     "Whole Library",
     "Tools. Format conversion, its preview and exact file placement.",
 )
-AUDIO_CONVERT_EMPTY = Message(
-    "tools.audio.convert.empty",
-    "No tracks selected in Library.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_OPTIONAL = Message(
-    "tools.audio.convert.optional",
-    "File extensions, optional",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_EXAMPLE = Message(
-    "tools.audio.convert.example",
-    "For example wav, shn, ape",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_EXTENSIONS = Message(
-    "tools.audio.convert.extensions",
-    "File extensions",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_TARGET_FORMAT = Message(
     "tools.audio.convert.target_format",
     "Target format",
@@ -27560,11 +25862,6 @@ AUDIO_CONVERT_TARGET_FORMAT = Message(
 AUDIO_CONVERT_MP3_QUALITY = Message(
     "tools.audio.convert.mp3_quality",
     "MP3 quality preset",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_QUALITY = Message(
-    "tools.audio.convert.quality",
-    "Custom quality",
     "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_DEFAULT_QUALITY = Message(
@@ -27608,11 +25905,6 @@ AUDIO_CONVERT_BITS = Message(
     "Tools. Format conversion, its preview and exact file placement.",
     plural="{n} bit",
     fields={"n": "number"},
-)
-AUDIO_CONVERT_TARGET = Message(
-    "tools.audio.convert.target",
-    "Target",
-    "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_PRESET = Message(
     "tools.audio.convert.preset",
@@ -27661,59 +25953,14 @@ AUDIO_CONVERT_KEEP_SIZE = Message(
     "Keep original size",
     "Tools. Format conversion, its preview and exact file placement.",
 )
-AUDIO_CONVERT_LAYOUT = Message(
-    "tools.audio.convert.layout",
-    "Export layout",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_EMBEDDED = Message(
-    "tools.audio.convert.embedded",
-    "Embedded cover cap",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_PREVIEW = Message(
-    "tools.audio.convert.preview",
-    "Conversion preview",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_SOURCE = Message(
-    "tools.audio.convert.source",
-    "Source",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_VERIFICATION = Message(
-    "tools.audio.convert.verification",
-    "Verification and notes",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_PROGRESS = Message(
-    "tools.audio.convert.progress",
-    "Format conversion progress",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_RESULTS = Message(
-    "tools.audio.convert.results",
-    "Conversion results",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_CANCEL = Message(
     "tools.audio.convert.cancel",
     "Cancel: Format conversion",
     "Tools. Format conversion, its preview and exact file placement.",
 )
-AUDIO_CONVERT_UNDO = Message(
-    "tools.audio.convert.undo",
-    "Undo selected conversion…",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_BROWSE = Message(
     "tools.audio.convert.browse",
     "Browse for output folder",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CHOOSE_SCOPE = Message(
-    "tools.audio.convert.choose_scope",
-    "Choose the tracks, album or folder to convert.",
     "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_LIMIT = Message(
@@ -27723,29 +25970,9 @@ AUDIO_CONVERT_LIMIT = Message(
     plural="Select at most {n} tracks or choose a different scope.",
     fields={"n": "number"},
 )
-AUDIO_CONVERT_CHOOSE_OUTPUT = Message(
-    "tools.audio.convert.choose_output",
-    "Choose an output folder.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_WRITER = Message(
-    "tools.audio.convert.writer",
-    "The Library writer must be ready to retain a conversion preview.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_CONVERTING = Message(
     "tools.audio.convert.converting",
     "Converting formats",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CONFIRM_TEST = Message(
-    "tools.audio.convert.confirm_test",
-    "Convert the pilot files?",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CONFIRM = Message(
-    "tools.audio.convert.confirm",
-    "Convert previewed files?",
     "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_RETIRE = Message(
@@ -27785,23 +26012,6 @@ AUDIO_CONVERT_SUMMARY = Message(
     plural="Convert {n} tracks using the reviewed format. {effect}",
     fields={"n": "number", "effect": "text"},
 )
-AUDIO_CONVERT_NEW_FILE = Message(
-    "tools.audio.convert.new_file",
-    "New file",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_ORIGINAL = Message(
-    "tools.audio.convert.original",
-    "Original: {path}",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"path": "text"},
-)
-AUDIO_CONVERT_NEW = Message(
-    "tools.audio.convert.new",
-    "New file: {path}",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"path": "text"},
-)
 AUDIO_CONVERT_BACKUP = Message(
     "tools.audio.convert.backup",
     "Keep a verified copy of the original.",
@@ -27812,178 +26022,24 @@ AUDIO_CONVERT_VERIFY = Message(
     "Decode and verify each converted file.",
     "Tools. Format conversion, its preview and exact file placement.",
 )
-AUDIO_CONVERT_APPLY = Message(
-    "tools.audio.convert.apply",
-    "Convert files",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_SCOPE_COUNT = Message(
-    "tools.audio.convert.scope_count",
-    "{n} track in this scope.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="{n} tracks in this scope.",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_SEPARATELY = Message(
-    "tools.audio.convert.separately",
-    " Preview the remaining {n} track separately.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural=" Preview the remaining {n} tracks separately.",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_THRESHOLD = Message(
-    "tools.audio.convert.threshold",
-    " A pilot needs more than {n} candidates.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural=" A pilot needs more than {n} candidates.",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_READY = Message(
-    "tools.audio.convert.ready",
-    "{count} ready out of {n} track.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="{count} ready out of {n} tracks.",
-    fields={"count": "number", "n": "number"},
-)
-AUDIO_CONVERT_OPERATION = Message(
-    "tools.audio.convert.operation",
-    "Conversion",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_REPORT = Message(
-    "tools.audio.convert.report",
-    "{note} · {written} converted · {omitted} left out",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"note": "text", "written": "number", "omitted": "number"},
-)
-AUDIO_CONVERT_REMAINING = Message(
-    "tools.audio.convert.remaining",
-    " · {n} still to convert",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural=" · {n} still to convert",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_FAILURE = Message(
-    "tools.audio.convert.failure",
-    "The conversion run failed.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_UNDO_TITLE = Message(
-    "tools.audio.convert.undo_title",
-    "Undo conversion?",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_UNDO_LABEL = Message(
-    "tools.audio.convert.undo_label",
-    "Undo conversion",
-    "Tools. Format conversion. The button of the Undo confirmation.",
-)
-AUDIO_CONVERT_UNDO_RECOVERY = Message(
-    "tools.audio.convert.undo_recovery",
-    "Move the converted file and its copied companions to managed recovery.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_UNDO_RESTORE = Message(
-    "tools.audio.convert.undo_restore",
-    "Restore the exact original if the run replaced it.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_UNDO_SAME = Message(
     "tools.audio.convert.undo_same",
     "Unchanged files are required before Undo can finish.",
     "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CHOOSE = Message(
-    "tools.audio.convert.choose",
-    "Choose tracks, an album, a folder tree or a Library filter.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CHOOSE_FORMAT = Message(
-    "tools.audio.convert.choose_format",
-    "Choose a target format and quality.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CHOOSE_LOCATION = Message(
-    "tools.audio.convert.choose_location",
-    "Choose where the converted files will go.",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_STARTING = Message(
-    "tools.audio.convert.starting",
-    "Starting the confirmed conversion…",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_AUDIT = Message(
-    "tools.audio.convert.audit",
-    "Audit",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_CHOOSE_PATH = Message(
-    "tools.audio.convert.choose_path",
-    "Choose location",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_SHOW_PREVIEW = Message(
-    "tools.audio.convert.show_preview",
-    "Preview",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
-AUDIO_CONVERT_PREVIEW_REST = Message(
-    "tools.audio.convert.preview_rest",
-    "Preview remaining {n} track",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural="Preview remaining {n} tracks",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_SAME = Message(
-    "tools.audio.convert.same",
-    " {n} already has this extension.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    plural=" {n} already have this extension.",
-    fields={"n": "number"},
-)
-AUDIO_CONVERT_SIDECARS = Message(
-    "tools.audio.convert.sidecars",
-    "Leaves these files in place: {items}",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"items": "text"},
 )
 AUDIO_CONVERT_SEPARATE_ARTISTS = Message(
     "tools.audio.convert.separate_artists",
     "The converted file will leave out the separate artist list (ARTISTS).",
     "Format conversion preview. Keep ARTISTS as the literal name of the omitted tag.",
 )
-AUDIO_CONVERT_UNMAPPED = Message(
-    "tools.audio.convert.unmapped",
-    "Fields left out: {items}",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"items": "text"},
-)
-AUDIO_CONVERT_COPY = Message(
-    "tools.audio.convert.copy",
-    "Copies {name}",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"name": "text"},
-)
-AUDIO_CONVERT_CHECK = Message(
-    "tools.audio.convert.check",
-    "Check conversion",
-    "Tools. Format conversion, its preview and exact file placement.",
-)
 AUDIO_CONVERT_EXACT = Message(
     "tools.audio.convert.exact",
     "Exact copy of the source audio.",
     "Tools. Format conversion, its preview and exact file placement.",
 )
-AUDIO_CONVERT_TRANSFORMED = Message(
-    "tools.audio.convert.transformed",
-    "Exact copy of the {bits}-bit/{rate} kHz version.",
-    "Tools. Format conversion, its preview and exact file placement.",
-    fields={"bits": "text", "rate": "text"},
-)
 AUDIO_CONVERT_MATCH = Message(
     "tools.audio.convert.match",
-    "Matching audio length and fingerprint.",
+    "Matching audio length and sound.",
     "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_LARGER = Message(
@@ -28039,64 +26095,9 @@ AUDIO_CONVERT_CHANGED = Message(
 )
 
 # Tools. Local tempo, key and mood analysis and the optional tag write.
-AUDIO_TEMPO_WAITING = Message(
-    "tools.audio.tempo.waiting",
-    "Waiting to start.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_RUNNING = Message(
-    "tools.audio.tempo.running",
-    "Measuring tracks.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PAUSING = Message(
-    "tools.audio.tempo.pausing",
-    "Pausing.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_CANCELLING = Message(
-    "tools.audio.tempo.cancelling",
-    "Cancelling at the next safe point.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PAUSED = Message(
-    "tools.audio.tempo.paused",
-    "Paused.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_CANCELLED = Message(
-    "tools.audio.tempo.cancelled",
-    "Cancelled. The next measurement starts from the beginning.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_INTERRUPTED = Message(
-    "tools.audio.tempo.interrupted",
-    "Interrupted.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_MEASURED = Message(
-    "tools.audio.tempo.measured",
-    "Measurement finished. Review the results.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_FAILED = Message(
-    "tools.audio.tempo.failed",
-    "Measurement failed.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_REFUSED = Message(
-    "tools.audio.tempo.refused",
-    "Not started; nothing changed.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
 AUDIO_TEMPO_UNAVAILABLE = Message(
     "tools.audio.tempo.unavailable",
     "Measurement unavailable",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_POLICY = Message(
-    "tools.audio.tempo.policy",
-    "Kept by field policies",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
 AUDIO_TEMPO_CHANGED = Message(
@@ -28124,16 +26125,6 @@ AUDIO_TEMPO_SIGNAL = Message(
     "Too little signal",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
-AUDIO_TEMPO_EXISTING = Message(
-    "tools.audio.tempo.existing",
-    "Kept the existing mood",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_ABSTAINED = Message(
-    "tools.audio.tempo.abstained",
-    "Estimate below the confidence cutoff",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
 AUDIO_TEMPO_TOO_SHORT = Message(
     "tools.audio.tempo.too_short",
     "Track is too short or its duration is unknown",
@@ -28147,11 +26138,6 @@ AUDIO_TEMPO_BPM = Message(
 AUDIO_TEMPO_INITIAL = Message(
     "tools.audio.tempo.initial",
     "Initial key",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_WRITER = Message(
-    "tools.audio.tempo.writer",
-    "The Library writer must be ready to preview or write tags.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
 AUDIO_TEMPO_AGREEMENT = Message(
@@ -28188,55 +26174,9 @@ AUDIO_TEMPO_NOT_FOUND = Message(
     "The last measurement found no tempo or key.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
-AUDIO_TEMPO_SUGGESTIONS = Message(
-    "tools.audio.tempo.suggestions",
-    "Tags available to preview",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_NO_CHANGES = Message(
-    "tools.audio.tempo.no_changes",
-    "No eligible tag changes",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
 AUDIO_TEMPO_NO_ESTIMATE = Message(
     "tools.audio.tempo.no_estimate",
     "No estimate",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_UNKNOWN = Message(
-    "tools.audio.tempo.unknown",
-    "Unknown",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_LOWER = Message(
-    "tools.audio.tempo.lower",
-    " · Lower tempo confidence",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_NO_ACCURACY = Message(
-    "tools.audio.tempo.no_accuracy",
-    "Unavailable",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_ACCURACY = Message(
-    "tools.audio.tempo.accuracy",
-    (
-        "Held-out DEAM accuracy {accuracy} ({correct} of {accepted} suggestions). "
-        "Coverage {coverage} ({suggestions} of {held_out} excerpts)."
-    ),
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={
-        "accuracy": "text",
-        "correct": "text",
-        "accepted": "text",
-        "coverage": "text",
-        "suggestions": "text",
-        "held_out": "text",
-    },
-)
-AUDIO_TEMPO_EMPTY = Message(
-    "tools.audio.tempo.empty",
-    "Empty",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
 AUDIO_TEMPO_TITLE = Message(
@@ -28244,182 +26184,9 @@ AUDIO_TEMPO_TITLE = Message(
     "BPM and key",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
-AUDIO_TEMPO_HELP = Message(
-    "tools.audio.tempo.help",
-    "Help",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
 AUDIO_TEMPO_ADDONS = Message(
     "tools.audio.tempo.addons",
     "Add or remove add-ons…",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_HELP_NAME = Message(
-    "tools.audio.tempo.help_name",
-    "Mood analysis help",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_STATUS = Message(
-    "tools.audio.tempo.status",
-    "{title} status",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"title": "text"},
-)
-AUDIO_TEMPO_SCOPE = Message(
-    "tools.audio.tempo.scope",
-    "Measurement scope",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_LIBRARY_FOLDER = Message(
-    "tools.audio.tempo.library_folder",
-    "Library folder",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_BROWSE = Message(
-    "tools.audio.tempo.browse",
-    "Browse for a Library folder",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_LATEST = Message(
-    "tools.audio.tempo.latest",
-    "Open latest run",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_MOOD_HELP = Message(
-    "tools.audio.tempo.mood_help",
-    "Measure mood locally. Suggestions below the confidence cutoff stay blank.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_TEMPO_HELP = Message(
-    "tools.audio.tempo.tempo_help",
-    "Measure tempo and opening key locally. Weak or ambiguous estimates stay blank.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_EXPLANATION = Message(
-    "tools.audio.tempo.explanation",
-    "What measurement reads",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PROGRESS = Message(
-    "tools.audio.tempo.progress",
-    "{title} measurement progress",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"title": "text"},
-)
-AUDIO_TEMPO_CANCEL = Message(
-    "tools.audio.tempo.cancel",
-    "Cancel: {title}",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"title": "text"},
-)
-AUDIO_TEMPO_OPENING = Message(
-    "tools.audio.tempo.opening",
-    "Opening key",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_RESULTS = Message(
-    "tools.audio.tempo.results",
-    "{title} results",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"title": "text"},
-)
-AUDIO_TEMPO_WITH_CHANGES = Message(
-    "tools.audio.tempo.with_changes",
-    "Tracks with suggested changes",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_ONLY_SUGGESTIONS = Message(
-    "tools.audio.tempo.only_suggestions",
-    "Show only tracks with suggested changes",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PILOT = Message(
-    "tools.audio.tempo.pilot",
-    "Write the first 50 tracks as a pilot",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PILOT_CHECKED = Message(
-    "tools.audio.tempo.pilot_checked",
-    "Write the first 50 checked tracks as a pilot",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PILOT_HINT = Message(
-    "tools.audio.tempo.pilot_hint",
-    (
-        "Preview and confirm the first 50 checked tracks together. Preview the "
-        "remaining tracks separately after the pilot."
-    ),
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PREVIEW = Message(
-    "tools.audio.tempo.preview",
-    "Preview selected track",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_CHECK = Message(
-    "tools.audio.tempo.check",
-    "Check visible suggestions",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_RECOVERY = Message(
-    "tools.audio.tempo.recovery",
-    "Recovery copy location",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_MOOD_ACCURACY = Message(
-    "tools.audio.tempo.mood_accuracy",
-    "Held-out mood accuracy and coverage",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_TAGS = Message(
-    "tools.audio.tempo.tags",
-    "{title} tag changes",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"title": "text"},
-)
-AUDIO_TEMPO_FIELD = Message(
-    "tools.audio.tempo.field",
-    "Field",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_BATCH_PREVIEW = Message(
-    "tools.audio.tempo.batch_preview",
-    "Batch tag preview",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_APPLY = Message(
-    "tools.audio.tempo.apply",
-    "Apply tags…",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_RECEIPT = Message(
-    "tools.audio.tempo.receipt",
-    "Track and applied tags",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_UNDO = Message(
-    "tools.audio.tempo.undo",
-    "Undo tag changes…",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_BATCH_RESULTS = Message(
-    "tools.audio.tempo.batch_results",
-    "Batch tag results",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_REST = Message(
-    "tools.audio.tempo.rest",
-    "Review remaining tracks",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_FINISHING = Message(
-    "tools.audio.tempo.finishing",
-    "The confirmed write is finishing. Choose another scope when it completes.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_CHOOSE_FOLDER = Message(
-    "tools.audio.tempo.choose_folder",
-    "Choose a Library folder",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
 AUDIO_TEMPO_LIMIT = Message(
@@ -28434,115 +26201,14 @@ AUDIO_TEMPO_CHOOSE = Message(
     "Choose the tracks, album or folder to measure.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
-AUDIO_TEMPO_COUNTING = Message(
-    "tools.audio.tempo.counting",
-    "Counting tracks.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_LOADING = Message(
-    "tools.audio.tempo.loading",
-    "Opening the measurement.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_STARTING = Message(
-    "tools.audio.tempo.starting",
-    "Starting measurement.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_MAX_CHECKED = Message(
-    "tools.audio.tempo.max_checked",
-    "Check up to {n} tracks.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural="Check up to {n} tracks.",
-    fields={"n": "number"},
-)
-AUDIO_TEMPO_EXACT = Message(
-    "tools.audio.tempo.exact",
-    "Preparing the exact preview for the selected tracks.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_FINISH_MOOD = Message(
-    "tools.audio.tempo.finish_mood",
-    "Finish the current Mood step before opening another preview.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_MOOD_PREVIEW = Message(
-    "tools.audio.tempo.mood_preview",
-    "Preparing the exact mood tag preview.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_FRESH = Message(
-    "tools.audio.tempo.fresh",
-    "Preparing a fresh preview for the selected track.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_WAIT = Message(
-    "tools.audio.tempo.wait",
-    "Available when the tag request finishes.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PREVIEW_FIRST = Message(
-    "tools.audio.tempo.preview_first",
-    "Preview the tag changes before applying them.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_CONFIRM_MOOD = Message(
-    "tools.audio.tempo.confirm_mood",
-    "Apply this mood tag?",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
 AUDIO_TEMPO_CONFIRM_TEMPO = Message(
     "tools.audio.tempo.confirm_tempo",
     "Apply these BPM and key tags?",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
-AUDIO_TEMPO_WRITE_ONE = Message(
-    "tools.audio.tempo.write_one",
-    "Write the previewed tags to this track.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_BACKUP = Message(
-    "tools.audio.tempo.backup",
-    "Keep a verified recovery copy.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_VERIFY = Message(
-    "tools.audio.tempo.verify",
-    "Verify the tags and audio before saving the file.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
 AUDIO_TEMPO_WRITE = Message(
     "tools.audio.tempo.write",
     "Apply tags",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_WRITING = Message(
-    "tools.audio.tempo.writing",
-    "Writing the confirmed tags.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_CONFIRM_COUNT = Message(
-    "tools.audio.tempo.confirm_count",
-    "Write the reviewed tags to {n} track. {omitted} left out.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural="Write the reviewed tags to {n} tracks. {omitted} left out.",
-    fields={"n": "number", "omitted": "number"},
-)
-AUDIO_TEMPO_REMAINDER = Message(
-    "tools.audio.tempo.remainder",
-    " The remaining {n} track needs a separate preview.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural=" The remaining {n} tracks need a separate preview.",
-    fields={"n": "number"},
-)
-AUDIO_TEMPO_CONFIRM_PILOT = Message(
-    "tools.audio.tempo.confirm_pilot",
-    "Apply the BPM and key pilot?",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_CONFIRM_BATCH = Message(
-    "tools.audio.tempo.confirm_batch",
-    "Apply the previewed BPM and key changes?",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
 AUDIO_TEMPO_BACKUP_ALL = Message(
@@ -28555,218 +26221,9 @@ AUDIO_TEMPO_VERIFY_ALL = Message(
     "Verify the tags and audio before saving each file.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
-AUDIO_TEMPO_UNDO_EACH = Message(
-    "tools.audio.tempo.undo_each",
-    "Each committed file has its own Undo.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_START_BATCH = Message(
-    "tools.audio.tempo.start_batch",
-    "Starting the confirmed batch.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_SELECT = Message(
-    "tools.audio.tempo.select",
-    "Select an applied tag change to undo.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_UNDO_TITLE = Message(
-    "tools.audio.tempo.undo_title",
-    "Undo these tag changes?",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_RESTORE = Message(
-    "tools.audio.tempo.restore",
-    "Restore the selected track from its verified recovery copy.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
 AUDIO_TEMPO_GUARD = Message(
     "tools.audio.tempo.guard",
     "Verify the current track and its recovery copy before restoring.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_UNDO_LABEL = Message(
-    "tools.audio.tempo.undo_label",
-    "Undo tag changes",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_EVIDENCE = Message(
-    "tools.audio.tempo.evidence",
-    (
-        "{summary} Labels are {labels}. Mood stays Unknown below the {threshold} "
-        "confidence bar. Audio stays on this computer."
-    ),
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"summary": "text", "labels": "text", "threshold": "text"},
-)
-AUDIO_TEMPO_ELIGIBLE = Message(
-    "tools.audio.tempo.eligible",
-    "{measured} of {n} track is eligible to measure.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural="{measured} of {n} tracks are eligible to measure.",
-    fields={"measured": "number", "n": "number"},
-)
-AUDIO_TEMPO_NONE = Message(
-    "tools.audio.tempo.none",
-    "There is no {title} measurement run yet.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"title": "text"},
-)
-AUDIO_TEMPO_RESTORED = Message(
-    "tools.audio.tempo.restored",
-    "Restored the original file.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_MEASUREMENT = Message(
-    "tools.audio.tempo.measurement",
-    "Measurement",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_WRITE_BATCH = Message(
-    "tools.audio.tempo.write_batch",
-    "Writing the confirmed BPM and key tags.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_REPORT = Message(
-    "tools.audio.tempo.report",
-    "{written} written · {omitted} left out.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"written": "number", "omitted": "number"},
-)
-AUDIO_TEMPO_PENDING = Message(
-    "tools.audio.tempo.pending",
-    " {n} track still needs a preview.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural=" {n} tracks still need a preview.",
-    fields={"n": "number"},
-)
-AUDIO_TEMPO_BATCH_FAILED = Message(
-    "tools.audio.tempo.batch_failed",
-    "The batch could not finish.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_STOPPED = Message(
-    "tools.audio.tempo.stopped",
-    (
-        "Cancelled. Nothing more was written; the files already written stay written, "
-        "with their Undo."
-    ),
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_RANGE = Message(
-    "tools.audio.tempo.range",
-    "Tracks {start} to {end} of {total}.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"start": "number", "end": "number", "total": "number"},
-)
-AUDIO_TEMPO_NO_RESULTS = Message(
-    "tools.audio.tempo.no_results",
-    "No tracks in this view.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_SUGGESTED = Message(
-    "tools.audio.tempo.suggested",
-    "{position} {n} track has suggested tag changes.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural="{position} {n} tracks have suggested tag changes.",
-    fields={"position": "text", "n": "number"},
-)
-AUDIO_TEMPO_FAILURES = Message(
-    "tools.audio.tempo.failures",
-    " {n} file had measurement failures.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural=" {n} files had measurement failures.",
-    fields={"n": "number"},
-)
-AUDIO_TEMPO_RETAINED_COUNT = Message(
-    "tools.audio.tempo.retained_count",
-    " Earlier estimates on {n} track remain unconfirmed.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural=" Earlier estimates on {n} tracks remain unconfirmed.",
-    fields={"n": "number"},
-)
-AUDIO_TEMPO_PREVIEW_TAG = Message(
-    "tools.audio.tempo.preview_tag",
-    "Preview the tag changes for {name}.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"name": "text"},
-)
-AUDIO_TEMPO_NO_TAGS = Message(
-    "tools.audio.tempo.no_tags",
-    "There are no eligible tag changes for this track.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_BACKUPS = Message(
-    "tools.audio.tempo.backups",
-    "Each ready track has its own verified recovery copy.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_READY = Message(
-    "tools.audio.tempo.ready",
-    "{ready} ready · {omitted} left out.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"ready": "number", "omitted": "number"},
-)
-AUDIO_TEMPO_PILOT_SUMMARY = Message(
-    "tools.audio.tempo.pilot_summary",
-    "Pilot · {summary} {n} track is outside this preview.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural="Pilot · {summary} {n} tracks are outside this preview.",
-    fields={"summary": "text", "n": "number"},
-)
-AUDIO_TEMPO_LEFT_OUT = Message(
-    "tools.audio.tempo.left_out",
-    "Left out",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_NOTHING = Message(
-    "tools.audio.tempo.nothing",
-    "No tag change was recorded.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_SAVED = Message(
-    "tools.audio.tempo.saved",
-    "Saved the verified tag changes.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_SELECT_PREVIEW = Message(
-    "tools.audio.tempo.select_preview",
-    "Check the tracks you want to preview.",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_WRITES = Message(
-    "tools.audio.tempo.writes",
-    "{title} writes",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    fields={"title": "text"},
-)
-AUDIO_TEMPO_REVIEW = Message(
-    "tools.audio.tempo.review",
-    "Review results",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_RESTART = Message(
-    "tools.audio.tempo.restart",
-    "Start over",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_PREVIEW_CHECKED = Message(
-    "tools.audio.tempo.preview_checked",
-    "Preview {n} checked track",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural="Preview {n} checked tracks",
-    fields={"n": "number"},
-)
-AUDIO_TEMPO_PREVIEW_PILOT = Message(
-    "tools.audio.tempo.preview_pilot",
-    "Preview {n} pilot tracks",
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-    plural="Preview {n} pilot tracks",
-    fields={"n": "number"},
-)
-AUDIO_TEMPO_EARLIER = Message(
-    "tools.audio.tempo.earlier",
-    "Measured with the earlier method. The new one couldn't confirm it.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
 AUDIO_TEMPO_ADDON_NEEDED = Message(
@@ -28774,23 +26231,6 @@ AUDIO_TEMPO_ADDON_NEEDED = Message(
     "Measuring tempo and key needs the optional audio-analysis add-on. Open Add or remove "
     "add-ons in Settings to add it.",
     "Tools. Local tempo, key and mood analysis. Why Count and Measure are unavailable.",
-)
-AUDIO_TEMPO_ADDON = Message(
-    "tools.audio.tempo.addon",
-    (
-        "Mood analysis needs the optional mood add-on. Open Add or remove add-ons in "
-        "Settings to use the guided uv installer."
-    ),
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
-)
-AUDIO_TEMPO_EVIDENCE_SUMMARY = Message(
-    "tools.audio.tempo.evidence_summary",
-    (
-        "83% accurate on the 59 of 201 test tracks that received a mood suggestion. "
-        "Energy matched 134 of 142 suggestions. Valence matched 26 of 26 on its "
-        "smaller, overlap-screened test set."
-    ),
-    "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
 
 # Tools. Keyboard access to the trim marker. The underlying sample position is unchanged.
@@ -28841,11 +26281,6 @@ AUDIO_EDGE_FAINT = Message(
 AUDIO_EDGE_UNCERTAIN = Message(
     "tools.audio.edge.uncertain",
     "BeatNeat cannot tell for certain. Listen and decide.",
-    "Tools. Audition the proposed trim or compare two copies before deciding.",
-)
-AUDIO_EDGE_CHOOSE = Message(
-    "tools.audio.edge.choose",
-    "Select a song to see and hear where it would be cut.",
     "Tools. Audition the proposed trim or compare two copies before deciding.",
 )
 AUDIO_EDGE_OTHER = Message(
@@ -28949,12 +26384,6 @@ AUDIO_EDGE_END = Message(
     "End",
     "Tools. Audition the proposed trim or compare two copies before deciding.",
 )
-AUDIO_EDGE_HEADING = Message(
-    "tools.audio.edge.heading",
-    "{side} of this file",
-    "Tools. Audition the proposed trim or compare two copies before deciding.",
-    fields={"side": "text"},
-)
 AUDIO_EDGE_SILENT = Message(
     "tools.audio.edge.silent",
     "{side}: {seconds} s of silence removed",
@@ -28979,11 +26408,6 @@ AUDIO_EDGE_UNKNOWN = Message(
     "Tools. Audition the proposed trim or compare two copies before deciding.",
     fields={"side": "text", "seconds": "text"},
 )
-AUDIO_EDGE_SELECTED = Message(
-    "tools.audio.edge.selected",
-    "The selected song",
-    "Tools. Audition the proposed trim or compare two copies before deciding.",
-)
 AUDIO_EDGE_STOP = Message(
     "tools.audio.edge.stop",
     "Stop",
@@ -29002,11 +26426,6 @@ AUDIO_EDGE_REASONS = Message(
 AUDIO_EDGE_ANYWAY = Message(
     "tools.audio.edge.anyway",
     "Trim this file anyway",
-    "Tools. Audition the proposed trim or compare two copies before deciding.",
-)
-AUDIO_EDGE_UNLESS = Message(
-    "tools.audio.edge.unless",
-    "Trim selected leaves this file out until you tick this. The other copy stays as it is.",
     "Tools. Audition the proposed trim or compare two copies before deciding.",
 )
 AUDIO_EDGE_SHOW = Message(
@@ -29083,16 +26502,6 @@ AUDIO_TRIM_LENGTH = Message(
     "Length",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
-AUDIO_TRIM_SURE = Message(
-    "tools.audio.trim.sure",
-    "How sure",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_COPY = Message(
-    "tools.audio.trim.copy",
-    "Other copy",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
 AUDIO_TRIM_ANY_REASON = Message(
     "tools.audio.trim.any_reason",
     "Every reason",
@@ -29121,11 +26530,6 @@ AUDIO_TRIM_COMPARE = Message(
 AUDIO_TRIM_DECIDE = Message(
     "tools.audio.trim.decide",
     "To decide",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_DISMISSED = Message(
-    "tools.audio.trim.dismissed",
-    "Dismissed",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
 AUDIO_TRIM_TRIMMED = Message(
@@ -29161,24 +26565,9 @@ AUDIO_TRIM_STARTING = Message(
     "No files read yet. The songs that are found show here while it looks.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
-AUDIO_TRIM_COMPARE_FIRST = Message(
-    "tools.audio.trim.compare_first",
-    "Compare first",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_ANYWAY = Message(
-    "tools.audio.trim.anyway",
-    "Trim anyway",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
 AUDIO_TRIM_TITLE = Message(
     "tools.audio.trim.title",
     "Trim song starts and ends",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_WHERE = Message(
-    "tools.audio.trim.where",
-    "Look in",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
 AUDIO_TRIM_FIND = Message(
@@ -29201,16 +26590,6 @@ AUDIO_TRIM_AGAIN_HELP = Message(
     "Also read the selected tracks that were read before.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
-AUDIO_TRIM_STATUS = Message(
-    "tools.audio.trim.status",
-    "Trim status",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_PROGRESS = Message(
-    "tools.audio.trim.progress",
-    "Trim progress",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
 AUDIO_TRIM_CANCEL = Message(
     "tools.audio.trim.cancel",
     "Cancel: Trim song starts and ends",
@@ -29231,29 +26610,9 @@ AUDIO_TRIM_ACTIVITY_HELP = Message(
     "Shows the trimmed songs, with Undo.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
-AUDIO_TRIM_SHOW = Message(
-    "tools.audio.trim.show",
-    "Show",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
 AUDIO_TRIM_REASON = Message(
     "tools.audio.trim.reason",
     "Reason",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_ANY = Message(
-    "tools.audio.trim.any",
-    "Any",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_SHOWN = Message(
-    "tools.audio.trim.shown",
-    "Songs shown",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_LIST = Message(
-    "tools.audio.trim.list",
-    "Songs to trim",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
 AUDIO_TRIM_NONE = Message(
@@ -29266,52 +26625,15 @@ AUDIO_TRIM_READING = Message(
     "Reading the list…",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
-AUDIO_TRIM_DISMISS = Message(
-    "tools.audio.trim.dismiss",
-    "Dismiss",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_DISMISS_HELP = Message(
-    "tools.audio.trim.dismiss_help",
-    "Take the selected songs off the list. They stay under Show: Dismissed.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_LOOK_AGAIN = Message(
-    "tools.audio.trim.look_again",
-    "Look again",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
 AUDIO_TRIM_LOOK_HELP = Message(
     "tools.audio.trim.look_help",
     "Reads the selected songs and their other copies again. It changes no file.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_UNDO = Message(
-    "tools.audio.trim.undo",
-    "Undo this trim…",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
 AUDIO_TRIM_UNDO_HELP = Message(
     "tools.audio.trim.undo_help",
     "Put the songs of the last trim back as they were.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_TRIM = Message(
-    "tools.audio.trim.trim",
-    "Trim selected…",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_TRIM_HELP = Message(
-    "tools.audio.trim.trim_help",
-    "Shows what would change and asks before any file is written.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_SELECTED = Message(
-    "tools.audio.trim.selected",
-    "Selected tracks ({n})",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural="Selected tracks ({n})",
-    fields={"n": "number"},
 )
 AUDIO_TRIM_STILL = Message(
     "tools.audio.trim.still",
@@ -29325,25 +26647,6 @@ AUDIO_TRIM_MORE = Message(
     "{n} more is in Activity.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
     plural="{n} more are in Activity.",
-    fields={"n": "number"},
-)
-AUDIO_TRIM_UNREADABLE = Message(
-    "tools.audio.trim.unreadable",
-    "Files that could not be read",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_UNREADABLE_COUNT = Message(
-    "tools.audio.trim.unreadable_count",
-    "Files that could not be read ({n})",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural="Files that could not be read ({n})",
-    fields={"n": "number"},
-)
-AUDIO_TRIM_SONGS = Message(
-    "tools.audio.trim.songs",
-    "{n} song",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural="{n} songs",
     fields={"n": "number"},
 )
 AUDIO_TRIM_FILTER_COUNT = Message(
@@ -29401,13 +26704,6 @@ AUDIO_TRIM_STARTING_RUN = Message(
     "tools.audio.trim.starting_run",
     "Starting…",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_LIMIT = Message(
-    "tools.audio.trim.limit",
-    "Select up to {n} songs to trim at once.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural="Select up to {n} songs to trim at once.",
-    fields={"n": "number"},
 )
 AUDIO_TRIM_CHECKING = Message(
     "tools.audio.trim.checking",
@@ -29542,20 +26838,6 @@ AUDIO_TRIM_RESTORING = Message(
     "Putting the original files back…",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
-AUDIO_TRIM_DISMISSED_COUNT = Message(
-    "tools.audio.trim.dismissed_count",
-    "{n} song dismissed.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural="{n} songs dismissed.",
-    fields={"n": "number"},
-)
-AUDIO_TRIM_RETURNED = Message(
-    "tools.audio.trim.returned",
-    "{n} song back.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural="{n} songs back.",
-    fields={"n": "number"},
-)
 AUDIO_TRIM_WAS_CANCELLED = Message(
     "tools.audio.trim.was_cancelled",
     "It was cancelled.",
@@ -29609,31 +26891,6 @@ AUDIO_TRIM_NO_CHANGE = Message(
 AUDIO_TRIM_NO_UNDO = Message(
     "tools.audio.trim.no_undo",
     "No song was to be put back.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-)
-AUDIO_TRIM_TRIM_COUNT = Message(
-    "tools.audio.trim.trim_count",
-    "Trim {n} selected…",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural="Trim {n} selected…",
-    fields={"n": "number"},
-)
-AUDIO_TRIM_HELD = Message(
-    "tools.audio.trim.held",
-    (
-        "{n} selected song has another copy to compare and is left out. To trim such "
-        "a file all the same, tick Trim this file anyway."
-    ),
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
-    plural=(
-        "{n} selected songs have another copy to compare and are left out. To trim "
-        "such a file all the same, tick Trim this file anyway."
-    ),
-    fields={"n": "number"},
-)
-AUDIO_TRIM_NO_AVAILABLE = Message(
-    "tools.audio.trim.no_available",
-    "These songs have another copy to compare, or nothing left to cut.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
 AUDIO_TRIM_BRING_BACK = Message(
@@ -29813,11 +27070,6 @@ AUDIO_TRIM_RESCAN = Message(
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
     plural="The Library could not be updated for {n} songs: scan their folders.",
     fields={"n": "number"},
-)
-AUDIO_TRIM_WRITER = Message(
-    "tools.audio.trim.writer",
-    "The Library writer must be ready to trim songs.",
-    "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
 AUDIO_TRIM_FFMPEG = Message(
     "tools.audio.trim.ffmpeg",
@@ -30456,25 +27708,10 @@ AUDIO_REPAIR_VERIFY = Message(
     "Write the repaired file beside it and verify it (decoding both files).",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
 )
-AUDIO_REPAIR_RECOVERY = Message(
-    "tools.audio.repair.recovery",
-    "Move the original to managed recovery, byte-verified, then give the repaired file its name.",
-    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-)
 AUDIO_REPAIR_RECORD = Message(
     "tools.audio.repair.record",
     "Record the repair so Activity can undo it, and audit the file again.",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-)
-AUDIO_REPAIR_UNDO = Message(
-    "tools.audio.repair.undo",
-    "Undo in Activity puts the original back from managed recovery.",
-    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-)
-AUDIO_REPAIR_UNDO_HERE = Message(
-    "tools.audio.repair.undo_here",
-    "Undo on this page, or later in Activity, puts the original back from managed recovery.",
-    "Tools. Repair audio files on a page that has its own Undo button.",
 )
 AUDIO_REPAIR_DURATION_DONE = Message(
     "tools.audio.repair.duration_done",
@@ -30564,11 +27801,6 @@ AUDIO_REPAIR_MP3_SAVED = Message(
     plural="Repaired {n} MP3 files.",
     fields={"n": "number"},
 )
-AUDIO_REPAIR_SAVED = Message(
-    "tools.audio.repair.saved",
-    "Every file verified; the originals are in managed recovery and Undo is in Activity.",
-    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-)
 AUDIO_REPAIR_EXCLUDED = Message(
     "tools.audio.repair.excluded",
     " {n} file was refused and left unchanged.",
@@ -30622,57 +27854,10 @@ AUDIO_AUDIT_PAUSE = Message(
     "A lossless repair is one confirmed batch of verified writes: it can't hold part-way.",
     "Tools. Audio integrity checks and verified repairs.",
 )
-AUDIO_AUDIT_STOP = Message(
-    "tools.audio.audit.stop",
-    (
-        "Each file's repair is one verified write (staged copy, decoding check, "
-        "recovery, journal): it can't pause or be cancelled part-way, and Undo in "
-        "Activity reverses it."
-    ),
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_PAUSED = Message(
-    "tools.audio.audit.paused",
-    "Integrity audit paused · {done} of {n} file done · Continue audits the rest",
-    "Tools. Audio integrity checks and verified repairs.",
-    plural="Integrity audit paused · {done} of {n} files done · Continue audits the rest",
-    fields={"done": "number", "n": "number"},
-)
-AUDIO_AUDIT_GONE = Message(
-    "tools.audio.audit.gone",
-    "The paused integrity audit's files are no longer in the Library",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_SELECT = Message(
-    "tools.audio.audit.select",
-    "Select at least one inventory file to audit.",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_CAP = Message(
-    "tools.audio.audit.cap",
-    "Select no more than 256 files for one bounded integrity audit.",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_CANCEL = Message(
-    "tools.audio.audit.cancel",
-    "Cancel Integrity Audit",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_CANCEL_SPOKEN = Message(
-    "tools.audio.audit.cancel_spoken",
-    "Cancel active audio integrity audit",
-    "Tools. Audio integrity checks and verified repairs.",
-)
 AUDIO_AUDIT_CANCEL_TIP = Message(
     "tools.audio.audit.cancel_tip",
     "End after the current selected file.",
     "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_AUDITING = Message(
-    "tools.audio.audit.auditing",
-    "Auditing {count} selected file(s) · bounded reads, no media changes",
-    "Tools. Audio integrity checks and verified repairs.",
-    fields={"count": "text"},
 )
 AUDIO_AUDIT_DISABLED = Message(
     "tools.audio.audit.disabled",
@@ -30681,7 +27866,7 @@ AUDIO_AUDIT_DISABLED = Message(
 )
 AUDIO_AUDIT_RANGE = Message(
     "tools.audio.audit.range",
-    "Select between 1 and 256 files to repair.",
+    "Select one or more files to repair.",
     "Tools. Audio integrity checks and verified repairs.",
 )
 AUDIO_AUDIT_CHECKING = Message(
@@ -30690,11 +27875,6 @@ AUDIO_AUDIT_CHECKING = Message(
     "Tools. Audio integrity checks and verified repairs.",
     plural="Checking {n} files…",
     fields={"n": "number"},
-)
-AUDIO_AUDIT_WRITER = Message(
-    "tools.audio.audit.writer",
-    "The database writer changed. Open a fresh preview.",
-    "Tools. Audio integrity checks and verified repairs.",
 )
 AUDIO_AUDIT_NONE = Message(
     "tools.audio.audit.none",
@@ -30771,11 +27951,6 @@ AUDIO_AUDIT_COMPLETE = Message(
 AUDIO_AUDIT_CANCELLED = Message(
     "tools.audio.audit.cancelled",
     "Frame repair cancelled.",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_WRITER_CHANGED = Message(
-    "tools.audio.audit.writer_changed",
-    "The database writer changed. Preview again.",
     "Tools. Audio integrity checks and verified repairs.",
 )
 AUDIO_AUDIT_SELECTION_CHANGED = Message(
@@ -30867,32 +28042,6 @@ AUDIO_AUDIT_NOT_FINISHED = Message(
     "Frame repair did not finish · check Activity for completed repairs",
     "Tools. Audio integrity checks and verified repairs.",
 )
-AUDIO_AUDIT_ACTIVE = Message(
-    "tools.audio.audit.active",
-    "Auditing…",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_STAGE = Message(
-    "tools.audio.audit.stage",
-    "Auditing {done} of {total} · {name}",
-    "Tools. Audio integrity checks and verified repairs.",
-    fields={"done": "text", "total": "text", "name": "text"},
-)
-AUDIO_AUDIT_ENDED = Message(
-    "tools.audio.audit.ended",
-    "Integrity audit cancelled",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_STOPPED_PAUSED = Message(
-    "tools.audio.audit.stopped_paused",
-    "Integrity audit paused",
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_DONE = Message(
-    "tools.audio.audit.done",
-    "Integrity audit complete",
-    "Tools. Audio integrity checks and verified repairs.",
-)
 AUDIO_AUDIT_STALE = Message(
     "tools.audio.audit.stale",
     " · {count} stale result(s) discarded",
@@ -30917,11 +28066,6 @@ AUDIO_AUDIT_ADVISORY = Message(
         "Integrity findings are advisory, source-bound, and never authorize deletion. "
         "Hover an Integrity cell for its persisted summary."
     ),
-    "Tools. Audio integrity checks and verified repairs.",
-)
-AUDIO_AUDIT_FAILURE = Message(
-    "tools.audio.audit.failure",
-    "Integrity audit failed safely · media and prior audit evidence are unchanged",
     "Tools. Audio integrity checks and verified repairs.",
 )
 
@@ -30949,11 +28093,6 @@ DUP_PAGE_GROUPS = Message(
 DUP_PAGE_PAST = Message(
     "duplicates.page.past",
     "Past removals",
-    "Duplicates workspace. Comparing reads files. Only confirmed decisions can remove copies.",
-)
-DUP_PAGE_NOT_YET = Message(
-    "duplicates.page.not_yet",
-    "Not compared yet in this session.",
     "Duplicates workspace. Comparing reads files. Only confirmed decisions can remove copies.",
 )
 DUP_PAGE_COMPARE = Message(
@@ -31184,18 +28323,6 @@ DUP_PAGE_NONE = Message(
     "No copies of one recording were found in what was compared.",
     "Duplicates workspace. Comparing reads files. Only confirmed decisions can remove copies.",
 )
-DUP_PAGE_INTRO = Message(
-    "duplicates.page.intro",
-    "Duplicates finds copies of the same recording that the library policy can remove, "
-    "with proof (identical files, identical audio or matching fingerprints) and the "
-    "copy it keeps. Comparing reads the library's look-alike files: no file is changed, "
-    "and it runs in the background. The first comparison can take several minutes on a "
-    "large library, because it checks the files; comparing again is faster, and what "
-    "was checked is remembered while the files are unchanged. The last complete "
-    "comparison stays here after a restart. Pause keeps a comparison's progress, so "
-    "Continue picks up at the next group, also after you close BeatNeat.",
-    "Duplicates. Table headings and help for comparing copies and recording decisions.",
-)
 DUP_PAGE_READ_TIP = Message(
     "duplicates.page.read_tip",
     "Compare the library's look-alike files to find removable copies (reads files, "
@@ -31350,12 +28477,6 @@ DUP_CARD_COMPILATION = Message(
     "compilation cover",
     "Duplicates. Compare individual copies and review the plan before confirming removal.",
 )
-DUP_CARD_REASON = Message(
-    "duplicates.card.reason",
-    "Kept for {fact}.",
-    "Duplicates. Compare individual copies and review the plan before confirming removal.",
-    fields={"fact": "text"},
-)
 DUP_CARD_REMOVE_CHECK = Message(
     "duplicates.card.remove_check",
     "Remove this copy",
@@ -31455,11 +28576,6 @@ DUP_CARD_COPIES = Message(
 DUP_CARD_WHY = Message(
     "duplicates.card.why",
     "Why this copy is kept",
-    "Duplicates. Compare individual copies and review the plan before confirming removal.",
-)
-DUP_CARD_RANKING = Message(
-    "duplicates.card.ranking",
-    "Ranking order in Settings",
     "Duplicates. Compare individual copies and review the plan before confirming removal.",
 )
 DUP_CARD_RANKING_TIP = Message(
@@ -31599,12 +28715,6 @@ DUP_CARD_PREVIEW_ZERO = Message(
     "duplicates.card.preview_zero",
     "Preview 0 decisions",
     "Duplicates. Compare individual copies and review the plan before confirming removal.",
-)
-DUP_CARD_RANKING_NARROW = Message(
-    "duplicates.card.ranking_narrow",
-    "Ranking order{br}in Settings",
-    "Duplicates. Compare individual copies and review the plan before confirming removal.",
-    fields={"br": "text"},
 )
 DUP_CARD_WAVES_NARROW = Message(
     "duplicates.card.waves_narrow",
@@ -31943,11 +29053,6 @@ DUP_PROOF_PLAYS = Message(
     plural="{n} plays",
     fields={"n": "number"},
 )
-DUP_PROOF_RANKING = Message(
-    "duplicates.proof.ranking",
-    "The ranking keeps the copy with the best audio, then the preferred place.",
-    "Duplicates evidence. Ratings and plays can transfer to the kept copy. Paths stay unchanged.",
-)
 DUP_PROOF_NO_PLEX = Message(
     "duplicates.proof.no_plex",
     "Plex not set up",
@@ -32259,11 +29364,6 @@ DUP_FILTER_GROUPS = Message(
     plural="{n} groups",
     fields={"n": "number"},
 )
-DUP_FILTER_NO_FACTS = Message(
-    "duplicates.filter.no_facts",
-    "No Plex facts saved",
-    "Duplicates queue. A pilot removes a limited selection after preview and confirmation.",
-)
 DUP_FILTER_TODAY = Message(
     "duplicates.filter.today",
     "today",
@@ -32494,67 +29594,14 @@ DUP_PATTERN_OTHER_AUDIO_RULE = Message(
     "Open a group to see which audio evidence decides.",
     "Duplicates. Saved comparison categories. Preserve unfamiliar names and rules.",
 )
-DUP_RANK_TIE = Message(
-    "duplicates.rank.tie",
-    "Tie",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-)
 DUP_RANK_NOT_NEEDED = Message(
     "duplicates.rank.not_needed",
     "Not needed",
     "Duplicates. The saved ranking records which criterion settled a tie.",
 )
-DUP_RANK_SHOW = Message(
-    "duplicates.rank.show",
-    "Show ranking steps",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-)
-DUP_RANK_ORDER = Message(
-    "duplicates.rank.order",
-    "Ranking steps, in your order",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-)
-DUP_RANK_KEPT = Message(
-    "duplicates.rank.kept",
-    "Kept: {file}",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-    fields={"file": "text"},
-)
-DUP_RANK_AGAINST = Message(
-    "duplicates.rank.against",
-    "{value} against {others}",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-    fields={"value": "text", "others": "text"},
-)
-DUP_RANK_AUTOMATIC = Message(
-    "duplicates.rank.automatic",
-    "Automatic ranking steps for {files}",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-    fields={"files": "text"},
-)
-DUP_RANK_STEP = Message(
-    "duplicates.rank.step",
-    "Ranking step",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-)
 DUP_RANK_RESULT = Message(
     "duplicates.rank.result",
     "Result",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-)
-DUP_RANK_TOGETHER = Message(
-    "duplicates.rank.together",
-    "Whole albums stay together.",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-)
-DUP_RANK_DECIDED = Message(
-    "duplicates.rank.decided",
-    "Whole albums stay together. This rule decided which copies stay in this group.",
-    "Duplicates. The saved ranking records which criterion settled a tie.",
-)
-DUP_RANK_BOTH = Message(
-    "duplicates.rank.both",
-    "Keep the best lossless copy and the best lossy copy.",
     "Duplicates. The saved ranking records which criterion settled a tie.",
 )
 DUP_RANK_CRITERION = Message(
@@ -32632,39 +29679,9 @@ DUP_RANK_NO = Message(
     "No",
     "Duplicates. The saved ranking records which criterion settled a tie.",
 )
-DUP_STEP_DRM = Message(
-    "duplicates.step.drm",
-    "Not copy-protected",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_LOSSLESS = Message(
-    "duplicates.step.lossless",
-    "Lossless audio",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_INTEGRITY = Message(
-    "duplicates.step.integrity",
-    "Plays cleanly",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_COMPLETENESS = Message(
-    "duplicates.step.completeness",
-    "Complete audio",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_AUTHENTICITY = Message(
-    "duplicates.step.authenticity",
-    "Real quality, not a transcode",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
 DUP_STEP_ORIGIN = Message(
     "duplicates.step.origin",
     "Original file",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_RESOLUTION = Message(
-    "duplicates.step.resolution",
-    "Stereo and resolution",
     "Duplicates. Explain an observed ranking criterion while preserving measured values.",
 )
 DUP_STEP_BITRATE = Message(
@@ -32672,54 +29689,9 @@ DUP_STEP_BITRATE = Message(
     "Bit rate",
     "Duplicates. Explain an observed ranking criterion while preserving measured values.",
 )
-DUP_STEP_ENCODING = Message(
-    "duplicates.step.encoding",
-    "Encoding",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_LEVEL = Message(
-    "duplicates.step.level",
-    "Level and dynamic range",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_FINGERPRINT = Message(
-    "duplicates.step.fingerprint",
-    "Fingerprint closest to the others",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_REPAIR = Message(
-    "duplicates.step.repair",
-    "Needs a lossless repair",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
 DUP_STEP_REMASTER = Message(
     "duplicates.step.remaster",
     "Remaster",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_LOCATION = Message(
-    "duplicates.step.location",
-    "Your folder order",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_FOLDER_FIT = Message(
-    "duplicates.step.folder_fit",
-    "Folder fits its tags",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_TAGS = Message(
-    "duplicates.step.tags",
-    "Reviewed tags",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_STANDARD_NAME = Message(
-    "duplicates.step.standard_name",
-    "Standard file name",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_STEP_PATH = Message(
-    "duplicates.step.path",
-    "Shorter path, then A to Z",
     "Duplicates. Explain an observed ranking criterion while preserving measured values.",
 )
 DUP_FACTOR_LOSSLESS = Message(
@@ -32985,11 +29957,6 @@ DUP_NAME_3 = Message(
 DUP_NAME_4 = Message(
     "duplicates.name.4",
     "the standard name",
-    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
-)
-DUP_INTEGRITY_PASS = Message(
-    "duplicates.integrity.pass",
-    "passes the integrity audit",
     "Duplicates. Explain an observed ranking criterion while preserving measured values.",
 )
 DUP_INTEGRITY_NOT_CHECKED = Message(
@@ -33297,11 +30264,6 @@ DUP_JOBS_COMPARE_ERROR = Message(
     "Duplicates. Only a confirmed cancellation discards the saved comparison progress.",
     fields={"detail": "text"},
 )
-DUP_ACTIONS_MOVED = Message(
-    "duplicates.actions.moved",
-    "Moved to recoverable storage.",
-    "Duplicates. File counts describe the confirmed action. Keep reported errors and data intact.",
-)
 DUP_ACTIONS_RATINGS = Message(
     "duplicates.actions.ratings",
     "ratings",
@@ -33523,11 +30485,6 @@ DUP_ACTIONS_STAYED = Message(
     plural="{n} copies stayed in place.",
     fields={"n": "number"},
 )
-DUP_ACTIONS_HISTORY = Message(
-    "duplicates.actions.history",
-    "Open History to review the run.",
-    "Duplicates. File counts describe the confirmed action. Keep reported errors and data intact.",
-)
 DUP_ACTIONS_REMOVED = Message(
     "duplicates.actions.removed",
     "Removed {n} duplicate copy.",
@@ -33659,13 +30616,6 @@ DUP_RESTORE_LOCATION = Message(
     "Duplicates. Undo restores verified copies without overwriting files. Trash is the "
     "system location.",
 )
-DUP_RESTORE_FROM = Message(
-    "duplicates.restore.from",
-    "{trash} or managed recovery",
-    "Duplicates. Undo restores verified copies without overwriting files. Trash is the "
-    "system location.",
-    fields={"trash": "text"},
-)
 DUP_RESTORE_CHECK = Message(
     "duplicates.restore.check",
     "Check each recovery copy is the one the removal made.",
@@ -33780,18 +30730,6 @@ DUP_CONFIRM_ADDS = Message(
     "Duplicates removal confirmation. Keep paths, playlist names and tags unchanged. "
     "Trash needs manual restoration.",
     fields={"target": "text", "field": "text", "values": "text"},
-)
-DUP_CONFIRM_FRAME = Message(
-    "duplicates.confirm.frame",
-    "Rating frame",
-    "Duplicates removal confirmation. Keep paths, playlist names and tags unchanged. "
-    "Trash needs manual restoration.",
-)
-DUP_CONFIRM_CARRIED = Message(
-    "duplicates.confirm.carried",
-    "carried",
-    "Duplicates removal confirmation. Keep paths, playlist names and tags unchanged. "
-    "Trash needs manual restoration.",
 )
 DUP_CONFIRM_TAG = Message(
     "duplicates.confirm.tag",
@@ -33935,12 +30873,6 @@ DUP_CONFIRM_LOCATIONS = Message(
     "Duplicates removal confirmation. Keep paths, playlist names and tags unchanged. "
     "Trash needs manual restoration.",
     fields={"first": "text", "second": "text"},
-)
-DUP_CONFIRM_FALLBACK = Message(
-    "duplicates.confirm.fallback",
-    "Moves files to recoverable storage",
-    "Duplicates removal confirmation. Keep paths, playlist names and tags unchanged. "
-    "Trash needs manual restoration.",
 )
 DUP_CONFIRM_AUDIO = Message(
     "duplicates.confirm.audio",
@@ -34256,21 +31188,6 @@ DUP_WRITER_SERVER = Message(
     "the background server",
     "Duplicates. The writer is a process that currently holds the database lease.",
 )
-DUP_WRITER_HELPER = Message(
-    "duplicates.writer.helper",
-    "the automation helper",
-    "Duplicates. The writer is a process that currently holds the database lease.",
-)
-DUP_WRITER_WINDOW = Message(
-    "duplicates.writer.window",
-    "another BeatNeat window",
-    "Duplicates. The writer is a process that currently holds the database lease.",
-)
-DUP_WRITER_PROCESS = Message(
-    "duplicates.writer.process",
-    "another BeatNeat process",
-    "Duplicates. The writer is a process that currently holds the database lease.",
-)
 DUP_WRITER_REMOVE = Message(
     "duplicates.writer.remove",
     "This window is read-only while {holder} writes. Take over writing to remove copies.",
@@ -34455,12 +31372,6 @@ DUP_PAST_NOTE = Message(
     "recording too.",
     fields={"note": "text"},
 )
-DUP_PAST_NONE = Message(
-    "duplicates.past.none",
-    "No swap proposals yet. Find swaps compares the past removals again.",
-    "Past removals in Duplicates. A swap restores an earlier copy or keeps a different "
-    "recording too.",
-)
 DUP_PAST_ENDED = Message(
     "duplicates.past.ended",
     "Ended early; the swaps found so far are listed",
@@ -34588,13 +31499,6 @@ DUP_PAST_REPAIRS = Message(
     plural="{n} copies repaired",
     fields={"n": "number"},
 )
-DUP_PAST_PENDING_EMPTY = Message(
-    "duplicates.past.pending_empty",
-    "No swap is waiting for review. Find swaps compares every past removal again with "
-    "today's ranking.",
-    "Past removals in Duplicates. A swap restores an earlier copy or keeps a different "
-    "recording too.",
-)
 DUP_PAST_APPROVED_EMPTY = Message(
     "duplicates.past.approved_empty",
     "No approved swap. Approve swaps from Waiting for review first.",
@@ -34610,18 +31514,6 @@ DUP_PAST_REJECTED_EMPTY = Message(
 DUP_PAST_APPLIED_EMPTY = Message(
     "duplicates.past.applied_empty",
     "No swap carried out yet.",
-    "Past removals in Duplicates. A swap restores an earlier copy or keeps a different "
-    "recording too.",
-)
-DUP_PAST_ALL_EMPTY = Message(
-    "duplicates.past.all_empty",
-    "No swap proposals yet. Find swaps compares every past removal again with today's ranking.",
-    "Past removals in Duplicates. A swap restores an earlier copy or keeps a different "
-    "recording too.",
-)
-DUP_PAST_EMPTY = Message(
-    "duplicates.past.empty",
-    "No swap proposals match this filter.",
     "Past removals in Duplicates. A swap restores an earlier copy or keeps a different "
     "recording too.",
 )
@@ -34766,13 +31658,6 @@ DUP_SWAP_LEFT = Message(
     plural="{n} approved swaps changed since you approved and are not included.",
     fields={"n": "number"},
 )
-DUP_SWAP_VERIFY = Message(
-    "duplicates.swap.verify",
-    "Restore each better copy from the recovery folder and verify its receipt, or copy "
-    "it from its proven backup copy or your backup's original and verify its SHA-256 "
-    "after copying.",
-    "Past removals confirmation. Swapping may restore a backup original with its older tags.",
-)
 DUP_SWAP_FINGERPRINT = Message(
     "duplicates.swap.fingerprint",
     "Fingerprint the restored copies, then remove the copies they replace through the "
@@ -34806,22 +31691,9 @@ DUP_SWAPS_TITLE = Message(
     "Past removals. Preview, approval and execution are separate. Keep paths and "
     "failure details intact.",
 )
-DUP_SWAPS_INTRO = Message(
-    "duplicates.swaps.intro",
-    "Compare earlier removals with today's ranking and inspect the copies that would "
-    "come back from recovery.",
-    "Past removals. Preview, approval and execution are separate. Keep paths and "
-    "failure details intact.",
-)
 DUP_SWAPS_SHOW = Message(
     "duplicates.swaps.show",
     "Show",
-    "Past removals. Preview, approval and execution are separate. Keep paths and "
-    "failure details intact.",
-)
-DUP_SWAPS_FILTER = Message(
-    "duplicates.swaps.filter",
-    "Which swap proposals to show",
     "Past removals. Preview, approval and execution are separate. Keep paths and "
     "failure details intact.",
 )
@@ -34906,31 +31778,6 @@ DUP_SWAPS_PATTERN = Message(
 DUP_SWAPS_PATTERN_TIP = Message(
     "duplicates.swaps.pattern_tip",
     "Preview the matching swaps and see which copies move to the recovery folder.",
-    "Past removals. Preview, approval and execution are separate. Keep paths and "
-    "failure details intact.",
-)
-DUP_SWAPS_PROPOSALS = Message(
-    "duplicates.swaps.proposals",
-    "Swap proposals",
-    "Past removals. Preview, approval and execution are separate. Keep paths and "
-    "failure details intact.",
-)
-DUP_SWAPS_READ = Message(
-    "duplicates.swaps.read",
-    "Reading the swap proposals…",
-    "Past removals. Preview, approval and execution are separate. Keep paths and "
-    "failure details intact.",
-)
-DUP_SWAPS_FIND = Message(
-    "duplicates.swaps.find",
-    "Find swaps",
-    "Past removals. Preview, approval and execution are separate. Keep paths and "
-    "failure details intact.",
-)
-DUP_SWAPS_FIND_TIP = Message(
-    "duplicates.swaps.find_tip",
-    "Compare every past removal again and list the swaps for review (changes no file; "
-    "can take minutes on a large library).",
     "Past removals. Preview, approval and execution are separate. Keep paths and "
     "failure details intact.",
 )
@@ -35375,11 +32222,6 @@ DUP_MAINT_PLEX = Message(
     "Changes Plex",
     "Duplicates. Playlist repairs affect playlist entries in Plex. File contents stay unchanged.",
 )
-DUP_MAINT_RESTORE = Message(
-    "duplicates.maint.restore",
-    "Restore the affected entries from this repair's verified receipt.",
-    "Duplicates. Playlist repairs affect playlist entries in Plex. File contents stay unchanged.",
-)
 DUP_MAINT_STEP = Message(
     "duplicates.maint.step",
     "Check the affected playlists and restore the entries this repair changed.",
@@ -35631,18 +32473,6 @@ DUP_PLAYLIST_TITLE = Message(
     plural="Repair {n} playlist entries",
     fields={"n": "number"},
 )
-DUP_PLAYLIST_EFFECTS = Message(
-    "duplicates.playlist.effects",
-    "Per change: replace adds the retained copy's Plex item to the playlist, moves it "
-    "right after the stale entry and removes the stale entry (the position is kept); "
-    "remove_stale removes the stale entry of a playlist that already holds the retained "
-    "copy. Never a second copy of an item; smart playlists and media files are not "
-    "changed; every edit is journaled. Undo the playlist repair for this run. Undo "
-    "removes each entry the repair added and puts the stale item back at its place when "
-    "Plex still has it (a removed copy's item Plex already deleted cannot come back).",
-    "Playlist repair in Duplicates. Preserve titles, paths and the effect of each "
-    "confirmed change.",
-)
 DUP_PLAYLIST_DEFAULT = Message(
     "duplicates.playlist.default",
     "Playlist",
@@ -35666,12 +32496,6 @@ DUP_PLAYLIST_POINT = Message(
     "duplicates.playlist.point",
     "Point the entry at the retained copy, or remove it where the playlist holds that "
     "copy already.",
-    "Playlist repair in Duplicates. Preserve titles, paths and the effect of each "
-    "confirmed change.",
-)
-DUP_PLAYLIST_RECORD = Message(
-    "duplicates.playlist.record",
-    "Record the repair in the journal, so it can be undone.",
     "Playlist repair in Duplicates. Preserve titles, paths and the effect of each "
     "confirmed change.",
 )
@@ -35701,252 +32525,12 @@ DUP_PLAYLIST_PLANNED = Message(
     "confirmed change.",
     fields={"summary": "text"},
 )
-DUP_QUALITY_CLASSES = Message(
-    "duplicates.quality.classes",
-    "Your Duplicate copies: formats setting keeps the best copy of each format class. "
-    "That keeps this {first} copy and the {second} copy {name}.",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"first": "text", "second": "text", "name": "text"},
-)
-DUP_QUALITY_LOSSLESS = Message(
-    "duplicates.quality.lossless",
-    "lossless (uncompressed)",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-)
-DUP_QUALITY_LOSSY = Message(
-    "duplicates.quality.lossy",
-    "lossy (compressed)",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-)
-DUP_QUALITY_CHOSEN = Message(
-    "duplicates.quality.chosen",
-    "You chose this copy; {name} is kept as the best {kind} copy.",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"name": "text", "kind": "text"},
-)
-DUP_QUALITY_HELD = Message(
-    "duplicates.quality.held",
-    "Kept {copies}",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"copies": "text"},
-)
-DUP_QUALITY_ALSO = Message(
-    "duplicates.quality.also",
-    "{copy} (the best copy of its format class under your Duplicate copies: formats setting)",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"copy": "text"},
-)
-DUP_QUALITY_LOST = Message(
-    "duplicates.quality.lost",
-    "removed {copy}",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"copy": "text"},
-)
-DUP_QUALITY_LOST_FOR = Message(
-    "duplicates.quality.lost_for",
-    "removed {copy}: {reason}",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"copy": "text", "reason": "text"},
-)
-DUP_QUALITY_EQUAL = Message(
-    "duplicates.quality.equal",
-    "the copies tie on every quality factor and every tie-break",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-)
-DUP_QUALITY_ALBUM = Message(
-    "duplicates.quality.album",
-    "the whole-album rule keeps the album's copy, which ranks below this one on its own audio",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-)
-DUP_QUALITY_CLASS_LOSS = Message(
-    "duplicates.quality.class_loss",
-    "the kept copy is {best} ({other} here)",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"best": "text", "other": "text"},
-)
-DUP_QUALITY_TIE = Message(
-    "duplicates.quality.tie",
-    "the copies tie on every quality factor; the kept copy wins the tie-break: {label}",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"label": "text"},
-)
-DUP_QUALITY_HAS = Message(
-    "duplicates.quality.has",
-    "the kept copy has {label}",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"label": "text"},
-)
-DUP_QUALITY_HERE = Message(
-    "duplicates.quality.here",
-    "the kept copy has {label} (this copy: {other})",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"label": "text", "other": "text"},
-)
-DUP_QUALITY_BOTH = Message(
-    "duplicates.quality.both",
-    "the kept copy has {label} ({best}; this copy: {other})",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"label": "text", "best": "text", "other": "text"},
-)
-DUP_QUALITY_REPAIR = Message(
-    "duplicates.quality.repair",
-    "The kept copy {names} has a repairable finding (a cut-short last frame or a wrong "
-    "length header); it is repaired losslessly with the removal",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"names": "text"},
-)
-DUP_QUALITY_WHY = Message(
-    "duplicates.quality.why",
-    "{repair} (it is kept for {reason}).",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-    fields={"repair": "text", "reason": "text"},
-)
-DUP_QUALITY_ALWAYS = Message(
-    "duplicates.quality.always",
-    "a repairable finding never decides on its own",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-)
-DUP_QUALITY_BITRATE = Message(
-    "duplicates.quality.bitrate",
-    "a clearly higher bit rate than every copy without the finding",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-)
-DUP_QUALITY_TRANSCODE = Message(
-    "duplicates.quality.transcode",
-    "no transcode signs where every copy without the finding has them",
-    "Duplicates. Only translate explanations matching the recorded measurements and paths.",
-)
-DUP_AUDIO_LOSSY = Message(
-    "duplicates.audio.lossy",
-    "a {cutoff} kHz cutoff (upconverted, about {rate} kbps of audio)",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    fields={"cutoff": "text", "rate": "text"},
-)
-DUP_AUDIO_CUTOFF = Message(
-    "duplicates.audio.cutoff",
-    "cutoff {cutoff} kHz",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    fields={"cutoff": "text"},
-)
-DUP_AUDIO_DRM = Message(
-    "duplicates.audio.drm",
-    "DRM-protected",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_CLEAR = Message(
-    "duplicates.audio.clear",
-    "not protected",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_MONO = Message(
-    "duplicates.audio.mono",
-    "mono audio in two channels",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_STEREO = Message(
-    "duplicates.audio.stereo",
-    "joint stereo",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_MD5 = Message(
-    "duplicates.audio.md5",
-    "FLAC MD5 mismatch",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_MD5_MISMATCH = Message(
-    "duplicates.audio.md5_mismatch",
-    "a FLAC MD5 mismatch",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_NO_ERROR = Message(
-    "duplicates.audio.no_error",
-    "no decoder error",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_DAMAGED = Message(
-    "duplicates.audio.damaged",
-    "a damaged source",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_FAILURE = Message(
-    "duplicates.audio.failure",
-    "an integrity failure",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_REPAIR = Message(
-    "duplicates.audio.repair",
-    "a repairable finding (a cut-short last frame or a wrong length header)",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_INTEGRITY = Message(
-    "duplicates.audio.integrity",
-    "no integrity finding",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_CUT = Message(
-    "duplicates.audio.cut",
-    "cut off",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_START = Message(
-    "duplicates.audio.start",
-    "cut in",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_COMPLETE = Message(
-    "duplicates.audio.complete",
-    "complete",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_ENCODER = Message(
-    "duplicates.audio.encoder",
-    "unknown encoder",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-)
-DUP_AUDIO_DROPOUTS = Message(
-    "duplicates.audio.dropouts",
-    "{n} dropout",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    plural="{n} dropouts",
-    fields={"n": "number"},
-)
-DUP_AUDIO_FRAMES = Message(
-    "duplicates.audio.frames",
-    "{n} non-conformant frame",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    plural="{n} non-conformant frames",
-    fields={"n": "number"},
-)
-DUP_AUDIO_MISSING = Message(
-    "duplicates.audio.missing",
-    "{duration} s of audio missing",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    fields={"duration": "text"},
-)
-DUP_AUDIO_CLIPPED = Message(
-    "duplicates.audio.clipped",
-    "clipped ({count}/min)",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    fields={"count": "text"},
-)
-DUP_AUDIO_COUNTS = Message(
-    "duplicates.audio.counts",
-    "{value} (counts {count})",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    fields={"value": "text", "count": "text"},
-)
 DUP_ORIGIN_MADE = Message(
     "duplicates.origin.made_from",
     "made from {source}",
     "Duplicates. What a lossless file was made from. It completes a line such as FLAC made from "
     "an MP3 file, 320 kbps.",
     fields={"source": "text"},
-)
-DUP_ORIGIN_COUNTS = Message(
-    "duplicates.origin.counts",
-    "{name} was {origin}, so it counts as that file.",
-    "Duplicates. The origin is the phrase made from an MP3 file, 320 kbps. Keep the file name.",
-    fields={"name": "text", "origin": "text"},
 )
 DUP_ORIGIN_MP3 = Message(
     "duplicates.origin.mp3",
@@ -35987,132 +32571,6 @@ DUP_ORIGIN_LOSSY = Message(
     "duplicates.origin.lossy",
     "a lossy file",
     "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
-)
-DUP_UNIT_LOSSLESS = Message(
-    "duplicates.unit.lossless",
-    "a larger share of lossless tracks",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_BITRATE = Message(
-    "duplicates.unit.bitrate",
-    "a higher mean effective bit rate",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_INTEGRITY = Message(
-    "duplicates.unit.integrity",
-    "a better integrity verdict (its worst track, then the share passing)",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_LOCATION = Message(
-    "duplicates.unit.location",
-    "the preferred location",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_FOLDER = Message(
-    "duplicates.unit.folder",
-    "a folder that fits its tags",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_TAGS = Message(
-    "duplicates.unit.tags",
-    "a larger share of reviewed tags",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_STANDARD = Message(
-    "duplicates.unit.standard",
-    "more standard file names",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_PATH = Message(
-    "duplicates.unit.path",
-    "the shorter folder path (last tie-break)",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_LABEL = Message(
-    "duplicates.unit.label",
-    '"{album}" ({artist}, {n} tracks)',
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    plural='"{album}" ({artist}, {n} tracks)',
-    fields={"album": "text", "artist": "text", "n": "number"},
-)
-DUP_UNIT_PLACE = Message(
-    "duplicates.unit.place",
-    "{album} in {folder}",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    fields={"album": "text", "folder": "text"},
-)
-DUP_UNIT_ONLY = Message(
-    "duplicates.unit.only",
-    "The whole album {where} is kept whole.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    fields={"where": "text"},
-)
-DUP_UNIT_BEST = Message(
-    "duplicates.unit.best",
-    "The whole album {where} is the best of {n} whole copies of the album (it has "
-    "{criterion}); it is kept whole.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    plural="The whole album {where} is the best of {n} whole copies of the album (it has "
-    "{criterion}); it is kept whole.",
-    fields={"where": "text", "n": "number", "criterion": "text"},
-)
-DUP_UNIT_FORMAT = Message(
-    "duplicates.unit.format",
-    "The whole album {where} is the best {kind} album of {count} whole copies of the "
-    "album. Your Duplicate copies: formats setting keeps the best album of each format "
-    "class whole.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    fields={"where": "text", "kind": "text", "count": "number"},
-)
-DUP_UNIT_REMOVED = Message(
-    "duplicates.unit.removed",
-    "The whole album {where} loses to {there} (that album has {criterion}); every track "
-    "of it has a proven copy there, so it is removed whole.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    fields={"where": "text", "there": "text", "criterion": "text"},
-)
-DUP_UNIT_OVERLAP = Message(
-    "duplicates.unit.overlap",
-    "The whole albums {where} and {there} only partly overlap ({count} track(s) of the "
-    "first have no proven copy in the second). Both albums are kept whole.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    fields={"where": "text", "there": "text", "count": "number"},
-)
-DUP_UNIT_BLOCKED = Message(
-    "duplicates.unit.blocked",
-    "The whole album {where} would be removed for {there}, but another of its tracks "
-    "cannot be removed; an album is removed whole or not at all, so it is kept.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    fields={"where": "text", "there": "text"},
-)
-DUP_UNIT_SPLIT = Message(
-    "duplicates.unit.split",
-    "The whole album {where} loses to {there}, but the selection names only some of the "
-    "two albums' files. Select every file of both albums to remove the losing album "
-    "whole.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-    fields={"where": "text", "there": "text"},
-)
-DUP_UNIT_LOOSE_BETTER = Message(
-    "duplicates.unit.loose_better",
-    "A loose copy has better audio than the album's copy; both are kept (the album stays whole).",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_CLASS_COPY = Message(
-    "duplicates.unit.class_copy",
-    "A copy of the other format class in a kept album's folder has better audio than "
-    "its class's album copy; both are kept (the best copy of each format class).",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_LOOSE_REMOVED = Message(
-    "duplicates.unit.loose_removed",
-    "The loose copies that rank below the kept copy can be removed.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
-)
-DUP_UNIT_EXTRA = Message(
-    "duplicates.unit.extra",
-    "A second copy of the track in the kept album's folder can be removed; the album stays whole.",
-    "Duplicate albums. Retain the recorded ranking and the full album names and paths.",
 )
 
 # Server tools and Plex synchronization
@@ -36309,21 +32767,6 @@ TOOL_SERVER_CONSOLIDATE = Message(
 TOOL_SERVER_SEPARATE = Message(
     "tools.server.separate",
     "Keep separate",
-    "Server tool, built-in button, filter, column or option. Keep device names unchanged.",
-)
-TOOL_SERVER_MERGE_LOG = Message(
-    "tools.server.merge_log",
-    "Show the merge journal",
-    "Server tool, built-in button, filter, column or option. Keep device names unchanged.",
-)
-TOOL_SERVER_MERGE_LOG_TIP = Message(
-    "tools.server.merge_log_tip",
-    "List the newest journaled Plex album merges, in the Results tab.",
-    "Server tool, built-in button, filter, column or option. Keep device names unchanged.",
-)
-TOOL_SERVER_MERGE_LOG_READ = Message(
-    "tools.server.merge_log_read",
-    "Reading the merge journal…",
     "Server tool, built-in button, filter, column or option. Keep device names unchanged.",
 )
 TOOL_SERVER_SPLIT = Message(
@@ -36902,22 +33345,12 @@ TOOL_SYNC_FOLDER_NEEDED = Message(
 )
 TOOL_SYNC_TRACKS_NEEDED = Message(
     "tools.sync.tracks_needed",
-    "Select between 1 and 100,000 tracks in Library to compare.",
+    "Select tracks in Library to compare.",
     "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
 )
 TOOL_SYNC_AGAIN = Message(
     "tools.sync.again",
     "Compare the current scope again before synchronizing.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_WRITER_CHANGED = Message(
-    "tools.sync.writer_changed",
-    "The Plex setup or database writer changed. Compare the scope again.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_PREVIEW_CHANGED = Message(
-    "tools.sync.preview_changed",
-    "The preview or writer changed. Compare the scope again.",
     "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
 )
 TOOL_SYNC_COMPARISON_READY = Message(
@@ -37465,19 +33898,6 @@ TOOL_KODI_RESTORE = Message(
     "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
     "and paths are data.",
 )
-TOOL_KODI_RECOVER_TOGETHER = Message(
-    "tools.kodi.recover_together",
-    "Undo the saved pictures together or one at a time in Activity. Undo moves matching "
-    "pictures into managed recovery.",
-    "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
-    "and paths are data.",
-)
-TOOL_KODI_RECOVER = Message(
-    "tools.kodi.recover",
-    "Undo moves the picture into managed recovery.",
-    "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
-    "and paths are data.",
-)
 TOOL_KODI_REPLACE_COVER = Message(
     "tools.kodi.replace_cover",
     "Replace cover",
@@ -37570,12 +33990,6 @@ TOOL_KODI_RESTORE_BACKUP = Message(
     "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
     "and paths are data.",
 )
-TOOL_KODI_MOVE_PICTURE = Message(
-    "tools.kodi.move_picture",
-    "Move the new picture into managed recovery.",
-    "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
-    "and paths are data.",
-)
 TOOL_KODI_UNDO_TITLE = Message(
     "tools.kodi.undo_title",
     "Undo album cover file",
@@ -37648,16 +34062,6 @@ TOOL_JRIVER_REREAD = Message(
     "Read each playlist again; one that changed since this preview is refused.",
     "JRiver playlist repair or restoration. Keep product and command names intact.",
 )
-TOOL_JRIVER_JOURNAL = Message(
-    "tools.jriver.journal",
-    "Journal the playlist's full order and read it back.",
-    "JRiver playlist repair or restoration. Keep product and command names intact.",
-)
-TOOL_JRIVER_REBUILD = Message(
-    "tools.jriver.rebuild",
-    "Rebuild the playlist in the new order (Clear, then AddFiles) and read it back.",
-    "JRiver playlist repair or restoration. Keep product and command names intact.",
-)
 TOOL_JRIVER_WAITING = Message(
     "tools.jriver.waiting",
     "Put each removed copy whose places all moved back on JRiver's waiting changes, so its "
@@ -37674,30 +34078,14 @@ TOOL_JRIVER_OTHER = Message(
     "every other playlist entry",
     "JRiver playlist repair or restoration. Keep product and command names intact.",
 )
-TOOL_JRIVER_REVERSIBLE = Message(
-    "tools.jriver.reversible",
-    "Undo rebuilds each playlist exactly from its journaled order.",
-    "JRiver playlist repair or restoration. Keep product and command names intact.",
-)
 TOOL_JRIVER_UNDO = Message(
     "tools.jriver.undo",
     "Undo the JRiver playlist repair",
     "JRiver playlist repair or restoration. Keep product and command names intact.",
 )
-TOOL_JRIVER_UNDO_NOTE = Message(
-    "tools.jriver.undo_note",
-    "Each repaired playlist is rebuilt exactly from the order journaled just before the "
-    "change. A playlist changed in JRiver since is left alone.",
-    "JRiver playlist repair or restoration. Keep product and command names intact.",
-)
 TOOL_JRIVER_UNDO_READ = Message(
     "tools.jriver.undo_read",
     "Read each playlist; one changed in JRiver since is left alone.",
-    "JRiver playlist repair or restoration. Keep product and command names intact.",
-)
-TOOL_JRIVER_UNDO_REBUILD = Message(
-    "tools.jriver.undo_rebuild",
-    "Rebuild it in its journaled order (Clear, then AddFiles) and read it back.",
     "JRiver playlist repair or restoration. Keep product and command names intact.",
 )
 TOOL_JRIVER_UNDO_CONFIRM = Message(
@@ -38002,10 +34390,10 @@ TOOL_PLEXPLAN_OTHER = Message(
 )
 TOOL_PLEXPLAN_REPAIR = Message(
     "tools.plexplan.repair",
-    "Repair {n} Plex artist item",
+    "Repair {n} Plex artist",
     "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
     "keys untouched.",
-    plural="Repair {n} Plex artist items",
+    plural="Repair {n} Plex artists",
     fields={"n": "number"},
 )
 TOOL_PLEXPLAN_FIELD = Message(
@@ -38020,12 +34408,6 @@ TOOL_PLEXPLAN_TOOLTIP = Message(
     "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
     "keys untouched.",
     fields={"key": "text", "title": "text"},
-)
-TOOL_PLEXPLAN_VERIFY = Message(
-    "tools.plexplan.verify",
-    "Read each item again and check it is as the audit found it.",
-    "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
-    "keys untouched.",
 )
 TOOL_PLEXPLAN_UNLOCK = Message(
     "tools.plexplan.unlock",
@@ -38047,18 +34429,18 @@ TOOL_PLEXPLAN_JOURNAL = Message(
 )
 TOOL_PLEXPLAN_READY = Message(
     "tools.plexplan.ready",
-    "Preview ready: {n} artist item would change in Plex. Apply… asks once first.",
+    "Preview ready: {n} artist would change in Plex. Apply… asks once first.",
     "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
     "keys untouched.",
-    plural="Preview ready: {n} artist items would change in Plex. Apply… asks once first.",
+    plural="Preview ready: {n} artists would change in Plex. Apply… asks once first.",
     fields={"n": "number"},
 )
 TOOL_PLEXPLAN_UNDO_TITLE = Message(
     "tools.plexplan.undo_title",
-    "Undo the repair of {n} artist item",
+    "Undo the repair of {n} artist",
     "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
     "keys untouched.",
-    plural="Undo the repair of {n} artist items",
+    plural="Undo the repair of {n} artists",
     fields={"n": "number"},
 )
 TOOL_PLEXPLAN_UNDO_SUMMARY = Message(
@@ -38077,12 +34459,6 @@ TOOL_PLEXPLAN_UNDO_VERIFY = Message(
 TOOL_PLEXPLAN_UNDO_RESTORE = Message(
     "tools.plexplan.undo_restore",
     "Put back its title, lock and agent match, and verify it.",
-    "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
-    "keys untouched.",
-)
-TOOL_PLEXPLAN_UNDO_JOURNAL = Message(
-    "tools.plexplan.undo_journal",
-    "Record the Undo in the journal.",
     "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
     "keys untouched.",
 )
@@ -38126,33 +34502,12 @@ TOOL_PLEXPLAN_MERGE = Message(
     "Merge the duplicate items into the primary item, then set its title where planned.",
     "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
 )
-TOOL_PLEXPLAN_MERGE_CHECK = Message(
-    "tools.plexplan.merge_check",
-    "Read Plex again to verify each merge, and record it in the journal.",
-    "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
-)
 TOOL_PLEXPLAN_MERGE_READY = Message(
     "tools.plexplan.merge_ready",
     "Merge planned: {n} artist.",
     "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
     plural="Merge planned: {n} artists.",
     fields={"n": "number"},
-)
-TOOL_PLEXPLAN_MERGE_SEPARATE = Message(
-    "tools.plexplan.merge_separate",
-    "A Plex artist merge is not undone by the tool: Plex restores no merged item (Split "
-    "Apart in Plex Web creates new items). The Plex artist journal keeps every merged "
-    "item's rating key, title, sort title, guid, field locks and track rating keys for a "
-    "manual reversal.",
-    "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
-)
-TOOL_PLEXPLAN_REPAIR_REVERSIBLE = Message(
-    "tools.plexplan.repair_reversible",
-    "Undo a Plex artist repair to restore the earlier title, sort title and locks. When a "
-    "repair removed an agent match, Undo matches the item to that ID again. An item whose "
-    "title changed since the repair needs review. Re-filed tracks are left where their "
-    "tags place them, with their prior album and artist rating keys in the journal.",
-    "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
 )
 TOOL_PLEXPLAN_UNCHECKED = Message(
     "tools.plexplan.unchecked",
@@ -38282,12 +34637,6 @@ TOOL_PLEXPLAN_VA_FOLDER = Message(
 TOOL_PLEXPLAN_VA_FILE = Message(
     "tools.plexplan.va_file",
     "File each batch's tracks under Various Artists through the Plex sync.",
-    "Plex album consolidation or Various Artists repair. Preserve the literal artist value "
-    "Various Artists.",
-)
-TOOL_PLEXPLAN_VA_READ = Message(
-    "tools.plexplan.va_read",
-    "Read Plex again to verify each track, and record each one in the journal.",
     "Plex album consolidation or Various Artists repair. Preserve the literal artist value "
     "Various Artists.",
 )
@@ -39100,11 +35449,6 @@ COVERS_FACTS_WRITING = Message(
 )
 
 # Tools. Credits and ID3v1 comment frames. Preserve quoted values.
-COVERS_CREDIT_LOST = Message(
-    "tools.covers.credit.lost",
-    "Credits lost",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
 COVERS_CREDIT_PEOPLE = Message(
     "tools.covers.credit.people",
     "involved people",
@@ -39303,7 +35647,7 @@ COVERS_PICKER_FILE_TIP = Message(
 )
 COVERS_PICKER_URL = Message(
     "tools.covers.picker.url",
-    "Image URL",
+    "Web address",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_URL_TIP = Message(
@@ -39516,7 +35860,7 @@ COVERS_PICKER_UNDO = Message(
 )
 COVERS_PICKER_RESTORE = Message(
     "tools.covers.picker.restore",
-    "The {n} file this cover write changed are restored from their verified backups.",
+    "The {n} file this cover write changed is restored from its verified backup.",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
     plural="The {n} files this cover write changed are restored from their verified backups.",
     fields={"n": "number"},
@@ -39685,12 +36029,12 @@ COVERS_PICKER_SIZE_TIP = Message(
 )
 COVERS_PICKER_IMAGE_URL = Message(
     "tools.covers.picker.image_url",
-    "Cover image URL",
+    "Web address of the picture",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_URL_HINT = Message(
     "tools.covers.picker.url_hint",
-    "https:// on Cover Art Archive, Apple, Deezer or Discogs image hosts",
+    "Paste the picture's web address here",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_DOWNLOADED = Message(
@@ -39705,7 +36049,7 @@ COVERS_PICKER_OPTIONAL = Message(
 )
 COVERS_PICKER_HEX = Message(
     "tools.covers.picker.hex",
-    "64 hexadecimal characters",
+    "Paste the complete picture code",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_CODE = Message(
@@ -39776,12 +36120,12 @@ COVERS_PICKER_SEARCH_TIP = Message(
 )
 COVERS_PICKER_FIND = Message(
     "tools.covers.picker.find",
-    "Find a Representative Image",
+    "Search for a picture of the song",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_FIND_SPOKEN = Message(
     "tools.covers.picker.find_spoken",
-    "Find images representative of this track's title, album or artist (online lookup)",
+    "Search for a picture of the song, album or artist",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_FIND_TIP = Message(
@@ -39874,17 +36218,17 @@ COVERS_PICKER_READ_FIRST = Message(
 )
 COVERS_PICKER_REQUEST_URL = Message(
     "tools.covers.picker.request_url",
-    "Enter the image's HTTPS URL.",
+    "Enter the picture's web address starting with HTTPS.",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_INVALID_CODE = Message(
     "tools.covers.picker.invalid_code",
-    "The cover code must be 64 hexadecimal characters.",
+    "Check the picture code. Copy the whole code from the picture you reviewed.",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_NEED_CODE = Message(
     "tools.covers.picker.need_code",
-    "Enter the image URL and its cover code for this decision.",
+    "Enter the web address and code of the picture you reviewed.",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_REQUEST_SAVED = Message(
@@ -40186,7 +36530,7 @@ COVERS_WRITE_KEPT = Message(
 )
 COVERS_WRITE_ORIGINAL = Message(
     "tools.covers.write.original",
-    "Keep the full-size Folder image",
+    "Also save the full-size picture in the folder if the songs get a smaller one",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -40194,7 +36538,7 @@ COVERS_WRITE_ORIGINAL = Message(
 )
 COVERS_WRITE_ORIGINAL_TIP = Message(
     "tools.covers.write.original_tip",
-    "When the embedded cover is scaled down, keep an exact copy in its album folder.",
+    "If the cover is made smaller, keep a full-size picture in the album folder.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -40250,7 +36594,7 @@ COVERS_WRITE_INCLUDE_TIP = Message(
 )
 COVERS_WRITE_PATH = Message(
     "tools.covers.write.path",
-    "Track path",
+    "Song",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -40258,7 +36602,7 @@ COVERS_WRITE_PATH = Message(
 )
 COVERS_WRITE_PATH_HINT = Message(
     "tools.covers.write.path_hint",
-    "Path to a scanned track",
+    "Choose a song already in Library",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -40381,14 +36725,6 @@ COVERS_WRITE_READY = Message(
     plural="Preview ready. {n} tracks will get their reviewed cover.",
     fields={"n": "number"},
 )
-COVERS_WRITE_WRITER = Message(
-    "tools.covers.write.writer",
-    "The Library writer must be ready to write covers.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
 COVERS_WRITE_NO_PAUSE = Message(
     "tools.covers.write.no_pause",
     "Nothing is paused.",
@@ -40415,14 +36751,6 @@ COVERS_WRITE_CANCELLED = Message(
     ),
     fields={"kept": "text"},
 )
-COVERS_WRITE_CONTINUE = Message(
-    "tools.covers.write.continue",
-    "The Library writer must be ready to continue writing covers.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
 COVERS_WRITE_PAUSED = Message(
     "tools.covers.write.paused",
     "Paused after writing {n} front cover. Continue starts with the next album.",
@@ -40442,14 +36770,6 @@ COVERS_WRITE_WROTE = Message(
     ),
     plural="Wrote {n} front covers.",
     fields={"n": "number"},
-)
-COVERS_WRITE_RECEIPT = Message(
-    "tools.covers.write.receipt",
-    "The Library writer changed. Open the current receipt in Activity.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
 )
 COVERS_WRITE_RESTORED_TRACKS = Message(
     "tools.covers.write.restored_tracks",
@@ -40698,383 +37018,14 @@ COVERS_WRITE_WRITING = Message(
 )
 
 # Fingerprint look-alikes and byte comparisons
-LOOK_BACK = Message(
-    "look.back",
-    "Back to Duplicates",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_BACK_HINT = Message(
-    "look.back_hint",
-    "Return to the groups of copies.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
 LOOK_TITLE = Message(
     "look.title",
     "Fingerprint look-alikes",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
-LOOK_ACTIONS = Message(
-    "look.actions",
-    "Look-alike actions",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_AUDIT = Message(
-    "look.audit",
-    "Audit",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_READ = Message(
-    "look.read",
-    "Read the current fingerprint groups.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_VERIFY = Message(
-    "look.verify",
-    "Verify selected bytes",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_VERIFY_NAME = Message(
-    "look.verify_name",
-    "Verify selected duplicate candidate bytes",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_VERIFY_HELP = Message(
-    "look.verify_help",
-    "Read and hash at most 256 current files; this cannot delete or modify media.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_AUTO = Message(
-    "look.auto",
-    "Auto deduplicate…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_AUTO_NAME = Message(
-    "look.auto_name",
-    "Preview auto deduplication of selected groups",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_AUTO_HELP = Message(
-    "look.auto_help",
-    (
-        "For every selected group, keep the highest-scored file and move all others to "
-        "recoverable storage after showing a confirmation plan. Ties use the saved duplicate "
-        "ranking and a stable file path."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_ALL = Message(
-    "look.all",
-    "Auto deduplicate all…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_ALL_NAME = Message(
-    "look.all_name",
-    "Preview auto deduplication of all current groups",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_ALL_HELP = Message(
-    "look.all_help",
-    (
-        "Build one recoverable-removal plan for every fully loaded duplicate group, keep the "
-        "highest-scored file in each group, and ask for confirmation before changing "
-        "anything."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_BLOCKED = Message(
-    "look.blocked",
-    "Why Auto deduplicate is unavailable",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_OPEN = Message(
-    "look.open",
-    "Open this workspace to analyze current fingerprints.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_INSPECT = Message(
-    "look.inspect",
-    "Select one fingerprint candidate group to verify full-file bytes on demand.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_PREVIEW = Message(
-    "look.preview",
-    "Preview removal",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_PLANNED = Message(
-    "look.planned",
-    "Planned duplicate removals",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_APPLY = Message(
-    "look.apply",
-    "Apply…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_CONFIRM = Message(
-    "look.confirm",
-    "Confirm the previewed moves to recoverable storage.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_CLEAR = Message(
-    "look.clear",
-    "Clear preview",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_FILES = Message(
-    "look.files",
-    "Files",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SAMPLES = Message(
-    "look.samples",
-    "Sample sources",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_FINGERPRINT = Message(
-    "look.fingerprint",
-    "Fingerprint",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_DURATION = Message(
-    "look.duration",
-    "Duration",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_BYTES_CHECK = Message(
-    "look.bytes_check",
-    "Byte verification",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_GROUPS = Message(
-    "look.groups",
-    "Duplicate fingerprint candidate groups",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SPLITTER = Message(
-    "look.splitter",
-    "Fingerprint groups and selected copies",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SELECTED = Message(
-    "look.selected",
-    "Selected group files",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_PLAY = Message(
-    "look.play",
-    "Play the selected file",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_PLAY_NAME = Message(
-    "look.play_name",
-    "Play the selected duplicate file",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_PLAY_HELP = Message(
-    "look.play_help",
-    (
-        "Play this file in BeatNeat's built-in player; playing another copy stops this one, "
-        "so copies are compared one at a time. Double-click a row to open it in the "
-        "registered Windows player instead."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
 LOOK_STOP = Message(
     "look.stop",
     "Stop",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_STOP_NAME = Message(
-    "look.stop_name",
-    "Stop playback",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_STOP_HINT = Message(
-    "look.stop_hint",
-    "Stop the built-in player.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_RECOVER = Message(
-    "look.recover",
-    "Move to the recovery folder…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_RECOVER_HINT = Message(
-    "look.recover_hint",
-    "Verify a recovery copy before removing the source. Undo is available in History.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_UNDO = Message(
-    "look.undo",
-    "Undo managed removal",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_UNDO_HINT = Message(
-    "look.undo_hint",
-    (
-        "Restore the last copy moved into the recovery folder this session. Open "
-        "Activity > Duplicates to restore earlier managed removal batches."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SELECT = Message(
-    "look.select",
-    (
-        "Select one group to inspect its files. Shift-click another group to select a range "
-        "for a batch action."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_HELP = Message(
-    "look.help",
-    "How to use selected group files",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_FILE = Message(
-    "look.file",
-    "File",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_PATH = Message(
-    "look.path",
-    "Path",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_TITLE_FOUND = Message(
-    "look.title_found",
-    "Identified title",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_ARTIST = Message(
-    "look.artist",
-    "Identified artist",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_ALBUM = Message(
-    "look.album",
-    "Identified album",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_CONFIDENCE = Message(
-    "look.confidence",
-    "ID confidence",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_IDENTIFICATION = Message(
-    "look.identification",
-    "Identification",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SIZE = Message(
-    "look.size",
-    "Size",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_RATE = Message(
-    "look.rate",
-    "Bitrate",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_FREQUENCY = Message(
-    "look.frequency",
-    "Sample rate",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_CHANNELS = Message(
-    "look.channels",
-    "Channels",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_KEEP = Message(
-    "look.keep",
-    "Keep guidance",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_WHY = Message(
-    "look.why",
-    "Why",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_MEMBERS = Message(
-    "look.members",
-    "Files in selected duplicate group",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SCORE = Message(
-    "look.score",
-    "Select one group file to see the keep score and every contributing factor.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_EXPLAIN = Message(
-    "look.explain",
-    "Explainable duplicate keep assistance",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_LIMITS = Message(
-    "look.limits",
-    (
-        "Scores compare technical quality and metadata completeness only. They never "
-        "authorize removal and cannot determine personal preference."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_BYTES = Message(
-    "look.bytes",
-    "Bytes",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_PATHS = Message(
-    "look.paths",
-    "Verified paths",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_IDENTICAL = Message(
-    "look.identical",
-    "Verified exact-byte duplicate groups",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_TO_LIBRARY = Message(
-    "look.to_library",
-    "Return to the selected Library track.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_TO_TOOLS = Message(
-    "look.to_tools",
-    "Return to the list of tools.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_READING = Message(
-    "look.reading",
-    "Reading the fingerprint look-alikes…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_RETRY = Message(
-    "look.retry",
-    "The fingerprint look-alikes could not be read · open them again",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_AGAIN = Message(
-    "look.again",
-    "Audit again",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_BATCH = Message(
-    "look.batch",
-    (
-        "Select one duplicate group above to inspect its files. Shift-click another group to "
-        "compare and recycle lower-scored copies in one confirmed batch."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_UNCHECKED = Message(
-    "look.unchecked",
-    "Not verified · select this group to compare full-file bytes",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SAFE = Message(
-    "look.safe",
-    "Auto deduplicate is unavailable in Safe Mode.",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
 LOOK_REMOVING = Message(
@@ -41087,34 +37038,6 @@ LOOK_AUTO_WAIT = Message(
     "Available when Full Auto finishes.",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
-LOOK_FULL = Message(
-    "look.full",
-    "Open the full list of look-alikes to remove across all groups.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_FIRST = Message(
-    "look.first",
-    "Compare look-alikes to find groups first.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_ALL_PREVIEW = Message(
-    "look.all_preview",
-    "Preview a recoverable removal across all current groups.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_ONE = Message(
-    "look.one",
-    (
-        "Select exactly one duplicate group to inspect every file, compare quality and keep "
-        "scores, play a file, or move one copy to recoverable storage."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_UNRESOLVED = Message(
-    "look.unresolved",
-    "Unresolved",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
 LOOK_UNIDENTIFIED = Message(
     "look.unidentified",
     "Not identified",
@@ -41123,49 +37046,6 @@ LOOK_UNIDENTIFIED = Message(
 LOOK_UNKNOWN = Message(
     "look.unknown",
     "Unknown",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_UNVERIFIED = Message(
-    "look.unverified",
-    "Not verified",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_NO_REASON = Message(
-    "look.no_reason",
-    "No keep-assistance explanation is available.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_MOVING = Message(
-    "look.moving",
-    "Moving to recoverable storage…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_BIN = Message(
-    "look.bin",
-    "Move to the Recycle Bin…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_BIN_HELP = Message(
-    "look.bin_help",
-    (
-        "Revalidate and move one explicitly selected duplicate candidate to the Windows "
-        "Recycle Bin after confirmation. Permanent deletion is never used."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_CHOOSE_PLAY = Message(
-    "look.choose_play",
-    "Select one expanded group file to play.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_CHOOSE_VERIFY = Message(
-    "look.choose_verify",
-    "Select one fingerprint candidate group to verify.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_UNAVAILABLE = Message(
-    "look.unavailable",
-    "Selected duplicate evidence is unavailable.",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
 LOOK_CANCEL = Message(
@@ -41183,16 +37063,6 @@ LOOK_CANCEL_HINT = Message(
     "End after the current bounded read chunk.",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
-LOOK_VERIFYING = Message(
-    "look.verifying",
-    "Verifying selected full-file bytes…",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_CHANGED = Message(
-    "look.changed",
-    "Exact-byte result discarded because the candidate-group selection changed.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
 LOOK_STALE = Message(
     "look.stale",
     "Stale · file changed; refresh required",
@@ -41208,47 +37078,9 @@ LOOK_EXCLUDED = Message(
     "Left out · a video track, or its tracks could not be read",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
-LOOK_DIFFERENT = Message(
-    "look.different",
-    "Hashed · not byte-identical within this group",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
 LOOK_FAILED = Message(
     "look.failed",
     "Exact-byte verification failed safely.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SAFETY = Message(
-    "look.safety",
-    (
-        "Verify bytes or play a copy to compare the fingerprint matches. Confirmed moves go "
-        "to the BeatNeat recovery folder. Open Activity > Duplicates to find each removal "
-        "batch and its restore options."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_SAFETY_BIN = Message(
-    "look.safety_bin",
-    (
-        "Verify bytes or play a copy to compare the fingerprint matches. Confirmed moves go "
-        "to the Windows Recycle Bin, or to the BeatNeat recovery folder for network files. "
-        "Open Activity > Duplicates to find each removal batch and its restore options."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-)
-LOOK_GROUPS_FOUND = Message(
-    "look.groups_found",
-    "{n} candidate group{limit} · identical fingerprint evidence is not proof of byte identity.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-    plural=(
-        "{n} candidate groups{limit} · identical fingerprint evidence is not proof of byte "
-        "identity."
-    ),
-    fields={"n": "number", "limit": "text"},
-)
-LOOK_LIMIT = Message(
-    "look.limit",
-    " · showing first 100",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
 LOOK_EXACT = Message(
@@ -41256,47 +37088,6 @@ LOOK_EXACT = Message(
     "Exact byte match · SHA-256 {digest}…",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
     fields={"digest": "text"},
-)
-LOOK_SELECTED_GROUPS = Message(
-    "look.selected_groups",
-    (
-        "{count} groups selected. Use a batch action above; the file inspector opens when "
-        "exactly one group is selected."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-    fields={"count": "number"},
-)
-LOOK_SHOW_FILES = Message(
-    "look.show_files",
-    (
-        "Showing {count} files in the selected group. Select one file below to play it, "
-        "review its score, or move that copy to recoverable storage."
-    ),
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-    fields={"count": "number"},
-)
-LOOK_RECOMMEND = Message(
-    "look.recommend",
-    "Recommended keep · {score}/100",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-    fields={"score": "text"},
-)
-LOOK_TIE = Message(
-    "look.tie",
-    "Tied best · {score}/100",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-    fields={"score": "text"},
-)
-LOOK_OTHER = Message(
-    "look.other",
-    "Alternative · {score}/100 · rank {rank}",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
-    fields={"score": "text", "rank": "text"},
-)
-LOOK_LISTEN = Message(
-    "look.listen",
-    "Advisory only. Listen before deciding.",
-    "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
 
 
@@ -41598,11 +37389,6 @@ FOLDER_ART_PREVIEW_FIRST = Message(
     "Preview the approved folder covers before writing.",
     "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
 )
-FOLDER_ART_WRITER = Message(
-    "tools.covers.folder.writer",
-    "The Library writer must be ready to write covers.",
-    "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-)
 FOLDER_ART_SO_FAR = Message(
     "tools.covers.folder.so_far",
     " Written so far: {n} cover. ",
@@ -41634,13 +37420,6 @@ FOLDER_ART_RESTORED = Message(
     "Restored {n} image.",
     "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
     plural="Restored {n} images.",
-    fields={"n": "number"},
-)
-FOLDER_ART_BLOCKED = Message(
-    "tools.covers.folder.blocked",
-    "{n} image blocked.",
-    "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-    plural="{n} images blocked.",
     fields={"n": "number"},
 )
 FOLDER_ART_RESTORED_TRACKS = Message(
@@ -42028,158 +37807,6 @@ FOLDER_ART_WAIT_READ = Message(
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
 
-# Fingerprint comparison results and recoverable moves
-LOOK_PLAN_CONFIRM = Message(
-    "look.plan.confirm",
-    "Confirm Auto Deduplicate",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_CONTINUE = Message(
-    "look.plan.continue",
-    (
-        "Continue Auto Deduplicate: {groups} not started when it paused. Check them before "
-        "you confirm."
-    ),
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"groups": "text"},
-)
-LOOK_PLAN_GROUPS = Message(
-    "look.plan.groups",
-    "{n} group",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    plural="{n} groups",
-    fields={"n": "number"},
-)
-LOOK_PLAN_COPIES = Message(
-    "look.plan.copies",
-    "{n} duplicate copy",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    plural="{n} duplicate copies",
-    fields={"n": "number"},
-)
-LOOK_PLAN_MOVE_SUMMARY = Message(
-    "look.plan.move_summary",
-    "Move {copies} from {groups} to recoverable storage.",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"copies": "text", "groups": "text"},
-)
-LOOK_PLAN_HELD = Message(
-    "look.plan.held",
-    "{n} copy stays for you to decide: nothing measured shows that the kept copy is the "
-    "better one. Compare copies shows why.",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    plural="{n} copies stay for you to decide: nothing measured shows that the kept copy is the "
-    "better one. Compare copies shows why.",
-    fields={"n": "number"},
-)
-LOOK_PLAN_TIED = Message(
-    "look.plan.tied",
-    " · highest score tied; duplicate ranking applied",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_KEPT = Message(
-    "look.plan.kept",
-    "Group {number}: KEEP {path} (score {score}){choice}",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"number": "number", "path": "text", "score": "text", "choice": "text"},
-)
-LOOK_PLAN_MOVED = Message(
-    "look.plan.moved",
-    "MOVE {path} → {destination}",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"path": "text", "destination": "text"},
-)
-LOOK_PLAN_FOLDER = Message(
-    "look.plan.folder",
-    "Recovery folder",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_WINDOWS = Message(
-    "look.plan.windows",
-    "Windows Recycle Bin",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_INSTRUCTIONS = Message(
-    "look.plan.instructions",
-    (
-        "Undo managed recovery batches from History. Restore any Recycle Bin files in "
-        "Windows. Each group keeps its highest-scored copy. The preview marks groups whose "
-        "tied scores were resolved by the saved duplicate ranking and path."
-    ),
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_ONE = Message(
-    "look.plan.one",
-    "Move duplicate candidate to recoverable storage",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_MANAGED = Message(
-    "look.plan.managed",
-    "Move this file to a verified recovery folder inside your configured backup directory.",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_RECYCLE = Message(
-    "look.plan.recycle",
-    "Move this file to the Windows Recycle Bin.",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_EVIDENCE = Message(
-    "look.plan.evidence",
-    "Byte evidence: {verification}",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"verification": "text"},
-)
-LOOK_PLAN_ADVICE = Message(
-    "look.plan.advice",
-    "Keep assistance: {guidance}",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"guidance": "text"},
-)
-LOOK_PLAN_VERIFIED = Message(
-    "look.plan.verified",
-    "The recovery copy is verified before removal. Undo it from History.",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_RESTORE = Message(
-    "look.plan.restore",
-    "Restore this file using the Windows Recycle Bin.",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_NO_ADVICE = Message(
-    "look.plan.no_advice",
-    "No keep guidance available",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-)
-LOOK_PLAN_STOP = Message(
-    "look.plan.stop",
-    "Exact-byte verification cancelled after {n} file.",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    plural="Exact-byte verification cancelled after {n} files.",
-    fields={"n": "number"},
-)
-LOOK_PLAN_NONE = Message(
-    "look.plan.none",
-    (
-        "No byte-identical files found · {done} of {total} current files hashed. This remains "
-        "an acoustic duplicate candidate group, not an exact-copy group."
-    ),
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"done": "number", "total": "number"},
-)
-LOOK_PLAN_MATCHES = Message(
-    "look.plan.matches",
-    "{n} exact-byte group · {done} of {total} current files hashed",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    plural="{n} exact-byte groups · {done} of {total} current files hashed",
-    fields={"n": "number", "done": "number", "total": "number"},
-)
-LOOK_PLAN_EXCEPTIONS = Message(
-    "look.plan.exceptions",
-    " · {stale} stale, {unavailable} unavailable",
-    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    fields={"stale": "text", "unavailable": "text"},
-)
-
 # MusicBrainz checks for matched tracks
 RECHECK_EVERY_MATCH = Message(
     "recheck.every_match",
@@ -42246,11 +37873,6 @@ RECHECK_MUSICBRAINZ_UNAVAILABLE = Message(
     "MusicBrainz is not answering, so the check paused. Continue when it answers again.",
     "Read-only MusicBrainz check. Changes become proposals for the user to review.",
 )
-RECHECK_WRITER_UNAVAILABLE = Message(
-    "recheck.writer_unavailable",
-    "The check paused because the Library's writer changed. Continue goes on with the tracks left.",
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
 RECHECK_MATCHES = Message(
     "recheck.matches",
     "matches",
@@ -42308,16 +37930,6 @@ RECHECK_READING = Message(
 RECHECK_PROGRESS = Message(
     "recheck.progress",
     "MusicBrainz check progress",
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
-RECHECK_STATUS = Message(
-    "recheck.status",
-    "MusicBrainz check status",
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
-RECHECK_START = Message(
-    "recheck.start",
-    "Check matched tracks",
     "Read-only MusicBrainz check. Changes become proposals for the user to review.",
 )
 RECHECK_PAUSE = Message(
@@ -43622,11 +39234,6 @@ ANALYTICS_LABEL_ANSWERS = Message(
     "Answers",
     "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
 )
-ANALYTICS_LABEL_GROUPS_NUMBER = Message(
-    "analytics.label.groups_number",
-    "Groups",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
 ANALYTICS_LABEL_COPIES_NUMBER = Message(
     "analytics.label.copies_number",
     "Copies",
@@ -43670,11 +39277,6 @@ ANALYTICS_LABEL_BYTES = Message(
 ANALYTICS_LABEL_SECONDS = Message(
     "analytics.label.seconds",
     "Seconds",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
-ANALYTICS_LABEL_VALUE = Message(
-    "analytics.label.value",
-    "Value",
     "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
 )
 ANALYTICS_LABEL_DATE = Message(
@@ -43873,16 +39475,6 @@ ANALYTICS_NOTE_SCANNED = Message(
     "When BeatNeat first scanned each track (not when it joined your library).",
     "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
 )
-ANALYTICS_NOTE_DAY = Message(
-    "analytics.note.day",
-    "One point a day, from the statistics snapshots.",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
-ANALYTICS_NOTE_MONTHS = Message(
-    "analytics.note.months",
-    "The last 12 months, from the transaction journals.",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
 ANALYTICS_NOTE_WEEKS = Message(
     "analytics.note.weeks",
     "The last 12 weeks, Monday to Sunday.",
@@ -43893,11 +39485,6 @@ ANALYTICS_NOTE_MOVES = Message(
     "Applies that moved or renamed a file, and file renames.",
     "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
 )
-ANALYTICS_NOTE_REMOVED_SIZE = Message(
-    "analytics.note.removed_size",
-    "From the removals whose receipt recorded the file's size.",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
 ANALYTICS_NOTE_REMOVED = Message(
     "analytics.note.removed",
     "Duplicate copies and Library removals.",
@@ -43906,17 +39493,6 @@ ANALYTICS_NOTE_REMOVED = Message(
 ANALYTICS_NOTE_PLEX = Message(
     "analytics.note.plex",
     "The last 12 months of Plex syncs BeatNeat started.",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
-ANALYTICS_NOTE_PLEX_REPAIRS = Message(
-    "analytics.note.plex_repairs",
-    "Repairs BeatNeat made in Plex, from their journals.",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
-ANALYTICS_NOTE_PLEX_REPORT = Message(
-    "analytics.note.plex_report",
-    "The desktop has no list of these repairs yet; automation clients read them with the "
-    "plex journal operations.",
     "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
 )
 ANALYTICS_NOTE_DECODE = Message(
@@ -43974,12 +39550,6 @@ ANALYTICS_NOTE_EXPIRE = Message(
 ANALYTICS_NOTE_FRESH = Message(
     "analytics.note.fresh",
     "Answers without an expiry date count as fresh.",
-    "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
-)
-ANALYTICS_NOTE_HISTORY = Message(
-    "analytics.note.history",
-    "Not enough history yet. BeatNeat keeps a statistics snapshot each day, so this "
-    "chart fills in as the days pass.",
     "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
 )
 ANALYTICS_NOTE_EMPTY_MONTHS = Message(
@@ -45032,7 +40602,8 @@ GENRE_VERIFY = Message(
 )
 GENRE_SYNC = Message(
     "tools.genres.sync",
-    "Synchronize each batch with {provider} and record it in Activity.",
+    "If {provider} is enabled, wait for it to update after each batch. "
+    "Record the result in Activity.",
     "Genre repair confirmation. Only the separate confirmed action writes files.",
     fields={"provider": "text"},
 )
@@ -45903,16 +41474,6 @@ TOOL_META_EXPORTED = Message(
 )
 
 # Failed Apply. A restored approval is permission to write later. No file is written by this tool.
-TOOL_META_GIVE_INTRO = Message(
-    "tools.metadata.give_intro",
-    "In earlier versions, a Bulk Apply that stopped part-way put every file it had "
-    "written back from its verified backup, but left the files' approvals marked as "
-    "used: Review showed them as applied and no longer offered them to write. This "
-    "tool finds those files from the journal and gives their approvals back, in the "
-    "database only. No file is written; Undo marks them as used again.",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-)
 TOOL_META_APPROVED_VALUE = Message(
     "tools.metadata.approved_value",
     "What was approved",
@@ -46001,22 +41562,9 @@ TOOL_META_READY = Message(
     "written by this tool.",
     fields={"value": "text"},
 )
-TOOL_META_GIVE_CHECK = Message(
-    "tools.metadata.give_check",
-    "Read each file again and check it still holds its bytes from before the write, "
-    "and that nothing newer was decided about it.",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-)
 TOOL_META_GIVE_SELECT = Message(
     "tools.metadata.give_select",
     "Select its approved proposal again and give the file its approved state.",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-)
-TOOL_META_GIVE_RECORD = Message(
-    "tools.metadata.give_record",
-    "Record what each file's record held in the journal, so Undo can put it back.",
     "Failed Apply. A restored approval is permission to write later. No file is "
     "written by this tool.",
 )
@@ -46089,12 +41637,6 @@ TOOL_META_GIVE_UNDO_CHECK = Message(
     "Failed Apply. A restored approval is permission to write later. No file is "
     "written by this tool.",
 )
-TOOL_META_GIVE_UNDO_PUT = Message(
-    "tools.metadata.give_undo_put",
-    "Put back what the journal kept for each record.",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-)
 
 # Journal reasons for excluding an approval. Display only an exact match. Keep evidence intact.
 TOOL_META_REASON_NEWER_DECISION = Message(
@@ -46106,12 +41648,6 @@ TOOL_META_REASON_UNDONE_ON_REQUEST = Message(
     "tools.metadata.reason_undone_on_request",
     "Its write was undone on request with Undo, not put back by a failed Apply. "
     "Approve it again in Review if you still want it.",
-    "Journal reasons for excluding an approval. Display only an exact match. Keep evidence intact.",
-)
-TOOL_META_REASON_BATCH_UNFINISHED = Message(
-    "tools.metadata.reason_batch_unfinished",
-    "The Bulk Apply that wrote it still needs transaction recovery. Use Check and "
-    "resolve in Activity first.",
     "Journal reasons for excluding an approval. Display only an exact match. Keep evidence intact.",
 )
 TOOL_META_REASON_KEPT_BY_CHECKPOINT = Message(
@@ -46143,19 +41679,6 @@ TOOL_META_REASON_CANDIDATE_GONE = Message(
 TOOL_META_REASON_RESEARCH_GONE = Message(
     "tools.metadata.reason_research_gone",
     "The research its approval came from is no longer stored.",
-    "Journal reasons for excluding an approval. Display only an exact match. Keep evidence intact.",
-)
-TOOL_META_REASON_EVIDENCE_MISSING = Message(
-    "tools.metadata.reason_evidence_missing",
-    "The journal does not hold the exact file this approval was confirmed and written "
-    "for (its full SHA-256), so nothing proves that the file is unchanged. Approve it "
-    "again in Review.",
-    "Journal reasons for excluding an approval. Display only an exact match. Keep evidence intact.",
-)
-TOOL_META_REASON_REPAIR_UNPROVED = Message(
-    "tools.metadata.reason_repair_unproved",
-    "A repair of the file was undone too, and the journal does not prove that this "
-    "Apply ran it and undid it. Approve it again in Review.",
     "Journal reasons for excluding an approval. Display only an exact match. Keep evidence intact.",
 )
 TOOL_META_REASON_FINGERPRINT_UNRESTORABLE = Message(
@@ -46208,17 +41731,6 @@ TOOL_META_REASON_RECORD_GONE = Message(
 
 # Compare with backup copies. The audit reads only. Restoration uses managed recovery, never the
 # mirror.
-TOOL_META_BACKUP_INTRO = Message(
-    "tools.metadata.backup_intro",
-    "Looks for every audio file of your backup copies (the mirror folders in "
-    "Settings) in the Library and says what happened to each one that is missing, "
-    "changed or empty: removed by the app, a poorer duplicate, gone before the first "
-    "scan, or unexpected. The comparison only reads. A file that managed recovery still "
-    "holds can be restored after a preview; a restore has no Undo of its own (the file is a "
-    "Library file again).",
-    "Compare with backup copies. The audit reads only. Restoration uses managed "
-    "recovery, never the mirror.",
-)
 TOOL_META_HAPPENED = Message(
     "tools.metadata.happened",
     "What happened",
@@ -46280,12 +41792,6 @@ TOOL_META_MANIFEST_TIP = Message(
     "Compare with backup copies. The audit reads only. Restoration uses managed "
     "recovery, never the mirror.",
 )
-TOOL_META_RECOVERY_PRESENT = Message(
-    "tools.metadata.recovery_present",
-    "In managed recovery",
-    "Compare with backup copies. The audit reads only. Restoration uses managed "
-    "recovery, never the mirror.",
-)
 TOOL_META_RECOVERY_CHANGED = Message(
     "tools.metadata.recovery_changed",
     "Recovery copy changed",
@@ -46335,27 +41841,6 @@ TOOL_META_KEPT_PATH = Message(
     "Compare with backup copies. The audit reads only. Restoration uses managed "
     "recovery, never the mirror.",
     fields={"path": "text"},
-)
-TOOL_META_BACKUP_HEAD = Message(
-    "tools.metadata.backup_head",
-    "{n} file missing, changed or empty, {restorable} restorable",
-    "Compare with backup copies. The audit reads only. Restoration uses managed "
-    "recovery, never the mirror.",
-    plural="{n} files missing, changed or empty, {restorable} restorable",
-    fields={"n": "number", "restorable": "number"},
-)
-TOOL_META_BACKUP_EMPTY = Message(
-    "tools.metadata.backup_empty",
-    "Nothing is missing from the Library",
-    "Compare with backup copies. The audit reads only. Restoration uses managed "
-    "recovery, never the mirror.",
-)
-TOOL_META_BACKUP_READ = Message(
-    "tools.metadata.backup_read",
-    "{listed} backup files compared, {unchanged} unchanged",
-    "Compare with backup copies. The audit reads only. Restoration uses managed "
-    "recovery, never the mirror.",
-    fields={"listed": "number", "unchanged": "number"},
 )
 
 # Display only complete built-in backup findings. Keep free-form evidence unchanged.
@@ -46450,18 +41935,6 @@ TOOL_META_RESTORE_TITLE = Message(
     plural="Restore {n} files",
     fields={"n": "number"},
 )
-TOOL_META_RESTORE_SUMMARY = Message(
-    "tools.metadata.restore_summary",
-    "Each of {n} file comes back from managed recovery to the path it was removed "
-    "from, verified against its removal's record and never over another file.",
-    "Managed recovery preview. Verify the record, never replace an existing file, "
-    "include companions.",
-    plural=(
-        "Each of {n} files comes back from managed recovery to the path it was removed "
-        "from, verified against its removal's record and never over another file."
-    ),
-    fields={"n": "number"},
-)
 TOOL_META_RESTORE_MORE = Message(
     "tools.metadata.restore_more",
     "{n} file of the same albums come back with them (Recovery: restore whole albums).",
@@ -46488,11 +41961,15 @@ TOOL_META_RESTORE_CARRIES = Message(
     "Managed recovery preview. Verify the record, never replace an existing file, "
     "include companions.",
 )
-TOOL_META_RESTORE_NO_UNDO = Message(
-    "tools.metadata.restore_no_undo",
-    "A restore has no Undo of its own: the restored files are Library files again.",
-    "Compare with backup copies (0.9.8): the restore confirmation says in view that there is no "
-    "Undo step. A restored file can be removed again like any Library file.",
+TOOL_META_UNDO_RESTORE = Message(
+    "tools.metadata.undo_restore",
+    "Undo restore",
+    "Compare with backup copies (0.9.10): Undo of a restore. Keep the scope and what stays exact.",
+)
+TOOL_META_UNDO_LATEST = Message(
+    "tools.metadata.undo_latest",
+    "Undo the latest restore…",
+    "Compare with backup copies (0.9.10): Undo of a restore. Keep the scope and what stays exact.",
 )
 TOOL_META_RESTORE_SCAN = Message(
     "tools.metadata.restore_scan",
@@ -46529,12 +42006,6 @@ TOOL_META_RESTORE_REFUSED = Message(
     "include companions.",
     fields={"n": "number"},
 )
-TOOL_META_RESTORE_FAILED = Message(
-    "tools.metadata.restore_failed",
-    "not restored",
-    "Managed recovery preview. Verify the record, never replace an existing file, "
-    "include companions.",
-)
 
 # Files that changed by themselves
 CHANGED_TITLE = Message(
@@ -46546,19 +42017,6 @@ CHANGED_TITLE = Message(
 CHANGED_DESCRIPTION = Message(
     "changed_files.description",
     "Find changes even when the size and date stayed the same. Read only.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_ABOUT = Message(
-    "changed_files.about",
-    "Check whether the contents changed even when the size and date stayed the same. "
-    "Your music files stay untouched.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_FOLDER = Message(
-    "changed_files.folder",
-    "Folder",
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
@@ -46592,12 +42050,6 @@ CHANGED_LIMIT = Message(
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
-CHANGED_UNLIMITED = Message(
-    "changed_files.unlimited",
-    "No time limit",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
 CHANGED_SPEED_TIP = Message(
     "changed_files.speed_tip",
     "Gentle leaves more time for other work. The estimate updates as files are read.",
@@ -46609,13 +42061,6 @@ CHANGED_LIMIT_TIP = Message(
     "Choose hours for this session. Continue starts another session at the first unfinished file.",
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
-)
-CHANGED_COVERAGE = Message(
-    "changed_files.coverage",
-    "Can compare: {files}.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    fields={"files": "text"},
 )
 CHANGED_FILES = Message(
     "changed_files.files",
@@ -46637,44 +42082,9 @@ CHANGED_PRIOR = Message(
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
-CHANGED_REMEMBER = Message(
-    "changed_files.remember",
-    "Remember these files",
-    "Remember only the local record. Agreement to use a later save changes no music.",
-)
-CHANGED_REMEMBER_TIP = Message(
-    "changed_files.remember_tip",
-    "Compare files with an earlier record and remember the rest for next time. "
-    "Earlier records stay in place.",
-    "Remember only the local record. Agreement to use a later save changes no music.",
-)
-CHANGED_COMPARE = Message(
-    "changed_files.compare",
-    "Compare files",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_COMPARE_TIP = Message(
-    "changed_files.compare_tip",
-    "Read each file again and list files without an earlier record separately.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
 CHANGED_RESULT = Message(
     "changed_files.result",
     "Result",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_SOURCE = Message(
-    "changed_files.source",
-    "Earlier record",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_DATE = Message(
-    "changed_files.date",
-    "Recorded on",
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
@@ -46684,17 +42094,6 @@ CHANGED_CHECKED = Message(
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
     fields={"when": "text"},
-)
-CHANGED_BACKUP = Message(
-    "changed_files.backup",
-    "Compare with a backup copy of this file before you replace anything.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_ACCEPT = Message(
-    "changed_files.accept",
-    "Remember this save…",
-    "Remember only the local record. Agreement to use a later save changes no music.",
 )
 CHANGED_ACCEPT_QUESTION = Message(
     "changed_files.accept_question",
@@ -46718,12 +42117,6 @@ CHANGED_ADD_FOLDER = Message(
     "changed_files.add_folder",
     "Add your music folder first.",
     "First step in Files that changed by themselves for an empty library.",
-)
-CHANGED_EMPTY = Message(
-    "changed_files.empty",
-    "No results for this selection.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
 )
 CHANGED_WAITING = Message(
     "changed_files.waiting",
@@ -46888,22 +42281,6 @@ CHANGED_FIRST = Message(
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
-CHANGED_WHOLE_COUNT = Message(
-    "changed_files.whole_count",
-    "{n} whole file",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    plural="{n} whole files",
-    fields={"n": "number"},
-)
-CHANGED_SOUND_COUNT = Message(
-    "changed_files.sound_count",
-    "{n} by its sound only",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    plural="{n} by their sound only",
-    fields={"n": "number"},
-)
 CHANGED_THIS_PAGE = Message(
     "changed_files.this_page",
     "This page",
@@ -46915,41 +42292,6 @@ CHANGED_ALBUM = Message(
     "Album folder",
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
-)
-CHANGED_NEEDS_LOOK = Message(
-    "changed_files.needs_look",
-    "Needs a look ({count})",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    fields={"count": "number"},
-)
-CHANGED_SAVED_SINCE = Message(
-    "changed_files.saved_since",
-    "Saved since then ({count})",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    fields={"count": "number"},
-)
-CHANGED_UNCHANGED = Message(
-    "changed_files.unchanged",
-    "Unchanged ({count})",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    fields={"count": "number"},
-)
-CHANGED_COULD_NOT_READ = Message(
-    "changed_files.could_not_read",
-    "Could not be read ({count})",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    fields={"count": "number"},
-)
-CHANGED_EVERYTHING = Message(
-    "changed_files.everything",
-    "Everything ({count})",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    fields={"count": "number"},
 )
 CHANGED_CHANGED_COUNT = Message(
     "changed_files.changed_count",
@@ -46977,12 +42319,6 @@ CHANGED_UNCHANGED_COUNT = Message(
 CHANGED_NONE = Message(
     "changed_files.none",
     "No file changed by itself.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_PARTIAL = Message(
-    "changed_files.partial",
-    "Some files could not be compared.",
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
@@ -47056,19 +42392,6 @@ CHANGED_REMEMBERED_COUNT = Message(
     "never changes music.",
     plural="Remembered {n} files for next time.",
     fields={"n": "number"},
-)
-CHANGED_NOT_REMEMBERED = Message(
-    "changed_files.not_remembered",
-    "Not remembered yet: {files}.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-    fields={"files": "text"},
-)
-CHANGED_WHY_DISABLED = Message(
-    "changed_files.why_disabled",
-    "BeatNeat needs an earlier record to compare. Choose Remember these files first.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
 )
 CHANGED_COMPARED = Message(
     "changed_files.compared",
@@ -47176,22 +42499,10 @@ CHANGED_USE_FILTER = Message(
     plural="Use the present versions of {n} saved files from this filter?",
     fields={"n": "number"},
 )
-CHANGED_NO_UNDO = Message(
-    "changed_files.no_undo",
-    "There is no Undo: the earlier record is replaced. Your music stays untouched.",
-    "Files that changed by themselves. Said in each question before a saved record is "
-    "replaced; that has no Undo.",
-)
 CHANGED_USE_FILTER_DETAIL = Message(
     "changed_files.use_filter_detail",
     "BeatNeat will read each file again. Files that need a look keep their earlier "
     "records. Your music stays untouched.",
-    "Files that changed by themselves. A record describes earlier bytes. This check "
-    "never changes music.",
-)
-CHANGED_USE_SELECTED = Message(
-    "changed_files.use_selected",
-    "Use selected files from now on…",
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
@@ -47240,89 +42551,9 @@ CHANGED_RETRIED = Message(
 )
 
 # Check files again
-INTEGRITY_RECHECK_JOB = Message(
-    "integrity_recheck.job",
-    "Checking files again",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_ABOUT = Message(
-    "integrity_recheck.about",
-    "An older version of the integrity audit checked these files. Today's audit judges "
-    "some files differently (for example MPEG Layer II audio under an .mp3 name, or an "
-    "M4A whose container still counts a removed video track), so their saved verdicts "
-    "are not trusted until they are checked again. Checking reads each file and saves "
-    "today's verdict; nothing in the files changes.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_READING = Message(
-    "integrity_recheck.reading",
-    "Reading how many files were checked by an older version…",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_CURRENT = Message(
-    "integrity_recheck.current",
-    "Every checked file was checked by today's integrity audit.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_OUTDATED = Message(
-    "integrity_recheck.outdated",
-    "{n} file was checked by an older version of the integrity audit",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    plural="{n} files were checked by an older version of the integrity audit",
-    fields={"n": "number"},
-)
-INTEGRITY_RECHECK_CHECKED = Message(
-    "integrity_recheck.checked",
-    "Checked {n} file again; its verdict is current.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    plural="Checked {n} files again; their verdicts are current.",
-    fields={"n": "number"},
-)
-INTEGRITY_RECHECK_LATER = Message(
-    "integrity_recheck.later",
-    "{n} changed since the last scan and is checked after the next scan.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    plural="{n} changed since the last scan and are checked after the next scan.",
-    fields={"n": "number"},
-)
-INTEGRITY_RECHECK_UNREACHABLE = Message(
-    "integrity_recheck.unreachable",
-    "{n} could not be reached and waits for the next check.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    plural="{n} could not be reached and wait for the next check.",
-    fields={"n": "number"},
-)
 INTEGRITY_RECHECK_UNCHANGED = Message(
     "integrity_recheck.unchanged",
     " No file changed.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_PROGRESS = Message(
-    "integrity_recheck.progress",
-    "Check files again progress",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_STATUS = Message(
-    "integrity_recheck.status",
-    "Check files again status",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_START_TIP = Message(
-    "integrity_recheck.start_tip",
-    "Audit again the files an older version of the integrity audit checked; nothing in "
-    "them changes. While a check is paused it asks: Continue from where it paused, or "
-    "Start over.",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
 )
@@ -47333,45 +42564,12 @@ INTEGRITY_RECHECK_PAUSE_TIP = Message(
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
 )
-INTEGRITY_RECHECK_CANCEL = Message(
-    "integrity_recheck.cancel",
-    "Cancel: checking files again",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
 INTEGRITY_RECHECK_CANCEL_TIP = Message(
     "integrity_recheck.cancel_tip",
     "End the check and forget its place; it asks first. The verdicts saved so far stay "
     "current, and a new start checks the rest.",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_CLOSE_TIP = Message(
-    "integrity_recheck.close_tip",
-    "Hide this window; a running check goes on.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_CHECKING = Message(
-    "integrity_recheck.checking",
-    "Checking…",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_REMAINING = Message(
-    "integrity_recheck.remaining",
-    "Check the remaining {n}",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    plural="Check the remaining {n}",
-    fields={"n": "number"},
-)
-INTEGRITY_RECHECK_ERROR = Message(
-    "integrity_recheck.error",
-    "The count could not be read: {error}",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    fields={"error": "text"},
 )
 INTEGRITY_RECHECK_WAIT = Message(
     "integrity_recheck.wait",
@@ -47382,12 +42580,6 @@ INTEGRITY_RECHECK_WAIT = Message(
 INTEGRITY_RECHECK_CHOOSING = Message(
     "integrity_recheck.choosing",
     "Choosing the files to check…",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_RESUME = Message(
-    "integrity_recheck.resume",
-    "Checking again…",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
 )
@@ -47415,30 +42607,6 @@ INTEGRITY_RECHECK_PAUSED = Message(
     "Paused. Continue checks the rest; the verdicts saved so far are kept.",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
-)
-INTEGRITY_RECHECK_CANCELLED = Message(
-    "integrity_recheck.cancelled",
-    "Cancelled after {n} file; its verdict is current, and starting again checks the rest. No "
-    "file changed.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    plural="Cancelled after {n} files; their verdicts are current, and starting again checks "
-    "the rest. No file changed.",
-    fields={"n": "number"},
-)
-INTEGRITY_RECHECK_BEGIN = Message(
-    "integrity_recheck.begin",
-    "Checking {total} file(s) again with today's integrity audit.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    fields={"total": "number"},
-)
-INTEGRITY_RECHECK_DONE = Message(
-    "integrity_recheck.done",
-    "Checked {done} of {total} files.",
-    "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
-    "Cancelling forgets the position.",
-    fields={"done": "number", "total": "number"},
 )
 INTEGRITY_RECHECK_WRITING = Message(
     "integrity_recheck.writing",
@@ -47581,12 +42749,6 @@ DECODE_REPLACE_TIP = Message(
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
-DECODE_WRITER_CHANGED = Message(
-    "decode.writer_changed",
-    "The database writer changed. Reopen Full decode check.",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
 DECODE_READ_FAILED = Message(
     "decode.read_failed",
     "The results could not be read: {message}",
@@ -47603,12 +42765,6 @@ DECODE_WAIT = Message(
 DECODE_PAUSED_FIRST = Message(
     "decode.paused_first",
     "Continue or cancel the paused decode check first.",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_NEW_CHECK = Message(
-    "decode.new_check",
-    "The database writer changed. Start a new check.",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -48141,155 +43297,13 @@ EFFECT_SCOPE = Message(
     "Changes Kodi's library",
     "Tools. A library change leaves music files alone. Keep product names and values.",
 )
-EFFECT_CHECK = Message(
-    "effect.check",
-    "Check the folders and songs again and save the ratings and plays in the journal.",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-)
 EFFECT_FILES = Message(
     "effect.files",
     "music files",
     "Tools. A library change leaves music files alone. Keep product names and values.",
 )
-EFFECT_LOST = Message(
-    "effect.lost",
-    "Kodi can't put removed songs back.",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-)
 
 # Recovery notices and Tools selection guidance
-RECOVER_UNAVAILABLE = Message(
-    "recover.unavailable",
-    "Undo unavailable",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_NONE = Message(
-    "recover.none",
-    "No managed duplicate removal is available to Undo.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_TITLE = Message(
-    "recover.title",
-    "Undo managed duplicate removal",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_QUESTION = Message(
-    "recover.question",
-    "Restore this exact verified file?",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_CANCEL = Message(
-    "recover.cancel",
-    "Restore cancelled",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_RETAINED = Message(
-    "recover.retained",
-    "Restore cancelled - recovery copy retained",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_STOP = Message(
-    "recover.stop",
-    "Recoverable removal cancelled",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_INTACT = Message(
-    "recover.intact",
-    "Recoverable removal cancelled · file unchanged",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_RESTORED = Message(
-    "recover.restored",
-    "Restored 1 duplicate copy.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_RETURNED = Message(
-    "recover.returned",
-    "{name} is back from the recovery folder.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    fields={"name": "text"},
-)
-RECOVER_REMOVED = Message(
-    "recover.removed",
-    "Removed 1 duplicate copy.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_FOLDER = Message(
-    "recover.folder",
-    "{name} · moved to the recovery folder",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    fields={"name": "text"},
-)
-RECOVER_BIN = Message(
-    "recover.bin",
-    "{name} · moved to the Windows Recycle Bin",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    fields={"name": "text"},
-)
-RECOVER_BACK = Message(
-    "recover.back",
-    "Restored {name} from the recovery folder - duplicate evidence is available again",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    fields={"name": "text"},
-)
-RECOVER_SINGLE = Message(
-    "recover.single",
-    "duplicate group removed because only one current candidate remains",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_REMAINING = Message(
-    "recover.remaining",
-    "{n} candidate file remains",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    plural="{n} candidate files remain",
-    fields={"n": "number"},
-)
-RECOVER_MANAGED = Message(
-    "recover.managed",
-    "Moved {name} to the recovery folder - {detail}; Undo managed removal is available",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    fields={"name": "text", "detail": "text"},
-)
-RECOVER_RECYCLED = Message(
-    "recover.recycled",
-    "Moved {name} to the Windows Recycle Bin - {detail}",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    fields={"name": "text", "detail": "text"},
-)
-RECOVER_COPIES = Message(
-    "recover.copies",
-    "Recycled {n} duplicate copy.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    plural="Recycled {n} duplicate copies.",
-    fields={"n": "number"},
-)
-RECOVER_SAFE = Message(
-    "recover.safe",
-    "Moved to recoverable storage; the kept copies are unchanged.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_COMPLETED = Message(
-    "recover.completed",
-    "Auto Deduplicate completed · {n} duplicate file moved to recoverable storage.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    plural="Auto Deduplicate completed · {n} duplicate files moved to recoverable storage.",
-    fields={"n": "number"},
-)
-RECOVER_RESTORE_FAILED = Message(
-    "recover.restore_failed",
-    "Restore unavailable",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_REMOVE_FAILED = Message(
-    "recover.remove_failed",
-    "Recoverable removal unavailable",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
-RECOVER_UNKNOWN = Message(
-    "recover.unknown",
-    "Recycle unavailable - Windows returned no verified result; file state needs refresh",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
 
 # Accuracy. Model descriptions, comparison and confirmations.
 REFIT_MODEL = Message(
@@ -48703,21 +43717,11 @@ SYNC_DIALOG_MAPPING = Message(
     "Complete the Windows-to-Plex music-root mapping.",
     "Compare tracks or folders with Plex. Keep setup directions and unrecognized reasons intact.",
 )
-SYNC_DIALOG_TEST = Message(
-    "sync_dialog.test",
-    "Test the saved Plex configuration successfully in this application session.",
-    "Compare tracks or folders with Plex. Keep setup directions and unrecognized reasons intact.",
-)
 SYNC_DIALOG_UNAVAILABLE = Message(
     "sync_dialog.unavailable",
     "Plex Sync unavailable - {reason}",
     "Compare tracks or folders with Plex. Keep setup directions and unrecognized reasons intact.",
     fields={"reason": "text"},
-)
-SYNC_DIALOG_SELECT = Message(
-    "sync_dialog.select",
-    "Select one or more Inventory tracks for Plex Sync",
-    "Compare tracks or folders with Plex. Keep setup directions and unrecognized reasons intact.",
 )
 SYNC_DIALOG_FOLDERS_UNAVAILABLE = Message(
     "sync_dialog.folders_unavailable",
@@ -48786,11 +43790,6 @@ SYNC_DIALOG_PAUSED_SERVER = Message(
 SYNC_DIALOG_PAUSED = Message(
     "sync_dialog.paused",
     "Plex update paused. Continue to check the remaining files.",
-    "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
-)
-SYNC_DIALOG_FAILED = Message(
-    "sync_dialog.failed",
-    "Plex Sync failed closed · MP3 files were unchanged",
     "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
 )
 SYNC_DIALOG_CHANGED = Message(
@@ -48882,11 +43881,6 @@ SYNC_DIALOG_REOPENED = Message(
     "BeatNeat asks about the artist of {name} in Plex again.",
     "Plex follow-up, after Undo of Keep Plex's artist. The file name is user data.",
     fields={"name": "text"},
-)
-SYNC_DIALOG_KEEP_WRITER = Message(
-    "sync_dialog.keep_writer",
-    "Keeping Plex's artist needs the database writing role.",
-    "Plex follow-up refusal. Nothing was recorded.",
 )
 SYNC_DIALOG_KEEP_GONE = Message(
     "sync_dialog.keep_gone",
@@ -54198,17 +49192,6 @@ JOINALBUM_TOO_LARGE = Message(
     "Rename preview refused before any change because one journal entry cannot hold the plan.",
     fields={"count": "number"},
 )
-JOINALBUM_CHANGED = Message(
-    "joinalbum.changed",
-    "The renamed file changed before its receipt was recorded.",
-    "The file no longer matched the rename when recording the receipt.",
-)
-JOINALBUM_RESTORED = Message(
-    "joinalbum.restored",
-    "Filename update failed safely; completed moves were restored. The renamed "
-    "file changed before its receipt was recorded.",
-    "The rename failed and all completed moves were restored before this warning.",
-)
 
 # Recording checks from Review, Full Auto and History. Keep the original data on disk.
 JOINSTATUS_PENDING = Message(
@@ -54376,6 +49359,14 @@ JOINSTATUS_LEFT_REVIEW = Message(
     "Left out: {name}: {reason}. It stays in Review.",
     "Review check or refusal shown at display time. Keep filenames and diagnostics intact.",
     fields={"name": "text", "reason": "text"},
+)
+JOINSTATUS_NOT_APPROVED = Message(
+    "joinstatus.not_approved",
+    "Left out: {n} track ({names}): {reason}. It stays in Review.",
+    "Apply question after Approve & Apply: tracks that were not approved, with their file names "
+    "and why. Keep the file names unchanged.",
+    plural="Left out: {n} tracks ({names}): {reason}. They stay in Review.",
+    fields={"n": "number", "names": "text", "reason": "text"},
 )
 JOINSTATUS_REFUSED = Message(
     "joinstatus.refused",
@@ -54932,7 +49923,7 @@ SETTINGS_CHOICE_BACKUP_STRATEGY_FULL_FILE = Message(
 )
 SETTINGS_CHOICE_BACKUP_STRATEGY_DATABASE_HISTORY = Message(
     "settings.choice.backup_strategy.database_history",
-    "Database history only (no file Undo after commit)",
+    "Database history only",
     "Settings choice. Translate the label only, preserving the recommendation and any warning.",
 )
 SETTINGS_CHOICE_FRAMES_ONLY_BACKUP_RETAIN = Message(
@@ -55112,17 +50103,6 @@ RECOVERY_ALBUM_KEEP = Message(
     "Leave these files as they are",
     "For one interrupted album move or Undo. Record a decision without moving any file.",
 )
-RECOVERY_ALBUM_EXPLAIN = Message(
-    "activity.album.explain",
-    "Check every file before you confirm. This closes the recovery entry and records your"
-    " decision in History. BeatNeat will leave every file where it is.",
-    "Explain the decision before the person confirms an interrupted album move or Undo.",
-)
-RECOVERY_ALBUM_SAFE = Message(
-    "activity.album.safe",
-    "Restart BeatNeat outside Safe Mode to record a decision in History.",
-    "Explain why this action is unavailable in Safe Mode.",
-)
 RECOVERY_ALBUM_FILES = Message(
     "activity.album.files",
     "Where the album files are now",
@@ -55139,11 +50119,6 @@ RECOVERY_ALBUM_PLANNED = Message(
     "Planned name · {path}",
     "Intended path of this file after the interrupted move or Undo.",
     fields={"path": "text"},
-)
-RECOVERY_ALBUM_NOTE = Message(
-    "activity.album.note",
-    "Note for History (optional, up to 500 characters)",
-    "Optional note recorded alongside the decision.",
 )
 RECOVERY_ALBUM_CHECKED = Message(
     "activity.album.checked",
@@ -55164,16 +50139,6 @@ RECOVERY_ALBUM_INVALID = Message(
     "activity.album.invalid",
     "BeatNeat couldn't verify this reply. Close this window and refresh Recovery attention.",
     "An unexpected reply cannot be used for a confirmation or to report success.",
-)
-RECOVERY_ALBUM_KEPT = Message(
-    "activity.album.kept",
-    "Decision recorded in History. No files changed.",
-    "One interrupted album move or Undo was closed at the person's request.",
-)
-RECOVERY_ATTENTION = Message(
-    "activity.check.attention",
-    "Transaction recovery needs attention",
-    "Warning banner for interrupted transactions requiring a check.",
 )
 RECOVERY_EARLIER = Message(
     "activity.earlier.title",
@@ -55516,13 +50481,6 @@ RECOVERY_BACKUP_FOLDERS = Message(
     "recover.backup.folders",
     "backup folders",
     "Desktop backup cleanup status. Continue rechecks the remaining work.",
-)
-RECOVERY_BACKUP_PAUSED = Message(
-    "recover.backup.paused",
-    "Review eligible backups paused · {done} of {total} backup folders checked; Continue "
-    "reads the journal again and checks the rest",
-    "Desktop backup cleanup status. Continue rechecks the remaining work.",
-    fields={"done": "number", "total": "number"},
 )
 RECOVERY_BACKUP_SCOPE = Message(
     "recover.backup.scope",
@@ -56266,9 +51224,9 @@ QUEUE_NAME_DISAGREES = Message(
     "File name disagrees",
     "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
 )
-QUEUE_UNDONE_COVER = Message(
-    "review.queue.undone_cover",
-    "Undone · cover kept",
+QUEUE_COVER_KEPT = Message(
+    "review.queue.cover_kept",
+    "Cover kept",
     "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
 )
 QUEUE_COVER_WAITING = Message(
@@ -56653,14 +51611,6 @@ QUEUE_REFUSED_TITLE = Message(
     "Review decisions, policy links and refusals. Keep the distinction between approval "
     "and writing.",
 )
-QUEUE_OLD_REASON = Message(
-    "review.queue.old_reason",
-    "Check again first. An older version of the integrity audit found a problem in this "
-    "file, and it could not be checked again just now, so Apply leaves it as it is. Use "
-    "Tools > Audio files > Check files again, then apply it again.",
-    "Review decisions, policy links and refusals. Keep the distinction between approval "
-    "and writing.",
-)
 QUEUE_SELECTION_DAMAGE = Message(
     "review.queue.selection_damage",
     "Damaged sources · {damaged} of the {selected} selected files are damaged sources. A "
@@ -56747,6 +51697,14 @@ QUEUE_ALL_DAMAGE = Message(
         "{n} damaged sources are skipped and stay in Review > Damaged sources for manual review."
     ),
     fields={"n": "number"},
+)
+QUEUE_ALL_ARTIST = Message(
+    "review.queue.all_artist",
+    "Artists are written as Review shows them. Review shows “{artist}” for {n} song.",
+    "Approve all question: one example of an artist whose spelling follows your own pick, your "
+    "preferred spellings or your library instead of research. Keep the name unchanged.",
+    plural="Artists are written as Review shows them. Review shows “{artist}” for {n} songs.",
+    fields={"n": "number", "artist": "text"},
 )
 QUEUE_ALL_FILE_DATE = Message(
     "review.queue.all_file_date",
@@ -57189,7 +52147,8 @@ M3U_SAFE = Message(
 )
 M3U_UNDO = Message(
     "m3u.undo",
-    "Undo removes the new playlist only if it is still unchanged.",
+    "Undo removes an unchanged new playlist. If you added songs, it keeps the list and "
+    "removes only the entries BeatNeat confirmed it added.",
     "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
 )
 M3U_REMOVE = Message(
@@ -57682,13 +52641,13 @@ FILL_CREDIT_COUNTS = Message(
 )
 FILL_SELECTION = Message(
     "release_fill.selection",
-    "Selected songs ({n})",
+    "Selected in Library ({n})",
     "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_WHOLE = Message(
     "release_fill.whole",
-    "Whole library",
+    "The whole library",
     "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_SCOPE = Message(
@@ -57777,11 +52736,6 @@ FILL_UNDO_APPROVALS = Message(
     "release_fill.undo_approvals",
     "For each song it restores, Undo also clears any Review approvals you gave after Fill.",
     "History, confirmation before undoing Fill missing fields.",
-)
-FILL_UNDO_SKIPPED = Message(
-    "release_fill.undo_skipped",
-    "These songs changed after the fill. Undo left them as they are.",
-    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_HISTORY = Message(
     "release_fill.history",
@@ -58387,9 +53341,6 @@ PASTE_LIST_COUNTS = Message(
     fields={"lines": "number", "paired": "number", "songs": "number"},
 )
 PASTE_LIST_EMPTY = Message("library.paste_list.empty", "Paste the track list first.", _PASTE_NOTE)
-PASTE_LIST_WRITER = Message(
-    "library.paste_list.writer", "The writer changed. Preview again.", _PASTE_NOTE
-)
 PASTE_LIST_CONFIRM = Message(
     "library.paste_list.confirm",
     "Write tags to {n} song",

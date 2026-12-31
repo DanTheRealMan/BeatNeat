@@ -411,9 +411,10 @@ def _put_back_unwritten(
     receipts = tuple(reversed(waiting.receipts))
     restored: dict[Path, tuple[int, str] | None] = {}
     for receipt in receipts:
-        MetadataMutationExecutor.check_undo_preview(
+        if MetadataMutationExecutor.check_undo_preview(
             receipt, restored, shared_lines=files.shared_playlist_lines
-        )
+        ):
+            return  # 0.9.10: only the person decides to leave a playlist without its lines
         expect_restored(restored, receipt)
     executor = MetadataMutationExecutor(event_store=files)
     companions = CompanionCreationService(files.session_factory)
@@ -596,6 +597,14 @@ def _compensate_recovered_apply(
             },
         )
     current = event_store.load_transaction(operation_id)[-1]
+    from beatneat.db.review_runs import recover_reviews
+
+    recover_reviews(
+        file_event_store.session_factory,
+        operation_id,
+        transaction[0].payload.get("review_checkpoint"),
+        len(receipts),
+    )
     event_store.append(
         operation_id=operation_id,
         transaction_kind="bulk_file_apply",

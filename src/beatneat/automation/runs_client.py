@@ -32,7 +32,7 @@ from .drain_client import DrainClient
 # 0.8.60: "refused": its operation refused it before any work (nothing changed).
 TERMINAL: Final = frozenset({"completed", "failed", "refused", "cancelled", "interrupted"})
 # Below the client's 30 s request timeout.
-WAIT_SLICE_SECONDS: Final = 20.0
+WAIT_SLICE_SECONDS: Final = 3.0
 
 
 class RunsClient(DrainClient):
@@ -110,7 +110,7 @@ class RunsClient(DrainClient):
         progress: Callable[[str], None] = lambda _message: None,
         clock: Callable[[], float] = time.monotonic,
     ) -> dict[str, Any]:
-        """Poll the run (long polls of up to 20 s) until it stops running or time runs out."""
+        """Poll in short slices so an unchanged job still reports how long it has waited."""
 
         deadline = clock() + max(0.0, float(wait_seconds))
         last = ""
@@ -138,6 +138,9 @@ def progress_line(document: Mapping[str, Any]) -> str:
     total = progress.get("items_total")
     done = (progress.get("items_completed") or 0) + (progress.get("items_failed") or 0)
     parts = [f"{document.get('operation')} {document.get('run_id')}: {document.get('status')}"]
+    if "quiet_seconds" in progress and progress.get("line"):
+        # A live line already includes the step, wait, position and any requested stop.
+        return ", ".join([*parts, str(progress["line"])])
     scope_done, scope_total = progress.get("done"), progress.get("total")
     scope_shown = False
     unit = progress.get("unit_name")

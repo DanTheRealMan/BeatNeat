@@ -23,15 +23,15 @@ pure rules of the **detailed** model (no I/O):
   factors of ``duplicate_copies_quality_factors`` in order; at each factor the copies that fall
   outside the factor's tie band of the best one drop out, with the factor and both values
   recorded, so every decision explains itself ("removed MP3 CBR 256 kbps with 3 decoder errors").
-  A decoded measurement decides only when every copy still in the race has one (a copy is never
-  rewarded or penalised for not being analysed). Tiny differences tie: a bit rate within 10 %, a
-  dynamic range within 3 dB, loudness within the quiet margin; then the location priority and
-  the 0.7.61-0.7.63 tie-breaks decide as before.
+  What is known counts (0.9.10): a copy without a decoded measurement is neither better nor worse
+  at that step, and the others are compared all the same. Tiny differences tie: a bit rate within
+  10 %, a dynamic range within 3 dB, loudness within the quiet margin; then the location priority
+  and the 0.7.61-0.7.63 tie-breaks decide as before.
 
-The ``basic`` model (``duplicate_copies_quality_model``) is the exact 0.7.87 ranking
-(``domain/duplicate_copies.rank_copies``); nothing here runs then.
+Both models compare playback before format and the optional factors. The basic model
+uses existing measurements only. A quick check cannot prove the song plays cleanly.
 
-0.8.36 part DQ (**repairable defects never outrank quality**): a copy whose only integrity
+Within a playback tie, the repair preference can still apply. A copy whose only integrity
 findings are ones BeatNeat repairs losslessly (a truncated final frame, a wrong duration
 header: the integrity class ``repairable``) used to drop out at the first step against a clean
 copy, so a 192 kbps copy with a cut-short last frame was removed for a clean 128 kbps one. Under
@@ -41,7 +41,7 @@ defect (:func:`repaired_keys`): a bit-rate class gap of at least
 ``duplicate_copies_repair_bitrate_steps`` steps of the MP3 bit-rate ladder
 (:data:`BITRATE_LADDER_KBPS`, on the MP3-equivalent rate: the codec equivalence and the VBR credit
 count), or (``duplicate_copies_repair_over_transcode``) the clean copies all show transcode signs
-and it does not. Lossless always outranks lossy before any integrity step. The kept copy's repair is
+and it does not. The kept copy's repair is
 then planned with the removal. When every quality factor ties, the copy that needs no repair wins
 (the stage ``integrity.repair``). ``prefer_no_repair`` is the 0.8.35 ranking.
 """
@@ -54,6 +54,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from statistics import median
 from typing import Any, Final, Literal
+
+from beatneat.domain.source_damage import DURATION_HEADER_CODE, TRUNCATED_FRAME_CODE
 
 ANALYSIS_VERSION: Final = "audio-quality-v1"
 
@@ -131,6 +133,7 @@ FACTOR_LABELS: Final[Mapping[str, str]] = {
 # The sub-steps of each factor, in their fixed order, with their labels.
 STAGE_LABELS: Final[Mapping[str, str]] = {
     "drm": "no DRM protection",
+    "integrity.playback": "less damage to the sound",
     "integrity.verdict": "a better integrity verdict",
     "integrity.errors": "fewer decoder errors",
     # 0.8.36 part DQ: after every quality factor tied, the copy that needs no lossless repair.
@@ -818,6 +821,7 @@ class CopyQuality:
     # The caller's own record of the copy (``domain/duplicate_copies.CopyFacts``), for the
     # tie-break stages after the quality factors.
     source: Any = field(default=None, compare=False)
+    repair_codes: tuple[str, ...] = ()
 
     @property
     def decoded(self) -> DecodedFacts | None:
@@ -944,7 +948,7 @@ def summary(
 class Stage:
     """One comparison of the elimination: the higher value is better; a value within the band
     of the best ties (``band`` relative, ``absolute`` in the value's own unit); ``None``: not
-    known for that copy (the stage is skipped unless every copy has a value)."""
+    known for that copy, which is then neither better nor worse at this stage (0.9.10)."""
 
     name: str
     value: Callable[[Any], Any]
@@ -965,19 +969,21 @@ class Stage:
 
 @dataclass(frozen=True, slots=True)
 class Loss:
-    """Where one copy dropped out: the stage, its value and the best value then."""
+    """Where one copy dropped out: the stage, its value and the best value then, and (0.9.10)
+    the key of the copy that had the best value."""
 
     stage: str
     value: Any
     best: Any
     detail: str = ""
     best_detail: str = ""
+    best_key: str = ""
 
 
 @dataclass(slots=True)
 class Elimination:
     """One round: the copies left at the end (best first by the last stage) and each dropped
-    copy's loss; the stages that were skipped because a copy lacked the measurement."""
+    copy's loss; the stages that were skipped because fewer than two copies had a value."""
 
     remaining: list[Any]
     losses: dict[str, Loss] = field(default_factory=dict)
@@ -996,7 +1002,10 @@ def eliminate(
     observed: dict[str, StepState] | None = None,
 ) -> Elimination:
     """Pass the copies through the stages: at each, the copies outside the band of the best drop
-    out. The order of the input decides nothing (the last stage, the path, is a total order)."""
+    out. The order of the input decides nothing (the last stage, the path, is a total order).
+
+    0.9.10: what is known counts. A copy without a value stays in, and the others are compared
+    all the same: a third, unmeasured copy doesn't hide the known damage of another one."""
 
     remaining = list(copies)
     result = Elimination(remaining=remaining)
@@ -1004,22 +1013,29 @@ def eliminate(
         if len(remaining) < 2:
             break
         values = [stage.value(copy) for copy in remaining]
-        if any(value is None for value in values):
+        known = [value for value in values if value is not None]
+        if len(known) < 2:
             result.skipped.append(stage.name)
             continue
-        best = max(values)
-        best_copy = remaining[values.index(best)]
+        best = max(known)
+        best_copy: Any = None
         kept: list[Any] = []
         for copy, value in zip(remaining, values, strict=True):
-            if stage.within(value, best):
+            if value is None or stage.within(value, best):
                 kept.append(copy)
                 continue
+            if best_copy is None:
+                best_copy = min(
+                    (item for item, own in zip(remaining, values, strict=True) if own == best),
+                    key=key,
+                )
             result.losses[key(copy)] = Loss(
                 stage=stage.name,
                 value=value,
                 best=best,
                 detail=stage.describe(copy),
                 best_detail=stage.describe(best_copy),
+                best_key=key(best_copy),
             )
         dropped = len(kept) < len(remaining)
         if dropped:
@@ -1039,11 +1055,12 @@ def full_order(
     first = eliminate(copies, stages, key=key)
     order: list[Any] = []
     pending = list(copies)
+    round_result = first
     while pending:
-        round_result = eliminate(pending, stages, key=key)
         winner = round_result.remaining[0]
         order.append(winner)
         pending = [copy for copy in pending if key(copy) != key(winner)]
+        round_result = eliminate(pending, stages, key=key)
     return order, first.losses
 
 
@@ -1061,13 +1078,12 @@ def pairwise(
 
 @dataclass(frozen=True, slots=True)
 class GroupContext:
-    """What the copies of one group share: the median loudness, the longest length, whether
-    every copy is analysed; 0.8.36 part DQ: the copies whose repairable finding counts as
-    repaired (key -> why, :func:`repair_reasons`)."""
+    """What the copies of one group share: the median loudness, the longest length; 0.8.36 part
+    DQ: the copies whose repairable finding counts as repaired (key -> why,
+    :func:`repair_reasons`)."""
 
     median_loudness: float | None
     longest_duration: float | None
-    all_analysed: bool
     repaired: Mapping[str, str] = field(default_factory=dict)
     # Whether a copy was made from a lossy file, and the ones whose own source competes too.
     made_from_lossy: bool = False
@@ -1088,7 +1104,6 @@ def group_context(
     return GroupContext(
         median_loudness=median(loudness) if loudness else None,
         longest_duration=max(durations) if durations else None,
-        all_analysed=all(copy.analysed for copy in copies),
         repaired={} if settings is None else repair_reasons(copies, settings),
         made_from_lossy=any(copy.origin is not None for copy in copies),
         with_own_source=with_own_source({copy.key: copy.origin for copy in copies}),
@@ -1160,19 +1175,18 @@ def repair_reasons(copies: Sequence[CopyQuality], settings: QualitySettings) -> 
     ``always`` (``repair_bitrate_steps`` 0), ``bitrate`` (an MP3-equivalent rate at least
     ``repair_bitrate_steps`` steps of :data:`BITRATE_LADDER_KBPS` higher and outside the bit
     rate tie band) or ``transcode`` (``repair_over_transcode``: every such copy shows transcode
-    signs and this one does not, a lossless one while its audio really reaches further; decoded
-    profiles needed). Empty under ``prefer_no_repair``."""
+    signs and this one does not, a lossless one while its audio really reaches further; these
+    copies' decoded profiles needed). Empty under ``prefer_no_repair``."""
 
     if not settings.repairs_better_copies:
         return {}
-    analysed = all(copy.analysed for copy in copies)
     sensitivity = settings.transcode_sensitivity
 
     def transcode(copy: CopyQuality) -> Transcode | None:
         return transcode_assessment(copy.header, copy.decoded, sensitivity)
 
     def rate(copy: CopyQuality) -> float | None:
-        return equivalent_kbps(copy.header, settings, transcode(copy) if analysed else None)
+        return equivalent_kbps(copy.header, settings, transcode(copy))
 
     found: dict[str, str] = {}
     for copy in copies:
@@ -1201,7 +1215,7 @@ def repair_reasons(copies: Sequence[CopyQuality], settings: QualitySettings) -> 
             ) >= settings.repair_bitrate_steps and mine > best * (1.0 + band):
                 found[copy.key] = "bitrate"
                 continue
-        if settings.repair_over_transcode and analysed:
+        if settings.repair_over_transcode:
             own = transcode(copy)
             others = [transcode(other) for other in clean]
             if own is None or own.suspected:
@@ -1252,11 +1266,35 @@ def missing_seconds(decoded: DecodedFacts, duration: float | None) -> float:
     return decoded.truncated_seconds or 0.0
 
 
+def samples_proven(
+    checksum_ok: bool | None, decoded_seconds: float | None, missing_seconds: float
+) -> bool:
+    """0.9.10: whether a whole decode proves that every sample is there and right, whatever the
+    decoder says about single frames (it also stumbles over bytes after the audio, such as an old
+    ID3 tag). The checksum of all samples must be stored and right, and the measured length full:
+    without a checksum, or with the length the header states alone, nothing is proven."""
+
+    return (
+        checksum_ok is True
+        and decoded_seconds is not None
+        and decoded_seconds > 0
+        and missing_seconds <= TRUNCATED_SECONDS
+    )
+
+
+def _proven(decoded: DecodedFacts) -> bool:
+    return decoded.whole_file and samples_proven(
+        decoded.md5_ok, decoded.decoded_seconds, decoded.truncated_seconds or 0.0
+    )
+
+
 def error_score(decoded: DecodedFacts) -> tuple[int, int]:
     """Decoder trouble as a score (higher is better): the damage class (a FLAC MD5 mismatch is
     the worst), then the class of non-conformant frames (:data:`DAMAGE_CLASSES`,
-    :data:`NONCONFORMANT_CLASSES`)."""
+    :data:`NONCONFORMANT_CLASSES`). A file with every sample proven has none."""
 
+    if _proven(decoded):
+        return (0, 0)
     damage = (
         len(DAMAGE_CLASSES) + 1
         if decoded.md5_ok is False
@@ -1268,7 +1306,109 @@ def error_score(decoded: DecodedFacts) -> tuple[int, int]:
 def decoder_damage(decoded: DecodedFacts) -> bool:
     """Real damage: more decoder errors than the minor class, or a FLAC MD5 mismatch."""
 
-    return decoded.md5_ok is False or count_class(decoded.decode_errors, DAMAGE_CLASSES) > 0
+    return error_score(decoded)[0] < 0
+
+
+# Below all decoder error bands, including the failed checksum band.
+_UNPLAYABLE: Final = -(len(DAMAGE_CLASSES) + 3)
+
+
+def playback_errors(decoded: DecodedFacts) -> int:
+    """Ignore spurious errors only with proof of every sample."""
+
+    return 0 if _proven(decoded) else decoded.decode_errors
+
+
+def playback_rank(copy: CopyQuality) -> int:
+    """Compare playback before format or preferences. Negative means damaged sound.
+
+    Even one unaccounted-for error loses to a clean decode. Keep the established error
+    bands and the exception for a verified, full-length sample stream. With only headers
+    the order is provisional. The replacement check holds uncertain pairs.
+
+    A fault that a repair fixes without touching the sound (a wrong length in the header)
+    ties with no fault when the song plays whole and without errors. The quality steps and
+    ``duplicate_copies_repairable_defects`` decide then.
+    """
+
+    decoded = copy.decoded
+    if copy.integrity in {"damaged", "fail"}:
+        return _UNPLAYABLE
+    if decoded is None:
+        return 1
+    if decoded.decoded_seconds == 0 or missing_seconds(decoded, copy.duration) > TRUNCATED_SECONDS:
+        return _UNPLAYABLE
+    severity = error_score(decoded)[0]
+    if severity < 0:
+        return severity - 1
+    if playback_errors(decoded):
+        return -1
+    return 1
+
+
+def damage_known(copy: CopyQuality) -> bool:
+    """A fault repairable without touching the sound is not damage to the song."""
+
+    return playback_rank(copy) < 0
+
+
+def whole_known(copy: CopyQuality) -> bool:
+    """A quick structural pass alone says nothing about playback."""
+
+    return copy.analysed and playback_rank(copy) > 0
+
+
+def playback_detail(copy: CopyQuality) -> str:
+    """The evidence for the decision, including the recorded repair when known."""
+
+    words = []
+    decoded = copy.decoded
+    if decoded is not None:
+        if decoded.decoded_seconds == 0:
+            words.append("no sound could be read")
+        elif (missing := missing_seconds(decoded, copy.duration)) > TRUNCATED_SECONDS:
+            words.append(f"{missing:g} seconds of sound missing")
+        if decoded.md5_ok is False:
+            words.append("built-in check failed")
+        if playback_errors(decoded):
+            count = decoded.decode_errors
+            words.append(f"{count} error{'s' if count != 1 else ''} while playing")
+    if copy.integrity in {"damaged", "fail"}:
+        words.append("file check failed")
+    elif copy.integrity == "repairable":
+        faults = []
+        if TRUNCATED_FRAME_CODE in copy.repair_codes:
+            faults.append("last frame cut short")
+        if DURATION_HEADER_CODE in copy.repair_codes:
+            faults.append("wrong length in the header")
+        defect = " and ".join(faults) or "small file fault"
+        words.append(f"{defect}, a repair fixes it without changing the sound")
+    if decoded is None:
+        words.append("sound not measured")
+    return ", ".join(words) or "no errors while playing"
+
+
+def playback_step(copy: CopyQuality) -> str:
+    """Preserve the decoder-error category used to filter past removals."""
+
+    if copy.decoded is not None and copy.decoded.md5_ok is False:
+        return "integrity.playback"
+    return "integrity.errors" if _UNPLAYABLE < playback_rank(copy) < 0 else "integrity.playback"
+
+
+def playback_loss(kept: CopyQuality, other: CopyQuality) -> Loss:
+    return Loss(
+        playback_step(other),
+        playback_rank(other),
+        playback_rank(kept) if kept.analysed else None,
+        playback_detail(other),
+        playback_detail(kept),
+        kept.key,
+    )
+
+
+def playback_stage() -> Stage:
+    return Stage("integrity.playback", playback_rank, describe=playback_detail)
 
 
 def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str, list[Stage]]:
@@ -1310,12 +1450,12 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
     def channels(copy: CopyQuality) -> int | None:
         if copy.header.channels is None:
             return None
-        decoded = copy.decoded if context.all_analysed else None
-        return effective_channels(copy.header, decoded)
+        return effective_channels(copy.header, copy.decoded)
 
     def depth(copy: CopyQuality) -> float | None:
-        # What was measured of a copy always counts, whether or not the others were analysed: a
-        # measurement only takes away what the header claims.
+        # What was measured of a copy always counts, whether or not the others were analysed
+        # (0.9.10: its channels and bit rate too): a measurement only takes away what the header
+        # claims.
         if not copy.header.lossless:
             return 0.0
         bits = effective_bits(copy.header, copy.decoded)
@@ -1341,8 +1481,7 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
     def lossy_rate(copy: CopyQuality) -> float | None:
         if copy.header.lossless:
             return 0.0
-        decoded_transcode = transcode(copy) if context.all_analysed else None
-        return equivalent_kbps(copy.header, settings, decoded_transcode)
+        return equivalent_kbps(copy.header, settings, transcode(copy))
 
     def lossless_rate(copy: CopyQuality) -> int | None:
         header = copy.header
@@ -1457,7 +1596,7 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
     def describe_resolution(copy: CopyQuality) -> str:
         decoded = copy.decoded
         header = copy.header
-        count = effective_channels(header, decoded if context.all_analysed else None)
+        count = effective_channels(header, decoded)
         if not header.lossless:
             rate = f"{header.sample_rate / 1000:g} kHz" if header.sample_rate else ""
             return ", ".join(part for part in ("mono" if count == 1 else "", rate) if part)
@@ -1497,6 +1636,7 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
 
     return {
         "integrity": [
+            playback_stage(),
             Stage("integrity.verdict", verdict, describe=describe_integrity),
             Stage(
                 "integrity.errors",
@@ -1649,13 +1789,16 @@ def stores_padding(header: HeaderFacts, decoded: DecodedFacts) -> bool:
     return effective_sample_rate(header, decoded) != header.sample_rate
 
 
-def ordered_stages(settings: QualitySettings, context: GroupContext) -> list[Stage]:
+def ordered_stages(
+    settings: QualitySettings, context: GroupContext, *, format_stages: Sequence[Stage] = ()
+) -> list[Stage]:
     """The quality stages in the order of ``duplicate_copies_quality_factors``; 0.8.36 part DQ:
     under ``repair_better_copy`` the repair stage after them. With a copy that was made from a
     lossy file, its own source first, and after the bit rate the original file."""
 
     stages = quality_stages(settings, context)
-    ordered: list[Stage] = []
+    # Damage cannot be reordered or turned off with the optional quality factors.
+    ordered = [stages["integrity"].pop(0), *format_stages]
     if context.with_own_source:
         ordered.append(own_source_stage(context))
     for factor in settings.factors:
@@ -1679,10 +1822,14 @@ def stage_label(stage: str | None) -> str:
     return STAGE_LABELS.get(stage, FACTOR_LABELS.get(stage, stage))
 
 
-def loss_sentence(loss: Loss) -> str:
+def loss_sentence(loss: Loss, better: str = "the kept copy") -> str:
     """Why one copy lost, in words: "it has 3 decoder error(s) where the kept copy has no
-    decoder error"."""
+    decoder error". ``better``: the copy that was better there."""
 
+    if loss.stage in {"integrity.errors", "integrity.playback"} and loss.best is None:
+        return f"check the sound first ({loss.best_detail}, this copy has {loss.detail})"
+    if loss.stage == "integrity.playback":
+        return f"{better} ({loss.best_detail}) ranks above this copy ({loss.detail})"
     if loss.stage == "origin.source":
         return "this copy was made from the kept copy"
     if loss.stage == "origin.original":
@@ -1693,9 +1840,9 @@ def loss_sentence(loss: Loss) -> str:
     kept = loss.best_detail if loss.best_detail and loss.best_detail != label else ""
     if loss.detail and loss.detail != loss.best_detail:
         if kept:
-            return f"the kept copy has {label} ({kept}; this copy: {loss.detail})"
-        return f"the kept copy has {label} (this copy: {loss.detail})"
-    return f"the kept copy has {label}"
+            return f"{better} has {label} ({kept}; this copy: {loss.detail})"
+        return f"{better} has {label} (this copy: {loss.detail})"
+    return f"{better} has {label}"
 
 
 def rounded(value: float | None, digits: int = 1) -> float | None:

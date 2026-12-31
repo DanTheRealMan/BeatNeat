@@ -22,7 +22,7 @@ Undo has reversed, the same transaction the desktop restores as its Undo after a
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Final, Literal
@@ -103,6 +103,10 @@ class RecentChange:
     # 0.8.9 (Activity): where the writes came from ("review", "full_auto", a tool's key), when
     # the caller of ``recent_changes`` names it; Home does not.
     source: str = ""
+    # 0.9.10: what its transactions belong to besides their time, and whether the next older one
+    # belongs to it too although it was not read: then ``count`` is only what was read.
+    batch: str | None = field(default=None, compare=False)
+    more: bool = False
 
     @property
     def operation_id(self) -> str | None:
@@ -227,7 +231,7 @@ def undo_operation_for(change: RecentChange, targets: Mapping[str, str]) -> str 
 def _heads_and_members(
     repository: HomeOverviewRepository, head_limit: int
 ) -> tuple[tuple[JournalHead, ...], dict[str, tuple[str, ...]]]:
-    heads = tuple(repository.journal_heads(limit=head_limit))
+    heads = repository.whole_selections(tuple(repository.journal_heads(limit=head_limit)))
     batch_ids = tuple(
         head.operation_id
         for head in heads
@@ -304,10 +308,12 @@ def recent_changes(
             entry.batch = stopped.get(entry.operation_id) or stopped.get(entry.parent or "")
     entries.sort(key=lambda entry: (entry.at, entry.sequence), reverse=True)
     reversed_applies = {entry.parent for entry in entries if entry.is_undo and entry.parent}
-    removal_batches: dict[str, list[_Entry]] = {}
+    removal_batches: dict[tuple[str, bool, str], list[_Entry]] = {}
     for entry in entries:
         if entry.removal_batch is not None:
-            removal_batches.setdefault(entry.removal_batch, []).append(entry)
+            removal_batches.setdefault(
+                (entry.category, entry.is_undo, entry.removal_batch), []
+            ).append(entry)
     rows: list[RecentChange] = []
     group: list[_Entry] = []
 
@@ -318,7 +324,7 @@ def recent_changes(
 
     for entry in entries:
         if entry.removal_batch is not None:
-            batch = removal_batches.pop(entry.removal_batch, None)
+            batch = removal_batches.pop((entry.category, entry.is_undo, entry.removal_batch), None)
             if batch is not None:
                 flush()
                 if len(rows) >= limit:
@@ -370,7 +376,23 @@ def _entry(head: JournalHead, batch_member_ids: set[str]) -> _Entry | None:
         moved=moved,
         name=_file_name(path) if count == 1 and category != "filename" else None,
         path=path if count == 1 and category != "filename" else None,
-        removal_batch=head.removal_batch,
+        removal_batch=head.removal_batch or head.selection_id,
+    )
+
+
+def goes_on(change: RecentChange, older: RecentChange, gap: timedelta = BATCH_GAP) -> bool:
+    """Whether ``older``, the next transaction of the journal, would be part of this row."""
+
+    return (
+        change.category == older.category != "batch"
+        and change.is_undo == older.is_undo
+        and change.source == older.source
+        and change.batch == older.batch
+        # The files of one removal belong together however long it took.
+        and (
+            (change.batch is not None and change.category in {"duplicate_removal", "folder_art"})
+            or change.first_at - older.last_at <= gap
+        )
     )
 
 
@@ -406,11 +428,13 @@ def _row(group: list[_Entry], reversed_applies: set[str]) -> RecentChange:
             and (
                 single
                 or first.category == "artwork"
+                or (first.category == "filename" and first.removal_batch is not None)
                 or (first.category == "tags" and first.source == "review")
             )
             and all(entry.operation_id in reversed_applies for entry in group)
         ),
         source=first.source,
+        batch=first.removal_batch or first.batch,
     )
 
 
@@ -433,6 +457,7 @@ __all__ = [
     "HomeOverview",
     "RecentChange",
     "change_title",
+    "goes_on",
     "latest_undo_targets",
     "plural",
     "read_home_overview",

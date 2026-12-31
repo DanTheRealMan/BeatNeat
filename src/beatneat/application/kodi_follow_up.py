@@ -1826,6 +1826,8 @@ class KodiFollowUp:
             ]
             plans.append((view, entry, events, lines))
             total += len(lines)
+        if progress is not None and plans and plans[0][1].started.get("kind") == "album_cover_scan":
+            progress(0, total, "Waiting for Kodi to scan the folders")
         connected: dict[str, tuple[KodiClient, KodiSupport]] = {}
         for view, _entry, entry_events, lines in plans:
             try:
@@ -1933,7 +1935,7 @@ class KodiFollowUp:
         lines: Sequence[Line],
         *,
         is_cancelled: Callable[[], bool] | None,
-        progress: Callable[[int], None] | None,
+        progress: Callable[[int, str], None] | None,
     ) -> dict[str, Any]:
         scope = view.scope
         follow_up = entry.entry_id
@@ -1981,6 +1983,10 @@ class KodiFollowUp:
                 journaled[number] = stored.details
                 state[number] = "ENTRY_BACKUP"
 
+            def scanning(position: int = done) -> None:
+                if progress is not None:
+                    progress(position, "Kodi is scanning a folder")
+
             try:
                 result, details = self._send_line(
                     view,
@@ -1990,6 +1996,7 @@ class KodiFollowUp:
                     backup,
                     is_cancelled=is_cancelled,
                     interrupted=journaled.get(number),
+                    scanning=scanning if entry.started.get("kind") == "album_cover_scan" else None,
                 )
             except KodiWaiting as waiting:
                 self.journal.append(
@@ -2034,7 +2041,7 @@ class KodiFollowUp:
             counts[result if result in counts else "failed"] += 1
             done += 1
             if progress is not None:
-                progress(done)
+                progress(done, "Updating Kodi")
         self.journal.append(
             follow_up,
             scope,
@@ -2068,11 +2075,14 @@ class KodiFollowUp:
         support: KodiSupport,
         folder: str,
         is_cancelled: Callable[[], bool] | None,
-    ) -> None:
+        scanning: Callable[[], None] | None = None,
+    ) -> bool:
         """Scan one folder: wait until Kodi is idle (a scan request stops a running scan), ask,
         wait for the scan to start (a small folder may finish first) and to finish."""
 
-        self.run_and_wait(client, lambda: client.scan(folder, support), is_cancelled)
+        return self.run_and_wait(
+            client, lambda: client.scan(folder, support), is_cancelled, scanning=scanning
+        )
 
     def run_and_wait(
         self,
@@ -2081,7 +2091,8 @@ class KodiFollowUp:
         is_cancelled: Callable[[], bool] | None,
         *,
         sent: Callable[[], None] | None = None,
-    ) -> None:
+        scanning: Callable[[], None] | None = None,
+    ) -> bool:
         """Wait until Kodi is idle, send ``request`` (a scan or the Clean), call ``sent`` (to
         journal it) and wait for Kodi's library job to start (a small one may finish first) and
         to finish."""
@@ -2090,16 +2101,25 @@ class KodiFollowUp:
         request()
         if sent is not None:
             sent()
-        self.wait_for_job(client, is_cancelled)
+        return self.wait_for_job(client, is_cancelled, scanning)
 
-    def wait_for_job(self, client: KodiClient, is_cancelled: Callable[[], bool] | None) -> None:
+    def wait_for_job(
+        self,
+        client: KodiClient,
+        is_cancelled: Callable[[], bool] | None,
+        scanning: Callable[[], None] | None = None,
+    ) -> bool:
+        """Only a transition from scanning to idle confirms a finish."""
         timing = self.timing
         started = self._monotonic() + timing.start
         while not client.is_scanning():
             if self._monotonic() >= started:
-                return
+                return False
             self._sleep(timing.poll)
+        if scanning is not None:
+            scanning()
         self.wait_until_idle(client, timing.finish, is_cancelled)
+        return True
 
     def _send_line(
         self,
@@ -2111,6 +2131,7 @@ class KodiFollowUp:
         *,
         is_cancelled: Callable[[], bool] | None,
         interrupted: Mapping[str, Any] | None = None,
+        scanning: Callable[[], None] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         action = line["action"]
         if action == "give_back":
@@ -2125,8 +2146,15 @@ class KodiFollowUp:
                 }
             if line.get("role") == "parent":
                 return self._send_parent_scan(view, client, support, line, is_cancelled)
-            self.scan_and_wait(client, support, str(line["folder"]), is_cancelled)
-            return "applied", {"message": f"{view.label} scanned the folder."}
+            finished = self.scan_and_wait(
+                client, support, str(line["folder"]), is_cancelled, scanning
+            )
+            return "applied", {
+                "message": f"{view.label} scanned the folder."
+                if finished
+                else f"{view.label} accepted the scan request. The finish was not confirmed.",
+                "scan_finished": finished,
+            }
         if action == "cover":
             removed = []
             for texture in client.textures(str(line["url"])):
@@ -2197,7 +2225,7 @@ class KodiFollowUp:
         key = server_path_key(folder)
         if key in self._parents_scanned:
             return "applied", {
-                "message": f"{view.label} scanned that folder already in this send.",
+                "message": f"A scan of that folder was already requested from {view.label}.",
                 "scanned": False,
             }
         separator = str(line.get("separator") or "/")
@@ -2223,8 +2251,13 @@ class KodiFollowUp:
                 "reason": "duplicates_near",
             }
         self._parents_scanned.add(key)
-        self.scan_and_wait(client, support, folder, is_cancelled)
-        return "applied", {"message": f"{view.label} scanned the folder above.", "scanned": True}
+        finished = self.scan_and_wait(client, support, folder, is_cancelled)
+        return "applied", {
+            "message": f"{view.label} scanned the folder above."
+            if finished
+            else f"{view.label} accepted the scan request for the folder above.",
+            "scanned": finished,
+        }
 
     def _listed_by(
         self,
@@ -2879,6 +2912,23 @@ class KodiFollowUp:
         if "line_count" in result:
             result["line_count"] += prior
         result.pop("undo", None)  # The picture has its own Undo. A device scan has none.
+        if result["status"] == "completed":
+            # A completed operation means we sent the requests. Include previous batches
+            # when resuming. A missing observation never proves that a scan finished.
+            finished = sum(
+                event.details.get("scan_finished") is True
+                for entry in self.journal.confirmed_entries(confirmation_id)
+                for event in self.journal.events(entry.entry_id)
+                if event.event_type == "ENTRY_APPLIED"
+            )
+            result["scan_status"] = (
+                "finished" if finished and finished == result["done_count"] else "requested"
+            )
+            result["message"] = (
+                "Kodi finished scanning the folders."
+                if result["scan_status"] == "finished"
+                else "Kodi accepted the requests. BeatNeat could not confirm every scan finished."
+            )
         if result["status"] == "waiting":
             result["message"] = (
                 "Kodi could not scan these folders. Check the device connection and version. "
@@ -2965,12 +3015,12 @@ def kodi_changes(
 
 def _offset_progress(
     progress: Progress | None, base: int, total: int
-) -> Callable[[int], None] | None:
+) -> Callable[[int, str], None] | None:
     if progress is None:
         return None
 
-    def report(step: int) -> None:
-        progress(base + step, total, "Updating Kodi")
+    def report(step: int, message: str) -> None:
+        progress(base + step, total, message)
 
     return report
 

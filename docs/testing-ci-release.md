@@ -60,7 +60,7 @@ Then climb the ladder as far as the change needs. Only the last two rungs are re
 | Coverage | pytest-cov 7 and Coverage.py in branch mode with the [subprocess patch](https://pytest-cov.readthedocs.io/en/latest/subprocess-support.html) over `beatneat` (migrations omitted); minimum 85.0 % statements, 67.0 % branches and 81.5 % combined |
 | Qt/UI | pytest-qt with `QT_QPA_PLATFORM=offscreen` in automation; stateful cases stay single-process. A drawing error caught by widget_painter fails the pytest phase that triggered it. |
 | Per-test timeouts | pytest-timeout: 180 s, passed as `--timeout=180` by CI and the matrix runner; 480 s for the million-entry discovery memory proof and for every test marked `migration_round_trip` |
-| Hang evidence | With `faulthandler_timeout = 600`, a C-level watchdog dumps every thread's stack after 600 s. Shards have a 90-minute ceiling locally and a 120-minute job limit in CI. |
+| Hang evidence | With `faulthandler_timeout = 600`, a C-level watchdog dumps every thread's stack after 600 s. Shards have a 90-minute ceiling locally and a 120-minute job limit in CI, except for 240 minutes for serial Qt. |
 | Timing evidence | JUnit per-test durations, `--durations=50 --durations-min=0.10` slowest-test summaries |
 | Unit and integration | Temporary SQLite databases, synthetic media, provider doubles |
 | Performance | Bounded discovery, duplicate, inventory and cache-prune scale proofs (marker `performance`) |
@@ -211,10 +211,10 @@ How a run works:
    [file lists and worker counts as CI](#the-test-shards-matrix).
 3. In the full tier, the `performance` proofs (`-m performance`, their own JUnit and coverage files)
    start once every parallel shard has passed, beside the serial stateful and Qt tail, on one
-   worker beyond `--jobs`. The proofs bound memory, not time, and each measures its peak in a
-   fresh interpreter, so they run beside the tail instead of after it. They never compete with the
-   xdist shards for CPU, and every test still runs exactly once.
-4. The full tier checks for a fresh, nonempty JUnit and coverage pair from each of the ten
+   worker beyond `--jobs`. This process collects only `tests/performance/` so unrelated test
+   imports cannot consume its peak-memory budget. The ordinary shards reject performance
+   markers outside that directory before deselecting them. Every test still runs exactly once.
+4. The full tier checks for a fresh, nonempty JUnit and coverage pair from each of the twelve
    shards and the performance process. It passes those paths explicitly to the reporting tools
    so files left by other runs cannot add cases. It combines coverage (`coverage combine --keep`),
    prints the report and writes `coverage.json`. It then enforces the gates with
@@ -230,8 +230,9 @@ shards. An alarm on the GUI thread can interrupt a Qt callback while coverage ho
 lock. The next callback then waits for that same lock. A separate timer thread prints the thread
 stacks and ends the shard with a failure at the test's deadline. The remaining tests in that
 shard do not run, and the interrupted process may leave no JUnit or coverage file. The runner
-prints the interrupted test and the selected files that had yet to start in that shard. The
-timer needs the GIL, so a test blocked in C++ with the GIL held still needs the watchdog.
+prints the interrupted test and the selected files that had yet to start in that process.
+For Qt in CI, the log also lists the planned file ranges before the first batch starts.
+The timer needs the GIL, so a test blocked in C++ with the GIL held still needs the watchdog.
 
 - `faulthandler_timeout = 600` in `pyproject.toml` makes pytest's C-level watchdog dump every
   thread's stack into the shard log after 600 s. The dump does not end the process because
@@ -312,6 +313,8 @@ equivalent evidence without a separate full-suite behavior run and coverage run.
 stable shard assignments.
 
 - The shard plugin assigns cases by longest processing time first, with stable tie-breakers.
+  In CI each Qt shard reads the same ordered file batches and balances cases within each batch.
+  The local matrix balances the whole Qt lane, so individual cases can land in different shards.
   Qt runs in five shards since 0.9.8. The 0.9.8 timings, measured on one Windows development PC
   rather than on the Linux runners, put the Qt work at about 389 to 402 minutes, so four shards
   were each expected at 97 to 100 minutes and five at about 78 to 80. Refresh the baseline from
@@ -328,7 +331,7 @@ stable shard assignments.
   the new run). The combined evidence artifact includes `ci-test-durations-next.json`; after you
   review a successful representative run, copy it over the checked-in baseline in a normal
   development commit.
-- **Evidence stays on the runners' PC.** The eight self-hosted runners of a pool share that PC's
+- **Single-pool evidence stays on the runners' PC.** The eight self-hosted runners of a pool share that PC's
   Docker volume `ci-evidence`, mounted at `/ci-evidence` (`CI_EVIDENCE_ROOT` in the workflow); a
   run stays in one pool ([Runner pools](#runner-pools)). Each lane keeps its
   JUnit and `.coverage.SHARD` files in `/ci-evidence/<repository id>/<run id>/shards/<shard>`
@@ -423,7 +426,7 @@ duplicate, missing or unexpected files and empty lanes or unit parts.
 
 | Lane | Files | Runs as |
 |---|---|---|
-| `serial-qt` | everything under `tests/ui/` | 5 single-process shards |
+| `serial-qt` | everything under `tests/ui/` | 5 shards, one pytest process at a time per shard |
 | `serial-stateful` | `tests/performance/` and every file whose name contains a stateful marker (`STATEFUL_MARKERS`: `migration`, `recovery_`, `database`, `file_transaction`, `release_artifact`, `uat_seed` and others) | 2 single-process shards |
 | `parallel-integration` | the rest of `tests/integration/` | 1 shard, 2 xdist workers |
 | `parallel-unit` | everything else | 3 disjoint parts with 2, 2 and 3 xdist workers; the automation part runs as 2 case shards |
@@ -470,8 +473,8 @@ both counts and identities, including parameter sets, and require empty intersec
    `trg_cover_facts_stale_identity`.
 6. Exercise repositories and direct malformed SQL for every safety invariant.
 7. Update the bookkeeping:
-   - the schema head and revision count in the guides and `AGENTS.md` (168 revisions to
-     `0201_conversion_settled_later`), plus `packaged_revision()` in `installer/native_backup.py`;
+   - the schema head and revision count in the guides and `AGENTS.md` (170 revisions to
+     `0203_proven_flac_decodes`), plus `packaged_revision()` in `installer/native_backup.py`;
    - `_SUPPORTED_SCHEMA_REVISIONS` in `src/beatneat/application/diagnostics.py`;
    - `_REAL_MIGRATION_MODULES` in `tests/conftest.py` for the new migration test module;
    - `REQUIRED_TRIGGERS` in `src/beatneat/db/required_triggers.py` for a trigger added,
@@ -592,7 +595,7 @@ jobs skip any run that does not meet all four conditions.
 | Repository | Runners | Evidence handoff | Fork pull requests |
 |---|---|---|---|
 | Public | GitHub-hosted `ubuntu-22.04` (free for public repositories) | Artifacts | Run the tests |
-| Private with an eligible pool | Repository-scoped self-hosted Linux Docker runners in one or two pools of eight (see [Runner pools](#runner-pools)) | The pool's shared `ci-evidence` volume | Skipped |
+| Private with an eligible pool | Repository-scoped self-hosted Linux Docker runners in one or two pools of eight (see [Runner pools](#runner-pools)) | Shared volume; private artifacts for remote lanes in [split mode](#split-qt-across-two-hosts) | Skipped |
 | Other private copies | GitHub-hosted `ubuntu-22.04` | Artifacts | Skipped |
 
 Pull requests get read-only permissions. No workflow reads repository secrets and checkout
@@ -615,10 +618,9 @@ describes the self-hosted runners.
 ### Runner pools
 
 A pool is eight runner containers on one PC, sharing that PC's `ci-evidence` volume. The primary
-PC's pool carries the label `docker`; a second PC's pool carries `docker-laptop`. Every
+PC's pool carries the label `docker`; a second PC's pool carries `docker-laptop`. By default every
 self-hosted job of a run (`already-tested`, the test lanes, the Linux desktop smoke and `quality`)
-computes the same pool from one expression in its `runs-on`, so a run never spans two volumes. A
-run split across PCs would fail "Every lane's evidence is here", or fall back to artifacts.
+computes the same pool in its `runs-on`. The volumes are local, not a shared network drive.
 
 The repository variable `CI_RUNNER_POOL` chooses the pool:
 
@@ -673,6 +675,37 @@ then reach the 180 s timeout inside `os.fsync`.
 - The local Windows matrix keeps real flushes, so a Windows-only flush failure (a handle opened
   read-only) is still caught there.
 - Adding `eatmydata` to the image's apt list saves the install on a fresh container.
+
+### Split Qt across two hosts
+
+For an isolated, non-default branch of a private non-fork repository, check both pools are
+online, idle, using matching checkout paths and sharing a volume within each host. Confirm
+artifact space and that `CI_RUNNER_POOL` is already `docker-laptop`. Coordinate exclusive
+use of both PCs. Include `[dual-qt]` in the pushed head commit message to opt in. This
+is not the `both` setting, which alternates whole runs. Other pushes, PRs, manual runs and
+public CI retain normal routing. Never change the pool or slot settings during a run.
+
+- The laptop runs Qt 2 and 4, integration, unit, stateful and quality. The primary PC runs
+  Qt 1, 3 and 5. The integration/Qt matrix can offer all six jobs; named per-host queues
+  retain waiting jobs and admit one test group per PC by default. The existing dependencies,
+  worker counts, watchdogs, coverage floors and desktop smoke still apply.
+- **Leave `CI_QT_TWO_SLOTS` unset** unless **both** pools meet the memory and serial
+  proof requirements below. Only then may a maintainer set it to `verified`. An extra
+  queue lets Qt share a host with another group. Each Qt process holds a volume lock
+  across its batches. Admission requires 7 GiB available for one slot or 12 GiB for two,
+  including a non-Qt peer. For overlap it also checks the visible 5 GiB no-swap runner
+  limit. It cannot certify hidden parent limits. A limited slot needs 3 GiB headroom,
+  discounting only inactive file cache. Admission times out after 30 minutes inside
+  the existing job limit.
+- Local evidence and combined results use `<repository id>/<run id>/attempt-N/` on the
+  laptop volume. The primary PC transfers JUnit, hidden branch coverage and an identity
+  manifest as private `dual-N-SHARD` artifacts (three days), retaining local failure
+  diagnostics. The quality job checks all twelve reports, checkout paths, checksums,
+  commit and attempt. Each Qt batch must report exactly its collected case assignment
+  across the five groups. Combined fallback artifacts last seven days.
+- Rerun **all jobs**, not just failed jobs, after a failed distributed attempt. Preserve
+  failure evidence. Mixed attempts, different collections, partial reports, duplicates
+  or a failed transfer must not be treated as a passing run.
 
 ### Private runner memory limits
 
@@ -796,7 +829,7 @@ it consumes more runner time.
 ```mermaid
 flowchart LR
   T["branch push, pull request,<br/>workflow_dispatch"] --> S
-  subgraph S["12 test shards, 120 min each"]
+  subgraph S["12 test shards, 120 min each (serial Qt: 240 min)"]
     U["unit, unit-automation-1 and -2, unit-rest<br/>2 / 2 / 2 / 3 workers"]
     I["integration with 2 workers<br/>and qt-1 to qt-5"]
     ST["stateful-1, -2<br/>serial-stateful"]
@@ -828,10 +861,13 @@ flowchart LR
 | `stateful-1`, `stateful-2` | `serial-stateful` | none | 1, 2 of 2 |
 | `qt-1` to `qt-5` | `serial-qt` | none | 1 to 5 of 5 |
 
-- Every job runs on the [Linux CI runners](#linux-ci-runners) with
-  `timeout-minutes: 120` and `fail-fast: false`. Each matrix uses the same condition as
-  `runs-on` to select its parallelism. Private pools run one job per matrix at a time
-  (`max-parallel: 1`). GitHub-hosted runners use `max-parallel: 8`, so every job in a
+- Every test job runs on the [Linux CI runners](#linux-ci-runners) with
+  `fail-fast: false` and a 120-minute limit, except the five serial Qt jobs. Those have
+  240 minutes each: a shared runner reached only 68% after two hours while individual tests
+  were still completing, and the slowest part took 110 minutes on GitHub's own runners. The 180-second default
+  per-test timeout and Qt thread watchdog are unchanged. Each matrix uses the same condition as
+  `runs-on` to select its parallelism. Private pools normally run one job per matrix at a time
+  (`max-parallel: 1`; see [split mode](#split-qt-across-two-hosts)). GitHub-hosted runners use `max-parallel: 8`, so every job in a
   matrix can run on its own machine. Worker counts stay the same.
   On both types of runner, `test-stateful` waits for all four `test-unit` parts to finish,
   even on failure. The integration and Qt matrix can run alongside either group.
@@ -841,8 +877,17 @@ flowchart LR
 - Each job sets `COVERAGE_FILE=.coverage.<shard>`, `QT_QPA_PLATFORM=offscreen` and
   `BEATNEAT_SQLITE_LIBRARY=bundled`.
 - The serial lanes distribute their cases by retained per-test timings into process-isolated
-  jobs: two for the stateful lane, four for the Qt lane, which takes most of the time. Transaction, recovery, migration, mutation and Qt tests stay
-  single-process.
+  jobs: two for the stateful lane, five for the Qt lane, which takes most of the time.
+  Transaction, recovery, migration, mutation and Qt tests stay serial within a job.
+- `scripts/ci_qt_batches.py` divides the Qt files into consecutive batches of at most 96
+  files, spreading any remainder evenly. Each batch starts a fresh pytest process after
+  the previous one exits. This limits the cost of collecting old windows on the GUI
+  thread without changing cleanup, the worker count or the timeout. Each file belongs to
+  one batch. The five shard indices partition each batch's cases exactly once.
+  The runner writes cumulative JUnit results and combines branch data after each batch.
+  A test failure still fails the job even if later batches pass. A collection error,
+  stopped process or missing evidence stops the job. CI keeps any JUnit report from
+  the interrupted batch and marks the job failed even if all earlier batches passed.
 
 Steps of each test job:
 
@@ -1452,7 +1497,7 @@ modeled time with and without it.
 |---|---|---|
 | `--files` | 16 | Synthetic files to write |
 | `--size-mb` | 5.5 | Size of each file |
-| `--media-root` | a local temporary folder | Puts the media and backup folders elsewhere; a loopback SMB path such as `\\127.0.0.1\C$\<scratch>` exercises the SMB client's semantics. The database stays local, as in production |
+| `--media-root` | a local temporary folder | Puts the media and recovery folders elsewhere; a loopback SMB path such as `\\127.0.0.1\C$\<scratch>` exercises the SMB client's semantics. The database stays local, as in production |
 | `--journal-events` | 0 | First fills the journal with that many committed file transactions; the per-file lookups' cost grows with the journal |
 | `--output` | none | Write the result JSON there |
 | `--keep` | off | Keep the folders |
@@ -1962,7 +2007,7 @@ Record one row per scenario:
 - Do not inspect `.env` while scanning or packaging.
 - A plain local `pytest` run has no per-test timeout; pass `--timeout=180` when you want CI's
   limit.
-- Desktop tests share one process per Qt shard, and the shards are re-balanced by duration, so a
+- Desktop tests share a process within a Qt batch (a whole shard locally), so a
   test must not leave global Qt state behind. A simulated key event with a modifier leaves
   `QGuiApplication.keyboardModifiers()` set on the offscreen platform (a later `selectRow()` then
   extends from a stale anchor); `tests/ui/conftest.py` releases it after each test.

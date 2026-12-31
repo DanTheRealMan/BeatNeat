@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.lookup_consent import UNREADABLE
+from beatneat.ui import messages_tools_audio as choices
 from beatneat.ui.audit_controls import CANCEL_TEXT, CONTINUE_TEXT, PAUSE_TEXT
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -44,6 +46,8 @@ _STATUS: Final = {
     "cancelled": "Lookup cancelled. The next lookup starts from the beginning.",
     "interrupted": "Lookup was interrupted. Continue from the saved checkpoint.",
     "lyrics_provider_unavailable": "LRCLIB is temporarily unavailable. Try Continue later.",
+    "lookups_off": "Online lookups are off in Settings.",
+    "settings_unreadable": UNREADABLE,
 }
 
 type _Document = dict[str, Any]
@@ -87,7 +91,7 @@ class LyricsBatchDialog(QDialog):
         form = QFormLayout()
         layout.addLayout(form)
         self.scope = QComboBox(self)
-        self.scope.addItems(["Album", "Entire Library"])
+        self.scope.addItems([choices.TOOL_MEASURE_ALBUM(), choices.TOOL_MEASURE_LIBRARY()])
         self.scope.setAccessibleName("Lyrics lookup scope")
         self.album = QLineEdit(self, maxLength=1024)
         self.album_artist = QLineEdit(self, maxLength=1024)
@@ -276,7 +280,7 @@ class LyricsBatchDialog(QDialog):
                 if undo
                 else ("Verify each file and destination.", "Back up and journal the whole batch.")
             ),
-            reversibility="History contains one Undo for the batch." if not undo else "",
+            reversibility="Activity contains one Undo for the batch." if not undo else "",
         )
         return paths if self._confirm(self, spec) else None
 

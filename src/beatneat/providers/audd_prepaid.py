@@ -17,8 +17,8 @@ from beatneat.providers.http import (
     HttpResponse,
     HttpTransport,
     ProviderHttpError,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import Consent, NotSentError, open_transport
 
 _ENDPOINT: Final = "https://api.audd.io/agent/recognize"
 AUDD_PREPAID_KEY_REFERENCE: Final = "keyring:beatneat/audd-prepaid"
@@ -178,8 +178,10 @@ def parse_recognition_reply(reply: HttpResponse) -> AudDPrepaidReply:
 class AudDPrepaidClient:
     """Prepare one fixed-destination submission without purchase, redirect or retry paths."""
 
-    def __init__(self, *, transport: HttpTransport | None = None) -> None:
-        self._transport = transport if transport is not None else UrllibTransport()
+    def __init__(
+        self, *, transport: HttpTransport | None = None, consent: Consent | None = None
+    ) -> None:
+        self._transport = transport if transport is not None else open_transport("audd", consent)
 
     def prepare(
         self, clip: bytes, resolve_credential: Callable[[], str | None]
@@ -211,6 +213,8 @@ class AudDPrepaidClient:
     def _send(self, request: HttpRequest, credential: str) -> AudDPrepaidReply:
         try:
             reply = parse_recognition_reply(self._transport.send(request))
+        except NotSentError:
+            return AudDPrepaidReply("unavailable", False)
         except (ProviderHttpError, OSError, ValueError):
             return AudDPrepaidReply("unavailable", None)
         if reply.match is not None and (

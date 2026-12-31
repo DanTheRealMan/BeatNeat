@@ -14,6 +14,7 @@ from tests.unit.application.test_disc_titles import (
 from tests.unit.application.test_disc_titles import approved as approved
 
 from beatneat.audio.disc_titles import read_disc_title
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.review_apply_controller import ReviewApplyController
 
 EXPECTED = {"status": "ready", "title": DISC, "release_id": RELEASE}
@@ -250,7 +251,7 @@ def test_one_preview_shows_the_exact_addition_or_reason_and_backup_policy(approv
     cache_release(service, release())
     service.update_settings({"backup_strategy": "database_history"})
     preview = _preview(service, seeded)
-    assert "cannot be undone" in preview["backup_note"]
+    assert preview["backup_note"] == "Undo is possible. BeatNeat keeps the old tags."
     (row,) = preview["disc_titles"]
     assert row["path"] == str(path)
     assert row["before"] is None and row["after"] == DISC
@@ -275,7 +276,7 @@ def test_full_auto_confirmation_binds_the_opt_in_and_retention_setting(approved)
     assert enabled["backup_note"] in enabled["warning"]
     service.update_settings({"backup_strategy": "database_history"})
     history = service.preview_full_auto(source)
-    assert "cannot be undone" in history["warning"]
+    assert RUN_HISTORY_UNDO.text in history["warning"]
     assert len({p["confirmation_id"] for p in (off, enabled, history)}) == 3
 
     cache_release(service, release())

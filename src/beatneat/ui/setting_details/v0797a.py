@@ -126,11 +126,11 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Which spelling of one act an approval's album artist converges to on its album's "
             "copies: the preferred-spelling order (`owner_order`) or the spelling most copies "
-            "use. The order is the rule-conflict detector's artist-spelling precedence: the "
-            "band's preferred spelling (Band's preferred spellings), a spelling the user "
-            "recorded, the release's own billing (Act billed shorter than Plex), the recorded "
-            "Plex name. The joint-album rule (Joint album's album artist) and the plain-name "
-            "rule (Orchestra in the album artist) still apply."
+            "use. The order is the rule-conflict detector's artist-spelling precedence: your own "
+            "pick (Tools > Artist names), the band's preferred spelling (Band's preferred "
+            "spellings), the name in your alphabet, the release's own billing (Act billed "
+            "shorter than Plex), the recorded Plex name. The joint-album rule (Joint album's "
+            "album artist) and the plain-name rule (Orchestra in the album artist) still apply."
         ),
         options=(
             choice(
@@ -143,7 +143,8 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "library_majority",
                 "The spelling most copies use",
-                "The majority of the album's copies decides.",
+                "The majority of the album's copies decides, except for an artist whose spelling "
+                "you picked yourself in Tools > Artist names.",
             ),
         ),
         default=(
@@ -287,7 +288,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         example=(
             "A tranche holds untagged FLAC clips (an advertising jingle, a novelty song) that no "
-            "integrity audit has read: they are audited and fingerprinted during the freeze and "
+            "integrity check has read: they are audited and fingerprinted during the freeze and "
             "written in the same job."
         ),
         interactions=(
@@ -374,7 +375,7 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change="Choose The damaged files only to keep receipts short.",
         safety=(
             "Read-only: a replacement is never automatic; it goes through the duplicates "
-            "lane's preview and confirmation (managed recovery, never a deletion)."
+            "lane's preview and confirmation (the recovery folder, never a deletion)."
         ),
     ),
     "write_display_only_spelling": SettingDetails(

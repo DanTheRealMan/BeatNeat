@@ -116,6 +116,7 @@ _WRITES = {
     ("media_repairs.py", "_execute_confirmed"),
     ("plex_agent_file_ids.py", "execute"),
     ("release_id_operations.py", "execute"),
+    ("repair_files.py", "execute"),
     ("service.py", "_apply_full_auto_filename_only"),
     ("service.py", "_execute_artwork_plan"),
     ("service.py", "_execute_full_auto_single_rewrite"),
@@ -123,11 +124,8 @@ _WRITES = {
     ("service.py", "_full_auto_repair_truncated_frame_before_write"),
     ("service.py", "_reassess_converted"),
     ("service.py", "_reserve_conversion_peak"),
-    ("service.py", "execute_bulk_review_apply"),
     ("service.py", "_rename_previewed"),
-    ("service.py", "execute_review_apply"),
     ("tag_editor_batches.py", "apply"),
-    ("tempo_key_batch_write.py", "execute"),
     ("tempo_key_operations.py", "_apply_payload"),
 }
 

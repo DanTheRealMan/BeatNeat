@@ -28,6 +28,7 @@ from beatneat.db.compressed_text import set_compression_enabled
 from beatneat.db.models import AppSettingModel
 from beatneat.db.saved_settings import USER_SETTINGS_KEY as USER_SETTINGS_KEY
 from beatneat.db.sqlite_uri import sqlite_file_uri
+from beatneat.domain.analytics import junk_genres_of
 from beatneat.platform_paths import DATABASE_FILE_NAME, managed_path
 
 PLEX_VERIFICATION_KEY = "plex-verification-v1"
@@ -45,6 +46,16 @@ _LEGACY_HOME_SECTION_ORDER: tuple[HomeSection, ...] = (
     "jobs",
     "activity",
 )
+
+
+def junk_genres_in(session: Session) -> tuple[str, ...]:
+    """The junk genres the saved settings name (``junk_genres``), else the default list."""
+
+    try:
+        settings: object = UserSettingsRepository(session).load()
+    except ValueError:  # a settings document this version cannot read: the default list
+        settings = None
+    return junk_genres_of(settings)
 
 
 def plex_configuration_signature(settings: UserSettings) -> tuple[str, str, str, str, str]:
@@ -166,10 +177,16 @@ class UserSettingsRepository:
             .where(AppSettingModel.key == USER_SETTINGS_KEY)
             .execution_options(populate_existing=True)
         )
+        return self.parse(None if model is None else model.value)
+
+    def parse(self, document: str | None) -> UserSettings:
+        """The settings of one saved ``document`` (None: nothing is saved), as ``read`` returns
+        them. For a caller that has read the document itself (``application/lookup_consent``)."""
+
         settings = (
             UserSettings()
-            if model is None
-            else UserSettings.model_validate_json(model.value, context="saved_settings")
+            if document is None
+            else UserSettings.model_validate_json(document, context="saved_settings")
         )
         # Earlier settings documents saved the full default order even without customization.
         if (

@@ -21,6 +21,7 @@ from beatneat.application.plex_integration import (
     PlexPathMapper,
     PlexPlaylistItem,
 )
+from beatneat.application.plex_playlist_writer import identities
 from beatneat.application.static_plex_playlist import (
     MAX_NEW_PLAYLIST_ITEMS,
     PlaylistEdit,
@@ -30,7 +31,8 @@ from beatneat.application.static_plex_playlist import (
 from beatneat.automation.playlist_recovery import (
     close_missing,
     keep_playlist,
-    remove_verified_playlist,
+    other_entries,
+    undo_created,
 )
 from beatneat.automation.plex_playlist_operations import playlist_writer
 from beatneat.automation.plex_playlist_recipes import (
@@ -95,18 +97,6 @@ def _identity(client: PlexClient, key: str) -> PlaylistIdentity | None:
 
 def _digest(items: Items) -> str:
     return plan_digest([(i.playlist_item_id, i.rating_key) for i in items])
-
-
-def _recorded_prefix(saved: Document, items: Items) -> bool:
-    """A PUT can land in full or in part even if both its reply and read-back are lost."""
-    count = saved["tracks"]
-    adding = saved.get("adding", [])
-    return (
-        count <= len(items) <= count + len(adding)
-        and len({row.playlist_item_id for row in items}) == len(items)
-        and _digest(items[:count]) == saved["order"]
-        and [row.rating_key for row in items[count:]] == adding[: len(items) - count]
-    )
 
 
 def _checkpoint(header: PlaylistIdentity, items: Items) -> Document:
@@ -351,6 +341,7 @@ class M3uPlaylists:
             _require_lease(lease)
             started = {
                 "source": "m3u",
+                "entry_receipts": True,
                 "path": confirmed["path"],
                 "title": confirmed["name"],
                 "library": plan.library,
@@ -400,18 +391,19 @@ class M3uPlaylists:
         title = plan.report["name"]
         target = client.create_static_audio_playlist(title)
         key = target.rating_key
-        header = _identity(client, key)
+        initial = _identity(client, key)
         if (
             any(item.rating_key == key for item in existing)
             or target.smart
             or target.title != title
-            or header is None
-            or not header.static_audio
-            or header.title != title
-            or header.count != 0
+            or initial is None
+            or not initial.static_audio
+            or initial.title != title
+            or initial.count != 0
             or client.list_playlist_items(key)
         ):
             raise PlexIntegrationError("Plex did not verify an empty new playlist.")
+        header = initial
         receipt = _checkpoint(header, ())
         total = len(plan.matches.order)
         if position is not None:
@@ -445,10 +437,10 @@ class M3uPlaylists:
             record("EDIT_STEP", adding=edit.page)
 
         def observed(edit: PlaylistEdit, items: Items) -> None:
-            # Check the reported count and the new entries only. The shared writer
-            # rereads the entire order once after all pages have been sent.
             nonlocal header, receipt
             before = len(edit.before)
+            receipt = _checkpoint(header, items)
+            record("EDIT_STEP", verified=True, added=identities(items[before:]))
             checked = _identity(client, key)
             if (
                 checked is None
@@ -456,19 +448,13 @@ class M3uPlaylists:
                 or checked.count != len(items)
                 or not checked.static_audio
                 or checked.title != title
-                or not before <= len(items) <= len(edit.expected)
-                or len({row.playlist_item_id for row in items}) != len(items)
                 or any(
-                    row.rating_key != plan.matches.order[i]
-                    or plan.matches.plex_paths[i] not in row.file_paths
+                    plan.matches.plex_paths[i] not in row.file_paths
                     for i, row in enumerate(items[before:], before)
                 )
-                or (len(items) == before and checked != header)
             ):
                 raise PlexIntegrationError("Plex did not verify the requested playlist page.")
             header = checked
-            receipt = _checkpoint(checked, items)
-            record("EDIT_STEP", verified=True)
             if position is not None:
                 position(
                     len(items), total, f"Plex verified {len(items):,} of {total:,} songs. {_WAIT}"
@@ -481,12 +467,7 @@ class M3uPlaylists:
             (),
             plan.matches.order,
             intent,
-            append_page=lambda page: client.add_playlist_items(
-                key, page, machine_identifier=plan.machine
-            ),
-            read_page=lambda offset, limit: client.playlist_item_page(
-                key, offset=offset, limit=limit
-            ),
+            pages=True,
             observed=observed,
         )
         inventory = client.playlist_inventory()
@@ -567,25 +548,30 @@ class M3uPlaylists:
             ):
                 raise ValueError(_CHANGED)
             items = client.list_playlist_items(key)
+            keep = other_entries(self.journal, entry, items)
             if (
                 header.count != len(items)
-                or not _recorded_prefix(saved, items)
+                or (not keep and _digest(items) != saved["order"])
                 or _identity(client, key) != header
             ):
                 raise ValueError(_CHANGED)
             if not begin_write("Removing only the checked playlist."):
                 return _cancelled()
             _require_lease(lease)
-            # Freeze every observed entry ID, including the interrupted page's tail.
-            # No unobserved remainder of that page can be accepted on a retry.
-            checked = _checkpoint(header, items)
-            self.journal.append(_event(change_id, scope, "UNDO_STARTED", checked))
-            if (
-                _digest(client.list_playlist_items(key)) != checked["order"]
-                or _identity(client, key) != header
-            ):
-                raise ValueError(_CHANGED)
-            _require_lease(lease)
-            remove_verified_playlist(client, key, scope, PlexPlaylistRecipes._server)
-            self.journal.append(_event(change_id, scope, "UNDONE", {"playlist_key": key}))
-            return {"status": "undone", "change_id": change_id}
+
+            def check() -> None:
+                if _identity(client, key) != header:
+                    raise ValueError(_CHANGED)
+                _require_lease(lease)
+
+            return undo_created(
+                self.journal,
+                entry,
+                client,
+                key,
+                items,
+                keep=keep,
+                check=check,
+                server=PlexPlaylistRecipes._server,
+                details=_checkpoint(header, items),
+            )

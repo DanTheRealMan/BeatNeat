@@ -227,9 +227,49 @@ def test_the_overview_estimate_and_run_sentences_are_plain() -> None:
     )
     # The run paused itself because its writer went (a closing window, a writer change).
     assert run_text({"status": "paused", "stop_reason": "writer_unavailable"}) == (
-        "The check paused because the Library's writer changed. Continue goes on with the "
-        "tracks left."
+        "The check paused because the write access changed. Continue goes on with the tracks left."
     )
+
+
+@pytest.mark.parametrize(
+    ("matched", "title"),
+    [
+        (0, "None of the selected tracks has a match to check"),
+        (2, "No match is old enough to check now. To check anyway, choose newer matches above."),
+    ],
+)
+def test_check_explains_an_empty_selection_result(qtbot: Any, matched: int, title: str) -> None:
+    paths = (Path("M:/Music/First.mp3"), Path("M:/Music/Third.mp3"))
+    counts = _Call(_LIBRARY)
+
+    class NothingDue(FakeService):
+        def submit_operation_run(
+            self, operation: str, arguments: dict[str, Any], *, transport: str
+        ) -> dict[str, Any]:
+            self.set_run("completed")
+            self.run.update(arguments=arguments, progress={"done": 0, "total": 0})
+            return self.run
+
+    job = _job(NothingDue())
+    page = _page(qtbot, job, counts, _Call({"run_id": _RUN, "items": []}))
+    page.open_selection(paths)
+    page.show()
+    qtbot.waitUntil(lambda: page.start_button.isEnabled())
+    counts.answer = {
+        **_LIBRARY,
+        "run_id": _RUN,
+        "status": "completed",
+        "counts": {"checked_count": 0, "matched_count": matched, "due_count": 0},
+    }
+    with qtbot.waitSignal(job.finished):
+        qtbot.mouseClick(page.start_button, Qt.MouseButton.LeftButton)
+    assert job.run["arguments"]["scope"] == {"paths": [str(path) for path in paths]}
+    assert page.card.isVisible()
+    assert page.card.title_label.text() == title
+    assert page.steps.partial == {PAGE_CHECK}
+    assert not page.card.open_button.isVisible()
+    page.open_selection(paths[:1])
+    assert not page.card.isVisible()
 
 
 def test_the_check_goes_on_when_the_page_is_left_and_coming_back_shows_it(qtbot: Any) -> None:
@@ -241,6 +281,7 @@ def test_the_check_goes_on_when_the_page_is_left_and_coming_back_shows_it(qtbot:
     qtbot.addWidget(pages)
     page = _page(qtbot, job, counts, proposals)
     pages.addWidget(page)
+    page.pages = pages  # type: ignore[attr-defined]  # its owner stays as long as the page
     pages.addWidget(QWidget())
     pages.show()
     qtbot.waitUntil(lambda: page.start_button.isEnabled(), timeout=5_000)
@@ -289,9 +330,18 @@ def test_the_check_goes_on_when_the_page_is_left_and_coming_back_shows_it(qtbot:
     assert page.start_button.text() == "Start over…" and page.start_button.isVisible()
     assert page.start_button.property("kind") != "primary"
 
+    def resume_with_empty_poll(run_id: str) -> dict[str, Any]:
+        service.calls.append("resume")
+        return {
+            **service.set_run("running", pause=True, cancel=True),
+            "progress": {"done": 0, "total": 456, "percent": 0},
+        }
+
+    service.resume_operation_run = resume_with_empty_poll
     page.continue_button.click()
     qtbot.waitUntil(lambda: page.pause_button.isEnabled(), timeout=5_000)
     assert service.calls.count("resume") == 1
+    assert page.run_line.progress_bar.value() == 10
     job.shutdown()
     page.shutdown()
 
@@ -379,6 +429,37 @@ def test_start_over_asks_first_then_cancels_and_starts_anew(
     page.shutdown()
 
 
+def test_every_match_after_a_run_says_what_another_check_would_cover(qtbot: Any) -> None:
+    data = {
+        **_FOUND,
+        "match_age": "every_match",
+        "library": {**_FOUND["library"], "due_count": 1234},
+    }
+    page = _page(qtbot, _job(FakeService()), _Call(data), _Call({}))
+    page.show()
+    assert "again" in page.summary.headline_label.text().lower()
+    assert "447" in page.card.note_label.text() and "447" in page.steps.facts[PAGE_CHECK].text()
+    page.shutdown()
+
+
+def test_existing_proposals_wait_separately_from_new_ones(qtbot: Any) -> None:
+    status = {
+        **_FOUND,
+        "counts": {**_FOUND["counts"], "proposed_count": 0},
+        "waiting_count": 2,
+    }
+    items = [{"path": f"M:/Songs/{i}.mp3", "waiting": True} for i in range(2)]
+    paths = _Call({"run_id": _RUN, "items": items})
+    page = _page(qtbot, _job(FakeService()), _Call(status), _Call({}), paths=paths)
+    page.show()
+    opened = []
+    page.open_review.connect(opened.append)
+    page.card.open_button.click()
+    assert len(opened[0]) == 2
+    assert page.card.title_label.text() == "2 proposals wait in Review"
+    assert page.steps.fact(PAGE_REVIEW) == "0 new proposals"
+
+
 def test_the_result_says_what_waits_in_review_and_opens_exactly_that(qtbot: Any) -> None:
     # Two of the 23 proposals are decided: Review opens the 21 that wait.
     items = [{"path": f"C:/Library/{i}.mp3", "waiting": i not in {3, 8}} for i in range(23)]
@@ -390,8 +471,9 @@ def test_the_result_says_what_waits_in_review_and_opens_exactly_that(qtbot: Any)
     assert card.isVisible() and page.steps.current == PAGE_REVIEW
     assert page.steps.partial == {PAGE_CHECK}
     assert card.title_label.text() == "21 proposals wait in Review"
+    # Nine reached the job but not a comparison, including the three already in Review.
     assert card.note_label.text() == (
-        "Checked 456 of 1,234 matched tracks · 2 h ago · 420 unchanged · no file changed"
+        "Checked 447 of 1,234 matched tracks · 2 h ago · 420 unchanged · no file changed"
     )
     assert card.table_text() == [
         ["What changed", "Tracks", "For example"],
@@ -830,15 +912,18 @@ def test_closing_pauses_a_check_of_the_window_s_own_service_and_waits_for_it(qtb
 def test_controls_go_where_the_writer_is_now() -> None:
     from beatneat.automation.desktop_server import DesktopServer
     from beatneat.ui.operation_run_job import _where_now
+    from beatneat.ui.tool_server_service import ServerRuns
 
     local = FakeService()
     server = object.__new__(DesktopServer)
+    there = ServerRuns(local, server)  # type: ignore[arg-type]
     # This window writes again (Take over writing): Continue goes to its own service.
-    assert _where_now(server, lambda: local, lambda: server) is local  # type: ignore[arg-type]
+    assert _where_now(there, lambda: local, lambda: server) is local  # type: ignore[arg-type]
     # This window lost the writer to the server: its controls go to the server.
     reader = FakeService()
     reader.derived_writes_allowed = lambda: False  # type: ignore[method-assign]
-    assert _where_now(reader, lambda: reader, lambda: server) is server  # type: ignore[arg-type]
+    routed = _where_now(reader, lambda: reader, lambda: server)  # type: ignore[arg-type]
+    assert isinstance(routed, ServerRuns) and routed._server is server
     # A writer nowhere: the run's own service keeps the call (and its refusal).
     assert _where_now(reader, lambda: reader, lambda: None) is reader  # type: ignore[arg-type]
 
@@ -995,10 +1080,12 @@ def test_the_links_that_opened_the_window_open_the_page(
         monkeypatch.setattr(
             window.library_page,
             "show_paths_in_review",
-            lambda paths, *, proposals_wait: shown.append(paths),
+            lambda paths, *, proposals_wait, research: shown.append(
+                (paths, proposals_wait, research)
+            ),
         )
         page.open_review.emit((Path("C:/Library/a.mp3"),))
-        assert shown == [(Path("C:/Library/a.mp3"),)]
+        assert shown == [((Path("C:/Library/a.mp3"),), True, True)]
         page.open_review.emit(())
         assert window.navigation.currentRow() == Workspace.REVIEW
 

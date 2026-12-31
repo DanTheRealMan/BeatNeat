@@ -21,6 +21,7 @@ from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.ui.duplicate_details import group_details_text, why_text
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.path_words import path_end
 from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 
 RUN_ID = "f" * 32
@@ -299,9 +300,21 @@ def test_page_audits_previews_removes_and_restores(qtbot: Any) -> None:
     idle(qtbot, page, lambda: "Restored 1 copy" in page.message_label.text())
     [restore_spec] = specs[1:]
     assert restore_spec.title == "Restore 1 copy"
-    assert restore_spec.rows[0].after == str(PureWindowsPath(COPY).parent)
+    assert restore_spec.rows[0].after == path_end(PureWindowsPath(COPY).parent)
+    assert restore_spec.rows[0].tooltip == COPY  # the whole path on hover
     restore = next(arguments for name, arguments in service.calls if name == "restore")
     assert restore["run_id"] == RUN_ID
+
+
+def test_removal_question_and_result_name_the_proposal_count() -> None:
+    from beatneat.ui.duplicate_swaps_flow import confirmation, execute_outcome
+    from beatneat.ui.duplicates_controller import _removal_detail, removal_confirmation
+
+    document = {"proposals_removed": 2, "files_removed": 3}
+    assert "2 proposals" in removal_confirmation(document).summary
+    assert "2 proposals" in _removal_detail(document)
+    assert "2 proposals" in confirmation(document).summary
+    assert "2 proposals" in execute_outcome(document)
 
 
 def test_text_helpers_explain_why_files_are_kept_apart() -> None:

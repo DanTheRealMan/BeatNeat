@@ -47,6 +47,11 @@ prompts.
 
 ## From a write receipt to a refresh
 
+The desktop Overview runs the existing connection tests for enabled servers. Refresh after
+writes confirms the preview and checks it again before sending. A receipt count shows how
+many writes were considered. Only the server replies establish acceptance. Manual Navidrome
+scans limit the wait for confirmation to a minute. A timeout leaves the proof unchanged.
+
 `automation/media_server_operations.py` coalesces nested write results at the outer operation
 boundary. A result only supplies candidate receipt IDs. `db/media_server_receipts.py` reads the
 exact projected journal evidence and derives the media paths and events from that evidence.

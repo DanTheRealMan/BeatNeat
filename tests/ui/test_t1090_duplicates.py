@@ -73,6 +73,27 @@ def _counts(window: MainWindow, groups: int, past: int = 0) -> None:
     assert window.navigation_rail.overlays[Workspace.DUPLICATES].count == groups + past
 
 
+def test_the_batch_result_opens_the_whole_list(window: MainWindow, qtbot: Any) -> None:
+    from PySide6.QtWidgets import QPlainTextEdit
+
+    _open(window, qtbot, Comparison(1))
+    files = [f"Album/Song {n}.mp3" for n in range(7)]
+    batch = {"groups": [{"removed": [{"path": name} for name in files]}]}
+    outcome = {"files_removed": 7, "batches": [batch]}
+    # The page itself shows its last removal. A message comes only when a file stayed.
+    window.duplicates_controller._pattern_removed(outcome)
+    assert window.shell.toast_host.toasts == ()
+    window.duplicates_controller._pattern_removed({**outcome, "files_failed": 1})
+    toast = window.shell.toast_host.toasts[-1].message
+    assert "and 2 more" in toast.detail
+    assert toast.view is not None
+    toast.view()
+    shown = window.findChild(QPlainTextEdit, "duplicateResultFiles")
+    assert shown is not None and shown.toPlainText().splitlines() == files
+    shown.window().close()
+    qtbot.waitUntil(lambda: not window.duplicates_controller.busy())
+
+
 def test_removal_recounts_the_saved_patterns_instead_of_the_visible_page(
     window: MainWindow, qtbot: Any
 ) -> None:
@@ -169,6 +190,32 @@ def test_notification_undo_during_a_saved_read_refreshes_when_it_ends(
     qtbot.waitUntil(lambda: not controller.busy())
     _counts(window, 1)
     assert service.audits().count("compare") == 1
+
+
+def test_undo_names_the_playlist_it_left_as_it_is(
+    window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.10: the copies are back, a playlist that something else changed is not touched."""
+
+    service = Comparison(0)
+    _open(window, qtbot, service)
+    controller = window.duplicates_controller
+    said: list[str] = []
+    controller._hooks = replace(
+        controller._hooks, announce=lambda title, detail="", **_more: said.append(detail)
+    )
+    left = {"path": "C:/Music/Evening.m3u8", "code": "playlist_changed", "message": "changed"}
+
+    def restore(_run_id: str) -> dict[str, Any]:
+        rows = [{"path": KEPT, "playlists_left": [left]}, {"path": KEPT, "playlists_left": [left]}]
+        return {"restored_count": 2, "restored": rows}
+
+    monkeypatch.setattr(service, "restore_duplicate_copies", restore)
+    controller.restore(RUN_ID)
+    qtbot.waitUntil(lambda: bool(said) and not controller.busy())
+    assert "1 playlist stays as it is now, without this change:" in said[0]
+    assert "Evening.m3u8: it was changed by something else since." in said[0]
+    assert "Afterglow.mp3" in said[0]
 
 
 def test_recycle_only_undo_does_not_replace_a_comparison(window: MainWindow, qtbot: Any) -> None:

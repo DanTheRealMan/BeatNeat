@@ -16,7 +16,7 @@ from beatneat.application.review_facets import (
     row_facet_mask,
     sources_of,
 )
-from beatneat.application.review_lists import read_kept_tracks, read_review_list_facts
+from beatneat.application.review_lists import kept_track_ids, read_review_list_facts
 from beatneat.application.review_queue_paths import path_change_kinds
 from beatneat.application.review_rows import (
     review_item_has_metadata_changes,
@@ -49,18 +49,7 @@ def playlist_review_track_ids(session: Session, scope: PlaylistReviewScope) -> s
     if scope.state == "kept":
         if "issue:letters" in scope.facets:
             return set()
-        return {
-            item.inventory_record_id
-            for item in read_kept_tracks(session)
-            if all(
-                term
-                in " ".join(
-                    str(value or "")
-                    for value in (item.path, item.title, item.artist, item.album, item.reason)
-                ).casefold()
-                for term in scope.terms
-            )
-        }
+        return set(kept_track_ids(session, scope.terms))
     settings = UserSettingsRepository(session).load()
     items = IdentificationReviewRepository(session, settings=settings).list_full_queue(processes=1)
     if not items:

@@ -99,6 +99,22 @@ def _edit(
     return [[change.text() for change in field_changes(row)] for row in _payloads(service)]
 
 
+def test_activity_page_still_matches_the_new_title_and_shows_it(service, music):
+    from beatneat.application.activity_feed import read_activity, read_activity_detail
+
+    _edit(service, music, {"action": "set", "field": "title", "value": "Beam at night"})
+    for term in ("Beam at night", "Title 0", "Paper Harbor", "clip0.mp3"):
+        hits = read_activity(
+            service.session_factory, query=term, offset=0, activity_filter="file_changes"
+        ).entries
+        assert len(hits) == 1, term
+        (entry,) = hits
+        assert entry.matches(term)
+        assert (
+            "Beam at night" in read_activity_detail(service.session_factory, entry).tracks[0].title
+        )
+
+
 def test_a_title_edit_names_only_the_title(service, music):
     assert _edit(service, music, _TITLE) == [["Title: “Title 0” → “TITLE 0”"]]
 

@@ -54,8 +54,8 @@ using it. `application/stale_inventory.py`:
 
 A check of the Library opens the files the last scan could read. `db/left_out_files.py` (0.9.9) is
 the one rule for the others. The checks on the Tools page, the Tools list, Research
-(`application/research_outcomes`) and the MusicBrainz check (`automation/musicbrainz_recheck_runs`)
-count with it.
+(`application/research_outcomes`), the MusicBrainz check (`automation/musicbrainz_recheck_runs`)
+and the tools that listen to songs (`automation/measure_left_out`) count with it.
 
 | Kind | What the scan found | On a page |
 |---|---|---|
@@ -64,6 +64,31 @@ count with it.
 | `scan_failed` | The file is there and could not be read. | Not checked. |
 
 A file BeatNeat itself removed, renamed or converted has its own message and is none of them.
+
+**The checks of the sound are an exception.** Integrity check and Repair files also open the files
+of `scan_failed`, because these are often the damaged ones (`cover_facts.library_files`). For them
+only `unreachable` is "not checked" without a look at the file.
+
+**The tools that listen to songs** (0.9.10: Audio leveling, BPM and key, Mood) take the songs of the
+folders that are there, those of `scan_failed` too. `measure_left_out.songs_left_out` counts the
+others for their scope:
+
+- `out_of_reach_count` is `unreachable`, and for the whole Library or an album also the songs of a
+  saved folder that is away. A scan that was stopped leaves these as they were.
+- `gone_count` is `gone`.
+- Tempo, key and mood choose their songs once. The numbers of then are in the arguments of the run
+  (`LEFT_OUT_ARGUMENT`), so a drive that comes back between Pause and Continue changes nothing.
+
+**The tools that work with saved facts** (0.9.10: Genres, Artist names, Missing albums, Sync to Plex
+and Trim song starts and ends) name the same two numbers. `LeftOutFiles.document()` writes them, and
+each page shows them before the check and in its result (`tool_left_open.files_left_out`,
+`whole_check_tool.away_text`).
+
+- Missing albums counts the files of its artist (`missing_albums.artist_left_out`).
+- Sync to Plex names the files of its folders (`plex_sync_coverage.folders_left_out`).
+
+**A new tool.** `tests/unit/automation/test_v099_files_gone.py` goes through the tool catalog. Every
+tool has a counter there that agrees with the rule, or a reason why it needs none.
 
 **What the scan writes down.** `InventoryRepository.reconcile_completed_scan_scope` runs at the end
 of a completed scan. It looks for each file it did not see (`_absence_reasons`):

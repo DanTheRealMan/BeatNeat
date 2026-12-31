@@ -41,9 +41,12 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import gui_yield
+from beatneat.application.check_steps import CheckSteps
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.db.artist_name_repository import AuthorityEntry
 from beatneat.db.compressed_text import sql_text
+from beatneat.db.inventory_scope import library_sql
+from beatneat.db.left_out_files import LeftOutFiles, left_out_files
 from beatneat.domain.artist_alphabet import alphabet_before_plex
 from beatneat.domain.artist_names import (
     NO_PREFERRED_SPELLINGS,
@@ -51,6 +54,7 @@ from beatneat.domain.artist_names import (
     ArtistField,
     CanonicalDecision,
     CanonicalPreference,
+    ChosenSpelling,
     FeaturedCredit,
     MusicBrainzArtist,
     PlexArtistItem,
@@ -58,6 +62,7 @@ from beatneat.domain.artist_names import (
     VariantClass,
     artist_spelling_key,
     choose_canonical,
+    chosen_spelling,
     clean_spelling,
     featured_target,
     has_lookalikes,
@@ -80,6 +85,8 @@ JoinStyle = Literal["feat.", "featuring", "ft."]
 MUSICBRAINZ_CANDIDATE_PROVIDERS: Final = ("acoustid+musicbrainz", "musicbrainz-deep-research")
 _UNUSABLE_STATES: Final = ("unavailable", "error")
 _BATCH: Final = 500
+# 0.9.10: a check says how far it is, and sees Cancel, after this many rows of one read.
+_STEP_ROWS: Final = 500
 FIELDS: Final[tuple[ArtistField, ...]] = ("album_artist", "artist")
 
 VARIANT_REASONS: Final[Mapping[str, str]] = {
@@ -135,9 +142,23 @@ class LibrarySpellings:
     # names several artists.
     unread: int = 0
     multi_valued_files: int = 0
+    # 0.9.10: files that the last scan could not reach, and those that are no longer there.
+    left_out: LeftOutFiles = field(default_factory=LeftOutFiles)
 
     def paths_for(self, field_name: ArtistField, value: str) -> list[str]:
         return [self.rows[index].path for index in self.rows_by_value.get((field_name, value), [])]
+
+
+def count_library_songs(session_factory: sessionmaker[Session]) -> int:
+    """0.9.10: the songs :func:`read_library_spellings` goes through (a check's scale)."""
+
+    with session_factory() as session:
+        return int(
+            session.scalar(
+                text("SELECT count(*) FROM inventory_records WHERE status <> 'unavailable'")
+            )
+            or 0
+        )
 
 
 def read_library_spellings(
@@ -145,9 +166,10 @@ def read_library_spellings(
     *,
     intake_folders: Sequence[str],
     is_cancelled: Callable[[], bool] | None = None,
+    steps: CheckSteps | None = None,
 ) -> LibrarySpellings:
     """One read of the inventory: every row's artist and album-artist spelling. A file that the
-    last scan could not read is counted; one that is gone from the library is no part of it."""
+    last scan could not read or reach is counted; one that is gone is no part of the library."""
 
     rows: list[LibraryRow] = []
     counts: dict[ArtistField, Counter[str]] = {"artist": Counter(), "album_artist": Counter()}
@@ -159,16 +181,21 @@ def read_library_spellings(
         return is_manual_lane(folder, intake_folders)
 
     with session_factory() as session:
+        left_out = left_out_files(session)
+        library, values = library_sql(session, intake=True)
         result = session.execute(
             text(
                 "SELECT id, path, artist, album_artist, current_identification_run_id, status "
-                "FROM inventory_records WHERE status <> 'unavailable'"
-            )
+                f"FROM inventory_records WHERE {library}"  # nosec B608 # bound values
+            ),
+            values,
         )
         for record_id, path, artist, album_artist, run_id, status in result:
             gui_yield.pause_for_gui()
             if is_cancelled is not None and len(rows) % 10_000 == 0 and is_cancelled():
                 break
+            if steps is not None and len(rows) % _STEP_ROWS == 0:
+                steps.at(len(rows), steps.songs)
             if in_intake(dirname(str(path))):
                 manual += 1
                 continue
@@ -201,6 +228,7 @@ def read_library_spellings(
         multi_valued=multi,
         unread=unread,
         multi_valued_files=multi_files,
+        left_out=left_out,
     )
 
 
@@ -225,7 +253,10 @@ class ResearchEvidence:
 
 @gui_yield.pausing_sql_reads
 def read_research_evidence(
-    session_factory: sessionmaker[Session], rows: Sequence[LibraryRow]
+    session_factory: sessionmaker[Session],
+    rows: Sequence[LibraryRow],
+    *,
+    steps: CheckSteps | None = None,
 ) -> ResearchEvidence:
     """For each row with a current run, its research's MusicBrainz artist (when it agrees).
 
@@ -248,7 +279,8 @@ def read_research_evidence(
     with session_factory() as session:
         # One read of every current MusicBrainz candidate (an IN list of record ids makes the
         # planner walk the candidates once per batch); rows outside ``by_id`` are skipped.
-        for record_id, recording_id, run_id, status, rank in session.execute(
+        # The two reads of this step take about the same time: the rows, then their artists.
+        candidates = session.execute(
             text(
                 "SELECT c.inventory_record_id, c.provider_recording_id, "  # nosec B608
                 "c.identification_run_id, c.status, c.rank FROM identification_candidates c "
@@ -257,8 +289,11 @@ def read_research_evidence(
                 f"WHERE c.provider IN ({providers}) AND c.provider_recording_id IS NOT NULL "
                 "AND c.status IN ('applied', 'selected', 'proposed')"
             )
-        ):
+        )
+        for number, (record_id, recording_id, run_id, status, rank) in enumerate(candidates):
             gui_yield.pause_for_gui()
+            if steps is not None and number % _STEP_ROWS == 0:
+                steps.at(len(chosen) // 2, len(by_id))
             if int(record_id) not in by_id:
                 continue
             priority = {"applied": 0, "selected": 1}.get(str(status), 2)
@@ -268,6 +303,8 @@ def read_research_evidence(
                 chosen[int(record_id)] = (order, str(run_id), str(recording_id))
         pairs = [(record_id, run, recording) for record_id, (_o, run, recording) in chosen.items()]
         for start in range(0, len(pairs), _BATCH):
+            if steps is not None:
+                steps.at((len(pairs) + start) // 2, len(pairs))
             batch_pairs = pairs[start : start + _BATCH]
             exact = sorted({(run, recording) for _record, run, recording in batch_pairs})
             # Only the chosen recordings' results, by the (run, provider, kind, external id)
@@ -343,20 +380,26 @@ class AliasGraph:
 
 
 def read_alias_graph(
-    session_factory: sessionmaker[Session], names: Iterable[str] | None = None
+    session_factory: sessionmaker[Session],
+    names: Iterable[str] | None = None,
+    *,
+    steps: CheckSteps | None = None,
 ) -> AliasGraph:
     """Load the alias graph (only the given names' entries when ``names`` is given)."""
 
     wanted = None if names is None else {alias_graph_key(name) for name in names} - {""}
     found: dict[str, set[str]] = defaultdict(set)
     with session_factory() as session:
-        for artist_id, normalized in session.execute(
+        entries = session.execute(
             text(
                 "SELECT provider_artist_id, normalized_alias FROM provider_artist_aliases "
                 "WHERE provider = 'musicbrainz'"
             )
-        ):
+        )
+        for number, (artist_id, normalized) in enumerate(entries):
             gui_yield.pause_for_gui()
+            if steps is not None and number % _STEP_ROWS == 0:
+                steps.stop_if_cancelled()
             key = str(normalized)
             if wanted is None or key in wanted:
                 found[key].add(str(artist_id))
@@ -454,6 +497,11 @@ class IdentityAnalysis:
     # 0.9.8: for an artist written in another alphabet than yours, its name in your alphabet or
     # why it keeps its own (``application/artist_alphabet.describe_alphabet``); None otherwise.
     alphabet: dict[str, Any] | None = None
+    # 0.9.10: the spelling your preferred spellings give the artist, the identity keys they name
+    # as this artist, and whether you picked a spelling yourself.
+    listed: str | None = None
+    one_artist: tuple[str, ...] = ()
+    own_pick: bool = False
 
     @property
     def identity_id(self) -> str:
@@ -513,7 +561,15 @@ class IdentityAnalysis:
 
     def document(self) -> dict[str, Any]:
         decision = self.decision
+        # 0.9.10: an artist of the band's preferred spellings: that spelling, whether you picked
+        # another one instead, and the artist's identities (a pick can be any of their names).
+        pair: dict[str, Any] = {}
+        if self.listed:
+            pair.update(preferred_spelling=self.listed, own_pick=self.own_pick)
+        if self.one_artist or self.listed:
+            pair["one_artist"] = [identity_id(key) for key in self.one_artist]
         return {
+            **pair,
             "identity_id": self.identity_id,
             "key": self.key,
             "name": self.display_name,
@@ -666,11 +722,13 @@ class ArtistNameModel:
         for field_name in FIELDS:
             for value in identity.field_counts[field_name]:
                 own.setdefault(value, set()).update(found.get((field_name, value), ()))
-        review: set[int] = set()
+        review: dict[str, set[int]] = {}
         credits: list[tuple[VariantPlan, FeaturedCredit]] = []
         for variant in identity.variants:
             if variant.variant_class == "review":
-                review.update(found.get((variant.field, variant.value), ()))
+                review.setdefault(variant.value, set()).update(
+                    found.get((variant.field, variant.value), ())
+                )
             elif "featured_credit_is_own_artist" in variant.reasons:
                 continue
             elif (credit := split_featured_credit(variant.value)) is not None:
@@ -696,7 +754,9 @@ class ArtistNameModel:
             result[spelling] = {
                 "files": len(own.get(spelling, ())),
                 "to_change": len(changed),
-                "to_change_with_review": len(changed | review),
+                "to_change_with_review": len(
+                    changed.union(*(rows for name, rows in review.items() if name != spelling))
+                ),
             }
         return result
 
@@ -866,13 +926,17 @@ def build_model(
     featured_policy: FeaturedPolicy = "primary_only",
     join_style: JoinStyle = "feat.",
     preferred: PreferredSpellings = NO_PREFERRED_SPELLINGS,
+    blocked_pairs: frozenset[frozenset[str]] = frozenset(),
+    steps: CheckSteps | None = None,
 ) -> ArtistNameModel:
     """Group the library's spellings into identities and plan every variant (pure).
 
     0.7.90 (ruling af, ``preferred``): a listed variant of a band's preferred spelling belongs to
     the preferred spelling's identity, whose canonical spelling is the preferred one (ahead of
     Plex, MusicBrainz and the majority; distinct MusicBrainz artists still keep identities
-    apart), so a unification writes "98°" for every "98 Degrees".
+    apart), so a unification writes "98°" for every "98 Degrees". 0.9.10: unless you picked a
+    spelling for that artist (``authority``): your pick decides the whole identity
+    (``domain/artist_names.chosen_spelling``).
     """
 
     research = research or ResearchEvidence()
@@ -883,6 +947,28 @@ def build_model(
         # 0.9.8 ("Plex first"): an artist Plex's agent matched keeps Plex's spelling; a name in
         # your alphabet applies only to the others.
         preferred = _alphabet_after_plex(preferred, plex_items)
+
+    def picks(key: str) -> str | None:
+        entry = authority.get(key)
+        return None if entry is None else entry.own_pick
+
+    # Only the Artist names model has checked the library and Plex for namesakes.
+    # Keep both keys here so picking the original can also move the whole identity back.
+    if preferred.alphabet:
+        groups: dict[str, list[str]] = {}
+        for key in sorted(preferred.alphabet):
+            target = preferred.remap.get(key, key)
+            if target != key:
+                groups.setdefault(target, list(preferred.one_artist.get(target, (target,)))).append(
+                    key
+                )
+        related = dict(preferred.one_artist)
+        for group in groups.values():
+            keys_of_artist = tuple(group)
+            related.update(dict.fromkeys(group, keys_of_artist))
+        preferred = replace(preferred, one_artist=related)
+    listed = preferred
+    preferred = preferred.with_picks(picks)
     plain: dict[str, Counter[str]] = defaultdict(Counter)
     plain_fields: dict[str, dict[ArtistField, Counter[str]]] = defaultdict(
         lambda: {"artist": Counter(), "album_artist": Counter()}
@@ -896,8 +982,10 @@ def build_model(
             merged[preferred.remap.get(item_key, item_key)].extend(items)
         own_items = dict(merged)
     for field_name in FIELDS:
-        for value, count in library.counts[field_name].items():
+        for number, (value, count) in enumerate(library.counts[field_name].items()):
             gui_yield.pause_for_gui()
+            if steps is not None and number % _STEP_ROWS == 0:
+                steps.stop_if_cancelled()
             credit = split_featured_credit(value)
             key = preferred.key(value)
             plex_matched = any(item.agent_guid for item in own_items.get(key, []))
@@ -924,14 +1012,20 @@ def build_model(
     keys.discard("")
 
     identities: dict[str, IdentityAnalysis] = {}
-    for key in sorted(keys):
+    for number, key in enumerate(sorted(keys)):
         gui_yield.pause_for_gui()
+        if steps is not None and number % _STEP_ROWS == 0:
+            steps.at(number, 2 * len(keys))
         spellings = plain.get(key, Counter())
         evidence: Counter[str] = Counter()
         for value in spellings:
             evidence.update(research.by_value.get(value, Counter()))
+        chosen = chosen_spelling((key,), picks=picks, preferred=preferred)
         identities[key] = IdentityAnalysis(
             key=key,
+            listed=None if key in listed.alphabet else listed.by_key.get(key),
+            one_artist=listed.one_artist.get(key, ()),
+            own_pick=chosen is not None and chosen.step == "own_pick",
             decision=_decide(
                 key,
                 spellings + primaries.get(key, Counter()),
@@ -939,13 +1033,18 @@ def build_model(
                 _musicbrainz_for(key, spellings, evidence, research, aliases, authority),
                 authority.get(key),
                 preference,
-                preferred=preferred.by_key.get(key),
-                alphabet=key in preferred.alphabet,
+                chosen=chosen,
             ),
             spellings=Counter(spellings),
             field_counts=plain_fields.get(key, {"artist": Counter(), "album_artist": Counter()}),
             musicbrainz_ids=evidence,
         )
+        if key in listed.alphabet and chosen and chosen.step == "own_pick":
+            decision = identities[key].decision
+            identities[key].decision = replace(
+                decision,
+                alternatives={**decision.alternatives, "alphabet": listed.by_key[key]},
+            )
     # An identity MusicBrainz names differently is an alias of the identity that carries the
     # MusicBrainz name, when the library has one: its own spellings still unify among
     # themselves, and the alias itself goes to review (_relate_aliases).
@@ -963,8 +1062,7 @@ def build_model(
                 [],
                 authority.get(key),
                 preference,
-                preferred=preferred.by_key.get(key),
-                alphabet=key in preferred.alphabet,
+                chosen=chosen_spelling((key,), picks=picks, preferred=preferred),
             )
 
     targets: dict[tuple[ArtistField, str], VariantPlan] = {}
@@ -1021,8 +1119,12 @@ def build_model(
         targets[(field_name, value)] = featured_plan
 
     relations: list[VariantPlan] = []
+    if steps is not None:
+        steps.at(6, 10)
     relations += _relate_accompaniments(identities, own_items, aliases)
     relations += _relate_aliases(identities, research, aliases)
+    if steps is not None:
+        steps.at(8, 10)
     relations += _relate_diacritics(identities)
     # One relation per (identity, field, spelling): proof (an alias) before diacritics before an
     # accompaniment; a spelling already planned in its identity keeps that plan too.
@@ -1030,12 +1132,59 @@ def build_model(
     kept: dict[tuple[str, ArtistField, str], VariantPlan] = {}
     for relation in relations:
         gui_yield.pause_for_gui()
+        if (
+            blocked_pairs
+            and frozenset((relation.identity_key, preferred.key(relation.value))) in blocked_pairs
+        ):
+            # A graph alias is not proof about the files that blocked the lookup.
+            continue
         slot = (relation.identity_key, relation.field, relation.value)
         current = kept.get(slot)
         if current is None or rank.get(relation.kinds[0], 9) < rank.get(current.kinds[0], 9):
             kept[slot] = relation
+    # A reverse choice is valid only while the same review relation still exists.
+    # Keep every change across identities in the explicitly requested review class.
+    reversed_names: dict[str, VariantPlan] = {}
+    for relation in kept.values():
+        key = relation.identity_key
+        if relation.variant_class == "review" and picks(key) == relation.value:
+            reversed_names[key] = relation
+    for key, choice in reversed_names.items():
+        name = choice.value
+        identity = identities[key]
+        identity.decision = replace(identity.decision, canonical=name, source="user_override")
+        identity.own_pick = True
+        retained = []
+        for variant in identity.variants:
+            if variant.variant_class == "auto":
+                targets.pop((variant.field, variant.value), None)
+                continue
+            if variant.variant_class == "featured" and (
+                credit := split_featured_credit(variant.value)
+            ):
+                target = featured_target(
+                    credit,
+                    name,
+                    field_name=variant.field,
+                    policy=featured_policy,
+                    join_style=join_style,
+                )
+                variant = replace(variant, target=target, variant_class="review")
+                targets[(variant.field, variant.value)] = variant
+            retained.append(variant)
+        identity.variants = retained
+        # The old canonical itself now needs a plan, even if all its files agreed.
+        for value in identity.spellings:
+            for field_name in FIELDS:
+                files = identity.field_counts[field_name].get(value, 0)
+                if files and (field_name, value) not in targets:
+                    kept[(key, field_name, value)] = replace(
+                        choice, field=field_name, value=value, files=files, target=name
+                    )
     for relation in kept.values():
         gui_yield.pause_for_gui()
+        if relation.variant_class == "review" and relation.identity_key in reversed_names:
+            relation = replace(relation, target=reversed_names[relation.identity_key].value)
         identities[relation.identity_key].variants.append(relation)
         if relation.variant_class == "review" and relation.target is not None:
             review_targets.setdefault((relation.field, relation.value), relation)
@@ -1066,36 +1215,29 @@ def _decide(
     entry: AuthorityEntry | None,
     preference: CanonicalPreference,
     *,
-    preferred: str | None = None,
-    alphabet: bool = False,
+    chosen: ChosenSpelling | None = None,
 ) -> CanonicalDecision:
     """The canonical decision; a recorded spelling (a confirmed unification) stays canonical.
 
-    0.7.90 (ruling af): the band's ``preferred`` spelling wins like a user override. 0.9.8:
-    ``alphabet`` says the preferred spelling is a name in your alphabet: its source is
-    ``alphabet`` and the most common other spelling is kept as the ``original`` alternative.
-    0.9.9: the person's own choice for this artist comes before both."""
+    ``chosen`` is what the shared order gave (``domain/artist_names.chosen_spelling``: your own
+    pick, the band's preferred spelling, the name in your alphabet) and wins over the rest. A
+    name in your alphabet has the source ``alphabet`` and keeps the most common other spelling as
+    the ``original`` alternative (0.9.8)."""
 
-    override = (
-        entry.canonical_name
-        if entry is not None
-        and entry.is_override
-        and artist_spelling_key(entry.canonical_name) == key
-        else None
-    )
-    if override is None:
-        override = preferred
-    else:
-        preferred, alphabet = None, False
     decision = choose_canonical(
         key=key,
         spellings=spellings,
         plex_items=plex_items,
         musicbrainz=musicbrainz,
-        override=override,
+        override=None if chosen is None else chosen.name,
         preference=preference,
     )
-    if alphabet and preferred and decision.source == "user_override":
+    if (
+        chosen is not None
+        and chosen.step == "alphabet"
+        and decision.source == "user_override"
+        and decision.canonical
+    ):
         others = {
             value: count
             for value, count in spellings.items()
@@ -1108,7 +1250,7 @@ def _decide(
             alternatives={**decision.alternatives, **({"original": original} if original else {})},
         )
     if (
-        not preferred
+        chosen is None
         and decision.status == "ok"
         and decision.canonical
         and entry is not None
@@ -1140,7 +1282,8 @@ def _alphabet_after_plex(
     drop = {key for key in preferred.alphabet if key in matched and key in preferred.remap}
     if not drop:
         return preferred
-    return PreferredSpellings(
+    return replace(
+        preferred,
         by_key={key: value for key, value in preferred.by_key.items() if key not in drop},
         remap={key: value for key, value in preferred.remap.items() if key not in drop},
         alphabet=preferred.alphabet - drop,
@@ -1464,6 +1607,7 @@ __all__ = [
     "alias_graph_key",
     "build_model",
     "canonical_plex_item",
+    "count_library_songs",
     "most_common_name",
     "plan_file",
     "plex_items_by_key",

@@ -15,6 +15,7 @@ def test_every_change_is_in_one_list_with_a_remembered_layout(qtbot: Any, tmp_pa
         owns_tool_job=lambda _form: False,
         clear_tool_preview=lambda _form: None,
         setup_reason=lambda: "",
+        connection_problem=lambda: "",
         selected_track_count=lambda: 0,
         sync_job=None,
     )

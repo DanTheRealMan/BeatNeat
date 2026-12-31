@@ -10,10 +10,11 @@ from typing import Any
 import pytest
 from tests.unit.automation import test_v0749_plex_album_splits as splits
 
-from beatneat.application.activity_feed import _tool_entries
+from beatneat.application.activity_feed import _tool_entries, read_activity
 from beatneat.automation.plex_album_duplicate_operations import invalidate_album_catalog_cache
 from beatneat.ui import messages_tools_plex as msg
 from beatneat.ui.plex_sync_rows import needs_review, sync_review
+from beatneat.ui.plex_sync_table import SyncRowsModel
 
 
 class DatedPlex(splits.SplittingPlex):
@@ -73,11 +74,23 @@ def test_every_album_a_sync_merges_is_listed_before(
     assert (listed.title, listed.plex_value) == ("Buddha", "2 albums")
     assert {review.tracks[track].path for track in listed.tracks} == {str(path) for path in paths}
     assert set(review.merging) == set(listed.tracks)
-    assert not review.starts
+    selection = SyncRowsModel()
+    selection.set_review(review)
+    # Every change starts ticked but the merge.
+    assert [row for row in review.sent if not selection.ticked(row)] == [listed]
     assert bool(preview["album_split_merges"]) is in_preview
+    if merged:
+        assert set(result["sent_paths"]) == set(map(str, paths))
+        assert {
+            r["path"]
+            for r in result["sync_rows"]
+            if r["field"] == "album_merge" and r["state"] == "verified"
+        } == set(map(str, paths))
     assert len(plex.merges) == int(merged), result
     assert len({plex.album_of(path) for path in paths}) == (1 if merged else 2)
-    left = [(row.title, row.label) for row in needs_review(result, review).rows]
+    left = [
+        (row.title, row.label) for row in needs_review(result, review).rows if row.kind != "sent"
+    ]
     assert left == ([] if merged else [("Buddha", msg.PLEX_SYNC_STILL_SPLIT())])
 
 
@@ -140,9 +153,9 @@ def test_an_album_split_after_the_comparison_is_never_merged(
     assert plex.merges == []
     [skipped] = result["album_consolidation_skipped_items"]
     assert skipped["reason"] == "unconfirmed"
-    assert [(row.title, row.label) for row in needs_review(result, review).rows] == [
-        ("Buddha", msg.PLEX_SYNC_STILL_SPLIT())
-    ]
+    assert [
+        (row.title, row.label) for row in needs_review(result, review).rows if row.kind != "sent"
+    ] == [("Buddha", msg.PLEX_SYNC_STILL_SPLIT())]
     [listed] = again["album_split_merges"]
     assert listed["album"] == "Buddha" and sync_review(again).merging
 
@@ -150,7 +163,7 @@ def test_an_album_split_after_the_comparison_is_never_merged(
 def test_tracks_that_a_sync_moves_still_join_the_album_that_is_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The containers Plex makes for the sync's own edits need no name on the list."""
+    """Their confirmed rows name the album. Without that, see ``test_v0910_own_album_splits``."""
 
     monkeypatch.setattr(splits, "SplittingPlex", DatedPlex)
     service, library, plex = splits._service(tmp_path, splits._buddha())
@@ -199,3 +212,35 @@ def test_activity_names_the_albums_that_a_follow_up_merged(
 
     assert len(plex.merges) == 1
     assert len(named) == 1 and "Blink · Buddha" in named[0]
+
+
+def test_merge_interrupted_at_dispatch_is_visible_on_every_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Interrupted(BaseException):
+        pass
+
+    service, plex, paths, artist = _split_library(tmp_path, monkeypatch)
+    _split(plex, artist, paths[:1])
+    client = service._configured_plex()[1]
+    merge = client.merge_metadata_items
+
+    def interrupted(*args: Any) -> None:
+        merge(*args)
+        raise Interrupted()
+
+    monkeypatch.setattr(client, "merge_metadata_items", interrupted)
+    try:
+        preview = service.preview_plex_sync(paths)
+        with pytest.raises(Interrupted):
+            service.execute_plex_sync(
+                paths, confirmation_id=preview["confirmation_id"], merges_confirmed=True
+            )
+        [entry] = [
+            e for e in read_activity(service.session_factory).entries if e.source == "plex_sync"
+        ]
+        assert plex.merges and len(entry.tracks) == len(paths)
+        assert all("not confirmed" in track.detail for track in entry.tracks)
+    finally:
+        service.close()
+        invalidate_album_catalog_cache()

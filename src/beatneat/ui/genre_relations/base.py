@@ -123,8 +123,10 @@ class RelationView(QWidget):
     """The base of the four views (see the module)."""
 
     selection_changed = Signal(object)
+    picks_invalidated = Signal(object)
     activated = Signal(object)
     hovered = Signal(object)
+    layout_pending = Signal()
     layout_ready = Signal()
 
     VIEW: str = "relation"
@@ -267,14 +269,30 @@ class RelationView(QWidget):
     def _build(self) -> None:
         """Turn the layout into marks for the current size (GUI thread; keep it cheap)."""
 
+    def _reset_figure(self) -> None:
+        """A different figure has different queries, even for identically named marks."""
+        self._invalidate_picks()
+        self._plan = None
+        self._hover = None
+        self._focus_key = None
+
+    def _invalidate_picks(self, keys: frozenset[str] | None = None) -> None:
+        """Discard obsolete picks in this view, not a user's picks in other views."""
+        self.picks_invalidated.emit(keys)
+        # A standalone panel has no explorer to synchronise its highlight.
+        if self._selected is not None and (keys is None or self._selected in keys):
+            self.clear_selection()
+
     def _request_layout(self) -> None:
         job = self._layout_job()
         if job is None:
             self._wanted = None
             self._plan = None
+            self._error = ""
             self._arranging = False
             self._runner.discard()
             self._rebuild()
+            self.layout_ready.emit()
             return
         key, work = job
         if key == self._wanted and self._plan is not None and not self._arranging:
@@ -287,6 +305,8 @@ class RelationView(QWidget):
             self._accept(cached)
             return
         self._arranging = True
+        if self._plan is None:
+            self.layout_pending.emit()
         self._error = ""
         self.update()
 
@@ -327,6 +347,7 @@ class RelationView(QWidget):
 
     def _accept(self, plan: object) -> None:
         self._plan = plan
+        self._error = ""
         self._arranging = False
         self._on_plan(plan)
         self._rebuild()
@@ -387,7 +408,8 @@ class RelationView(QWidget):
     def focal_key(self) -> str | None:
         """The mark the view is showing in context: the hovered one, else the selection."""
 
-        return self._hover or self._selected
+        # Rows beyond the drawing's limit have no mark to emphasise.
+        return self._hover or (self._selected if self._selected in self._marks else None)
 
     def emphasis(self) -> set[str] | None:
         """The marks shown at full strength, or None when nothing is hovered or selected."""
@@ -430,6 +452,8 @@ class RelationView(QWidget):
             return True
         selection = self._selection_for(key)
         if selection is None:
+            # A counted but unopenable row must not offer the previous mark's tracks.
+            self.clear_selection()
             return False
         self._selected = key
         self.selection_changed.emit(selection)
@@ -438,8 +462,7 @@ class RelationView(QWidget):
         return True
 
     def clear_selection(self) -> None:
-        if self._selected is None:
-            return
+        # A deliberate clear also dismisses picks carried over from another chart.
         self._selected = None
         self.selection_changed.emit(None)
         self._describe()
@@ -549,7 +572,9 @@ class RelationView(QWidget):
         elif key == Qt.Key.Key_End:
             self.move_focus_to(len(self._order) - 1)
         elif key == Qt.Key.Key_Space and self._focus_key is not None:
-            if self._selected == self._focus_key:
+            if self._selected == self._focus_key and not (
+                event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            ):
                 self.clear_selection()
             else:
                 self.select_key(self._focus_key)
@@ -558,7 +583,7 @@ class RelationView(QWidget):
                 selection = self._selection_for(self._focus_key)
                 if selection is not None:
                     self.activated.emit(selection)
-        elif key == Qt.Key.Key_Escape and self._selected is not None:
+        elif key == Qt.Key.Key_Escape:
             self.clear_selection()
         else:
             super().keyPressEvent(event)

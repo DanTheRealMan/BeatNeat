@@ -19,8 +19,8 @@ These rules are pure:
   playlist, or Plex relinked the entry), replace the stale entry in place, or insert after the
   nearest surviving neighbour.
 
-A playlist never receives a second copy of an item it already holds: the playlist rule keeps the
-first instance of a song and removes duplicates within one playlist only.
+An existing successor stays put. A repeated moving song keeps each of its places when
+the only entries of its successor were added by the same transfer.
 The Plex reads and writes live in ``automation/plex_playlist_operations``.
 """
 
@@ -34,7 +34,9 @@ from typing import Final, Literal
 # batch (an album folder renamed track by track), so the nearest survivor anchors the insert.
 NEIGHBOUR_COUNT: Final = 8
 
-CarryAction = Literal["already_present", "relinked_by_plex", "replace_in_place", "insert"]
+CarryAction = Literal[
+    "already_present", "relinked_by_plex", "replace_in_place", "insert", "left_out"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,14 +134,56 @@ def capture_memberships(
     return tuple(captured)
 
 
+def plan_return(
+    membership: PlaylistMembership,
+    current: Sequence[PlaylistEntry],
+    restored_rating_key: str,
+) -> CarryPlan:
+    """0.9.10: how a restored song takes its place back from its kept copy, whose entry
+    ``membership`` names. A listener who took that entry out since took the song out."""
+
+    entry_id = membership.playlist_item_id
+    if any(
+        entry.playlist_item_id == entry_id and entry.rating_key == restored_rating_key
+        for entry in current
+    ):
+        return plan_carry(membership, current, restored_rating_key, returning=True)
+    if any(
+        entry.playlist_item_id == entry_id and entry.rating_key == membership.rating_key
+        for entry in current
+    ):
+        return CarryPlan(
+            "replace_in_place",
+            anchor_item_id=entry_id,
+            remove_item_id=entry_id,
+            message="The restored song takes its place back from the copy that was kept.",
+        )
+    return CarryPlan(
+        "left_out",
+        message="The playlist no longer holds the copy that stood in its place; it stays so.",
+    )
+
+
 def plan_carry(
     membership: PlaylistMembership,
     current: Sequence[PlaylistEntry],
     successor_rating_key: str,
+    *,
+    returning: bool = False,
+    added_here: set[int] | None = None,
 ) -> CarryPlan:
     """Decide how ``successor_rating_key`` takes ``membership``'s place in ``current``."""
 
-    present = next((entry for entry in current if entry.rating_key == successor_rating_key), None)
+    present = next(
+        (
+            entry
+            for entry in current
+            if entry.rating_key == successor_rating_key
+            and (not added_here or entry.playlist_item_id not in added_here)
+            and (not returning or entry.playlist_item_id == membership.playlist_item_id)
+        ),
+        None,
+    )
     if present is not None:
         return CarryPlan(
             "already_present",

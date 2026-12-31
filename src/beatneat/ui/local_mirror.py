@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.local_mirror import Adapter, Binding, Mirror, Mode, Target, user_store
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 
 
@@ -160,7 +161,7 @@ class MirrorDialog(QDialog):
         if target.file:
             text.append(target.file)
             text.extend(binding.containers)
-        dialog = QMessageBox(self)
+        dialog = show_notice("box", self)
         dialog.setWindowTitle("Allow control of this MusicBrainz copy?")
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setText(
@@ -206,7 +207,7 @@ def configure(parent: QWidget | None, mirror: Mirror | None = None, *, url: str 
     try:
         dialog = MirrorDialog(parent, mirror or Mirror(user_store(), Adapter()), url=url)
     except (OSError, ValueError):
-        QMessageBox.warning(parent, "MusicBrainz", "Check the local status settings folder.")
+        show_notice("warning", parent, "MusicBrainz", "Check the local status settings folder.")
         return False
     accepted = bool(dialog.exec())
     dialog.deleteLater()

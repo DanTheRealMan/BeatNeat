@@ -223,6 +223,7 @@ def test_activitys_undo_says_when_the_cleanup_waits(qtbot: Any) -> None:
         update_undo_state=lambda: None,
         open_latest=lambda: None,
         _finish_picture_job=lambda: None,
+        _plex_after=lambda _phase, _result: ("", None),
     )
     ActivityController._on_tool_undone(
         controller,  # type: ignore[arg-type]
@@ -272,6 +273,7 @@ def _activity_undo(controller: Any, result: dict[str, Any]) -> list[tuple[str, s
         update_undo_state=lambda: None,
         open_latest=lambda: None,
         _finish_picture_job=lambda: None,
+        _plex_after=lambda _phase, _result: ("", None),
     )
     ActivityController._on_tool_undone(activity, "audio.repair.undo", result)  # type: ignore[arg-type]
     return said
@@ -354,7 +356,7 @@ def test_an_apply_that_repaired_a_final_frame_reads_the_waiting_cleanups(
     controller = SimpleNamespace(
         _window=window,
         _file_mutation_action="apply",
-        mutation_job=SimpleNamespace(thread=None, worker=None),
+        mutation_job=SimpleNamespace(thread=None, worker=None, cancellation=None),
         _progress_finish=lambda: None,
         _queued_review_applies=[],
         _kept_backups=[],
@@ -376,7 +378,7 @@ def test_an_apply_that_put_its_trim_back_reads_the_waiting_cleanups(qtbot: Any) 
     controller = SimpleNamespace(
         _window=window,
         _file_mutation_action="apply",
-        mutation_job=SimpleNamespace(thread=None, worker=None),
+        mutation_job=SimpleNamespace(thread=None, worker=None, cancellation=None),
         _progress_finish=lambda: None,
         _queued_review_applies=[],
         _kept_backups=[],

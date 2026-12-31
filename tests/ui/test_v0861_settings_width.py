@@ -162,7 +162,9 @@ def test_a_width_step_that_keeps_the_names_column_measures_and_lays_out_nothing_
             # Qt's own resize: each form and its card laid out once at most.
             group = workspace._groups[workspace.group_stack.currentIndex()]
             forms = len(group.forms) + len(group.advanced_forms) + len(group.sections)
-            assert len(set(requests.receivers)) == len(requests.receivers), requests.receivers
+            # (The group itself hears once more from the last card.)
+            inside = [name for name in requests.receivers if name != f"QWidget:{key}SettingsGroup"]
+            assert len(set(inside)) == len(inside), requests.receivers
             assert requests.count <= forms + 2, (width, forms, requests.receivers)
             assert workspace.column_widths(key)[0] == names, width
     finally:

@@ -245,6 +245,7 @@ def test_plex_is_compared_with_the_written_fields(qtbot: Any) -> None:
     assert shown["Album artist"] == words.PLEX_SIDECARS_PLEX_DIFFERENT(value="M. Quill")
     assert shown["MusicBrainz release ID"] == words.PLEX_SIDECARS_PLEX_MISSING()
     assert words.PLEX_SIDECARS_PLEX_COUNT(matched=1, n=3) in page.outcome.message_label.text()
+    assert "Album title" in page.outcome.message_label.text()
     assert page.bar.undo_button.isVisible()
 
     service.plex = {"status": "unavailable", "fields": [], "message": "Plex has no such track."}
@@ -538,3 +539,35 @@ def test_comments_attributes_and_empty_entries_that_leave_are_counted(qtbot: Any
 )
 def test_what_leaves_beside_the_fields(existing: str | None, count: int) -> None:
     assert details_that_leave(existing, ALBUM_XML) == count
+
+
+def test_return_from_library_drops_old_sidecar_and_consent(qtbot: Any) -> None:
+    service = SidecarService()
+    page, _asked = sidecar_page(qtbot, service, track=None)
+    selection = [TRACK]
+    page.library_selection = lambda: tuple(selection)
+    page.hide()
+    page.show()
+    settle(qtbot, page)
+    assert page.track == TRACK
+    page.replace_box.setChecked(True)
+    page.hide()
+    selection[:] = [TRACK.with_name("Rain.flac")]
+    page.show()
+    settle(qtbot, page)
+    assert page.track == selection[0]
+    assert not page.replace_box.isChecked()
+    page.hide()
+    selection.clear()
+    page.show()
+    settle(qtbot, page)
+    assert page.track is None and not page.apply_button.isEnabled()
+
+
+def test_sidecar_badge_uses_library_selection() -> None:
+    from beatneat.application.tool_states import ToolState
+    from beatneat.ui.tools_list import row_facts
+
+    state = ToolState("unknown", "")
+    assert row_facts("plex_sidecars", state).badge
+    assert not row_facts("plex_sidecars", state, selected=1).badge

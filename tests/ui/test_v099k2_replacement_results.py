@@ -77,18 +77,18 @@ def test_a_flac_whose_only_damage_is_its_md5_never_reads_as_no_errors_to_no_erro
     item = _ready(library_md5="mismatch", library_decode=whole, copies=[copy], plan=plan)
     spec = _asked(item)
     assert (spec.rows[0].before, spec.rows[0].after) == (
-        "Decodes to 3:41 · MD5 fails",
-        "Decodes to 3:41 · MD5 checks",
+        "Decodes to 3:41 · sound differs from the original",
+        "Decodes to 3:41 · sound matches the original",
     )
-    assert "an MD5 that checks" in spec.summary and "error" not in str(spec.rows)
+    assert "a match to the original sound" in spec.summary and "error" not in str(spec.rows)
     # Fewer errors, but a copy that has no checksum or fails its own: the question says so.
     del copy["md5"]
     unsigned = _ready(library_md5="mismatch", copies=[copy])
     assert _asked(unsigned).rows[0].after == (
-        "Decodes to 3:41 · no decoder errors · no MD5 to check"
+        "Decodes to 3:41 · no decoder errors · no record of the original sound"
     )
     copy["md5"] = "mismatch"
-    assert str(_asked(unsigned).rows[0].after).endswith("MD5 fails")
+    assert str(_asked(unsigned).rows[0].after).endswith("sound differs from the original")
 
 
 def test_a_file_that_holds_no_audio_decodes_to_nothing() -> None:
@@ -108,7 +108,8 @@ def test_the_question_of_a_real_comparison_shows_the_copy(
             f"Audio from {item['plan']['copy']}\n"
             "Same recording: the copy holds the undamaged audio of this file"
         )
-        assert str(row.before).endswith("MD5 fails") and str(row.after).endswith("MD5 checks")
+        assert str(row.before).endswith("sound differs from the original")
+        assert str(row.after).endswith("sound matches the original")
     dialog = StructuredWriteDialog(spec, None)
     qtbot.addWidget(dialog)
     assert str(plan["items"][0]["plan"]["copy"]) in dialog.panel.spec.plain_text()

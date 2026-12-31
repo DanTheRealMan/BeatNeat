@@ -8,7 +8,7 @@ from threading import get_ident
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget
 
 from beatneat.application.library_checkup import CHECKUP_TOOLS
@@ -119,7 +119,7 @@ def test_the_checkup_ranks_completed_audits_and_finds_tools(
         assert finder is not None
         workspace.activateWindow()
         workspace.setFocus()
-        qtbot.keyClick(workspace, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+        workspace.find_tool()  # Ctrl+K is the window's: test_v0910_find_tool_anywhere
         qtbot.waitUntil(finder.hasFocus)
         finder.setText("audio format")
         assert workspace.list_page.results.matches[0].key == "lossless"

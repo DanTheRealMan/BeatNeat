@@ -16,6 +16,7 @@ from beatneat.application.kodi_follow_up import KodiFollowUp, ScanTiming
 from beatneat.application.kodi_library import KodiLibrary
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.db.repositories import normalize_path
 
 pytestmark = pytest.mark.allow_loopback
 SERVER_ROOT = "smb://nas/Music"
@@ -56,7 +57,7 @@ class Setup:
                     ),
                     {
                         "path": str(path),
-                        "key": str(path).casefold(),
+                        "key": normalize_path(path),
                         "file": path.name,
                         "at": datetime.now(UTC),
                     },
@@ -134,7 +135,7 @@ def test_the_test_reads_the_version_and_suggests_a_mapping(setup: Setup, fake: F
                 "INSERT INTO scan_roots (path, normalized_path, recursive, available) "
                 "VALUES (:path, :key, 1, 1)"
             ),
-            {"path": str(setup.local), "key": str(setup.local).casefold()},
+            {"path": str(setup.local), "key": normalize_path(setup.local)},
         )
     fake.library.add(setup.server_path("Artist", "Album", "01 - One.mp3"))
     fake.library.add(setup.server_path("Artist", "Album", "02 - Two.mp3"))

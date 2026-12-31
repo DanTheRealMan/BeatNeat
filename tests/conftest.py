@@ -96,7 +96,7 @@ def isolated_app_data() -> Path:
 
 
 # 0.7.78 (part B): test databases skip fsync. SQLite's default synchronous=FULL flushes every
-# commit to disk, and Alembic runs each DDL statement in its own commit: one packaged upgrade
+# commit to disk, and until 0.9.10 each DDL statement was its own commit: one packaged upgrade
 # took 12 s on Windows (1.1 s without the flushes) and the migration round trips 95-180 s on the
 # Linux CI runners. Durability across an operating-system crash is never under test, and what
 # one connection commits is visible to every other at once either way. Production keeps
@@ -267,6 +267,7 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_t1060_upgrade_review.py",
         "test_t1070_first_start.py",
         "test_v0867_upgrade_stops.py",
+        "test_interrupted_upgrade.py",
         "test_file_comparisons_migration.py",
         "test_m3u_previews_migration.py",
         "test_lyric_export_migration.py",
@@ -277,6 +278,8 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_decode_generation_migration.py",
         "test_cover_facts_matroska_reread_migration.py",
         "test_conversion_settled_later_migration.py",
+        "test_comparison_decisions_migration.py",
+        "test_proven_flac_decodes_migration.py",
     }
 )
 

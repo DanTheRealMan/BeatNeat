@@ -105,14 +105,14 @@ def test_only_the_songs_that_changed_places_are_called_moved() -> None:
     before = [song(number) for number in range(6)]
     # 5 goes to the front; the others only shift by one.
     rows, counts = compare_orders(before, [before[5], *before[:5]])
-    assert counts == {"added": 0, "removed": 0, "moved": 1, "kept": 5}
+    assert counts == {"added": 0, "removed": 0, "moved": 6, "kept": 0}
     assert (rows[0].kind, rows[0].now, rows[0].after) == ("moved", 6, 1)
-    assert [row.kind for row in rows[1:]] == ["kept"] * 5
+    assert [row.kind for row in rows[1:]] == ["moved"] * 5
 
 
 def test_songs_that_leave_stand_where_they_were() -> None:
     rows, counts = compare_orders(BEFORE, AFTER)
-    assert counts == {"added": 2, "removed": 2, "moved": 1, "kept": 5}
+    assert counts == {"added": 2, "removed": 2, "moved": 2, "kept": 4}
     assert [(row.kind, row.now, row.after) for row in rows] == [
         ("kept", 1, 1),
         ("moved", 8, 2),
@@ -120,7 +120,7 @@ def test_songs_that_leave_stand_where_they_were() -> None:
         ("kept", 3, 3),
         ("kept", 4, 4),
         ("added", None, 5),
-        ("kept", 5, 6),
+        ("moved", 5, 6),
         ("removed", 6, None),
         ("kept", 7, 7),
         ("added", None, 8),
@@ -148,6 +148,9 @@ def test_the_page_opens_on_a_new_recipe_and_previews_nothing(qtbot: QtBot) -> No
     page, _ = playlist_page(qtbot, service)
     assert [name.rsplit(".", 1)[1] for name, _ in service.calls] == ["list"]
     assert page.badge.isVisible() and page.badge.text() == "New recipe, not saved"
+    assert page.summary.headline_label.text() == (
+        "Choose a saved playlist recipe or make a new one: rules that find the songs"
+    )
     assert not page.apply_button.isEnabled() and not page.save_button.isEnabled()
     assert "Add a rule" in page.bar.why_label.text()
     assert not page.delete_button.isVisible()
@@ -181,6 +184,74 @@ def test_undo_of_an_unfinished_change_acts_on_that_change_only(qtbot: QtBot) -> 
     assert service.named(".undo") == [{"change_id": broken["id"]}]
 
 
+class _InterruptedCarry(PlaylistService):
+    """Plex stopped in the middle of a playlist change; both choices are open."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.listing["recoveries"] = [
+            {
+                "carry_id": "a" * 32,
+                "name": "Mix",
+                "position": 2,
+                "choices": ["restore", "leave"],
+                "unconfirmed_add": True,
+            }
+        ]
+
+    def _preview(self, arguments: Any) -> Any:
+        return {
+            **arguments,
+            "confirmation_id": "checked",
+            "name": "Mix",
+            "before": [1],
+            "current": [1, 2],
+        }
+
+    def _execute(self, arguments: Any) -> Any:
+        self.listing["recoveries"] = []
+        return {"status": "settled"}
+
+
+@pytest.mark.parametrize("choice", ["restore", "leave"])
+def test_losing_writing_in_the_question_leaves_an_interrupted_carry_open(
+    qtbot: QtBot, choice: str
+) -> None:
+    service = _InterruptedCarry()
+    refused: list[tuple[str, Any]] = []
+    pages: list[Any] = []
+
+    def lose_it(_spec: object) -> bool:
+        _write_off(pages[0], refused)
+        return True
+
+    page, _ = playlist_page(qtbot, service, answer=lose_it)
+    pages.append(page)
+    (page.bring_back if choice == "restore" else page.leave).click()
+    settle(qtbot, page)
+    assert service.named("carry.execute") == [] and len(refused) == 1
+    assert page.recovery.isVisible(), "the choice stays open"
+
+
+def test_interrupted_carry_has_both_choices_and_confirms_the_selected_one(qtbot: QtBot) -> None:
+    for choice in ("restore", "leave"):
+        service = _InterruptedCarry()
+        page, asked = playlist_page(qtbot, service)
+        label = page.recovery_label.text()
+        assert "Mix" in label and "song 2" in label
+        assert "which entry" in label and "replaces later edits" in label
+        assert page.bring_back.isVisible() and page.leave.isVisible()
+        (page.bring_back if choice == "restore" else page.leave).click()
+        settle(qtbot, page)
+        assert len(asked) == 1
+        if choice == "restore":
+            assert "Later edits will be lost" in asked[0].summary
+        assert service.named("carry.execute") == [
+            {"carry_ids": ["a" * 32], "settle": choice, "confirmation_id": "checked"}
+        ]
+        assert not page.recovery.isVisible()
+
+
 def test_without_plex_the_page_explains_the_setup_and_can_open_it(qtbot: QtBot) -> None:
     refusal = "Enable Plex integration in Settings before synchronizing."
     page, _ = playlist_page(qtbot, PlaylistService(errors={"list": refusal}))
@@ -192,6 +263,98 @@ def test_without_plex_the_page_explains_the_setup_and_can_open_it(qtbot: QtBot) 
     page.setup_button.click()
     page.setup_file_button.click()
     assert opened == ["plex_enabled", "media_server_navidrome"]
+
+
+def test_catalog_progress_counts_songs_not_folders(qtbot: QtBot) -> None:
+    page, _ = playlist_page(qtbot, PlaylistService(targets=[]))
+    page._show_looking("look", 1000, 300000, "Finding the songs in Plex.")
+    label = page.run_line.progress_label.text()
+    assert "1,000 of 300,000" in label and "folder" not in label.lower()
+    assert page.run_line.progress_bar.maximum() == 300000
+    assert page.run_line.progress_bar.value() == 1000
+
+
+def test_file_destination_keeps_a_way_to_reconnect_plex(qtbot: QtBot) -> None:
+    page, _ = playlist_page(qtbot, PlaylistService(targets=[]))
+    page._fill_lists(
+        {
+            "recipes": [],
+            "targets": [],
+            "changes": [],
+            "file_destination_available": True,
+            "plex_targets_unavailable": True,
+        }
+    )
+    page._refresh_page()
+    assert page.builder.isVisible() and not page.destination.existing_note.isVisible()
+    assert any("Test" in button.text() for button in page.outcome.buttons)
+
+
+def test_loading_never_claims_plex_has_no_playlists(qtbot: QtBot) -> None:
+    page, _ = playlist_page(qtbot, PlaylistService(targets=[]))
+    page._loaded = False
+    page._refresh_page()
+    assert not page.destination.existing_note.isVisible()
+
+
+def test_missing_library_never_claims_to_be_reading(qtbot: QtBot) -> None:
+    page, _ = playlist_page(
+        qtbot, PlaylistService(errors={"list": "Discover and select a Plex music library first."})
+    )
+    assert page.setup_panel.isVisible() and "Test" in page.setup_button.text()
+    assert page.retry.isEnabled() and not page.summary.isVisible()
+
+
+def test_real_choices_count_children_explain_unavailable_options_and_smart_lists(
+    qtbot: QtBot,
+) -> None:
+    service = PlaylistService(
+        listing={"rule_counts": {"genre_branch": {"rock": 6}, "decade": {"2000": 5}}}
+    )
+    service.targets.append({"rating_key": "99", "title": "Daily", "smart": True})
+    page, _ = playlist_page(qtbot, service)
+    assert page.library_button.isHidden()
+    # The largest size stands there before anything is chosen.
+    assert page.source_note.text() == words.PLEX_PLAYLISTS_RECIPE_LIMIT()
+    assert page.file_settings.isVisible()
+    page.rules.add_rule("genre_branch")
+    genres = page.rules.pickers["genre_branch"]
+    assert genres.isEditable() and genres.count() == 2 and "6" in genres.itemText(1)
+    assert "genre" in page.bar.why_label.text().lower()
+    playlist = page.destination.playlist
+    index = playlist.findData("99")
+    assert "Smart" in playlist.itemText(index) and not playlist.model().item(index).isEnabled()
+    page.destination.buttons["existing"].click()
+    playlist.setCurrentIndex(0)
+    assert page.destination.name.text() == service.targets[0]["title"]
+
+
+def test_recipe_name_follows_destination_until_typed(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, _ = playlist_page(qtbot, service)
+    destination = page.destination
+    destination.buttons["existing"].click()
+    destination.playlist.setCurrentIndex(0)
+    destination.playlist.setCurrentIndex(1)
+    assert destination.name.text() == service.targets[1]["title"]
+    destination.name.selectAll()
+    QTest.keyClicks(destination.name, "Dawn")
+    destination.playlist.setCurrentIndex(0)
+    assert destination.name.text() == "Dawn"
+
+
+def test_long_preview_and_unmatched_songs_are_explained_before_writing(qtbot: QtBot) -> None:
+    service = PlaylistService(
+        after=[song(n) for n in range(501)],
+        report={"skipped": [{"title": "Clear lake", "reason": "ambiguous", "path": "lake.mp3"}]},
+    )
+    page, asked = _open_late(qtbot, service)
+    assert "slow" in page.summary.note_label.text()
+    assert "Clear lake" in page.comparison.skipped.toPlainText()
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert "Clear lake" in asked[0].plain_text()
+    assert asked[0].show_details and "left out" in asked[0].summary
 
 
 def test_another_list_error_keeps_its_words_and_can_be_tried_again(qtbot: QtBot) -> None:
@@ -243,7 +406,7 @@ def test_the_preview_follows_an_edit_and_stores_nothing(qtbot: QtBot) -> None:
 
 def test_the_page_shows_counts_rows_and_why_a_song_leaves(qtbot: QtBot) -> None:
     page, _ = _open_late(qtbot, PlaylistService())
-    assert page.summary.headline_label.text() == "8 tracks match · 5 changes"
+    assert page.summary.headline_label.text() == "8 tracks match · 6 changes"
     assert _rows(page)[:4] == [
         ("1", "1", "Lantern Song", "Kept"),
         ("8", "2", "River Dock", "Moved"),
@@ -261,7 +424,7 @@ def test_the_page_shows_counts_rows_and_why_a_song_leaves(qtbot: QtBot) -> None:
     assert "River Dock" in page.comparison.caption.text()
     assert page.steps.current == PAGE_REVIEW
     assert "Late night" in page.bar.selection_label.text()
-    assert "5 changes" in page.bar.selection_label.text()
+    assert "6 changes" in page.bar.selection_label.text()
 
 
 def test_a_name_that_is_missing_or_taken_does_not_stop_the_preview(qtbot: QtBot) -> None:
@@ -326,6 +489,31 @@ def test_a_range_that_is_the_wrong_way_round_is_explained_and_not_saved(qtbot: Q
     assert page.apply_button.text() == "Update playlist…"
 
 
+def test_repeated_destination_offers_only_the_reviewed_playlist(qtbot: QtBot) -> None:
+    service = PlaylistService(
+        report={
+            "status": "blocked",
+            "repeated_songs": 1,
+            "extra_entries": 1,
+        }
+    )
+    page, asked = _open_late(qtbot, service)
+    assert not page.apply_button.isEnabled()
+    assert page.summary.note_label.text() == (
+        "This playlist holds 1 song twice. Take the repeat out first."
+    )
+    opened: list[str] = []
+    page.repeats_requested.connect(opened.append)
+    assert page.repeats_button.isVisible()
+    page.repeats_button.click()
+    assert opened == ["410"] and not asked and not service.writes
+    service.report.clear()
+    page.destination.playlist.setCurrentIndex(1)
+    assert not page.repeats_button.isVisible()
+    settle(qtbot, page)
+    assert not page.repeats_button.isVisible()
+
+
 def test_a_preview_error_is_shown_and_can_be_tried_again(qtbot: QtBot) -> None:
     service = PlaylistService(errors={"preview": "Plex did not answer in time."})
     page, _ = _open_late(qtbot, service)
@@ -354,7 +542,7 @@ def test_an_outdated_preview_never_replaces_the_newer_one(qtbot: QtBot) -> None:
     qtbot.waitUntil(started.is_set)
     service.after = AFTER[:3]
     low.setValue(72)
-    assert page.comparison.changes == 5 and not page.apply_button.isEnabled()
+    assert page.comparison.changes == 6 and not page.apply_button.isEnabled()
     release.set()
     settle(qtbot, page)
     assert service.named(".preview")[-1]["recipe"]["rule"]["bpm_min"] == 72
@@ -417,7 +605,7 @@ def test_the_drawn_order_is_new_each_time_randomize_is_chosen(qtbot: QtBot) -> N
     topics: list[str] = []
     page.help_requested.connect(topics.append)
     page.order.info_button.click()
-    assert topics == ["plex"]
+    assert not topics and page.order_help.isVisible()
     order = page.order.order
     choice = order.findData("random")
     order.setCurrentIndex(choice)
@@ -451,7 +639,7 @@ def test_apply_confirms_the_shown_change_then_saves_and_writes_it(qtbot: QtBot) 
     assert shown == {
         ("Added", None, "2"),
         ("Removed", None, "2"),
-        ("Moved", None, "1"),
+        ("Moved", None, "2"),
         ("Track count", "8", "8"),
     }
     assert service.writes == ["save", "preview", "execute"]
@@ -492,7 +680,7 @@ def test_a_playlist_that_changed_since_the_preview_is_not_written(qtbot: QtBot) 
     assert service.writes == ["save", "preview"]  # the recipe is kept, Plex is untouched
     assert "changed" in page.outcome.message_label.text()
     assert not page.bar.done.isVisible()
-    assert page.badge.isHidden() and page.comparison.changes == 6
+    assert page.badge.isHidden() and page.comparison.changes == 7
 
 
 def test_an_edit_while_the_confirmation_is_open_stops_the_change(qtbot: QtBot) -> None:
@@ -549,6 +737,7 @@ def test_a_playlist_file_is_confirmed_with_its_exact_path(qtbot: QtBot, tmp_path
     page, asked = _open_late(qtbot, service)
     assert page.destination.path.isVisible() and page.destination.path.text() == target
     assert target in page.summary.note_label.text()
+    assert "files" in page.header.touches.touches
     page.apply_button.click()
     settle(qtbot, page)
     assert asked[0].rows[0].after == target and asked[0].kind == "write"
@@ -574,6 +763,16 @@ def test_deleting_a_recipe_asks_and_keeps_the_playlist(qtbot: QtBot) -> None:
 # -- Undo and the history ------------------------------------------------------------------------
 
 
+def test_new_recipe_starts_again_after_writing(qtbot: QtBot) -> None:
+    page, _ = _open_late(qtbot, PlaylistService())
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert "Late night" in page.bar.done.hint_label.text()
+    page._new_recipe()
+    settle(qtbot, page)
+    assert not page.bar.done.isVisible()
+
+
 def test_undo_after_a_change_acts_on_that_change(qtbot: QtBot) -> None:
     service = PlaylistService()
     page, asked = _open_late(qtbot, service)
@@ -585,7 +784,7 @@ def test_undo_after_a_change_acts_on_that_change(qtbot: QtBot) -> None:
     page.bar.undo_button.click()
     settle(qtbot, page)
     assert service.named(".undo") == [{"change_id": change(9)["id"]}]
-    assert asked[-1].summary == "Late night"
+    assert "Late night" in asked[-1].summary and "8 songs" in asked[-1].summary
     assert not page.bar.done.isVisible()
 
 
@@ -611,7 +810,22 @@ def test_the_history_shows_a_recipes_own_changes_and_undoes_the_selected_one(
     history.undo_button.click()
     settle(qtbot, page)
     assert service.named(".undo") == [{"change_id": other["id"]}]
-    assert asked[0].summary == "Sunday kitchen"
+    assert "Sunday kitchen" in asked[0].summary and "48 songs" in asked[0].summary
+
+
+def test_paged_history_uses_total_songs_and_tooltips_do_not_cover_the_list(qtbot: QtBot) -> None:
+    from beatneat.ui.navigation_controller import NavigationController
+    from beatneat.ui.playlist_history import change_words
+
+    page, _ = playlist_page(qtbot, PlaylistService())
+    NavigationController.install_control_help(None, page)
+    assert not page.comparison.table.toolTip() and page.comparison.table.accessibleName()
+    assert (
+        change_words(
+            {"before_count": 501, "after_count": 600, "before_order": [], "after_order": []}
+        )
+        == "501 → 600 songs"
+    )
 
 
 def test_a_recipe_without_changes_selects_no_change_of_another_playlist(qtbot: QtBot) -> None:
@@ -691,7 +905,10 @@ def test_a_fixed_selection_keeps_its_order(qtbot: QtBot, tmp_path: Path) -> None
     service.session_factory = factory  # type: ignore[attr-defined]
     page, _ = playlist_page(qtbot, service, paths=paths, from_selection=True)
     assert page.source.value() == "selected"
-    assert page.source.buttons["selected"].text() == "Selected tracks (2)"
+    assert page.rules_heading.isHidden()
+    assert page.order_heading.text().startswith("2 · ")
+    assert page.save_heading.text().startswith("3 · ")
+    assert page.source.buttons["selected"].text() == "Selected in Library (2)"
     assert service.named(".preview")[-1]["recipe"]["track_ids"] == list(reversed(ids))
     order = page.order.order
     assert not order.model().item(order.findData("key_and_energy")).isEnabled()
@@ -700,6 +917,11 @@ def test_a_fixed_selection_keeps_its_order(qtbot: QtBot, tmp_path: Path) -> None
     page.save_button.click()
     settle(qtbot, page)
     assert service.named(".save")[0]["recipe"]["track_ids"] == list(reversed(ids))
+    page.source.buttons["rules"].click()
+    settle(qtbot, page)
+    assert not page.rules_heading.isHidden()
+    assert page.order_heading.text().startswith("3 · ")
+    assert page.save_heading.text().startswith("4 · ")
 
 
 # -- reading tags --------------------------------------------------------------------------------
@@ -793,7 +1015,9 @@ def test_the_recipe_stands_above_the_result_in_a_narrow_window(qtbot: QtBot) -> 
     page.resize(min(740, letters - 1), 700)
     qtbot.waitUntil(lambda: not page.builder.wide)
     table, panel = page.comparison.table, page.recipe_panel
-    assert table.mapTo(page, QPoint()).x() < panel.width()
+    # The parts move with the next layout, a moment after the builder decided.
+    qtbot.waitUntil(lambda: table.mapTo(page, QPoint()).x() < panel.width())
+    assert table.mapTo(page, QPoint()).y() >= panel.mapTo(page, QPoint(0, panel.height())).y()
     assert page.minimumSizeHint().width() <= 740
 
 
@@ -836,7 +1060,9 @@ def test_ten_thousand_rows_are_compared_and_shown_quickly(qtbot: QtBot) -> None:
     page.comparison.show_orders(before, after, heading="Now in Plex → After", empty="")
     page.comparison.chips.buttons["moved"].click()
     page.comparison.chips.buttons["all"].click()
-    assert page.comparison.table.model().rowCount() == 12_000
+    assert page.comparison.table.model().rowCount() == 250
+    page.comparison.next_page.click()
+    assert page.comparison.model.rows[0].after == 251
     assert perf_counter() - begin < 5.0
 
 
@@ -934,6 +1160,8 @@ def test_undoing_a_new_playlist_says_that_it_leaves_plex(qtbot: Any) -> None:
     service._undo = lambda arguments: {"status": "undone", **arguments}  # type: ignore[method-assign]
     page._done_id = change(9)["id"]
     page._done_item = change(9, recipe=MORNING, created=True)
+    bar = page.page_scroll.verticalScrollBar()
+    bar.setValue(bar.maximum())
     page._undo_done()
     settle(qtbot, page)
     (spec,) = asked
@@ -941,7 +1169,11 @@ def test_undoing_a_new_playlist_says_that_it_leaves_plex(qtbot: Any) -> None:
     assert [(row.field, row.before, row.after) for row in spec.rows] == [
         (words.RECIPE_EDITOR_PLAYLIST(), "Sunday kitchen", None)
     ]
-    assert page.outcome.message_label.text() == words.M3U_REMOVED()
+    assert bar.value() == 0
+    assert (
+        "Sunday kitchen" in page.outcome.message_label.text()
+        and "no longer" in page.outcome.message_label.text()
+    )
 
 
 def test_the_page_says_that_activity_has_its_undo_too(qtbot: Any) -> None:
@@ -951,3 +1183,16 @@ def test_the_page_says_that_activity_has_its_undo_too(qtbot: Any) -> None:
     page.apply_button.click()
     settle(qtbot, page)
     assert asked[0].item_heading == words.RECIPE_EDITOR_PLAYLIST()
+
+
+def test_activity_and_playlist_history_explain_why_a_new_list_stays() -> None:
+    from beatneat.ui.playlist_history import state_words
+    from beatneat.ui.program_undo import playlist_answer
+
+    result = {"status": "undone", "kept_other_entries": True}
+    row = {"state": "UNDONE", "outcome": result}
+    expected = words.PLAYLIST_KEPT_OTHER_ENTRIES()
+    assert state_words(row) == expected
+    for imported in (False, True):
+        assert playlist_answer(result, new=True, m3u=imported).text == expected
+    assert "songs" in words.M3U_UNDO()

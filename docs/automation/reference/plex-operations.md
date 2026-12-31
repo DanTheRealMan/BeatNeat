@@ -40,11 +40,11 @@ The 97 operations of this area, generated from the code like the rest of the [op
 | [`plex.various_artists_splits.repair.preview`](#op-plex-various_artists_splits-repair-preview) | preview | yes | `preview_id` | Select the Various Artists splits to repair and bind them into a confirmation identifier. |
 | [`plex.various_artists_splits.repair.execute`](#op-plex-various_artists_splits-repair-execute) | writes database | yes | `preview_id` | Repair the confirmed Various Artists splits batch by batch of whole folders through `plex.sync`. |
 | [`plex.various_artists_splits.journal`](#op-plex-various_artists_splits-journal) | read-only |  | — | Read the Various Artists split-repair journal. |
-| [`plex.sync.preview`](#op-plex-sync-preview) | preview | yes | `preview_id` | Preflight the stored token and server, then preview root-deduplicated scans and direct, exact-item Plex updates for up to 100,000 inventory paths. |
+| [`plex.sync.preview`](#op-plex-sync-preview) | preview | yes | `preview_id` | Preflight the stored token and server, then preview root-deduplicated scans and direct, exact-item Plex updates for the selected inventory paths. |
 | [`plex.sync.execute`](#op-plex-sync-execute) | writes database | yes | `preview_id` | Synchronize the confirmed paths with Plex: revalidate the token and server, reuse a still-valid exact preview, update matched tracks directly and scan only where needed. |
-| [`plex.folder_sync.preview`](#op-plex-folder_sync-preview) | preview | yes | `preview_id` | Preview one recursive Plex synchronization of all current inventory tracks in 1-100 available saved library roots, without the 256-track limit of a user selection. |
+| [`plex.folder_sync.preview`](#op-plex-folder_sync-preview) | preview | yes | `preview_id` | Preview one recursive Plex synchronization of all current inventory tracks in 1-100 available saved library roots under one confirmation. |
 | [`plex.folder_sync.execute`](#op-plex-folder_sync-execute) | writes database | yes | `preview_id` | Execute a confirmed saved-root synchronization: one scan per shallow root, bounded parallel direct updates, convergence verification and a verbose ETA trace. |
-| [`plex.folder_art.repair.preview`](#op-plex-folder_art-repair-preview) | preview | yes | — | Plan each Plex album's own poster for the tracks of 1-256 folders. |
+| [`plex.folder_art.repair.preview`](#op-plex-folder_art-repair-preview) | preview | yes | — | Plan each Plex album's own poster for the selected folders. |
 | [`plex.folder_art.repair.execute`](#op-plex-folder_art-repair-execute) | writes database | yes | `preview_id` | Execute an unchanged folder-art repair plan: upload the embedded covers, refresh the albums, then verify each poster by content (the cover uploaded, or no longer the folder image). |
 | [`plex.posters.audit`](#op-plex-posters-audit) | read-only | yes | — | Fetch the Plex library's album posters and classify the broken ones. |
 | [`plex.posters.misidentified.audit`](#op-plex-posters-misidentified-audit) | read-only | yes | — | List the albums whose Plex poster is missing and whose files embed no cover, separating the misidentified ones. |
@@ -53,7 +53,7 @@ The 97 operations of this area, generated from the code like the rest of the [op
 | [`plex.posters.repair.undo`](#op-plex-posters-repair-undo) | writes database | yes | `operation_id` | Undo poster repairs by their ids or by run: the poster Plex had selected before is selected again where Plex still lists it. |
 | [`plex.posters.repair.journal`](#op-plex-posters-repair-journal) | read-only |  | — | Read the poster repair journal. |
 | [`plex.album_duplicates.audit`](#op-plex-album_duplicates-audit) | read-only | yes | — | Find Plex album containers that list the same album more than once, and propose how to consolidate them. |
-| [`plex.album_duplicates.consolidate.preview`](#op-plex-album_duplicates-consolidate-preview) | preview | yes | — | Bind 1-256 duplicate-album groups into a confirmation identifier: their containers, every container's exact track rating keys and the primary. |
+| [`plex.album_duplicates.consolidate.preview`](#op-plex-album_duplicates-consolidate-preview) | preview | yes | — | Bind the duplicate-album groups into a confirmation identifier: their containers, every container's exact track rating keys and the primary. |
 | [`plex.album_duplicates.consolidate.execute`](#op-plex-album_duplicates-consolidate-execute) | writes database | yes | `preview_id` | Merge the confirmed duplicate-album groups in Plex. |
 | [`plex.album_duplicates.journal`](#op-plex-album_duplicates-journal) | read-only |  | — | Read the journal of duplicate-album merges, newest first. |
 | [`plex.artists.audit`](#op-plex-artists-audit) | read-only | yes | — | Classify every Plex artist item against its tracks' album-artist tags and the artist-name authority. |
@@ -75,7 +75,7 @@ The 97 operations of this area, generated from the code like the rest of the [op
 | [`plex.artists.various.consolidate.execute`](#op-plex-artists-various-consolidate-execute) | writes database | yes | `preview_id` | Merge the Various Artists items into the primary as the confirmed preview planned. |
 | [`plex.playlists.snapshot`](#op-plex-playlists-snapshot) | read-only | yes | — | Save every audio playlist of the Plex server to a JSON report under the app's data folder. |
 | [`plex.playlists.carry.list`](#op-plex-playlists-carry-list) | read-only |  | — | Read the playlist carry journal. |
-| [`plex.playlists.carry.preview`](#op-plex-playlists-carry-preview) | preview |  | — | Bind open playlist carries, successors named for removed files and carries to dismiss into a confirmation identifier. |
+| [`plex.playlists.carry.preview`](#op-plex-playlists-carry-preview) | preview | yes | — | Bind open playlist carries, successors named for removed files and carries to dismiss into a confirmation identifier. |
 | [`plex.playlists.carry.execute`](#op-plex-playlists-carry-execute) | writes database | yes | `preview_id` | Carry an unchanged preview's playlist entries: add each successor's Plex item to its playlist after the entry's nearest surviving neighbour, remove the moved file's stale entry, verify and journal. |
 | [`plex.renames.user_data.list`](#op-plex-renames-user_data-list) | read-only |  | — | Read the rename user-data journal. |
 | [`plex.renames.user_data.carry.preview`](#op-plex-renames-user_data-carry-preview) | preview |  | — | Bind open rename user-data carries into a confirmation identifier, for a renamed file Plex indexed without a synchronization from BeatNeat. |
@@ -777,16 +777,23 @@ split.
 
 <a id="op-plex-sync-preview"></a>
 <details>
-<summary><code>plex.sync.preview</code>: Preflight the stored token and server, then preview root-deduplicated scans and direct, exact-item Plex updates for up to 100,000 inventory paths.</summary>
+<summary><code>plex.sync.preview</code>: Preflight the stored token and server, then preview root-deduplicated scans and direct, exact-item Plex updates for the selected inventory paths.</summary>
 
-Implicit discovery scans use only unmatched tracks' narrow parent directories; explicit folder-sync
-roots stay authoritative; Prefer local metadata is not required.
+Large comparisons have one confirmation for every part together. Implicit discovery scans use only
+unmatched tracks' narrow parent directories; explicit folder-sync roots stay authoritative; Prefer
+local metadata is not required.
 
-- **Arguments:** `paths`, *`scan_required`*, *`scan_roots`*. `paths` (at most 100,000); `scan_roots`
-  (the folders a targeted scan covers) and `scan_required` (default true), which run a batch
-  writer's failed post-write sync again exactly.
+- **Arguments:** `paths`, *`refresh_catalog`*, *`scan_required`*, *`scan_roots`*. `paths`,
+  `scan_roots` (the folders a targeted scan covers) and `scan_required` (default true), which run a
+  batch writer's failed post-write sync again exactly. Use `refresh_catalog` to read all songs
+  again. A complete read otherwise covers missing paths for 30 minutes when Plex can list new songs.
 - **Result:** the planned scans and updates and the `confirmation_id`, which binds
-  `scan_parent_policy` and, when `plex_merge_sync_album_splits` is off, `merge_album_splits: false`.
+  `scan_parent_policy` and, when `plex_merge_sync_album_splits` is off, `merge_album_splits: false`;
+  `plex_artist_changes`, the artists that Plex shows under a name of its own (a sync can't change
+  those, `plex.artists.repair.preview` can); and in a compared file `album_cover`, when its album
+  has another cover (Plex has one cover for each album, so a sync never sends this one); and
+  `album_joins` (`path`, `album`, `album_rating_key`), the album already in Plex that a song joins
+  when its album or album artist changes: confirming the preview lets it.
 - **Safety:** preview; changes nothing; uses the network.
 - **Settings:** `plex_merge_sync_album_splits`, `plex_scan_parent_min_siblings`,
   `plex_scan_parent_max_subfolders`.
@@ -800,33 +807,43 @@ roots stay authoritative; Prefer local metadata is not required.
 <details>
 <summary><code>plex.sync.execute</code>: Synchronize the confirmed paths with Plex: revalidate the token and server, reuse a still-valid exact preview, update matched tracks directly and scan only where needed.</summary>
 
-Matched tracks are updated without a library scan; targeted scans plus one full-section fallback are
-reserved for unmatched discovery or folder synchronization; sibling folders are scanned through
-their parent. Album siblings share one deterministic highest-resolution cover upload; remote artwork
-fingerprints and path identities persist in non-secret caches. Automatic post-rename work scans only
-the affected source and target directories, while path-stable updates overlap the accepted scan.
+Discovery and folder sync stay within the requested folders. A reviewed sync skips artist refreshes
+and reports changed or unverified omitted fields in `attention_items`. Album siblings share one
+deterministic highest-resolution cover upload; remote artwork fingerprints and path identities
+persist in non-secret caches.
 
-Scan waits end once Plex lists no scan of the library (`GET /activities`) and extend as Plex's scan
-progress says. After publication polling, only exact residual title, artist, album or date rows get
-one bounded parallel retry; post-upload artwork fingerprints are invalidated during polling, one
-exact cover retry is bounded, and a still-different valid Plex rendition is classified explicitly
-rather than treated as metadata equality. Headless cover comparison and upload sizing use a bounded
-non-Qt decoder.
+Automatic post-rename work scans only the affected source and target directories, while path-stable
+updates overlap the accepted scan. Scan waits end once Plex lists no scan of the library (`GET
+/activities`) and extend as Plex's scan progress says. After publication polling, only exact
+residual title, artist, album or date rows get one bounded parallel retry; post-upload artwork
+fingerprints are invalidated during polling, one exact cover retry is bounded, and a still-different
+valid Plex rendition is classified explicitly rather than treated as metadata equality.
 
-Accepted changes get pending-path convergence polling with stage-specific progress and ETA evidence.
-An artist container's title is compared with the expected album artist by exact folded identity,
-tracks whose album artist still differs under an online agent match are checked too, and `mbid://`
-guids count as agent matches (reason `various_artists_container`). Plex creates a new album
-container for every reparenting edit, so after its edits every sync merges the containers it split
-(same-folder splits, journaled in `plex_album_merge_events`, verified, following the duplicate-album
-keep-separate rules); the split check reads the artist's albums from the catalog, compilations
-included.
+Headless cover comparison and upload sizing use a bounded non-Qt decoder. Accepted changes get
+pending-path convergence polling with stage-specific progress and ETA evidence. An artist
+container's title is compared with the expected album artist by exact folded identity, tracks whose
+album artist still differs under an online agent match are checked too, and `mbid://` guids count as
+agent matches (reason `various_artists_container`).
 
-- **Arguments:** `confirmation_id`, `paths`, *`fields`*, *`scan_required`*, *`scan_roots`*. `paths`,
-  `confirmation_id`, `fields` (the Plex fields it may change: `title`, `artist`, `album_artist`,
-  `album`, `date`, `artwork`; all by default), `scan_roots`, `scan_required`.
-- **Result:** the updates and scans, `album_consolidation_*` fields with the same-folder splits it
-  left (`album_consolidation_remaining_count`, remaining `reason` such as `albums_unreadable`),
+A confirmed sync merges only the exact split albums in the preview, with intent and verification in
+`plex_album_merge_events`. Each upload requires the track to still belong to the confirmed album.
+The split check reads the artist's albums from the catalog, compilations included.
+
+- **Arguments:** `confirmation_id`, `paths`, *`fields`*, *`leave_out`*, *`scan_required`*,
+  *`scan_roots`*. `paths`, `confirmation_id`, `fields` (the Plex fields it may change: `title`,
+  `artist`, `album_artist`, `album`, `date`, `artwork`; all by default), `leave_out` (`{path:
+  [fields]}`: fields of single files that it doesn't change, including `album_merge` to keep that
+  song's split album apart while sending its other changes), `scan_roots`, `scan_required`. When the
+  new album or artist of its songs makes Plex split an album, it merges the new albums again: only
+  albums that were not there before its first request and that hold nothing but the songs it moved
+  from that one album. They join an album that was there before only if the preview's `album_joins`
+  names it for each of the songs, by its key, and it still holds the compared songs.
+- **Result:** `album_splits` (each with `release`, `source_paths` and `together`) and `songs_apart`
+  (songs in an album of their own beside the one they belong to), both counted from Plex's final
+  answer. `album_locations` gives the first and final album keys. `album_unconfirmed` names files
+  without a confirmed final album. The result also includes updates and scans,
+  `album_consolidation_*` fields with the same-folder splits it left
+  (`album_consolidation_remaining_count`, remaining `reason` such as `albums_unreadable`),
   `scan_wait_activity_done_count`, `scan_folder_count`, `scan_parent_merges`,
   `scan_wait_extended_count`, `lookup_telemetry`, `stage_seconds`, `elapsed_seconds`,
   `playlist_carry` (or null) for the playlist entries it carried, `rename_user_data` (or null) for
@@ -834,7 +851,9 @@ included.
   and attention items, each with a plain `message` (the reason, the file and what to do) and `steps`
   that can work (as `plex.followup.get` lists them; `kind` `plex_artist_mismatch` with `plex_artist`
   and `expected_album_artist` for an artist Plex keeps, `poster_not_applied` when Plex does not show
-  an uploaded cover).
+  an uploaded cover). A cancelled run has `cancelled` and `sent_paths`, `part_sent_paths` and
+  `unsent_paths`. The `sync_rows` list gives the path, field, target and state (`unsent`,
+  `unconfirmed` or `verified`) for each change.
 - **Safety:** writes Plex and the database journals; never writes media files; uses the network;
   best as an operation run, which stops between tracks.
 - **Settings:** `plex_refresh_metadata` (off: no cover is uploaded, not even in the verification's
@@ -848,10 +867,12 @@ included.
 
 <a id="op-plex-folder_sync-preview"></a>
 <details>
-<summary><code>plex.folder_sync.preview</code>: Preview one recursive Plex synchronization of all current inventory tracks in 1-100 available saved library roots, without the 256-track limit of a user selection.</summary>
+<summary><code>plex.folder_sync.preview</code>: Preview one recursive Plex synchronization of all current inventory tracks in 1-100 available saved library roots under one confirmation.</summary>
 
 - **Arguments:** `roots`. `roots` (1-100 saved roots).
-- **Result:** the planned scans and updates and the `confirmation_id`.
+- **Result:** the planned scans and updates, the `confirmation_id` and `not_compared` (what the
+  comparison has no answer about, by reason; of the folders' files `not_reached`: the last scan
+  could not reach them, and `not_found`: they are no longer there).
 - **Safety:** preview; changes nothing; uses the network.
 - **Effect:** preview; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_folder_sync_preview` · HTTP `POST /v1/plex/folder-sync/preview` ·
@@ -863,8 +884,10 @@ included.
 <details>
 <summary><code>plex.folder_sync.execute</code>: Execute a confirmed saved-root synchronization: one scan per shallow root, bounded parallel direct updates, convergence verification and a verbose ETA trace.</summary>
 
-- **Arguments:** `confirmation_id`, `roots`. `roots`, `confirmation_id`.
-- **Result:** the scans, updates and convergence.
+- **Arguments:** `confirmation_id`, `roots`, *`leave_out`*. `roots`, `confirmation_id`, `leave_out`
+  (as in `plex.sync.execute`).
+- **Result:** the scans, updates, convergence, `album_locations` and `album_unconfirmed` as in
+  `plex.sync.execute`.
 - **Safety:** writes Plex; never writes media files; uses the network.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_folder_sync_execute` · HTTP `POST /v1/plex/folder-sync/execute` ·
@@ -874,13 +897,13 @@ included.
 
 <a id="op-plex-folder_art-repair-preview"></a>
 <details>
-<summary><code>plex.folder_art.repair.preview</code>: Plan each Plex album's own poster for the tracks of 1-256 folders.</summary>
+<summary><code>plex.folder_art.repair.preview</code>: Plan each Plex album's own poster for the selected folders.</summary>
 
 An album whose tracks consistently embed one cover gets that cover uploaded; an album whose poster
 is a (quarantined) folder image is refreshed; albums without an embedded cover are reported as
 needing a cover.
 
-- **Arguments:** `folders`. `folders` (1-256).
+- **Arguments:** `folders`. `folders`.
 - **Result:** the plan per album and the `confirmation_id`.
 - **Safety:** read-only; uses the network.
 - **Effect:** preview; uses the network.
@@ -1042,7 +1065,7 @@ keep-separate reason, and lists the tag disagreements a later tag write would fi
 
 <a id="op-plex-album_duplicates-consolidate-preview"></a>
 <details>
-<summary><code>plex.album_duplicates.consolidate.preview</code>: Bind 1-256 duplicate-album groups into a confirmation identifier: their containers, every container's exact track rating keys and the primary.</summary>
+<summary><code>plex.album_duplicates.consolidate.preview</code>: Bind the duplicate-album groups into a confirmation identifier: their containers, every container's exact track rating keys and the primary.</summary>
 
 Keep-separate groups are refused with their reason. A mixed group (containers in several folders,
 one folder holding two or more) is planned in same-folder parts under
@@ -1051,8 +1074,8 @@ containers are decided and merged on their own (an entry with `part`), and the c
 other folders are listed in `held_cross_folder` for the duplicates pass; `whole_group` decides the
 group as one.
 
-- **Arguments:** `group_ids`, *`scope`*. `group_ids` (1-256); `scope` (`same_folder` merges
-  same-folder parts only, never a group whose containers all sit in different folders).
+- **Arguments:** `group_ids`, *`scope`*. `group_ids`; `scope` (`same_folder` merges same-folder
+  parts only, never a group whose containers all sit in different folders).
 - **Result:** the plans and the `confirmation_id`; the preview says why there is no automatic Undo.
 - **Safety:** read-only; uses the network.
 - **Settings:** `plex_album_consolidation_mixed_groups`.
@@ -1507,7 +1530,8 @@ moves and give them to its successor.
 
 - **Arguments:** *`limit`*, *`states`*. `states`, `limit`.
 - **Result:** the open carries, labelled `waiting` (for Plex), `failed` or `needs_successor` (a
-  removed file without a named successor), and the most recent carries.
+  removed file without a named successor), and the most recent carries. `recoveries` lists choices
+  for interrupted playlists and recent restores.
 - **Safety:** read-only.
 - **Settings:** `plex_playlist_carry` (default true).
 - **Effect:** read-only.
@@ -1520,11 +1544,13 @@ moves and give them to its successor.
 <details>
 <summary><code>plex.playlists.carry.preview</code>: Bind open playlist carries, successors named for removed files and carries to dismiss into a confirmation identifier.</summary>
 
-- **Arguments:** *`carry_ids`*, *`dismiss`*, *`successors`*. `carry_ids` (default all open carries);
-  `successors` (removed source path to an existing file); `dismiss` (carry ids to drop).
-- **Result:** the planned carries and the `confirmation_id`.
-- **Safety:** read-only.
-- **Effect:** preview.
+- **Arguments:** *`carry_ids`*, *`dismiss`*, *`settle`*, *`successors`*. `carry_ids` (default all
+  open carries); `successors` (removed source path to an existing file); `dismiss` (carry ids to
+  drop). For a recovery, supply only one ID in `carry_ids` and `settle` (`restore` the saved list,
+  `leave` the current list or `undo` a restore).
+- **Result:** the planned changes and `confirmation_id`.
+- **Safety:** read-only. Restore and Undo read the live Plex playlist.
+- **Effect:** preview; uses the network.
 - **Interfaces:** MCP `plex_playlists_carry_preview` · HTTP `POST /v1/plex/playlists/carry/preview`
   · terminal `automation call plex.playlists.carry.preview`.
 
@@ -1534,11 +1560,13 @@ moves and give them to its successor.
 <details>
 <summary><code>plex.playlists.carry.execute</code>: Carry an unchanged preview's playlist entries: add each successor's Plex item to its playlist after the entry's nearest surviving neighbour, remove the moved file's stale entry, verify and journal.</summary>
 
-- **Arguments:** `confirmation_id`, *`carry_ids`*, *`dismiss`*, *`successors`*. `confirmation_id`,
-  `carry_ids`, `successors`, `dismiss` (the same as the preview's).
+- **Arguments:** `confirmation_id`, *`carry_ids`*, *`dismiss`*, *`settle`*, *`successors`*.
+  `confirmation_id`, `carry_ids`, `successors`, `dismiss`, `settle` (same as preview). Leave closes
+  the row without editing Plex. Restore replaces the current list with the saved copy, including
+  repeats. Undo requires the verified restored order.
 - **Result:** per carry its outcome.
-- **Safety:** writes Plex playlists and the journal; uses the network; never adds an item a playlist
-  already holds; smart playlists and media files are not changed.
+- **Safety:** writes Plex playlists and the journal; uses the network; smart playlists and media
+  files are not changed.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `plex_playlists_carry_execute` · HTTP `POST /v1/plex/playlists/carry/execute`
   · terminal `automation call plex.playlists.carry.execute`.
@@ -1641,8 +1669,8 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 
 - **Arguments:** *`include_targets`*, *`limit`*, *`recipe_id`*. optional `limit`, `include_targets`
   and `recipe_id` (the receipts of that recipe only).
-- **Result:** recipes, receipts and eligible Plex targets and mapped playlist file availability when
-  requested.
+- **Result:** recipes, receipts and Plex targets including read-only smart playlists, rule counts
+  and mapped playlist file availability and interrupted transfers (`recoveries`) when requested.
 - **Safety:** read-only; Plex target listing uses the network.
 - **Effect:** read-only; uses the network.
 - **Interfaces:** MCP `plex_playlists_recipes_list` · HTTP `POST /v1/plex/playlists/recipes/list` ·
@@ -1655,8 +1683,8 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 <summary><code>plex.playlists.recipes.save</code>: Save rules or an ordered Library track list.</summary>
 
 - **Arguments:** `recipe`, *`recipe_id`*. `recipe` and optional `recipe_id` to edit an existing
-  recipe. Energy and Valence rules accept a confirmed band, `Unknown` for no confirmed band, or a
-  current model score range with inclusive `min` and `max` using
+  recipe. Energy and Feel (`valence`) rules accept a confirmed band, `Unknown` for no confirmed
+  band, or a current model score range with inclusive `min` and `max` using
   `mood_playlist_include_low_confidence`. A rule can set `order` to `as_listed` (default) or
   `key_and_energy`. Choose an absolute `file_path` inside a mapped Navidrome library to save an M3U
   destination in place of a Plex `playlist_key`.
@@ -1868,11 +1896,13 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 - **Result:** both orders, `match_count` for all confirmed matches, `kept_count` for proposed
   tracks, unindexed count and a confirmation ID when a saved recipe is ready. Unsaved rules return
   `unsaved` and never a confirmation ID: save the recipe and preview it again to apply it.
-  Key-and-energy order also shows musical key, BPM, eligible Energy, a transition summary, matches
-  left out beyond 500 tracks, and a tag read offer when key or BPM is unavailable. For an existing
-  playlist in random order, `new_random_order` tells whether the songs that stay change places. File
-  previews include the exact M3U path and expire after 20 minutes. Plex previews expire after one
-  hour.
+  Key-and-energy order also shows musical key, BPM, eligible Energy, a transition summary and a tag
+  read offer when key or BPM is unavailable. Plex previews list skipped songs and distinguish
+  missing from ambiguous matches. Set review_existing on the recipe to review a chosen static
+  playlist from Plex. Large changes use checked parts and can be stopped between parts and undone.
+  For an existing playlist in random order, `new_random_order` tells whether the songs that stay
+  change places. File previews include the exact M3U path and expire after 20 minutes. Plex previews
+  expire after one hour.
 - **Safety:** reads the target and stores the latest confirmation in the app database; a preview of
   unsaved rules stores nothing.
 - **Settings:** `plex_playlist_refresh_existing`, `mood_playlist_include_low_confidence`.
@@ -1887,9 +1917,9 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 <summary><code>plex.playlists.recipes.execute</code>: Create or refresh a playlist after confirmation of its current preview.</summary>
 
 - **Arguments:** `confirmation_id`, `recipe_id`. `recipe_id` and `confirmation_id`.
-- **Result:** the verified Plex ID or file path and the change ID.
-- **Safety:** verifies each Plex command or publishes the exact backed-up playlist file. Audio is
-  read only.
+- **Result:** the verified Plex ID or file path and the change ID, or a stopped change ID for Undo.
+- **Safety:** verifies each Plex edit or batch and the final order, or publishes the exact backed-up
+  playlist file. Audio is read only.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `preview_id`.
 - **Interfaces:** MCP `plex_playlists_recipes_execute` · HTTP `POST

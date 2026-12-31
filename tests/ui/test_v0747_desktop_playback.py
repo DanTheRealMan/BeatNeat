@@ -42,7 +42,7 @@ class FakeOperations:
     def engine(self) -> FakeEngine:
         return self.engine_object
 
-    def play(self, *, path: str, player: str) -> dict[str, Any]:
+    def play(self, *, path: str, player: str, **_options: Any) -> dict[str, Any]:
         self.played.append((Path(path), player))
         if self.failure is not None:
             raise self.failure

@@ -188,9 +188,9 @@ def test_progress_names_the_whole_scope_and_an_eta_from_its_percentage(engine) -
     assert progress["eta_seconds"] == pytest.approx(60, abs=1)
     line = progress_line(manager.document(run_id))
     # 0.8.61: "X of Y <unit> done · N%" in the run's plain unit, then the time left.
-    assert "4 of 10 files done · 40%" in line and "min left · done around" in line
+    assert "4 of 10 files done · 40% · about 1 min left" in line
     assert progress["unit_name"] == "files"
-    assert progress["line"].startswith("4 of 10 files done · 40% · ")
+    assert progress["line"].startswith("Verifying a manifest · 4 of 10 files done · 40% · ")
     assert progress["estimating"] is False
     operations.free = True
     for _ in range(10):

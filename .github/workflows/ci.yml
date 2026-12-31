@@ -42,7 +42,7 @@ concurrency:
 # they pass evidence to the quality job as artifacts.
 #
 # Two self-hosted pools, one per PC: label "docker" (the primary PC) and "docker-laptop" (the second PC).
-# A whole run stays in one pool, because its lanes hand evidence to the quality job through that
+# By default a run stays in one pool, because its lanes hand evidence to the quality job through that
 # PC's ci-evidence volume. The repository variable CI_RUNNER_POOL picks the pool:
 # "docker" keeps every run on the primary PC, "docker-laptop" moves them to the second PC, and "both"
 # alternates by run number (even run numbers on "docker", odd on "docker-laptop"; a rerun keeps its run's pool).
@@ -53,6 +53,12 @@ env:
   # through GitHub's artifact storage, whose monthly 0.5 GB this plan used up in November 2026.
   # A runner without the volume falls back to an artifact.
   CI_EVIDENCE_ROOT: /ci-evidence
+  # Explicit non-default private push only. No PR, fork, global pool or public opt-in.
+  CI_DUAL_QT: >-
+    ${{ github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
+    vars.CI_RUNNER_POOL == 'docker-laptop' && github.event_name == 'push' &&
+    github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&
+    contains(github.event.head_commit.message, '[dual-qt]') && 'true' || 'false' }}
 
 jobs:
   already-tested:
@@ -125,44 +131,89 @@ jobs:
       !cancelled() && needs.already-tested.outputs.tested != 'true' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository ||
       github.event.repository.visibility == 'public')
-    runs-on: *ci-runner
-    timeout-minutes: 120
+    runs-on: >-
+      ${{ github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
+      vars.CI_RUNNER_POOL == 'docker-laptop' && github.event_name == 'push' &&
+      github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&
+      contains(github.event.head_commit.message, '[dual-qt]') && matrix.remote &&
+      fromJSON('["self-hosted", "Linux", "X64", "docker"]') ||
+      github.event.repository.visibility == 'private' &&
+      contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
+      toJSON(github.event.repository.fork) == 'false' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      fromJSON(format('["self-hosted", "Linux", "X64", "{0}"]',
+      vars.CI_RUNNER_POOL == 'both' && ((endsWith(github.run_number, '0') ||
+      endsWith(github.run_number, '2') || endsWith(github.run_number, '4') ||
+      endsWith(github.run_number, '6') || endsWith(github.run_number, '8')) && 'docker' ||
+      'docker-laptop') || vars.CI_RUNNER_POOL)) || 'ubuntu-22.04' }}
+    # Queue before a runner is allocated. Each PC gets one slot unless its
+    # limits have been verified. Non-split runs have a unique group per shard.
+    concurrency: &slot
+      group: >-
+        ${{ github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
+        vars.CI_RUNNER_POOL == 'docker-laptop' && github.event_name == 'push' &&
+        github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&
+        contains(github.event.head_commit.message, '[dual-qt]') &&
+        format('dual-{0}-{1}', (matrix.remote && 'pc' || 'laptop'),
+        (matrix.second && vars.CI_QT_TWO_SLOTS == 'verified' && 'b' || 'a')) ||
+        format('single-{0}-{1}', github.run_id, matrix.shard) }}
+      queue: max
+    # On a shared private host, serial Qt was still making progress at 68% after two hours, and
+    # on GitHub's own runners its slowest part took 110 minutes for 0.9.9. Allow for the full
+    # lane without increasing individual test timeouts or worker counts.
+    timeout-minutes: &ci-shard-timeout ${{ matrix.lane == 'serial-qt' && 240 || 120 }}
     strategy:
       fail-fast: false
       # The private pool shares a memory budget. Hosted jobs each have their own runner.
-      max-parallel: &ci-matrix-limit >-
-        ${{ github.event.repository.visibility == 'private' &&
+      max-parallel: >-
+        ${{ github.event.repository.visibility == 'private' && toJSON(github.event.repository.fork) == 'false' &&
+        vars.CI_RUNNER_POOL == 'docker-laptop' && github.event_name == 'push' &&
+        github.ref != format('refs/heads/{0}', github.event.repository.default_branch) &&
+        contains(github.event.head_commit.message, '[dual-qt]') && 6 ||
+        github.event.repository.visibility == 'private' &&
         contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
         toJSON(github.event.repository.fork) == 'false' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 1 || 8 }}
       matrix:
         include:
           - shard: integration
+            remote: false
+            second: false
             lane: parallel-integration
             workers: 2
             shard_index: 0
             shard_count: 1
           - shard: qt-1
+            remote: true
+            second: false
             lane: serial-qt
             workers: 0
             shard_index: 0
             shard_count: 5
           - shard: qt-2
+            remote: false
+            second: true
             lane: serial-qt
             workers: 0
             shard_index: 1
             shard_count: 5
           - shard: qt-3
+            remote: true
+            second: true
             lane: serial-qt
             workers: 0
             shard_index: 2
             shard_count: 5
           - shard: qt-4
+            remote: false
+            second: true
             lane: serial-qt
             workers: 0
             shard_index: 3
             shard_count: 5
           - shard: qt-5
+            remote: true
+            second: false
             lane: serial-qt
             workers: 0
             shard_index: 4
@@ -284,6 +335,7 @@ jobs:
       - name: Run test lane with timings, timeout, and branch coverage
         shell: pwsh
         env:
+          CI_QT_TWO_SLOTS: ${{ vars.CI_QT_TWO_SLOTS }}
           TEST_TEMP: ${{ steps.test_temp.outputs.dir }}
         run: |
           $eatmydata = Get-ChildItem /usr/lib/x86_64-linux-gnu/libeatmydata.so* -ErrorAction SilentlyContinue |
@@ -320,13 +372,20 @@ jobs:
           if ([int]"${{ matrix.workers }}" -gt 0) {
             uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal --max-worker-restart=0
           } else {
-            uv run pytest @common
+            if ($qtRecord) {
+              uv run python -m scripts.ci_qt_batches @common
+            } else {
+              uv run pytest @common
+            }
             $result = $LASTEXITCODE
             if ($result -ne 0 -and $qtRecord -and (Test-Path -LiteralPath "$qtRecord-main.txt")) {
               Get-Content -LiteralPath "$qtRecord-main.txt"
             }
             exit $result
           }
+      - name: Bind completed reports to the distributed run
+        if: env.CI_DUAL_QT == 'true'
+        run: uv run python -m scripts.ci_shard_evidence seal "${{ matrix.shard }}"
       - name: Keep per-test timings and shard coverage on the runners' shared volume
         id: keep
         if: always()
@@ -339,24 +398,43 @@ jobs:
             "volume=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
-          # A rerun of this lane replaces its earlier evidence; the quality job reads every lane.
+          # Save diagnostics locally even on failure. The second host must also upload.
           $dir = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID/$env:GITHUB_RUN_ID/shards/${{ matrix.shard }}"
-          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          foreach ($file in @("junit-${{ matrix.shard }}.xml", ".coverage.${{ matrix.shard }}")) {
-            if (Test-Path $file) { Copy-Item -Force -Path $file -Destination $dir }
+          $files = @("junit-${{ matrix.shard }}.xml", ".coverage.${{ matrix.shard }}")
+          $localOnly = "true"
+          if ($env:CI_DUAL_QT -eq "true") {
+            $dir = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID/$env:GITHUB_RUN_ID/attempt-$env:GITHUB_RUN_ATTEMPT/${{ matrix.shard }}"
+            if (Test-Path $dir) { throw "Duplicate attempt directory" }
+            $files += "evidence-${{ matrix.shard }}.json"
+            if ("${{ matrix.remote }}" -eq "true") {
+              # Only the primary volume has a retention sweep. Keep remote
+              # failures for investigation, not another copy of every success.
+              if (Test-Path "evidence-${{ matrix.shard }}.json") {
+                "volume=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+                exit 0
+              }
+              $localOnly = "false"
+            }
+          } elseif (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          $stage = $dir
+          if ($env:CI_DUAL_QT -eq "true") { $stage = "$dir.partial" }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          foreach ($file in $files) {
+            if (Test-Path $file) { Copy-Item -Force -Path $file -Destination $stage -ErrorAction Stop }
             else { Write-Warning "No $file to keep." }
           }
-          "volume=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($stage -ne $dir) { [System.IO.Directory]::Move($stage, $dir) }
+          "volume=$localOnly" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Upload per-test timings and shard coverage
-        # Only when the shared volume is missing (or keeping the files there failed).
+        # Remote shards and fallback when local storage is unavailable.
         if: always() && steps.keep.outputs.volume != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-evidence-${{ matrix.shard }}
+          name: ${{ env.CI_DUAL_QT == 'true' && format('dual-{0}-{1}', github.run_attempt, matrix.shard) || format('test-evidence-{0}', matrix.shard) }}
           path: |
             junit-${{ matrix.shard }}.xml
             .coverage.${{ matrix.shard }}
+            evidence-${{ matrix.shard }}.json
           include-hidden-files: true
           if-no-files-found: warn
           # Only the quality job of the same run reads these. Artifacts count against the
@@ -385,34 +463,47 @@ jobs:
 
   test-unit:
     name: Tests (${{ matrix.shard }})
+    concurrency: *slot
     needs: already-tested
     if: *run-shard
     runs-on: *ci-runner
-    timeout-minutes: 120
+    timeout-minutes: *ci-shard-timeout
     strategy:
       fail-fast: false
       # Give all workers in a part the same file list before pytest collects cases. The
       # automation part's cases are split again, by index and count with the recorded times,
       # like the serial lanes (0.9.2): as one shard its two workers held 3.4 GiB of a 5 GiB slot.
-      max-parallel: *ci-matrix-limit
+      max-parallel: &ci-matrix-limit >-
+        ${{ github.event.repository.visibility == 'private' &&
+        contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
+        toJSON(github.event.repository.fork) == 'false' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 1 || 8 }}
       matrix:
         include:
           - shard: unit
+            remote: false
+            second: false
             lane: parallel-unit
             workers: 2
             shard_index: 0
             shard_count: 1
           - shard: unit-automation-1
+            remote: false
+            second: false
             lane: parallel-unit
             workers: 2
             shard_index: 0
             shard_count: 2
           - shard: unit-automation-2
+            remote: false
+            second: false
             lane: parallel-unit
             workers: 2
             shard_index: 1
             shard_count: 2
           - shard: unit-rest
+            remote: false
+            second: false
             lane: parallel-unit
             workers: 3
             shard_index: 0
@@ -422,23 +513,28 @@ jobs:
 
   test-stateful:
     name: Tests (${{ matrix.shard }})
+    concurrency: *slot
     # Keep timing tests clear of all unit workers. The shared !cancelled() condition
     # lets them start after a failed unit part while retaining the tested-commit check.
     needs: [already-tested, test-unit]
     if: *run-shard
     runs-on: *ci-runner
-    timeout-minutes: 120
+    timeout-minutes: *ci-shard-timeout
     strategy:
       fail-fast: false
       max-parallel: *ci-matrix-limit
       matrix:
         include:
           - shard: stateful-1
+            remote: false
+            second: false
             lane: serial-stateful
             workers: 0
             shard_index: 0
             shard_count: 2
           - shard: stateful-2
+            remote: false
+            second: false
             lane: serial-stateful
             workers: 0
             shard_index: 1
@@ -548,13 +644,24 @@ jobs:
           # Keep CI-only evidence outside the checkout so hatchling cannot
           # mistake JUnit files for release payload.
           $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
+          if ($env:CI_DUAL_QT -eq "true" -and (Test-Path $testEvidence)) { throw "Stale staging directory" }
           New-Item -ItemType Directory -Force -Path $testEvidence | Out-Null
           $lanes = @(Select-String -Path .github/workflows/ci.yml -Pattern '^\s+- shard: (\S+)\s*$' |
             ForEach-Object { $_.Matches[0].Groups[1].Value })
           $shards = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID/$env:GITHUB_RUN_ID/shards"
+          if ($env:CI_DUAL_QT -eq "true") {
+            $shards = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID/$env:GITHUB_RUN_ID/attempt-$env:GITHUB_RUN_ATTEMPT"
+          }
           $missing = @()
           foreach ($lane in $lanes) {
             if (Test-Path "$shards/$lane" -PathType Container) {
+              if ($env:CI_DUAL_QT -eq "true") {
+                $expected = @("junit-$lane.xml", ".coverage.$lane", "evidence-$lane.json")
+                $actual = @(Get-ChildItem "$shards/$lane" -Force)
+                if ($actual.Count -ne 3 -or ($actual | Where-Object {
+                  $_.Name -cnotin $expected -or $_.PSIsContainer -or $_.LinkType
+                })) { throw "Invalid local reports for $lane" }
+              }
               Get-ChildItem "$shards/$lane" -File -Force | Copy-Item -Force -Destination $testEvidence
             } else {
               $missing += $lane
@@ -564,13 +671,26 @@ jobs:
           if ($missing) { Write-Host "Lanes to download as artifacts: $($missing -join ', ')" }
           "missing=$($missing -join ' ')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Download shard evidence
-        # Only the lanes whose runner had no shared volume uploaded an artifact.
+        # Keep each remote artifact separate until names and completeness are checked.
         if: steps.evidence.outputs.missing != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: test-evidence-*
-          path: ${{ runner.temp }}/mp3-cleaner-test-evidence
-          merge-multiple: true
+          pattern: ${{ env.CI_DUAL_QT == 'true' && format('dual-{0}-*', github.run_attempt) || 'test-evidence-*' }}
+          path: ${{ runner.temp }}/${{ env.CI_DUAL_QT == 'true' && 'dual-downloads' || 'mp3-cleaner-test-evidence' }}
+          merge-multiple: ${{ env.CI_DUAL_QT != 'true' }}
+      - name: Check distributed assignments and attempt identities
+        if: env.CI_DUAL_QT == 'true'
+        shell: pwsh
+        env:
+          MISSING: ${{ steps.evidence.outputs.missing }}
+        run: |
+          $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
+          $remote = @()
+          if ($env:MISSING) {
+            $remote = @("--downloads", (Join-Path $env:RUNNER_TEMP "dual-downloads")) + ($env:MISSING -split ' ')
+          }
+          uv run python -m scripts.ci_shard_evidence verify $testEvidence @remote
+          if ($LASTEXITCODE -ne 0) { throw "Invalid distributed evidence" }
       - name: Every lane's evidence is here
         shell: pwsh
         run: |
@@ -610,10 +730,12 @@ jobs:
           $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
           $junitFiles = Get-ChildItem $testEvidence/junit-*.xml | ForEach-Object FullName
           $nextDurations = Join-Path $env:RUNNER_TEMP "ci-test-durations-next.json"
+          $source = "GitHub Actions run $env:GITHUB_RUN_ID"
+          if ($env:CI_DUAL_QT -eq "true") { $source += " attempt $env:GITHUB_RUN_ATTEMPT $env:GITHUB_SHA" }
           uv run python scripts/ci_test_timings.py @junitFiles `
             --previous .github/ci-test-durations.json `
             --output $nextDurations `
-            --source "GitHub Actions run $env:GITHUB_RUN_ID"
+            --source $source
       - name: Keep combined coverage and timing evidence on the runners' shared volume
         id: keep_combined
         continue-on-error: true
@@ -625,6 +747,10 @@ jobs:
           }
           $repo = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID"
           $dir = "$repo/$env:GITHUB_RUN_ID/combined"
+          if ($env:CI_DUAL_QT -eq "true") {
+            $dir = "$repo/$env:GITHUB_RUN_ID/attempt-$env:GITHUB_RUN_ATTEMPT/combined"
+            if (Test-Path $dir) { throw "Duplicate combined attempt directory" }
+          }
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item -Force -Path coverage.json, (Join-Path $env:RUNNER_TEMP "ci-test-durations-next.json") -Destination $dir
           Copy-Item -Force -Path (Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence/junit-*.xml") -Destination $dir
@@ -638,7 +764,7 @@ jobs:
         if: steps.keep_combined.outputs.volume != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: combined-test-evidence
+          name: ${{ env.CI_DUAL_QT == 'true' && format('combined-test-evidence-{0}', github.run_attempt) || 'combined-test-evidence' }}
           path: |
             coverage.json
             ${{ runner.temp }}/ci-test-durations-next.json

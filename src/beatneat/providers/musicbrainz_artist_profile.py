@@ -32,6 +32,7 @@ from uuid import UUID
 
 from beatneat import __version__
 from beatneat.domain.artist_alphabet import AliasEntry, ArtistAliases
+from beatneat.domain.outgoing_text import is_private
 from beatneat.providers.cache import ProviderCache
 from beatneat.providers.http import HttpRequest, JsonHttpClient, ProviderResponseError
 
@@ -403,10 +404,11 @@ class MusicBrainzArtistProfileGateway:
         """0.8.1: the artists a MusicBrainz artist search finds for
         ``name`` (its name or an alias; at most ``_SEARCH_LIMIT``, best score first), cached
         under the name (an empty answer too); ``None`` when not cached and ``fetch`` is False.
-        A name too long to search finds nothing (``()``) without a request."""
+        A name too long to search, or one that must stay on this computer
+        (``domain.outgoing_text``), finds nothing (``()``) without a request."""
 
         clean = _search_name(name)
-        if not clean or len(clean) > _MAX_TEXT:
+        if not clean or len(clean) > _MAX_TEXT or is_private(clean):
             return ()
         timestamp = _as_utc(self._now())
         key = _SEARCH_PREFIX + hashlib.sha256(clean.casefold().encode()).hexdigest()

@@ -49,7 +49,8 @@ import sqlalchemy as sa
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import library_files, normalize_path
+from beatneat.db.inventory_selection import InventorySelection
 from beatneat.db.models import (
     FingerprintModel,
     IdentificationCandidateModel,
@@ -88,7 +89,6 @@ UNCLASSIFIED_REASONS: Final[tuple[str, ...]] = (
     "audio_unverified",
 )
 MAX_PREVIEW_ITEMS: Final = 500
-MAX_REPAIR_PATHS: Final = 100_000
 _CHUNK: Final = 500
 _CHROMAPRINT: Final = "chromaprint"
 _MANUAL_ANCHOR: Final = "manual"
@@ -370,15 +370,11 @@ def _examined_records(session: Session, paths: Sequence[Path] | None) -> dict[in
         model.current_identification_run_id.is_(None),
         model.candidate_count == 0,
     )
-    rows: list[Any] = []
     if paths is None:
-        rows = list(session.execute(base))
-    else:
-        keys = sorted({normalize_path(Path(path)) for path in paths})
-        if not keys or len(keys) > MAX_REPAIR_PATHS:
-            raise IdentificationRepairError(f"paths names 1-{MAX_REPAIR_PATHS:,} files.")
-        for chunk in _chunks(keys):
-            rows.extend(session.execute(base.where(model.normalized_path.in_(chunk))))
+        base = base.where(*library_files(session))
+    elif not paths:
+        raise IdentificationRepairError("Choose at least one file.")
+    rows = InventorySelection(paths).rows(session, base)
     facts = {
         int(record_id): RecordFacts(
             record_id=int(record_id),
@@ -399,7 +395,7 @@ def _examined_records(session: Session, paths: Sequence[Path] | None) -> dict[in
             ).where(FingerprintModel.id.in_(id_chunk))
         ):
             fingerprints[int(fingerprint_id)] = (str(algorithm), str(digest))
-    for record_id, item in list(facts.items()):
+    for record_id, item in facts.items():
         known = fingerprints.get(item.current_fingerprint_id or -1)
         if known is not None:
             facts[record_id] = RecordFacts(

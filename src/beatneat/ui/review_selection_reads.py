@@ -21,18 +21,22 @@ from mutagen import MutagenError
 from PySide6.QtCore import QSize, Qt
 
 from beatneat.application.ai_evidence import TrackAiEvidence, evidence_for_path
+from beatneat.application.why_builder import parsed_record
 from beatneat.audio.id3_reader import ID3Metadata
 from beatneat.audio.media import inspect_media, read_media_embedded_front_cover
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
+from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel
 from beatneat.db.recognition_repository import RecognitionRepository
 from beatneat.db.repositories import RootRepository
-from beatneat.db.review_repository import IdentificationReviewRepository
-from beatneat.domain.identification import CandidateRecord
+from beatneat.db.review_repository import IdentificationReviewRepository, review_candidate_keys
+from beatneat.db.reviewer_decision_repository import ReviewerDecisionRepository
+from beatneat.db.undone_applies import newest_apply
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.review_records import (
     CurrentCoverRead,
     ReviewCandidateDetails,
+    ReviewRowIdentity,
     ReviewSelectionLoad,
 )
 from beatneat.ui.review_selection_facts import SelectedReviewPaths
@@ -153,7 +157,7 @@ def read_review_selection(
     generation: int,
     path: str,
     candidate_id: str | None = None,
-    candidates: Sequence[CandidateRecord] | None = None,
+    waiting_rows: frozenset[ReviewRowIdentity] = frozenset(),
     decision_paths: Sequence[Path] = (),
     read_decisions: DecisionReader | None = None,
     confidence_threshold: int = 95,
@@ -162,26 +166,71 @@ def read_review_selection(
 ) -> ReviewSelectionLoad:
     """Everything the proposal pane shows for the row at ``path`` (see the module).
 
-    Without ``candidates`` the row's current candidates are read and the first is shown;
-    with them (another candidate chosen in the picker) only ``candidate_id``'s details are.
-    A row whose file left the inventory since the queue was read has no candidates."""
+    Recheck the list even for an explicit pick. An alternative belongs only to
+    the proposal that headed the list when the reviewer picked it."""
 
     file_path = Path(path)
-    read_candidates: tuple[CandidateRecord, ...] | None = None
     details: ReviewCandidateDetails | None = None
     with session_factory() as session:
         repository = IdentificationReviewRepository(session, settings=settings)
-        if candidates is None:
-            try:
-                read_candidates = tuple(repository.list_current_candidates(file_path, limit=256))
-            except ValueError:
-                # 0.7.91: a row another window or the server moved or restored since the queue
-                # was read is no longer in the inventory; it shows nothing until the next read.
-                read_candidates = ()
-            shown = read_candidates[0].id if read_candidates else None
-        else:
-            shown = candidate_id
-        if shown is not None:
+        try:
+            read_candidates = tuple(repository.list_current_candidates(file_path, limit=256))
+        except ValueError:
+            # Another window may have moved or restored the file.
+            read_candidates = ()
+        if len(read_candidates) > 1:
+            # The queue excludes rejected releases when choosing its proposal.
+            # The raw candidate list can still have one ahead of that proposal.
+            rejected = (
+                ReviewerDecisionRepository(session)
+                .track(read_candidates[0].inventory_record_id)
+                .rejected_release_ids
+            )
+            read_candidates = tuple(
+                value
+                for value in read_candidates
+                if (value.provider_release_id or "").lower() not in rejected
+            )
+        # A higher-scoring alternative need not qualify as the queue proposal.
+        # Read only the live key (a full row can count the library's genres).
+        # The controller compares that first choice with the clicked row.
+        changed = False
+        if read_candidates:
+            keys = review_candidate_keys((read_candidates[0].inventory_record_id,))
+            # Two runless proposals can both have rank one. Neither can authorize a click.
+            current = session.execute(keys.where(InventoryRecordModel.path == path).limit(2)).all()
+            if len(current) != 1:
+                changed = True
+            else:
+                _, winner, _ = current[0]
+                read_candidates = tuple(sorted(read_candidates, key=lambda c: c.id != winner))
+                changed = read_candidates[0].id != winner
+        shown = candidate_id or (read_candidates[0].id if read_candidates else None)
+        if shown is not None and not any(c.id == shown for c in read_candidates):
+            changed = True
+        # Only a waiting multi-row click needs the other proposals. Check them
+        # in bounded batches on the reader, before any decision can start.
+        if len(waiting_rows) > 1:
+            ids = tuple(record for record, _, _ in waiting_rows)
+            if len(set(ids)) != len(ids):
+                changed = True
+            for start in range(0, len(ids), 256):
+                if changed:
+                    break
+                batch = ids[start : start + 256]
+                # Ask for one extra key: a duplicate winner for a later song can
+                # otherwise hide below a page limited to the number of songs.
+                rows = session.execute(
+                    review_candidate_keys(batch)
+                    .add_columns(InventoryRecordModel.path)
+                    .limit(len(batch) + 1)
+                ).all()
+                if len(rows) != len(batch) or any(
+                    (record, current_path, choice) not in waiting_rows
+                    for record, choice, _, current_path in rows
+                ):
+                    changed = True
+        if shown is not None and not changed:
             details = read_candidate_details(
                 repository,
                 file_path,
@@ -189,6 +238,16 @@ def read_review_selection(
                 confidence_threshold=confidence_threshold,
                 calibrated_meters=calibrated_meters,
             )
+        applied_operation = None
+        matched_tags = None
+        if details and details.dossier and details.dossier.candidate.status == "applied":
+            applied_id = details.candidate_id
+            latest = newest_apply(session, applied_id)
+            if latest and not latest[1]:
+                applied_operation = latest[0]
+                saved = session.get(IdentificationCandidateModel, applied_id)
+                if saved and saved.why_json and (record := parsed_record(saved.why_json)):
+                    matched_tags = record[1]
         roots = tuple(
             root.path.absolute() for root in RootRepository(session).list_roots() if root.available
         )
@@ -201,6 +260,11 @@ def read_review_selection(
             repository.preview_album_artist_keeps(file_path, details.candidate_id)
             if details is not None and details.dossier is not None
             else {}
+        )
+        artist_spelling = (
+            repository.preview_artist_spelling(file_path, details.candidate_id)
+            if details is not None and details.dossier is not None
+            else None
         )
     tags: ID3Metadata | None = None
     cover = CurrentCoverRead()
@@ -219,8 +283,11 @@ def read_review_selection(
             decisions_error = str(exc)
     return ReviewSelectionLoad(
         generation=generation,
+        matched_tags=matched_tags,
+        applied_operation=applied_operation,
         path=path,
         candidates=read_candidates,
+        selection_changed=changed,
         details=details,
         current_tags=tags,
         roots=roots,
@@ -236,6 +303,7 @@ def read_review_selection(
         ai_evidence=ai_evidence,
         recognition_evidence=recognition_evidence,
         album_artist_keeps=album_artist_keeps,
+        artist_spelling=artist_spelling,
     )
 
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from beatneat.application.duplicate_recycle import DuplicateRecycleReceipt
 from beatneat.ui import look_alikes_controller, tool_adapters_folder_art
 from beatneat.ui.backup_compare_tool import BackupCompareTool
 from beatneat.ui.library_delete_controller import LibraryDeleteController
@@ -35,30 +34,19 @@ def test_a_move_that_broke_off_does_not_say_that_no_file_changed() -> None:
         controller._hold_continuing.return_value = False
         LibraryDeleteController._on_library_delete_thread_finished(controller)
         (said,) = controller._window.status_label.setText.call_args.args
-        assert ("files unchanged" in said) is unchanged, said
+        assert ("No file was moved." in said) is unchanged, said
     for phase, unchanged in (("restore_preview", True), ("restore", False)):
         controller = MagicMock(_using_server=False)
         LibraryDeleteController._finish_restore(controller, phase, None, "The disk is full.")
         (said,) = controller._end_restore.call_args.args
-        assert ("files unchanged" in said) is unchanged, said
+        assert ("No file was changed." in said) is unchanged, said
 
 
-def test_undo_of_one_removed_copy_shows_the_notice(monkeypatch) -> None:
-    monkeypatch.setattr(look_alikes_controller, "job_seconds", lambda _thread: 1.0)
-    controller = MagicMock()
-    controller._finish_duplicate_recycle_thread.return_value = (
-        False,
-        "undo",
-        "1",
-        Path("song.mp3"),
-    )
-    receipt = DuplicateRecycleReceipt(
-        Path("song.mp3"), 1, 0, "managed_recovery", Path("copy.mp3"), notice=_NOTICE
-    )
-    look_alikes_controller.LookAlikesController._on_duplicate_recycle_finished(controller, receipt)
-    assert _NOTICE in controller.set_duplicate_operation_status.call_args.args[0]
-    assert _NOTICE in controller._record_duplicate_operation_event.call_args.kwargs["message"]
-    assert controller._window.shell.announce.call_args.args[1] == _NOTICE
+def test_undo_of_removed_copies_uses_the_restore_that_shows_the_notice() -> None:
+    controller = MagicMock(_undoable={"1": Path("song.mp3")})
+    look_alikes_controller.LookAlikesController.undo_last_duplicate_recovery(controller)
+    restore = controller._window.library_delete_controller.undo_library_removal
+    restore.assert_called_once_with(("1",), duplicate_copies=True)
 
 
 def test_restored_folder_pictures_show_the_notice() -> None:
@@ -83,5 +71,5 @@ def test_a_restore_from_the_backup_comparison_shows_the_notice() -> None:
         "failed": [],
     }
     preview = MagicMock(context={"confirmation_id": "1", "operation_ids": ["1", "2"]})
-    outcome = BackupCompareTool.apply(MagicMock(), service, preview, MagicMock())
+    outcome = BackupCompareTool().apply(service, preview, MagicMock())
     assert outcome.problems == (_NOTICE,) and len(outcome.lines) == 2

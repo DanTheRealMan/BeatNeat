@@ -112,6 +112,16 @@ def test_the_details_panel_offers_the_fix_and_the_write_is_confirmed_once(
         qtbot.waitUntil(
             lambda: button.text() == "Use the album's main cover on 1 track…", timeout=20_000
         )
+        from beatneat.ui.albums_view import badge_word
+
+        assert (
+            badge_word(view.model.states(view.model.entry(view.grid.currentIndex().row()).key))
+            == "Mixed"
+        )
+        songs = view.album_track_list
+        assert all(not songs.item(i).icon().isNull() for i in range(4))
+        assert sum("Most common" in songs.item(i).text() for i in range(4)) == 3
+        assert "Use this one for all" in view.main_cover_button.text()
         assert button.isVisible() and button.isEnabled()
         assert button.property("kind") == "write"
         # An album with one picture offers nothing.

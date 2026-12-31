@@ -154,7 +154,7 @@ occurred_at = "When the event was written, as UTC date and time text."
 
 [tables.bulk_write_runs]
 purpose = """
-The chunks of a long tool run that writes its files in chunks, so it can be paused or stopped between them. One row per written chunk, recorded right after the chunk committed; Undo of any chunk reverses every chunk of the run, newest first, and Activity shows the run as one row.
+The chunks of a long tool run that writes its files in chunks, so it can be paused or stopped between them. One row per written chunk, recorded right after the chunk committed; Undo of any chunk reverses every chunk of the run, newest first, and Activity shows the run as one row. One Apply of Mood or of BPM and key is such a run with one row per file.
 """
 written_by = ["artist-names", "duplicates", "tag-tools"]
 read_by = ["history", "undo"]
@@ -164,7 +164,7 @@ retention = "Kept for good, like the journals they point to. A write that was no
 run_id = "The run the chunk belongs to: 32 lowercase hexadecimal characters, the same for every chunk of one run."
 position = "The chunk's place in the run, from 0."
 chunk_operation_id = "The operation the chunk wrote: a batch operation in `bulk_file_transaction_events`, or a single file operation in `file_transaction_events` for a one-file chunk."
-provider = "The tool that wrote the chunk, for example `artist-names`, `credits`, `release-ids` or `duplicate-copies`."
+provider = "The tool that wrote the chunk, for example `artist-names`, `credits`, `release-ids`, `duplicate-copies`, `mood-tags` or `tempo-key-tags`."
 file_count = "How many files the chunk wrote (at least 1)."
 created_at = "When the chunk was recorded, as ISO 8601 text in UTC."
 

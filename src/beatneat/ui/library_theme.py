@@ -88,6 +88,7 @@ _RULES: Final = Template(
         border: 1px solid $line;
         border-radius: $panel_radius;
     }
+    QScrollArea#libraryRailScroll, QWidget#libraryRailContent,
     QFrame#libraryScopePanel, QPushButton[libraryTrackView="true"] QLabel {
         background: transparent;
         border: 0;
@@ -193,17 +194,9 @@ _RULES: Final = Template(
     QTableView#duplicateGroupsList:focus, QTableWidget#duplicateCompactCopyTable:focus {
         border: 2px solid $focus;
     }
-    QFrame#duplicateRankingStep[decides="true"] {
-        background: $accent_bg;
-        border: 1px solid $accent;
-        border-radius: $control_radius;
-    }
-    QFrame#duplicateRankingStep QLabel {
-        background: transparent;
-    }
+    QWidget#lookAlikesGroup, QWidget#lookAlikesGroup QLabel[typeStyle],
     QFrame#duplicatesComparison, QScrollArea#duplicateCopiesScroll,
     QWidget#duplicateCopiesHost, QWidget#duplicateCopiesBody,
-    QScrollArea#duplicatesLookAlikesScroll,
     QScrollArea#duplicateCopyCardBody, QWidget#duplicateCopyCardContent,
     QScrollArea#duplicatesReasonsScroll, QWidget#duplicatesReasons {
         background: transparent;
@@ -247,15 +240,94 @@ _RULES: Final = Template(
         border: 1px solid $line;
         border-radius: $panel_radius;
     }
-    QFrame#duplicatesWhyKept QLabel {
+    QFrame#duplicatesWhyKept QLabel, QWidget#duplicatesWhyStepsBox {
+        color: $text;
         background: transparent;
         border: 0;
-    }
-    QLabel#duplicatesWhyKeptCaption[typeStyle="label"] {
-        color: $muted;
         font-size: $font_label;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyKeptTitle {
+        font-family: $family_display;
+        font-size: $font_heading;
         font-weight: 600;
-        letter-spacing: 1px;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyLead {
+        color: $text2;
+        font-size: $font_body;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyHeading {
+        color: $muted;
+        font-weight: 600;
+    }
+    QFrame#duplicatesWhyCopy {
+        background: transparent;
+        border: 2px solid transparent;
+        border-radius: $control_radius;
+    }
+    QFrame#duplicatesWhyCopy:focus {
+        border: 2px solid $focus;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyCopyTitle {
+        font-size: $font_body;
+        font-weight: 600;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyBadge {
+        color: $accent2;
+        background: $accent_bg;
+        border-radius: $badge_radius;
+        padding: 1px 9px;
+        font-weight: 600;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyPlace {
+        color: $muted;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyReason {
+        font-size: $font_body;
+        padding-top: 2px;
+    }
+    QFrame#duplicatesWhyPicture {
+        background: $raised;
+        border: 0;
+        border-radius: $control_radius;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhySide {
+        color: $text2;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyAmount {
+        font-weight: 600;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyName {
+        font-family: $family_mono;
+    }
+    QFrame#duplicatesWhyKept QLabel#duplicatesWhyNote {
+        color: $accent2;
+        font-weight: 600;
+    }
+    QFrame#duplicatesWhyLine {
+        background: $line;
+        border: 0;
+    }
+    QTextEdit#duplicatesWhyTable {
+        color: $text;
+        background: $raised;
+        border: 2px solid $raised;
+        border-radius: $control_radius;
+        padding: 0;
+        font-size: $font_label;
+    }
+    QTextEdit#duplicatesWhyTable:focus {
+        border: 2px solid $focus;
+    }
+    QPushButton[whyLink="true"] {
+        background: transparent;
+        border: 2px solid transparent;
+        border-radius: $control_radius;
+        padding: 0;
+        font-size: $font_body;
+        font-weight: 600;
+    }
+    QPushButton[whyLink="true"]:focus {
+        border: 2px solid $focus;
     }
     """
 )

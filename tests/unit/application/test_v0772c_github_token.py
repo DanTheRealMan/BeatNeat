@@ -277,7 +277,7 @@ def test_the_real_transport_never_follows_a_redirect_with_the_token(
 
     checker = ReleaseUpdateChecker(github_token=lambda: TOKEN)
     client = cast(JsonHttpClient, checker._requester)
-    transport = client._transport
+    transport = client._transport._inner  # type: ignore[attr-defined]
     # No redirect policy: urllib's redirect handler refuses every redirect.
     assert transport._redirect_policy is None  # type: ignore[attr-defined]
     transport._address_resolver = lambda host: ("140.82.112.6",)  # type: ignore[attr-defined]

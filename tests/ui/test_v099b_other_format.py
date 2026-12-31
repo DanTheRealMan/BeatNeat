@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit
-from tests.ui.tool_pages import apply, headers, idle, open_page
+from tests.ui.tool_pages import apply, folder_holds, headers, idle, open_page, without_all
 from tests.unit.automation import test_v08xc_content_mismatch_rename as rename_library
 
 from beatneat.ui.tool_catalog import ContentMismatchTool
@@ -126,9 +126,10 @@ class _Service:
     def execute_content_mismatch_rename(self, paths: list[Path], **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("execute", {"paths": paths, **kwargs}))
         self.renamed = set(paths)
+        targets = {Path(item["path"]): item["suggested_path"] for item in self.items}
         return {
             "file_count": len(paths),
-            "changes": [{"source": str(path), "target": "x"} for path in paths],
+            "changes": [{"source": str(path), "target": targets[path]} for path in paths],
             "playlist_edits": [{}, {}],
             "registration": {"scan": self.scanned},
             "undo": {"available": True, "operation_id": UNDO_ID},
@@ -136,8 +137,9 @@ class _Service:
 
     def undo_content_mismatch_rename(self, operation_id: str) -> dict[str, Any]:
         self.calls.append(("undo", {"operation_id": operation_id}))
+        restored = [str(path) for path in self.renamed]
         self.renamed = set()
-        return {"restored_count": 2}
+        return {"restored_count": len(restored), "restored_paths": restored}
 
 
 def _checked(qtbot: Any, service: Any, **more: Any) -> tuple[ToolRunPage, list[Any]]:
@@ -149,7 +151,7 @@ def _checked(qtbot: Any, service: Any, **more: Any) -> tuple[ToolRunPage, list[A
 
 def _chips(page: ToolRunPage) -> dict[str, int | None]:
     chips = page._view.chips["show"]
-    return {chip.value: chips.count(chip.value) for chip in chips.chips}
+    return without_all({chip.value: chips.count(chip.value) for chip in chips.chips})
 
 
 def _shown(page: ToolRunPage) -> list[tuple[str, ...]]:
@@ -163,7 +165,7 @@ def test_the_list_shows_the_extension_that_changes_and_what_the_file_holds(qtbot
     service = _Service(_ITEMS)
     page, _specs = open_page(qtbot, service, ContentMismatchTool())
     assert on_new_page(page.adapter)
-    assert page._view.shell.steps.facts[0].text() == "The whole Library"
+    assert page._view.shell.steps.facts[0].text() == "The whole library"
     assert "BeatNeat can't write their tags" in page.empty_state.state.message()
     page.audit_button.click()
     idle(qtbot, page, lambda: page._audit_summary is not None)
@@ -190,12 +192,20 @@ def test_the_list_shows_the_extension_that_changes_and_what_the_file_holds(qtbot
     assert [row[1:] for row in _shown(page)] == [
         ("MPEG Layer II", "Left out: Needs converting"),
         ("AAC or ALAC", "Left out: Name taken"),
-        ("AAC or ALAC", "Left out: Name taken"),
+        ("AAC or ALAC", "Left out: Same new name"),
         ("Matroska or WebM", "Left out: Not only audio"),
         ("Matroska or WebM", "Left out: Can't be read"),
         ("WAV", "Left out: Needs converting"),
     ]
     assert not any(row.selectable for row in page.rows[2:])
+
+
+def test_uncertain_and_library_only_names_are_not_disk_collisions(qtbot: Any) -> None:
+    uncertain = dict(_TAKEN, suggested_path_unchecked=True)
+    listed = dict(_AAC, suggested_path_in_inventory=True)
+    page, _ = _checked(qtbot, _Service([uncertain, listed]))
+    assert not any(row.selectable for row in page.rows)
+    assert {row.left_out for row in page.rows} == {"Name not checked", "Already in Library"}
 
 
 def test_the_pane_gives_the_whole_name_and_why_the_others_keep_theirs(qtbot: Any) -> None:
@@ -242,6 +252,7 @@ def test_rename_plans_the_ticked_files_asks_once_and_undo_gives_the_names_back(
     apply(qtbot, page)
     [spec] = specs
     assert spec.title == "Rename 2 files"
+    assert "04 Coral Static.mp3" in spec.scope and spec.can_undo
     assert [(row.before, row.after) for row in spec.rows] == [
         ("04 Coral Static.mp3", "04 Coral Static.m4a"),
         ("05 Low Tide.webm", "05 Low Tide.mka"),
@@ -252,6 +263,7 @@ def test_rename_plans_the_ticked_files_asks_once_and_undo_gives_the_names_back(
     assert written["paths"] == paths and written["confirmation_id"] == "c" * 32
     message = page._view.shell.outcome.message_label.text()
     assert message == "Renamed 2 files. 2 playlist files follow the new names."
+    assert "05 Low Tide.mka" in page._view.shell.outcome.accessibleName()
     assert page.current_step() == PAGE_DONE
     # Only the two old names are looked at again: they are gone, so their rows go.
     assert [call.get("paths") for call in service.called("audit")] == [None, paths]
@@ -260,6 +272,8 @@ def test_rename_plans_the_ticked_files_asks_once_and_undo_gives_the_names_back(
     page.undo_button.click()
     idle(qtbot, page, lambda: bool(service.called("undo")))
     assert specs[1].title == "Undo 2 files"
+    assert "05 Low Tide.mka" in specs[1].scope
+    assert "05 Low Tide.webm" in page._view.shell.outcome.accessibleName()
     assert service.called("undo") == [{"operation_id": UNDO_ID}]
     assert len(service.called("audit")) == 3 and _chips(page) == {
         "rename": 2,
@@ -275,7 +289,10 @@ def test_a_failed_scan_after_the_rename_is_said(qtbot: Any) -> None:
     assert any("Scan their folders" in text for text in page._applied.problems)
 
 
-def test_a_folder_narrows_the_check_and_a_paused_one_reads_on(qtbot: Any) -> None:
+def test_a_folder_narrows_the_check_and_a_paused_one_reads_on(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder_holds(monkeypatch, more=True)
     service = _Service(_ITEMS, pause_at=40)
     page, _specs = open_page(qtbot, service, ContentMismatchTool())
     page.set_filter_values({"folder": "M:/Music/Tide Pool"})

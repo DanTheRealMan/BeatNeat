@@ -53,6 +53,7 @@ from beatneat.application.review_rows import (
 from beatneat.application.review_rows import (
     review_values_differ as review_values_differ,
 )
+from beatneat.application.why_builder import WhyContext
 from beatneat.audio.id3_reader import ID3Metadata
 from beatneat.config import UserSettings
 from beatneat.domain.duration import DURATION_KIND_LABELS
@@ -66,6 +67,7 @@ from beatneat.domain.sort_names import SortNamePlan
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.reviewer_artwork import file_url_path, read_reviewer_image_file
+from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.classical_credits import credit_label, credit_note
 from beatneat.ui.conductor import conductor_note
@@ -212,9 +214,29 @@ def _artwork_available_dimensions(url: str) -> tuple[int, int] | None:
     return width, height
 
 
+def applied_summary(item: ReviewQueueItem, matched: WhyContext | None) -> str:
+    """Compare recorded values without presenting a match snapshot as the original file."""
+    if matched is None:
+        return words.STATE_APPLIED()
+    lines = [
+        f"{field()} · {old or '—'} → {new or '—'}"
+        for field, old, new in (
+            (words.FIELD_TITLE, matched.title, item.proposed_title),
+            (words.FIELD_ARTIST, matched.artist, item.proposed_artist),
+            (words.FIELD_ALBUM, matched.album, item.proposed_album),
+            (words.FIELD_DATE, matched.date, item.proposed_date),
+            (words.FIELD_GENRE, matched.genre, item.proposed_genre),
+        )
+        if old != new and new is not None
+    ]
+    return "\n".join([words.MATCH_APPROVED(), *lines]) if lines else words.STATE_APPLIED()
+
+
 def candidate_choice_presentations(
     candidates: Sequence[CandidateRecord],
     settings: UserSettings | None = None,
+    *,
+    current_title: str | None = None,
 ) -> tuple[tuple[str, str], ...]:
     """Describe only release fields that distinguish otherwise similar candidates."""
 
@@ -248,7 +270,7 @@ def candidate_choice_presentations(
     presentations: list[tuple[str, str]] = []
     settings = settings or UserSettings()
     for index, candidate in enumerate(candidates):
-        meter, mode = review_confidence(candidate, settings)
+        meter, mode = review_confidence(candidate, settings, current_title=current_title)
         rank_label = (
             words.DETAIL_RECOMMENDED(number=candidate.rank)
             if index == 0 and candidate.rank != 1
@@ -272,6 +294,13 @@ def candidate_choice_presentations(
         label = " · ".join(
             (candidate.album or candidate.title, meter.value, rank_label, *discriminators)
         )
+        if len(candidates) == 1:
+            release = candidate.album or candidate.title
+            date = candidate.original_release_date or candidate.release_date
+            if date and date[:4].isdigit():
+                release = f"{release} ({date[:4]})"
+            label = f"{release} · {meter.value}"
+
         tooltip = "\n".join(
             (
                 f"{words.RANK(rank=candidate.rank)} · {meter.value} · {meter.word}",
@@ -682,7 +711,7 @@ def apply_change_rows(
             ChangeRow(
                 track,
                 "Cover",
-                "Current cover",
+                "Current cover" if current.artwork_count else None,
                 cover_detail or "Selected cover",
                 kind="covers",
                 **group,
@@ -733,26 +762,14 @@ def apply_backup_count(manifests: Sequence[MutationManifest], retain_backup: boo
     return len(manifests) if retain_backup else sum(map(requires_review_backup, manifests))
 
 
-def mixed_backup_note(kept: int, count: int) -> str:
-    """Avoid offering Undo for a batch whose ordinary members release their backups."""
-    return words.APPLY_MIXED_ORIGINALS(kept=kept, count=count)
+def undo_promise(kept: int, count: int) -> str:
+    """How an Apply that keeps the originals of ``kept`` of its ``count`` songs is undone."""
+    return run_words.RUN_HISTORY_UNDO() if kept else words.APPLY_HISTORY_UNDO()
 
 
-def tag_backup_warnings(
-    manifests: Sequence[MutationManifest], retained: bool, *, show_backup_size: bool
-) -> tuple[str, ...]:
-    """Flag missing Undo and a new tag version where the person sees problems, before the
-    change table."""
-    version = tuple(filter(None, (tag_version_warning(tag_version_count(manifests)),)))
-    if not show_backup_size or not manifests or retained:
-        return version
-    kept = apply_backup_count(manifests, retained)
-    if kept == len(manifests):
-        return version
-    return (
-        mixed_backup_note(kept, len(manifests)) if kept else words.APPLY_BACKUP_NO_UNDO(),
-        *version,
-    )
+def tag_version_warnings(manifests: Sequence[MutationManifest]) -> tuple[str, ...]:
+    """Flag a new tag version where the person sees problems, before the change table."""
+    return tuple(filter(None, (tag_version_warning(tag_version_count(manifests)),)))
 
 
 def apply_summary(
@@ -769,9 +786,6 @@ def apply_summary(
     count = len(manifests)
     kept = apply_backup_count(manifests, retain_backup)
     covers = len(cover_paths)
-    kept_covers = apply_backup_count(
-        tuple(m for m in manifests if m.source.path in cover_paths), retain_backup
-    )
     cleared = {name for manifest in manifests for name in manifest.managed_values.cleared}
     if (
         count == 1
@@ -803,32 +817,39 @@ def apply_summary(
     safety = (
         (words.APPLY_RETAINED_ONE() if count == 1 else words.APPLY_RETAINED_ALL())
         if kept == count
-        else mixed_backup_note(kept, count)
-        if kept
-        else "Each file is verified first; Activity keeps the record, but backups are not kept "
-        "(Settings > Backups and recovery), so file Undo is unavailable."
+        else undo_promise(kept, count)
     )
-    if show_backup_size and count:
-        if kept == count:
-            root = manifests[0].backup_path
-            safety = words.APPLY_BACKUP_ESTIMATE(
-                size=format_bytes(sum(m.backup_bytes for m in manifests)),
-                drive=root.drive or root.anchor,
-            )
-        else:
-            # The warning frame names the files without Undo.
-            safety = ""
-    artwork = (
-        f" {covers:,} cover{'s' if covers != 1 else ''} to embed. "
-        + saved_cover_backup_words(kept_covers, covers)
-        if covers
-        else ""
-    )
+    if show_backup_size and count and kept == count:
+        root = manifests[0].backup_path
+        safety = words.APPLY_BACKUP_ESTIMATE(
+            size=format_bytes(sum(m.backup_bytes for m in manifests)),
+            drive=root.drive or root.anchor,
+        )
+    artwork = ""
+    if covers:
+        originals = [
+            m for m in manifests if retain_backup or requires_review_backup(m, cover_paths)
+        ]
+        copies = sum(m.backup_count for m in originals) + covers
+        size = sum(m.backup_bytes for m in originals) + sum(
+            m.source.size_bytes for m in manifests if m.source.path in cover_paths
+        )
+        artwork = (
+            f" {covers:,} cover{'s' if covers != 1 else ''} to embed. "
+            + saved_cover_backup_words(covers, covers)
+        )
+        safety = run_words.RUN_KEEP(count=f"{copies:,}", size=format_bytes(size))
+        if len(originals) < count:
+            safety += " " + run_words.RUN_HISTORY_UNDO()
     return f"{what}.{artwork} {safety}".rstrip()
 
 
 def apply_steps(
-    backup_root: Path, *, retain_backup: bool, batch: bool, mixed: bool = False
+    backup_root: Path,
+    *,
+    retain_backup: bool,
+    batch: bool,
+    mixed: bool = False,
 ) -> tuple[str, ...]:
     """The transaction steps of an Apply, folded under "How this is done"."""
 
@@ -846,11 +867,11 @@ def apply_steps(
             if batch
             else ()
         ),
-        words.KEEP_BACKUP()
-        if retain_backup
-        else words.APPLY_MIXED_STEPS()
+        run_words.RUN_HISTORY_UNDO()
         if mixed
-        else "Record the change in Activity, then release the temporary backups.",
+        else words.KEEP_BACKUP()
+        if retain_backup
+        else words.APPLY_HISTORY_STEP(),
     )
 
 

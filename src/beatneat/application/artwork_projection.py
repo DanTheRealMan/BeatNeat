@@ -28,7 +28,6 @@ from beatneat.db.artwork_transaction_repository import (
 from beatneat.db.engine import SessionFactory
 from beatneat.db.identification_repository import IdentificationWorkRepository
 from beatneat.db.repositories import InventoryRepository
-from beatneat.domain.pipeline import ReviewState
 
 
 class ArtworkProjectionError(RuntimeError):
@@ -203,13 +202,16 @@ class ArtworkProjectionService:
                 status=inspection.status,
                 previous=(before.size_bytes, before.modified_time_ns),
                 inspection=inspection,
+                hashes=None
+                if event.payload.get("truncated_frame_trimmed") is True
+                else (before.sha256, current.sha256),
             )
             trimmed = event.payload.get("truncated_frame_trimmed") is True
             if projected is not None:
                 fields = inspection.to_record()
                 if (
                     not trimmed
-                    and projected.review_state == ReviewState.APPROVED
+                    and projected.duration_seconds is not None
                     and not projected.recording_check_pending
                 ):
                     # Picture bytes can change the container's estimated length. Keep the

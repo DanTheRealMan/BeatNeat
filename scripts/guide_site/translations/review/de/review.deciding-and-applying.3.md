@@ -11,7 +11,7 @@
 | `S` | Überspringt den Vorschlag. Er wartet unter **Übersprungen**. BeatNeat wählt den nächsten Vorschlag aus, für den noch eine Entscheidung aussteht. |
 | `P` | Wechselt zum vorherigen Vorschlag. |
 | `J` | Wechselt zum nächsten Vorschlag. |
-| `U` | Nimmt die Entscheidung zurück. Ein freigegebener, noch nicht geschriebener Vorschlag ist wieder offen. |
+| `U` | Nimmt die Entscheidung zurück. Ein freigegebener, noch nicht geschriebener Vorschlag ist wieder offen, ebenso ein übersprungener. |
 | `E` | Öffnet oder schließt die Seitenleiste mit den Belegen. |
 | `C` | Ermöglicht das Korrigieren der Werte (**Vorschlagswerte bearbeiten…**). |
 | `/` | Durchsucht die Vorschlagsliste. |

@@ -176,9 +176,10 @@ def inventory_pipeline_tone(row: InventoryRecord) -> str | None:
 def inventory_state_key(row: InventoryRecord) -> str:
     """The one state word of a Library row (``design_system.STATE_VOCABULARY``; 0.8.10).
 
-    Stopped first (Failed, then Blocked), then the decisions (Approved, Ready), then Applied,
-    the lookups that found nothing yet (Retryable, No match, Unresolved), then how far the file
-    got: Not started (tags not read), Up to date (identified, nothing to change) or Read.
+    Stopped first (Failed, then Blocked), then the decisions (Approved, Ready), then Applied
+    or Undone, the lookups that found nothing yet (Retryable, No match, Unresolved), then how
+    far the file got: Not started (tags not read), Up to date (identified, nothing to change) or
+    Read.
     """
 
     if (
@@ -202,6 +203,8 @@ def inventory_state_key(row: InventoryRecord) -> str:
         return "ready"
     if row.applied and row.review_state is ReviewState.NOT_READY:
         return "applied"
+    if row.undone and row.review_state is ReviewState.NOT_READY:
+        return "undone"
     if row.provider_lookup_state is ProviderLookupState.FAILED_RETRYABLE:
         return "retryable"
     if row.provider_lookup_state is ProviderLookupState.NO_MATCH:
@@ -761,8 +764,7 @@ class InventoryTableModel(TextTableModel):
             self._page_request.superseded.set()
         if self._background_reads():
             self._request_background_reload()
-            if not self._rows:
-                self.loading_changed.emit()
+            self.loading_changed.emit()
             return
         generation = self._generation
         self.beginResetModel()
@@ -1122,6 +1124,12 @@ class InventoryTableModel(TextTableModel):
             return format_duration_mentions(audio_integrity_tooltip(row), self._duration_display)
         if role == int(Qt.ItemDataRole.ToolTipRole) and index.column() == 4:
             details = [words.LIBRARY_PRINT_STATE(state=pipeline_label(row.fingerprint_state))]
+            if (
+                row.fingerprinted_at
+                and row.current_fingerprint_id is None
+                and row.fingerprint_state == FingerprintState.NOT_STARTED
+            ):
+                details.append(words.LIBRARY_EARLIER_PRINT())
             if has_unavailable_fingerprint_anchor(row):
                 details.append(words.LIBRARY_NO_ANCHOR())
             elif row.current_fingerprint_id is not None:
@@ -1274,7 +1282,7 @@ class InventoryTableModel(TextTableModel):
         self, row: InventoryRecord, column: int, live_stage: tuple[int, str] | None
     ) -> str | None:
         if column == INVENTORY_TITLE_COLUMN:
-            return row.title or words.LIBRARY_UNTITLED()
+            return row.title or row.path.name or words.LIBRARY_UNTITLED()
         if column == INVENTORY_ARTIST_COLUMN:
             return row.artist or words.LIBRARY_UNCREDITED()
         if column == INVENTORY_ALBUM_COLUMN:

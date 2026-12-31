@@ -29,6 +29,7 @@ longer holds the writer, is forgotten and the panel says why in plain words.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -42,6 +43,9 @@ from beatneat.automation.desktop_server import (
     DesktopServer,
     DesktopServerUnavailable,
 )
+from beatneat.automation.full_auto_selection import PAGE, Space
+from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_review as review
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.album_notes import full_auto_album_notes
@@ -53,6 +57,8 @@ from beatneat.ui.background_workers import (
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.job_choices import confirm_cancel, confirm_job_cancel, guard_start
+from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.notices import show_notice
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
 from beatneat.ui.review_items import folder_rest_rows, other_files_text
 from beatneat.ui.server_full_auto import ServerFullAuto
@@ -67,6 +73,30 @@ if TYPE_CHECKING:
 
 # 0.8.62 (round 3): a run paused on the automation server, kept on disk for the next start.
 SERVER_JOB_KEY = "full_auto_server"
+
+
+def space_summary(space: Space) -> str:
+    from beatneat.ui.review_run import _size
+
+    lines = [
+        auto.ROOM(
+            temporary=_size(space.temporary_bytes),
+            count=f"{space.kept_files:,}",
+            size=_size(space.kept_bytes),
+        )
+    ]
+    if space.history:
+        lines.extend((review.RUN_HISTORY_UNDO(), auto.EXTRA(covers=f"{space.covers:,}")))
+    if space.conversions:
+        names = ", ".join(Path(path).name for path in space.examples)
+        if space.conversions > len(space.examples):
+            names += "…"
+        lines.append(auto.CONVERSIONS(count=f"{space.conversions:,}", names=names))
+    if room := space.room:
+        lines.append(
+            review.RUN_LIMIT(count=f"{room['file_limit']:,}", size=_size(room["byte_limit"]))
+        )
+    return " ".join(lines)
 
 
 def _moved_along(result: dict[str, Any]) -> str:
@@ -137,10 +167,15 @@ class FullAutoController(JobController):
             # Closing pauses the batch (a server run stays paused for Continue).
             before_close=self._pause_on_close,
         )
+        self.last_run: str | None = None
+        self.saved_paths: tuple[str, ...] = ()
+        self.panel_run: str | None = None
         self._full_auto_batch: tuple[Path, ...] = ()
+        self._continuing_local = False
+        self._part_offset = 0
         self._full_auto_done: set[Path] = set()
         self._full_auto_left: tuple[Path, ...] = ()
-        self._full_auto_paths: frozenset[Path] = frozenset()
+        self._full_auto_paths: frozenset[Path] | tuple[Path, ...] = frozenset()
         self._full_auto_current_path: Path | None = None
         self._full_auto_server: ServerFullAuto | None = None
         self._full_auto_resuming = False
@@ -173,6 +208,37 @@ class FullAutoController(JobController):
         )
         self.job.on_continue = self._continue_remaining
         self.job.continue_ready = lambda: bool(self._full_auto_left)
+
+    def show_previous(self) -> None:
+        if not self.saved_paths or not self.last_run or self.panel_run or self.job.thread:
+            return
+        self.panel_run = self.last_run
+        panel = self._window.library_page.full_auto_decision_panel
+        panel.begin(tuple(Path(path) for path in self.saved_paths))
+        panel.set_finished(
+            dict(
+                count=len(self.saved_paths),
+                applied_count=len(self.saved_paths),
+                operation_id=self.panel_run,
+                items=[
+                    dict(path=path, applied=True, outcome="applied") for path in self.saved_paths
+                ],
+            )
+        )
+        panel.summary_label.setText(auto.UNDO_INFO())
+        panel.state_badge.setText(auto.WRITTEN())
+        self.saved_paths = ()
+
+    def undo_run(self) -> None:
+        if self.panel_run:
+            self._window.review_apply_controller.preview_last_change(self.panel_run)
+
+    def forget_run(self, run: str | None) -> None:
+        if run == self.last_run:
+            self.last_run = None
+        if run == self.panel_run:
+            self.panel_run = None
+            self._window.library_page.full_auto_decision_panel.run_restored()
 
     def restore_paused(self) -> None:
         """0.8.62, once the window is built: a batch an earlier session paused shows paused at
@@ -340,7 +406,12 @@ class FullAutoController(JobController):
             return False
         # 0.8.62 (round 3): a run paused on the automation server asks again too; its Continue
         # then gets the server's fresh preview and confirmation id for exactly what is left.
-        if not self._confirm_tracks_left(paths):
+        # A locally enabled run asks once after the worker has checked room.
+        if (
+            (self._full_auto_server or not self._window._user_settings.full_auto_processing_enabled)
+            and len(paths) <= PAGE
+            and not self._confirm_tracks_left(paths)
+        ):
             self._window.status_label.setText(
                 f"Full Auto stays paused · {len(paths):,} tracks left · files unchanged"
             )
@@ -360,7 +431,7 @@ class FullAutoController(JobController):
 
         count = plural(len(paths), "track", "tracks")
         title = (
-            f"Process and apply {count}"
+            auto.TITLE(songs=auto.SONGS(n=len(paths)))
             if done is None
             else f"Continue Full Auto: process and apply {count}"
         )
@@ -374,6 +445,8 @@ class FullAutoController(JobController):
                 f"The paused batch did {done:,} of {total or done + len(paths):,} tracks. "
                 f"Continue processes the {len(paths):,} tracks left, listed below. " + summary
             )
+        if len(paths) > PAGE:
+            summary += " " + auto.SAMPLE(count=str(PAGE))
         settings = self._window._user_settings
         optional_tags = (
             settings.fill_missing_disc_titles
@@ -395,7 +468,7 @@ class FullAutoController(JobController):
             summary=summary,
             rows=tuple(
                 ChangeRow(path.name, "Tags, cover, location", "as now", "as identified")
-                for path in paths
+                for path in paths[:PAGE]
             ),
             steps=(
                 "Identify and research each track.",
@@ -404,24 +477,12 @@ class FullAutoController(JobController):
                 "Record each write in Activity.",
             ),
             problems=(
-                *(
-                    (
-                        words.SONG_ARTISTS_BACKUP()
-                        if settings.fill_missing_song_artists
-                        else words.APPLY_BACKUP_NO_UNDO(),
-                    )
-                    if optional_tags and settings.backup_strategy != "full_file"
-                    else ()
-                ),
-                *warning_lines(selection_preview(self._window._user_settings, paths)),
+                *(warning_lines(selection_preview(settings, paths)) if len(paths) <= PAGE else ()),
                 "The changes are decided while it runs; a failing file stops alone and the rest "
                 "go on.",
             ),
-            reversibility=(
-                "Check Activity or the Auto Processing Studio for available Undo actions. "
-                "Undo for tags and covers needs the saved backups."
-            ),
-            confirm_label=title,
+            reversibility=auto.UNDO_INFO(),
+            confirm_label=auto.GO() if done is None else title,
         )
 
     def _confirm_tracks_left(self, paths: tuple[Path, ...]) -> bool:
@@ -485,7 +546,8 @@ class FullAutoController(JobController):
             if self.undo_job.thread is not None:
                 self._window.status_label.setText("Wait for the selected Full Auto undo to finish")
                 return
-            answer = QMessageBox.question(
+            answer = show_notice(
+                "question",
                 self._window,
                 "End the paused Full Auto run?",
                 "End the paused run before starting Full Auto for the current selection? "
@@ -503,6 +565,8 @@ class FullAutoController(JobController):
                 server = ServerFullAuto(lambda: self._connect_full_auto_writer(holder))
         resuming = carried and server is not None and server.paused_run is not None
         if not resuming:
+            self.panel_run = None
+            self.saved_paths = ()
             self._window.library_page.full_auto_decision_panel.begin(paths)
         if self._window._has_active_job(ignore_library_processing=True, ignore_full_auto=True):
             message = "Wait for the conflicting active task to finish."
@@ -524,11 +588,6 @@ class FullAutoController(JobController):
                 self._window.status_label.text()
             )
             return
-        if len(paths) > 256:
-            message = "Full Auto Process accepts at most 256 selected tracks."
-            self._window.status_label.setText(message)
-            self._window.library_page.full_auto_decision_panel.show_blocked(message)
-            return
         setup_blocker = self.full_auto_setup_blocker()
         if setup_blocker is not None:
             self._window.status_label.setText(setup_blocker)
@@ -548,16 +607,6 @@ class FullAutoController(JobController):
                     self._window.status_label.text()
                 )
                 return
-        if self._window._user_settings.confirm_full_auto_processing and not carried:
-            # 0.8.10: the one structured write confirmation. The changes are not known
-            # before the tracks are identified, so the table lists the tracks it may change.
-            confirmed = confirm_write(self._window, self._confirmation(paths))
-            if not confirmed:
-                self._window.status_label.setText("Full Auto Process cancelled · files unchanged")
-                self._window.library_page.full_auto_decision_panel.set_finished(
-                    {"count": 0, "applied_count": 0, "failed_count": 0, "cancelled": True}
-                )
-                return
         if server is not None and not carried and not self._server_scope_selected(paths):
             self._window.library_page.full_auto_decision_panel.show_blocked(
                 "The selection changed. Open Full Auto for the current tracks."
@@ -570,19 +619,27 @@ class FullAutoController(JobController):
             return
         self._full_auto_server = server
         self._full_auto_resuming = resuming
+        self._continuing_local = carried and server is None
+        self._part_offset = 0
         self.job.cancellation = ScanCancellationToken()
         if not resuming:
             self._full_auto_batch = tuple(paths)
             self._full_auto_done = set()
         self._full_auto_left = ()
         self.job.begin(len(self._full_auto_batch), carried=carried and not resuming)
-        self._full_auto_paths = frozenset(path.absolute() for path in paths)
+        # Inventory paths are already absolute. Share the frozen selection.
+        self._full_auto_paths = (
+            paths if len(paths) > PAGE else frozenset(path.absolute() for path in paths)
+        )
         self._full_auto_current_path = None
         self.job.thread = QThread(self._window)
         self.job.worker = FullAutoWorker(
             service,
             paths,
             self.job.cancellation,
+        )
+        self.job.worker.confirm_selection = not carried or (
+            server is None and self._window._user_settings.confirm_full_auto_processing
         )
         if server is not None:
             self.job.abandon_before_confirmation = self.job.worker.abandon_server_preview
@@ -635,41 +692,29 @@ class FullAutoController(JobController):
         )
 
     def full_auto_setup_blocker(self) -> str | None:
-        if not self._window._user_settings.full_auto_processing_enabled:
-            return "Enable Full Auto Processing in Settings > Automation > Full Auto to continue."
-        if not self._window._user_settings.online_lookup_enabled:
-            return (
-                "Enable Online Lookup in "
-                "Settings > Identification and research > Online sources to continue."
-            )
-        if not self._window._user_settings.embed_artwork:
-            return (
-                "Enable artwork embedding in "
-                "Settings > Covers and art > Writing covers to continue."
-            )
-        if not self._window._user_settings.backup_directory:
-            return (
-                "Choose a backup directory in "
-                "Settings > Backups and recovery > Backups and Undo to continue."
-            )
+        from beatneat.ui.full_auto_setup import missing
+
+        needs = missing(self._window._user_settings)
+        if needs:
+            return auto.REQUIRED(needs=", ".join(needs.values()))
         if self._window._safe_mode:
             return "Exit Safe Mode before allowing automatic file changes."
         return None
 
     @Slot()
     def open_full_auto_setup(self) -> None:
-        if not self._window._user_settings.full_auto_processing_enabled:
-            field = "full_auto_processing_enabled"
-        elif not self._window._user_settings.online_lookup_enabled:
-            field = "online_lookup_enabled"
-        elif not self._window._user_settings.embed_artwork:
-            field = "embed_artwork"
-        else:
-            field = "apply_changes_immediately"
+        from beatneat.ui.full_auto_setup import missing
+
+        field = next(iter(missing(self._window._user_settings)), "full_auto_processing_enabled")
         self._window.navigation_controller.setup_open_settings(field)
 
     @Slot(object)
     def _on_full_auto_event(self, event: object) -> None:
+        if isinstance(event, dict) and event.get("event") == "part_started":
+            self._part_offset = event["offset"]
+            self._full_auto_done.clear()
+        if isinstance(event, dict) and event.get("event") == "batch_started":
+            self.panel_run = event.get("operation_id")
         self._window.library_page.full_auto_decision_panel.apply_event(event)
 
     @Slot()
@@ -1074,60 +1119,106 @@ class FullAutoController(JobController):
             if (source, target) not in album_paths
         )
         rows += folder_rest_rows(folder_rests)
-        confirmed = confirm_write(
-            self._window,
-            WriteConfirmationSpec(
-                title=(
-                    "Review Full Auto paths"
-                    if playlist_holds or cue_holds
-                    else "Review Full Auto album moves"
-                    if albums
-                    else "Review Full Auto companion moves"
-                ),
-                summary=(
-                    "Songs listed for cue sheets keep their paths. Tags can still change in place."
-                    if cue_holds
-                    else "Apply tracks listed below in Review so you can see the playlist changes."
-                    if playlist_holds
-                    else "Review the exact whole-album and companion paths before the move."
-                    if albums
-                    else "Review the companion moves and copies Full Auto can make in this run."
-                )
-                + artist_notice,
-                rows=rows,
-                other_files=other_files_text(
-                    folder_rests,
-                    preview.get("staying_files", ()) if isinstance(preview, dict) else (),
-                ),
-                problems=(warning_lines(preview) if isinstance(preview, dict) else ())
-                + full_auto_album_notes(preview)
-                + tuple(
-                    note for group in companion_groups for note in group.get("lyrics_notes", ())
-                )
-                + tuple(
-                    f"{Path(group['path']).name}: {group['path_change_hold']}"
-                    for group in companion_groups
-                    if group.get("path_change_hold")
-                ),
-                extra_details="\n".join(
-                    f"{hold['path']} - {hold['reason']}" for hold in (*playlist_holds, *cue_holds)
-                ),
-                extra_details_name="Paths held for Review"
-                if cue_holds
-                else "Tracks that need playlist Review",
-                steps=(
-                    "Recheck the source files, companion contents and destination paths.",
-                    "Back up and verify each confirmed companion the run moves or copies.",
-                ),
-                reversibility=(
-                    "A completed album group has one verified Undo for these moves."
-                    if albums
-                    else "Undo restores moves and sends verified album image copies to recovery."
-                ),
-                confirm_label="Continue Full Auto",
+        spec = WriteConfirmationSpec(
+            title=(
+                "Review Full Auto paths"
+                if playlist_holds or cue_holds
+                else "Review Full Auto album moves"
+                if albums
+                else "Review Full Auto companion moves"
             ),
+            summary=(
+                "Songs listed for cue sheets keep their paths. Tags can still change in place."
+                if cue_holds
+                else auto.LIST()
+                if playlist_holds
+                else "Review the exact whole-album and companion paths before the move."
+                if albums
+                else "Review the companion moves and copies Full Auto can make in this run."
+            )
+            + artist_notice,
+            rows=rows,
+            other_files=other_files_text(
+                folder_rests,
+                preview.get("staying_files", ()) if isinstance(preview, dict) else (),
+            ),
+            problems=(warning_lines(preview) if isinstance(preview, dict) else ())
+            + full_auto_album_notes(preview)
+            + tuple(note for group in companion_groups for note in group.get("lyrics_notes", ()))
+            + tuple(
+                f"{Path(group['path']).name}: {group['path_change_hold']}"
+                for group in companion_groups
+                if group.get("path_change_hold")
+            ),
+            extra_details="\n".join(
+                f"{hold['path']} - {hold['reason']}" for hold in (*playlist_holds, *cue_holds)
+            ),
+            extra_details_name="Paths held for Review"
+            if cue_holds
+            else "Tracks that need playlist Review",
+            steps=(
+                "Recheck the source files, companion contents and destination paths.",
+                "Back up and verify each confirmed companion the run moves or copies.",
+            ),
+            reversibility=(
+                "A completed album group has one verified Undo for these moves."
+                if albums
+                else "Undo restores moves and sends verified album image copies to recovery."
+            ),
+            confirm_label="Continue Full Auto",
         )
+        if isinstance(preview, dict) and (paths := preview.get("selected_tracks")):
+            base = self._confirmation(paths)
+            spec = replace(
+                spec,
+                title=base.title,
+                summary=base.summary
+                + ((" " + spec.summary) if rows or playlist_holds or cue_holds else ""),
+                rows=base.rows + spec.rows,
+                steps=base.steps + spec.steps,
+                problems=tuple(dict.fromkeys(base.problems + spec.problems)),
+                reversibility=base.reversibility + ((" " + spec.reversibility) if rows else ""),
+                confirm_label=base.confirm_label,
+            )
+        if isinstance(preview, dict) and (holds := preview.get("media_server_review_holds")):
+            servers = ", ".join(
+                preview.get("servers")
+                or dict.fromkeys(name for hold in holds for name in hold["servers"])
+            )
+            held = preview.get("held_count", len(holds))
+            total = len(preview.get("selected_tracks", ()))
+            note = auto.HISTORY(servers=servers, held=str(held), total=str(total))
+            if total == held:
+                note += " " + auto.NONE()
+            spec = replace(
+                spec,
+                summary=note + " " + spec.summary,
+                problems=(auto.HISTORY_LABEL(), *spec.problems),
+                optional_choice=auto.CHOICE() if preview.get("offer_history_choice") else "",
+            )
+        space = preview.get("space") if isinstance(preview, dict) else None
+        alternate = preview.get("alternate_space") if isinstance(preview, dict) else None
+        if space:
+            details = space_summary(space)
+            if alternate and alternate != space:
+                details += " " + auto.ALTERNATE() + " " + space_summary(alternate)
+            spec = replace(
+                spec,
+                summary=spec.summary + " " + details,
+                confirm_label=auto.RAISE()
+                if space.room or (alternate and alternate.room)
+                else spec.confirm_label,
+            )
+        if spec.optional_choice:
+            confirmed = confirm_write(
+                self._window, spec, on_choice=lambda yes: setattr(worker, "change_anyway", yes)
+            )
+        else:
+            confirmed = confirm_write(self._window, spec)
         if self.job.worker is worker:
+            if space:
+                chosen = alternate if alternate and worker.change_anyway else space
+                worker.raise_limits = bool(confirmed and chosen.room)
             worker.answer_companion_preview(
                 confirmed and (selected or self._server_scope_selected(self._full_auto_batch))
             )
@@ -1143,7 +1234,26 @@ class FullAutoController(JobController):
         failed = int(result.get("failed_count", 0))
         count = int(result.get("count", 0))
         cancelled = bool(result.get("cancelled", False))
-        self._window.library_page.full_auto_decision_panel.set_finished(result)
+        panel = self._window.library_page.full_auto_decision_panel
+        if self._continuing_local and result.get("companion_confirmation_cancelled"):
+            self._full_auto_left = self._full_auto_batch
+            self.job.state = "stopped"
+            panel.set_paused()
+            self._window.status_label.setText(auto.RESUME())
+            return
+        panel.set_finished(result)
+        run = result.get("operation_id") if not panel.run_undo_button.isHidden() else None
+        if run:
+            self.panel_run = self.last_run = str(run)
+            self._window.review_selection_controller.update_file_write_actions()
+            if cancelled:
+                self._window.shell.announce(
+                    auto.UNDO_RUN(),
+                    auto.UNDO_INFO(),
+                    view=lambda: self._window.review_apply_controller.preview_last_change(str(run)),
+                    view_label=auto.UNDO(),
+                    job=self.job.thread,
+                )
         if result.get("companion_confirmation_cancelled"):
             if self._full_auto_server is not None and self._full_auto_resuming:
                 self._full_auto_left = self._full_auto_server.remaining_paths
@@ -1194,8 +1304,8 @@ class FullAutoController(JobController):
             # 0.8.22: the confirmed tracks a Pause left; Continue processes them.
             self._full_auto_left = tuple(
                 path
-                for path in self._full_auto_batch
-                if path.absolute() not in self._full_auto_done
+                for index, path in enumerate(self._full_auto_batch)
+                if index >= self._part_offset and path.absolute() not in self._full_auto_done
             )
             # 0.8.62: on disk, so a Pause (or closing the window) survives a restart.
             self.durable.keep(self._full_auto_left, total=self.job.progress.total)
@@ -1217,14 +1327,27 @@ class FullAutoController(JobController):
         else:
             self._forget_server_run()
         companions = int(result.get("companion_review_count", 0))
-        held = (
-            int(result.get("media_server_review_count", 0))
-            + int(result.get("cue_sheet_hold_count", 0))
-            + companions
+        attention = self._window.library_page.full_auto_decision_panel.needs_attention
+        headline = (
+            f"Wrote {plural(applied, 'track')}."
+            if applied
+            else words.FULL_AUTO_FINISHED()
+            if failed or result.get("artwork_embedded_on_hold_count")
+            else words.FULL_AUTO_NO_APPLY()
         )
-        self._window.status_label.setText(
-            f"Full Auto Process completed · {applied:,} applied · {failed + held:,} need attention"
+        detail = (
+            f"Run Full Auto again for {plural(companions, 'track')} to confirm new paths."
+            if companions
+            else words.FULL_AUTO_CHECK_RESULTS()
+            if attention
+            else f"Every write was verified. {_moved_along(result)}".strip()
+            if applied
+            else words.FULL_AUTO_SEE_TRACKS()
         )
+        if result.get("items") or result.get("paged"):
+            headline = auto.FINISHED()
+            detail = panel.totals
+        self._window.status_label.setText(f"{headline} · {detail}")
         # 0.7.43: written tracks in mixed-album folders whose folder art Plex shows everywhere.
         folder_art_notice = folder_art_attention_notice(result.get("folder_art_attention"))
         if folder_art_notice:
@@ -1237,13 +1360,16 @@ class FullAutoController(JobController):
         )
         # 0.8.4 (part B): the completion message (a run with failures keeps its warning too).
         self._window.shell.announce(
-            f"Wrote {plural(applied, 'track')}.",
-            f"Run Full Auto again for {plural(companions, 'track')} to confirm new paths."
-            if companions
-            else f"{failed + held:,} need attention in Review."
-            if failed or held
-            else f"Every write was verified. {_moved_along(result)}".strip(),
-            view=self._window.shell.view_history("file"),
+            headline,
+            detail,
+            view=(
+                (lambda: self._window.review_apply_controller.preview_last_change(str(run)))
+                if run
+                else self._window.shell.view_workspace(Workspace.LIBRARY)
+                if attention or not applied
+                else self._window.shell.view_history("file")
+            ),
+            view_label=auto.UNDO() if run else auto.VIEW(),
             job=self.job.thread,
         )
         if failed:
@@ -1264,12 +1390,16 @@ class FullAutoController(JobController):
             # 0.8.62 (round 3): the paused run moved on, or the server is not the writer now.
             self._forget_gone_server_run(server, server.gone_reason)
             return
+        self.job.notify_failure(self._window)
         if server is not None and self._full_auto_resuming and server.paused_run:
             self._full_auto_left = server.remaining_paths
             self.job.state = "paused"
             panel.set_paused(waiting_on_server=True)
         else:
             panel.set_failed(detail)
+            if self.panel_run:
+                self.last_run = self.panel_run
+                panel.run_undo_button.show()
             if server is None and self.job.thread is not None:
                 # 0.8.62: a batch that failed while it ran leaves nothing to continue (one
                 # that could not start keeps a paused batch's tracks left).

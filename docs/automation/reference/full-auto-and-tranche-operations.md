@@ -8,10 +8,10 @@ The 15 operations of this area, generated from the code like the rest of the [op
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
-| [`library.full_auto.plan`](#op-library-full_auto-plan) | read-only |  | — | Plan Full Auto for up to 1,000 tracks as a dry run, decided by Full Auto's own code with no write. |
+| [`library.full_auto.plan`](#op-library-full_auto-plan) | read-only |  | — | Plan Full Auto for selected tracks as a dry run, decided by Full Auto's own code with no write. |
 | [`library.full_auto.preview`](#op-library-full_auto-preview) | preview | yes | `preview_id` | Preview the exact enabled Full Auto batch and return its immutable confirmation identifier. |
 | [`library.full_auto.execute`](#op-library-full_auto-execute) | writes media and database | yes | `preview_id` | Run a confirmed Full Auto batch: prepare the exact tracks through bounded rolling evidence lanes, then choose artwork, approve and apply on one serialized verified-write lane with per-file failure isolation. |
-| [`library.full_auto.batches.preview`](#op-library-full_auto-batches-preview) | preview | yes | `preview_id` | Plan Full Auto for 1-100,000 files in batches the tool packs, and bind every batch's preview into one confirmation. |
+| [`library.full_auto.batches.preview`](#op-library-full_auto-batches-preview) | preview | yes | `preview_id` | Plan Full Auto for selected files in batches the tool packs, and bind every batch's preview into one confirmation. |
 | [`library.full_auto.batches.execute`](#op-library-full_auto-batches-execute) | writes media and database | yes | `preview_id` | Run a confirmed Full Auto plan batch by batch through `library.full_auto.execute` with the same naming override and `artwork_choices`. |
 | [`library.tranche.preview`](#op-library-tranche-preview) | preview |  | — | Validate a reviewed tranche's decisions document without writing, and return the confirmation `library.tranche.execute` needs. |
 | [`library.tranche.execute`](#op-library-tranche-execute) | writes media and database | yes | `preview_id` | Run a reviewed tranche end to end as one resumable job, and keep one receipt. |
@@ -26,7 +26,7 @@ The 15 operations of this area, generated from the code like the rest of the [op
 
 <a id="op-library-full_auto-plan"></a>
 <details>
-<summary><code>library.full_auto.plan</code>: Plan Full Auto for up to 1,000 tracks as a dry run, decided by Full Auto's own code with no write.</summary>
+<summary><code>library.full_auto.plan</code>: Plan Full Auto for selected tracks as a dry run, decided by Full Auto's own code with no write.</summary>
 
 Waiting and applied approvals count even when only the path changes. Folders without year, edition
 or release type keep ordinary per-song placement. Each requested release detail needs a majority of
@@ -402,7 +402,7 @@ uploads.
 
 <a id="op-library-full_auto-batches-preview"></a>
 <details>
-<summary><code>library.full_auto.batches.preview</code>: Plan Full Auto for 1-100,000 files in batches the tool packs, and bind every batch's preview into one confirmation.</summary>
+<summary><code>library.full_auto.batches.preview</code>: Plan Full Auto for selected files in batches the tool packs, and bind every batch's preview into one confirmation.</summary>
 
 The tracks of one album (folder and album tag, or album artist and album tag) and the copies of one
 recording (one stored fingerprint: one identity decision) are never split; batches hold
@@ -413,8 +413,8 @@ file refused for the same reason as last time (`write_refused`, `source_recovery
 unchanged inventory row is a standing refusal and is skipped unless `retry_refused`.
 
 - **Arguments:** `paths`, *`artwork_choices`*, *`naming_template`*, *`path_update_mode`*,
-  *`retry_refused`*. `paths` (1-100,000); `artwork_choices`; `naming_template`; `path_update_mode`;
-  `retry_refused` (default false).
+  *`retry_refused`*. `paths` (one or more); `artwork_choices`; `naming_template`;
+  `path_update_mode`; `retry_refused` (default false).
 - **Result:** the batches with their previews, the plan's `confirmation_id`, the standing refusals,
   `recovery_forecast` (backs up each track and its companions, an upper bound) and each batch's
   `recovery_need`.

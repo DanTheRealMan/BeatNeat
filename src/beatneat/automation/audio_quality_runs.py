@@ -8,7 +8,7 @@ share and an ffmpeg decode: about a second a file. They are measured once and ca
 (``audio_quality_profiles``, migration 0073), keyed by the file's path, size and modification
 time, so a changed file is analysed again and an unchanged one never.
 
-* ``library.audio_quality.analyze`` analyses 1-256 named files now (Library files, or any audio
+* ``library.audio_quality.analyze`` analyses the named files now (Library files, or any audio
   file such as a removed copy waiting in managed recovery) and stores their profiles; ``reanalyze``
   ignores a current cached profile, ``decode`` false reads only the headers. It is a research
   operation (it reads files and writes the cache, never media).
@@ -73,6 +73,8 @@ from beatneat.db.audio_quality_repository import (
     ProfileEntry,
     profile_key,
 )
+from beatneat.db.inventory_scope import library_files
+from beatneat.db.inventory_selection import InventorySelection, SelectionCancelled
 from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.audio_quality import ANALYSIS_VERSION, QualityProfile
@@ -83,8 +85,6 @@ if TYPE_CHECKING:
 OPERATION: Final = "library.audio_quality.missing"
 ANALYZE: Final = "library.audio_quality.analyze"
 SCOPES: Final = ("duplicate_candidates", "library", "past_removals")
-MAX_ANALYZE_PATHS: Final = 256
-MAX_NAMED_PATHS: Final = 200_000
 MAX_ROOTS: Final = 256
 MAX_LISTED_FAILURES: Final = 200
 CHUNK: Final = 64
@@ -158,8 +158,8 @@ class AudioQualityRuns:
         reanalyze: bool = False,
         decode: bool | None = None,
     ) -> dict[str, Any]:
-        if not 1 <= len(paths) <= MAX_ANALYZE_PATHS:
-            raise ValueError(f"paths names 1-{MAX_ANALYZE_PATHS} files.")
+        if not paths:
+            raise ValueError("Choose at least one file.")
         files = list(dict.fromkeys(str(Path(path)) for path in paths))
         unsupported = [
             path for path in files if PureWindowsPath(path).suffix.casefold() not in AUDIO_SUFFIXES
@@ -235,6 +235,7 @@ class AudioQualityRuns:
         roots: Sequence[Path] | None,
         names: Sequence[str],
         prefixes: Sequence[str],
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[list[str], int, int]:
         """Current Library files (or exactly ``paths``), below ``roots``, without the skipped
         folders: (paths in path order, skipped by folder, named files not current)."""
@@ -245,37 +246,24 @@ class AudioQualityRuns:
             InventoryRecordModel.normalized_path,
             InventoryRecordModel.status,
         )
-        rows: list[tuple[str, str, str | None]] = []
-        unknown = 0
-        with factory() as session:
-            if paths is not None:
-                wanted = list(dict.fromkeys(normalize_path(Path(path)) for path in paths))
-                found: set[str] = set()
-                for start in range(0, len(wanted), _QUERY_CHUNK):
-                    chunk = wanted[start : start + _QUERY_CHUNK]
-                    for row in session.execute(
-                        select(*columns).where(InventoryRecordModel.normalized_path.in_(chunk))
-                    ):
-                        found.add(str(row.normalized_path))
-                        rows.append((str(row.path), str(row.normalized_path), row.status))
-                unknown = len(set(wanted) - found)
-            else:
-                for row in session.execute(select(*columns)):
-                    rows.append((str(row.path), str(row.normalized_path), row.status))
         root_prefixes = [normalize_path(Path(root)).rstrip("\\/") + os.sep for root in roots or ()]
-        selected: list[tuple[str, str]] = []
+        selected: list[str] = []
         skipped = 0
-        for path, normalized, status in rows:
-            if (status or "") in _UNAVAILABLE:
-                continue
-            if root_prefixes and not any(normalized.startswith(root) for root in root_prefixes):
-                continue
-            if skipped_by_folder(path, names, prefixes):
-                skipped += 1
-                continue
-            selected.append((normalized, path))
-        selected.sort()
-        return [path for _key, path in selected], skipped, unknown
+        scope = InventorySelection(paths, is_cancelled)
+        query = select(*columns)
+        with factory() as session:
+            if paths is None and not roots:
+                query = query.where(*library_files(session))
+            for path, normalized, status in scope.rows(session, query):
+                if (status or "") in _UNAVAILABLE:
+                    continue
+                if root_prefixes and not any(normalized.startswith(root) for root in root_prefixes):
+                    continue
+                if skipped_by_folder(path, names, prefixes):
+                    skipped += 1
+                    continue
+                selected.append(path)
+        return selected, skipped, scope.unknown
 
     def _duplicate_candidates(self, files: Sequence[str]) -> list[str]:
         """The files of ``files`` that belong to a look-alike cluster of the duplicates audit."""
@@ -471,20 +459,23 @@ class AudioQualityRuns:
 
         if reanalyze:
             return list(files)
-        stored = self._store().get_many(profile_key(path) for path in files)
+        store = self._store()
         missing: list[str] = []
-        for path in files:
-            row = stored.get(profile_key(path))
-            identity = _stat_identity(path) if row is not None else None
-            if row is None or identity is None or not row.current_for(*identity):
-                missing.append(path)
-                continue
-            if row.status == "failed":
-                if include_failed:
+        for start in range(0, len(files), _QUERY_CHUNK):
+            chunk = files[start : start + _QUERY_CHUNK]
+            stored = store.get_many(profile_key(path) for path in chunk)
+            for path in chunk:
+                row = stored.get(profile_key(path))
+                identity = _stat_identity(path) if row is not None else None
+                if row is None or identity is None or not row.current_for(*identity):
                     missing.append(path)
-                continue
-            if decoding and not row.decoded:
-                missing.append(path)
+                    continue
+                if row.status == "failed":
+                    if include_failed:
+                        missing.append(path)
+                    continue
+                if decoding and not row.decoded:
+                    missing.append(path)
         return missing
 
     # -- library.audio_quality.missing: the run ---------------------------------------------
@@ -505,12 +496,12 @@ class AudioQualityRuns:
     ) -> dict[str, Any]:
         if scope not in SCOPES:
             raise ValueError(f"scope is one of: {', '.join(SCOPES)}.")
-        if paths is not None and not 1 <= len(paths) <= MAX_NAMED_PATHS:
-            raise ValueError(f"paths names 1-{MAX_NAMED_PATHS:,} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         if roots is not None and not 1 <= len(roots) <= MAX_ROOTS:
             raise ValueError(f"roots names 1-{MAX_ROOTS} folders.")
-        if limit is not None and (isinstance(limit, bool) or not 1 <= int(limit) <= 1_000_000):
-            raise ValueError("limit is 1-1,000,000 files.")
+        if limit is not None and (isinstance(limit, bool) or int(limit) < 1):
+            raise ValueError("Choose a limit of at least one file.")
         settings = self._settings()
         skip = list(settings.skip_folders if skip_folders is None else skip_folders)
         names, prefixes = skip_folder_entries(skip)
@@ -519,40 +510,54 @@ class AudioQualityRuns:
         kept_count = 0
         unknown = 0
         skipped = 0
-        if scope == "past_removals":
-            removed, kept = self.past_removal_files()
-            current: list[str] = []
-            if kept:
-                # 0.8.59: a copy kept then and renamed since is analysed at its path now (the
-                # re-audit follows it there; the recorded path alone left it never analysed).
-                kept = self._kept_now(kept)
-                current, skipped, _unknown = self._inventory(
-                    paths=[Path(path) for path in kept],
+        try:
+            if scope == "past_removals":
+                removed, kept = self.past_removal_files()
+                current: list[str] = []
+                if kept:
+                    # 0.8.59: a copy kept then and renamed since is analysed at its path now (the
+                    # re-audit follows it there; the recorded path alone left it never analysed).
+                    kept = self._kept_now(kept)
+                    current, skipped, _unknown = self._inventory(
+                        paths=[Path(path) for path in kept],
+                        roots=roots,
+                        names=names,
+                        prefixes=prefixes,
+                    )
+                named = None if paths is None else {normalize_path(Path(path)) for path in paths}
+                files = [
+                    path
+                    for path in removed
+                    if not skipped_by_folder(path, names, prefixes)
+                    and (named is None or normalize_path(Path(path)) in named)
+                ]
+                if named is not None:
+                    current = [path for path in current if normalize_path(Path(path)) in named]
+                files += current
+                kept_count = len(current)
+            else:
+                files, skipped, unknown = self._inventory(
+                    paths=paths,
                     roots=roots,
+                    is_cancelled=is_cancelled,
                     names=names,
                     prefixes=prefixes,
                 )
-            named = None if paths is None else {normalize_path(Path(path)) for path in paths}
-            files = [
-                path
-                for path in removed
-                if not skipped_by_folder(path, names, prefixes)
-                and (named is None or normalize_path(Path(path)) in named)
-            ]
-            if named is not None:
-                current = [path for path in current if normalize_path(Path(path)) in named]
-            files += current
-            kept_count = len(current)
-        else:
-            files, skipped, unknown = self._inventory(
-                paths=paths, roots=roots, names=names, prefixes=prefixes
+                if scope == "duplicate_candidates":
+                    files = self._duplicate_candidates(files)
+            in_scope = len(files)
+            files = self._missing(
+                files, decoding=decoding, include_failed=include_failed, reanalyze=reanalyze
             )
-            if scope == "duplicate_candidates":
-                files = self._duplicate_candidates(files)
-        in_scope = len(files)
-        files = self._missing(
-            files, decoding=decoding, include_failed=include_failed, reanalyze=reanalyze
-        )
+        except SelectionCancelled:
+            return {
+                "status": "stopped",
+                "cancelled": True,
+                "stop_reason": "cancelled",
+                "selected": 0,
+                "processed": 0,
+                "next_step": None,
+            }
         if limit is not None:
             files = files[: int(limit)]
         base: dict[str, Any] = {
@@ -794,7 +799,6 @@ __all__ = [
     "ANALYZE",
     "AUDIO_SUFFIXES",
     "CHUNK",
-    "MAX_ANALYZE_PATHS",
     "OPERATION",
     "SCOPES",
     "AudioQualityRuns",

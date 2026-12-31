@@ -18,6 +18,7 @@ from beatneat.application.removal_playlists import (
     PLAYLIST_REMOVAL_CHOICES,
     PlaylistRemovalChoice,
 )
+from beatneat.ui.notices import show_notice
 from beatneat.ui.write_confirmation import ChangeRow
 
 
@@ -170,7 +171,7 @@ def playlist_removal_arguments(preview: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def choose_playlist_removal(parent: QWidget, paths: Iterable[str]) -> PlaylistRemovalChoice | None:
-    dialog = QMessageBox(parent)
+    dialog = show_notice("box", parent)
     dialog.setWindowTitle("Choose how to handle local playlists")
     dialog.setText("Activity Undo needs a verified audio backup to restore playlist entries.")
     dialog.setInformativeText("Choose how to remove this selection, then review the exact changes.")

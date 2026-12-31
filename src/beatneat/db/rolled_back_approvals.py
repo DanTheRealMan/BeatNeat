@@ -663,19 +663,28 @@ def _applied_manifest(session: Session, put_back: PutBack) -> MutationManifest |
         return None
 
 
-def _row_problem(record: InventoryRecordModel, fingerprint_id: int) -> str | None:
-    """Why the row is not as the put-back left it: cleared for the restored bytes."""
+def _row_problem(record: InventoryRecordModel, fingerprint_id: int, run_id: str) -> str | None:
+    """Why the row is not as the put-back left it: without its approval, and either cleared for
+    the restored bytes or (0.9.10: a verified write keeps a song's research) still on the run
+    that made the approved proposal."""
 
     if record.review_state in {ReviewState.APPROVED.value, ReviewState.REJECTED.value}:
         return "newer_decision"
+    cleared = (
+        record.current_identification_run_id is None
+        and record.confidence_score is None
+        and record.release_confidence_score is None
+        and record.provider_lookup_state == "not_started"
+    )
+    same_run = (
+        record.current_identification_run_id == run_id
+        and record.provider_lookup_state == "completed"
+    )
     if (
-        record.current_identification_run_id is not None
+        not (cleared or same_run)
         or record.review_state != ReviewState.NOT_READY.value
         or record.candidate_count
         or record.unresolved_reason is not None
-        or record.confidence_score is not None
-        or record.release_confidence_score is not None
-        or record.provider_lookup_state != "not_started"
         or record.identification_state
         not in {IdentificationState.IDENTIFIED.value, IdentificationState.NOT_STARTED.value}
     ):
@@ -778,7 +787,7 @@ def approval_facts(session: Session, put_back: PutBack) -> ApprovalFacts | Block
     fingerprint = session.get(FingerprintModel, run.fingerprint_id)
     if fingerprint is None or fingerprint.algorithm not in RESTORABLE_FINGERPRINTS:
         return Blocked("fingerprint_unrestorable")
-    problem = _row_problem(record, fingerprint.id)
+    problem = _row_problem(record, fingerprint.id, run.id)
     if problem is not None:
         return Blocked(problem)
     if manifest is None or not confirmed:

@@ -339,8 +339,13 @@ def test_full_auto_names_the_original_in_the_entry_of_the_song(
     receipts.start()
     with closing(service):
         (item,) = rewrite._run_full_auto(service, seeded, [], monkeypatch)["items"]
-    tags = receipts[-1]
-    assert len(receipts) == (1 if steps == "one write" else 2)
+    if steps == "one write":
+        # A write with a cover keeps its original for Undo, whatever the setting (0.9.10).
+        assert not receipts and not item["warnings"] and item["backup_retained"] is True
+        (original,) = seeded.backup_directory.rglob("*.mp3")
+        assert original.is_file()
+        return
+    (tags,) = receipts  # the cover's own write kept its original too
     assert Path(tags.backup_path).is_file() and item["requires_attention"] is True
     (warning,) = (text for text in item["warnings"] if "keeps the original" in text)
     assert f'"{tags.backup_path}"' in warning

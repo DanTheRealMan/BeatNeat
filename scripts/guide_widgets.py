@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Never
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 from mutagen.id3 import APIC, ID3
@@ -23,21 +25,31 @@ from scripts import (
     guide_status_icon,
 )
 from scripts.guide_pictures import MUSIC, THEMES, VIEWS, caption
+from tests.duplicate_group_fixtures import DOWNLOAD, FLAC, SAMPLER, STANDARD, audited
 from tests.ui import test_v0865_apply_window as apply_example
 from tests.ui.lazy_pages import build_page
-from tests.ui.test_v0864_duplicates_panes import SONGS, SavedComparison, _two_copies
+from tests.ui.measuring_pages import FakeRuns
+from tests.ui.test_v0864_duplicates_panes import SONGS, SavedComparison
 from tests.ui.test_v0865_review_saved_covers import _IMAGE as _COVER_IMAGE
 from tests.ui.test_v0865_review_saved_covers import _choose_cover, _library, _select
 
+from beatneat.automation.audio_leveling_operations import LevelingItem
+from beatneat.automation.tempo_key_review import TempoKeyReading
 from beatneat.config import UserSettings
+from beatneat.domain.audio_leveling import GainMethod, LevelingOptions
+from beatneat.domain.tempo_key_choice import TempoKeyChoice
 from beatneat.providers.artwork import ArtworkImageBytes
-from beatneat.ui import audio_leveling_page, duplicates_controller, format_conversion_page
+from beatneat.ui import duplicates_controller, tempo_key_workbench
 from beatneat.ui.appearance import apply_appearance
 from beatneat.ui.fonts import register_bundled_fonts
+from beatneat.ui.format_conversion_page import FormatConversionPage
+from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.measuring_page import MeasureRows, MeasuringPage
+from beatneat.ui.measuring_parts import MeasureRow
 from beatneat.ui.media_server_settings import _FolderMappingsDialog
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.tempo_key_page import TempoKeyPage, _batch_preview_entries
+from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
 from beatneat.ui.window_banners import WindowBanners
 from beatneat.ui.write_confirmation import StructuredWriteDialog
 
@@ -208,6 +220,38 @@ def _propose_cover(window: MainWindow) -> None:
     )
 
 
+def _groups_of_copies() -> list[dict[str, Any]]:
+    """The invented songs with the plans that the real ranking makes for them."""
+
+    groups = []
+    for number, title in enumerate(SONGS):
+        copies = (FLAC, STANDARD, SAMPLER, DOWNLOAD) if number == 0 else (STANDARD, SAMPLER)
+        plan = audited(
+            [
+                replace(
+                    copy,
+                    place=copy.place.replace("Afterglow", title).replace("afterglow", title),
+                    title=title,
+                    album=title if copy.album == "Afterglow" else copy.album,
+                )
+                for copy in copies
+            ]
+        )
+        # The saved comparison of the tests compares paths with forward slashes.
+        text = json.dumps(plan).replace("M:\\\\", "C:/").replace("\\\\", "/")
+        groups.append(
+            {
+                **json.loads(text),
+                "group_id": f"dup-{number:020d}",
+                "status": "copies",
+                "bytes_freed": 6_100_000,
+                "removable": True,
+                "not_removable": [],
+            }
+        )
+    return groups
+
+
 def _workspaces(root: Path, settings: UserSettings, save: Callable[[QWidget, str], None]) -> None:
     # The same small invented album and offline proposals as the Review regression tests.
     factory, songs = _library(root, _TITLES, same_tags=False)
@@ -219,7 +263,7 @@ def _workspaces(root: Path, settings: UserSettings, save: Callable[[QWidget, str
             if "BeatNeat" not in window.windowTitle():
                 raise RuntimeError("Use the BeatNeat checkout for the guide.")
             build_page(window, Workspace.DUPLICATES)
-            service = SavedComparison([_two_copies(i, title) for i, title in enumerate(SONGS)])
+            service = SavedComparison(_groups_of_copies())
             controller = window.duplicates_controller
             controller._hooks = replace(
                 controller._hooks, service_factory=lambda: service, persistent_compare=True
@@ -263,7 +307,7 @@ def _workspaces(root: Path, settings: UserSettings, save: Callable[[QWidget, str
             _wait(
                 lambda: (
                     workspace.group_model.rowCount() == len(SONGS)
-                    and len(workspace.comparison.cards) == 2
+                    and len(workspace.comparison.cards) == 4
                     and any(name == "preview" for name, _options in service.calls)
                     and not controller.busy()
                 )
@@ -276,73 +320,114 @@ def _workspaces(root: Path, settings: UserSettings, save: Callable[[QWidget, str
         factory.kw["bind"].dispose()
 
 
-def _no_service() -> Never:
-    raise RuntimeError("Guide previews have no service or write authority.")
+def _measured[Page: MeasuringPage](
+    page_type: type[Page], rows: Sequence[MeasureRow], total: int, options: dict[str, object]
+) -> Page:
+    """The page on the readings of a finished measurement. Nothing is measured or written."""
+
+    group = rows[0].group
+
+    class Shown(page_type):  # type: ignore[misc, valid-type]
+        def read_rows(self, *_arguments: object) -> MeasureRows:
+            chips = {chip.value: 0 for chip in self.chips()}
+            counts = {**chips, group: len(rows), "tagged": total - len(rows)}
+            return MeasureRows(rows, len(rows), {name: counts[name] for name in chips}, extra=())
+
+    service = FakeRuns(total=total)
+    service.runs["guide"] = {
+        "run_id": "guide",
+        "operation": page_type.measure_operation,
+        "arguments": {"request": options, "scope": options["scope"]},
+        "status": "completed",
+        "controls": {},
+        "progress": {"done": total, "total": total, "percent": 100},
+        "result": {},
+    }
+    page: Page = Shown(lambda: service)
+    page.open_run("guide")
+    _wait(lambda: page.stage == "review" and bool(page.model.rows))
+    page.table.selectRow(0)
+    return page
+
+
+def _conversion_replies() -> SimpleNamespace:
+    """Format conversion's count and plan of two invented WAV files, from their names alone."""
+
+    items = [
+        {
+            "source": str(path.with_suffix(".wav")),
+            "target": str(path),
+            "status": "ready",
+            "retire_source": True,
+            "audio": {"verification": "identical_pcm"},
+            "tag_note": "Copies title, artist, album and front cover.",
+            "source_identity": {"size_bytes": size},
+        }
+        for path, size in zip(_TRACKS, (43_800_000, 38_100_000), strict=False)
+    ]
+    replies = {
+        "library.convert_formats.plan": {"total": 1_204, "extensions": {".flac": 1_202, ".wav": 2}},
+        "library.convert_formats.preview": {
+            "confirmation_id": "guide-only",
+            "location": "replace",
+            "total": len(items),
+            "items": items,
+        },
+    }
+    return SimpleNamespace(
+        derived_writes_allowed=lambda: True,
+        invoke=lambda operation, _arguments, controls=None: replies[operation],
+    )
 
 
 def _tools(save: Callable[[QWidget, str], None]) -> None:
-    # Supply just the preview replies. No controller connects to an automation service.
-    preview = {"total": 2, "ready_count": 2, "confirmation_id": "guide-only"}
-    leveling = audio_leveling_page.AudioLevelingPage(_no_service)
-    conversion = format_conversion_page.FormatConversionPage(_no_service)
-    tempo = TempoKeyPage(_no_service)
-    try:
-        gains = [
-            audio_leveling_page._preview_row(
-                {
-                    "source": str(path),
-                    "status": "ready",
-                    "track_gain_db": gain,
-                    "true_peak_dbtp": peak,
-                }
-            )
-            for path, gain, peak in ((_TRACKS[0], 2.1, -1.0), (_TRACKS[1], -1.3, -1.7))
-        ]
-        leveling._finished("preview", (None, preview, gains))
-        converted = tuple(
-            format_conversion_page._preview_row(
-                {
-                    "source": str(path.with_suffix(".wav")),
-                    "target": str(path),
-                    "verification": "Exact copy of the source audio.",
-                },
-                (),
-            )
-            for path in _TRACKS
-        )
-        conversion._finished("preview", (None, preview, converted))
-        # A newly measured song uses its saved run even for a one-track preview.
-        track = str(_TRACKS[0])
-        items = [
-            {
-                "status": "ready",
-                "path": track,
-                "backup_path": str(MUSIC.parent / "Recovery" / _TRACKS[0].name),
-                "current": {},
-                "proposed": {"bpm": 124, "initial_key": "Cm"},
-            }
-        ]
-        tempo._finished(
-            "batch_preview",
-            (
-                None,
-                {
-                    "total": 1,
-                    "ready_count": 1,
-                    "items": items,
-                    "rows": _batch_preview_entries(items),
-                    "selected_paths": (track,),
-                    "pilot_remainder": frozenset(),
-                    "confirmation_id": "guide-only",
-                },
+    # Supply just the preview replies. No page connects to an automation service.
+    options = LevelingOptions()
+    gains = [
+        LevelingWorkbench._row(
+            LevelingItem(
+                source=Path(path),
+                status="ready",
+                gain_method=GainMethod.TAGS,
+                track_gain_db=gain,
+                true_peak_dbtp=peak,
+                measured_lufs=options.target_lufs - gain,
+                measured_peak_dbtp=peak - gain,
             ),
+            options,
+            "ready",
         )
+        for path, gain, peak in ((_TRACKS[0], 2.1, -1.0), (_TRACKS[1], -1.3, -1.7))
+    ]
+    scope = {"paths": [str(path) for path in _TRACKS]}
+    leveling = _measured(LevelingWorkbench, gains, 2, {"scope": scope})
+    conversion = FormatConversionPage(_conversion_replies)
+    reading = TempoKeyReading(
+        1,
+        str(_TRACKS[0]),
+        "suggested",
+        "measured",
+        bpm=123.8,
+        key="C minor",
+        proposed={"bpm": 124, "initial_key": "Cm"},
+        windows=3,
+        bpm_agreements=3,
+        key_agreements=2,
+        places=(0.0, 94.0, 188.0),
+    )
+    listed = [tempo_key_workbench._row(reading, "suggested", TempoKeyChoice())]
+    tempo = _measured(TempoKeyWorkbench, listed, 1, {"scope": {"paths": [str(_TRACKS[0])]}})
+    try:
+        conversion.open_selection((), UserSettings())
+        _wait(conversion.plan_button.isEnabled)
+        conversion.plan_button.click()
+        _wait(conversion.write_button.isEnabled)
         for name, page in (
             ("audio-leveling-preview", leveling),
             ("format-conversion-preview", conversion),
             ("bpm-key-preview", tempo),
         ):
-            _show(page, 1240, 440)
+            _show(page, 1240, 860 if page is conversion else 560)
             save(page, name)
     finally:
         for page in (leveling, conversion, tempo):

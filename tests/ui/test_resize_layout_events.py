@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QWidget,
 )
+from tests.duplicate_group_fixtures import CASES
 from tests.ui.test_resize_layout_reentrancy import _mount, _running
 
 from beatneat.application.activity_feed import ActivityEntry
@@ -32,6 +33,7 @@ from beatneat.ui.analytics_workspace import ChartGrid
 from beatneat.ui.charts import ChartLegend, StatRow
 from beatneat.ui.documentation_related_widgets import _Groups
 from beatneat.ui.documentation_workspace import DocumentationWorkspace
+from beatneat.ui.duplicate_why import why_view
 from beatneat.ui.duplicates_presenter import CopyView, GroupView
 from beatneat.ui.duplicates_workspace import DuplicateComparison
 from beatneat.ui.folder_art_panel import FolderArtworkPanel
@@ -136,7 +138,8 @@ def _duplicates() -> DuplicateComparison:
         )
         for i in range(5)
     )
-    panel.show_group(GroupView("test", "Song", "Artist", "Same audio", copies, "Compare", False))
+    why = why_view(CASES["owner"]())
+    panel.show_group(GroupView("test", "Song", "Artist", "Same audio", copies, why, False))
     return panel
 
 

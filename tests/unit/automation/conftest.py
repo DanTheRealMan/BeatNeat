@@ -1,10 +1,37 @@
-"""Release references to the temporary databases used by the automation unit lane."""
+"""Shared fixtures for the automation unit lane."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 
 import pytest
+
+
+@pytest.fixture
+def preview_fpcalc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allow the startup probe on hosts without fpcalc, never a fingerprint or write."""
+    import subprocess
+    from functools import partial
+
+    from beatneat.audio.fingerprint import ChromaprintAdapter
+    from beatneat.automation import format_conversion_operations
+
+    if ChromaprintAdapter().availability().available:
+        return
+
+    def version(command: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+        assert command == ["fpcalc", "-version"], command
+        return subprocess.CompletedProcess(command, 0, stdout="fpcalc version 1.6.2", stderr="")
+
+    monkeypatch.setattr(
+        format_conversion_operations,
+        "ChromaprintAdapter",
+        partial(
+            ChromaprintAdapter,
+            which=lambda name: name if name == "fpcalc" else None,
+            runner=version,
+        ),
+    )
 
 
 @pytest.fixture(autouse=True)

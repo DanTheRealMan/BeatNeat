@@ -78,7 +78,7 @@ or paused, and a resume continues with the files still missing.
 
 | Setting (**Settings > Identification and research > Fingerprints**) | Default | Effect |
 |---|---|---|
-| **Missing fingerprints: skip folders** | none | Folders to leave out, for example `Audio Books; Podcasts`: a folder name anywhere in a path, or a folder path. |
+| **Missing fingerprints: skip folders** | none | Folders to leave out, one per line: a folder name anywhere in a path (`Audio Books`), or a folder path. |
 | **files per chunk** | 256 | Files each chunk holds. |
 | **fpcalc processes** | 3 | `fpcalc` processes that run at once. |
 

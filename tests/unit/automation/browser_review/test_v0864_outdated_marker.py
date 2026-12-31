@@ -110,7 +110,7 @@ def test_the_desktop_and_the_browser_share_the_integrity_badge() -> None:
 def test_the_rail_counts_an_outdated_finding_apart_from_damage() -> None:
     facet = FACETS["issue:outdated"]
     assert facet in ISSUES.facets and facet.label == "Checked by an older version"
-    assert "Check files again" in facet.tooltip
+    assert "Integrity check" in facet.tooltip
     items = [
         _item(1, integrity_outdated=True),
         _item(2, damaged_source=True),

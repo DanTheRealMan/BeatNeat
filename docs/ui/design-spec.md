@@ -197,6 +197,7 @@ replace it. **Solid means settled, outline means pending.** No state is amber.
 | Ready | accent | solid | → | A proposal is waiting for your decision. |
 | Approved | accent | outline | ✓ | You decided; nothing is written yet. |
 | Applied | ok | solid | ✓ | Written, verified and reversible. |
+| Undone | neutral | solid | ↻ | A written change was undone. The file is as it was before. |
 | Blocked | danger | outline | ! | Something must be set up first (a key, a tool). |
 | Failed | danger | solid | ✕ | Stopped for good; needs your attention. |
 
@@ -920,7 +921,7 @@ It is built from the approved Albums wireframe.
   Research album(s) (primary), Choose a cover… (one album; disabled with the reason otherwise),
   Identify, Show tracks, Show in Review, More (Deep research, Find a stand-in image…, Folder posters…, Sync with
   Plex, Play the first track); the red **Move N files to the Recycle Bin…** (`remove`; the Tracks
-  button's path and remove confirmation, at most 256 files) and Clear.
+  button's removal preview and confirmation for the full selection) and Clear.
 - **Empty states:** "No albums yet" with Scan now; "No albums match" with Show all albums.
 - **Keys:** arrows, Home/End, Page Up/Down; Space toggles the focused album; Shift+arrows extend;
   Ctrl+A; Enter opens the details (or the Singles tile); Esc clears the selection, then closes
@@ -1101,7 +1102,7 @@ line of the activity strip and in Help.
 
   Several selected rows give a summary card ("3 need review · 1 asks for a listen"). It never takes
   focus (`WA_ShowWithoutActivating`, every child `NoFocus`), closes on leaving the row and the
-  card, scrolling, `Esc` or another window, and is built off the GUI thread for the hovered row
+  card, scrolling, any key (0.9.10; `Esc` alone before) or another window, and is built off the GUI thread for the hovered row
   only. `review_row_hover` chooses it, a plain path-and-verdict tooltip or nothing. No amber.
 - **Evidence drawer** (`reviewEvidenceDrawer`, `size-side-panel` 400 px): closed by default, opened
   by `E`, **Evidence** or **Open the full evidence**, and kept open by the sticky **Always show
@@ -1195,9 +1196,25 @@ Plex rating, plays, collections, labels, playlist entries and rating frames to t
   on its album or compilation album · reviewed), Cover (its size, none or unreadable, read in the
   background), Plex (rating · plays; "→ carried to the kept copy" where the carry applies; not in
   Plex; Plex not set up) and Play.
-- **Why this copy is kept**: the ranking's sentence in plain words (setting keys and rule codes
-  left out), or "You chose this copy." (with "…; Love Shack.mp3 is kept as the best MP3 copy." when
-  the other format class keeps its own copy), with **Change the order in Settings › Duplicates › Comparing and ranking copies**.
+- **Why this copy is kept** (`duplicatesWhyKept`, 0.9.10; `ui/duplicate_why.py` builds the
+  words from the facts of the decision, `ui/duplicate_why_panel.py` draws them):
+  - The title ("Why these 2 copies are kept" for more than one), and one line under it only where
+    a setting explains the plan: one lossless and one lossy copy, or whole albums.
+  - **Keep**, then **Remove**. Each copy shows what it is ("FLAC, CD quality", "MP3, 128 kbps"),
+    its place in `caption`, a badge when it stays and one short reason. With more than six removed
+    copies the first five show, then **Show N more copies**.
+  - The picture of what decided, for a removed copy: two bars from zero on one scale where more is
+    better, or two values one under the other for a name or a folder. The other side is the copy it
+    loses to, never simply the group's best. No fact, no picture: only the sentence.
+  - `STAGES` gives every step of the ranking its sentence and its picture. A new step without an
+    entry fails `tests/unit/test_v0910_why_kept.py`. A missing fact makes the panel say less.
+  - **Show every step** (`duplicatesWhySteps`; closed at first, remembered) opens the steps as a
+    table: step, copies, result. A copy leaves the table at the step that ruled it out. **Change
+    the order in Settings** (`duplicatesOrderSettingButton`) stands beside it.
+  - Under 52 letters of width the labels stand above their values and the bars take the whole
+    width. Where the table's columns have no room, the steps are a list. Nothing scrolls sideways.
+  - The copies are one Tab stop with Up and Down between them; each is one sentence for a screen
+    reader. All words can be selected.
 - **Actions:** **Keep a different copy** (a menu of the copies not already kept; the choice
   replaces the kept copy of its own format class; disabled with its reason for a group the
   whole-album rule decided), **Check the bytes match** (`duplicates.verify` of the
@@ -1257,7 +1274,8 @@ Tools is built from `ui/tools_workspace.py`, `ui/tools_list_page.py`, `ui/tools_
 (`toolsPage`).
 
 - **The list** (`toolsListPage`, 0.9.9): one list, what needs the person first. From the top:
-  - the title and the search (`toolsFinder`) with its keys beside it (`Ctrl+K`);
+  - the title and the search (`toolsFinder`) with its keys beside it (`Ctrl+K`, which goes there
+    from every page);
   - while a tool runs, a line in the accent colour (`toolsRunning`): its name, how far it is, **Show
     …** and, when another tool waits for it, **Don't wait**;
   - the check-up's panel (`toolsCheckupHeader`): when it ran, what it found, **Check again** and the
@@ -1331,10 +1349,11 @@ Tools is built from `ui/tools_workspace.py`, `ui/tools_list_page.py`, `ui/tools_
   button in Apply's place (**Remove copies…**) and **Restore…** for Undo. A tool opened from
   another workspace says where Back goes (**Back to Duplicates**, **Back to Library**).
 - Converted: Artist names, Release IDs, Credits, Copied comments, Plex artist items, Duplicate
-  albums, Files named as another format. Integrity audit uses a three-step read page. Read cover
-  facts and Full decode check stand on the redesigned page (0.9.9). Audio repairs and Plex
-  playlists use five steps through Undo when a receipt supports it. Sync to Plex uses five steps
-  ending in verified readback.
+  albums, Files named as another format. Read cover facts and Full decode check (0.9.9),
+  Integrity check and Repair files (0.9.10) stand on
+  [the redesigned tool page](#the-redesigned-tool-page-099). Plex playlists use five steps
+  through Undo when a receipt supports it. Sync to Plex uses five steps ending in verified
+  readback.
 - **Read cover facts** (`ui/cover_facts_dialog.CoverFactsPage`; Tags and names and the Albums
   view's offer) stands on the redesigned page (`ToolShell`), with Scope, Check and Review.
   - The coverage card: the percentage (`heading`), a thin bar, three numbers (with cover facts,

@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from beatneat import APP_NAME, __version__
+from beatneat import APP_NAME, __version__, work_wait
 from beatneat.application.metadata_comparison import repair_lookalike_punctuation
 from beatneat.application.plex_health import observe_answered, observe_unavailable
 from beatneat.domain.playlist_files import contains_playlist_control
@@ -69,7 +69,7 @@ _NEW_TRACK_MAX_TRACKS: Final = 4_000
 _MAX_PARALLEL_TITLE_QUERIES: Final = 4
 _TRACK_FIELDS: Final = (
     "ratingKey,parentRatingKey,grandparentRatingKey,title,grandparentTitle,originalTitle,parentTitle,"
-    "originallyAvailableAt,year,thumb,parentThumb,file"
+    "originallyAvailableAt,year,thumb,parentThumb,updatedAt,file"
 )
 # 0.7.44: album containers. One page of 1,000 albums is about 0.3 MB with these fields.
 _ALBUM_FIELDS: Final = (
@@ -107,7 +107,7 @@ _MAX_HISTORY_ENTRIES: Final = 5_000_000
 _PLAYLIST_PAGE_SIZE: Final = 500
 # Even a page of 20-digit keys fits a short, URL-encoded Plex command.
 PLAYLIST_APPEND_PAGE: Final = 250
-_MAX_PLAYLIST_ITEMS: Final = 100_000
+_MAX_PLAYLIST_ITEMS: Final = _MAX_TRACKS
 _EDITABLE_TRACK_FIELDS: Final = frozenset({"title", "artist", "album_artist", "album", "date"})
 # 0.7.98 part A: a listener's user data on a track.
 _LIBRARY_IDENTIFIER: Final = "com.plexapp.plugins.library"
@@ -356,7 +356,8 @@ class PlexReadRetry:
                 delay = self._retry_delay(attempt, exc.cause)
                 if delay is None:
                     raise self._gave_up(exc, attempt, started) from exc
-                self._sleep(delay)
+                with work_wait.waiting(work_wait.PLEX, retry=delay):
+                    self._sleep(delay)
                 with self._lock:
                     self.waited_seconds += delay
                     if attempt == 1:
@@ -487,6 +488,10 @@ class PlexTrack:
     parent_rating_key: str | None = None
     album_artist: str | None = None
     artist_rating_key: str | None = None
+    # 0.9.10: when Plex last read or changed the item, as a Unix time in seconds.
+    updated_at: int | None = None
+    track_number: int | None = None
+    duration_ms: int | None = None
 
     def __post_init__(self) -> None:
         # Plex omits the track-specific ``originalTitle`` override when Artist inherits the
@@ -968,8 +973,10 @@ def plex_track_is_same_file(
     """A resolved track may stand for the expected file: exact spelling, or a folded path
     whose Plex spelling is not another existing local file (0.7.19)."""
 
-    expected = _normalize_plex_path(expected_plex_path)
     paths = _track_file_paths(track)
+    if expected_plex_path in paths:
+        return True
+    expected = _normalize_plex_path(expected_plex_path)
     if any(_normalize_plex_path(path) == expected for path in paths):
         return True
     equivalent = [path for path in paths if plex_paths_equivalent(expected, path)]
@@ -997,6 +1004,24 @@ class PlexClient:
         self._transport = transport or _urllib_transport
         self._upload_transport = upload_transport or _urllib_upload_transport
         self._read_retry = read_retry
+        self._cancel_requested: Callable[[], bool] | None = None
+        self._request_lock = Lock()
+
+    def with_request_guard(self, cancelled: Callable[[], bool]) -> PlexClient:
+        """A private cancellable client. All pages, retries and uploads use the same gate."""
+
+        clone = copy.copy(self)
+        clone._cancel_requested = cancelled
+        clone._request_lock = Lock()
+        return clone
+
+    def _send(self, send: Callable[[], bytes]) -> bytes:
+        if self._cancel_requested is None:
+            return _observed(send)
+        with self._request_lock:
+            if self._cancel_requested():
+                raise PlexIntegrationError("Plex synchronization cancelled.")
+            return _observed(send)
 
     @property
     def read_retry(self) -> PlexReadRetry | None:
@@ -1059,6 +1084,7 @@ class PlexClient:
         max_pages: int | None = None,
         is_cancelled: Callable[[], bool] | None = None,
         progress: LookupProgress | None = None,
+        catalog_page: Callable[[list[PlexTrack], bool], None] | None = None,
     ) -> tuple[PlexTrack, ...]:
         """Tracks of a music library, paged; filtered by title, file or (0.7.58) folder.
 
@@ -1066,6 +1092,8 @@ class PlexClient:
         match: a folder (sent with its trailing ``/``) returns every track below it.
         ``max_pages`` bounds the requests of one call (``None``: until the end or until every
         wanted path is found).
+        A catalog observer receives each page and whether it reached the end. Without
+        a path filter the observer consumes the tracks instead of returning them all.
         """
 
         key = _safe_identifier(library_key, "library key")
@@ -1074,6 +1102,8 @@ class PlexClient:
         if folder is not None and file_path is not None:
             raise ValueError("A Plex track listing filters by one file or one folder.")
         wanted = None if wanted_paths is None else {_plex_path_key(path) for path in wanted_paths}
+        remaining = set(wanted or ())
+        catalog_total: int | None = None
         wanted_equivalent = (
             None
             if wanted_paths is None
@@ -1143,14 +1173,17 @@ class PlexClient:
             metadata = container.get("Metadata", [])
             if not isinstance(metadata, list):
                 raise PlexIntegrationError("Plex returned an invalid track response.")
+            page: list[PlexTrack] = []
             for item in metadata:
                 if is_cancelled is not None and is_cancelled():
-                    break
-                if not isinstance(item, dict):
-                    continue
-                track = _parse_track(item)
+                    return tuple(found)
+                track = _parse_track(item) if isinstance(item, dict) else None
                 if track is None:
                     continue
+                if catalog_page is not None:
+                    page.append(track)
+                    if wanted is None:
+                        continue  # The observer retains identities, not the whole catalog.
                 track_paths = _track_file_paths(track)
                 if (
                     wanted is None
@@ -1175,11 +1208,31 @@ class PlexClient:
                     )
                 ):
                     found.append(track)
-            if wanted is not None and wanted.issubset(
-                {_plex_path_key(path) for track in found for path in _track_file_paths(track)}
-            ):
-                break
+                    if wanted is not None:
+                        remaining.difference_update(_plex_path_key(path) for path in track_paths)
             size = _integer(container.get("size"), len(metadata))
+            if catalog_page is not None:
+                reported = container.get("totalSize", catalog_total)
+                if (
+                    len(page) != len(metadata)
+                    or size != len(metadata)
+                    or container.get("offset", offset) != offset
+                    or (
+                        reported is not None
+                        and (
+                            type(reported) is not int
+                            or reported < offset + size
+                            or (not size and reported != offset)
+                            or (catalog_total is not None and reported != catalog_total)
+                        )
+                    )
+                    or (offset + size >= _MAX_TRACKS and reported != offset + size)
+                ):
+                    raise PlexIntegrationError("Plex returned an invalid track response.")
+                catalog_total = reported
+                catalog_page(page, size == 0 or reported == offset + size)
+            if wanted is not None and not remaining:
+                break
             if size <= 0:
                 break
             response_offset = _integer(container.get("offset"), offset)
@@ -1213,6 +1266,7 @@ class PlexClient:
         distinct_file: DistinctFileProbe | None = None,
         group_by_folder: bool = True,
         ambiguous: set[str] | None = None,
+        catalog_page: Callable[[list[PlexTrack], bool], None] | None = None,
     ) -> tuple[PlexTrack, ...]:
         """Resolve bounded selections by physical path, with safe fallbacks.
 
@@ -1247,6 +1301,7 @@ class PlexClient:
             distinct_file=distinct_file,
             group_by_folder=group_by_folder,
             seen_ambiguous=seen_ambiguous,
+            catalog_page=catalog_page,
         )
         if ambiguous is not None:
             matched = {track.matched_path for track in found}
@@ -1266,6 +1321,7 @@ class PlexClient:
         distinct_file: DistinctFileProbe | None,
         group_by_folder: bool,
         seen_ambiguous: set[str],
+        catalog_page: Callable[[list[PlexTrack], bool], None] | None,
     ) -> tuple[PlexTrack, ...]:
         wanted = set(ordered_paths)
         candidates: list[PlexTrack] = []
@@ -1345,22 +1401,21 @@ class PlexClient:
             clean_title = " ".join(title.split()).strip() if isinstance(title, str) else ""
             if clean_title:
                 title_groups.setdefault(clean_title, set()).add(normalized_path)
+
+        def catalog() -> tuple[PlexTrack, ...]:
+            options: dict[str, Any] = {}
+            if progress is not None:
+                options["progress"] = progress
+            if catalog_page is not None:
+                options["catalog_page"] = catalog_page
+            return self.list_tracks(
+                library_key, wanted_paths=unresolved, is_cancelled=is_cancelled, **options
+            )
+
         if len(unresolved) > _TARGETED_TITLE_QUERY_LIMIT or not title_groups:
             if not allow_catalog_fallback:
                 return tuple(found_by_path[path] for path in ordered_paths if path in found_by_path)
-            if progress is None:
-                paged_candidates = self.list_tracks(
-                    library_key,
-                    wanted_paths=unresolved,
-                    is_cancelled=is_cancelled,
-                )
-            else:
-                paged_candidates = self.list_tracks(
-                    library_key,
-                    wanted_paths=unresolved,
-                    is_cancelled=is_cancelled,
-                    progress=progress,
-                )
+            paged_candidates = catalog()
             candidates.extend(paged_candidates)
             found_by_path.update(
                 _resolve_track_matches(
@@ -1415,20 +1470,7 @@ class PlexClient:
         )
         unresolved = wanted.difference(found_by_path)
         if allow_catalog_fallback and unresolved and not (is_cancelled and is_cancelled()):
-            fallback_tracks = (
-                self.list_tracks(
-                    library_key,
-                    wanted_paths=unresolved,
-                    is_cancelled=is_cancelled,
-                )
-                if progress is None
-                else self.list_tracks(
-                    library_key,
-                    wanted_paths=unresolved,
-                    is_cancelled=is_cancelled,
-                    progress=progress,
-                )
-            )
+            fallback_tracks = catalog()
             for track in fallback_tracks:
                 candidates.append(track)
             found_by_path.update(
@@ -1509,8 +1551,19 @@ class PlexClient:
         )
         if not ordered:
             return ()
-        if len(ordered) > 100_000:
-            raise ValueError("One cached Plex metadata lookup accepts at most 100,000 rating keys.")
+        # Limit the queued requests without splitting a 64-key request across groups.
+        group_size = _RATING_KEY_BATCH_SIZE * 80
+        if len(ordered) > group_size:
+            found: list[PlexTrack] = []
+            for offset in range(0, len(ordered), group_size):
+                if is_cancelled is not None and is_cancelled():
+                    break
+                found.extend(
+                    self.list_tracks_by_rating_keys(
+                        ordered[offset : offset + group_size], is_cancelled=is_cancelled
+                    )
+                )
+            return tuple(found)
         batches = tuple(
             ordered[start : start + _RATING_KEY_BATCH_SIZE]
             for start in range(0, len(ordered), _RATING_KEY_BATCH_SIZE)
@@ -1648,8 +1701,6 @@ class PlexClient:
         ordered = tuple(
             dict.fromkeys(_safe_identifier(value, "artist rating key") for value in rating_keys)
         )
-        if len(ordered) > 100_000:
-            raise ValueError("One Plex artist read accepts at most 100,000 rating keys.")
         artists: list[PlexArtist] = []
         for start in range(0, len(ordered), _RATING_KEY_BATCH_SIZE):
             batch = ordered[start : start + _RATING_KEY_BATCH_SIZE]
@@ -1729,6 +1780,28 @@ class PlexClient:
             if len(page) < page_size:
                 break
         return tuple(artists)
+
+    def has_artist_named(self, library_key: str, name: str) -> bool:
+        """Whether the library has an artist of this name (0.9.10), read-only. A name that is a
+        part of more artists than one page holds fails closed."""
+
+        key = _safe_identifier(library_key, "library key")
+        query = urlencode({"type": 8, "includeFields": _ARTIST_FIELDS, "title": name})
+        metadata = self._container(
+            f"/library/sections/{key}/all?{query}",
+            request_headers={
+                "X-Plex-Container-Start": "0",
+                "X-Plex-Container-Size": str(_ALBUM_PAGE_SIZE),
+            },
+        ).get("Metadata", [])
+        if not isinstance(metadata, list):
+            raise PlexIntegrationError("Plex returned an invalid artist response.")
+        titles = (item.get("title") for item in metadata if isinstance(item, dict))
+        if any(plex_artist_names_equal(name, title) for title in titles):
+            return True
+        if len(metadata) >= _ALBUM_PAGE_SIZE:
+            raise PlexIntegrationError("More artists have this in their names than one page holds.")
+        return False
 
     def list_artists_added_since(
         self, library_key: str, *, since_epoch: int, max_artists: int = 10_000
@@ -1819,8 +1892,6 @@ class PlexClient:
         ordered = tuple(
             dict.fromkeys(_safe_identifier(value, "artist rating key") for value in rating_keys)
         )
-        if len(ordered) > 100_000:
-            raise ValueError("One Plex artist read accepts at most 100,000 rating keys.")
         query = urlencode({"includeFields": _ARTIST_DETAIL_FIELDS, "skipRefresh": 1})
 
         def read(batch: tuple[str, ...]) -> list[PlexArtistDetails]:
@@ -1852,6 +1923,7 @@ class PlexClient:
         library_key: str,
         *,
         page_size: int = _MEMBERSHIP_PAGE_SIZE,
+        require_complete: bool = False,
         is_cancelled: Callable[[], bool] | None = None,
         progress: LookupProgress | None = None,
     ) -> tuple[PlexTrackMembership, ...]:
@@ -1893,6 +1965,10 @@ class PlexClient:
                 and (membership := _parse_membership(item)) is not None
                 and membership.rating_key not in seen
             ]
+            if require_complete and len(fresh) != len(metadata):
+                raise PlexIntegrationError(
+                    "Plex did not return the complete bounded artist membership."
+                )
             if metadata and not fresh:
                 raise PlexIntegrationError("Plex repeated a paginated track response.")
             for membership in fresh:
@@ -1903,6 +1979,11 @@ class PlexClient:
                 progress(len(found), None, "track_membership_page")
             if len(metadata) < page_size:
                 break
+        else:
+            if require_complete:
+                raise PlexIntegrationError(
+                    "Plex did not return the complete bounded artist membership."
+                )
         return tuple(found)
 
     # -- 0.8.64: plays for the Genre explorer (read-only) --------------------------------------
@@ -2238,14 +2319,17 @@ class PlexClient:
         query: list[tuple[str, str | int]] = [
             ("type", 8),
             ("id", item),
-            ("title.value", _validated_metadata_edit_value(title, "artist title")),
+            ("title.value", _artist_edit_value(title, "artist title")),
             ("title.locked", 1 if lock else 0),
         ]
         if title_sort is not None:
             sort_locked = lock if title_sort_lock is None else title_sort_lock
             query.extend(
                 (
-                    ("titleSort.value", _validated_metadata_edit_value(title_sort, "sort title")),
+                    (
+                        "titleSort.value",
+                        "" if title_sort == "" else _artist_edit_value(title_sort, "sort title"),
+                    ),
                     ("titleSort.locked", 1 if sort_locked else 0),
                 )
             )
@@ -2355,7 +2439,7 @@ class PlexClient:
         key = _safe_identifier(rating_key, "album rating key")
         query = urlencode(
             {
-                "includeFields": _TRACK_FIELDS,
+                "includeFields": _TRACK_FIELDS + ",index,duration",
                 "includeElements": "Media,Part",
                 "skipRefresh": 1,
             }
@@ -2553,22 +2637,34 @@ class PlexClient:
             metadata = container.get("Metadata", [])
             if not isinstance(metadata, list):
                 raise PlexIntegrationError("Plex returned an invalid track response.")
+            if container.get("offset", offset) != offset or container.get(
+                "size", len(metadata)
+            ) != len(metadata):
+                return PlexNewTracks(tracks=tuple(found), complete=False, pages=pages)
             for item in metadata:
                 value = _text(item.get("ratingKey")) if isinstance(item, dict) else None
                 if value is None or not (value.isascii() and value.isdigit()):
-                    continue
+                    return PlexNewTracks(tracks=tuple(found), complete=False, pages=pages)
                 number = int(value)
                 if previous is not None and number >= previous:
                     # Not descending: Plex did not apply the sort; prove nothing more.
                     return PlexNewTracks(tracks=tuple(found), complete=False, pages=pages)
                 previous = number
                 if number <= floor:
-                    return PlexNewTracks(tracks=tuple(found), complete=True, pages=pages)
+                    # Validate the rest of this page too. An ignored sort may begin
+                    # with an old key followed immediately by the new songs.
+                    continue
                 track = _parse_track(cast("Mapping[str, Any]", item))
-                if track is not None:
-                    found.append(track)
-            if len(metadata) < size:
+                if track is None:
+                    return PlexNewTracks(tracks=tuple(found), complete=False, pages=pages)
+                found.append(track)
+            if previous is not None and previous <= floor:
                 return PlexNewTracks(tracks=tuple(found), complete=True, pages=pages)
+            if len(metadata) < size:
+                complete = container.get("totalSize", offset + len(metadata)) == offset + len(
+                    metadata
+                )
+                return PlexNewTracks(tracks=tuple(found), complete=complete, pages=pages)
             offset += len(metadata)
         return PlexNewTracks(tracks=tuple(found), complete=False, pages=pages)
 
@@ -2619,8 +2715,6 @@ class PlexClient:
         ordered = tuple(
             dict.fromkeys(_safe_identifier(value, "album rating key") for value in rating_keys)
         )
-        if len(ordered) > 100_000:
-            raise ValueError("One Plex album read accepts at most 100,000 rating keys.")
         query = urlencode({"includeFields": _ALBUM_FIELDS, "skipRefresh": 1})
         found: list[PlexAlbum] = []
 
@@ -2669,7 +2763,7 @@ class PlexClient:
         # plural ``posters`` route even though returned metadata references the selection as
         # ``thumb``. The singular OpenAPI artwork route is not available on every PMS release.
         url = urljoin(f"{self.server_url}/", f"library/metadata/{key}/posters")
-        _observed(
+        self._send(
             lambda: self._upload_transport(
                 "POST", url, headers, self._timeout, _MAX_RESPONSE_BYTES, data
             )
@@ -2787,7 +2881,9 @@ class PlexClient:
         if self._token is not None:
             headers["X-Plex-Token"] = self._token
         url = urljoin(f"{self.server_url}/", artwork_path.lstrip("/"))
-        return _observed(lambda: self._transport("GET", url, headers, self._timeout, maximum_bytes))
+        return self._send(
+            lambda: self._transport("GET", url, headers, self._timeout, maximum_bytes)
+        )
 
     # -- 0.8.1: an item's posters, and Plex's logs and scheduled tasks ------------
 
@@ -2868,7 +2964,9 @@ class PlexClient:
         if self._token is not None:
             headers["X-Plex-Token"] = self._token
         url = urljoin(f"{self.server_url}/", "diagnostics/logs")
-        return _observed(lambda: self._transport("GET", url, headers, self._timeout, maximum_bytes))
+        return self._send(
+            lambda: self._transport("GET", url, headers, self._timeout, maximum_bytes)
+        )
 
     def butler_tasks(self) -> tuple[dict[str, Any], ...]:
         """Plex's scheduled maintenance tasks (``GET /butler``: name, title, enabled, interval
@@ -3287,12 +3385,20 @@ class PlexClient:
         """Every entry of one playlist in order (0.7.45), read in bounded pages; fail closed."""
 
         key = _safe_identifier(playlist_rating_key, "playlist rating key")
+        return self._playlist_order(key, _PLAYLIST_PAGE_SIZE)
+
+    def read_after_playlist_page(self, playlist_rating_key: str) -> tuple[PlexPlaylistItem, ...]:
+        """Verify the complete prefix in wider windows under the same response byte limit."""
+        key = _safe_identifier(playlist_rating_key, "playlist rating key")
+        return self._playlist_order(key, 5_000)
+
+    def _playlist_order(self, key: str, window: int) -> tuple[PlexPlaylistItem, ...]:
         items: list[PlexPlaylistItem] = []
         seen: set[int] = set()
         offset = 0
         declared_total = None
         while offset < _MAX_PLAYLIST_ITEMS:
-            rows, total = self._playlist_window(key, offset, _PLAYLIST_PAGE_SIZE)
+            rows, total = self._playlist_window(key, offset, window)
             for entry in rows:
                 if entry.playlist_item_id in seen:
                     raise PlexIntegrationError("Plex repeated a paginated playlist response.")
@@ -3308,7 +3414,7 @@ class PlexClient:
                     return tuple(items)
                 if offset > declared_total or not rows:
                     raise PlexIntegrationError("Plex returned an incomplete playlist order.")
-            elif len(rows) < _PLAYLIST_PAGE_SIZE:
+            elif len(rows) < window:
                 return tuple(items)
         raise PlexIntegrationError("The playlist exceeded the bounded entry count.")
 
@@ -3399,11 +3505,12 @@ class PlexClient:
         request_headers: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         retry = self._read_retry
-        payload = (
-            self._request("GET", path, request_headers=request_headers)
-            if retry is None
-            else retry.run(lambda: self._request("GET", path, request_headers=request_headers))
-        )
+        with work_wait.waiting(work_wait.PLEX):
+            payload = (
+                self._request("GET", path, request_headers=request_headers)
+                if retry is None
+                else retry.run(lambda: self._request("GET", path, request_headers=request_headers))
+            )
         container = payload.get("MediaContainer")
         if not isinstance(container, dict):
             raise PlexIntegrationError("Plex returned an invalid response envelope.")
@@ -3447,7 +3554,7 @@ class PlexClient:
         if request_headers:
             headers.update(request_headers)
         url = urljoin(f"{self.server_url}/", path.lstrip("/"))
-        return _observed(
+        return self._send(
             lambda: self._transport(method, url, headers, self._timeout, _MAX_RESPONSE_BYTES)
         )
 
@@ -3624,6 +3731,9 @@ def _parse_track(item: Mapping[str, Any]) -> PlexTrack | None:
         parent_rating_key=_text(item.get("parentRatingKey")),
         album_artist=album_artist,
         artist_rating_key=_text(item.get("grandparentRatingKey")),
+        updated_at=_optional_integer(item.get("updatedAt")),
+        track_number=_optional_integer(item.get("index")),
+        duration_ms=_optional_integer(item.get("duration")),
     )
 
 
@@ -3946,6 +4056,14 @@ def _optional_integer(value: object) -> int | None:
     return None
 
 
+def _artist_edit_value(value: str, field: str) -> str:
+    """Keep the spelling and spacing of the saved Plex field on Undo."""
+    _validated_metadata_edit_value(value, field)
+    if len(value) > 1000 or any(ord(char) < 32 for char in value):
+        raise ValueError(f"Invalid Plex {field}.")
+    return value
+
+
 def _validated_metadata_edit_value(value: object, field: str) -> str:
     if not isinstance(value, str):
         raise TypeError(f"Plex {field} metadata must be text.")
@@ -4194,6 +4312,8 @@ def plex_paths_equivalent(left: str, right: str) -> bool:
 
     if not left.strip() or not right.strip():
         return False
+    if left == right and left.isascii() and ".." not in left:
+        return True
     left_parts, right_parts = _plex_path_identity_key(left), _plex_path_identity_key(right)
     if ".." in left_parts or ".." in right_parts:
         return False

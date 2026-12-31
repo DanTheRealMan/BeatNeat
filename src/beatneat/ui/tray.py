@@ -42,6 +42,7 @@ from beatneat.application.service_control import (
     View,
 )
 from beatneat.ui import review_messages as words
+from beatneat.ui.notices import dismiss_notice, show_notice
 from beatneat.ui.thread_lifetime import release_worker, start_worker
 from beatneat.ui.tray_icon import badge as badge
 from beatneat.ui.tray_icon import icon_state, taskbar_dark
@@ -254,7 +255,7 @@ class Menu(QMenu):
 
     def choose_stop(self, restart: bool) -> Command | None:
         verb = "restart" if restart else "stop"
-        box = QMessageBox()
+        box = show_notice("box")
         box.setWindowTitle("Restart server" if restart else "Stop server")
         box.setText(f"When should the server {verb}?")
         box.setInformativeText(
@@ -733,7 +734,7 @@ class Presenter(QObject):
         if choice.state == "stopped":
             self._quit()
             return
-        box = QMessageBox()
+        box = show_notice("box")
         box.setWindowTitle("BeatNeat status")
         box.setText("Close BeatNeat status?")
         box.setInformativeText("Closing status leaves the server and its work running.")
@@ -776,7 +777,7 @@ class Presenter(QObject):
     def _start_waits(self, message: str) -> None:
         """An update still has to ask about a backup. Quiet mode doesn't hide the only reason."""
         if not self._closed and self.tray is not None:
-            self.tray.showMessage("BeatNeat", message)
+            show_notice("tray", self.tray, "BeatNeat", message)
 
     @Slot(object, bool)
     def _result(self, view: View, failed: bool) -> None:
@@ -889,10 +890,12 @@ class Presenter(QObject):
             if not defer and not self.menu.quiet.isChecked():
                 new_refusal = view.newer_library and not previous.newer_library
                 if new_refusal or (view.state in _ALERTS and view.state != self._notice_state):
-                    self.tray.showMessage("BeatNeat", tip if new_refusal else lines(view)[0])
+                    show_notice(
+                        "tray", self.tray, "BeatNeat", tip if new_refusal else lines(view)[0]
+                    )
                     self._notified = True
                 elif self._notified and view.state in {"ready", "working"}:
-                    self.tray.showMessage("BeatNeat", "The server is running again.")
+                    show_notice("tray", self.tray, "BeatNeat", "The server is running again.")
                     self._notified = False
             if not defer:
                 self._notice_state = view.state
@@ -923,6 +926,7 @@ class Presenter(QObject):
                 self._closing_thread = self._pending[0]
             self._pending = None
         if self.tray is not None:
+            dismiss_notice(self.tray)
             self.tray.hide()
         if self.window is not None:
             self.window.hide()

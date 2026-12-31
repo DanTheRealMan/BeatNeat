@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui.notices import show_notice
 from beatneat.ui.writer_takeover import (
     DrainAccess,
     ServerCheck,
@@ -87,7 +88,8 @@ class WriterTakeoverDialog:
         parent: QWidget | None, route: TakeoverRoute, check: ServerCheck, access: DrainAccess
     ) -> tuple[QMessageBox, QPushButton, QPushButton]:
         in_use = check.activity.recent(check.observed_at)
-        box = QMessageBox(
+        box = show_notice(
+            "box",
             QMessageBox.Icon.Warning if in_use else QMessageBox.Icon.Question,
             route.title,
             confirmation_message(route, check, access),

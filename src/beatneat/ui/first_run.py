@@ -27,7 +27,6 @@ from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -47,6 +46,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from beatneat.application.assistant_setup import (
     AssistantKeyStore,
     Consent,
+    consent_for,
     effective_privacy,
 )
 from beatneat.application.assistant_trial import AssistantChoice, choice_updates
@@ -58,12 +58,17 @@ from beatneat.providers.acoustid_keys import (
     ACOUSTID_APPLICATION_KEY_URL,
     packaged_application_key_state,
 )
+from beatneat.ui import messages_first_run as setup
 from beatneat.ui import review_messages as words
-from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
-from beatneat.ui.first_run_assistant import AssistantStep, AssistantStepCallbacks
+from beatneat.ui.first_run_assistant import (
+    AssistantStep,
+    AssistantStepCallbacks,
+    unchanged_assistant,
+)
 from beatneat.ui.first_run_text import BODY_MAXIMUM_WIDTH, callback_text, setup_count
 from beatneat.ui.first_run_text import guide_label as _label
 from beatneat.ui.first_run_text import set_tone as _set_tone
+from beatneat.ui.recovery_suggestion import suggested_undo_folder
 from beatneat.ui.removal_recovery import (
     RecoveryLocationChoice,
     choose_recovery_location,
@@ -223,6 +228,7 @@ class FirstRunPlan:
     scan_now: bool = False
     start_tour: bool = False
     recovery: RecoveryLocationChoice | None = None
+    undo_folder: Path | None = None
     # 0.8.67: who answers the Assistant; None leaves it as it is.
     assistant: AssistantChoice | None = None
 
@@ -283,7 +289,7 @@ def _finish_assistant(
             return saved, f"{problem} {words.SETUP_NOT_RESTORED()}"
     kept = words.SETUP_KEY_KEPT() if choice.key else words.SETUP_NO_KEY_CHANGED()
     try:
-        confirmed = confirm(Consent(choice.provider, effective_privacy(saved)))
+        confirmed = confirm(consent_for(saved))
     except Exception:
         return saved, f"{kept} {words.SETUP_PRIVACY_UNSAVED()}"
     if confirmed is False:
@@ -313,6 +319,11 @@ def apply_first_run_plan(
         "plex_enabled": plan.plex_enabled,
         "plex_server_url": plan.plex_server_url.strip() or settings.plex_server_url,
     }
+    if plan.undo_folder is not None:
+        if recovery_folder_outside_library(plan.undo_folder, plan.folders):
+            updates["backup_directory"] = str(plan.undo_folder)
+        else:
+            problems.append(words.SETUP_RECOVERY_OUTSIDE())
     if plan.recovery is not None:
         if plan.recovery.folder is None:
             updates["local_removal_destination"] = "windows_recycle_bin"
@@ -381,23 +392,6 @@ def apply_first_run_plan(
     )
 
 
-def show_saved_values(root: QWidget, settings: UserSettings, fields: Iterable[str]) -> None:
-    """Show saved values in their Settings controls (found by each setting's control name)."""
-
-    for name in fields:
-        reference = SETTINGS_BY_FIELD.get(name)
-        if reference is None:
-            continue
-        control = root.findChild(QWidget, reference.control)
-        value = getattr(settings, name)
-        if isinstance(control, QCheckBox) and isinstance(value, bool):
-            control.setChecked(value)
-        elif isinstance(control, QComboBox) and (index := control.findData(value)) >= 0:
-            control.setCurrentIndex(index)
-        elif isinstance(control, QLineEdit):
-            control.setText("" if value is None else str(value))
-
-
 @dataclass(frozen=True, slots=True)
 class FirstRunCallbacks:
     """What the dialog asks of the window."""
@@ -452,6 +446,7 @@ class FirstRunDialog(QDialog):
         self._callbacks = callbacks
         self._new_folders: list[Path] = []
         self._recovery_choice: RecoveryLocationChoice | None = None
+        self._suggested_for: tuple[Path, ...] | None = None
         self._fpcalc_executable = environment.fingerprint_executable
         self._fpcalc_available = environment.fpcalc_available
         self._suggest_services = environment.fresh and not environment.online_lookup_enabled
@@ -620,7 +615,7 @@ class FirstRunDialog(QDialog):
             words.SETUP_IDENTIFY_INTRO(),
         )
         layout.setSpacing(7)
-        layout.addWidget(_label(words.SETUP_FINGERPRINT(), "firstRunStepsLabel", wrap=False))
+        layout.addWidget(_label(setup.SOUND(), "firstRunStepsLabel"))
         self.fpcalc_status = _label("", "firstRunStatus")
         self.fpcalc_status.setAccessibleName(words.SETUP_FINGERPRINT_STATUS())
         layout.addWidget(self.fpcalc_status)
@@ -772,29 +767,37 @@ class FirstRunDialog(QDialog):
             words.SETUP_ASSISTANT_TITLE(),
             words.SETUP_ASSISTANT_INTRO(),
         )
-        self.assistant_step = AssistantStep(
+        self._assistant_step: AssistantStep | None = None
+        self._assistant_layout = layout
+        return page
+
+    @property
+    def assistant_step(self) -> AssistantStep:
+        """Build the optional form only when the person reaches that step."""
+        if self._assistant_step is not None:
+            return self._assistant_step
+        step = AssistantStep(
             self._callbacks.assistant,
             already=self._environment.assistant_now,
             sends=self._environment.assistant_sends,
             owner=self.parent(),
         )
-        self.assistant_step.changed.connect(self._update_next)
+        self._assistant_step = step
+        step.changed.connect(self._update_next)
         # Its longest form needs more height than the guide has at a large text size.
         scroll = QScrollArea()
         scroll.setObjectName("firstRunAssistantScroll")
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidgetResizable(True)
-        scroll.setWidget(self.assistant_step)
+        scroll.setWidget(step)
         if viewing_draft():
             # Leave room for both radio captions and keep the privacy rows together.
             scroll.setMinimumWidth(460)
-            self.assistant_step.setMaximumWidth(BODY_MAXIMUM_WIDTH)
-        self.assistant_step.answered.connect(
-            lambda: QTimer.singleShot(0, self, lambda: self._show_answer(scroll))
-        )
-        layout.addWidget(scroll, 1)
-        return page
+            step.setMaximumWidth(BODY_MAXIMUM_WIDTH)
+        step.answered.connect(lambda: QTimer.singleShot(0, self, lambda: self._show_answer(scroll)))
+        self._assistant_layout.addWidget(scroll, 1)
+        return step
 
     def _show_answer(self, scroll: QScrollArea) -> None:
         # Once the page is laid out with it.
@@ -815,6 +818,14 @@ class FirstRunDialog(QDialog):
         self.summary_text.setObjectName("firstRunSummaryText")
         frame_layout.addWidget(self.summary_text)
         layout.addWidget(frame)
+        self.recovery_edit = QLineEdit(self._environment.recovery_folder or "")
+        self.recovery_edit.setObjectName("firstRunUndoFolder")
+        self.recovery_edit.setAccessibleName(setup.UNDO())
+        self.recovery_edit.setPlaceholderText(setup.LATER())
+        label = _label(setup.UNDO(), "firstRunCaption")
+        label.setBuddy(self.recovery_edit)
+        layout.addWidget(label)
+        layout.addWidget(self.recovery_edit)
         self.choose_recovery_button = QPushButton(words.SETUP_RECOVERY_CHOOSE())
         self.choose_recovery_button.setObjectName("firstRunChooseRecoveryButton")
         self.choose_recovery_button.clicked.connect(self._choose_recovery)
@@ -861,6 +872,9 @@ class FirstRunDialog(QDialog):
         elif self.page_index > 0:
             self._show_page(self.page_index - 1)
 
+    def show_identification(self) -> None:
+        self._show_page(IDENTIFICATION_STEP)
+
     def _review_setup(self) -> None:
         self._show_page(self.pages.count() - 1)
 
@@ -870,9 +884,10 @@ class FirstRunDialog(QDialog):
         )
         if self.pages.currentIndex() == ASSISTANT_STEP != index:
             self.assistant_step.leave()
+        assistant = self.assistant_step if index == ASSISTANT_STEP else None
         self.pages.setCurrentIndex(index)
-        if index == ASSISTANT_STEP:
-            self.assistant_step.begin()
+        if assistant is not None:
+            assistant.begin()
         total = self.pages.count()
         self.step_count.setText(words.STEP_COUNT(step=index + 1, total=total))
         for number, item in enumerate(self.step_items):
@@ -906,8 +921,8 @@ class FirstRunDialog(QDialog):
         the strong button are then the step's own test."""
 
         index = self.pages.currentIndex()
-        step = self.assistant_step
-        skips = index == ASSISTANT_STEP and not step.ready and not self._environment.assistant_now
+        step = self._assistant_step if index == ASSISTANT_STEP else None
+        skips = step is not None and not step.ready and not self._environment.assistant_now
         optional = index == IDENTIFICATION_STEP
         self.next_button.setText(
             words.START()
@@ -923,10 +938,10 @@ class FirstRunDialog(QDialog):
             self.next_button.setProperty("kind", kind)
             self.next_button.style().unpolish(self.next_button)
             self.next_button.style().polish(self.next_button)
-        tests = index == ASSISTANT_STEP and step.can_test and not step.ready
-        (
-            step.test_button if tests else self.summary_button if optional else self.next_button
-        ).setDefault(True)
+        if step is not None and step.can_test and not step.ready:
+            step.test_button.setDefault(True)
+        else:
+            (self.summary_button if optional else self.next_button).setDefault(True)
 
     # -- folders ------------------------------------------------------------------------------
 
@@ -938,6 +953,7 @@ class FirstRunDialog(QDialog):
         if chosen in self._new_folders or chosen in self._environment.roots:
             return
         self._new_folders.append(chosen)
+        self.scan_checkbox.setChecked(True)
         item = QListWidgetItem(str(chosen))
         item.setData(Qt.ItemDataRole.UserRole, str(chosen))
         item.setToolTip(words.SETUP_FOLDER_NEW_TIP())
@@ -1002,11 +1018,13 @@ class FirstRunDialog(QDialog):
 
     def _show_fpcalc_status(self) -> None:
         if self._fpcalc_available:
-            self.fpcalc_status.setText(
-                words.SETUP_FPCALC_FOUND(detail=self._environment.fpcalc_detail)
-            )
+            self.fpcalc_status.setText(setup.READY())
+            self.fpcalc_status.setToolTip(self._environment.fpcalc_detail)
+            self.fpcalc_status.setAccessibleDescription(self._environment.fpcalc_detail)
             _set_tone(self.fpcalc_status, "ok")
         else:
+            self.fpcalc_status.setToolTip("")
+            self.fpcalc_status.setAccessibleDescription("")
             self.fpcalc_status.setText(words.SETUP_FPCALC_MISSING())
             _set_tone(self.fpcalc_status, "neutral")
 
@@ -1021,6 +1039,12 @@ class FirstRunDialog(QDialog):
         self._update_connection()
 
     def _update_connection(self) -> None:
+        if self._environment.account_connected:
+            enabled = self.online_checkbox.isChecked() and self.acoustid_checkbox.isChecked()
+            self.connection_status.setText(
+                words.SETUP_CONNECTED() if enabled else words.SETUP_ACOUSTID_OFF()
+            )
+            _set_tone(self.connection_status, "ok" if enabled else "neutral")
         available = (
             self._environment.built_in
             or self._environment.acoustid_key_stored
@@ -1051,10 +1075,8 @@ class FirstRunDialog(QDialog):
     def account_connected(self) -> None:
         self._environment = replace(self._environment, account_connected=True)
         self.connect_button.hide()
-        self.connection_status.setText(words.SETUP_CONNECTED())
-        _set_tone(self.connection_status, "ok")
-        self.connection_status.show()
         self._update_connection()
+        self.connection_status.show()
 
     def _update_plex_fields(self) -> None:
         enabled = self.plex_checkbox.isChecked()
@@ -1094,7 +1116,8 @@ class FirstRunDialog(QDialog):
             scan_now=self.scan_checkbox.isChecked() and self.scan_checkbox.isEnabled(),
             start_tour=start_tour,
             recovery=self._recovery_choice,
-            assistant=self.assistant_step.choice(),
+            undo_folder=self._undo_folder(),
+            assistant=self._assistant_step.choice() if self._assistant_step is not None else None,
         )
 
     def summary_lines(self) -> tuple[str, ...]:
@@ -1161,9 +1184,15 @@ class FirstRunDialog(QDialog):
             fpcalc_line,
             online_line,
             plex_line,
-            self.assistant_step.summary_line(),
+            self._assistant_step.summary_line()
+            if self._assistant_step is not None
+            else unchanged_assistant(self._environment.assistant_now),
             recovery_line,
         )
+
+    def _undo_folder(self) -> Path | None:
+        text = self.recovery_edit.text().strip()
+        return Path(text) if text and text != self._environment.recovery_folder else None
 
     def _choose_recovery(self) -> None:
         roots = (*self._environment.roots, *self._new_folders)
@@ -1172,10 +1201,26 @@ class FirstRunDialog(QDialog):
         )
         if choice is not None:
             self._recovery_choice = choice
+            self.recovery_edit.setReadOnly(choice.folder is not None)
+            if choice.folder is not None:
+                self.recovery_edit.setText(str(choice.folder))
             self._show_summary()
 
     def _show_summary(self) -> None:
-        self.summary_text.setText("\n".join(self.summary_lines()))
+        roots = (*self._environment.roots, *self._new_folders)
+        if (
+            self._suggested_for != roots
+            and not self._environment.recovery_folder
+            and self._recovery_choice is None
+            and not self.recovery_edit.isModified()
+        ):
+            self._suggested_for = roots
+            folder = suggested_undo_folder(roots, self._environment.data_dir)
+            self.recovery_edit.setText(str(folder) if folder else "")
+        summary = self.summary_lines()
+        if not self._recovery_choice and not self._environment.recovery_folder:
+            summary = summary[:-1]
+        self.summary_text.setText("\n".join(summary))
         has_folders = bool(self._environment.roots or self._new_folders)
         self.scan_checkbox.setEnabled(has_folders)
         if not has_folders:
@@ -1190,10 +1235,9 @@ class FirstRunDialog(QDialog):
             return
         plan = self.plan(start_tour=start_tour)
         roots = (*self._environment.roots, *self._new_folders)
-        if (
-            plan.recovery is not None
-            and plan.recovery.folder is not None
-            and not recovery_folder_outside_library(plan.recovery.folder, roots)
+        if any(
+            folder is not None and not recovery_folder_outside_library(folder, roots)
+            for folder in (plan.undo_folder, plan.recovery.folder if plan.recovery else None)
         ):
             self.finish_status.setText(words.SETUP_RECOVERY_OUTSIDE())
             self.finish_status.show()
@@ -1209,7 +1253,8 @@ class FirstRunDialog(QDialog):
         self.completed.emit(plan.scan_now, plan.start_tour)
 
     def close_work(self) -> None:
-        self.assistant_step.close_work()
+        if self._assistant_step is not None:
+            self._assistant_step.close_work()
         self.acoustid_key_edit.setText("")
         self.plex_token_edit.setText("")
 
@@ -1231,5 +1276,4 @@ __all__ = [
     "choose_folder_dialog",
     "choose_fpcalc_dialog",
     "open_url",
-    "show_saved_values",
 ]

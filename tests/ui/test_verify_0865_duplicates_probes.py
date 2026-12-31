@@ -83,10 +83,11 @@ def test_the_decides_chip_follows_the_removal_that_is_planned_after_a_copy_is_ke
     keeper = view.copies[0]
     also_kept = next(copy for copy in view.copies if copy.path == SECOND)
     assert keeper.path == KEPT and also_kept.keep
-    assert "bit rate" in view.why
+    (low,) = view.why.removed
+    assert (low.path, low.reason) == (THIRD, "Lower bit rate than the MP3 you keep.")
     assert keeper.deciding_field != "Tags", (
-        f"the planned removal says {view.why!r}; the card marks {keeper.deciding_field!r} "
-        f"({keeper.deciding_fact!r}) against a copy that is kept too"
+        f"the planned removal says {low.reason!r}; the card marks "
+        f"{keeper.deciding_field!r} ({keeper.deciding_fact!r}) against a copy that is kept too"
     )
 
 

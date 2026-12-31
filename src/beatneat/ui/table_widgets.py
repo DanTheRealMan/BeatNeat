@@ -67,6 +67,7 @@ from beatneat.db.ui_state_repository import (
 from beatneat.messages import display_number, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.list_layout_store import layout_store
+from beatneat.ui.path_words import path_end
 from beatneat.ui.table_fit import TableFit, TableFitter, explain_cut_titles, fitter_for
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
 
@@ -799,8 +800,6 @@ class SelectionCheckBoxTableView(QTableView):
             "inventoryTable": words.LIBRARY_ROW_LIBRARY,
             "reviewQueueTable": words.LIBRARY_ROW_REVIEW,
             "scopeRootsTable": words.LIBRARY_ROW_SCOPE,
-            "duplicateGroupsTable": words.LIBRARY_ROW_GROUPS,
-            "duplicateMemberTable": words.LIBRARY_ROW_DUPLICATES,
         }.get(self.objectName())
         context = (
             context_label() if context_label else self.accessibleName() or words.LIBRARY_ROW_TABLE()
@@ -808,7 +807,8 @@ class SelectionCheckBoxTableView(QTableView):
         detail = model.data(index, Qt.ItemDataRole.UserRole)
         selected = self.selectionModel().isRowSelected(row, QModelIndex())
         row_tone = model.data(index, PIPELINE_ROW_TONE_ROLE)
-        checkbox.setText(label)
+        # 0.9.10: a folder's end tells it from the others; its tip and name say the whole path.
+        checkbox.setText(path_end(label) if self.objectName() == "scopeRootsTable" else label)
         checkbox.setObjectName(f"rowSelectionCheckBox{row}")
         checkbox.setProperty("alternateRow", row % 2 == 1)
         checkbox.setProperty("pipelineTone", row_tone if isinstance(row_tone, str) else None)
@@ -826,7 +826,6 @@ class SelectionCheckBoxTableView(QTableView):
         file_activation = self.objectName() in {
             "inventoryTable",
             "reviewQueueTable",
-            "duplicateMemberTable",
         }
         checkbox.setAccessibleDescription(
             words.LIBRARY_ROW_TOGGLE(context=context)

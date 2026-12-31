@@ -63,6 +63,7 @@ from beatneat.db.workflow_activity_repository import (
 )
 from beatneat.domain.identification import MANUAL_VALUES_PROVIDER
 from beatneat.messages import Message, display_date, display_number, viewing_draft
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.history_workspace import HistoryCallbacks, HistoryWorkspace
@@ -153,6 +154,7 @@ class _DecisionHistoryPage:
     snapshot_max_sequence: int | None
     newer_count: int
     decisions: tuple[ReviewDecisionRecord, ...]
+    changed: frozenset[str] = frozenset()
 
 
 type _OperationEvents = tuple[tuple[DuplicateRecoveryEvent, ...], tuple[WorkflowActivityEvent, ...]]
@@ -274,12 +276,14 @@ def _read_decision_page(read: _HistoryRead) -> _DecisionHistoryPage:
             sort_column=read.decision_sort[0],
             descending=read.decision_sort[1],
         )
+        changed = repository.changed_since_approval(decisions)
     return _DecisionHistoryPage(
         offset=offset,
         snapshot_total=snapshot_total,
         snapshot_max_sequence=snapshot_max_sequence,
         newer_count=max(0, current_total - snapshot_total),
         decisions=tuple(decisions),
+        changed=changed,
     )
 
 
@@ -625,7 +629,7 @@ class HistoryController(WindowController):
     @Slot()
     def _update_recovery_resolution_actions(self) -> None:
         selected = self._selected_recovery_attention_items()
-        checks = sum(not item.album_move for item in selected)
+        checks = sum(not item.journal_settles for item in selected)
         self.check_recovery_entries_button.setText(
             msg.ACTIVITY_RESOLVE_CHECK_COUNT(count=checks)
             if checks > 1
@@ -742,7 +746,7 @@ class HistoryController(WindowController):
         return (
             ()
             if report is None
-            else tuple(item.operation_id for item in report.items if not item.album_move)
+            else tuple(item.operation_id for item in report.items if not item.journal_settles)
         )
 
     @Slot()
@@ -783,7 +787,7 @@ class HistoryController(WindowController):
         selected = [
             item.operation_id
             for item in self._selected_recovery_attention_items()
-            if not item.album_move
+            if not item.journal_settles
         ]
         if selected:
             self._window.open_recovery_check(selected)
@@ -798,7 +802,7 @@ class HistoryController(WindowController):
             and operation_id
             and (item := self._recovery_attention_by_id.get(operation_id))
         ):
-            if not item.album_move:
+            if not item.journal_settles:
                 self._window.open_recovery_check([operation_id])
             elif item == _stopped_album(self._selected_recovery_attention_items()):
                 self._keep_selected_album_move()
@@ -1130,12 +1134,18 @@ class HistoryController(WindowController):
                     if decision.decision == "approved"
                     else msg.ACTIVITY_STATUS_KEPT()
                 )
+                notes = []
+                if decision.id in page.changed:
+                    notes.append(pages.ACTIVITY_FILE_CHANGED())
+                    decision_item.setText(f"{decision_item.text()} · {notes[0]}")
                 if decision.reason:
-                    decision_item.setToolTip(
+                    notes.append(
                         msg.ACTIVITY_STATUS_EVIDENCE(reason=decision.reason)
                         if manual_values
                         else decision.reason
                     )
+                if notes:
+                    decision_item.setToolTip("\n".join(notes))
                 yield (
                     decision_item,
                     JournalTimeItem(decision.decided_at),
@@ -1150,7 +1160,7 @@ class HistoryController(WindowController):
                     QStandardItem(decision.batch_id[:8]),
                 )
 
-        self._fill_table("decisions", self.review_history_model, rows, decisions)
+        self._fill_table("decisions", self.review_history_model, rows, decisions, page.changed)
         if snapshot_total == 0:
             self.review_history_status.setText(msg.ACTIVITY_STATUS_NONE_DECISION())
         else:

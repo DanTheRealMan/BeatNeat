@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtWidgets import QComboBox, QLineEdit, QWidget
+from PySide6.QtWidgets import QComboBox, QPlainTextEdit, QWidget
 from tests.ui.settings_layout_check import assert_placed
 
 from beatneat.db.engine import create_database, create_session_factory
@@ -35,10 +35,10 @@ def test_the_phase_2_rows_are_named_placed_and_start_at_their_defaults(
         assert control.minimumHeight() >= 24, field
     carry = window.findChild(QComboBox, "jriverHistoryToCarryComboBox")
     old = window.findChild(QComboBox, "jriverOldEntriesComboBox")
-    own = window.findChild(QLineEdit, "jriverOwnFieldsLineEdit")
+    own = window.findChild(QPlainTextEdit, "jriverOwnFieldsLineEdit")
     assert carry.currentData() == "history" and old.currentData() == "keep"
     # The field names are used under Also my own JRiver fields only.
-    assert own.text() == "" and not own.isEnabled()
+    assert own.toPlainText() == "" and not own.isEnabled()
     carry.setCurrentIndex(carry.findData("also_own_fields"))
     assert own.isEnabled()
     assert_placed(window, *FIELDS)
@@ -48,7 +48,8 @@ def test_the_phase_2_rows_save_and_reload(qtbot: Any, tmp_path: Path) -> None:
     window = _window(qtbot, tmp_path)
     carry = window.findChild(QComboBox, "jriverHistoryToCarryComboBox")
     carry.setCurrentIndex(carry.findData("also_own_fields"))
-    window.findChild(QLineEdit, "jriverOwnFieldsLineEdit").setText("Where bought,  Mood notes")
+    own = window.findChild(QPlainTextEdit, "jriverOwnFieldsLineEdit")
+    own.setPlainText("Where bought\n  Mood  notes")
     old = window.findChild(QComboBox, "jriverOldEntriesComboBox")
     old.setCurrentIndex(old.findData("remove"))
     window.save_settings()

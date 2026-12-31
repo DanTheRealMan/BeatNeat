@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import time
 from collections import Counter
@@ -28,6 +30,7 @@ def _qt_remainder(item: pytest.Item) -> str:
 
 
 def pytest_addoption(parser: Any) -> None:
+    parser.addoption("--ci-qt-partition", default="", help="record this Qt batch assignment")
     group = parser.getgroup("mp3-cleaner-ci-sharding")
     group.addoption("--ci-shard-index", type=int, default=0)
     group.addoption("--ci-shard-count", type=int, default=1)
@@ -183,6 +186,15 @@ class _NotRun:
             terminalreporter.write_line(f"  not started: {path}")
 
 
+def pytest_itemcollected(item: pytest.Item) -> None:
+    """Fail before -m deselects a scale proof the dedicated process would miss."""
+    if (
+        not item.nodeid.startswith("tests/performance/")
+        and item.get_closest_marker("performance") is not None
+    ):
+        raise pytest.UsageError(f"Move the performance test to tests/performance/: {item.nodeid}")
+
+
 def pytest_configure(config: pytest.Config) -> None:
     if not hasattr(config, "workerinput"):
         config.pluginmanager.register(_NotRun(), "ci-shard-not-run")
@@ -213,6 +225,22 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
             raise pytest.UsageError(f"invalid CI duration baseline: {exc}") from exc
         assignment = timing_balanced_shards([item.nodeid for item in items], shard_count, durations)
         selected = [item for item in items if assignment[item.nodeid] == shard_index]
+        report = config.getoption("--ci-qt-partition", default="")
+        if report:
+            if len(assignment) != len(items):
+                raise pytest.UsageError("Duplicate Qt case IDs")
+            counts = Counter(assignment.values())
+            payload = json.dumps(assignment, sort_keys=True).encode()
+            Path(report).write_text(
+                json.dumps(
+                    {
+                        "ci_assignment": hashlib.sha256(payload).hexdigest(),
+                        "ci_partition": ",".join(str(counts[i]) for i in range(shard_count)),
+                        "ci_shard_index": str(shard_index),
+                    }
+                ),
+                encoding="utf-8",
+            )
     else:
         selected = [item for item in items if shard_for(item.nodeid, shard_count) == shard_index]
     selected_nodeids = {item.nodeid for item in selected}

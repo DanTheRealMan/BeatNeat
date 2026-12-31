@@ -141,6 +141,42 @@ def _fetch(
     return tuple(facts)
 
 
+def read_copy_facts(
+    service: AutomationService,
+    configuration: str,
+    copies: Sequence[tuple[PlexFactIdentity, str]],
+) -> tuple[PlexFact, ...]:
+    """Current ratings and plays for the visible copies. No cache or playlist changes."""
+    if not copies:
+        return ()
+    settings, client, mapper = service._configured_plex()
+    if configuration_key(settings) != configuration:
+        return ()
+    status = client.status()
+    if (
+        not status.authenticated
+        or not status.machine_identifier
+        or status.machine_identifier == "unknown"
+    ):
+        return ()
+    facts: list[PlexFact] = []
+    for chunk in batched(copies, _CHUNK):
+        candidates = [
+            _Candidate(identity, path)
+            for identity, path in chunk
+            if normalize_path(Path(path)) == identity.normalized_path
+        ]
+        facts.extend(_fetch(service, client, mapper, str(settings.plex_library_key), candidates))
+    final = client.status()
+    if (
+        not final.authenticated
+        or final.machine_identifier != status.machine_identifier
+        or configuration_key(service._settings()) != configuration
+    ):
+        return ()
+    return tuple(facts)
+
+
 def refresh_duplicate_plex_facts(
     service: AutomationService,
     comparison_id: str,

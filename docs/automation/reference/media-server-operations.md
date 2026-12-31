@@ -556,7 +556,8 @@ For replacements use a cache refresh instead.
 - **Arguments:** `confirmation_id`. `confirmation_id` from
   `media_servers.kodi.album_covers.scan.preview`. Submit as a run for progress, Pause, Continue and
   Cancel.
-- **Result:** `status` and `done_count`.
+- **Result:** `status` and `done_count` describe the requests. After submission, `scan_status` is
+  `requested` unless Kodi reported scanning and then idle for every folder (`finished`).
 - **Safety:** checks the device, mapping and saved pictures again. Waits until Kodi is idle and
   scans one folder at a time. Changes only Kodi's library. Each picture keeps its own Undo.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
@@ -605,23 +606,24 @@ Preview exact replacements proved by unique current inventory matches in path hi
 <details>
 <summary><code>media_servers.kodi.clean.preview</code>: Preview Kodi's Clean on request: the exact songs whose files are gone, with their ratings and plays.</summary>
 
-Refused (with each reason) when Kodi: Clean the library is Never, when a mapped folder is not
-reachable on this computer, when that folder or a Kodi music source looks missing from it (it isn't
-reachable here, none of its songs is on disk, or more than half and at least 20 are not), when a
-folder could not be read (access denied, no answer in time: only a clear not found means deleted),
-when Kodi's own library no longer knows a music source that has songs (its musicdb://sources/
-address doesn't answer), when Kodi lists songs outside the mapped folders, when its version is not
-tested, or when the device shares its library with an earlier one.
+A possible rename from playlist repair history or punctuation changes in the same folder blocks
+Clean. Scan in Kodi first. The refusal lists `renamed` paths with `candidates`, `renamed_count` and
+`gone_count` without matches. Also refused (with each reason) when Kodi: Clean the library is Never,
+when a mapped folder is not reachable on this computer, when that folder or a Kodi music source
+looks missing from it (it isn't reachable here, none of its songs is on disk, or more than half and
+at least 20 are not), when a folder could not be read (access denied, no answer in time: only a
+clear not found means deleted), when Kodi's own library no longer knows a music source that has
+songs (its musicdb://sources/ address doesn't answer), when Kodi lists songs outside the mapped
+folders, when its version is not tested, or when the device shares its library with an earlier one.
 
 - **Arguments:** *`device`*, *`every_song`*. optional `device`, optional `every_song` (true lists
   every song in `lines`, otherwise the first 100 with `more` for the rest). Submit as a run for
   progress and Cancel.
 - **Result:** `status` (`ready`, `refused`, `nothing_to_clean`, `stopped`, `not_answering` with
   `reason` `credential_rejected` for a refused password), `count`, `lines`, `more`, `gone_folders`
-  (each `folder` in a mapped one with 20 `songs` or more and none of them on disk: it was deleted,
-  or its drive is off), `small_folders` (the `count`, the `songs` and the `folders` with fewer
-  songs), `confirmation_id`, `expires_at` (one hour), and when refused `reasons` and `listed`, the
-  number of songs Kodi has.
+  (each `folder` in a mapped one with 20 `songs` or more and no files found at their listed paths),
+  `small_folders` (the `count`, the `songs` and the `folders` with fewer songs), `confirmation_id`,
+  `expires_at` (one hour), and when refused `reasons` and `listed`, the number of songs Kodi has.
 - **Safety:** reads Kodi and journals the preview.
 - **Effect:** writes database; uses the network.
 - **Interfaces:** MCP `media_servers_kodi_clean_preview` · HTTP `POST

@@ -31,6 +31,7 @@ from beatneat.ui.server_job_on_close import (
     DEFAULT_SERVER_JOB_ON_WINDOW_CLOSE,
     server_job_on_window_close,
 )
+from beatneat.ui.tool_server_service import ServerRuns
 
 _RUN = "p" * 32
 _PLUGIN = {
@@ -299,7 +300,8 @@ def test_a_server_run_follows_the_seam_on_close(
         wiring = _wiring(window, server)
         job = wiring.job()
         # The run lives on the automation server (this window only follows it).
-        job._service = object.__new__(DesktopServer)  # type: ignore[assignment]
+        there = object.__new__(DesktopServer)
+        job._service = ServerRuns(service, there)  # type: ignore[arg-type]
         job.run = service.set_run("running", pause=True, cancel=True)
         monkeypatch.setattr(
             plugin_run_dialog, "server_job_on_window_close", lambda _settings, d=decision: d

@@ -143,9 +143,9 @@ def test_progress_is_a_share_of_the_whole_with_the_time_left() -> None:
     text = progress_text(31_700, 85_738, 2_820.0, now=now)
     assert text.startswith("31,700 of 85,738 files done · 37% · about ")
     assert "left · done around " in text
-    # 0.8.61: "Estimating…" until about 3% or 20 items are done.
-    assert progress_text(0, 10, 0.0) == "0 of 10 files done · 0% · Estimating…"
-    assert progress_text(10, 1_000, 5.0) == "10 of 1,000 files done · 1% · Estimating…"
+    # 0.8.61: "Working out the time" until about 3% or 20 items are done.
+    assert progress_text(0, 10, 0.0) == "0 of 10 files done · 0% · Working out the time"
+    assert progress_text(10, 1_000, 5.0) == "10 of 1,000 files done · 1% · Working out the time"
     assert "Estimating" not in progress_text(30, 1_000, 5.0)
     assert progress_text(10, 10, 99.0) == "10 of 10 files done · 100%"
     assert duration_text(4_800) == "1 h 20 min" and duration_text(20) == "under a minute"

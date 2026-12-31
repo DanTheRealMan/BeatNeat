@@ -152,6 +152,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         inside.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setObjectName("toolPageWhyScroll")
+        scroll.setAccessibleName(words.FOLDER_ART_THIS_FOLDER())
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -289,12 +290,6 @@ class FolderArtworkPanel(ToolPicturePanel):
         self.repair.setProperty("kind", "write")
         self.repair.clicked.connect(lambda: self.page.run_action(REPAIR))
         shared.addWidget(self.repair, 0, Qt.AlignmentFlag.AlignLeft)
-        self.quarantine = _button(
-            words.FOLDER_ART_SHARED_MOVE(), "Quarantine", words.FOLDER_ART_RECOVER_ONE_TIP()
-        )
-        self.quarantine.setProperty("kind", "danger")
-        self.quarantine.clicked.connect(lambda: self.page.run_action(QUARANTINE))
-        shared.addWidget(self.quarantine, 0, Qt.AlignmentFlag.AlignLeft)
         column.addWidget(self._shared)
 
         self.effects = _label()
@@ -353,6 +348,16 @@ class FolderArtworkPanel(ToolPicturePanel):
         view = page._view
         if view is None:
             raise RuntimeError("Folder artwork needs the redesigned tool page.")
+        # Both the comparison and the whole page can scroll. The action bar stays put.
+        self.quarantine = _button(
+            words.FOLDER_ART_SHARED_MOVE(), "Quarantine", words.FOLDER_ART_RECOVER_ONE_TIP()
+        )
+        self.quarantine.setProperty("kind", "danger")
+        self.quarantine.setMinimumHeight(24)
+        self.quarantine.clicked.connect(lambda: self.page.run_action(QUARANTINE))
+        buttons = view.shell.bar.buttons.layout()
+        if buttons is not None:
+            buttons.addWidget(self.quarantine)
         page.set_body(self.sheet)
         page.table.setFocusProxy(self.sheet.view)
         page.options_row.hide()
@@ -391,6 +396,8 @@ class FolderArtworkPanel(ToolPicturePanel):
             shortcut.setEnabled(False)
             shortcut.deleteLater()
         self._shortcuts.clear()
+        self.quarantine.hide()
+        self.quarantine.deleteLater()
         self._pictures.discard()
         self._runner.discard()
         page = self.page
@@ -491,7 +498,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         self._empty.refresh()
 
     def _show_boxes(self) -> None:
-        """The boxes start as Settings say, which each review carries."""
+        """Show the choices the review carries, including any explicit poster request."""
 
         review = next(
             (
@@ -524,7 +531,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         self.reason.setVisible(review is not None)
         if review is not None:
             self.tracks.setText(words.FOLDER_ART_DRAWER_TRACKS(n=len(review.paths)))
-            self.path.set_full_text(str(review.folder))
+            self.path.set_path(str(review.folder))
             # First why the last Apply gave the folder back, while it waits for a decision.
             back = self.page.why_unticked(row.key) if row is not None and row.needs_choice else ""
             self.reason.setText(" ".join(filter(None, (back, review.reason))))
@@ -565,19 +572,22 @@ class FolderArtworkPanel(ToolPicturePanel):
                 lines.append(words.FOLDER_ART_OTHER(n=len(review.counts) - 4))
             self.now_words.setText("\n".join(lines))
         else:
-            self.now_words.setText(_where(review.now))
+            # Under "No cover" stands no size: a picture in the folder is not the songs' cover.
+            self.now_words.setText(_where(review.now) if now else "")
         self.proposed_words.setText(_where(review.proposed))
 
     def _show_shared(self, review: FolderReview | None) -> None:
         shared = review is not None and review.mixed_albums and not review.left_out
         self._shared.setVisible(shared)
+        self.quarantine.setVisible(
+            bool(shared and review is not None and review.facts["eligible_for_quarantine"])
+        )
         if review is None or not shared:
             return
         albums = entries(review.facts.get("albums"))
         self.albums.setText("\n".join(_album_line(album) for album in albums[:_ALBUM_LINES]))
         self.all_albums.setText(words.FOLDER_ART_SHARED_ALL(n=len(albums)))
         self.all_albums.setVisible(len(albums) > _ALBUM_LINES)
-        self.quarantine.setVisible(bool(review.facts["eligible_for_quarantine"]))
         # 0.9.8: not for a hand-managed folder, which the repair refuses.
         self.repair.setVisible(review.plex_enabled and not review.facts["manual_lane"])
 
@@ -756,6 +766,9 @@ class FolderArtworkPanel(ToolPicturePanel):
             page._checks.pop(key, None)
         selected = str(self._review.folder) if self._review is not None else ""
         following = selected if lane else self._following(selected, changed)
+        if not following and selected in changed and changed[selected].decision == "approved":
+            # Keep the last choice on screen, including when another lane still has issues.
+            lane, following = "approved", selected
         self._staging = True
         try:
             page.update_review_rows(

@@ -33,13 +33,11 @@ _CHECKED = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
 # Per row: how many of the three files below its check never opened.
 _LEFT = {
     "content_mismatch": 3,
-    "duration_header": 1,
-    "final_frames": 1,
-    "flac_rebuild": 1,
     "genres": 3,
-    "integrity": 3,
+    "integrity": 2,  # it also opens the one the scan could not read
     "look_alikes": 3,
     "lossless": 1,
+    "repair_files": 1,
     "research": 3,
 }
 _MISSING = [
@@ -119,8 +117,8 @@ def test_the_integrity_row_counts_them_without_a_check_up(
     monkeypatch.setattr("beatneat.ui.tool_words.viewing_draft", lambda: translated)
     now = _CHECKED + timedelta(hours=2)
     state = read_tool_states(_library(tmp_path / "a", _MISSING), now=now)["integrity"]
-    # The three rows have an earlier verdict: "checked" counts what has one.
-    assert badge_words(state) == ("3 not checked", "5 tracks checked, none damaged.")
+    # The three rows have an earlier verdict. A file out of reach counts as not checked alone.
+    assert badge_words(state) == ("2 not checked", "3 tracks checked, none damaged.")
     assert row_facts("integrity", state, now).attention
     damaged = [*_MISSING, {"relative": "Bad.mp3", "audio_integrity_state": "fail"}]
     state = read_tool_states(_library(tmp_path / "b", damaged), now=now)["integrity"]
@@ -130,20 +128,19 @@ def test_the_integrity_row_counts_them_without_a_check_up(
 
 
 @pytest.mark.parametrize("translated", [False, True])
-def test_check_files_again_is_not_up_to_date_for_a_file_it_cannot_open(
+def test_an_older_verdict_of_a_file_out_of_reach_counts_as_not_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, translated: bool
 ) -> None:
     monkeypatch.setattr("beatneat.ui.tool_words.viewing_draft", lambda: translated)
     earlier = {"audio_integrity_version": "an-earlier-audit"}
-    gone = [{**_MISSING[0], **earlier}]
-    state = read_tool_states(_library(tmp_path / "a", gone))["integrity_recheck"]
+    gone, old = {**_MISSING[0], **earlier}, {"relative": "Old.mp3", **earlier}
+    state = read_tool_states(_library(tmp_path / "a", [gone]))["integrity"]
     assert badge_words(state)[0] == "1 not checked" and state.state == "ready"
-    assert "older version of the integrity audit" in state.tooltip
-    both = [*gone, {"relative": "Old.mp3", **earlier}]
-    state = read_tool_states(_library(tmp_path / "b", both))["integrity_recheck"]
+    state = read_tool_states(_library(tmp_path / "b", [gone, old]))["integrity"]
+    assert badge_words(state)[0] == "2 not checked"
+    state = read_tool_states(_library(tmp_path / "c", [old]))["integrity"]
     assert badge_words(state)[0] == "1 to check again"
-    state = read_tool_states(_library(tmp_path / "c", _MISSING))["integrity_recheck"]
-    assert badge_words(state)[0] == "Up to date"
+    assert "older version of the integrity check" in state.tooltip
 
 
 def test_the_decode_row_counts_what_its_page_counts(library: Any) -> None:

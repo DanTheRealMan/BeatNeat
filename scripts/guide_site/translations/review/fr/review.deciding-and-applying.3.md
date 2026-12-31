@@ -9,7 +9,7 @@ pochettes et actions associées) et **Enregistrer une décision pour ce morceau*
 vérification). La commande **Relancer la recherche** se trouve en haut. Le volet est fermé par
 défaut pour laisser toute la largeur à la proposition. Pour le garder ouvert, cochez **Toujours
 afficher les indices** dans le volet ou choisissez Always show evidence (Toujours afficher les
-indices) dans **Paramètres > Identification et recherche > Vérification > Review evidence (Indices de vérification)**, `review_evidence_drawer`.
+indices) dans **Paramètres > Identification et recherche > Vérification > Indices**, `review_evidence_drawer`.
 
 <a id="review-keys"></a>
 
@@ -23,7 +23,7 @@ boutons, `A`, `K` et `S`.
 | `S` | Passer. La proposition attend sous **Passées** et la prochaine proposition qui demande une décision est sélectionnée. |
 | `P` | Revenir à la proposition précédente. |
 | `J` | Passer à la proposition suivante. |
-| `U` | Annuler la décision. Une approbation qui n’a pas encore donné lieu à une écriture repasse en attente. |
+| `U` | Annuler la décision. Une approbation qui n’a pas encore donné lieu à une écriture ou une proposition passée repasse en attente. |
 | `E` | Ouvrir ou fermer le volet des indices. |
 | `C` | Corriger les valeurs (**Modifier les valeurs proposées…**). |
 | `/` | Rechercher dans la liste des propositions. |

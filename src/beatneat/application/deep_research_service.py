@@ -14,7 +14,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 from time import monotonic
 from typing import Any, Final, Literal, Protocol, TypeVar, cast
@@ -63,6 +63,7 @@ from beatneat.application.identification_service import (
     _save_sort_page,
     duration_integrity_summary,
     fingerprint_album_witness,
+    not_looked_up,
     official_first_release_recording,
     release_failed_research_run,
 )
@@ -74,20 +75,24 @@ from beatneat.application.library_copies import (
     stored_fingerprint,
     window_class,
 )
+from beatneat.application.lookup_consent import LookupsOff, until_off
 from beatneat.application.manual_research import is_manual_research
 from beatneat.application.proposal_quality import (
     RESEARCH_FOUND_SAME_SONG,
     assess_filename_proposal,
     collapse_initials,
     credit_differs_only_in_style,
+    credits_name_same_act,
     explicit_filename_identity,
     filename_declares_variant,
     filename_stem_without_copy_marker,
+    names_tribute_of,
     repeats_researched_song,
     song_in_filename,
     title_qualifier_names_version,
     title_segments,
     without_bracketed_genre,
+    without_featured_credit,
 )
 from beatneat.application.release_policy import (
     ACCURACY_ENGINE_POLICY_MARKER,
@@ -203,6 +208,7 @@ from beatneat.application.release_policy import (
     ORIGINAL_TITLE_MARKER,
     ORIGINAL_TRACKLIST_PROVEN_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
     OTHER_VERSION_MARKER,
     PERFORMER_NAME_MARKER,
     PERFORMER_PRIORITY_POLICY_MARKER,
@@ -324,6 +330,7 @@ from beatneat.db.identification_repository import (
     ProviderLookupJobRecord,
     provider_lookup_identity,
 )
+from beatneat.db.proposal_continuity import finish_recheck, pending_approval
 from beatneat.db.repositories import InventoryRecord, InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.album_title import album_title_key, base_album_title
@@ -388,6 +395,7 @@ from beatneat.domain.identification import (
     EvidenceItem,
     ResearchSummaryKind,
 )
+from beatneat.domain.outgoing_text import is_private, song_fact
 from beatneat.domain.pipeline import FingerprintState
 from beatneat.domain.review_dates import (
     RELEASE_DATE_EVIDENCE_KIND,
@@ -2391,6 +2399,7 @@ class DeepResearchService:
             [InventoryRecord, tuple[CandidateProposal, ...]], tuple[CandidateProposal, ...]
         ]
         | None = None,
+        lookups_off: LookupsOff | None = None,
     ) -> None:
         if not 0 <= outage_wait_seconds <= _MAXIMUM_OUTAGE_WAIT_BUDGET_SECONDS:
             raise ValueError("Deep Research outage wait must be between 0 and 1800 seconds.")
@@ -2438,6 +2447,7 @@ class DeepResearchService:
         # Asked after the other catalogs, and only when it can still add proof (P7).
         self._discogs_catalog = discogs_catalog
         self._now = now
+        self._lookups_off = lookups_off
         self._minimum_candidate_score = minimum_candidate_score
         self._high_confidence_threshold = high_confidence_threshold
         self._maximum_candidates = maximum_candidates
@@ -2662,6 +2672,8 @@ class DeepResearchService:
             return IdentificationOutcome(
                 "review_required", 1, carried.run_id, carried.summary, summary_kind="answer"
             )
+        if (switched_off := self._switched_off()) is not None:
+            return not_looked_up(switched_off)
         self._track_state.run_id = None
         _CREDITED_PERFORMER.value = None
         _SOURCE_PATH.value = None
@@ -2683,8 +2695,15 @@ class DeepResearchService:
             raise
         finally:
             self._track_state.run_id = None
+            self._track_state.pending_approval = None
             _CREDITED_PERFORMER.value = None
             _SOURCE_PATH.value = None
+
+    def _switched_off(self) -> str | None:
+        """Why the lookups must stop now (0.9.10), or None."""
+
+        off = getattr(self, "_lookups_off", None)
+        return None if off is None else off(fresh=True)
 
     def _research_track(
         self,
@@ -2693,7 +2712,8 @@ class DeepResearchService:
         is_cancelled: Callable[[], bool] | None = None,
     ) -> IdentificationOutcome:
         watchdog = _ResearchWatchdog.start(
-            user_cancelled=is_cancelled or (lambda: False),
+            user_cancelled=until_off(is_cancelled, getattr(self, "_lookups_off", None))
+            or (lambda: False),
             maximum_elapsed_seconds=self._maximum_elapsed_seconds,
             maximum_stall_seconds=self._maximum_stall_seconds,
             clock=self._monotonic_clock,
@@ -2718,6 +2738,7 @@ class DeepResearchService:
                 raise CurrentFingerprintRequired(
                     "Deep Research requires a current fingerprint for duration proof."
                 )
+            inventory = _with_shareable_facts(inventory)
             cues = research_cues(inventory)
             work = IdentificationWorkRepository(session)
             # 0.7.90 (ruling ab): the file name and the tags name different acts and no AcoustID
@@ -2747,6 +2768,7 @@ class DeepResearchService:
                     "duration only."
                 )
             )
+            self._track_state.pending_approval = pending_approval(session, inventory)
             run = work.begin_identification_run(
                 inventory_record_id=inventory.id,
                 resolver_version=DEEP_RESEARCH_RESOLVER_VERSION,
@@ -7017,9 +7039,10 @@ class DeepResearchService:
         del timestamp
         completed_at = _as_utc(self._now())
         expiry = None if watchdog is None else watchdog.expiry
-        timed_out = expiry is not None
+        switched_off = self._switched_off()
+        timed_out = expiry is not None and switched_off is None
         kind: ResearchSummaryKind = "budget_timeout" if timed_out else "answer"
-        summary = (
+        summary = switched_off or (
             _timeout_summary(expiry, watchdog)
             if expiry is not None and watchdog is not None
             else "Deep Research was cancelled; completed earlier-track results remain saved."
@@ -7052,6 +7075,7 @@ class DeepResearchService:
             run_id,
             summary,
             summary_kind=kind,
+            lookups_off=True if switched_off else None,
             **_outcome_timing(watchdog, timed_out=timed_out),
         )
 
@@ -7540,6 +7564,9 @@ class DeepResearchService:
         provider_unavailable: bool = False,
         watchdog: _ResearchWatchdog | None = None,
     ) -> IdentificationOutcome:
+        if self._switched_off() is not None:
+            # 0.9.10: switched off on the way: what is missing is no answer.
+            return self._cancel(inventory.id, run_id, timestamp, watchdog=watchdog)
         del timestamp
         completed_at = _as_utc(self._now())
         # 0.7.91: "making of", interview, commentary and video tracks are never the
@@ -7686,8 +7713,12 @@ class DeepResearchService:
                 proposals,
                 is_cancelled=None if watchdog is None else watchdog.cancellation(),
             )
+        pending = getattr(self._track_state, "pending_approval", None)
+        if getattr(self._track_state, "run_id", None) != run_id:
+            pending = None
         current_metadata = bool(
             proposals
+            and pending is None
             and conflict_note is None
             and inventory.artwork_count > 0
             # 0.7.92: damaged or concatenated audio, and a later hits compilation the tags
@@ -7779,6 +7810,8 @@ class DeepResearchService:
                     else None
                 ),
             )
+            if pending is not None:
+                finish_recheck(session, inventory.id, run_id, pending)
             work.finish_identification_run(
                 run_id,
                 status="completed",
@@ -9253,9 +9286,27 @@ class DeepResearchService:
                 for score, rank, proposal in candidates
             ]
         candidates = _with_edit_identity(inventory, candidates, proposable)
+
         # 0.7.77 (release rule e): another act's or song's recording that neither the file nor
         # its fingerprint names is offered only for Review, below the file's own act's.
-        candidates = _with_other_act_recordings(inventory, candidates, fingerprint_leads, policy)
+        @lru_cache(maxsize=64)
+        def artist_id(name: str) -> str | None:
+            factory = getattr(self, "_session_factory", None)
+            if factory is None:
+                return None
+            with factory() as session:
+                return IdentificationWorkRepository(session).provider_artist_id_for_name(
+                    provider="musicbrainz", alias=name
+                )
+
+        candidates = _with_other_act_recordings(
+            inventory,
+            candidates,
+            fingerprint_leads,
+            policy,
+            recordings=recordings,
+            artist_id=artist_id,
+        )
         candidates.sort(
             key=lambda item: (
                 -(item[0] - _postdates_source_rank_penalty(inventory, item[2])),
@@ -10773,6 +10824,7 @@ _SEVERE_RELEASE_FLAGS = (
     EARLIER_ALBUM_SAME_SONG_MARKER,
     ALBUM_PART_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
 )
 _MILD_RELEASE_FLAGS = (
     BONUS_EDITION_TRACK_MARKER,
@@ -10835,6 +10887,7 @@ _RECORDING_RELEASE_FLAGS = (
     LATER_REMAKE_MARKER,
     EARLIER_COMPILATION_DEBUT_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
 )
 
 
@@ -11000,7 +11053,12 @@ def _with_flagged_releases_ranked(
     return [*leading, *rest]
 
 
-def _names_file_act(inventory: InventoryRecord, artist: str | None) -> bool | None:
+def _names_file_act(
+    inventory: InventoryRecord,
+    artist: str,
+    lead: MusicBrainzArtistIdentity | None,
+    artist_id: Callable[[str], str | None] | None,
+) -> bool | None:
     """Whether ``artist`` names the act the file's tags or name credit (0.7.77); None when the
     file names no act (a generic or missing artist and no artist in the file name)."""
 
@@ -11012,15 +11070,39 @@ def _names_file_act(inventory: InventoryRecord, artist: str | None) -> bool | No
         acts.append(inventory.artist)
     if not acts:
         return None
-    if not artist:
-        return False
-    proposed = {artist, _primary_artist(artist), _lead_credited_artist(artist)}
-    return any(
-        own and other and _artist_similarity(own, other) >= 0.85
-        for act in acts
-        for own in {act, _primary_artist(act), _lead_credited_artist(act)}
-        for other in proposed
+    # Compare the leads before using credit similarity. A guest alone used to
+    # match the entire "A feat. B" credit through the token subset test.
+    proposed = without_featured_credit(artist)
+    names = (
+        {
+            _normalize(n)
+            for n in (lead.credited_name, lead.canonical_name, lead.sort_name, *lead.aliases)
+        }
+        - {"", *_GENERIC_ARTISTS}
+        if lead and lead.artist_id
+        else set()
     )
+    # Never borrow an identity from a different credit on this recording.
+    linked = _normalize(proposed) in names or _normalize(_lead_credited_artist(proposed)) in names
+    for act in acts:
+        own = without_featured_credit(act)
+        if names_tribute_of(own, proposed) or names_tribute_of(proposed, own):
+            continue
+        if linked and lead:
+            # A unique provider ID beats a coincidental spelling match. A guest's
+            # aliases or those from a different recording cannot establish this link.
+            known = artist_id(own) if artist_id else None
+            if known is not None:
+                if known == lead.artist_id:
+                    return True
+                continue
+            if _normalize(own) in names:
+                return True
+        if credits_name_same_act(own, proposed) or credits_name_same_act(
+            _lead_credited_artist(own), _lead_credited_artist(proposed)
+        ):
+            return True
+    return False
 
 
 def _names_file_song(inventory: InventoryRecord, title: str | None) -> bool | None:
@@ -11036,7 +11118,11 @@ def _names_file_song(inventory: InventoryRecord, title: str | None) -> bool | No
     if not title:
         return False
     return any(
-        _titles_name_same_song(_without_variant(own), _without_variant(title)) for own in titles
+        _titles_name_same_song(
+            without_featured_credit(_without_variant(own)),
+            without_featured_credit(_without_variant(title)),
+        )
+        for own in titles
     )
 
 
@@ -11045,6 +11131,9 @@ def _with_other_act_recordings(
     candidates: Sequence[tuple[float, int, CandidateProposal]],
     fingerprint_leads: frozenset[str],
     policy: AlbumChoicePolicy,
+    *,
+    recordings: _Recordings = (),
+    artist_id: Callable[[str], str | None] | None = None,
 ) -> list[tuple[float, int, CandidateProposal]]:
     """Proposals of another act's or song's recording, offered only for Review (0.7.77, fix e).
 
@@ -11059,6 +11148,11 @@ def _with_other_act_recordings(
 
     if policy.other_act_recording != "review_only" or not candidates:
         return list(candidates)
+    leads = {
+        recording.recording_id: recording.artist_identities[0]
+        for recording, *_ in recordings
+        if recording.artist_identities
+    }
     result: list[tuple[float, int, CandidateProposal]] = []
     marked = False
     for score, rank, proposal in candidates:
@@ -11068,7 +11162,9 @@ def _with_other_act_recordings(
         ):
             result.append((score, rank, proposal))
             continue
-        act = _names_file_act(inventory, proposal.artist)
+        act = _names_file_act(
+            inventory, proposal.artist, leads.get(proposal.provider_recording_id or ""), artist_id
+        )
         song = _names_file_song(inventory, proposal.title)
         if act is not False and song is not False:
             result.append((score, rank, proposal))
@@ -11076,6 +11172,7 @@ def _with_other_act_recordings(
         if fingerprint_leads:
             continue
         marked = True
+        marker = OTHER_ACT_RECORDING_MARKER if act is False else OTHER_SONG_RECORDING_MARKER
         result.append(
             (
                 score - _OTHER_ACT_RECORDING_PENALTY,
@@ -11090,20 +11187,26 @@ def _with_other_act_recordings(
                         if proposal.recording_confidence_score is not None
                         else proposal.confidence_score
                     ),
-                    query_summary=_with_marker(proposal.query_summary, OTHER_ACT_RECORDING_MARKER),
+                    query_summary=_with_marker(proposal.query_summary, marker),
                 ),
             )
         )
     if not marked:
         return result
-    own = [item for item in result if OTHER_ACT_RECORDING_MARKER not in item[2].query_summary]
+
+    def held(proposal: CandidateProposal) -> bool:
+        return any(
+            m in proposal.query_summary
+            for m in (OTHER_ACT_RECORDING_MARKER, OTHER_SONG_RECORDING_MARKER)
+        )
+
+    own = [item for item in result if not held(item[2])]
     if not own:
         return result
     best = max(own, key=lambda item: _review_queue_score(item[2]))[2]
     return [
         (score, rank, _demoted_below(proposal, best, 0.0))
-        if OTHER_ACT_RECORDING_MARKER in proposal.query_summary
-        and _review_queue_score(proposal) >= _review_queue_score(best)
+        if held(proposal) and _review_queue_score(proposal) >= _review_queue_score(best)
         else (score, rank, proposal)
         for score, rank, proposal in result
     ]
@@ -12272,6 +12375,7 @@ def _with_credited_name_choice(
 _UNRESOLVED_IDENTITY_MARKERS = (
     FINGERPRINT_DISAGREES_MARKER,
     OTHER_ACT_RECORDING_MARKER,
+    OTHER_SONG_RECORDING_MARKER,
     OTHER_VERSION_MARKER,
     NAME_TAG_ARTIST_REVIEW_MARKER,
     MACHINE_RENAMED_FILE_NAME_MARKER,
@@ -18833,11 +18937,32 @@ def _retained_exact_fingerprint_proposals(
     )
 
 
+def _with_shareable_facts(inventory: InventoryRecord) -> InventoryRecord:
+    """The record as research may ask about it (0.9.10): a tag that names a place on this
+    computer, or an e-mail address, counts as empty."""
+
+    if not any(
+        value and is_private(value)
+        for value in (inventory.title, inventory.artist, inventory.album, inventory.album_artist)
+    ):
+        return inventory
+    return replace(
+        inventory,
+        title=song_fact(inventory.title),
+        artist=song_fact(inventory.artist),
+        album=song_fact(inventory.album),
+        album_artist=song_fact(inventory.album_artist),
+    )
+
+
 def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
-    """Derive conservative, ordered search cues from current tags and the filename."""
+    """Derive conservative, ordered search cues from current tags and the filename.
+
+    0.9.10: a file name alone is a cue only in the shape "Artist - Title"; a bare name
+    ("My voice note.wav") is a title only beside an artist tag."""
 
     cues: list[TrackCue] = []
-    explicit_identity = explicit_filename_identity(inventory.path, preserve_variant=True)
+    explicit_identity = _shareable_filename_identity(inventory.path, preserve_variant=True)
     if explicit_identity is not None:
         raw_artist, raw_title = explicit_identity
         cues.append(TrackCue(raw_title, raw_artist, "filename"))
@@ -18859,9 +18984,11 @@ def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
     if explicit_identity is None:
         stem = song_in_filename(filename_stem_without_copy_marker(inventory.path).replace("_", " "))
         file_artist, file_title = _split_artist_title(stem)
-        if file_title:
+        if is_private(stem):
+            pass
+        elif file_title:
             cues.append(TrackCue(file_title, file_artist or inventory.artist, "filename"))
-        elif stem:
+        elif stem and inventory.artist:
             cues.append(TrackCue(stem, inventory.artist, "filename"))
 
     expanded: list[TrackCue] = []
@@ -18915,10 +19042,17 @@ def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
     return tuple(expanded[:8])
 
 
+def _shareable_filename_identity(
+    path: Path, *, preserve_variant: bool = False
+) -> tuple[str, str] | None:
+    identity = explicit_filename_identity(path, preserve_variant=preserve_variant)
+    return None if identity is None or any(map(is_private, identity)) else identity
+
+
 def _filename_identity_cue(inventory: InventoryRecord) -> TrackCue | None:
     """Return only an explicit artist-title filename cue for the last-resort proposal."""
 
-    identity = explicit_filename_identity(inventory.path)
+    identity = _shareable_filename_identity(inventory.path)
     if identity is None:
         return None
     artist, title = identity

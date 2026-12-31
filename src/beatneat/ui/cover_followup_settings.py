@@ -6,8 +6,8 @@ Settings > Library (Full Auto):
   reviewed cover, or a cover-only retry, whose file has no current Review candidate is written
   as a candidate-free cover-only write (artwork.cover_only);
 * Compilation sleeves as folder art (``full_auto_quarantine_compilation_folder_art``): the
-  folder images a batch's tracks left behind when they moved off a compilation go to managed
-  recovery.
+  folder images a batch's tracks left behind when they moved off a compilation go to the recovery
+  folder.
 
 Settings > Artwork: linked Discogs releases for singles, EPs and releases before 1970
 (``artwork_linked_discogs_for_singles``) and the Discogs search for a single's own 7-inch and
@@ -23,6 +23,7 @@ from typing import Any
 from PySide6.QtWidgets import QFormLayout
 
 from beatneat.config import UserSettings
+from beatneat.ui import messages_pages as words
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -55,20 +56,10 @@ class FullAutoCoverSettingsGroup:
         )
         self.sleeve.setObjectName("fullAutoQuarantineSleeveFolderArtCheckBox")
         self.sleeve.setAccessibleName(
-            "Move the folder images of a compilation the batch moved its tracks off to managed "
-            "recovery"
+            "Move the folder images of a compilation the batch moved its tracks off to the "
+            "recovery folder"
         )
-        self.sleeve.setToolTip(
-            "On by default. When a Full Auto batch moves a folder's tracks off a compilation "
-            "(a chart or promo series, or a Various Artists album) to their own albums, the "
-            "folder's Folder.jpg or AlbumArt images that show no album of the folder are the "
-            "compilation's sleeve, which Plex shows as every album's poster: they are moved to "
-            "managed recovery in the backup folder (Tools > Folder artwork can restore "
-            "them) "
-            "and the albums' posters are checked again. Intake folders and their subfolders "
-            "keep their images, as does any album that still embeds the image. Off: the folders "
-            "are only reported."
-        )
+        self.sleeve.setToolTip(words.SETTINGS_SLEEVE())
         set_search_terms(self.sleeve, "folder art", "folder.jpg", "compilation sleeve")
         self.set_values(settings)
 

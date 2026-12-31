@@ -30,7 +30,9 @@ class MoodReviewOperations:
     def listing(self, query: MoodReviewList) -> dict[str, Any]:
         queue_enabled = self.service._settings().mood_review_low_confidence
         if query.low_confidence and not queue_enabled:
-            raise ValueError("Enable the low-confidence mood queue in Settings to open it.")
+            raise ValueError(
+                "Turn on List unsure tracks under To confirm in Settings to read this list."
+            )
         with self.service.session_factory() as session:
             rows = MoodObservations(session).listing(
                 limit=query.limit + 1, after=query.after, low_confidence=query.low_confidence

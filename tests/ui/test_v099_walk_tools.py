@@ -328,12 +328,33 @@ class _Testable(Service):
         return super().invoke(operation, arguments)
 
 
-_WAITS = "Removing waits for a test"
+@pytest.mark.parametrize("changed", [False, True])
+def test_one_question_tests_then_removes_only_the_reviewed_repeats(
+    qtbot: Any, changed: bool
+) -> None:
+    class Changing(_Testable):
+        def invoke(self, operation, arguments):
+            result = super().invoke(operation, arguments)
+            if changed and operation.endswith("verify.execute"):
+                self.orders["10"][1].append("a")
+            return result
+
+    service = Changing(reason=UNVERIFIED)
+    page, specs = checked(qtbot, service)
+    apply(qtbot, page, ["10"])
+    assert len(specs) == 1 and "test playlist" in specs[0].summary
+    assert service.called("verify.execute")
+    assert bool(service.called("execute")) is not changed
+
+
+_WAITS = "Test Plex"
 
 
 def _said(page: Any) -> str:
     shell = page._view.shell
-    return f"{shell.summary.note_label.text()} {shell.bar.why_label.text()}"
+    return (
+        f"{shell.summary.note_label.text()} {shell.bar.why_label.text()} {page.apply_button.text()}"
+    )
 
 
 @pytest.mark.parametrize("passes", [True, False])
@@ -345,7 +366,7 @@ def test_the_test_keeps_the_tick_and_ends_the_wait(qtbot: Any, passes: bool) -> 
     page.set_checked(["10"])
     assert page.select_key("10")
     assert _WAITS in _said(page)
-    assert not page.apply_button.isEnabled()  # it could only have been refused
+    assert page.apply_button.isEnabled()
 
     run_menu_action(qtbot, page, "verify")
     idle(qtbot, page)
@@ -354,17 +375,23 @@ def test_the_test_keeps_the_tick_and_ends_the_wait(qtbot: Any, passes: bool) -> 
     assert [row.key for row in page.checked_rows()] == ["10"]
     assert "without its tick" not in _said(page)
     assert (_WAITS in _said(page)) is not passes
-    assert page.apply_button.isEnabled() is passes
+    assert page.apply_button.isEnabled()
+    from beatneat.ui.tool_steps import PAGE_REVIEW
+
+    assert page.current_step() == PAGE_REVIEW
     if not passes:
         return
     specs.clear()
     apply(qtbot, page, ["10"])
     assert specs and "Removed 3 repeats" in page.message_label.text()
     assert _WAITS not in _said(page)
+    page._view.chips["show"].buttons["none"].click()
+    assert page.select_key("10")
     page.undo_button.click()
     idle(qtbot, page)
     assert "Put 3 repeats back" in page.message_label.text()
     assert _WAITS not in _said(page)
+    page._view.chips["show"].buttons["repeats"].click()
     page.set_checked(["20"])  # the test counts for every playlist of the server
     assert page.apply_button.isEnabled()
 

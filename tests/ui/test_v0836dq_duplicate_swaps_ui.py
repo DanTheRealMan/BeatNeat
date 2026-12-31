@@ -108,7 +108,7 @@ def test_the_words_of_a_proposal_and_its_confirmation() -> None:
     assert reviewed.rows[1].after == "Recovery folder"
     for code in ("restore_keep_both", "different_recording", "_"):
         assert code not in spec.title
-    assert flow.summary({"counts": {}}).startswith("No swap proposals")
+    assert flow.summary({"counts": {}}).startswith("No suggested changes")
     assert flow.summary({"counts": {"proposed": {"swap": 2}, "approved": {"swap": 1}}}) == (
         "2 waiting for review · 1 approved"
     )

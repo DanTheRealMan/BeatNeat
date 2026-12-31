@@ -10,7 +10,7 @@ Recycle Bin and every Undo. Later workspaces call the same component. In order:
    disk, a destination that already exists, little room for backups). Left-out changes are not
    in the table and not in the count;
 3. the write summary on the write surface: what is written, that each file is backed up and
-   verified first, and that Undo is in History;
+   verified first, and that Undo is in Activity;
 4. **one table** of every change, tags and paths together: track, field, now (struck through),
    after (strong);
 5. the transaction steps, folded under "How this is done", with how Undo works;
@@ -67,9 +67,10 @@ the write button, red only on problems and on the button of a removal. A confirm
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from html import escape
+from itertools import batched
 from typing import Final, Literal
 
 from PySide6.QtCore import (
@@ -99,6 +100,7 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -126,11 +128,13 @@ from beatneat.ui.apply_summary_view import (
     fill_change_table,
     fit_table_height,
 )
+from beatneat.ui.change_names import file_names
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.filename_path_table import fill_paths
 from beatneat.ui.help_panel import KeyHint
 from beatneat.ui.help_topics import KeyHintSpec
 from beatneat.ui.image_decode import decode_image
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.thread_lifetime import DestructionGuard, release_threads_before_destruction
@@ -328,6 +332,22 @@ class WriteConfirmationSpec:
     show_details: bool = False
     # 0.9.9: the heading over what each row names, when that is no track ("Artist").
     item_heading: str = ""
+    other_files_name: str = OTHER_FILES
+
+    def for_files(self, paths: Iterable[object], *, undo: bool = False) -> WriteConfirmationSpec:
+        """Keep the before/after rows, warnings and decisions. Name each affected file once."""
+
+        files = tuple(dict.fromkeys(str(path) for path in paths if path))
+        listed = len(files) > 5 and not self.other_files
+        return replace(
+            self,
+            scope=" · ".join(filter(None, (self.scope, file_names(files, count=True)))),
+            other_files="\n".join(files) if listed else self.other_files,
+            other_files_name=words.CHANGE_FILE_LIST() if listed else self.other_files_name,
+            unchanged=self.unchanged or ((words.CHANGE_OTHERS(),) if undo else ()),
+            reversibility=self.reversibility or (words.CHANGE_NO_REDO() if undo else ""),
+            no_undo=self.no_undo or (undo and not self.reversibility),
+        )
 
     @property
     def button_label(self) -> str:
@@ -378,7 +398,7 @@ class WriteConfirmationSpec:
                 + (f"\n{choice.note}" if choice.note else "")
             )
         if self.other_files:
-            parts.append(f"{OTHER_FILES}\n{self.other_files}")
+            parts.append(f"{self.other_files_name}\n{self.other_files}")
         if self.picture_comparison:
             parts.extend(picture.caption for picture in self.picture_comparison)
         if self.credit is not None:
@@ -742,6 +762,29 @@ class _BodyScroll(QScrollArea):
         return QSize(minimum.width(), min(minimum.height(), _BODY_MINIMUM_HEIGHT))
 
 
+def _cover_pages(sections: Sequence[CoverSection]) -> list[tuple[CoverSection, ...]]:
+    """Bound the number of live widgets independently of the confirmed selection."""
+    pages: list[tuple[CoverSection, ...]] = []
+    page: list[CoverSection] = []
+    size = 0
+    for section in sections:
+        parts = (
+            (section,)
+            if section.tie or len(section.choices) <= 64
+            else tuple(replace(section, choices=group) for group in batched(section.ordered(), 64))
+        )
+        for part in parts:
+            weight = max(1, len(part.choices), sum(len(c.choices) for c in part.candidates))
+            if page and size + weight > 64:
+                pages.append(tuple(page))
+                page, size = [], 0
+            page.append(part)
+            size += weight
+    if page:
+        pages.append(tuple(page))
+    return pages
+
+
 class WriteConfirmationPanel(QFrame):
     """The confirmation's content: problems, summary, the change table, steps, buttons."""
 
@@ -993,6 +1036,7 @@ class WriteConfirmationPanel(QFrame):
             self.care_list = CareList()
         # 0.8.17: the covers the user pre-reviews, with a checkbox per track.
         self.choice_boxes: dict[str, QCheckBox] = {}
+        self._checked_covers = set(spec.default_keys())
         self.cover_review: QScrollArea | None = None
         # 0.8.19: the tied albums' pictures (album key -> option key -> its choice),
         # the picks so far and each tied album's track rows.
@@ -1002,7 +1046,9 @@ class WriteConfirmationPanel(QFrame):
         self._tie_groups: dict[str, QButtonGroup] = {}
         self._tie_rows: dict[str, QVBoxLayout] = {}
         self._tie_keys: dict[str, set[str]] = {}
-        self._tie_sections: dict[str, CoverSection] = {}
+        self._tie_sections = {
+            section.key or section.title: section for section in spec.cover_sections if section.tie
+        }
         self.tie_pending_label = _label("", "coverTiePending", "body")
         self.tie_pending_label.setParent(self)  # 0.9.9: shown or not, it goes with its panel
         self.tie_pending_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1019,7 +1065,25 @@ class WriteConfirmationPanel(QFrame):
             else:
                 self.table.setParent(self)
                 self.table.hide()
-            self.cover_review = self._build_cover_review(spec.cover_sections)
+            self._cover_pages = _cover_pages(spec.cover_sections)
+            self.cover_page = QSpinBox()
+            self.cover_page.setRange(1, len(self._cover_pages))
+            self.cover_page.setMinimumHeight(24)
+            self.cover_page.setAccessibleName(words.LIBRARY_PAGE_CONTROLS())
+            self.cover_page.setEnabled(interactive)
+            self.cover_position = QLabel(
+                words.LIBRARY_PAGE_KNOWN(page=1, pages=len(self._cover_pages))
+            )
+            self.cover_position.setBuddy(self.cover_page)
+            paging = QHBoxLayout()
+            paging.addWidget(self.cover_position)
+            paging.addWidget(self.cover_page)
+            paging.addStretch()
+            outer.addLayout(paging)
+            self.cover_page.setVisible(len(self._cover_pages) > 1)
+            self.cover_position.setVisible(len(self._cover_pages) > 1)
+            self.cover_review = self._build_cover_review(self._cover_pages[0])
+            self.cover_page.valueChanged.connect(self._show_cover_page)
             outer.addWidget(self.cover_review, 3)
             outer.addWidget(self.tie_pending_label)
         elif spec.filename_notes is not None:
@@ -1092,7 +1156,7 @@ class WriteConfirmationPanel(QFrame):
         if spec.other_files:
             self.files_toggle = QToolButton(self)
             self.files_toggle.setObjectName("writeConfirmationFilesToggle")
-            self.files_toggle.setText(OTHER_FILES)
+            self.files_toggle.setText(spec.other_files_name)
             self.files_toggle.setCheckable(True)
             self.files_toggle.setProperty("actionIcon", "none")
             self.files_toggle.setMinimumHeight(24)
@@ -1100,7 +1164,7 @@ class WriteConfirmationPanel(QFrame):
             self.files_toggle.setArrowType(Qt.ArrowType.RightArrow)
             self.files_list = QPlainTextEdit(self)
             self.files_list.setObjectName("writeConfirmationFiles")
-            self.files_list.setAccessibleName(OTHER_FILES)
+            self.files_list.setAccessibleName(spec.other_files_name)
             self.files_list.setReadOnly(True)
             self.files_list.setPlainText(spec.other_files)
             self.files_list.setFixedHeight(180)
@@ -1243,12 +1307,31 @@ class WriteConfirmationPanel(QFrame):
 
     # -- cover sections (0.8.17) ------------------------------------------------------
 
+    def _show_cover_page(self, number: int) -> None:
+        if self.cover_review is None:
+            return
+        self.cover_position.setText(
+            words.LIBRARY_PAGE_KNOWN(page=number, pages=len(self._cover_pages))
+        )
+        self.choice_boxes.clear()
+        self.candidate_buttons.clear()
+        self.candidate_cards.clear()
+        self._tie_groups.clear()
+        self._tie_rows.clear()
+        self._tie_keys.clear()
+        self._fill_cover_page(self.cover_review, self._cover_pages[number - 1])
+        self.cover_review.verticalScrollBar().setValue(0)
+
     def _build_cover_review(self, sections: tuple[CoverSection, ...]) -> QScrollArea:
         scroll = QScrollArea()
         scroll.setObjectName("coverReviewScroll")
         scroll.setAccessibleName("The covers and the tracks they are written to")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._fill_cover_page(scroll, sections)
+        return scroll
+
+    def _fill_cover_page(self, scroll: QScrollArea, sections: tuple[CoverSection, ...]) -> None:
         # Off for an album's own cover; a tied album's pictures scroll sideways rather than
         # being cut when the screen is too narrow for them side by side (0.8.19).
         scroll.setHorizontalScrollBarPolicy(
@@ -1265,12 +1348,14 @@ class WriteConfirmationPanel(QFrame):
         for section in sections:
             if section.tie:
                 column.addWidget(self._tie_section(section, 200 if len(sections) == 1 else 150))
+                key = section.key or section.title
+                if key in self.picks:
+                    self.pick(key, self.picks[key])
             else:
                 column.addWidget(self._cover_section(section, large))
         column.addStretch(1)
         scroll.setWidget(body)
         scroll.setMinimumHeight(min(large + 140, 380))
-        return scroll
 
     def _cover_section(self, section: CoverSection, large: int) -> QFrame:
         frame = QFrame()
@@ -1406,6 +1491,9 @@ class WriteConfirmationPanel(QFrame):
     def _pick(self, album: str, option: CoverCandidateOption) -> None:
         """A tied album's picture was picked: list the tracks it would be written to."""
 
+        if self.picks.get(album) != option.key:
+            self._checked_covers.difference_update(self._tie_keys[album])
+            self._checked_covers.update(choice.key for choice in option.choices if choice.checked)
         self.picks[album] = option.key
         for key, card in self.candidate_cards.get(album, {}).items():
             card.setProperty("picked", key == option.key)
@@ -1453,10 +1541,18 @@ class WriteConfirmationPanel(QFrame):
         box = QCheckBox()
         box.setObjectName("coverChoiceCheck")
         box.setProperty("choiceKey", choice.key)
-        box.setChecked(choice.checked)
+        box.setChecked(choice.key in self._checked_covers)
         box.setAccessibleName(f"Write the cover to {choice.track}")
         box.setAccessibleDescription(choice.detail)
-        box.toggled.connect(lambda _checked: self._choices_changed())
+
+        def toggle(checked: bool) -> None:
+            if checked:
+                self._checked_covers.add(choice.key)
+            else:
+                self._checked_covers.discard(choice.key)
+            self._choices_changed()
+
+        box.toggled.connect(toggle)
         self.choice_boxes[choice.key] = box
         line.addWidget(box, 0, Qt.AlignmentFlag.AlignTop)
         thumbnail = _picture_label(choice.picture, 48, "coverChoiceThumbnail")
@@ -1477,10 +1573,10 @@ class WriteConfirmationPanel(QFrame):
     def chosen_keys(self) -> frozenset[str]:
         """The keys of the checked tracks."""
 
-        return frozenset(key for key, box in self.choice_boxes.items() if box.isChecked())
+        return frozenset(self._checked_covers)
 
     def _choices_changed(self) -> None:
-        count = len(self.chosen_keys())
+        count = len(self._checked_covers)
         unpicked = [
             section.title for key, section in self._tie_sections.items() if key not in self.picks
         ]
@@ -1515,7 +1611,7 @@ class WriteConfirmationPanel(QFrame):
             return words.DIALOG_NEED_PICTURES
         if self.acknowledgement_box is not None and not self.acknowledgement_box.isChecked():
             return lambda: words.DIALOG_ACKNOWLEDGE(choice=self.spec.required_acknowledgement)
-        if self.spec.cover_sections and not self.chosen_keys():
+        if self.spec.cover_sections and not self._checked_covers:
             untied = any(not section.tie for section in self.spec.cover_sections)
             if self._tie_sections and not self.picks and not untied:
                 return words.DIALOG_PICK_COVER
@@ -1734,8 +1830,14 @@ class WriteConfirmationPanel(QFrame):
 
     def _show_steps(self, shown: bool) -> None:
         self.steps_label.setVisible(shown)
+        if shown and self.body_scroll is not None:
+            QTimer.singleShot(0, self, self._scroll_to_steps)
         self.steps_toggle.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
         self.steps_toggle.setAccessibleName(words.DIALOG_HIDE_HOW() if shown else words.HOW_A11Y())
+
+    def _scroll_to_steps(self) -> None:
+        if self.body_scroll is not None and self.steps_label.isVisible():
+            self.body_scroll.ensureWidgetVisible(self.steps_label)
 
     def _show_files(self, shown: bool) -> None:
         if self.files_list is not None and self.files_toggle is not None:
@@ -1818,6 +1920,8 @@ class StructuredWriteDialog(QDialog):
         if available is not None:
             # 0.8.62: never larger than the screen allows: the part above the footer scrolls.
             height = min(height, int(available.height() * 0.85))
+        if parent is not None and parent.window().isVisible():
+            height = min(height, max(320, parent.window().height() - 56))
         return width, height
 
     def _grow_to_content(self) -> None:
@@ -1954,7 +2058,8 @@ def confirm_write(
     structured = spec_from_legacy(spec) if isinstance(spec, WriteDialogSpec) else spec
     if not structured.required_acknowledgement and QMessageBox.question is not _ORIGINAL_QUESTION:
         # Lightweight test adapters answer for the dialog.
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             parent,
             structured.title,
             structured.plain_text(),
@@ -1988,7 +2093,8 @@ def confirm_cover_picks(parent: QWidget, spec: WriteConfirmationSpec) -> CoverDe
     nothing (a tied album is skipped)."""
 
     if QMessageBox.question is not _ORIGINAL_QUESTION:
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             parent,
             spec.title,
             spec.plain_text(),
@@ -2010,7 +2116,8 @@ def confirm_cover_choices(parent: QWidget, spec: WriteConfirmationSpec) -> froze
     The test adapters answering ``QMessageBox.question`` choose the spec's defaults."""
 
     if QMessageBox.question is not _ORIGINAL_QUESTION:
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             parent,
             spec.title,
             spec.plain_text(),

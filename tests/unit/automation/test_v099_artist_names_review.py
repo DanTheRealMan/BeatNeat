@@ -6,6 +6,7 @@ many playlists, and playlists in an older encoding. Synthetic songs, names and p
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -47,19 +48,20 @@ def test_an_undo_that_stops_half_way_says_so_and_a_later_one_goes_on(
     before = {path: path.read_bytes() for path in (mix, first)}
     result = library.write(library.preview(), is_cancelled=lambda: False)
     assert [chunk["file_count"] for chunk in result["chunks"]] == [2, 2, 2]
-    written = first.read_bytes()
-    first.write_bytes(written + b"# mine\n")
+    # 0.9.10: an edited playlist stays, and its songs go back. An edited song still stays.
+    written = library.new[0].read_bytes()
+    library.new[0].write_bytes(written + b"mine")
 
     tool, service = ArtistNamesTool(), library.service
     outcome = tool.undo(service, result["operation_id"])
     assert outcome.keep_undo
     assert outcome.message.startswith("Undo restored 4 files. 2 files stay as they are now")
-    assert "First.m3u8" in outcome.message
+    assert library.new[0].name in outcome.message
     assert [line for line in outcome.lines if "not restored" in line] == [
         f"  not restored: {song}" for song in library.new[:2]
     ]
     assert [song.is_file() for song in library.new] == [True, True, False, False, False, False]
-    assert library.right(mix) and first.read_bytes() == written + b"# mine\n"
+    assert library.right(mix) and library.right(first)
 
     undo = service.artist_name_journal(limit=1, kinds=["unify_undo"])["items"][0]
     assert undo["state"] == "COMPLETED"
@@ -68,12 +70,12 @@ def test_an_undo_that_stops_half_way_says_so_and_a_later_one_goes_on(
     recorded = result["authority_recorded"]
     assert recorded and undo["details"]["authority_forgotten"] == 0
 
-    # The playlist is still edited: the next Undo refuses with that reason, and changes nothing.
-    with pytest.raises(Exception, match=r"First\.m3u8"):
+    # The song is still edited: the next Undo refuses with that reason, and changes nothing.
+    with pytest.raises(Exception, match=re.escape(library.new[0].name)):
         library.undo(result)
     assert library.right(mix)
 
-    first.write_bytes(written)
+    library.new[0].write_bytes(written)
     rest = library.undo(result)
     assert rest["status"] == "completed" and rest["restored_count"] == 2
     assert rest["files_not_undone"] == [] and rest["authority_forgotten"] == recorded
@@ -88,13 +90,12 @@ def test_the_result_of_a_partial_undo_names_the_files_that_stay(
 ) -> None:
     monkeypatch.setattr(operations, "CHUNK_SIZE", 2)
     library = make(4)
-    first = library.playlist("First.m3u8", library.old[:1])
     library.check()
     result = library.write(library.preview(), is_cancelled=lambda: False)
-    first.write_bytes(first.read_bytes() + b"# mine\n")
+    library.new[0].write_bytes(library.new[0].read_bytes() + b"mine")
 
     undone = library.undo(result)
-    assert undone["status"] == "partial" and "First.m3u8" in undone["refusal"]
+    assert undone["status"] == "partial" and library.new[0].name in undone["refusal"]
     assert undone["files_not_undone"] == [
         {"path": str(new), "original_path": str(old)}
         for new, old in zip(library.new[:2], library.old[:2], strict=True)
@@ -303,13 +304,13 @@ def test_a_playlist_without_special_letters_keeps_its_encoding_too(
     make: Callable[..., Library], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """New names with an accent: the file is read as the computer's own encoding before and
-    after, also when its bytes then happen to be right UTF-8."""
+    after."""
 
     monkeypatch.setattr(operations, "CHUNK_SIZE", 2)
     monkeypatch.setattr("locale.getencoding", lambda: "cp1252")
     library = make(1)
     songs = [
-        library._song(f"Band/Plain {number}.mp3", f"Se\u00c3\u00b1or {number}", base.LOOKALIKE)
+        library._song(f"Band/Plain {number}.mp3", f"Se\u00f1or {number}", base.LOOKALIKE)
         for number in range(1, 6)
     ]
     mix = library.playlist("Mix.m3u", songs)
@@ -318,12 +319,34 @@ def test_a_playlist_without_special_letters_keeps_its_encoding_too(
     library.check()
     result = library.write(library.preview(), is_cancelled=lambda: False)
     assert result["status"] == "completed", result["failed_files"]
-    assert "Se\u00c3\u00b1or 4.mp3".encode("cp1252") in mix.read_bytes()
+    assert "Se\u00f1or 4.mp3".encode("cp1252") in mix.read_bytes()
     chunks = [chunk["bulk_operation_id"] for chunk in result["chunks"]]
     assert len(chunks) == 3
     for chunk in chunks:
         library.service.undo_bulk_review_apply(chunk)
     assert mix.read_bytes() == before
+
+
+def test_a_playlist_whose_new_names_would_read_as_others_is_named_and_stays(
+    make: Callable[..., Library], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.11: in this computer's encoding the bytes of the new name are right UTF-8, and every
+    program would read them as another name."""
+
+    monkeypatch.setattr("locale.getencoding", lambda: "cp1252")
+    library = make(1)
+    song = library._song("Band/Plain.mp3", "Se\u00c3\u00b1or", base.LOOKALIKE)
+    lists = [library.playlist(name, [song]) for name in ("Mix.m3u", "Mix.m3u8")]
+    before = lists[0].read_bytes()
+    library.check()
+    preview = library.preview()
+    [problem] = preview["playlist_problems"]
+    assert problem["path"] == str(lists[0])
+    if os.name == "nt":  # elsewhere a plain file takes no such letter at all
+        assert "Save it as M3U8 first." in problem["reason"]
+    result = library.write(preview, is_cancelled=lambda: False)
+    assert result["status"] == "completed", result["failed_files"]
+    assert lists[0].read_bytes() == before and library.right(lists[1])
 
 
 def test_the_journal_keeps_the_encoding_only_where_it_is_needed(tmp_path: Path) -> None:

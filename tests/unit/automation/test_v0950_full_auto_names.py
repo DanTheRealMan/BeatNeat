@@ -24,7 +24,8 @@ def _saved_research(library: NamedLibrary) -> None:
     with library.service.session_factory.begin() as session:
         for row in session.scalars(select(InventoryRecordModel)):
             row.provider_lookup_state = "completed"
-            if row.review_state != "approved" and row.current_identification_run_id:
+            # A written song keeps its research run, but its proposal is used up.
+            if row.review_state != "approved" and row.candidate_count:
                 row.review_state = "required"
         for candidate in session.scalars(select(IdentificationCandidateModel)):
             if candidate.status not in {"selected", "applied"}:

@@ -265,8 +265,8 @@ class SpellingSplitOperations:
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> tuple[list[dict[str, Any]], str, bool]:
-        if paths is not None and not 1 <= len(paths) <= MAXIMUM_PATHS:
-            raise ValueError(f"Name between 1 and {MAXIMUM_PATHS} paths.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         chosen = self._source(source, paths)
         cancelled = False
         if chosen == "live":

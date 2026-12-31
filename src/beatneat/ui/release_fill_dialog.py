@@ -45,6 +45,7 @@ from beatneat.ui.classical_credits import (
 )
 from beatneat.ui.conductor import conductor_note, conductor_reason, recorded_conductor
 from beatneat.ui.gui_thread_priority import long_lived_build
+from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.song_artists import (
@@ -624,7 +625,8 @@ class ReleaseFillDialog(QDialog):
                 lines.append(words.FILL_RESEARCH_FALLBACK())
         button = QMessageBox.StandardButton
         if (
-            QMessageBox.question(
+            show_notice(
+                "question",
                 self,
                 words.FILL_RESEARCH_ACTION(),
                 "\n\n".join(lines),

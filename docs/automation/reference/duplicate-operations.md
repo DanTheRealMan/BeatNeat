@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Artwork operations](artwork-operations.md) · Next: [Tag and name operations](tag-and-name-operations.md)
 
-The 31 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 33 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -14,7 +14,7 @@ The 31 operations of this area, generated from the code like the rest of the [op
 | [`duplicates.recycle.execute`](#op-duplicates-recycle-execute) | writes media and database |  | `preview_id` | Remove the confirmed duplicate member recoverably. |
 | [`duplicates.auto_deduplicate.preview`](#op-duplicates-auto_deduplicate-preview) | preview |  | — | Preview a score-based recoverable-removal plan for every current, fully loaded duplicate group: the highest-scoring keeper of each group and the recoverable moves of the others. |
 | [`duplicates.auto_deduplicate.execute`](#op-duplicates-auto_deduplicate-execute) | writes media and database |  | `preview_id` | Execute a confirmed score-based recoverable-removal plan. |
-| [`duplicates.restore`](#op-duplicates-restore) | writes media and database |  | `operation_id` | Restore the managed recovery copy of one duplicate removal or one Library Delete by its operation id, however old. |
+| [`duplicates.restore`](#op-duplicates-restore) | writes media and database | yes | `operation_id` | Restore the managed recovery copy of one duplicate removal or one Library Delete by its operation id, however old. |
 | [`library.duplicates.audit`](#op-library-duplicates-audit) | read-only |  | — | Find groups of files that are copies of one recording, choose the copy to keep and explain why. |
 | [`library.duplicates.plex_facts.refresh`](#op-library-duplicates-plex_facts-refresh) | writes database | yes | — | Read Plex ratings, plays and static playlist memberships for the exact inventory records in a saved duplicate comparison. |
 | [`library.duplicates.exclusions.list`](#op-library-duplicates-exclusions-list) | read-only |  | — | List pairs marked Not duplicates with their saved paths, how each copy is matched and when the pair was saved. |
@@ -23,7 +23,7 @@ The 31 operations of this area, generated from the code like the rest of the [op
 | [`library.duplicates.exclusions.forget`](#op-library-duplicates-exclusions-forget) | writes database |  | — | Forget a previously saved Not duplicates decision by `exclusion_id`. |
 | [`library.duplicates.remove.preview`](#op-library-duplicates-remove-preview) | preview |  | — | `allow_other_albums` previews one proven group held by the album scope. |
 | [`library.duplicates.remove.execute`](#op-library-duplicates-remove-execute) | writes media and database | yes | `preview_id` | Repeat `allow_other_albums` for a preview that used the one-group album exception. |
-| [`library.duplicates.remove.batches.preview`](#op-library-duplicates-remove-batches-preview) | preview |  | `preview_id` | Plan the album-aware removal of 2-100,000 named files in batches the tool packs, and bind every batch's preview into one confirmation. |
+| [`library.duplicates.remove.batches.preview`](#op-library-duplicates-remove-batches-preview) | preview |  | `preview_id` | Plan the album-aware removal of selected files in batches the tool packs, and bind every batch's preview into one confirmation. |
 | [`library.duplicates.remove.batches.execute`](#op-library-duplicates-remove-batches-execute) | writes media and database | yes | `preview_id` | Run a confirmed duplicates removal plan batch by batch through `library.duplicates.remove.execute`. |
 | [`library.duplicates.albums.audit`](#op-library-duplicates-albums-audit) | read-only |  | — | List the whole albums that past duplicate removals broke, with what it takes to make each whole again. |
 | [`library.duplicates.restore`](#op-library-duplicates-restore) | writes media and database | yes | `operation_id` | Restore every copy one duplicates removal moved to managed recovery, and undo its metadata and user-data carries. |
@@ -39,6 +39,8 @@ The 31 operations of this area, generated from the code like the rest of the [op
 | [`library.duplicates.reaudit.execute`](#op-library-duplicates-reaudit-execute) | writes media and database | yes | `preview_id` | Carry out the confirmed re-audit: restore the winning removed copies and remove the copies kept then through the duplicates removal itself. |
 | [`library.recovery.restore.preview`](#op-library-recovery-restore-preview) | preview |  | `preview_id` | Plan the bulk restore of managed-recovery removals and bind it into a confirmation identifier. |
 | [`library.recovery.restore.execute`](#op-library-recovery-restore-execute) | writes media and database | yes | `preview_id` | Restore a confirmed plan's removals batch by batch through the verified `duplicates.restore` path, never overwriting a file. |
+| [`library.recovery.restore.undo.preview`](#op-library-recovery-restore-undo-preview) | preview | yes | `preview_id` | Plan the Undo of one restore from the recovery folder and bind it into a confirmation identifier. |
+| [`library.recovery.restore.undo.execute`](#op-library-recovery-restore-undo-execute) | writes media and database | yes | `preview_id` | Undo a confirmed restore: give the kept copies back what the restore took from them, move the restored songs back to the recovery folder and point their playlist lines to the kept copies again. |
 
 <a id="op-duplicates-groups-list"></a>
 <details>
@@ -46,7 +48,10 @@ The 31 operations of this area, generated from the code like the rest of the [op
 
 - **Arguments:** *`descending`*, *`limit`*, *`member_limit`*, *`offset`*, *`sort_column`*. `limit`,
   `offset`, `member_limit` (members per group), `sort_column`, `descending`.
-- **Result:** `items` (the groups with their fingerprint digest and members), `count` and `total`.
+- **Result:** `items` (the groups with their fingerprint digest and members), `count` and `total`;
+  `out_of_reach_count`, the files that the last scan could not reach and that no group has (`total`
+  0 proves nothing about them, nor about a track without a fingerprint); `gone_count`, the files
+  that are no longer there.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `duplicates_list` · HTTP `GET /v1/duplicates` · terminal `automation call
@@ -58,8 +63,9 @@ The 31 operations of this area, generated from the code like the rest of the [op
 <details>
 <summary><code>duplicates.verify</code>: Hash the members of one candidate duplicate group by their exact bytes, to tell byte-identical copies from acoustic look-alikes.</summary>
 
-- **Arguments:** *`fingerprint_digest`*, *`paths`*. `fingerprint_digest`, or `paths`: 2-256 current
-  Library files, such as the copies of one `library.duplicates.audit` group (`named_paths` true).
+- **Arguments:** *`fingerprint_digest`*, *`paths`*. `fingerprint_digest`, or `paths`: two or more
+  current Library files, such as the copies of one `library.duplicates.audit` group (`named_paths`
+  true).
 - **Result:** the verification: each member's exact-byte hash and which members are byte-identical.
   The files Duplicates leaves out (a video track under `duplicate_copies_video_tracks`, and always a
   Matroska or WebM video or one whose tracks cannot be read) are never hashed or grouped:
@@ -152,9 +158,14 @@ The plan is rebuilt and must match its exact `preview_id`.
 
 - **Arguments:** `operation_id`. `operation_id`.
 - **Result:** the restored file.
-- **Safety:** writes media and database; never overwrites an existing file.
+- **Safety:** writes media and database; never overwrites an existing file. A playlist that can't
+  get its lines back stays as it is (`playlists_left`: `path`, `code`, `message`). While one can't
+  be opened, nothing is restored, and the error names it. Then Plex is told to read the folder, and
+  the song gets its own rating, plays, tags and playlist places again where Plex shows none
+  (`plex_rescan`, `plex_songs`, as `library.duplicates.restore`).
 - **Limits:** a folder-art quarantine is restored by `library.folder_art.restore`.
-- **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `operation_id`.
 - **Interfaces:** MCP `duplicates_restore` · HTTP `POST /v1/duplicates/restore/{operation_id}` ·
   terminal `automation call duplicates.restore`.
 
@@ -171,31 +182,33 @@ id); durations must be within `duplicate_copies_duration_tolerance_seconds` and 
 the same. Other versions (live, remix, edit, remaster, explicit or clean, mono or stereo) and longer
 or shorter cuts are `keep_separate` with the reason (such as `fingerprint_differs` or
 `numbered_title`); look-alikes without proof are `unproven` (`fingerprint_limit_reached` when the
-measuring limit left them unmeasured).
+measuring limit left them unmeasured). Both models compare playback before format or preferences.
 
-**Ranking:** lossless (a file that BeatNeat made from a lossy one counts as that source:
-`made_from`), then the effective bit rate (the detailed quality model: each copy's `quality` with
-`summary`, `status`, `analysed`, codec, mode, encoder, `equivalent_kbps`, `transcode`, `drm` and the
-decoded measurements), then the integrity verdict, then `duplicate_copies_location_priority`, then
-the folder fit (a sync tool's version or backup folder last, `sync_backup_folder`), then reviewed
-tags, the standard name, the shorter path, then A to Z (the detailed model puts the lossless copy
-that reaches higher before the path, `reach`). Whole albums stay together under Retain full albums
+Intact sound beats missing sound, errors while playing and a failed built-in check. A fault
+repairable without loss (a cut-short last frame, a wrong length in the header) is no damage to the
+sound: `duplicate_copies_repairable_defects` decides about it with the quality factors. A damaged
+copy beside an unmeasured alternative waits for analysis.
+
+Next come format (a file BeatNeat made from a lossy one counts as its source, `made_from`), the
+selected quality factors and `duplicate_copies_location_priority`, then the folder fit (a sync
+tool's version or backup folder last, `sync_backup_folder`), then reviewed tags, the standard name,
+the shorter path, then A to Z (the detailed model puts the lossless copy that reaches higher before
+the path, `reach`). Whole albums stay together under Retain full albums
 (`duplicate_copies_keep_whole_albums`): each copy names its `album_unit` (folder, album, discs,
 track count, whole) or is a loose copy; a copy in a whole album is never removed for a loose copy (a
-better loose copy is kept too: `kept_paths`); of two or more whole copies of one album the best
-(lossless share, mean bit rate, integrity, location, folder fit, reviewed tags, standard names,
-path) is kept whole, and another is removed whole only when every one of its tracks has a proven
-copy in the kept album, else both are kept (`album_overlap_kept`). Under
-`duplicate_copies_keep_per_format_class` = `per_format_class` (the default) the best lossless and
-the best lossy copy of a song are both kept (each member's `format_class` and `successor_path`, the
-kept copy of its own class), and of whole albums the best album of each class; `single_best` keeps
-one copy.
+better loose copy is kept too: `kept_paths`). Of two or more whole copies the best (playback,
+lossless share, mean bit rate, integrity, location, folder fit, reviewed tags, standard names, path)
+is kept whole, and another is removed whole only when every one of its tracks has a proven copy in
+the kept album, else both are kept (`album_overlap_kept`).
 
-Under `duplicates_audit_album_scope`, groups whose albums the scope keeps are `kept_by_album_scope`
-(in the default statuses; with `albums`, `album_scope_paths` and an empty `remove_paths`). The
-metadata a removal would carry to the kept copy is listed, and a carry of a compilation album is
-held back (`carry` with `held` `carry_held_compilation`, `held_reason`, `held_reasons`,
-`held_series`, `held_message`, `held_detail` or `compilation_exception`).
+Under `duplicate_copies_keep_per_format_class` = `per_format_class` (the default) the best lossless
+and the best lossy copy of a song are both kept (each member's `format_class` and `successor_path`,
+the kept copy of its own class), and of whole albums the best album of each class; `single_best`
+keeps one copy. Under `duplicates_audit_album_scope`, groups whose albums the scope keeps are
+`kept_by_album_scope` (in the default statuses; with `albums`, `album_scope_paths` and an empty
+`remove_paths`). The metadata a removal would carry to the kept copy is listed, and a carry of a
+compilation album is held back (`carry` with `held` `carry_held_compilation`, `held_reason`,
+`held_reasons`, `held_series`, `held_message`, `held_detail` or `compilation_exception`).
 
 - **Arguments:** *`control`*, *`from_checkpoint`*, *`limit`*, *`max_groups`*, *`offset`*, *`paths`*,
   *`pattern`*, *`patterns`*, *`report`*, *`search`*, *`skipped_groups`*, *`statuses`*, *`subsets`*.
@@ -204,12 +217,13 @@ held back (`carry` with `held` `carry_held_compilation`, `held_reason`, `held_re
   complete library comparison, or `saved` to read its paged groups and counts without rereading
   music; `pattern` selects a deciding pattern. Saved comparisons also accept `search` (up to 160
   characters, title and artist word prefixes), `subsets` (`lossless`, `many_copies`, `skipped`,
-  `plex`), and `skipped_groups` (current review session IDs for the Skipped subset). Filters combine
-  and `matching` counts all qualifying groups before paging. A `compare` keeps a checkpoint and
-  pauses at a group boundary when `max_groups` more groups are compared or when asked (Pause in the
-  window, closing it, or `patterns` = `checkpoint` with `control` = `pause`; `stop` is a deprecated
-  alias); `from_checkpoint` = `auto` (the default: continue a paused comparison that can continue,
-  else begin at the first group), `continue` (refused with the plain reason when it can't) or
+  `plex`, `removable` for groups with copies to remove, `kept` for the rest), and `skipped_groups`
+  (current review session IDs for the Skipped subset). Filters combine and `matching` counts all
+  qualifying groups before paging. A `compare` keeps a checkpoint and pauses at a group boundary
+  when `max_groups` more groups are compared or when asked (Pause in the window, closing it, or
+  `patterns` = `checkpoint` with `control` = `pause`; `stop` is a deprecated alias);
+  `from_checkpoint` = `auto` (the default: continue a paused comparison that can continue, else
+  begin at the first group), `continue` (refused with the plain reason when it can't) or
   `start_over`; the result's `paused` and `checkpoint` (`groups_done`, `groups_total`, `percent`,
   `paused` or `interrupted`, `can_continue`, `cannot_continue` and `reason`, `continued_from`,
   `set_aside`, `checkpoint_id`: which comparison it is, `segment_id`: the segment that wrote its
@@ -219,7 +233,9 @@ held back (`carry` with `held` `carry_held_compilation`, `held_reason`, `held_re
   plain `message`: `requested`, `cancelled`, `already_cancelling` (Cancel wins over a later Pause),
   `already_completed` (too late: every group was compared) or `already_finished` (none runs).
 - **Result:** the groups with their proof, kept and removed copies, `pattern`, `decided_by`
-  (possibly `album`), the exact `deciding_stage` for each ranked copy, `quality_reason`,
+  (possibly `album`), the exact `deciding_stage` for each ranked copy, `decided_against` (a third
+  copy that was better there when the kept one wasn't), a comparison's `ranking` (its `rounds` with
+  every step: `state`, `values` and `out`, the copies that it ruled out), `quality_reason`,
   `quality_model`, `album_rule`, `album_cluster_id`, `album_units` and per member `album_role`,
   `album_unit`, `album_decision`, `kept_because` / `removed_because`; `not_removable` refusal codes
   (`album_overlap_kept`, `album_and_loose_kept`, `album_kept_whole`, `album_removal_blocked`,
@@ -427,7 +443,7 @@ carry held back as a compilation album (`carry_held_compilation`) is not written
 
 <a id="op-library-duplicates-remove-batches-preview"></a>
 <details>
-<summary><code>library.duplicates.remove.batches.preview</code>: Plan the album-aware removal of 2-100,000 named files in batches the tool packs, and bind every batch's preview into one confirmation.</summary>
+<summary><code>library.duplicates.remove.batches.preview</code>: Plan the album-aware removal of selected files in batches the tool packs, and bind every batch's preview into one confirmation.</summary>
 
 Batches with affected local playlists are refused. Use the direct duplicate removal to review their
 playlist changes. The named files' look-alike clusters and every track of each whole album they
@@ -448,7 +464,7 @@ Under `duplicates_plex_outage` = `pause_and_resume`, the preview pauses while Pl
 (`paused`, `stop_reason` `plex_unreachable`).
 
 - **Arguments:** *`comparison_id`*, *`oversized_components`*, *`paths`*, *`pattern`*, *`pilot`*,
-  *`retry_refused`*, *`split_groups`*, *`synchronize_plex`*. `paths` (2-100,000) or `pattern` from
+  *`retry_refused`*, *`split_groups`*, *`synchronize_plex`*. `paths` (two or more) or `pattern` from
   the saved comparison, with optional `comparison_id` and `pilot` (on by default). The pilot
   previews up to `duplicate_copies_pattern_pilot_groups` removable groups. `oversized_components`,
   `split_groups`, `retry_refused`, `synchronize_plex`.
@@ -549,9 +565,17 @@ Copies removed to the Recycle Bin are listed.
   collections and labels removed, a frames-only rating write restored from its backup;
   `user_data_carry_undo`). For a re-audit run, the copies it restored from backup copies (unchanged
   since, or changed only by the app's own writes) then go to the recovery folder through the Library
-  removal (`backup_restores_undone`), only when every copy the run removed came back.
-- **Result:** the restored copies, the undone carries, `user_data_carry_undo` and
-  `backup_restores_undone`.
+  removal (`backup_restores_undone`), only when every copy the run removed came back. While a
+  playlist of these copies can't be opened, nothing is restored, and the error names it. A copy that
+  can't come back is in `failed` and keeps no other one back; its playlist lines and carries stay
+  until a later restore brings it back. Then Plex is told to read the folders (`plex_rescan`), and
+  each song gets its own rating, plays, tags and playlist places again where Plex shows none
+  (`plex_songs`: `status` `shown`, `waiting`, `incomplete` or `unknown`, the counts and a
+  `message`); what waits goes on in the background, also after a restart, as a row in Activity.
+- **Result:** the restored copies (with `playlists_left`, the playlists that stay as they are, or
+  whose line needs a look (`playlist_placed`), or that another program had saved
+  (`playlist_own_lines`), and why), `already_restored` (removals an earlier restore reversed;
+  skipped), the undone carries, `user_data_carry_undo` and `backup_restores_undone`.
 - **Safety:** writes media and database; uses the network; never overwrites a file; never changes a
   backup copy.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
@@ -839,11 +863,18 @@ What that removal refuses stays, with both copies in the Library.
 <details>
 <summary><code>library.recovery.restore.preview</code>: Plan the bulk restore of managed-recovery removals and bind it into a confirmation identifier.</summary>
 
-The plan takes every removal of 1-256 `run_ids` (duplicates removal runs, planned `batch_run_id`s,
-Library Delete runs) and/or 1-100,000 `operation_ids` (with `recovery_restore_whole_albums`, the
-other removals of the same album in the same run too). Each removal is `restorable`,
+The plan takes every removal of the given `run_ids` (duplicates removal runs, planned
+`batch_run_id`s, Library Delete runs) and/or `operation_ids` (with `recovery_restore_whole_albums`,
+the other removals of the same album in the same run too). Each removal is `restorable`,
 `already_restored`, `recycle_bin`, `folder_art` or refused (`target_occupied`, `recovery_missing`,
-`recovery_changed`); restorable ones are batched by folder (`recovery_restore_batch_size`).
+with `recovery_away` when the recovery folder can't be reached, `recovery_changed`,
+`no_inventory_record`, `path_held_by_another_record`); a refused one keeps no other one back. An
+`already_restored` one has `carry_unfinished` when its restore broke off before it took ratings and
+tags back from the kept copy.
+
+A restorable one names the playlists that can't get its lines back (`playlists_left`). While a
+playlist can't be opened, nothing is restorable, and `playlists_waiting` names it (`path`, `code`,
+`message`). The removals are batched by folder (`recovery_restore_batch_size`).
 
 - **Arguments:** *`operation_ids`*, *`retry_refused`*, *`run_ids`*, *`synchronize_plex`*,
   *`undo_metadata_carry`*. `run_ids`, `operation_ids`, `retry_refused`, `undo_metadata_carry`,
@@ -866,8 +897,10 @@ other removals of the same album in the same run too). Each removal is `restorab
 
 Each metadata carry (and user-data carry) whose copies are all back is undone; the restored files'
 folders are rescanned once and Plex is verified to list them (`plex_rescan`, `not_listed`); then the
-restored files are synchronized with Plex in paced batches. A refusal is remembered and skipped next
-time while nothing changed (`retry_refused` takes it in).
+restored files are synchronized with Plex in paced batches, and each song gets its own rating,
+plays, tags and playlist places again where Plex shows none (`plex_songs`, as
+`library.duplicates.restore`). A refusal is remembered and skipped next time while nothing changed
+(`retry_refused` takes it in).
 
 - **Arguments:** `confirmation_id`, *`operation_ids`*, *`retry_refused`*, *`run_ids`*,
   *`synchronize_plex`*, *`undo_metadata_carry`*. `confirmation_id`, `run_ids`, `operation_ids`,
@@ -882,6 +915,53 @@ time while nothing changed (`retry_refused` takes it in).
 - **Interfaces:** MCP `library_recovery_restore_execute` · HTTP `POST
   /v1/library/recovery/restore/execute` · terminal `automation call
   library.recovery.restore.execute`.
+
+</details>
+
+<a id="op-library-recovery-restore-undo-preview"></a>
+<details>
+<summary><code>library.recovery.restore.undo.preview</code>: Plan the Undo of one restore from the recovery folder and bind it into a confirmation identifier.</summary>
+
+- **Arguments:** *`restore_run_id`*, *`synchronize_plex`*. `restore_run_id` (from the restore's
+  result; without it, the newest restore that has an Undo) and `synchronize_plex`.
+- **Result:** the songs that can go back (`undoable`), the ones that stay with a reason (`refused`),
+  restored companion files, the exact playlist changes, what each kept copy gets back (`gives_back`:
+  ratings, plays, Plex tags, file tags; `since_restore`: what a song got in Plex after the restore)
+  and the `confirmation_id`. A song that changed since the restore, or whose kept copy is gone or
+  isn't proven to be the same recording to its end, stays. Restores from older versions have no Undo
+  and are refused.
+- **Safety:** read-only; reads every restored file and kept copy whole and may read Plex.
+- **Settings:** `recovery_restore_plex_sync`, `playlist_files_follow_changes`,
+  `duplicate_copies_carry_user_data`.
+- **Effect:** preview; uses the network; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_recovery_restore_undo_preview` · HTTP `POST
+  /v1/library/recovery/restore/undo/preview` · terminal `automation call
+  library.recovery.restore.undo.preview`.
+
+</details>
+
+<a id="op-library-recovery-restore-undo-execute"></a>
+<details>
+<summary><code>library.recovery.restore.undo.execute</code>: Undo a confirmed restore: give the kept copies back what the restore took from them, move the restored songs back to the recovery folder and point their playlist lines to the kept copies again.</summary>
+
+Songs that share a rating or a tag write are undone together or not at all.
+
+- **Arguments:** `confirmation_id`, `restore_run_id`, *`playlist_exception_confirmation_id`*,
+  *`synchronize_plex`*. `restore_run_id`, `confirmation_id`, `playlist_exception_confirmation_id`
+  (when the preview lists playlists that need it) and `synchronize_plex` (default
+  `recovery_restore_plex_sync`).
+- **Result:** `moved_to_recovery`, `failed`, `refused`, `gave_back`, `plex_rescan`, `unfinished`
+  (songs that left and whose record the next start finishes, with their `recovery_path`),
+  `remaining_count` (songs that waited) and the `operation_ids` that restore the songs and their
+  companion files again.
+- **Safety:** writes media and database; uses the network; a stop ends the reading of files at once
+  and otherwise waits for the song in work. The confirmation is used once: any change or earlier
+  attempt ends it.
+- **Effect:** writes media and database; uses the network; an execute echoes its preview's
+  `preview_id`.
+- **Interfaces:** MCP `library_recovery_restore_undo_execute` · HTTP `POST
+  /v1/library/recovery/restore/undo/execute` · terminal `automation call
+  library.recovery.restore.undo.execute`.
 
 </details>
 

@@ -41,20 +41,18 @@ MESSAGES = "media_server_follow_up_events"  # what BeatNeat did in Kodi and JRiv
 WORKFLOW = "workflow_activity_events"
 # Every change that a tool's Apply or More menu makes, and the journal that Activity's row of it
 # comes from.
-ROWS: dict[str, str] = {
+ROWS: dict[str, str | tuple[str, ...]] = {
     "library.artist_names.unify.execute": "artist_name_events",
     "library.release_ids.repair.execute": FILES,
     "library.credits.repair.execute": FILES,
     "library.comment_frames.repair.execute": FILES,
     "library.content_mismatch.rename.execute": "filename_rename_events",
     "library.recovery.restore.execute": "duplicate_recovery_events",
+    "library.recovery.restore.undo.execute": WORKFLOW,
     "library.duplicates.remove.execute": "duplicate_recovery_events",
     "library.folder_art.quarantine.execute": "duplicate_recovery_events",
     "artwork.cover_only_batch.execute": COVERS,
-    "audio.repair_truncated_frames.execute": AUDIO,
-    "audio.repair_duration_header.execute": LOSSLESS,
-    "audio.rebuild_flac.execute": LOSSLESS,
-    "audio.repair_mp4_container.execute": LOSSLESS,
+    "audio.repair_files.execute": (AUDIO, LOSSLESS),  # final frames; the other three repairs
     "review.rolled_back_approvals.execute": "approval_restore_events",
     "plex.artists.repair.execute": "plex_artist_repair_events",
     "plex.artists.merge.execute": WORKFLOW,
@@ -81,6 +79,7 @@ SEPARATE: dict[str, dict[str, str]] = {
     "plex_sidecars": {"plex.nfo.execute": "plex_nfo_events"},
     "genres": {"library.genres.repair.execute": TAGS},
     "look_alikes": {"library.duplicates.remove.execute": "duplicate_recovery_events"},
+    "decode_verify": {"audio.replace_from_backup.execute": AUDIO},
     "audio_leveling": {
         "library.loudness_tags.execute": TAGS,
         "library.leveling.execute": CONVERTED,
@@ -142,7 +141,8 @@ def test_activity_reads_the_journal_of_every_change_a_tool_makes(factory: made.F
     clear_fact_cache()
     read_activity(factory)
     read = {name for sql in said for name in re.findall(r"(?i)\b(?:from|join)\s+(\w+)", sql)}
-    named = {*ROWS.values(), *(name for rows in SEPARATE.values() for name in rows.values())}
+    named = {name for row in ROWS.values() for name in ((row,) if isinstance(row, str) else row)}
+    named |= {name for rows in SEPARATE.values() for name in rows.values()}
     assert named <= read
     with factory() as session:
         journals = set(
@@ -262,13 +262,15 @@ def test_each_change_has_its_row_and_its_undo_says_so(
         assert (button is not None and button.isEnabled()) == (source in changes)
         assert ("No Undo" in row.detail_label.text()) == (source not in changes)
 
+    def undone(source: str) -> bool:
+        row = _rows(window).get(source)  # the page builds its rows anew meanwhile
+        return row is not None and row.entry.outcome == "undone"
+
     for source, change in changes.items():
         row = _rows(window)[source]
         title = row.title_label.text()
         row.findChild(QPushButton, "activityUndoButton").click()
-        qtbot.waitUntil(
-            lambda source=source: _rows(window)[source].entry.outcome == "undone", timeout=30_000
-        )
+        qtbot.waitUntil(lambda source=source: undone(source), timeout=30_000)
         read()
         operation, arguments = server.runs[-1]
         assert operation == PROGRAM_UNDO_OPERATIONS[source]

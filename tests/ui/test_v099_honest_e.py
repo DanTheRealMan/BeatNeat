@@ -222,7 +222,13 @@ def test_an_artist_that_is_left_open_takes_the_all_clear_away(
 ) -> None:
     check = Check(qtbot, artists.Service([*items, FINE]), PlexArtistsTool(), names=names)
     check.leaves_open(unread, unsolved)
-    assert heading is None or check.heading == heading
+    if not names:
+        assert heading is None or check.heading == heading
+    elif unread:  # who named them reads how each came out
+        assert f"{unread} could not be fully compared" in check.heading
+    if names and unsolved:
+        assert NOT_HERE in check.heading
+    assert not names or ("artists checked: " in check.heading and "1 is right" in check.heading)
     chips = check.page._view.chips["show"]
     # Only what agrees in full counts as such; the others are listed with their reason.
     assert chips.count("agree") == 1
@@ -245,36 +251,36 @@ def test_the_detail_says_why_an_artist_could_not_be_compared(qtbot: Any) -> None
 
 
 @pytest.mark.parametrize(
-    ("names", "missing", "heading"),
+    ("names", "heading"),
     [
-        ("Nobody Here", ["Nobody Here"], "1 name not found in Plex"),
-        ("Nobody Here; No One", ["Nobody Here", "No One"], "2 names not found in Plex"),
-        ("Artist 000; Nobody Here", ["Nobody Here"], "1 name not found in Plex"),
-        (
-            "Paper Moon; Nobody Here",
-            ["Nobody Here"],
-            "1 artist to repair or merge · 1 name not found in Plex",
-        ),
+        ("Nobody Here", "Plex has no artist called “Nobody Here”."),
+        ("Nobody Here; No One", "2 artists checked: 2 are not in Plex."),
+        ("Artist 000; Nobody Here", "2 artists checked: 1 is right, 1 is not in Plex."),
+        ("Paper Moon; Nobody Here", "2 artists checked: 1 to repair, 1 is not in Plex."),
     ],
 )
-def test_a_name_that_no_artist_has_is_named(
-    qtbot: Any, names: str, missing: list[str], heading: str
-) -> None:
+def test_a_name_that_no_artist_has_is_named(qtbot: Any, names: str, heading: str) -> None:
     service = artists.Service([artists.STYLED, *artists.FINE])
     check = Check(qtbot, service, PlexArtistsTool(), names=names)
-    check.leaves_open(len(missing), 0)
+    # The question is answered, so the check left nothing open (0.9.10).
+    left = check.page.left_open
+    assert (left.unread, left.unsolved) == (0, 0) and check.green()
     assert check.heading == heading
-    if len(missing) < len(names.split(";")):
-        assert check.note.endswith(f"1 artist item read · Not found in Plex: {missing[0]}")
-    else:
-        assert "No Plex artist has such a name" in check.note
+    listed = [cell(check.page, row, 1) for row in range(check.page.table.rowCount())]
+    assert "Nobody Here" in listed and "agrees" not in check.heading
 
 
-@pytest.mark.parametrize("names", ["", "Artist"])
-def test_artists_that_all_agree_are_all_right(qtbot: Any, names: str) -> None:
+@pytest.mark.parametrize(
+    ("names", "heading"),
+    [
+        ("", "Every artist agrees with its tracks"),
+        ("Artist", "3 artists checked: 3 are right."),
+    ],
+)
+def test_artists_that_all_agree_are_all_right(qtbot: Any, names: str, heading: str) -> None:
     check = Check(qtbot, artists.Service(artists.FINE), PlexArtistsTool(), names=names)
-    assert check.heading == "Every artist agrees with its tracks" and check.green()
-    assert "3 artist items read" in check.note
+    assert check.heading == heading and check.green()
+    assert "3 artists read" in check.note
 
 
 def test_a_library_without_artists_is_not_all_right(qtbot: Any) -> None:
@@ -298,7 +304,7 @@ def test_artists_beyond_the_listed_ones_are_counted(
         qtbot, artists.Service([*partly, *artists.FINE]), PlexArtistsTool(), names="Artist"
     )
     check.leaves_open(5, 0)
-    assert "8 artist items read" in check.note
+    assert "8 artists read" in check.note
 
 
 def test_after_a_repair_the_artists_left_open_stay_named(qtbot: Any) -> None:
@@ -421,21 +427,26 @@ def test_the_undecided_folders_are_not_listed_twice_and_all_counted(
 @pytest.mark.parametrize(
     ("names", "heading"),
     [
-        ("Nobody Here", "1 name not found in Plex"),
-        ("Ferry Lights; Nobody Here", "1 name not found in Plex"),
+        ("Nobody Here", "Plex has no artist called “Nobody Here”."),
+        (
+            "Ferry Lights; Nobody Here",
+            "2 artists checked: 1 album stays separate, 1 is not in Plex.",
+        ),
     ],
 )
 @pytest.mark.parametrize("splits", [False, True])
 def test_a_name_without_an_album_is_named(
     qtbot: Any, names: str, heading: str, splits: bool
 ) -> None:
-    service = albums.Service([DIFFERENT])
+    service = albums.Service([DIFFERENT] if ";" in names else [])
     service.nobody, service.no_artist = ["Nobody Here"], 7
     check = Check(qtbot, service, AlbumDuplicatesTool(), names=names, splits=splits)
-    check.leaves_open(1, 0)
+    # The answer is known (0.9.10), so it leaves nothing open.
+    assert (check.page.left_open.unread, check.page.left_open.unsolved) == (0, 0)
     assert check.heading == heading
+    assert not [text for text in _ALL_RIGHT if text in check.everything_said()]
     # The option covers the whole library only, so a check for names never looked for splits.
-    assert "Various Artists splits not looked for · Not found in Plex: Nobody Here" in check.note
+    assert "Various Artists splits not looked for" in check.note
 
 
 def test_albums_that_are_all_right(qtbot: Any) -> None:

@@ -10,6 +10,7 @@ from pytestqt.qtbot import QtBot
 from beatneat.application import genre_repair
 from beatneat.messages import display_number, load_catalog, using_catalog
 from beatneat.ui import genre_group_view, genres_page
+from beatneat.ui import review_messages as words
 from beatneat.ui.activity_jobs import job_name
 from beatneat.ui.apply_summary import row_kind
 from beatneat.ui.genre_repair_text import read_text
@@ -128,6 +129,13 @@ def test_genre_confirmation_keeps_the_exact_rows_and_cancel(
         assert spec.confirm_label != "Repair 7 genres"
         assert all("Plex" not in step for step in spec.steps)
         assert "Plex" in page.confirmation_spec(preview).steps[-1]
+        from beatneat.ui.home_running import count_line, local_view
+
+        page.job.begin(4)
+        page._on_progress("execute", 4, 4, "updating Plex")
+        view = local_view(page.job)
+        assert words.WORK_PLEX() in view.detail and "Waiting for" not in view.detail
+        assert "%" not in count_line(view) and "%" not in page.job.line()
         assert len(spec.rows) == 8
         assert len(page.confirmation_spec(preview).rows) == 7
         first = spec.rows[0]

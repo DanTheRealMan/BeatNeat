@@ -80,7 +80,7 @@ def _views(parent: QWidget) -> tuple[QAbstractItemView, ...]:
     review = SelectionCheckBoxTableView(parent, review_text=True)
     review.setObjectName("reviewQueueTable")
     duplicates = SelectionCheckBoxTableView(parent)
-    duplicates.setObjectName("duplicateGroupsTable")
+    duplicates.setObjectName("lookAlikesTable")
     tree = QTreeView(parent)
     tree.setRootIsDecorated(False)
     folders = QListWidget(parent)

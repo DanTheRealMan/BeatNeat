@@ -29,7 +29,7 @@ import hashlib
 import json
 import os
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -37,8 +37,17 @@ from uuid import uuid4
 
 from beatneat.application import backup_comparison, genre_loss, manifest_check
 from beatneat.application import manifest_schedule as schedule
-from beatneat.application.backup_comparison import Comparison, Finding
-from beatneat.application.library_history import load_history, path_key
+from beatneat.application.backup_comparison import (
+    KINDS,
+    MATCHED_AT_LEAST,
+    Comparison,
+    Finding,
+    PresentNow,
+    let_go,
+)
+from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.library_history import LibraryHistory, load_history, path_key
+from beatneat.audio.fingerprint import ChromaprintAdapter, FingerprintGenerationError
 from beatneat.db.library_checkup_repository import CheckupRepository
 from beatneat.domain.genre_restore import MirrorRoot, parse_mirror_root
 
@@ -52,16 +61,58 @@ DEFAULT_PAGE: Final = 200
 MAX_RESTORE_IDS: Final = 100_000
 KEEP_REPORTS: Final = 6
 _FOLDER: Final = "backup-compare"
-CLASS_ORDER: Final = (*backup_comparison.FINDING_CLASSES,)
 RESTORE_NOTE: Final = (
     "Preview restoring the findings from managed recovery. The preview checks each copy "
     "and its original path. Confirm that preview separately to restore the files."
 )
 
 
+def _json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
 def _digest(value: object) -> str:
-    text_value = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(text_value.encode("ascii")).hexdigest()
+    return hashlib.sha256(_json(value).encode("ascii")).hexdigest()
+
+
+# 0.9.10: a report is written and read a finding at a time. One call for a whole report of
+# 10,000 findings held the interpreter lock, and with it the window, for 0.3 to 0.5 s.
+_FINDINGS_START: Final = '"findings":['
+_FINDINGS_END: Final = "]"
+
+
+def _finding_lines(document: Mapping[str, Any]) -> Iterator[str]:
+    """``document`` as one JSON text: its findings one to a line, everything else around them."""
+
+    findings = document["findings"]
+    rest = {key: value for key, value in document.items() if key != "findings"}
+    yield f"{_json(rest)[:-1]}{',' if rest else ''}{_FINDINGS_START}\n"
+    last = len(findings) - 1
+    for index, item in enumerate(findings):
+        pause_for_gui()
+        yield f"{_json(item)}{',' if index < last else ''}\n"
+    yield f"{_FINDINGS_END}}}\n"
+
+
+def _read_document(lines: Iterable[str], start: int, stop: int | None) -> dict[str, Any] | None:
+    """The report that :func:`_finding_lines` wrote, with the findings from ``start`` to
+    ``stop``; None for one of an earlier version, which is a single line."""
+
+    left = iter(lines)
+    head = next(left, "")
+    if not head.endswith(f"{_FINDINGS_START}\n"):
+        return None
+    document: dict[str, Any] = json.loads(f"{head}]}}")
+    findings: list[dict[str, Any]] = document["findings"]
+    for index, line in enumerate(left):
+        if line.startswith(_FINDINGS_END) or (stop is not None and index >= stop):
+            break
+        if index >= start:
+            pause_for_gui()
+            findings.append(json.loads(line.rstrip(",\n")))
+    else:
+        raise ValueError("The report ends too early.")
+    return document
 
 
 def _hex(value: str, name: str) -> str:
@@ -149,9 +200,8 @@ class IntegrityOperations:
         folder = self._folder()
         target = folder / f"{name}.json.gz"
         staging = folder / f".{name}.{uuid4().hex}.tmp"
-        payload = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-        with gzip.open(staging, "wb") as handle:
-            handle.write(payload.encode("ascii"))
+        with gzip.open(staging, "wt", encoding="ascii", newline="") as handle:
+            handle.writelines(_finding_lines(document))
         os.replace(staging, target)
         if keep is not None:
             kept = sorted(
@@ -164,18 +214,29 @@ class IntegrityOperations:
                     old.unlink(missing_ok=True)  # the comparison's own reports
         return target
 
-    def _read(self, name: str) -> dict[str, Any] | None:
+    def _read(self, name: str, *, start: int = 0, stop: int | None = None) -> dict[str, Any] | None:
         path = self._folder() / f"{name}.json.gz"
         if not path.is_file():
             return None
         try:
-            with gzip.open(path, "rb") as handle:
-                document = json.loads(handle.read().decode("ascii"))
-        except (OSError, ValueError):
+            with gzip.open(path, "rt", encoding="ascii", newline="") as handle:
+                document = _read_document(handle, start, stop)
+            if document is None:
+                with gzip.open(path, "rb") as whole:
+                    document = json.loads(whole.read())
+                    document["findings"] = document["findings"][start:stop]
+        except (OSError, EOFError, ValueError, TypeError, KeyError):
             return None
         if not isinstance(document, dict) or document.get("schema") != SCHEMA:
             return None
         return document
+
+    def report_rows(self, report_id: str, start: int, stop: int) -> list[dict[str, Any]]:
+        """The findings from ``start`` to ``stop`` of a kept report, for a page that lists many of
+        them: the report is read once and no further than that, not once for each page."""
+
+        document = self._read(f"report-{_hex(report_id, 'report_id')}", start=start, stop=stop)
+        return [] if document is None else cast(list[dict[str, Any]], document["findings"])
 
     def mirror_pairs(self, lines: Sequence[str] | None = None) -> tuple[list[MirrorRoot], str]:
         """The pairs compared and where they come from."""
@@ -245,7 +306,8 @@ class IntegrityOperations:
                     "rows_total": 0,
                     "next_offset": 0,
                 }
-        scope = _digest({"pairs": [pair.text for pair in pairs], "depth": depth})[:32]
+        # "rules": what a comparison counted under older ones is never gone on with.
+        scope = _digest({"pairs": [pair.text for pair in pairs], "depth": depth, "rules": 2})[:32]
         partial_name = f"partial-{scope}"
         checkpoint_scope: dict[str, str | int] | None = None
         if checkpoint_namespace is not None:
@@ -269,18 +331,18 @@ class IntegrityOperations:
             depth="hashes" if depth == "hashes" else "sizes",
             library_roots=service._library_root_paths(),
             start=start,
-            previous_listing_revision=(
-                str((partial or {}).get("listing_revision") or "")
-                if checkpoint_scope is not None
-                else None
-            ),
+            # 0.9.10: files that came or went since the stop move the place it stopped at: a
+            # changed listing is compared from its start, never from the middle.
+            previous_listing_revision=str((partial or {}).get("listing_revision") or ""),
+            fingerprint=self._fingerprints(),
             is_cancelled=is_cancelled,
             progress=progress,
         )
         if comparison.start_offset != start:
             partial = None
-        kept: list[dict[str, Any]] = list(partial.get("findings") or []) if partial else []
+        kept: list[dict[str, Any]] = (partial.get("findings") or []) if partial else []
         findings = [*kept, *_documents(comparison)]
+        let_go(kept, comparison.findings)
         counts: Counter[str] = Counter(dict(partial.get("counts") or {}) if partial else {})
         counts.update(comparison.counts)
         if comparison.stopped:
@@ -293,36 +355,51 @@ class IntegrityOperations:
                     "findings": findings,
                     "counts": dict(counts),
                     "next_offset": comparison.next_offset,
+                    "listing_revision": comparison.listing_revision,
                     **(
-                        {
-                            "checkpoint_scope": checkpoint_scope,
-                            "listing_revision": comparison.listing_revision,
-                        }
+                        {"checkpoint_scope": checkpoint_scope}
                         if checkpoint_scope is not None
                         else {}
                     ),
                 },
             )
-            return {
+            let_go(*history.holders())
+            songs = backup_comparison.one_per_song(findings)
+            let_go(findings)
+            stopped = {
                 "read_only": True,
                 "status": "stopped",
                 "stopped": True,
                 "next_offset": comparison.next_offset,
                 "listed": comparison.listed,
-                "counts": dict(sorted(counts.items())),
-                "rows_total": len(findings),
-                "rows": _sorted(findings)[:limit],
+                "depth": depth,
+                "counts": _counted(counts, songs),
+                "by_class": _by_class(songs),
+                "removed_in_app": _by_class(songs)["removed_by_app"],
+                "clear": False,
+                "rows_total": len(songs),
+                "rows": _sorted(songs)[:limit],
                 "mirrors": comparison.mirrors,
                 "note": "Stopped: the next comparison with the same mirrors goes on from here "
                 "(fresh starts over).",
             }
+            let_go(songs)
+            return stopped
         (self._folder() / f"{partial_name}.json.gz").unlink(missing_ok=True)
         # The kept report (a check run here returned only its first findings).
         latest = manifest_check.latest_report(Path(service.paths.data_dir))
         joined = _join_check(
-            findings, latest, pairs, start=comparison.listed + comparison.unread_places
+            findings,
+            latest,
+            pairs,
+            history,
+            start=comparison.listed + comparison.unread_places,
         )
+        let_go(*history.holders())
+        songs = backup_comparison.one_per_song(findings)
+        let_go(findings)
         counts["manifest_check_findings"] = joined
+        ordered = _sorted(songs)
         body = {
             "schema": SCHEMA,
             "pairs": [pair.text for pair in pairs],
@@ -330,18 +407,61 @@ class IntegrityOperations:
             "depth": depth,
             "mirrors": comparison.mirrors,
             "listed": comparison.listed,
-            "counts": dict(sorted(counts.items())),
-            "findings": _sorted(findings),
+            "counts": _counted(counts, songs),
+            "findings": ordered,
             "manifest_check": _check_summary(latest),
         }
-        identifier = _digest(body)[:32]
+        digest = hashlib.sha256()
+        for line in _finding_lines(body):
+            digest.update(line.encode("ascii"))
+        identifier = digest.hexdigest()[:32]
         document = {
             **body,
             "report_id": identifier,
             "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         self._store(f"report-{identifier}", document, keep="report")
-        return self._page(document, classes=classes, kinds=kinds, limit=limit, offset=offset)
+        page = self._page(document, classes=classes, kinds=kinds, limit=limit, offset=offset)
+        let_go(songs, ordered)
+        return page
+
+    def backup_compare_again(
+        self,
+        files: Sequence[Mapping[str, Any]],
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> list[dict[str, Any]]:
+        """0.9.10: a few findings of a comparison as they are now (read-only): the ones that
+        still stand, with today's recovery copy. A restore and its Undo change only these, and a
+        whole comparison reads every folder again. Raises when their Library folder does not
+        answer: nothing is called missing then."""
+
+        service = self._service
+        pairs, _origin = self.mirror_pairs(None)
+        depth = str(getattr(service._settings(), "backup_compare_depth", "sizes"))
+        return backup_comparison.compare_again(
+            files,
+            [pair.library_root for pair in pairs],
+            lambda: load_history(service.session_factory),
+            depth="hashes" if depth == "hashes" else "sizes",
+            fingerprint=self._fingerprints(),
+            is_cancelled=is_cancelled,
+            progress=progress,
+        )
+
+    def _fingerprints(self) -> Callable[[str], str | None]:
+        """Reads the sound of a whole file as it is now (None: it can't be read)."""
+
+        tool = ChromaprintAdapter(executable=self._service._settings().fingerprint_executable)
+
+        def fingerprint(path: str) -> str | None:
+            try:
+                return tool.fingerprint(Path(path), full_track=True).fingerprint
+            except (FingerprintGenerationError, OSError, ValueError):
+                return None
+
+        return fingerprint
 
     def _page(
         self,
@@ -359,7 +479,7 @@ class IntegrityOperations:
             if (not classes or item["class"] in classes) and (not kinds or item["kind"] in kinds)
         ]
         restorable = [item for item in findings if item.get("restore_operation_id")]
-        by_class = Counter(str(item["class"]) for item in findings)
+        by_class = _by_class(findings)
         return {
             "read_only": True,
             "status": "completed",
@@ -372,7 +492,9 @@ class IntegrityOperations:
             "mirrors": document.get("mirrors"),
             "listed": document.get("listed"),
             "counts": document.get("counts"),
-            "by_class": {name: by_class.get(name, 0) for name in CLASS_ORDER},
+            "by_class": by_class,
+            "removed_in_app": by_class["removed_by_app"],
+            "clear": _all_there(document, by_class),
             "findings_total": len(findings),
             "rows_total": len(selected),
             "rows": selected[offset : offset + limit],
@@ -505,8 +627,41 @@ def _documents(comparison: Comparison) -> list[dict[str, Any]]:
     return [finding.document() for finding in comparison.findings]
 
 
+def _by_class(findings: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    found = Counter(str(item["class"]) for item in findings)
+    return {name: found.get(name, 0) for name in backup_comparison.FINDING_CLASSES}
+
+
+def _all_there(document: Mapping[str, Any], by_class: Mapping[str, int]) -> bool:
+    """Whether every song of the backup copies was looked for, in the right folder, and is in the
+    Library. One that BeatNeat removed is not."""
+
+    mirrors = document.get("mirrors") or ()
+    return (
+        bool(document.get("listed"))
+        and not any(by_class[name] for name in by_class if name != "poorer_duplicate")
+        and not any(
+            mirror.get("skipped")
+            or not mirror.get("files")
+            or int(mirror.get("matched") or 0) * MATCHED_AT_LEAST < int(mirror["files"])
+            for mirror in mirrors
+        )
+    )
+
+
+def _counted(counts: Mapping[str, int], songs: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """The counts of a comparison with its findings counted as songs: a song missing in two
+    backup copies is one."""
+
+    names = {*backup_comparison.FINDING_CLASSES, *(f"kind_{kind}" for kind in KINDS)}
+    found = Counter({name: count for name, count in counts.items() if name not in names})
+    found.update(str(item["class"]) for item in songs)
+    found.update(f"kind_{item['kind']}" for item in songs)
+    return dict(sorted(found.items()))
+
+
 def _sorted(findings: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    order = {name: position for position, name in enumerate(CLASS_ORDER)}
+    order = {name: position for position, name in enumerate(backup_comparison.FINDING_CLASSES)}
     return sorted(
         findings,
         key=lambda item: (order.get(str(item["class"]), 9), str(item["library_path"]).casefold()),
@@ -536,22 +691,36 @@ def _join_check(
     findings: list[dict[str, Any]],
     report: Mapping[str, Any] | None,
     pairs: Sequence[MirrorRoot],
+    history: LibraryHistory,
     *,
     start: int,
 ) -> int:
-    """Add the latest manifest check's findings the comparison did not find itself."""
+    """Add the latest manifest check's findings the comparison did not find itself, as far as
+    they are still true: the check may be a week old, and the file is looked at now."""
 
     if not report:
         return 0
     known = {path_key(str(item["library_path"])) for item in findings}
+    # A song that is not whole is named by its place in the backup. The check names where it is.
+    known |= {
+        path_key(str(item["current_path"]))
+        for item in findings
+        if item["class"] == "unexpected" and item.get("current_path")
+    }
+    gone = {path_key(str(item["library_path"])) for item in findings if item["kind"] == "missing"}
     added = 0
-    for item in report.get("findings") or ():
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+    for reported in report.get("findings") or ():
+        if not isinstance(reported, dict) or not isinstance(reported.get("path"), str):
             continue
-        path = str(item["path"])
+        path = str(reported["path"])
         if path_key(path) in known:
             continue
         mirror_path, mirror_size = _mirror_copy(path, pairs)
+        item = manifest_check.still_true(reported, history, copy_size=mirror_size)
+        if item is None:
+            continue
+        if item.get("kind") == "missing" and _named_before(path_key(path), gone, history):
+            continue
         finding = Finding(
             index=start + added,
             kind=str(item.get("kind") or "changed"),
@@ -567,6 +736,21 @@ def _join_check(
         known.add(path_key(path))
         added += 1
     return added
+
+
+def _named_before(key: str, gone: set[str], history: LibraryHistory) -> bool:
+    """Whether the comparison names the song that was last at ``key`` already, by an earlier path
+    of it: the only song of that path that is not there."""
+
+    record = history.record_of(key)
+    if record is None:
+        return False
+    present = PresentNow(history, ())
+    for former in {place for place, _until in history.left.get(record, ())} & gone:
+        lost = [trail for trail in history.trails(former, present) if not trail.here]
+        if [trail.last for trail in lost] == [key]:
+            return True
+    return False
 
 
 def _mirror_copy(path: str, pairs: Sequence[MirrorRoot]) -> tuple[str | None, int | None]:

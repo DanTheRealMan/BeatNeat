@@ -196,7 +196,7 @@ def execute_contribution(
             payload_digest=plan.payload_digest,
             now_ms=_now_ms(),
         )
-    gateway = create_acoustid_contribution_gateway(settings)
+    gateway = create_acoustid_contribution_gateway(service.session_factory, settings)
     try:
         credentials = gateway.credentials(reference)
     except ProviderBlockedError as error:

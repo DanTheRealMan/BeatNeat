@@ -72,8 +72,9 @@ def test_kept_rows_never_appear_in_the_letters_filter(researched, monkeypatch):
         reason="",
         kept_at=None,
     )
-    monkeypatch.setattr(projection, "read_kept_tracks", lambda _: [kept])
-    monkeypatch.setattr(projection, "read_review_list_facts", lambda _: SimpleNamespace(kept=1))
+    monkeypatch.setattr(projection, "kept_track_ids", lambda *_: (kept.inventory_record_id,))
+    monkeypatch.setattr(projection, "read_kept_tracks", lambda *_, **_ids: [kept])
+    monkeypatch.setattr(projection, "count_kept_tracks", lambda *_: 1)
     only = service.invoke(
         "review.queue.page",
         {

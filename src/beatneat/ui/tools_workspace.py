@@ -33,8 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from beatneat.application.deep_check_facts import DeepCheckFacts, read_deep_check_facts
@@ -65,13 +64,14 @@ from beatneat.ui.tools_list_page import ListActions, RunningTool, ToolsListPage
 from beatneat.ui.write_confirmation import WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
-    from beatneat.ui.audio_leveling_page import AudioLevelingPage
     from beatneat.ui.audio_trim_page import AudioTrimPage
     from beatneat.ui.checkup_job import CheckupJob
     from beatneat.ui.format_conversion_page import FormatConversionPage
     from beatneat.ui.genres_page import GenresPage
+    from beatneat.ui.leveling_workbench import LevelingWorkbench
+    from beatneat.ui.mood_page import MoodPage
     from beatneat.ui.research_page import ResearchPage
-    from beatneat.ui.tempo_key_page import TempoKeyPage
+    from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
     from beatneat.ui.window_jobs import WindowJob
     from beatneat.ui.write_access_question import WriteBlocked
 
@@ -108,6 +108,9 @@ class ToolsCallbacks:
     server_writes: Callable[[], bool] = lambda: False
     # 0.9.9: a finished tool leads on to a view of the window (Review's Approved).
     open_place: Callable[[Place], None] | None = None
+    # 0.9.10: open a tool (its key) for these files.
+    open_for_files: Callable[[str, tuple[Path, ...]], None] | None = None
+    selected_files: Callable[[], tuple[Path, ...]] = tuple
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +204,7 @@ class ToolsWorkspace(QWidget):
         self._states_runner.succeeded.connect(self._on_states)
         self._states_runner.failed.connect(self._on_states_failed)
         self._states_wanted = False
-        # How many approvals a failed Apply left behind: the list shows that tool only for them.
+        # Count approvals left behind by a failed Apply for the tool's badge.
         self._approvals_runner = TaskRunner(self)
         self._approvals_runner.succeeded.connect(self._on_approvals)
         self._approvals_runner.busy_changed.connect(self._start_approvals_count)
@@ -223,10 +226,11 @@ class ToolsWorkspace(QWidget):
         self._run_page: ToolRunPage | None = None
         self._tool_forms: list[ToolFormPage | ToolShell] = []
         self._conversion_page: FormatConversionPage | None = None
-        self._audio_leveling_page: AudioLevelingPage | None = None
+        self._opening_leveling: object | None = None
+        self._audio_leveling_page: LevelingWorkbench | None = None
         self._audio_trim_page: AudioTrimPage | None = None
-        self._tempo_key_page: TempoKeyPage | None = None
-        self._mood_page: TempoKeyPage | None = None
+        self._tempo_key_page: TempoKeyWorkbench | None = None
+        self._mood_page: MoodPage | None = None
         self._genres_page: GenresPage | None = None
         self._folder_art: ToolAdapter | None = None
         # The tool whose saved result held when its last write began ("": none).
@@ -289,16 +293,21 @@ class ToolsWorkspace(QWidget):
         self._finder = self.list_page.finder
         self.pages.addWidget(self.list_page)
         self.pages.addWidget(self._checkup)
-        find_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
-        find_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        find_shortcut.activated.connect(self.list_page.focus_finder)
-        self.pages.currentChanged.connect(lambda index: find_shortcut.setEnabled(index == 0))
         self.pages.currentChanged.connect(lambda _index: self.place_changed.emit())
         self._constructed = True
 
     def _list_part_built(self, part: QObject) -> None:
         if self._constructed:
             self.widgets_built.emit(part)
+            # Give the shared page and Artist names' filters and picture panel
+            # separate turns on the first visit to the Tags group.
+            group = part.parent()
+            if isinstance(group, ToolGroupPanel) and group.key == "tags" and self._defer_reads():
+                QTimer.singleShot(20, self, self._prepare_tags_page)
+
+    def _prepare_tags_page(self) -> None:
+        if not self._closed and self.list_page.isVisible() and self.groups["tags"].open:
+            _ = self.run_page
 
     def _request_checkup(self) -> None:
         if not self._closed:
@@ -359,9 +368,18 @@ class ToolsWorkspace(QWidget):
     def groups(self) -> dict[str, ToolGroupPanel]:
         return self.list_page.groups
 
+    def conversion_failed_in_activity(self, operation: str, reason: str) -> None:
+        if self._conversion_page is not None:
+            self._conversion_page.undone_elsewhere((operation,), failure=reason)
+
     def undone_elsewhere(self, operations: Collection[str]) -> None:
+        if conversion := getattr(self, "_conversion_page", None):
+            conversion.undone_elsewhere(operations)
         if self._run_page is not None:
             self._run_page.undone_elsewhere(operations)
+        for page in self._tool_forms:
+            if isinstance(page, ToolShell):
+                page.undone_elsewhere(operations)
 
     @property
     def run_page(self) -> ToolRunPage:
@@ -385,8 +403,13 @@ class ToolsWorkspace(QWidget):
             page.busy_changed.connect(self._on_run_busy_changed)
             page.confirmation_closed.connect(lambda: self._on_run_busy_changed(False))
             page.open_requested.connect(lambda key: self.open_tool(key))
+            page.open_filtered_requested.connect(
+                lambda key, filters: self.open_tool(key, filters=filters)
+            )
             if self._callbacks.open_place is not None:
                 page.place_requested.connect(self._callbacks.open_place)
+            if self._callbacks.open_for_files is not None:
+                page.files_requested.connect(self._callbacks.open_for_files)
             self.pages.addWidget(page)
             if self._closed:
                 page.shutdown()  # asked for after the window closed: closed as well
@@ -453,6 +476,7 @@ class ToolsWorkspace(QWidget):
             )
             page.back_requested.connect(self._back)
             page.wrote.connect(lambda: self._wrote("lossless"))
+            page.repair_requested.connect(lambda: self._callbacks.open_dialog("repair_files"))
             self._conversion_page = page
             self.pages.addWidget(page)
             self.widgets_built.emit(page)
@@ -472,47 +496,14 @@ class ToolsWorkspace(QWidget):
             self.widgets_built.emit(page)
         self._activate_job_page(page, None)
 
-    def show_audio_leveling(
-        self,
-        paths: Sequence[Path],
-        settings: UserSettings,
-        *,
-        origin: tuple[str, Callable[[], None]] | None = None,
-        method: str | None = None,
-        selection_count: int | None = None,
-    ) -> None:
-        from beatneat.ui.audio_leveling_page import AudioLevelingPage
-
-        if self._closed:
-            return
-        if self._audio_leveling_page is None:
-            page = AudioLevelingPage(
-                self._page_service_factory,
-                write_blocked=self._write_blocked,
-                confirm=self._confirm,
-                session_factory=self._session_factory,
-            )
-            page.back_requested.connect(self._back)
-            page.wrote.connect(lambda: self._wrote("audio_leveling"))
-            self._audio_leveling_page = page
-            self.pages.addWidget(page)
-            self.widgets_built.emit(page)
-        self._set_pending(None)
-        self._audio_leveling_page.open_selection(
-            paths,
-            settings,
-            audit_on_open=origin is not None,
-            method=method,
-            selection_count=selection_count,
-        )
-        self._activate_job_page(self._audio_leveling_page, origin)
-
     def show_audio_trim(
         self,
         paths: Sequence[Path],
         settings: UserSettings,
         *,
         selection_count: int | None = None,
+        explicit: bool = False,
+        origin: tuple[str, Callable[[], None]] | None = None,
     ) -> None:
         """0.9.1: Trim song starts and ends, with the songs its last look found."""
 
@@ -544,64 +535,18 @@ class ToolsWorkspace(QWidget):
             self.pages.addWidget(page)
             self.widgets_built.emit(page)
         self._set_pending(None)
-        page.open_selection(paths, settings, selection_count=selection_count)
-        self._activate_job_page(page, None)
+        page.open_selection(paths, settings, selection_count=selection_count, explicit=explicit)
+        self._activate_job_page(page, origin)
 
     def show_trim_playback(self, message: str, active: bool) -> None:
         if self._audio_trim_page is not None:
             self._audio_trim_page.set_playback(message, active)
 
-    def show_tempo_key(
-        self,
-        paths: Sequence[Path],
-        settings: UserSettings,
-        *,
-        selection_count: int,
-        mood: bool = False,
-        origin: tuple[str, Callable[[], None]] | None = None,
-        recorded_mood: tuple[Path, str] | None = None,
-        run_id: str | None = None,
-    ) -> None:
-        from beatneat.ui.tempo_key_page import TempoKeyPage
-
-        if self._closed:
-            return
-        page = self._mood_page if mood else self._tempo_key_page
-        if page is None:
-            page = TempoKeyPage(
-                self._page_service_factory,
-                write_blocked=self._write_blocked,
-                confirm=self._confirm,
-                mood=mood,
-                session_factory=self._session_factory,
-            )
-            page.back_requested.connect(self._back)
-            page.wrote.connect(lambda: self._wrote("mood" if mood else "tempo_key"))
-            if mood:
-                self._mood_page = page
-            else:
-                self._tempo_key_page = page
-            self.pages.addWidget(page)
-            self.widgets_built.emit(page)
-        self._set_pending(None)
-        page.open_selection(
-            paths,
-            settings,
-            selection_count=selection_count,
-            audit_on_open=origin is not None and recorded_mood is None and run_id is None,
-        )
-        self._activate_job_page(page, origin)
-        if recorded_mood is not None:
-            page.open_recorded_mood_preview(*recorded_mood)
-        if run_id is not None:
-            # 0.8.64: Home's overnight suggestions open that run's results.
-            page.open_run_results(run_id)
-
     @property
     def run_page_built(self) -> bool:
         return self._run_page is not None
 
-    def show_genres(self) -> GenresPage:
+    def show_genres(self, *, origin: tuple[str, Callable[[], None]] | None = None) -> GenresPage:
         from beatneat.ui.genres_page import GenresPage
 
         if self._genres_page is None:
@@ -620,7 +565,9 @@ class ToolsWorkspace(QWidget):
             self.widgets_built.emit(page)
         self._set_pending(None)
         self._set_origin(None)
-        self._activate_job_page(self._genres_page, None)
+        self._activate_job_page(self._genres_page, origin)
+        if self._opening_from_list:
+            self._genres_page.open_selection(self._callbacks.selected_files())
         return self._genres_page
 
     def show_research(
@@ -646,12 +593,20 @@ class ToolsWorkspace(QWidget):
     # The list --------------------------------------------------------------------------------
 
     def show_list(self) -> None:
+        self._opening_leveling = None
         # A tool that was asked for on the list still waits there.
         if self._pending is None or not self._pending.from_list:
             self._set_pending(None)
         self._set_origin(None)
         self.pages.setCurrentIndex(0)
         self.refresh_states()
+
+    def find_tool(self) -> None:
+        """The list with the keys in its search (Ctrl+K, from anywhere in the window)."""
+
+        if self.pages.currentIndex() != 0:
+            self.show_list()
+        self.list_page.focus_finder()
 
     def show_job(self, job: WindowJob[QObject]) -> bool:
         """Show the existing page that owns a job without reopening its scope."""
@@ -763,7 +718,16 @@ class ToolsWorkspace(QWidget):
 
         self._opening_from_list = True
         try:
-            self.open_tool(key)
+            from beatneat.ui.selection_tools import FILE_AUDITS
+
+            if (
+                key in FILE_AUDITS
+                and self._callbacks.open_for_files
+                and (paths := self._callbacks.selected_files())
+            ):
+                self._callbacks.open_for_files(key, paths)
+            else:
+                self.open_tool(key)
         finally:
             self._opening_from_list = False
 

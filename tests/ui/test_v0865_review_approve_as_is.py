@@ -8,6 +8,7 @@ records is in ``tests/unit/automation/test_v0865_approve_as_is.py``. Invented na
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,13 @@ def test_approve_reads_approve_as_is_and_is_enabled_when_nothing_is_proposed(
     session_factory, _song, _record = _library(tmp_path)
     window = _window(qtbot, session_factory, tmp_path)
 
+    # An already matching proposal is optional. It stays out of To decide, but can
+    # still be explicitly confirmed in All. An applied row cannot be confirmed again.
+    row = window.review_queue_controller.review_item_at_row(0)
+    assert row.review_state == "not_ready" and row.decision_state == "required"
+    assert replace(row, candidate_status="applied").decision_state == "not_ready"
+    assert replace(row, candidate_status="selected").decision_state == "not_ready"
+    assert replace(row, effective_change_state="metadata_changes").decision_state == "not_ready"
     approve = window.findChild(QPushButton, "approveProposalButton")
     assert approve.isEnabled()
     assert approve.text() == "Approve as is"

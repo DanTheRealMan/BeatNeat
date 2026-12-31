@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.genre_policy import genre_policy
@@ -44,6 +44,8 @@ from beatneat.application.genre_repair import (
     JournalIndex,
     former_paths,
 )
+from beatneat.db.inventory_scope import library_files
+from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.genre_policy import GenrePolicy, genre_key
 from beatneat.domain.genre_values import genres_from_document
 
@@ -61,7 +63,6 @@ ORIGIN_LABELS: Final[dict[str, str]] = {
     "journal": "The write journal's before-state",
     "backup_file": "The backup file the journal names",
 }
-MAX_LISTED: Final = 100_000
 
 type BackupReader = Callable[[Path], tuple[str, ...]]
 
@@ -278,25 +279,24 @@ def find_genre_losses(
         if found is None:
             continue
         kind, before, now, lost = found
-        if len(report.losses) < MAX_LISTED:
-            report.losses.append(
-                GenreLoss(
-                    record_id=int(record_id),
-                    path=str(path),
-                    size_bytes=int(size),
-                    modified_time_ns=int(mtime),
-                    current=tuple(current),
-                    before=before,
-                    lost=lost,
-                    kind=kind,
-                    origin=origin,
-                    write=write,
-                    now=now,
-                )
+        report.losses.append(
+            GenreLoss(
+                record_id=int(record_id),
+                path=str(path),
+                size_bytes=int(size),
+                modified_time_ns=int(mtime),
+                current=tuple(current),
+                before=before,
+                lost=lost,
+                kind=kind,
+                origin=origin,
+                write=write,
+                now=now,
             )
+        )
     if progress is not None and not report.stopped:
         progress(offset + total, offset + total, "Comparing genres with the earliest writes")
-    report.stats["files_checked"] = total
+    report.stats["files_checked"] = index - 1 if report.stopped else total
     return report
 
 
@@ -312,15 +312,28 @@ def _journal_events(session: Session) -> int:
 
 
 def _current_records(session: Session, paths: Sequence[str] | None) -> list[tuple[Any, ...]]:
-    sql = (
-        "SELECT id, path, size_bytes, modified_time_ns, genre, genres FROM inventory_records "
-        "WHERE status = 'ok'"
+    record = InventoryRecordModel
+    query = (
+        select(
+            record.id,
+            record.path,
+            record.size_bytes,
+            record.modified_time_ns,
+            record.genre,
+            record.genres,
+        )
+        .where(record.status == "ok")
+        .order_by(record.id)
     )
-    rows = [tuple(row) for row in session.execute(text(sql + " ORDER BY id"))]
     if paths is None:
-        return rows
-    wanted = {os.path.normcase(os.path.abspath(path)) for path in paths}
-    return [row for row in rows if os.path.normcase(os.path.abspath(str(row[1]))) in wanted]
+        # 0.9.10: your library (``db/inventory_scope``). A named file is read wherever it is.
+        query = query.where(*library_files(session))
+    wanted = None if paths is None else {os.path.normcase(os.path.abspath(path)) for path in paths}
+    return [
+        tuple(row)
+        for row in session.execute(query.execution_options(yield_per=500))
+        if wanted is None or os.path.normcase(os.path.abspath(str(row[1]))) in wanted
+    ]
 
 
 def losses_by_record(report: GenreLossReport) -> Mapping[int, GenreLoss]:
@@ -330,7 +343,6 @@ def losses_by_record(report: GenreLossReport) -> Mapping[int, GenreLoss]:
 __all__ = [
     "COLLAPSED",
     "KIND_LABELS",
-    "MAX_LISTED",
     "NON_ID3_SYSTEMS",
     "ORIGIN_LABELS",
     "REPLACED",

@@ -114,6 +114,7 @@ _REASON_LABELS: Final[dict[str, Message]] = {
     "length_unverified": words.AUDIO_REPAIR_UNVERIFIED,
     "decode_length_unverified": words.AUDIO_REPAIR_DECODING,
     "may_be_missing_audio": (words.AUDIO_REPAIR_INSPECT),
+    "may_lose_audio": words.REPAIR_FILES_CHOOSE_THERE,
     "decode_unavailable": words.AUDIO_REPAIR_DECODE,
     "rebuild_unverified": words.AUDIO_REPAIR_FAILED,
     "vbr_header_layout": words.AUDIO_REPAIR_FIELDS,
@@ -134,6 +135,12 @@ _REASON_LABELS: Final[dict[str, Message]] = {
 
 
 REASONS: Final = {key: message.text for key, message in _REASON_LABELS.items()}
+
+
+def reason_label(code: str) -> Message | None:
+    """0.9.10: the words of a reason, a part of a sentence, for Repair files."""
+
+    return _REASON_LABELS.get(code)
 
 
 def _name(path: str) -> str:
@@ -461,9 +468,10 @@ def confirmation(
         problems=left_out(items),
         unchanged=unchanged,
         reversibility=words.AUDIO_REPAIR_UNDO_HERE() if undo_here else words.AUDIO_REPAIR_UNDO(),
+        can_undo=True,
         confirm_label=title,
         item_heading=words.DECODE_FILE() if kind == "backup_replacement" else "",
-    )
+    ).for_files(item.get("path") for item in ready)
 
 
 def outcome_text(kind: str, result: Mapping[str, Any], *, undo_here: bool = False) -> str:
@@ -557,4 +565,5 @@ __all__ = [
     "not_started",
     "nothing_done",
     "outcome_text",
+    "reason_label",
 ]

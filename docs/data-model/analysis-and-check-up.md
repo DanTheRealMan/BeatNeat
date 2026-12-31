@@ -8,7 +8,7 @@ These tables hold measurements taken from the files themselves. Each result is t
 
 The Library check-up tables are counters that database triggers keep up to date whenever the inventory, the cover facts, the fingerprints or the library folders change. They let the check-up recount only what changed since its last run. The counts each check found are kept in the settings table.
 
-This page describes 16 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 18 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -29,6 +29,8 @@ This page describes 16 tables. Each column's type, whether it is required, its a
 - [`library_checkup_ranges`](#library_checkup_ranges)
 - [`file_comparisons`](#file_comparisons)
 - [`file_comparison_retries`](#file_comparison_retries)
+- [`file_comparison_decisions`](#file_comparison_decisions)
+- [`file_comparison_undos`](#file_comparison_undos)
 
 ## How the tables relate
 
@@ -42,6 +44,7 @@ erDiagram
     tempo_key_batches ||--o{ tempo_key_batch_tracks : "run_id"
     inventory_records |o--o| file_comparisons : "inventory_record_id"
     operation_runs ||--o{ file_comparison_retries : "run_id"
+    file_comparison_decisions |o--o| file_comparison_undos : "decision_id"
     inventory_records ||..o{ decode_verifications : "same path"
     inventory_records ||..o{ lossy_origin_results : "same path"
     inventory_records ||..o{ audio_trim_scans : "same path"
@@ -321,10 +324,10 @@ One row per Library track: what its embedded front cover is (its pixel size, its
 
 ## `track_mood_observations`
 
-One row per Library track whose mood was measured on this computer: its energy and valence scores, the bands they fall in when the model is confident, a mood label, and the bands you confirmed in Mood Review. Playlists by mood and energy read it; nothing is sent anywhere.
+One row per Library track whose mood was measured on this computer: its energy and feel (valence) scores, the bands they fall in when the model is confident, a mood label, and the bands you confirmed in the Mood tool. Playlists by mood and energy read it; nothing is sent anywhere.
 
 - A trigger refuses a row whose size and modification time are not the track's current ones, so a measurement is always of the current file.
-- A band or a mood label is stored only when its confidence is at least 0.8; a lower-confidence score stays raw for Mood Review.
+- A band or a mood label is stored only when its confidence is at least 0.8; a lower-confidence score stays raw until you confirm it in the Mood tool.
 - Your confirmations are cleared when the file's audio (its SHA-256) changes. After a tag write that keeps the audio, the measurement and the confirmations move to the new file identity.
 
 | | |
@@ -351,8 +354,8 @@ One row per Library track whose mood was measured on this computer: its energy a
 | `valence_confidence` | `FLOAT` | no | How sure the valence reading is, from 0 to 1. |
 | `mood` | `TEXT` | no | A mood label (`Upbeat`, `Tense`, `Calm` or `Melancholy`) when its confidence is at least 0.8; empty otherwise. *Allowed: `Upbeat`, `Tense`, `Calm`, `Melancholy`.* |
 | `mood_confidence` | `FLOAT` | no | How sure the mood label is, from 0 to 1. |
-| `confirmed_energy` | `TEXT` | no | The energy band you confirmed in Mood Review (`Low` or `High`); empty when not confirmed or confirmed as unknown. *Allowed: `Low`, `High`.* |
-| `confirmed_valence` | `TEXT` | no | The valence band you confirmed in Mood Review (`Negative` or `Positive`); empty when not confirmed or confirmed as unknown. *Allowed: `Negative`, `Positive`.* |
+| `confirmed_energy` | `TEXT` | no | The energy band you confirmed in the Mood tool (`Low` or `High`); empty when not confirmed or confirmed as unknown. *Allowed: `Low`, `High`.* |
+| `confirmed_valence` | `TEXT` | no | The feel (valence) band you confirmed in the Mood tool (`Negative` or `Positive`); empty when not confirmed or confirmed as unknown. *Allowed: `Negative`, `Positive`.* |
 
 **Keys, indexes and triggers**
 
@@ -508,7 +511,7 @@ One row per track of a batch measurement run: the track as it was when the run f
 | `initial_key` | The measured musical key (tempo and key). |
 | `analysed_seconds` | How many seconds of audio were analysed (tempo and key). |
 | `energy` | The energy reading: its raw score, band and confidence (mood). |
-| `valence` | The valence reading: its raw score, band and confidence (mood). |
+| `valence` | The feel (valence) reading: its raw score, band and confidence (mood). |
 | `mood` | The mood label, when confident (mood). |
 | `tag_comparison.current` | The file's current tag values. |
 | `tag_comparison.proposed` | The tag values the measurement proposes, if any. |
@@ -691,6 +694,76 @@ Songs to try once more at the end of **Files that changed by themselves**. A sma
 
 - Primary key: `run_id`, `page`, `inventory_record_id`.
 - Foreign key `run_id` to [`operation_runs`](runs-settings-and-leases.md#operation_runs) (on delete: cascade).
+
+## `file_comparison_decisions`
+
+What each **Use this file from now on** replaced: the earlier record of one file and the result it had. It is what Undo brings back.
+
+- Append-only. A row is written in the transaction that makes the new record, and only beside that record.
+- Decisions made before this table existed have no row, so they have no Undo.
+
+| | |
+|---|---|
+| **Written by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Read by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Kept** | Kept for good, also after the track leaves the Library. Downgrade refuses to discard decisions. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `decision_id` | `INTEGER` | yes | Number of the decision. The next one is always higher. *Primary key.* |
+| `run_id` | `TEXT` | yes | The run that made the decision. One Undo can cover every file of a run. |
+| `inventory_record_id` | `INTEGER` | yes | Library track id at the time of the decision. No reference, because the decision outlives the track. |
+| `path` | `TEXT` | yes | Path of the file when it was accepted. |
+| `size_bytes` | `INTEGER` | yes | Size of the accepted file. |
+| `modified_time_ns` | `INTEGER` | yes | Modification time of the accepted file in nanoseconds. |
+| `sha256` | `BLOB` | yes | Whole-file SHA-256 of the accepted file, 32 bytes. |
+| `decided_at_ns` | `INTEGER` | yes | Time of the new record in nanoseconds since the Unix epoch. With the digest it names the exact record this decision made. |
+| `earlier_size_bytes` | `INTEGER` | no | File size in the earlier record. |
+| `earlier_modified_time_ns` | `INTEGER` | no | Modification time in the earlier record, in nanoseconds. |
+| `earlier_sha256` | `BLOB` | no | Whole-file SHA-256 in the earlier record, when it had one. |
+| `earlier_source` | `TEXT` | no | Who made the earlier record. *Allowed: `remembered`, `manifest`, `duplicates`, `beatneat`, `accepted`.* |
+| `earlier_recorded_at_ns` | `INTEGER` | no | Time of the earlier whole-file record in nanoseconds since the Unix epoch. |
+| `earlier_audio_sha256` | `BLOB` | no | Sound digest in the earlier record, when it had one. |
+| `earlier_audio_version` | `INTEGER` | no | Which audio reader made that sound digest. |
+| `earlier_audio_at_ns` | `INTEGER` | no | Time of the earlier sound record in nanoseconds since the Unix epoch. |
+| `earlier_outcome` | `TEXT` | yes | The result the file had before the decision. *Allowed: `saved`, `tags`, `sound_saved`, `sound`, `different`, `conflict`, `sound_lost`, `sound_uncertain`.* |
+| `earlier_checked_at_ns` | `INTEGER` | yes | Time of that result in nanoseconds since the Unix epoch. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `decision_id`.
+- Index `ix_file_comparison_decisions_run` on `run_id,decision_id`.
+- Index `ix_file_comparison_decisions_track` on `inventory_record_id,decided_at_ns`.
+- Referred to by [`file_comparison_undos`](analysis-and-check-up.md#file_comparison_undos).`decision_id` (on delete: no action).
+- Triggers (3): `file_comparison_decisions_delete_guard`, `file_comparison_decisions_insert_guard`, `file_comparison_decisions_update_guard`.
+
+## `file_comparison_undos`
+
+The Undo of one decision in `file_comparison_decisions`. A decision can be undone once.
+
+- Append-only. The database accepts a row only when the earlier record is back in `file_comparisons`.
+
+| | |
+|---|---|
+| **Written by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Read by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Kept** | Kept for good with its decision. Downgrade refuses while any decision is kept. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `decision_id` | `INTEGER` | yes | The decision that was undone, also the key of this record. *Primary key. Refers to [`file_comparison_decisions`](analysis-and-check-up.md#file_comparison_decisions).`decision_id`.* |
+| `undo_id` | `TEXT` | yes | The first half of the confirmation that approved the Undo. Continue recognizes its own work by it. |
+| `undone_at_ns` | `INTEGER` | yes | Time of the Undo in nanoseconds since the Unix epoch. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `decision_id`.
+- Foreign key `decision_id` to [`file_comparison_decisions`](analysis-and-check-up.md#file_comparison_decisions) (on delete: no action).
+- Triggers (3): `file_comparison_undos_delete_guard`, `file_comparison_undos_insert_guard`, `file_comparison_undos_update_guard`.
 
 ---
 

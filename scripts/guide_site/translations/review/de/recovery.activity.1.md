@@ -1,23 +1,10 @@
 ## Aktivität
 
-Unter **Aktivität** (`Ctrl+6`) steht jeder Vorgang in einer eigenen Zeile, der neueste
-zuerst. Die Einträge sind nach **Heute**, **Gestern** und anschließend nach Datum
-gruppiert. Alle Uhrzeiten sind Ortszeiten. Das Symbol in jeder Zeile zeigt die Art des
-Vorgangs an. Ein Stift auf bernsteinfarbenem Grund steht für eine Dateiänderung, ein
-Häkchen für eine Entscheidung unter „Prüfen“, ein Kreispfeil für einen Scan und zwei
-überlappende Quadrate für Duplikate. Für Plex sehen Sie den Plex-Pfeil, für ein Werkzeug
-einen Schraubenschlüssel und für einen angehaltenen Vorgang, der Ihre Aufmerksamkeit
-braucht, ein Dreieck. Daneben steht in einfachen Worten, was in welchem Umfang passiert
-ist („3 Titel geschrieben“, „3 Vorschläge freigegeben“, „Scan abgeschlossen“, „2 Duplikate
-wiederherstellbar entfernt“, „Künstlernamen vereinheitlicht: Neon Atlas“, „Plex
-synchronisiert“). Eine weitere Zeile zeigt, was betroffen war und was geprüft wurde
-(„Aus ‚Prüfen‘ · Tags in 3 Dateien geschrieben, 2 in Albumordner verschoben · Dateien
-geprüft“, „Nur Entscheidungen, nichts geschrieben“).
+Nachdem Sie ein Duplikat wiederhergestellt haben, können Sie nach beiden gespeicherten Titeln suchen. Klappen Sie die Zeile auf, um zu sehen, welche Kopie entfernt wurde, welche blieb und wann der Titel wiederhergestellt wurde.
 
-**Dateien geprüft** bezieht sich auf den abgeschlossenen Schreibvorgang. Mit der
-Standardeinstellung **Vollständige Dateisicherung · Empfohlen** bleibt die Sicherung für
-„Rückgängig machen“ erhalten. Bei **Nur Datenbankverlauf (Dateiänderungen nach dem Speichern nicht rückgängig zu machen)** bleibt der Eintrag unter
-„Aktivität“ erhalten, auch wenn die Sicherung freigegeben wird.
+Unter **Aktivität** (`Ctrl+6`) steht jeder Vorgang in einer eigenen Zeile, der neueste zuerst. Die Einträge sind nach **Heute**, **Gestern** und anschließend nach Datum gruppiert. Alle Uhrzeiten sind Ortszeiten. Das Symbol in jeder Zeile zeigt die Art des Vorgangs an. Ein Stift auf bernsteinfarbenem Grund steht für eine Dateiänderung, ein Häkchen für eine Entscheidung unter „Prüfen“, ein Kreispfeil für einen Scan und zwei überlappende Quadrate für Duplikate. Für Plex sehen Sie den Plex-Pfeil, für ein Werkzeug einen Schraubenschlüssel und für einen angehaltenen Vorgang, der Ihre Aufmerksamkeit braucht, ein Dreieck. Daneben steht in einfachen Worten, was in welchem Umfang passiert ist („3 Lieder geändert“, „3 Vorschläge freigegeben“, „Scan abgeschlossen“, „Copper Rain · 2 Kopien entfernt“, „Interpretennamen vereinheitlicht: Neon Atlas“, „Plex synchronisiert“). Eine weitere Zeile zeigt, was betroffen war und was geprüft wurde („Aus ‚Prüfen‘ · Tags in 3 Dateien geschrieben, 2 in Albumordner verschoben · Dateien geprüft“, „Nur Entscheidungen, nichts geschrieben“).
+
+**Dateien geprüft** bezieht sich auf den abgeschlossenen Schreibvorgang. Mit der Standardeinstellung **Vollständige Dateisicherung · Empfohlen** bleibt die Sicherung für „Rückgängig machen“ erhalten. Bei **Nur Datenbankverlauf** behält „Anwenden“ unter „Prüfen“ die alten Tags für „Rückgängig“ und gibt die Sicherung danach frei. Manche Werkzeuge behalten nur den Eintrag.
 
 Wird eine Anfrage aus „Prüfen“ auf dem Server noch vor Beginn des Schreibvorgangs
 gestoppt, steht unter „Aktivität“ hinter dem Vorgang **wurde nicht ausgeführt**.
@@ -32,7 +19,7 @@ die Ereignisse des Stapels und die Freigaben. Früher verteilte sich das alles i
 auf sieben Registerkarten. Unter „Aktivität“ sehen Sie die Schritte nach Vorgang gruppiert.
 
 - Jede Transaktion steht in einer Zeile. Ihre Ereignisse bilden die Protokollschritte.
-- Alle Dateien eines Stapels stehen zusammen in der Zeile des Stapels.
+- Alle Dateien eines Stapels stehen zusammen in der Zeile des Stapels. Ordnet der Eintrag Cover diesem Anwenden zu, können Sie beides gemeinsam rückgängig machen. Öffnen Sie die Zeile für die einzelnen Schritte, einschließlich einer späteren Rücknahme. Bei einer Entfernung kann auch die Antwort auf die Aktualisierungsanfrage an Plex erscheinen.
 - Einzelne Schreibvorgänge derselben Art und aus derselben Quelle („Prüfen“, „Vollautomatik“
   oder ein Werkzeug) erscheinen in einer Zeile, wenn jeweils weniger als zehn Minuten
   dazwischenliegen. So sehen Sie einen Lauf der Vollautomatik mit seinem Ergebnis in einer Zeile.
@@ -41,8 +28,26 @@ auf sieben Registerkarten. Unter „Aktivität“ sehen Sie die Schritte nach Vo
   anwenden…“), erscheinen diese in der Zeile des Schreibvorgangs.
 - Ein Scan, eine Plex-Synchronisierung, ein Durchlauf der Erkennung, ein abgelehnter
   Versuch, Änderungen anzuwenden, eine Konvertierung in FLAC, eine Reparatur des letzten
-  Frames und eine Künstler- oder Albumreparatur in Plex erhalten jeweils eine eigene Zeile.
+  Frames und eine Interpreten- oder Albumreparatur in Plex erhalten jeweils eine eigene Zeile.
 - Das Kürzen mehrerer Titel erscheint in einer Zeile.
+- Einmal „Anwenden“ bei „Stimmung“ oder bei „BPM und Tonart“ ergibt eine Zeile, ebenso ein Durchlauf
+  von „Lautstärke angleichen“ oder „Formatkonvertierung“.
+
+**Große Änderungen.** Eine Zeile zählt alle Dateien ihres Durchlaufs, auch 10.000. Ein großer
+Durchlauf verdeckt nie die Einträge davor.
+
+- **„Stimmung“ und „BPM und Tonart“.** Mit **Rückgängig machen…** in der Zeile nehmen Sie alles zurück, was noch besteht. Die Details zeigen die Lieder in Gruppen von 50. Mit **Nächste Lieder** oder **Vorherige Lieder** blättern Sie weiter. Die separate Liste zum einzelnen Rückgängigmachen umfasst die aktuelle Gruppe von bis zu 1.000 Dateien.
+- **„Lautstärke angleichen“ und „Formatkonvertierung“.** Die Zeile hat kein **Rückgängig machen** für
+  den ganzen Durchlauf. Die Details listen jede Datei mit einem eigenen **Rückgängig machen** auf. Um
+  eine ganze Lautstärkeanpassung auf einmal zurückzunehmen, wählen Sie **Rückgängig machen…** auf der
+  Seite des Werkzeugs, bevor Sie BeatNeat schließen.
+
+Manche langen Serien sind nicht als ein Durchlauf erfasst: Titel, die Sie unter „Prüfen“ einzeln
+geschrieben haben, und Tags aus „Stimmung“ oder „BPM und Tonart“ von vor Version 0.9.10. Von einer
+solchen Serie liest „Aktivität“ 1.000 Dateiänderungen. In der Zeile steht dann „ältere nicht
+mitgezählt“, und **Rückgängig machen…** nimmt nur die aufgeführten zurück. Die älteren stehen unter
+**Alle Protokolleinträge**. Ist der Plan eines älteren „Anwenden“ bei „Stimmung“ oder „BPM und
+Tonart“ noch gespeichert, umfasst die Zeile alles. BeatNeat bewahrt beendete Aufträge 30 Tage auf.
 
 **Mehrere Schreibvorgänge aus „Prüfen“ gemeinsam rückgängig machen.** Wenn Sie Titel
 einzeln geschrieben haben und diese unter „Aktivität“ in derselben Zeile stehen, wählen
@@ -61,6 +66,14 @@ prüfen Sie die neue Vorschau.
 der Zeile und wählen Sie neben dem Titel **Änderung dieses Titels rückgängig machen…**.
 Die übrigen Titel bleiben unverändert. Bei einem zweimal geschriebenen Titel kommt die
 spätere Änderung zuerst an die Reihe. Danach erhält die frühere eine eigene Schaltfläche.
+
+**Das Entfernen mehrerer Titel rückgängig machen.** Jeder Titel kommt zurück, dessen Kopie im
+Wiederherstellungsordner liegt.
+
+- BeatNeat nennt jeden Titel, der nicht zurückkommen kann, und den Grund. Wählen Sie **Rückgängig
+  machen…** noch einmal, wenn seine Kopie wieder im Wiederherstellungsordner liegt.
+- Wurde eine Liste außerhalb von BeatNeat geändert, nachdem Einträge auf die behaltene Kopie umgestellt wurden, bleibt die ganze Liste unverändert. Der Titel kommt zurück, doch diese Einträge spielen weiterhin die behaltene Kopie ab. Öffnen Sie die genannte Liste im Wiedergabelisten-Editor, um sie zu ändern.
+- Bevor BeatNeat eine bearbeitete Liste aktualisiert, sichert es eine Kopie, die Sie unter „Aktivität“ wiederherstellen können. Fügt BeatNeat einen entfernten Titel neben einem seiner früheren Nachbarn ein, prüfen Sie seine Position.
 
 Die Schaltfläche **Rückgängig machen…** in der Abschlussmeldung einer Umbenennung
 öffnet die Bestätigung für genau diese Umbenennung, auch wenn inzwischen eine weitere

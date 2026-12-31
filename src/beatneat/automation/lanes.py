@@ -60,6 +60,7 @@ RESEARCH_OPERATIONS: Final = frozenset(
         "library.tempo_key.preview",
         "library.mood.preview",
         "library.tempo_key.batch.preview",
+        "library.mood.batch.preview",
         "library.tempo_key.batch.measure",
         "library.mood.batch.measure",
         "library.lyrics.batch.lookup",

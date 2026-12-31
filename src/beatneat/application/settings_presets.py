@@ -125,6 +125,7 @@ PERSONAL_FIELDS: Final[frozenset[str]] = (
             "review_k_key",
             "review_start_state",
             "windows_notifications",
+            "notification_sounds",
             "diagnostics_enabled",
             "update_check_schedule",
             "update_check_releases",

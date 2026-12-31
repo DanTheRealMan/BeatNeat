@@ -14,6 +14,7 @@ from beatneat.application.settings_profile import (
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
+    V09100_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -64,6 +65,7 @@ def test_profiles_carry_the_setting_from_v103(tmp_path: Path) -> None:
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
+        | V09100_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     older = profiles.preview_document(document, current)

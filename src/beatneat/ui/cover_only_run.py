@@ -19,6 +19,7 @@ from beatneat.automation.desktop_server import (
     DesktopVersionMismatch,
 )
 from beatneat.ui import review_messages as words
+from beatneat.ui.join_status import display_status
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, mapping
 from beatneat.ui.tool_server_service import ToolService
@@ -62,7 +63,7 @@ def refusal_words(error: Exception) -> str:
     is the picture the person saw."""
 
     text = str(error)
-    return words.COVER_LEFT_PICTURE() if "SHA-256" in text else text
+    return words.COVER_LEFT_PICTURE() if "SHA-256" in text else display_status(text)
 
 
 def ended_early(answer: Mapping[str, Any]) -> str:

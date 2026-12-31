@@ -62,6 +62,9 @@ class _World:
     def settings(self) -> UserSettings:
         return UserSettings.model_validate(self.values)
 
+    def test_kodi(self, *, device: str | None = None) -> dict[str, Any]:
+        return self.kodi.test(device)
+
     def media_servers_waiting(self) -> dict[str, Any]:
         return self.programs.waiting()
 
@@ -140,23 +143,19 @@ def test_each_device_speaks_for_itself_only(
     unasked = [name for name in NAMES if name not in asked]
     assert one.device == ("" if well else ", ".join(failed or unasked))
 
-    # The Overview, with a row per device and also with the one line for all.
-    for each in (True, False):
-        home = MediaServersHome(
-            lambda _service, each=each: read_media_server_health(
-                world.settings(), world.root, each_device=each
-            )
-        )
-        page, _specs = open_page(qtbot, world, home)
-        page.audit_button.click()
-        idle(qtbot, page, lambda page=page: page._audit_summary is not None)
-        clear = page.headline_label.text() == words.SERVERS_NOTHING()
-        assert clear is well
-        assert (not page.left_open.unread and not page.left_open.unsolved) is well
-        for name in failed + unasked if each else failed or unasked:
-            assert name in page.note_label.text()
-        if each:
-            assert [row.key for row in page.rows] == [f"Kodi \u00b7 {name}" for name in NAMES]
+    # The Overview has a row per device. 0.9.10: it asks each of them itself, whoever was asked
+    # before, and one that is off never ends as all clear.
+    home = MediaServersHome(
+        lambda _service: read_media_server_health(world.settings(), world.root, each_device=True)
+    )
+    page, _specs = open_page(qtbot, world, home)
+    page.audit_button.click()
+    idle(qtbot, page, lambda: page._audit_summary is not None)
+    assert (page.headline_label.text() == words.SERVERS_NOTHING()) is (not off)
+    assert (page.left_open.unread, page.left_open.unsolved) == (len(off), 0)
+    for name in off:
+        assert name in page.note_label.text()
+    assert [row.key for row in page.rows] == [f"Kodi \u00b7 {name}" for name in NAMES]
 
 
 def test_a_later_answer_of_one_leaves_the_other_s(world: _World) -> None:
@@ -168,6 +167,20 @@ def test_a_later_answer_of_one_leaves_the_other_s(world: _World) -> None:
     # Nobody was asked: a write that left nothing for Kodi changes no answer.
     world.kodi.save_health("clear")
     assert world.states()["Den"] == "not_answering" and world.together().device == "Den"
+
+
+@pytest.mark.parametrize("asked", ["Den", "den", None])
+def test_a_connection_that_works_keeps_what_only_the_check_sees(
+    world: _World, asked: str | None
+) -> None:
+    """Kodi scans at its start: a test of the connection doesn't look at that setting."""
+
+    _both(world)
+    world.kodi.save_health("startup_scan", device="Den")
+    assert world.kodi.test(asked)["status"] == "ok" == world.kodi.test("Attic")["status"]
+    assert world.states() == {"Den": "startup_scan", "Attic": "clear"}
+    world.kodi.check("Den")  # it looks, and the setting is off now
+    assert world.states() == dict.fromkeys(NAMES, "clear")
 
 
 def test_a_new_or_replaced_device_was_not_asked_yet(world: _World) -> None:

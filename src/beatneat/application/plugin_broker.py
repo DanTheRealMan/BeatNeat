@@ -68,8 +68,8 @@ from beatneat.providers.http import (
     HttpTransport,
     ProviderHttpError,
     RedirectPolicy,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import open_transport
 
 MAX_FETCH_BYTES: Final = 5_000_000
 MAX_FETCHES_PER_BATCH: Final = 100
@@ -335,7 +335,9 @@ class PluginBroker:
                 return self._refuse("fetch", AUTHORITY_CHANGED, host)
         counters.last_fetch = self._monotonic()
         counters.fetches += 1
-        transport = self._transport or UrllibTransport(
+        transport = self._transport or open_transport(
+            "plugin",
+            None,
             maximum_body_bytes=MAX_FETCH_BYTES,
             redirect_policy=RedirectPolicy(allowed_hosts=self.hosts, maximum_redirects=3),
         )

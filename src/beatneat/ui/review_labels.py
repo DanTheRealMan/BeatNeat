@@ -18,6 +18,7 @@ _FACETS: Final[dict[str, Message]] = {
     "queue:strong": words.QUEUE_STRONG,
     "queue:look": words.QUEUE_LOOK,
     "queue:albums": words.QUEUE_ALBUMS,
+    "issue:warning": words.WARNINGS,
     "issue:damaged": words.LIBRARY_DAMAGE_BADGE,
     "issue:outdated": words.LIBRARY_STATE_OLD,
     "issue:copy": words.QUEUE_COPY,

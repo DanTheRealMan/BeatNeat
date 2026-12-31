@@ -21,9 +21,11 @@ from beatneat.application.mutation_plan import (
     undo_safety_paths,
     undo_staging_paths,
 )
+from beatneat.application.playlists_left import PLAYLISTS_LEFT, playlists_left_from
 from beatneat.application.removal_settling import DELETE_PENDING, SOURCE_REMOVAL_KEY
 from beatneat.config import UserSettings
 from beatneat.db.home_overview_repository import HomeOverviewRepository
+from beatneat.db.identification_carry import PRIOR_EVIDENCE
 from beatneat.db.models import (
     FileTransactionEventModel,
     PendingFileRecoveryModel,
@@ -41,6 +43,7 @@ from beatneat.db.recovery_resolution_fields import (
 from beatneat.db.written_twin_repository import ByteEvent, WrittenTwinRepository
 
 if TYPE_CHECKING:
+    from beatneat.application.playlist_file_transactions import WithJournal
     from beatneat.application.playlist_file_updates import PlaylistEdit
     from beatneat.domain.playlist_files import PlaylistEntryChange
 
@@ -53,6 +56,7 @@ INTERRUPTED_STAGE_KEY = "interrupted_stage"
 TAG_BEFORE_STATE_KEY = "tag_before_state"
 # 0.8.64 (bus 0120): the payload key of the tag fields a write sets (application/media_fields_set).
 MEDIA_FIELDS_SET_KEY = "media_fields_set"
+MAXIMUM_PAYLOAD_CHARACTERS: Final = 65_536
 # The decision a file Apply event consumes, in its indexed column (migration 0091; index
 # ix_file_event_apply_decision_id). 0.8.36 (part JX, migration 0096): every event has it (the
 # migration filled the older ones and trigger trg_file_event_lookup_columns refuses an event
@@ -176,7 +180,12 @@ class FileTransactionEventStore:
         return self._session_factory
 
     def shared_playlist_lines(
-        self, operation_id: str, edit: PlaylistEdit
+        self,
+        operation_id: str,
+        edit: PlaylistEdit,
+        *,
+        newest: bool = False,
+        keep: WithJournal | None = None,
     ) -> tuple[PlaylistEntryChange, ...]:
         """0.9.9: the lines the other transactions of the same run (``bulk_write_runs``) have in
         a playlist the file write ``operation_id`` shares with them: the entries of each edit
@@ -184,16 +193,24 @@ class FileTransactionEventStore:
 
         A transaction that committed just before the program ended isn't in that record. When
         one changed this playlist after the run's others, its lines can't be told apart from
-        another program's, so this raises and says which change to undo first."""
+        another program's, so this raises and says which change to undo first. 0.9.10:
+        ``newest`` asks for that alone, for any newer change of BeatNeat, once the playlist is
+        known to hold something else than it should."""
 
         from beatneat.application.companion_files import CompanionFileError
         from beatneat.db.bulk_write_runs import BulkWriteRuns
         from beatneat.db.inventory_scope import normalize_path
+        from beatneat.db.newer_playlist_changes import require_newest_playlist_change
 
-        if edit.shared_base is None:
-            return ()
         committed = self.load_transaction(operation_id)
         if not committed:
+            return ()
+        if keep is not None:
+            keep(self._session_factory, committed[-1].occurred_at)
+            return ()
+        if newest:
+            require_newest_playlist_change(self._session_factory, edit, committed[-1].occurred_at)
+        if newest or edit.shared_base is None:
             return ()
         runs = BulkWriteRuns(self._session_factory)
         own = runs.chunk_with_member(operation_id, committed[-1].occurred_at)
@@ -315,13 +332,34 @@ class FileTransactionEventStore:
         left to that Apply's own resume rules (``MetadataMutationExecutor.apply``).
         """
 
-        consumed = {
-            index
-            for index, (manifest, _candidate, _removal) in enumerate(members)
-            if self.latest_blocking_apply_for_decision(manifest.decision_id) is not None
-        }
         problems: dict[int, str] = {}
         with self._session_factory() as session:
+            ids = [manifest.decision_id for manifest, _, _ in members]
+            # Use the indexed journal to rule out untouched approvals together. For a
+            # hit, retain the usual distinction between live and compensated Applies.
+            touched = set(
+                session.scalars(
+                    text(
+                        f"SELECT DISTINCT {APPLY_DECISION_COLUMN} FROM file_transaction_events "  # nosec B608
+                        f"INDEXED BY {APPLY_DECISION_INDEX} WHERE transaction_kind = 'file_apply' "
+                        f"AND {APPLY_DECISION_COLUMN} IN (SELECT value FROM json_each(:ids))"
+                    ),
+                    {"ids": json.dumps(ids)},
+                )
+            )
+            consumed = {
+                index
+                for index, decision in enumerate(ids)
+                if decision in touched
+                and self.latest_blocking_apply_for_decision(decision) is not None
+            }
+            approvals = {
+                row.id: row
+                for batch in batched(ids, 500)
+                for row in session.scalars(
+                    select(ReviewDecisionModel).where(ReviewDecisionModel.id.in_(batch))
+                )
+            }
             for index, (manifest, candidate_id, removal) in enumerate(members):
                 if index in consumed:
                     continue
@@ -332,6 +370,7 @@ class FileTransactionEventStore:
                     source_removal_authorized=removal,
                     manifest_document=serialize_mutation_manifest(manifest),
                     require_snapshot=require_snapshot,
+                    approvals=approvals,
                 )
                 if problem is not None:
                     problems[index] = problem
@@ -441,6 +480,10 @@ class FileTransactionEventStore:
             payload_document=document,
             occurred_at=timestamp,
         )
+        if model.event_index == 1:
+            from beatneat.db.full_auto_runs import link_intent
+
+            link_intent(session, operation_id, transaction_kind, model.occurred_at)
         session.add(model)
         session.flush()
         return _event(model)
@@ -636,6 +679,22 @@ class FileTransactionEventStore:
         are intentionally excluded so the exact operation can be retried.
         """
 
+        blocking = tuple(
+            model
+            for model in self._apply_heads(decision_id)
+            if model.event_type not in {"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED"}
+        )
+        return None if not blocking else _event(max(blocking, key=lambda model: model.sequence))
+
+    def latest_apply_for_decision(self, decision_id: str) -> FileTransactionEvent | None:
+        """The newest Apply of one decision, also one that changed nothing in the end (0.9.10)."""
+
+        heads = self._apply_heads(decision_id)
+        return _event(max(heads, key=lambda model: model.sequence)) if heads else None
+
+    def _apply_heads(self, decision_id: str) -> tuple[FileTransactionEventModel, ...]:
+        """The last event of each Apply of one decision."""
+
         if not decision_id or len(decision_id) > 200 or decision_id != decision_id.strip():
             raise ValueError("Review decision identity is invalid.")
         with self._session_factory() as session:
@@ -662,13 +721,7 @@ class FileTransactionEventStore:
                 if sequences
                 else ()
             )
-        latest_by_operation = {model.operation_id: model for model in models}
-        blocking = tuple(
-            model
-            for model in latest_by_operation.values()
-            if model.event_type not in {"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED"}
-        )
-        return None if not blocking else _event(max(blocking, key=lambda model: model.sequence))
+        return tuple({model.operation_id: model for model in models}.values())
 
 
 def _event(model: FileTransactionEventModel) -> FileTransactionEvent:
@@ -707,7 +760,7 @@ def _encode_payload(payload: object, transaction_kind: object) -> str:
         document = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     except (TypeError, ValueError) as exc:
         raise ValueError("File transaction payload must contain only JSON values.") from exc
-    if len(document) < 2 or len(document) > 65_536 or "\x00" in document:
+    if len(document) < 2 or len(document) > MAXIMUM_PAYLOAD_CHARACTERS or "\x00" in document:
         raise ValueError("File transaction payload must be bounded and NUL-free.")
     validate_file_transaction_payload(document, transaction_kind)
     return document
@@ -716,7 +769,7 @@ def _encode_payload(payload: object, transaction_kind: object) -> str:
 def validate_file_transaction_payload(document: object, transaction_kind: object) -> None:
     """Reject payloads whose outer transaction identity diverges from its manifest."""
 
-    if not isinstance(document, str) or not document or len(document) > 65_536:
+    if not isinstance(document, str) or not document or len(document) > MAXIMUM_PAYLOAD_CHARACTERS:
         raise ValueError("File transaction payload must be bounded JSON text.")
     try:
         payload = json.loads(document)
@@ -767,12 +820,18 @@ def validate_file_transaction_payload(document: object, transaction_kind: object
                 # 0.8.65: a moved file's original was recorded as removed while its delete
                 # was still pending on the storage (``application/removal_settling``).
                 SOURCE_REMOVAL_KEY,
+                # 0.9.10: the playlists that this Undo left as something else saved them, and
+                # what was measured of the song's sound before the write.
+                PLAYLISTS_LEFT,
+                PRIOR_EVIDENCE,
             }
         )
     ):
         raise ValueError("File transaction payload has unexpected fields.")
     if payload.get(SOURCE_REMOVAL_KEY, DELETE_PENDING) != DELETE_PENDING:
         raise ValueError("File transaction payload has an unknown source removal note.")
+    if PLAYLISTS_LEFT in payload and transaction_kind != "file_undo":
+        raise ValueError("Only an Undo leaves a playlist as it is.")
     if FAILURE_KEY in payload:
         validate_failure_document(payload[FAILURE_KEY])
     if MEDIA_FIELDS_SET_KEY in payload:
@@ -787,6 +846,10 @@ def validate_file_transaction_payload(document: object, transaction_kind: object
         validate_before_state_document(payload[TAG_BEFORE_STATE_KEY])
     manifest = deserialize_mutation_manifest(payload["manifest_document"])
     _validate_playlist_evidence(payload, manifest, undo=transaction_kind == "file_undo")
+    if not {each.path for each in playlists_left_from(payload.get(PLAYLISTS_LEFT))} <= {
+        edit.path for edit in manifest.playlist_edits
+    }:
+        raise ValueError("File transaction payload names a playlist outside its plan.")
     expected_before = asdict(manifest.source)
     expected_before["path"] = str(manifest.source.path)
     if (
@@ -823,6 +886,7 @@ def _validate_playlist_evidence(
                 manifest.playlist_edits,
                 identity.get(PLAYLIST_SWAP_EVIDENCE),
                 undo=undo and field == "after",
+                own_lines=True,
             )
         elif PLAYLIST_SWAP_EVIDENCE in identity:
             raise ValueError("Playlist evidence requires a matching exact Apply plan.")
@@ -899,6 +963,7 @@ def review_authority_problem(
     source_removal_authorized: object,
     manifest_document: object,
     require_snapshot: bool = True,
+    approvals: dict[str, ReviewDecisionModel] | None = None,
 ) -> str | None:
     """Why a file Apply lacks its exact durable Review authority, in plain words, or None.
 
@@ -909,8 +974,12 @@ def review_authority_problem(
     quoted.
     """
 
-    decision = session.scalar(
-        select(ReviewDecisionModel).where(ReviewDecisionModel.id == manifest.decision_id)
+    decision = (
+        approvals.get(manifest.decision_id)
+        if approvals is not None
+        else session.scalar(
+            select(ReviewDecisionModel).where(ReviewDecisionModel.id == manifest.decision_id)
+        )
     )
     if decision is None:
         return "its approval no longer exists"

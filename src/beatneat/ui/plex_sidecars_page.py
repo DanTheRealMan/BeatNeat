@@ -181,6 +181,7 @@ class PlexSidecarsPage(ToolShell):
         self.header.touches.set_tip("undo", words.PLEX_SIDECARS_UNDO_TIP())
         self._factory = service_factory
         self._confirm = confirm
+        self.library_selection: Callable[[], tuple[Path, ...]] | None = None
         self._setting = enabled
         self._path: Path | None = None
         self._first: Path | None = None
@@ -387,6 +388,13 @@ class PlexSidecarsPage(ToolShell):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        if self.library_selection is not None:
+            paths = self.library_selection()
+            path = paths[0] if len(paths) == 1 else None
+            first = paths[0] if len(paths) > 1 else None
+            if (path, first, len(paths)) != (self._path, self._first, self._selected):
+                self.open_for(path, selected=len(paths), first=first)
+                return
         if self._setting() != self._enabled and not self.writing:
             # Back from Settings with the setting turned on (or off).
             self._enabled = self._setting()
@@ -652,6 +660,9 @@ class PlexSidecarsPage(ToolShell):
             return
         matched = sum(row["status"] == "matched" for row in fields)
         text = words.PLEX_SIDECARS_PLEX_COUNT(matched=matched, n=len(fields))
+        names = [sidecar_field_label(row["field"]) for row in fields if row["status"] == "matched"]
+        if names:
+            text += " " + words.PLEX_SIDECARS_MATCHED_FIELDS(names=", ".join(names))
         self.outcome.show_outcome(
             f"{text} {words.PLEX_SIDECARS_PLEX_NOTE()}",
             "ok" if matched == len(fields) else "neutral",

@@ -18,8 +18,8 @@ from beatneat.providers.http import (
     ProviderDeadlineError,
     ProviderHttpError,
     ProviderResponseError,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import open_transport
 from beatneat.providers.server_endpoint import is_safe_server_path, parse_server_endpoint
 from beatneat.providers.tls_pin import PinFailure, PinnedCertificateCheck, pinned_tls_context
 
@@ -112,14 +112,18 @@ class MediaServerRequester:
         if transport is not None:
             self._transport = transport
         elif self._pin is not None:
-            self._transport = UrllibTransport(
+            self._transport = open_transport(
+                "media_server",
+                None,
                 mirror=self._endpoint,
                 maximum_body_bytes=_MAX_BYTES,
                 tls_context=pinned_tls_context(),
                 peer_certificate_check=self._pin,
             )
         else:
-            self._transport = UrllibTransport(mirror=self._endpoint, maximum_body_bytes=_MAX_BYTES)
+            self._transport = open_transport(
+                "media_server", None, mirror=self._endpoint, maximum_body_bytes=_MAX_BYTES
+            )
 
     @property
     def base_url(self) -> str:

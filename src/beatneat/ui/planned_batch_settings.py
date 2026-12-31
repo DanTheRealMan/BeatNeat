@@ -131,7 +131,7 @@ class PlannedBatchSettingsGroup(ScalarSettingsEditors):
             minimum=1,
             maximum=1_000,
             suffix=" files",
-            terms=("restore", "managed recovery", "bulk restore"),
+            terms=("restore", "recovery folder", "managed recovery", "bulk restore"),
             tooltip=(
                 "A bulk restore (library.recovery.restore) of a removal run restores whole "
                 "folders per batch, up to this many files (a larger folder is a batch of its "

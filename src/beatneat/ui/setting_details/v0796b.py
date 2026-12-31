@@ -602,7 +602,7 @@ DETAILS: dict[str, SettingDetails] = {
             "under 3 s); the choice decides only whether the write gate treats it as failed."
         ),
         when_to_change="Choose A failed fingerprint to keep gating such clips.",
-        safety=("Every other write gate (readable source, integrity audit, Review) still applies."),
+        safety=("Every other write gate (readable source, integrity check, Review) still applies."),
         example=(
             "A two-second clip is recorded as Too short to fingerprint under the default choice."
         ),

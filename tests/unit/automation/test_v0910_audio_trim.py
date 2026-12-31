@@ -220,12 +220,31 @@ def test_what_is_not_trimmed_and_why(library: Library) -> None:
 
     with pytest.raises(ValueError, match="distinct"):
         support.preview(service, request, end_only)
-    with pytest.raises(ValueError, match="1-256"):
+    with pytest.raises(ValueError, match="at least one song"):
         support.preview(service)
-    with pytest.raises(ValueError, match="Unknown inventory path"):
-        support.preview(service, {**request, "path": str(song.with_name("Other.mp3"))})
     with pytest.raises(ValueError, match="trim"):
         support.preview(service, {**request, "keep_from": 0})
+
+
+def test_a_song_that_left_the_library_is_left_out_and_the_others_go_on(library: Library) -> None:
+    """0.9.10: one song that was renamed or moved since its check stopped the whole trim."""
+
+    service, song = library
+    request = support.request(song)
+    gone = {**request, "path": str(song.with_name("Renamed since.mp3"))}
+    preview = support.preview(service, gone, request)
+    assert preview["items"][0] == {
+        "path": gone["path"],
+        "kind": "edge_trim",
+        "status": "refused",
+        "reason": "not_in_library",
+        "error": "The file is no longer in the Library.",
+    }
+    assert preview["items"][1]["status"] == "ready"
+    result = support.execute(service, gone, request)
+    assert [(done["path"], done["state"]) for done in result["results"]] == [
+        (str(song), "REPAIRED")
+    ]
 
 
 def test_no_room_for_the_copy(library: Library, monkeypatch: pytest.MonkeyPatch) -> None:

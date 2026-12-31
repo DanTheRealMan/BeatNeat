@@ -225,7 +225,7 @@ The journal of approvals given back after a failed Apply. In earlier versions, a
 
 ## `bulk_write_runs`
 
-The chunks of a long tool run that writes its files in chunks, so it can be paused or stopped between them. One row per written chunk, recorded right after the chunk committed; Undo of any chunk reverses every chunk of the run, newest first, and Activity shows the run as one row.
+The chunks of a long tool run that writes its files in chunks, so it can be paused or stopped between them. One row per written chunk, recorded right after the chunk committed; Undo of any chunk reverses every chunk of the run, newest first, and Activity shows the run as one row. One Apply of Mood or of BPM and key is such a run with one row per file.
 
 | | |
 |---|---|
@@ -240,7 +240,7 @@ The chunks of a long tool run that writes its files in chunks, so it can be paus
 | `run_id` | `TEXT` | yes | The run the chunk belongs to: 32 lowercase hexadecimal characters, the same for every chunk of one run. *Primary key.* |
 | `position` | `INTEGER` | yes | The chunk's place in the run, from 0. *Primary key.* |
 | `chunk_operation_id` | `TEXT` | yes | The operation the chunk wrote: a batch operation in `bulk_file_transaction_events`, or a single file operation in `file_transaction_events` for a one-file chunk. |
-| `provider` | `TEXT` | yes | The tool that wrote the chunk, for example `artist-names`, `credits`, `release-ids` or `duplicate-copies`. |
+| `provider` | `TEXT` | yes | The tool that wrote the chunk, for example `artist-names`, `credits`, `release-ids`, `duplicate-copies`, `mood-tags` or `tempo-key-tags`. |
 | `file_count` | `INTEGER` | yes | How many files the chunk wrote (at least 1). |
 | `created_at` | `TEXT` | yes | When the chunk was recorded, as ISO 8601 text in UTC. |
 

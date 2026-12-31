@@ -73,18 +73,28 @@ def change_words(started: Mapping[str, Any]) -> str:
     if started.get("file_path"):
         return words.PLEX_PLAYLISTS_DID_FILE()
     after = started.get("after_order")
-    count = len(after) if isinstance(after, list | tuple) else started.get("tracks")
+    count = started.get(
+        "after_count", len(after) if isinstance(after, list | tuple) else started.get("tracks")
+    )
     if not isinstance(count, int):
         return ""
     if started.get("created") or started.get("source") == "m3u":
         return words.PLEX_PLAYLISTS_DID_CREATE(n=count)
-    return words.PLEX_PLAYLISTS_DID_UPDATE(before=len(started.get("before_order") or ()), n=count)
+    return words.PLEX_PLAYLISTS_DID_UPDATE(
+        before=started.get("before_count", len(started.get("before_order") or ())), n=count
+    )
 
 
 def state_words(item: Mapping[str, Any]) -> str:
     state = item.get("state", "EDITED")
+    if item.get("unconfirmed_add"):
+        return words.PLAYLIST_ADD_UNCONFIRMED()
     if state == "EDITED":
         return words.RECIPE_EDITOR_APPLIED()
+    if (item.get("outcome") or {}).get("kept"):
+        return words.PLEX_PLAYLISTS_STATE_KEPT()
+    if (item.get("outcome") or {}).get("kept_other_entries"):
+        return words.PLAYLIST_KEPT_OTHER_ENTRIES()
     if state == "UNDONE":
         return words.PLEX_PLAYLISTS_STATE_UNDONE()
     if state == "ABANDONED":

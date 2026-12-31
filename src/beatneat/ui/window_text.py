@@ -1,8 +1,8 @@
 """Plain-language text the main window's surfaces share.
 
 Durations (``format_duration``, ``format_duration_mentions``), sizes (``format_bytes``),
-confidences, estimated times left for the long jobs (``batch_eta_label``,
-``deep_stage_eta_label``), local times (``local_stamp``, ``local_time_text``), a pipeline
+confidences, estimated times left for the long jobs (``measured_time_left``), local times
+(``local_stamp``, ``local_time_text``), a pipeline
 stage's friendly name, and the one-line, bounded form of an error for a status line or tooltip
 (``safe_status_error``). Pure functions: no Qt widgets, no database.
 """
@@ -10,11 +10,12 @@ stage's friendly name, and the one-line, bounded form of an error for a status l
 from __future__ import annotations
 
 import re
-import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal
 
+from beatneat.application.job_progress import ScopeProgress, duration_left_text
 from beatneat.domain.pipeline import (
     FingerprintState,
     IdentificationState,
@@ -23,6 +24,7 @@ from beatneat.domain.pipeline import (
     ReviewState,
 )
 from beatneat.messages import display_date, display_number, display_time, viewing_draft
+from beatneat.ui import messages_progress as timing
 
 
 def folder_art_attention_notice(attention: object) -> str | None:
@@ -68,79 +70,13 @@ def format_duration_mentions(
     )
 
 
-def batch_eta_label(
-    *,
-    started_at: float,
-    completed: int,
-    total: int,
-    now: float | None = None,
-    historical_seconds_per_unit: float | None = None,
-    completed_elapsed_seconds: float | None = None,
-) -> str:
-    """Return a history-seeded countdown of estimated time remaining."""
-
-    if total <= completed:
-        return "ETA 0:00"
-    if completed < 1 and historical_seconds_per_unit is None:
-        return "ETA calculating"
-    elapsed = max(0.0, (time.monotonic() if now is None else now) - started_at)
-    observed_completed_elapsed = (
-        elapsed
-        if completed_elapsed_seconds is None
-        else max(0.0, min(elapsed, completed_elapsed_seconds))
-    )
-    live_seconds_per_unit = observed_completed_elapsed / completed if completed > 0 else None
-    if historical_seconds_per_unit is None:
-        seconds_per_unit = live_seconds_per_unit or 0.0
-    elif live_seconds_per_unit is None:
-        seconds_per_unit = historical_seconds_per_unit
-    else:
-        # Three historical pseudo-samples prevent the first slow/fast item from making the ETA
-        # simply mirror elapsed time; completed current items progressively take over.
-        seconds_per_unit = (historical_seconds_per_unit * 3 + live_seconds_per_unit * completed) / (
-            3 + completed
-        )
-    # Deduct all elapsed work, including the portion already spent on the active item. Using
-    # only ``total - completed`` is accurate at item boundaries but otherwise shows a projected
-    # batch duration instead of a true time-remaining countdown.
-    remaining_seconds = round(seconds_per_unit * total - elapsed)
-    minutes, seconds = divmod(max(0, remaining_seconds), 60)
-    return f"ETA ~{minutes}:{seconds:02d}"
-
-
-def deep_stage_eta_label(
-    *,
-    started_at: float,
-    completed: int,
-    total: int,
-    historical_seconds_per_item: float,
-    completed_elapsed_seconds: float,
-    active: bool,
-    now: float | None = None,
-) -> str:
-    """Estimate Deep Research time remaining without diluting it with cheap pipeline stages."""
-
-    if total <= completed:
-        return "Deep Research ETA 0:00"
-    current = time.monotonic() if now is None else now
-    elapsed = max(0.0, current - started_at)
-    finished_elapsed = max(0.0, min(elapsed, completed_elapsed_seconds))
-    observed = finished_elapsed / completed if completed > 0 else None
-    seconds_per_item = historical_seconds_per_item
-    if observed is not None:
-        seconds_per_item = (historical_seconds_per_item * 3 + observed * completed) / (
-            completed + 3
-        )
-    active_elapsed = max(0.0, elapsed - finished_elapsed) if active else 0.0
-    active_projection = min(
-        max(seconds_per_item, active_elapsed * 1.15),
-        max(seconds_per_item * 3, seconds_per_item + 30),
-    )
-    active_remaining = max(0.0, active_projection - active_elapsed) if active else 0.0
-    queued = max(0, total - completed - int(active))
-    remaining = round(active_remaining + queued * seconds_per_item)
-    minutes, seconds = divmod(max(0, remaining), 60)
-    return f"Deep Research ETA ~{minutes}:{seconds:02d}"
+def measured_time_left(progress: ScopeProgress, *, stage: bool = False) -> str:
+    """Show only a measured pace, never a history-based guess or a stale countdown."""
+    seconds = progress.eta_seconds()
+    if seconds is None or seconds <= 0 or progress.steps < 3:
+        return timing.MEASURING()
+    duration = duration_left_text(seconds)
+    return timing.STAGE(time=duration) if stage else duration
 
 
 def local_time_text(value: datetime) -> str:
@@ -170,6 +106,13 @@ def format_bytes(byte_count: int) -> str:
 # 0.8.26: a long path wraps at its folders: a zero-width space after each separator gives Qt's
 # word wrap a place to break (a path's backslashes are not break opportunities of their own).
 BREAK_MARK = "​"
+
+
+def folder_and_name(path: Path | str) -> str:
+    """A file with its folder: copies of one song often have the same name."""
+
+    file = Path(path)
+    return str(Path(file.parent.name) / file.name)
 
 
 def breakable_at_separators(text: str) -> str:

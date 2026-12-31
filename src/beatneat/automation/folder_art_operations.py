@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
@@ -32,6 +33,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, cast
 from uuid import uuid4
 
 from beatneat.application.folder_art import (
+    FOLDER_ART_RECOVERY_NAMESPACE,
     MAX_FILES_PER_OPERATION,
     UNREAD_FINDINGS,
     FolderArtAudit,
@@ -62,17 +64,13 @@ from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.domain.folder_art import (
-    MAX_QUARANTINE_FOLDERS,
-    MAX_REPAIR_FOLDERS,
     compilations_left,
 )
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
-MAX_AUDIT_PATHS: Final = 10_000
 MAX_AUDIT_ROOTS: Final = 100
-MAX_QUARANTINE_FILES: Final = 4_096
 MATCH_DISTANCE: Final = 8
 _LISTING_CACHE_SECONDS: Final = 600.0
 _LISTING_CACHE_LIMIT: Final = 50_000
@@ -141,13 +139,19 @@ def _left_open(audit: FolderArtAudit, errors: int) -> dict[str, int]:
     }
 
 
-def _distinct_folders(values: Sequence[Path], *, maximum: int, label: str) -> list[Path]:
-    if not 1 <= len(values) <= maximum:
-        raise ValueError(f"{label} must contain between 1 and {maximum} folders.")
+def _distinct_folders(values: Sequence[Path], *, label: str) -> list[Path]:
+    if not values:
+        raise ValueError("Choose at least one folder.")
     folders = [_absolute(value) for value in values]
     if len({os.path.normcase(str(folder)) for folder in folders}) != len(folders):
         raise ValueError(f"{label} must be distinct folders.")
     return folders
+
+
+def _quarantine_id(batch_id: str, folder: Path, index: int) -> str:
+    """One journal operation per chunk, fixed before confirmation."""
+    chunk = index // MAX_FILES_PER_OPERATION
+    return hashlib.sha256(f"{batch_id}:{chunk}:{folder}".encode()).hexdigest()[:32]
 
 
 def _hash_distance(left: str, right: str) -> int:
@@ -382,9 +386,7 @@ class FolderArtOperations:
         auditor = self._auditor(intake_folders=intake_folders)
         away: list[Path] = []
         if paths:
-            if len(paths) > MAX_AUDIT_PATHS:
-                raise ValueError(f"A folder-art audit accepts at most {MAX_AUDIT_PATHS} paths.")
-            folders = [_folder_of(_absolute(path)) for path in paths]
+            folders = list(dict.fromkeys(_folder_of(_absolute(path)) for path in paths))
             audit = auditor.audit_folders(folders, excluded_roots=excluded, progress=progress)
             mode = "paths"
             scope = [str(folder) for folder in dict.fromkeys(folders)]
@@ -486,10 +488,9 @@ class FolderArtOperations:
         excluded_roots: Sequence[Path] = (),
         progress: Callable[[int, int, str], None] | None = None,
         _room: BatchReservation | None = None,
+        _nonce: str | None = None,
     ) -> dict[str, Any]:
-        selected = _distinct_folders(
-            folders, maximum=MAX_QUARANTINE_FOLDERS, label="A folder-art quarantine"
-        )
+        selected = _distinct_folders(folders, label="A folder-art quarantine")
         excluded = [_absolute(root) for root in excluded_roots]
         settings = self._service._settings()
 
@@ -529,11 +530,6 @@ class FolderArtOperations:
                 "There are no eligible mixed-album folders, so nothing would be quarantined. "
                 "Folders you manage by hand keep their images."
             )
-        if len(members) > MAX_QUARANTINE_FILES:
-            raise ValueError(
-                f"A folder-art quarantine accepts at most {MAX_QUARANTINE_FILES} images; select "
-                "fewer folders."
-            )
         quarantine = self._quarantine()
         network = [member for member in members if quarantine.is_network(member.path)]
         managed = members if settings.local_removal_destination == "managed_recovery" else network
@@ -561,15 +557,36 @@ class FolderArtOperations:
         destination_policy = "the recovery folder or the Windows Recycle Bin"
         authority = {
             "operation": "library.folder_art.quarantine",
+            "nonce": _nonce or uuid4().hex,
             "members": [member.document() for member in members],
             "excluded_roots": [str(root) for root in excluded],
             "removal_destinations": destinations,
             "recovery_root": settings.backup_directory if managed else None,
         }
-        confirmation_id = _service_helpers()._confirmation_digest(authority)
+        # A preview creates no folders or journal entries. Only a fresh digest of
+        # the checked input determines the batch name, never a caller's path.
+        digest = _service_helpers()._confirmation_digest
+        batch_id = digest(authority)[:32]
+        recovery_paths: dict[str, str] = {}
+        if managed and settings.backup_directory:
+            root = Path(settings.backup_directory)
+            indices: Counter[Path] = Counter()
+            for member in members:
+                index = indices[member.folder]
+                indices[member.folder] += 1
+                if member.path in managed_paths:
+                    operation_id = _quarantine_id(batch_id, member.folder, index)
+                    recovery_paths[str(member.path)] = str(
+                        member.recovery_path(root, batch_id, operation_id, index)
+                    )
+        confirmation_id = str(authority["nonce"]) + digest(
+            {**authority, "recovery_paths": recovery_paths}
+        )
         return {
             "confirmation_id": confirmation_id,
             "preview_id": confirmation_id,
+            "batch_operation_id": batch_id,
+            "recovery_paths": recovery_paths,
             "folders": [folder.document(include_albums=True) for folder in eligible],
             "folder_count": len(eligible),
             "members": [member.document() for member in members],
@@ -604,11 +621,14 @@ class FolderArtOperations:
         room = _room or BatchReservation()
         # 0.8.64: this run of the preview is the write's check: it reserves in the room, which
         # keeps only what the copies made use.
-        preview = self.preview_quarantine(folders, excluded_roots=excluded_roots, _room=room)
+        mismatch = "Folder-art quarantine confirmation does not match the current exact preview."
+        if not re.fullmatch("[0-9a-f]{96}", confirmation_id):
+            raise ValueError(mismatch)
+        preview = self.preview_quarantine(
+            folders, excluded_roots=excluded_roots, _room=room, _nonce=confirmation_id[:32]
+        )
         if confirmation_id != preview["confirmation_id"]:
-            raise ValueError(
-                "Folder-art quarantine confirmation does not match the current exact preview."
-            )
+            raise ValueError(mismatch)
         capacity = preview.get("recovery_capacity")
         if isinstance(capacity, dict) and capacity.get("allowed") is False:
             raise ValueError(f"Recovery location limit reached: {capacity.get('message', '')}")
@@ -634,7 +654,12 @@ class FolderArtOperations:
             raise ValueError("An intake folder changed. Preview the quarantine again.")
         quarantine = self._quarantine()
         journal = FolderArtJournal(self._service.session_factory)
-        batch_id = uuid4().hex
+        batch_id = str(preview["batch_operation_id"])
+        if journal.operations(batch_id) or (
+            recovery_directory is not None
+            and os.path.lexists(recovery_directory / FOLDER_ART_RECOVERY_NAMESPACE / batch_id)
+        ):
+            raise ValueError(mismatch)
         operations: list[dict[str, Any]] = []
         moved = 0
         failed_total = 0
@@ -644,7 +669,7 @@ class FolderArtOperations:
             folder = Path(folder_text)
             for start in range(0, len(members), MAX_FILES_PER_OPERATION):
                 chunk = members[start : start + MAX_FILES_PER_OPERATION]
-                operation_id = uuid4().hex
+                operation_id = _quarantine_id(batch_id, folder, start)
                 journal.quarantine_started(
                     operation_id=operation_id,
                     batch_id=batch_id,
@@ -843,9 +868,7 @@ class FolderArtOperations:
         folders: Sequence[Path],
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
-        selected = _distinct_folders(
-            folders, maximum=MAX_REPAIR_FOLDERS, label="A folder-art Plex repair"
-        )
+        selected = _distinct_folders(folders, label="A folder-art Plex repair")
         auditor = self._auditor(intake_folders=())
         journal = FolderArtJournal(self._service.session_factory)
         folder_images: dict[str, list[dict[str, Any]]] = {}

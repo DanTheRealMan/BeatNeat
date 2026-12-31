@@ -22,6 +22,7 @@ from beatneat.db.repositories import InventoryRepository, RootRepository
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import ScanRoot
 from beatneat.ui.design_system import STATE_BY_KEY, STATE_KEY_ROLE
+from beatneat.ui.library_labels import badge_word
 from beatneat.ui.library_page import LibraryPage
 from beatneat.ui.library_workspace import (
     DETAIL_COLUMN_COUNT,
@@ -223,7 +224,11 @@ def test_one_selection_bar_with_more_and_the_recycle_bin(
     assert window.library_page.delete_library_files_button.property("kind") == "remove"
     assert bar.more_button.isVisible()
     bar.more_menu.aboutToShow.emit()
-    listed = {action.objectName() for action in bar.more_menu.actions()}
+    listed = {
+        item.objectName()
+        for action in bar.more_menu.actions()
+        for item in (action.menu().actions() if action.menu() else [action])
+    }
     for name in MORE_MENU:
         assert f"{name}MenuAction" in listed, name
         button = window.findChild(QPushButton, name)
@@ -284,7 +289,7 @@ def test_the_table_shows_the_library_columns_with_neutral_rows(
     folder = model.index(row, INVENTORY_FOLDER_COLUMN)
     assert model.data(folder) == str(Path("Neon Atlas") / "Afterglow")
     assert model.data(folder, Qt.ItemDataRole.ToolTipRole) == str(paths[0])
-    assert model.data(model.index(row, INVENTORY_TITLE_COLUMN)) == "(no title)"
+    assert model.data(model.index(row, INVENTORY_TITLE_COLUMN)) == paths[0].name
     assert model.data(model.index(row, INVENTORY_YEAR_COLUMN)) == "—"
     length = model.index(row, INVENTORY_LENGTH_COLUMN)
     assert model.data(length) == "183.0 s"
@@ -310,7 +315,7 @@ def test_the_table_shows_the_library_columns_with_neutral_rows(
     assert model.data(check, Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Unchecked
     state = model.data(model.index(row, INVENTORY_STATE_COLUMN), STATE_KEY_ROLE)
     assert state in STATE_BY_KEY
-    assert model.data(model.index(row, INVENTORY_STATE_COLUMN)) == STATE_BY_KEY[state].word
+    assert model.data(model.index(row, INVENTORY_STATE_COLUMN)) == badge_word(state) == "Scanned"
     assert model.data(model.index(row, 4), Qt.ItemDataRole.BackgroundRole) is None
     # The column menu shows a detail column, and Title can never be hidden.
     menu = window.library_workspace.column_menu()
@@ -581,8 +586,8 @@ def test_each_row_has_one_honest_state_word(
 def test_library_more_and_tools_open_the_same_tools(
     qtbot: Any, session_factory: SessionFactory, tmp_path: Path
 ) -> None:
-    from beatneat.ui.audio_leveling_page import AudioLevelingPage
-    from beatneat.ui.tempo_key_page import TempoKeyPage
+    from beatneat.ui.leveling_workbench import LevelingWorkbench
+    from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
     from beatneat.ui.tool_catalog import TOOL_GROUPS
 
     track = tmp_path / "selected.mp3"
@@ -627,14 +632,11 @@ def test_library_more_and_tools_open_the_same_tools(
         "cover_facts",
         "decode_verify",
         "integrity",
-        "final_frames",
-        "duration_header",
-        "flac_rebuild",
+        # 0.9.10: the four audio repairs are one tool, and Integrity check took in Check files
+        # again (their old keys still open them).
+        "repair_files",
         # 0.9.1: finds songs to trim in the whole Library or a folder (Tools only).
         "audio_trim",
-        # 0.8.63: the MP4 container repair, and Check files again (Tools and Home only).
-        "mp4_container",
-        "integrity_recheck",
         "changed_files",
         "plex_playlists",
         # 0.8.60: repeated tracks inside one Plex playlist.
@@ -669,10 +671,10 @@ def test_library_more_and_tools_open_the_same_tools(
     leveling.click()
     assert window.navigation.currentRow() == Workspace.TOOLS
     page = tools.pages.currentWidget()
-    assert isinstance(page, AudioLevelingPage)
-    assert page.scope_kind.currentData() == "paths"
-    assert page._selected == selected
-    page.back_button.click()
+    assert isinstance(page, LevelingWorkbench)
+    assert page.tracks.value == "paths"
+    assert page.tracks.selected == selected
+    page.header.back_button.click()
     assert window.navigation.currentRow() == Workspace.LIBRARY
 
     musical_tags = window.findChild(QPushButton, "tempoKeyButton")
@@ -680,10 +682,10 @@ def test_library_more_and_tools_open_the_same_tools(
     musical_tags.click()
     assert window.navigation.currentRow() == Workspace.TOOLS
     page = tools.pages.currentWidget()
-    assert isinstance(page, TempoKeyPage)
-    assert page.scope_kind.currentData() == "paths"
-    assert page._selected == selected
-    page.back_button.click()
+    assert isinstance(page, TempoKeyWorkbench)
+    assert page.tracks.value == "paths"
+    assert page.tracks.selected == selected
+    page.header.back_button.click()
     assert window.navigation.currentRow() == Workspace.LIBRARY
 
     # The duplicate tools stay in Duplicates > More; a row of Tools opens Duplicates (0.9.9).

@@ -51,6 +51,7 @@ _PATH_FIELDS: Final = frozenset(
         "folders",
         "selected_files",
         "accept_uncertain_gaps",
+        "accept_possible_loss",
         "playlist_successor",
         "decided_by",
         "reuse_from",

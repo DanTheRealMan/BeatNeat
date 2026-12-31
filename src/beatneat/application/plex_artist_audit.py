@@ -35,9 +35,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import gui_yield
 from beatneat.application.artist_names import AliasGraph, ArtistNameModel
+from beatneat.application.check_steps import CheckSteps
 from beatneat.application.plex_integration import PlexTrackMembership
 from beatneat.application.release_policy import VA_ORIGINAL_MARKER
 from beatneat.config import UserSettings
+from beatneat.db.inventory_scope import library_sql
 from beatneat.domain.artist_names import (
     PlexArtistItem,
     artist_spelling_key,
@@ -80,6 +82,8 @@ _GENERIC_KEYS: Final[Mapping[str, str]] = {
     "va": "variousartists",
     "unknown": "unknownartist",
 }
+# 0.9.10: a check says how far it is, and sees Cancel, after this many rows of one read.
+_STEP_ROWS: Final = 500
 _BLOCKER_ACTIONS: Final[Mapping[str, str]] = {
     "duplicate_items": "plex.artists.merge.preview",
     "various_artists_container": "plex.misfiled.list",
@@ -231,6 +235,7 @@ def read_inventory_index(
     va_authority: str = "allow_track_artist",
     va_scope: str = "all",
     convention_albums: frozenset[str] = frozenset(),
+    steps: CheckSteps | None = None,
 ) -> InventoryIndex:
     """Current inventory rows (all, or those of ``normalized_paths``) with the VA originals;
     ``va_authority`` (0.7.89) is ``plex_various_artists_tag_authority``. 0.7.90 (part A):
@@ -249,8 +254,11 @@ def read_inventory_index(
         rows: list[Any] = []
         if wanted is None:
             # 0.8.35 (part QB): every library row, pausing for a busy window (gui_yield).
-            for row in session.execute(text(columns)):
+            library, values = library_sql(session)
+            for row in session.execute(text(f"{columns} AND {library}"), values):
                 gui_yield.pause_for_gui()
+                if steps is not None and len(rows) % _STEP_ROWS == 0:
+                    steps.at(len(rows) // 2, steps.songs)
                 rows.append(row)
         else:
             for start in range(0, len(wanted), 500):
@@ -294,8 +302,11 @@ def read_inventory_index(
             session_factory,
             normalized_paths=None if wanted is None else [str(row[2]) for row in rows],
         )
-    for record_id, path, normalized, artist, album_artist, album, date, year in rows:
+    for number, row in enumerate(rows):
         gui_yield.pause_for_gui()
+        if steps is not None and number % _STEP_ROWS == 0:
+            steps.at((len(rows) + number) // 2, len(rows))
+        record_id, path, normalized, artist, album_artist, album, date, year = row
         cleaned_album = clean_spelling(album) or None
         index.by_path[str(normalized)] = InventoryTrack(
             record_id=int(record_id),
@@ -678,9 +689,9 @@ def audit_catalog(
     resolver: IdentityResolver,
     mapper: PathMapper,
     settings: RepairSettings,
-    is_cancelled: Callable[[], bool] | None = None,
     merge: MergeSettings | None = None,
     stale_sorts: Mapping[str, tuple[str, str]] | None = None,
+    steps: CheckSteps | None = None,
 ) -> AuditResult:
     """Classify every artist item and plan its repair (pure over the read sources).
 
@@ -694,8 +705,9 @@ def audit_catalog(
     by_key = {artist.rating_key: artist for artist in catalog.artists}
     facts: dict[str, ItemFacts] = {}
     for artist in catalog.artists:
-        if is_cancelled is not None and len(facts) % 1_000 == 0 and is_cancelled():
-            break
+        # The songs' identities take most of this pass; the plans of the items the rest.
+        if steps is not None:
+            steps.at(len(facts), 2 * len(catalog.artists))
         facts[artist.rating_key] = item_facts(
             artist,
             catalog.membership.get(artist.rating_key, ()),
@@ -704,10 +716,13 @@ def audit_catalog(
             mapper=mapper,
         )
     # 0.7.95 (ruling cg): an item whose tracks bill the act shorter is ok.
-    classifications = {
-        key: classify(item, resolver.identities, release_billing=settings.release_billing)
-        for key, item in facts.items()
-    }
+    classifications: dict[str, Classification] = {}
+    for key, item in facts.items():
+        if steps is not None:
+            steps.at(2 * len(facts) + len(classifications), 4 * len(facts))
+        classifications[key] = classify(
+            item, resolver.identities, release_billing=settings.release_billing
+        )
     homes = title_homes(facts.values())
     for key, classification in classifications.items():
         if is_duplicate(classification, homes):
@@ -722,6 +737,8 @@ def audit_catalog(
     counts = AuditCounts()
     analyses: dict[str, ItemAnalysis] = {}
     for key, item in facts.items():
+        if steps is not None:
+            steps.at(3 * len(facts) + len(analyses), 4 * len(facts))
         classification = classifications[key]
         followup = (stale_sorts or {}).get(key)
         plan = plan_repair(

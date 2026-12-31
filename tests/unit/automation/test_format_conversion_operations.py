@@ -223,6 +223,7 @@ def test_conversion_copies_reviewed_companions_and_undo_retires_only_the_copies(
         assert not (target.parent / lyrics.name).exists()
         assert not (target.parent / cover.name).exists()
         assert lyrics.is_file() and cover.is_file()
+        assert not target_root.exists()
 
 
 @pytest.mark.parametrize("other_intake", [False, True])
@@ -423,3 +424,51 @@ def test_wav_target_joins_the_library_and_keeps_mapped_tags(tmp_path: Path) -> N
             registered = InventoryRepository(session).get_by_path(target)
             assert registered is not None
             assert registered.title == "Synthetic title"
+
+
+def test_conversion_scans_belong_to_the_write_and_undo(tmp_path: Path) -> None:
+    from beatneat.application.activity_feed import _scan_entries
+
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-conversion")
+    source = seeded.media_directory / "Air.wav"
+    write_wav(source)
+    with closing(AutomationService.open(seeded.app_paths)) as service:
+        service.scan(selected_files=[source])
+        scans = _scan_entries(service.session_factory)[0]
+        assert scans
+        args = {"request": {"scope": {"paths": [str(source)]}, "location": "replace"}}
+        preview = service.invoke("library.convert_formats.preview", args)
+        run = service.invoke(
+            "library.convert_formats.execute", {"confirmation_id": preview["confirmation_id"]}
+        )
+        result = service.get_operation_run(run["run_id"], wait_seconds=30)
+        item = result["result"]["items"][0]
+        assert item["state"] == "COMMITTED"
+        service.invoke("library.convert_formats.undo", {"operation_id": item["id"]})
+        assert _scan_entries(service.session_factory)[0] == scans
+        assert item["size_bytes"] == item["outcome"]["size"]
+
+
+def test_matching_flac_quality_and_downsampling(tmp_path: Path) -> None:
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-conversion")
+    source = seeded.media_directory / "Air.wav"
+    write_wav(source)
+    with closing(AutomationService.open(seeded.app_paths)) as service:
+        args = {"scope": {"paths": [str(source)]}, "location": "beside"}
+        preview = service.invoke("library.convert_formats.preview", {"request": args})
+        run = service.invoke(
+            "library.convert_formats.execute", {"confirmation_id": preview["confirmation_id"]}
+        )
+        assert service.get_operation_run(run["run_id"], wait_seconds=30)["status"] == "completed"
+        args = {"scope": {"paths": [str(source.with_suffix(".flac"))]}, "location": "replace"}
+
+        def plan(**changes):
+            return service.invoke(
+                "library.convert_formats.preview", {"request": {**args, **changes}}
+            )
+
+        same = plan()
+        assert same["ready_count"] == 0 and same["already_count"] == 1
+        assert same["items"][0]["reason"] == "Already FLAC"
+        assert plan(convert_matching=True)["ready_count"] == 1
+        assert plan(sample_rate_cap_hz=16000)["ready_count"] == 1

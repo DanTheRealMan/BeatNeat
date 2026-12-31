@@ -14,6 +14,8 @@ from beatneat.providers.acoustid_keys import (
     ACOUSTID_APPLICATION_KEY_DESCRIPTION,
     ACOUSTID_APPLICATION_KEY_LABEL,
 )
+from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_pages as pages
 from beatneat.ui.documentation_model import (
     DocCallout,
     DocCollapsible,
@@ -82,6 +84,10 @@ class SettingReference:
         """The setting's detailed explanation (``ui/setting_details``); ``governs`` stays the
         one-line summary."""
 
+        if self.field == "notification_sounds":
+            from beatneat.ui.setting_details.notifications import sounds_details
+
+            return sounds_details()
         return SETTING_DETAILS.get(self.field)
 
     @property
@@ -485,7 +491,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "confirmFullAutoProcessingCheckBox",
         "Full Auto confirmation",
         "On",
-        "Ask for confirmation before each Full Auto batch started from the desktop.",
+        auto.CONTINUE_SUMMARY.text,
     ),
     _ref(
         "full_auto_media_server_history",
@@ -820,7 +826,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "losslessReplaceOriginalsCheckBox",
         "Converted originals",
         "On (move to the recovery folder)",
-        "Move verified conversion originals to managed recovery or keep them beside the FLAC.",
+        "Move verified conversion originals to the recovery folder or keep them beside the FLAC.",
     ),
     _ref(
         "flac_compression_level",
@@ -1108,7 +1114,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "moodReviewLowConfidence",
         "Mood Review",
         "Off",
-        "Show tracks with an unresolved Energy or Valence below the confidence bar.",
+        "List tracks with an unsure Energy or Feel under To confirm in the Mood tool.",
     ),
     _ref(
         "mood_playlist_include_low_confidence",
@@ -2287,6 +2293,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "MusicBrainz mirror requests per second",
         "10.0",
         "Set the shared request rate for your MusicBrainz mirror.",
+    ),
+    _ref(
+        "deezer_enabled",
+        "providers",
+        "askDeezerCheckBox",
+        "Ask Deezer",
+        "On",
+        "Look for covers, artist pictures and original albums on Deezer.",
     ),
     _ref(
         "deezer_requests_per_second",
@@ -6152,7 +6166,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "pluginFolderEdit",
         "Plugin folder",
         "The data folder's plugins folder",
-        "Choose where plugins are unpacked, outside every library folder and the backup folder.",
+        "Choose where plugins are unpacked, outside the library and recovery folders.",
     ),
     _ref(
         "plugin_proposals_per_run",
@@ -6417,7 +6431,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "tagEditorEnabledCheckBox",
         "Tag editor",
         "Off",
-        "Preview and confirm tag changes to selected Library tracks.",
+        auto.HAND_EDIT.text,
     ),
     _ref(
         "tag_editor_batch_size",
@@ -6865,6 +6879,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "When a long job finishes in the background",
         "Notify in Windows when a longer job finishes while the app is inactive.",
     ),
+    _ref(
+        "notification_sounds",
+        "appearance_diagnostics",
+        "notificationSoundsComboBox",
+        pages.SOUNDS_FIELD.text,
+        pages.SOUNDS_ATTENTION.text,
+        pages.SOUNDS_DESCRIPTION.text,
+    ),
     # 0.8.5: Review's evidence drawer (ui/review_evidence_settings.py).
     _ref(
         "review_evidence_drawer",
@@ -7259,7 +7281,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     + _link("library_coverage_check_days"),
                 ),
                 (
-                    "Integrity audit",
+                    "Integrity check",
                     "Pass, Attention or Fail from bounded structural checks; "
                     "reused only for the same size and time. A Fail with damage a tag write "
                     "cannot fix is a damaged source, retained in Review > Damaged sources and "
@@ -8155,7 +8177,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
         DocHeading("Full Auto decisions", "automation", "business-logic/full-auto"),
         DocCallout(
             "warning",
-            "Full Auto needs four settings",
+            "What Full Auto needs",
             _link("full_auto_processing_enabled")
             + ", "
             + _link("online_lookup_enabled", "Network privacy (online lookup)")
@@ -8163,7 +8185,8 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             + _link("embed_artwork")
             + " and a "
             + _link("backup_directory")
-            + ". The Auto Processing Studio names whichever is missing.",
+            + ". The Full Auto page lists any missing settings. The desktop also needs "
+            "full file backups for Undo.",
         ),
         DocDiagram(
             "full-auto-gates",
@@ -8432,7 +8455,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             (
                 ("Verified backup during the write", "Yes", "Yes (temporary)"),
                 ("Backup kept after commit", "Yes, until manual cleanup", "No"),
-                ("File Undo", "Yes, restart-safe", "No"),
+                ("File Undo", "Yes, restart-safe", "Review and Full Auto: from the old tags"),
                 ("Truncated-frame repair Undo", "Yes", "No"),
                 ("Disk use", "Grows with every write", "Minimal"),
             ),
@@ -8442,7 +8465,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
         DocDiagram(
             "truncated-frame",
             "Truncated final MP3 frame",
-            "A cut-short final frame fails the integrity audit. The Safety setting chooses "
+            "A cut-short final frame fails the integrity check. The Safety setting chooses "
             "repair (trim only that frame), write tags as-is, or skip.",
         ),
         bullets(
@@ -8468,7 +8491,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             + _link("backup_retention_days")
             + " sets the age used by the manual cleanup "
             "preview; Clear all backups needs its own confirmation.",
-            "Bulk Apply accepts 2 to 256 approvals. A stopped batch can keep completed changes. "
+            "Bulk Apply writes up to 256 songs at once. A stop can keep completed changes. "
             "Undo of a whole batch needs all the backups and restores files in reverse order.",
             "Full Auto can write approved tags, filename and cover together. When it keeps the "
             "backup, Undo restores all three.",
@@ -8478,7 +8501,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "changed.",
             "<b>A write never changes what it does not manage</b>: every tag value it does not "
             "manage must be exactly as before, or nothing is written and the field is named.",
-            "A damaged source (a failed integrity audit with damage other than a truncated final "
+            "A damaged source (a failed integrity check with damage other than a truncated final "
             "frame) is never written automatically, and Review &gt; Damaged sources lists it.",
             _link("apply_changes_immediately") + " can skip the usual desktop Apply or Rename "
             "question. An explicit field removal still asks and keeps a backup. File Undo "
@@ -8651,7 +8674,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "damaged sources, file formats and manifests",
             (
                 DocText(
-                    "<b>Damaged sources.</b> A damaged source (a failed integrity audit with "
+                    "<b>Damaged sources.</b> A damaged source (a failed integrity check with "
                     "damage other than a truncated final frame: a truncated MP4, no MPEG audio "
                     "header, an unreadable bit rate or length) is never written automatically: "
                     "Full Auto refuses it, and Approve All and multi-row approvals skip it. "
@@ -8714,7 +8737,9 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     + _link("backup_compare_mirror_roots")
                     + ", "
                     + _link("backup_compare_depth")
-                    + "). A restore goes through the recovery's own restore."
+                    + "). The page answers first: nothing is missing, or what is missing by "
+                    "album. Nothing is missing needs every file compared and accounted for. A "
+                    "restore goes through the recovery's own restore and has an Undo."
                 ),
             ),
         ),
@@ -9096,7 +9121,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             + _link("duplicate_copies_keep_whole_albums", "Retain full albums")
             + ", on by default).",
             "A removal never deletes a copy: it moves the other copies to the Recycle Bin or "
-            "verified managed recovery through Library Delete, and their reviewed tags, playlist "
+            "the recovery folder through Library Delete, and their reviewed tags, playlist "
             "entries and Plex user data go to the kept copy. The removal's restore undoes it.",
         ),
         DocCollapsible(
@@ -9124,8 +9149,8 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     "release type or a DJ, promo or compilation series such as Promo Only, is "
                     "held back and the kept copy keeps its own tags ("
                     + _link("duplicate_copies_carry_skip_compilations")
-                    + "). It then moves the other copies to the Recycle Bin or verified managed "
-                    "recovery through Library Delete, never deleting them. A removed copy's "
+                    + "). It then moves the other copies to the Recycle Bin or the recovery "
+                    "folder through Library Delete, never deleting them. A removed copy's "
                     "playlist entries go to the retained copy "
                     + _link("duplicate_copies_playlist_target")
                     + " chooses, the best lossless copy by default, and "
@@ -9183,7 +9208,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     + " (detailed) ranks the copies of each format class by their audio-quality "
                     "profiles: a DRM-protected copy never wins, then the factors of "
                     + _link("duplicate_copies_quality_factors")
-                    + " in order: file errors (the integrity audit, decoder errors counted in "
+                    + " in order: file errors (the integrity check, decoder errors counted in "
                     "classes, a FLAC MD5 mismatch), a complete track (no missing audio, cut-off "
                     "end, dropouts or gaps), no transcode signs (a lossless file that ends "
                     "early, "
@@ -9210,7 +9235,8 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     + ") and the fingerprint's agreement; then the location and the tie-breaks. "
                     "A remaster wins a measured tie ("
                     + _link("duplicate_copies_quality_remaster")
-                    + "). A decoded measurement decides only when every copy compared has one. "
+                    + "). A copy that nobody analysed is neither better nor worse at a measured "
+                    "step, and an analysed whole copy never goes for it by itself. "
                     "Each removed copy names the factor and both values."
                 ),
                 DocText(
@@ -9254,8 +9280,8 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                 ),
                 DocText(
                     "<b>Re-auditing past removals.</b> Find swaps ranks past "
-                    "removals again: a removed copy that now wins is restored from managed "
-                    "recovery and the copy kept then is removed through the duplicates removal "
+                    "removals again: a removed copy that now wins is restored from the recovery "
+                    "folder and the copy kept then is removed through the duplicates removal "
                     "(restorable). It leaves a removal that only a tie-break or a truncated final "
                     "frame would swap ("
                     + _link("duplicate_reaudit_skip_tie_break_swaps")
@@ -9628,7 +9654,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     "again ("
                     + _link("plex_second_poster_recheck")
                     + "). A compilation's sleeve left as folder art in a folder a batch moved off "
-                    "the compilation is moved to managed recovery first ("
+                    "the compilation is moved to the recovery folder first ("
                     + _link("full_auto_quarantine_compilation_folder_art")
                     + "; Library &gt; Folder Artwork restores it)."
                 ),
@@ -9869,6 +9895,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "musicbrainz_requests_per_second",
             "musicbrainz_mirror_url",
             "musicbrainz_mirror_requests_per_second",
+            "deezer_enabled",
             "deezer_requests_per_second",
             "itunes_requests_per_second",
             "acoustid_requests_per_second",

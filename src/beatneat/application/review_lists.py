@@ -4,17 +4,24 @@
   their proposals left the queue) and which tracks a hold you recorded keeps waiting (the rail's
   Held by you). One small read per queue read, never one per row.
 * :func:`read_kept_tracks`: the kept tracks themselves, newest first (Kept's list).
+* :func:`kept_track_ids`, :func:`count_kept_tracks`: all of them, or those a search finds
+  (0.9.10). The database searches, so nothing is lost beyond the list's limit.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import ScalarSelect
 
+from beatneat.db.folded_text import contains_text
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel, ReviewDecisionModel
 from beatneat.db.reviewer_decision_repository import (
     reviewer_decision_events,
@@ -46,21 +53,53 @@ class KeptTrack:
     album: str | None
     reason: str | None
     kept_at: datetime | None
+    decision_id: str | None = None
 
 
-def _kept_condition() -> object:
-    return and_(
-        InventoryRecordModel.review_state == ReviewState.REJECTED.value,
-        InventoryRecordModel.status != "unavailable",
+def _kept(session: Session, terms: Sequence[str] = ()) -> list[ColumnElement[bool]]:
+    """The Library's files whose proposal was kept out, and that hold every one of ``terms``."""
+
+    record = InventoryRecordModel
+    shown = (record.path, record.artist, record.title, record.album, record.unresolved_reason)
+    return [
+        record.review_state == ReviewState.REJECTED.value,
+        *library_files(session),
+        *(contains_text(term, shown) for term in terms),
+    ]
+
+
+def _kept_at() -> ScalarSelect[datetime]:
+    return (
+        select(func.max(ReviewDecisionModel.decided_at))
+        .where(
+            ReviewDecisionModel.inventory_record_id == InventoryRecordModel.id,
+            ReviewDecisionModel.decision == "kept_unresolved",
+        )
+        .scalar_subquery()
+    )
+
+
+def count_kept_tracks(session: Session, terms: Sequence[str] = ()) -> int:
+    kept = select(func.count(InventoryRecordModel.id)).where(*_kept(session, terms))
+    return int(session.scalar(kept) or 0)
+
+
+def kept_track_ids(session: Session, terms: Sequence[str] = ()) -> tuple[int, ...]:
+    """The inventory ids of every kept track that ``terms`` find, the newest keep first."""
+
+    record_id = InventoryRecordModel.id
+    return tuple(
+        session.scalars(
+            select(record_id)
+            .where(*_kept(session, terms))
+            .order_by(_kept_at().desc().nulls_last(), record_id.desc())
+        )
     )
 
 
 def read_review_list_facts(session: Session) -> ReviewListFacts:
     """The Kept count and the held records (see the module)."""
 
-    kept = session.scalar(
-        select(func.count(InventoryRecordModel.id)).where(_kept_condition())  # type: ignore[arg-type]
-    )
     decision = reviewer_decisions
     event = reviewer_decision_events
     held = session.scalars(
@@ -74,20 +113,16 @@ def read_review_list_facts(session: Session) -> ReviewListFacts:
             ),
         )
     ).all()
-    return ReviewListFacts(int(kept or 0), frozenset(int(record) for record in held))
+    return ReviewListFacts(count_kept_tracks(session), frozenset(int(record) for record in held))
 
 
-def read_kept_tracks(session: Session, *, limit: int = KEPT_LIST_LIMIT) -> list[KeptTrack]:
-    """The kept tracks, the newest keep first (at most ``limit``)."""
+def read_kept_tracks(
+    session: Session, *, limit: int = KEPT_LIST_LIMIT, ids: Sequence[int] | None = None
+) -> list[KeptTrack]:
+    """The kept tracks, the newest keep first (at most ``limit``); of ``ids`` only, if given."""
 
-    kept_at = (
-        select(func.max(ReviewDecisionModel.decided_at))
-        .where(
-            ReviewDecisionModel.inventory_record_id == InventoryRecordModel.id,
-            ReviewDecisionModel.decision == "kept_unresolved",
-        )
-        .scalar_subquery()
-    )
+    kept_at = _kept_at()
+    chosen = [] if ids is None else [InventoryRecordModel.id.in_(ids)]
     rows = session.execute(
         select(
             InventoryRecordModel.id,
@@ -97,8 +132,17 @@ def read_kept_tracks(session: Session, *, limit: int = KEPT_LIST_LIMIT) -> list[
             InventoryRecordModel.album,
             InventoryRecordModel.unresolved_reason,
             kept_at.label("kept_at"),
+            select(ReviewDecisionModel.id)
+            .where(
+                ReviewDecisionModel.inventory_record_id == InventoryRecordModel.id,
+                ReviewDecisionModel.decision == "kept_unresolved",
+                ReviewDecisionModel.origin == "manual",
+            )
+            .order_by(ReviewDecisionModel.sequence.desc())
+            .limit(1)
+            .scalar_subquery(),
         )
-        .where(_kept_condition())  # type: ignore[arg-type]
+        .where(*_kept(session), *chosen)
         .order_by(kept_at.desc().nulls_last(), InventoryRecordModel.id.desc())
         .limit(max(1, limit))
     ).all()
@@ -111,6 +155,7 @@ def read_kept_tracks(session: Session, *, limit: int = KEPT_LIST_LIMIT) -> list[
             album=row[4],
             reason=row[5],
             kept_at=row[6],
+            decision_id=row[7],
         )
         for row in rows
     ]
@@ -120,6 +165,8 @@ __all__ = [
     "KEPT_LIST_LIMIT",
     "KeptTrack",
     "ReviewListFacts",
+    "count_kept_tracks",
+    "kept_track_ids",
     "read_kept_tracks",
     "read_review_list_facts",
 ]

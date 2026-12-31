@@ -6,7 +6,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, Literal
 
@@ -23,6 +23,7 @@ from beatneat.application.mutation_plan import (
     MatchingPicture,
     PathIdentity,
 )
+from beatneat.application.part_folders import as_planned, place_now, planned_tags
 from beatneat.audio.id3_writer import ManagedID3Values
 from beatneat.audio.media import SUPPORTED_MEDIA_SUFFIXES, inspect_media
 from beatneat.audio.release_identity import read_release_identifiers
@@ -138,6 +139,8 @@ class AlbumImageIdentity:
 
 def album_image_identity(path: Path, values: ManagedID3Values | None = None) -> AlbumImageIdentity:
     """Use on-disk tags so an unscanned or retagged neighbour is accounted for."""
+    values = values or planned_tags(path)
+    path = place_now(path)
     _assert_no_reparse_components(path)
     release_id = read_release_identifiers(path).album_id
     if values is None:
@@ -186,8 +189,33 @@ def album_copy_moves(
         return ()
     if not one_album(identities):
         return ()
+    if _has_these_pictures(target_paths, images):
+        return ()  # 0.9.10: an earlier part of the same Apply copied them
     require_album_copy_destination(destination, target_paths=target_paths)
     return album_companion_moves(images, target_paths, destination, copy=True)
+
+
+def _has_these_pictures(paths: Sequence[Path], images: Sequence[Path]) -> bool:
+    """Whether the folder pictures among ``paths`` are exact copies of ``images``, each one."""
+
+    there = {path.name.casefold(): path for path in paths if is_album_companion(path)}
+    if there.keys() != {image.name.casefold() for image in images}:
+        return False
+    try:
+        return all(
+            _identity(image).sha256_hex == _identity(there[image.name.casefold()]).sha256_hex
+            for image in images
+        )
+    except (OSError, MetadataMutationError, ValueError):
+        return False
+
+
+def _identity(path: Path) -> PathIdentity:
+    """The file at ``path``, or the one that an earlier part of the same Apply brings there."""
+
+    place = place_now(path)
+    found = capture_file_identity(place)
+    return found if place == path else replace(found, path=path)
 
 
 def one_album(identities: Sequence[AlbumImageIdentity]) -> bool:
@@ -425,7 +453,7 @@ def _matching_picture(
     if len(targets) != 1 or pictures(source_paths) != [source]:
         return None
     try:
-        return MatchingPicture(capture_file_identity(source), capture_file_identity(targets[0]))
+        return MatchingPicture(_identity(source), _identity(targets[0]))
     except (OSError, MetadataMutationError, ValueError):
         return None
 
@@ -477,7 +505,7 @@ def album_companion_moves(
             )
         names_in_use.add(path.stem.casefold())
         try:
-            source = capture_file_identity(path)
+            source = _identity(path)
         except (OSError, MetadataMutationError, ValueError) as exc:
             raise CompanionFileError("A matching folder image could not be verified.") from exc
         moves.append(
@@ -509,11 +537,12 @@ def folder_paths(folder: Path) -> tuple[Path, ...]:
     try:
         _assert_no_reparse_components(folder)
         with os.scandir(folder) as entries:
-            return tuple(sorted((Path(item.path) for item in entries), key=str))
+            paths = tuple(sorted((Path(item.path) for item in entries), key=str))
     except FileNotFoundError:
-        return ()
+        paths = ()
     except (OSError, MetadataMutationError) as exc:
         raise CompanionFileError("The companion folder could not be listed.") from exc
+    return as_planned(folder, paths)
 
 
 def path_present(path: Path) -> bool:

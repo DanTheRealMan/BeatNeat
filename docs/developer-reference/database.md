@@ -14,6 +14,21 @@ raises `writer_lease.MigrationRefusedError` (the holder, `stored` and `head`) be
 written. `ui/app.launch_app` shows it (`show_migration_refused`, exit 1) and `cli._run_automation`
 prints it (exit 2); `sqlite_library.file_of_database` parses the engine URL.
 
+**Counting the library.** A count never spells its own scope. `db/inventory_scope.library_files`
+gives the conditions and `library_filter` the same as an inventory filter; `db/left_out_files`
+counts the files that no check can open. `tests/unit/test_v0910_one_library.py` adds files that are
+not in the library and asks every read-only operation, Home, Tools and the check-up again: an answer
+that changes has a scope of its own. An operation that may differ is named there with its reason.
+
+A run, a plan, a vote and a group use the same scope: `library_files`, or `library_sql` in a
+statement in plain SQL. `intake=True` adds the intake folders, for what BeatNeat prepares by itself
+and for votes. `companion_filter` tells which files may join a song in one album or one cover.
+Files and folders that a person names need no scope. `tests/unit/test_v0910_one_library_runs.py`
+lists what each run takes; `PLANS` in the test above compares their plans.
+
+**Comparing names.** `lower` in SQLite knows only A to Z. Use `db/folded_text`: `name_key` for an
+album or artist key, `contains_text` for a search and `folded_name` for the same in Python.
+
 **Interrupted file operations.** Revision `0181_pending_file_recovery` indexes an open
 journal head by family and operation. A nonempty volume marks a deferred check of that
 specific event. Advancing the journal removes the old entries. The index supplies candidates
@@ -26,10 +41,8 @@ A drive whose top folder may not be listed counts as there; its files decide (`r
 Before another write it gives a drive 0.1 seconds and remembers for 30 seconds that it was away.
 Missing files on an answering drive still go through the usual evidence checks.
 
-Each upgrade or downgrade of 0177, 0179, 0180, 0181 and 0183 runs in a transaction with
-its revision update. A failed schema change rolls back to a savepoint so the next start
-can retry the step. The 0181 upgrade changes no existing table or row, so it skips the
-foreign key check of the whole database.
+The 0181 upgrade changes no existing table or row, so it skips the foreign key check of the
+whole database.
 
 The 0181 downgrade protects changes waiting for a drive, the recovery records of an
 interrupted Rename, a person's mark on a waiting change or a
@@ -304,11 +317,10 @@ They cover Genres over time's two reads (`application/genre_history/cube.read_st
 - Upgrading builds them once: 5 to 7.5 minutes on that copy when it is not cached, most of it
   the matches' index (+63 MB to the file).
 - Writes pay for it only when one of these columns changes.
-- **A retry completes.** Each `CREATE INDEX` commits on its own (the migration's DDL is not one
-  transaction). When the second fails, the first stays while the database is still at 0150. So
-  each index is made only when it is missing: one of the same name and definition (table,
-  columns, neither unique nor partial) is kept, and one of the same name and another definition
-  is dropped and made again.
+- **A retry completes.** Until 0.9.9 each `CREATE INDEX` was committed on its own. When the
+  second failed, the first stayed while the database was still at 0150. So each index is made
+  only when it is missing: one of the same name and definition (table, columns, neither unique
+  nor partial) is kept, and one of the same name and another definition is dropped and made again.
 - **`database-identity-v1`** in `app_settings`: `{"version": 1, "id": <random>}`, made once.
   - Genres over time keeps its remembered reads (in memory and in the cache folder) under it, the
     file's own identity (volume, file number, creation time) and the change generations.
@@ -622,6 +634,19 @@ Tests: `tests/unit/db/test_v0794_*.py`.
   migration ran; `_migration_pending` compares the stored heads with the script heads, so an
   up-to-date database skips Alembic. The Alembic environment skips its own foreign-key check when
   `config.attributes["foreign_key_check"] == "caller"`.
+- **One transaction for each revision (0.9.10).** `migrations/env.py` begins it with
+  `BEGIN IMMEDIATE`, and Alembic commits it after the stamp. So a program that is stopped leaves
+  whole revisions, and the next start goes on after the last one. Another program's write
+  transaction is waited for before the first change. A new library, and a run inside the
+  caller's own transaction, is one transaction as a whole. Python's SQLite module opens a
+  transaction only before a data change, so up to 0.9.9 each `CREATE` was committed at once.
+- **Libraries that 0.9.9 or earlier left in the middle.** When a revision meets something that is
+  already there, `db/interrupted_upgrade.Leftovers` runs the packaged chain in memory and compares
+  what the revision makes with what is there. Equal parts whose tables are empty are dropped, in
+  the transaction that makes them again. A row, another definition, somebody else's index on such
+  a table or a column that is already there raises `InterruptedUpgradeError`, and all of it stays.
+  Its sentence names the newest `inventory-before-upgrade-*.sqlite3` beside the library that has
+  nothing of what is in doubt. A normal upgrade never runs this.
 - A revision may set `FOREIGN_KEY_CHECK_AFTER = False` if it preserves foreign-key relationships
   or checks the affected keys itself. Revision 0102 checks the rebuilt research report table
   within its savepoint. Revision 0134 appends path-history rows using existing inventory IDs.

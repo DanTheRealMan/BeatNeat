@@ -33,7 +33,7 @@ are compared. Pure values; no I/O.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -403,6 +403,65 @@ def plan_plex_carry(
     )
 
 
+def plan_own_values(
+    target: PlexUserData,
+    path: str,
+    held: PlexUserData,
+    *,
+    shared: bool = False,
+    also: Sequence[tuple[str, PlexUserData]] = (),
+) -> PlexCarryPlan:
+    """0.9.10: what a restored song's item gets back of what it held itself (``held``, from its
+    removal's record): only what Plex shows none of. A Plex that still knows the song keeps its own
+    values, and so does a listener who rated or played it since.
+
+    ``shared``: Plex shows the kept copy as the same track, so the rating and the plays that the
+    kept copy has now are the song's own; only its tags can be missing."""
+
+    locked = target.locked or frozenset()
+    sources = []
+    for source, data in ((path, held), *also):
+        tags = {
+            kind: tuple(data.tags[kind])
+            for kind in data.carried_kinds("user_added")
+            if data.tags.get(kind)
+            and (kind not in locked if kind not in ALWAYS_USER_KINDS else not target.tags.get(kind))
+        }
+        own = replace(
+            data,
+            guid=None,
+            user_rating=None if shared else data.user_rating,
+            view_count=0 if shared or target.view_count else data.view_count,
+            tags=tags,
+        )
+        sources.append((source, own))
+    # Multiple paths of one Plex item are snapshots of the same history.
+    return plan_plex_carry(
+        target,
+        sources,
+        rating_policy="prefer_kept",
+        play_count_policy="highest",
+        tag_policy="user_added",
+    )
+
+
+def with_waiting(now: PlexUserData, waiting: PlexUserData) -> PlexUserData:
+    """0.9.10: what a restored song's item holds, with what it still waits to get back."""
+
+    return replace(
+        now,
+        user_rating=waiting.user_rating if now.user_rating is None else now.user_rating,
+        view_count=now.view_count or waiting.view_count,
+        last_viewed_at=now.last_viewed_at or waiting.last_viewed_at,
+        tags={
+            kind: tuple(now.tags.get(kind) or waiting.tags.get(kind) or ())
+            for kind in TAG_KINDS
+            if now.tags.get(kind) or waiting.tags.get(kind)
+        },
+        locked=(now.locked or frozenset()) | (waiting.locked or frozenset()),
+    )
+
+
 __all__ = [
     "ALWAYS_USER_KINDS",
     "CARRY_MODES",
@@ -417,5 +476,7 @@ __all__ = [
     "PlexUserData",
     "epoch",
     "iso",
+    "plan_own_values",
     "plan_plex_carry",
+    "with_waiting",
 ]

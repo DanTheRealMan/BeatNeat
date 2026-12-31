@@ -217,11 +217,15 @@ class _Reads:
         )
 
 
-def _window(qtbot: Any, tmp_path: Path, *, defer: bool = True) -> MainWindow:
+def _window(
+    qtbot: Any, tmp_path: Path, *, defer: bool = True, backup_directory: str | None = None
+) -> MainWindow:
     factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     # 0.8.58: every state, so the whole synthetic queue (approved rows too) is listed.
     window = MainWindow(
-        factory, user_settings=UserSettings(review_start_state="all"), defer_startup_work=defer
+        factory,
+        user_settings=UserSettings(review_start_state="all", backup_directory=backup_directory),
+        defer_startup_work=defer,
     )
     qtbot.addWidget(window)
     window.resize(1366, 768)
@@ -595,9 +599,11 @@ def test_a_large_queue_arrives_filters_and_reloads_without_stalling(
         timer.stop()
         timer.timeout.emit()
     cobalt = frozenset(range(0, rows, 13))
+    reads.wait_for(qtbot, lambda: not controller._filter_runner.busy)
     assert set(model.rows) == cobalt
 
     controller.clear_review_filters()
+    reads.wait_for(qtbot, lambda: not controller._filter_runner.busy)
     assert model.rowCount() == rows
     assert (len(reads.queue_threads), len(index_threads)) == before_typing
 
@@ -841,6 +847,218 @@ def test_an_action_asked_while_reading_runs_once_shown_and_never_on_another_row(
 
     controller.after_selection_shown(lambda: ran.append(Path("now")))  # nothing read: now
     assert ran[-1] == Path("now")
+
+
+def test_apply_click_survives_a_second_read_of_the_same_song(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [_item(tmp_path, index) for index in range(3)]
+    reads = _Reads(items).install(monkeypatch)
+    window = _window(qtbot, tmp_path, backup_directory=str(tmp_path / "recovery"))
+    qtbot.waitUntil(lambda: _settled(window, 3), timeout=_WAIT_MS)
+    queue = window.review_queue_controller
+    controller = window.review_selection_controller
+    assert queue.select_review_path(Path(items[1].path))
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    ran: list[Path | None] = []
+    monkeypatch.setattr(
+        window.review_apply_controller,
+        "apply_selected_file_changes",
+        lambda: ran.append(window.review_selection.review_path),
+    )
+    button = window.review_workspace.apply_bar.apply_button
+    assert button.isEnabled()
+    reads.selection_paths.clear()
+    reads.gate.clear()
+    try:
+        button.click()
+        assert controller.selection_pending
+        qtbot.waitUntil(lambda: bool(reads.selection_paths), timeout=_WAIT_MS)
+        controller.on_review_selection_changed()  # queue refresh before the first answer
+        assert ran == []
+    finally:
+        reads.gate.set()
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    qtbot.wait(50)
+    assert reads.selection_paths == [items[0].path, items[0].path]
+    assert ran == [Path(items[0].path)]
+
+
+def test_apply_click_cannot_follow_the_next_selection_on_the_event_loop(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [_item(tmp_path, index) for index in range(3)]
+    _Reads(items).install(monkeypatch)
+    window = _window(qtbot, tmp_path, backup_directory=str(tmp_path / "recovery"))
+    qtbot.waitUntil(lambda: _settled(window, 3), timeout=_WAIT_MS)
+    queue = window.review_queue_controller
+    assert queue.select_review_path(Path(items[0].path))
+    qtbot.waitUntil(lambda: _settled(window, 3), timeout=_WAIT_MS)
+    ran: list[frozenset[str]] = []
+    monkeypatch.setattr(
+        window.review_apply_controller,
+        "apply_selected_file_changes",
+        lambda: ran.append(queue.review_selection_snapshot()[0]),
+    )
+    window.review_workspace.apply_bar.apply_button.click()
+    assert queue.select_review_path(Path(items[1].path))
+    qtbot.waitUntil(lambda: _settled(window, 3), timeout=_WAIT_MS)
+    assert ran == [frozenset({items[0].path})]
+
+
+def test_a_waiting_action_checks_every_song_even_when_the_first_stays_selected(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = _Reads([_item(tmp_path, index) for index in range(4)]).install(monkeypatch)
+    window = _window(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: _settled(window, 4), timeout=_WAIT_MS)
+    page = window.review_page
+    controller = window.review_selection_controller
+    ran: list[bool] = []
+    reads.gate.clear()
+    try:
+        page.review_table.selectRow(1)
+        flags = QItemSelectionModel.SelectionFlag
+        selection = page.review_table.selectionModel()
+        selection.select(page.review_model.index(2, 0), flags.Select | flags.Rows)
+        controller.after_selection_shown(lambda: ran.append(True))
+        selection.select(page.review_model.index(2, 0), flags.Deselect | flags.Rows)
+        selection.select(page.review_model.index(3, 0), flags.Select | flags.Rows)
+    finally:
+        reads.gate.set()
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    assert ran == []
+    assert page.review_action_status.text() == "The selection changed. Select the songs again."
+
+
+@pytest.mark.parametrize("change", ["row and read", "read only", "second row", "none"])
+def test_a_waiting_action_needs_the_original_proposal_for_every_song(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    items = [_item(tmp_path, index) for index in range(3)]
+    reads = _Reads(items).install(monkeypatch)
+    window = _window(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: _settled(window, 3), timeout=_WAIT_MS)
+    page = window.review_page
+    controller = window.review_selection_controller
+    ran: list[str | None] = []
+    reads.gate.clear()
+    try:
+        page.review_table.selectRow(1)
+        if change in {"second row", "none"}:
+            flags = QItemSelectionModel.SelectionFlag
+            page.review_table.selectionModel().select(
+                page.review_model.index(2, 0), flags.Select | flags.Rows
+            )
+        controller.after_selection_shown(lambda: ran.append(window.review_selection.candidate_id))
+        row = 2 if change == "second row" else 1
+        item = window.review_queue_controller.review_item_at_row(row)
+        if change != "none":
+            replacement = replace(item, top_candidate_id="replacement")
+            items[items.index(item)] = replacement
+            if change != "read only":
+                window._review_items = [
+                    replacement if value == item else value for value in window._review_items
+                ]
+        controller.on_review_selection_changed()
+        controller.on_review_selection_changed()
+        assert ran == []
+    finally:
+        reads.gate.set()
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    if change == "none":
+        assert ran == [item.top_candidate_id]
+    else:
+        assert ran == []
+        assert page.review_action_status.text() == "The selection changed. Select the songs again."
+
+
+@pytest.mark.parametrize("switch_back", [False, True])
+def test_a_waiting_action_is_bound_to_the_explicit_candidate_choice(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch_back: bool
+) -> None:
+    item = _item(tmp_path, 0)
+    other = replace(item, top_candidate_id="other")
+    reads = _Reads([item]).install(monkeypatch)
+
+    def read(
+        _factory: object, *, generation: int, candidate_id: str | None = None, **_options: object
+    ) -> ReviewSelectionLoad:
+        reads.gate.wait(10)
+        chosen = other if candidate_id == other.top_candidate_id else item
+        return replace(_load(generation, chosen), candidates=(_candidate(item), _candidate(other)))
+
+    monkeypatch.setattr(selection_module, "read_review_selection", read)
+    window = _window(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: _settled(window, 1), timeout=_WAIT_MS)
+    page = window.review_page
+    controller = window.review_selection_controller
+    page.review_table.selectRow(0)
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    assert page.review_candidate_combo.count() == 2
+    ran: list[str | None] = []
+    reads.gate.clear()
+    try:
+        page.review_candidate_combo.setCurrentIndex(1)
+        assert controller.selection_pending
+        controller.after_selection_shown(lambda: ran.append(window.review_selection.candidate_id))
+        if switch_back:
+            page.review_candidate_combo.setCurrentIndex(0)
+    finally:
+        reads.gate.set()
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    if switch_back:
+        assert ran == []
+        assert page.review_action_status.text() == "The selection changed. Select the songs again."
+    else:
+        assert ran == [other.top_candidate_id]
+
+
+def test_a_waiting_action_cannot_follow_a_silently_restored_row(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = _Reads([_item(tmp_path, index) for index in range(4)]).install(monkeypatch)
+    window = _window(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: _settled(window, 4), timeout=_WAIT_MS)
+    table = window.review_page.review_table
+    controller = window.review_selection_controller
+    ran: list[Path | None] = []
+    reads.gate.clear()
+    table.selectRow(1)
+    controller.after_selection_shown(lambda: ran.append(window.review_selection.review_path))
+    selection = table.selectionModel()
+    blocked = selection.blockSignals(True)
+    try:
+        table.selectRow(2)
+    finally:
+        selection.blockSignals(blocked)
+        reads.gate.set()
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    assert ran == []
+    assert window.review_page.review_action_status.text() == (
+        "The selection changed. Select the songs again."
+    )
+
+
+def test_a_waiting_action_needs_a_readable_proposal(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _Reads([_item(tmp_path, index) for index in range(4)]).install(monkeypatch)
+    window = _window(qtbot, tmp_path)
+    qtbot.waitUntil(lambda: _settled(window, 4), timeout=_WAIT_MS)
+    controller = window.review_selection_controller
+    ran: list[bool] = []
+    read = selection_module.read_review_selection
+    monkeypatch.setattr(
+        selection_module,
+        "read_review_selection",
+        lambda *args, **kwargs: replace(read(*args, **kwargs), candidates=(), details=None),
+    )
+    window.review_page.review_table.selectRow(1)
+    controller.after_selection_shown(lambda: ran.append(True))
+    qtbot.waitUntil(lambda: not controller.selection_pending, timeout=_WAIT_MS)
+    assert ran == []
+    assert window.review_page.review_action_status.text() == SELECTION_READ_FAILED_TEXT
 
 
 def test_a_failed_selection_read_says_so_and_shows_nothing(

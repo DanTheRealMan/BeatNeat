@@ -7,6 +7,9 @@ file without such a fact has no finding, and that is no all-clear. Two numbers s
   failed, or the saved verdict comes from an older version of the check.
 * ``never``: the file is there and no check has looked at it yet.
 
+The checks and repairs of the sound (0.9.10) also take the files that the last scan could not read:
+these are often the damaged ones. For them only a file out of reach is unread without a verdict.
+
 Only results of the quick check-up need these numbers. A tool's own check, on its page or in the
 deep check, saves what it could not read itself.
 
@@ -30,7 +33,9 @@ from beatneat.application.cover_facts import (
     current_join_condition,
     library_scope,
 )
+from beatneat.audio.media import MP4_MEDIA_SUFFIXES
 from beatneat.db.audit_currency_sql import outdated_audit_expression
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.left_out_files import UNUSABLE_STATES, left_out_scope, left_out_sql
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.audit_currency import AUDIT_VERSION
@@ -48,8 +53,11 @@ class Unchecked(NamedTuple):
 _FORMATS: Final[Mapping[str, Sequence[str]]] = {
     "mp3": (".mp3",),
     "flac": (".flac",),
+    "repairs": (".mp3", ".flac", *sorted(MP4_MEDIA_SUFFIXES)),
     "to_convert": (".wav", ".wave", ".shn"),
 }
+# Those that a repair of the sound fits: MP3, FLAC, and any file that Repair files takes.
+_REPAIRED: Final = ("mp3", "flac", "repairs")
 _NO_FINGERPRINT: Final = (
     FingerprintState.FAILED.value,
     FingerprintState.BLOCKED.value,
@@ -69,6 +77,19 @@ def _left_out(session: Session) -> tuple[ColumnElement[bool], ...]:
     them. One that a person deleted or moved is gone, and nothing is open about it."""
 
     return (left_out_sql(session).unread, *left_out_scope(session))
+
+
+def _out_of_reach(session: Session) -> tuple[ColumnElement[bool], ...]:
+    """Those of them that the scan could not reach: the checks of the sound can't either."""
+
+    return (left_out_sql(session).unreachable, *left_out_scope(session))
+
+
+def _heard(session: Session) -> list[ColumnElement[bool]]:
+    """The files that the checks of the sound open: also those that the scan could not read, but
+    none that it could not reach, which :func:`_out_of_reach` counts (0.9.10)."""
+
+    return [*library_files(session), InventoryRecordModel.status != "missing"]
 
 
 def _old_verdict() -> ColumnElement[bool]:
@@ -108,13 +129,22 @@ def unchecked_columns(session: Session) -> dict[str, ColumnElement[Any]]:
     """The counts by name, as aggregates for a query that reads the inventory anyway.
     :func:`count_formats` adds those of single formats."""
 
-    return _columns(and_(*library_scope(session)), and_(*_left_out(session)))
+    return _columns(
+        and_(*library_scope(session)),
+        and_(*_left_out(session)),
+        and_(*_heard(session)),
+        and_(*_out_of_reach(session)),
+    )
 
 
 def _columns(
-    scope: ColumnElement[bool], left: ColumnElement[bool]
+    scope: ColumnElement[bool],
+    left: ColumnElement[bool],
+    files: ColumnElement[bool],
+    away: ColumnElement[bool],
 ) -> dict[str, ColumnElement[Any]]:
-    """``scope``: the Library's files; ``left``: the files that no check gets at.
+    """``scope``: the Library's files; ``left``: the files that no check gets at. ``files`` and
+    ``away``: the same for the checks of the sound, which take what the scan could not read.
 
     SQLite tests the conditions of a FILTER in their order: the row's own state first, so the
     saved folders are compared only for the rows that matter to the count."""
@@ -142,14 +172,18 @@ def _columns(
         ),
         "identified_unread": count(identified != known, identified.in_(_NOT_IDENTIFIED), scope),
         "unresolved": count(identified == IdentificationState.UNRESOLVED.value, scope),
-        "audio_never": count(record.audio_integrity_state == _NOT_CHECKED, scope),
+        "away": count(away),
+        "audio_never": count(record.audio_integrity_state == _NOT_CHECKED, files),
         **{
             f"audio_never_{kind}": count(
-                record.audio_integrity_state == _NOT_CHECKED, _named(_FORMATS[kind]), scope
+                record.audio_integrity_state == _NOT_CHECKED, _named(_FORMATS[kind]), files
             )
-            for kind in ("mp3", "flac")
+            for kind in _REPAIRED
         },
-        "audio_old": count(_old_verdict(), scope),
+        "audio_old": count(_old_verdict(), files),
+        # Wrong file endings asks the same verdicts, of the files that it opens itself.
+        "endings_never": count(record.audio_integrity_state == _NOT_CHECKED, scope),
+        "endings_old": count(_old_verdict(), scope),
     }
 
 
@@ -159,22 +193,21 @@ def _named(suffixes: Sequence[str]) -> ColumnElement[bool]:
 
 
 def count_formats(session: Session, counts: dict[str, int]) -> None:
-    """Add the formats of the files that no check gets at and of those with an old verdict, and
-    the old verdicts of the first. Each is read only where the Library has such files."""
+    """Add the formats of the files that no check gets at and of those with an old verdict.
+    Each is read only where the Library has such files."""
 
     record = InventoryRecordModel
     wanted: dict[str, tuple[ColumnElement[bool], ...]] = {
         # The states first: they find the rows through the index on ``status``.
         "left": (record.status.in_(UNUSABLE_STATES), *_left_out(session)),
-        "audio_old": (_old_verdict(), *library_scope(session)),
+        "away": (record.status.in_(UNUSABLE_STATES), *_out_of_reach(session)),
+        "audio_old": (_old_verdict(), *_heard(session)),
     }
     for name, conditions in wanted.items():
         parts = {
             f"{name}_{kind}": func.count(record.id).filter(_named(suffixes))
             for kind, suffixes in _FORMATS.items()
         }
-        if name == "left":
-            parts["left_old"] = func.count(record.id).filter(_old_verdict())
         if not counts[name]:
             counts |= dict.fromkeys(parts, 0)
             continue
@@ -191,8 +224,9 @@ def read_unchecked_counts(session: Session, *, tracks: int | None = None) -> dic
         query = select(func.count(record.id)).where(*library_scope(session))
         tracks = int(session.scalar(query) or 0)
     # Every row is compared with the saved folders once, not once for each number.
-    there = record.status.not_in(("unavailable", *FACTS_EXCLUDED_STATUSES))
-    columns = _columns(there, left_out_sql(session).unread)
+    files, rule = record.status.not_in(("unavailable", "missing")), left_out_sql(session)
+    scope = record.status.not_in(("unavailable", *FACTS_EXCLUDED_STATUSES))
+    columns = _columns(scope, rule.unread, files, rule.unreachable)
     del columns["tracks"]
     counted = select(*columns.values()).where(_not_fully_checked(), *left_out_scope(session))
     row = session.execute(counted).one()
@@ -229,16 +263,18 @@ def unchecked_by_tool(counts: Mapping[str, int]) -> dict[str, Unchecked]:
 
     def audio(kind: str = "") -> Unchecked:
         return Unchecked(
-            counts[f"left{kind}"] + counts[f"audio_old{kind}"], counts[f"audio_never{kind}"]
+            counts[f"away{kind}"] + counts[f"audio_old{kind}"], counts[f"audio_never{kind}"]
         )
 
     def tools(names: Iterable[str], unchecked: Unchecked) -> dict[str, Unchecked]:
         return dict.fromkeys(names, unchecked)
 
     return {
-        **tools(("integrity", "content_mismatch"), audio()),
+        "integrity": audio(),
+        "content_mismatch": Unchecked(left + counts["endings_old"], counts["endings_never"]),
         **tools(("final_frames", "duration_header"), audio("_mp3")),
         "flac_rebuild": audio("_flac"),
+        "repair_files": audio("_repairs"),
         "look_alikes": Unchecked(left + counts["fingerprint_unread"], counts["fingerprint_never"]),
         "research": Unchecked(left + counts["identified_unread"], counts["identified_never"]),
         "lossless": Unchecked(counts["left_to_convert"]),

@@ -102,10 +102,11 @@ def open_once(trial: Path) -> dict[str, object]:
 
 # Home, with neither "Set up BeatNeat" nor the tour over it: the demo library is set up.
 FIRST_LOOK = {
-    "title": "BeatNeat - Trial copy, made-up music",
+    "title": "BeatNeat - Trial copy: made-up music and a made-up Plex, not your own",
     "visible": True,
     "page": "Home",
     "over_it": [],
+    "artist_hint": "For example Juniper Vale; Orla Penhallow",
     "code": 0,
 }
 
@@ -142,8 +143,10 @@ def test_every_tool_finds_something_in_the_demo(trial: Path) -> None:
     found = json.loads((logs / "findings.json").read_text(encoding="utf-8"))
     assert found["songs"] == 147
     # Plex
-    assert len(found["plex_sync"]) == 9
+    assert len(found["plex_sync"]) == 8
     assert "04 Thaw.mp3" in found["plex_sync"]
+    # Plex has one cover for an album: this song's other cover is named and never sent.
+    assert found["plex_other_covers"] == ["03 - Saucer Waltz.mp3"]
     artists = found["plex_artists"]["summary"]
     assert artists["repairable_items"] == 2
     assert artists["class_counts"]["duplicate_items"] == 4
@@ -154,7 +157,11 @@ def test_every_tool_finds_something_in_the_demo(trial: Path) -> None:
     assert found["plex_playlists"]["playlist_count"] == 4
     assert found["plex_sidecars"]["action"] == "create"
     # Kodi and JRiver
-    assert found["kodi_library"]["count"] == 8
+    clean = found["kodi_library"]
+    assert clean["status"] == "refused" and "confirmation_id" not in clean
+    assert clean["gone_count"] == 5 and clean["renamed_count"] == 3
+    assert len(clean["renamed"]) == 3
+    assert all(row["action"] == "scan" and row["candidates"] for row in clean["renamed"])
     assert len(found["kodi_playlists"]["playlists"]) == 1
     assert found["kodi_album_covers"]["count"] == 1
     assert found["jriver_playlists"]["counts"]["replace"] == 1
@@ -167,15 +174,22 @@ def test_every_tool_finds_something_in_the_demo(trial: Path) -> None:
     assert len(found["credits"]) == 2
     assert len(found["comment_frames"]) == 2
     assert found["rolled_back_approvals"]["counts"]["items"] == 2
-    assert found["genres"]["counts"]["files"] == 7
-    assert found["genres"]["counts"]["fillable"] == 5
+    genres = found["genres"]
+    assert genres["counts"]["files"] == len(genres["rows"]) == 7
+    writable = [row for row in genres["rows"] if row["proposed"] and not row["held"]]
+    assert genres["counts"]["fillable"] == len(writable) == 4
+    assert all(row["source"] for row in writable)
     missing = {album["title"] for album in found["missing_albums"]["albums"]}
     assert missing == {"Tin Weather", "Harbor Notes"}
     assert found["folder_art"]["summary"]["mixed_album_folders"] == 1
     assert found["cover_facts"]["coverage"]["tracks_without_facts"] == 34
     # Audio files
-    assert len(found["content_mismatch"]) == 5
-    assert len(found["decode_verify"]) == 10
+    assert found["content_mismatch"] == [
+        "Another wrong name (FLAC inside).mp3",
+        "Wrong name (AAC inside).mp3",
+    ]
+    # Two FLAC files of the workshop have junk around a sound that is whole.
+    assert len(found["decode_verify"]) == 8
     # The check-up and Review
     checkup = {row["tool"] for row in found["checkup"]["items"] if row["found"]}
     assert {"genres", "cover_facts", "cover_only", "research"} <= checkup
@@ -237,8 +251,10 @@ def test_the_audio_tools_find_change_and_undo(trial: Path) -> None:
     moods = Counter(found["mood"]["clockwork"].values())
     assert moods == {"Upbeat": 2, "Tense": 2, "Calm": 2, "Melancholy": 2, None: 2}
 
-    assert found["look_alikes"]["groups"] == 8
+    # Every pair of the demo: a song whose tags were written keeps its fingerprint.
+    assert found["look_alikes"]["groups"] == 9
     assert [len(copies) for copies in found["look_alikes"]["copies"]] == [4, 4]
+    assert len(found["look_alikes"]["best"]) == 2
     assert all(best.endswith(".flac") for best in found["look_alikes"]["best"])
     assert found["convert"]["planned"] == 7
     itself = [

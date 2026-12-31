@@ -48,6 +48,7 @@ from beatneat.db.home_overview_repository import LibraryStatusCounts
 from beatneat.db.operation_run_repository import RunCard
 from beatneat.messages import display_date, display_time, viewing_draft
 from beatneat.platform_paths import library_location_notice
+from beatneat.ui import messages_home as first
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.activity_workspace import InterruptedSummary, UndoState
@@ -75,6 +76,7 @@ from beatneat.ui.home_running import (
     API_SERVER,
     JobView,
     RunningPanel,
+    count_line,
     local_view,
     other_view,
     run_label,
@@ -126,45 +128,44 @@ class NextStep:
 
 
 def next_step_for(counts: PipelineCounts) -> NextStep:
-    """The one next best action, from the same rule as the pipeline ribbon."""
+    """Offer existing proposals before retrying songs still waiting for a match."""
 
-    action, _ribbon_label, context = next_pipeline_action(counts)
+    action, _ribbon_label, _context = next_pipeline_action(counts)
+    if counts.awaiting_review or counts.approved:
+        action = "open_review"
     if action == "add_folder":
         return NextStep(
             action,
             msg.HOME_ADD_MUSIC(),
-            msg.HOME_CHOOSE_SCOPE() if viewing_draft() else context,
+            msg.HOME_CHOOSE_SCOPE() if viewing_draft() else first.ADD(),
             msg.HOME_ADD(),
         )
     if action == "scan" and counts.indexed == 0:
         return NextStep(
             action,
             msg.HOME_SCAN_LIBRARY(),
-            msg.HOME_INVENTORY() if viewing_draft() else context,
-            msg.HOME_SCAN(),
+            msg.HOME_INVENTORY() if viewing_draft() else first.READ(),
+            first.SCAN(),
         )
-    if action == "filter_not_fingerprinted":
-        count = counts.not_fingerprinted
+    if action in {"filter_not_fingerprinted", "filter_ready_to_identify"}:
         return NextStep(
-            action,
-            msg.HOME_FINGERPRINT(n=count),
-            msg.HOME_NEED_FINGERPRINT(n=count) if viewing_draft() else context,
-            msg.HOME_SHOW_FINGERPRINT(),
-        )
-    if action == "filter_ready_to_identify":
-        count = counts.ready_to_identify
-        return NextStep(
-            action,
-            msg.HOME_IDENTIFY(n=count),
-            msg.HOME_NEED_IDENTIFY(n=count) if viewing_draft() else context,
-            msg.HOME_SHOW_IDENTIFY(),
+            "process",
+            msg.HOME_IDENTIFY(n=counts.indexed) if viewing_draft() else first.FIND(),
+            (
+                msg.HOME_NEED_FINGERPRINT(n=counts.not_fingerprinted)
+                if counts.not_fingerprinted
+                else msg.HOME_NEED_IDENTIFY(n=counts.ready_to_identify)
+            )
+            if viewing_draft()
+            else first.LOOKUP(),
+            msg.STEP_IDENTIFY() if viewing_draft() else first.PROCESS(n=counts.indexed),
         )
     if action == "open_review" and counts.awaiting_review:
         count = counts.awaiting_review
         return NextStep(
             action,
             msg.HOME_REVIEW(n=count),
-            msg.HOME_AWAITING_REVIEW(n=count) if viewing_draft() else context,
+            msg.HOME_AWAITING_REVIEW(n=count) if viewing_draft() else first.REVIEW(),
             msg.HOME_START_REVIEW(),
         )
     if action == "open_review":
@@ -172,7 +173,7 @@ def next_step_for(counts: PipelineCounts) -> NextStep:
         return NextStep(
             action,
             msg.HOME_APPLY(n=count),
-            msg.HOME_APPROVAL_NOTE(n=count) if viewing_draft() else context,
+            msg.HOME_APPROVAL_NOTE(n=count),
             msg.HOME_OPEN_APPROVALS(),
         )
     if action == "open_applied":
@@ -180,13 +181,13 @@ def next_step_for(counts: PipelineCounts) -> NextStep:
         return NextStep(
             action,
             msg.HOME_WRITTEN(n=count),
-            msg.HOME_APPLIED_NOTE(n=count) if viewing_draft() else context,
+            msg.HOME_APPLIED_NOTE(n=count),
             msg.HOME_VIEW_APPLIED(),
         )
     return NextStep(
         action,
-        msg.HOME_CURRENT(),
-        msg.HOME_NOTHING_PENDING() if viewing_draft() else context,
+        msg.HOME_NOTHING_WAITING() if viewing_draft() else first.EMPTY(),
+        msg.HOME_NOTHING_PENDING() if viewing_draft() else first.AGAIN(),
         msg.HOME_SCAN_CHANGES(),
     )
 
@@ -195,7 +196,8 @@ def next_step_for(counts: PipelineCounts) -> NextStep:
 _NEXT_STEP_ICONS: dict[str, str] = {
     "add_folder": "folder_add",
     "scan": "scan",
-    "filter_not_fingerprinted": "fingerprint",
+    "process": "fingerprint",
+    "progress": "sync",
     "filter_ready_to_identify": "identify",
     "open_review": "approve",
     "open_applied": "check",
@@ -490,6 +492,8 @@ class HomeWorkspace(QWidget):
         self._arrange_sections(columns=1)
 
         self._pipeline_counts: PipelineCounts | None = None
+        self._lookup_ready = True
+        self._processing_detail = ""
         self._oldest_proposal: datetime | None = None
         self._next_step = next_step_for(PipelineCounts(0, 0, 0, 0, 0, 0))
         self._overview: HomeOverview | None = None
@@ -985,14 +989,74 @@ class HomeWorkspace(QWidget):
         """The counts the pipeline ribbons were drawn with; the card follows the same rule."""
 
         self._pipeline_counts = counts
-        self._next_step = next_step_for(counts)
-        self._render_next_step()
+        if self._overview is not None:
+            self._show_status_counts(self._overview)
+        self._figures.set_pipeline(counts.indexed, counts.fingerprint_ready, counts.identified)
+        if self._health_panel is not None:
+            self._health_panel.set_pipeline(
+                counts.indexed, counts.fingerprint_ready, counts.identified
+            )
+        self._first_steps.show()
+        self._update_step(self.running_views())
         pair = (counts.awaiting_review, counts.approved)
         if pair != self._decision_counts:
             self._decision_counts = pair
             if (decisions := self.decisions_panel) is not None:
                 decisions.set_pipeline(*pair)
                 self._activity_fit.start()
+
+    def set_review_apply_count(self, count: int) -> None:
+        """Review can finish refreshing before or after the inventory summary."""
+        counts = self._pipeline_counts
+        if counts is not None and counts.approved != count:
+            self.set_pipeline_counts(replace(counts, approved=count))
+
+    def set_lookup_ready(self, ready: bool) -> None:
+        self._lookup_ready = ready
+        if self._pipeline_counts is not None:
+            self._update_step(self.running_views())
+
+    def set_processing_detail(self, detail: str) -> None:
+        if self._processing_detail != detail:
+            self._processing_detail = detail
+            self._update_step(self.running_views())
+
+    def _update_step(self, views: tuple[JobView, ...]) -> None:
+        if self._pipeline_counts is None:
+            return
+        step = next_step_for(self._pipeline_counts)
+        if step.action == "process" and not self._lookup_ready:
+            step = NextStep("setup_lookup", first.FIND(), first.PERMISSION(), first.CONFIGURE())
+        for job in views:
+            key = job.key.partition(":")[2]
+            if job.state == "running" and key in {
+                "scan",
+                "fingerprint",
+                "identification",
+                "library_processing",
+            }:
+                after = (
+                    first.AFTER_SCAN() if key in {"scan", "fingerprint"} else first.AFTER_LOOKUP()
+                )
+                if key == "library_processing" and self._processing_detail:
+                    detail = f"{self._processing_detail} · {after}"
+                else:
+                    detail = " · ".join(filter(None, (count_line(job), job.detail, after)))
+                step = NextStep("progress", job.name, detail, first.FOLLOW())
+                break
+        if step != self._next_step:
+            self._next_step = step
+            self._render_next_step()
+
+    def reveal_progress(self) -> None:
+        scroll = self._activity_viewport.parentWidget()
+        if isinstance(scroll, QScrollArea):
+            scroll.ensureWidgetVisible(self._running_panel)
+
+    @property
+    def approvals_next(self) -> bool:
+        counts = self._pipeline_counts
+        return bool(counts and counts.approved and not counts.awaiting_review)
 
     @property
     def next_step(self) -> NextStep:
@@ -1008,8 +1072,6 @@ class HomeWorkspace(QWidget):
         set_action_icon(self.next_step_button, icon_key)
         self.next_step_button.setAccessibleName(msg.HOME_STEP_NAME(button=step.button))
         self.next_step_button.setToolTip(step.detail)
-        if self._pipeline_counts is not None:
-            self._running_panel.set_next_step(step)
 
     def _emit_next_step(self) -> None:
         self.next_step_requested.emit(self._next_step.action)
@@ -1097,19 +1159,49 @@ class HomeWorkspace(QWidget):
         self.set_library_status(overview)
         self.set_recent_activity(overview.changes, overview.activity)
 
+    def clear_library_totals(self, message: str) -> None:
+        self.status_label.setText(message)
+        self.status_label.setToolTip("")
+        self.updated_label.clear()
+        self.updated_label.setToolTip("")
+        self._first_steps.hide()
+        self._figures.clear_totals(message)
+        if self._health_panel is not None:
+            self._health_panel.quality.hide()
+
     def set_library_status(self, overview: HomeOverview) -> None:
         if self._recent_activity is not None:
             changes, activity = self._recent_activity
             overview = replace(overview, changes=changes, activity=activity)
         self._overview = overview
-        self._first_steps.setVisible(overview.status is not None and overview.status.tracks == 0)
-        if overview.status is not None:
-            self._figures.set_tracks(overview.status.tracks, overview.intake_count)
+        if self._health_panel is not None:
+            self._health_panel.quality.setVisible(bool(overview.status and overview.status.tracks))
+        self._first_steps.setVisible(
+            self._pipeline_counts is not None
+            or (overview.status is not None and overview.status.tracks == 0)
+        )
         if overview.intake_count != self._decision_queues.get("intake"):
             self._set_decision_queue("intake", overview.intake_count)
         self.updated_label.setText(msg.HOME_UPDATED(when=freshness(overview.read_at).lower()))
         self.updated_label.setToolTip(format_when(overview.read_at))
-        status = status_line(overview.status)
+        self._show_status_counts(overview)
+
+    def _show_status_counts(self, overview: HomeOverview) -> None:
+        counts = self._pipeline_counts
+        tracks = counts.indexed if counts and counts.fingerprint_ready is not None else None
+        current = overview.status
+        if tracks is not None and (current is None or current.tracks != tracks):
+            # Album, artist and byte totals belong to a different read. Only
+            # publish those when they describe the same number of tracks.
+            self._figures.set_tracks(tracks, overview.intake_count)
+            self.status_label.setText(
+                msg.HOME_TRACK_COUNT(n=tracks) if tracks else msg.HOME_NO_TRACKS()
+            )
+            self.status_label.setToolTip("")
+            return
+        if current is not None:
+            self._figures.set_tracks(current.tracks, overview.intake_count)
+        status = status_line(current)
         if overview.intake_count:
             status += " · " + msg.HOME_INBOX(count=overview.intake_count)
         if overview.status is not None and overview.status.size_bytes:
@@ -1575,6 +1667,7 @@ class HomeWorkspace(QWidget):
     def _render_running(self) -> None:
         views = self.running_views()
         self._running_panel.set_jobs(views)
+        self._update_step(views)
 
     def _run_control(self, key: str, action: str) -> None:
         kind, _, name = key.partition(":")
@@ -1659,6 +1752,11 @@ class HomeWorkspace(QWidget):
         loading.deleteLater()
         panel.set_compact_header(self.width() < 570)
         self._section_widgets["quality"] = self._health_panel = panel
+        if (counts := self._pipeline_counts) is not None:
+            panel.set_pipeline(counts.indexed, counts.fingerprint_ready, counts.identified)
+        if self._overview is not None:
+            status = self._overview.status
+            panel.quality.setVisible(bool(status and status.tracks))
         panel.analytics_requested.connect(self.analytics_requested)
         panel.checkup_requested.connect(lambda: self.destination_requested.emit("checkup"))
         panel.drill_requested.connect(self.drill_requested)

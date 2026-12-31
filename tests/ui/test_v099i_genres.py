@@ -12,11 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QLabel, QWidget
 from tests.ui.test_v097_write_access_question import HELPER, _read_only
 
 from beatneat.application import genre_repair
+from beatneat.application.write_history_progress import history_row
 from beatneat.config import UserSettings
 from beatneat.ui.genre_groups import read_groups
 from beatneat.ui.genres_page import FIX_ORDER, FIX_RULES, GenresPage
@@ -101,6 +102,7 @@ class Service:
         self.preview: dict[str, Any] = {}
         self.more: dict[str, Any] = {}
         self.kept = True
+        self.left_out: dict[str, int] = {}
 
     def _settings(self) -> UserSettings:
         if self.kept:
@@ -126,7 +128,7 @@ class Service:
 
     def read_genres(self, **kwargs: Any) -> dict[str, Any]:
         if kwargs.get("count_only"):
-            return {"remaining": self.unread}
+            return {"remaining": self.unread, **self.left_out}
         read, self.unread = self.unread, 0
         return {"status": "completed", "read": read, "remaining": 0}
 
@@ -226,6 +228,84 @@ def cells(page: GenresPage, index: int) -> list[str]:
     return [page.tracks.table.item(index, column).text() for column in range(4)]
 
 
+def test_genre_progress_distinguishes_waiting_for_plex_from_writing_files(qtbot: Any) -> None:
+    from beatneat.ui.home_running import count_line, local_view
+
+    page = make(qtbot, Service())
+    now = [100.0]
+    page.job.progress.clock = lambda: now[0]
+    page.job.begin(4)
+    now[0] += 1
+    page._on_progress("execute", 4, 4, "updating Plex")
+    assert "Plex" in page.run_line.title_label.text()
+    assert "4 of 4" in page.run_line.progress_label.text()
+    assert "99%" not in page.run_line.progress_label.text()
+    now[0] += 20
+    qtbot.waitUntil(
+        lambda: "20 seconds waiting" in page.run_line.progress_label.text(), timeout=2500
+    )
+    assert page.run_line.progress_label.text() == page.job.line()
+    assert "Plex" in page.job.line() and "No news" not in page.job.line()
+    view = local_view(page.job)
+    assert view.percent is None and "99%" not in count_line(view)
+    assert "20 seconds waiting" in view.detail
+    assert page.run_line.progress_bar.maximum() == 0
+    page._on_progress("execute", 4, 5, "batch 2: reading 1 files")
+    assert "Plex" not in page.run_line.title_label.text()
+    assert "80%" in page.job.line() and not page.job.progress.snapshot().waiting
+
+
+def test_the_check_says_how_much_history_it_read(qtbot: Any) -> None:
+    class Reading(Service):
+        def plan_genre_repair(self, **kwargs: Any) -> dict[str, Any]:
+            for _record in range(6_000):
+                history_row()
+            return super().plan_genre_repair(**kwargs)
+
+    service = Reading()
+    service.go.clear()
+    page = make(qtbot, service)
+    page.check_button.click()
+    label = page.run_line.progress_label
+    try:
+        qtbot.waitUntil(lambda: label.text() == "Checking earlier writes · 5,120 records read")
+    finally:
+        service.go.set()
+    idle(qtbot, page)
+
+
+def test_counts_during_a_check_reach_activity_too(qtbot: Any) -> None:
+    page = make(qtbot, Service())
+    page.job.begin(None)
+    page._on_progress("plan", 11, 15, "")
+    assert "73%" in page.job.line()
+    assert "73%" in page.run_line.progress_label.text()
+    page._on_progress("plan", 15, 15, "")
+    assert "99%" in page.job.line() and "99%" in page.run_line.progress_label.text()
+    page._on_progress("plan", 0, 0, "Reading history")
+    assert "73%" not in page.job.line() and "Reading history" in page.job.line()
+
+
+def test_the_time_left_is_measured_from_the_step_that_counts(qtbot: Any) -> None:
+    page = make(qtbot, Service())
+    now, label = [100.0], page.run_line.progress_label
+    page._counting.clock = lambda: now[0]
+
+    def say(at: float, done: int, total: int, text: str = "") -> str:
+        now[0] = 100.0 + at
+        page._on_progress("plan", done, total, text)
+        return label.text()
+
+    assert "Working out the time" in say(0, 0, 309_000)
+    assert "about 1 min left" in say(10, 40_000, 309_000)
+    say(12, 0, 0, "Checking earlier writes")
+    # The first tracks of the next step come after 20 s of other work. That is not its pace.
+    assert "Working out the time" in say(32, 256, 141_000)
+    for second in range(1, 4):
+        text = say(32 + second, 256 + 7_000 * second, 141_000)
+    assert "less than a minute left" in text
+
+
 def test_before_a_check_the_page_says_what_it_does_and_repairs_nothing(qtbot: Any) -> None:
     page = make(qtbot, Service())
     assert page.steps.current == PAGE_SCOPE
@@ -262,12 +342,86 @@ def test_holiday_waits_for_a_tick_and_the_bar_counts_the_ticked_groups(qtbot: An
     assert not page.cards.cards["holiday"].tick.isChecked()
     assert page.repair_button.text() == "Repair 4 tracks…" and page.repair_button.isEnabled()
     assert page.bar.selection_label.text() == "4 tracks in 2 groups"
-    assert "Backups need 0.4 GB, 50.0 GB is free." in page.bar.why_label.text()
+    assert "Backups need 0.4 GB" in page.bar.why_label.text()
+    assert "50.0 GB" in page.bar.why_label.text() and "limit" in page.bar.why_label.text()
     page.bar.all_button.click()
     assert page.repair_button.text() == "Repair 5 tracks…"
     page.bar.all_button.click()
     assert not page.cards.ticked() and not page.repair_button.isEnabled()
     assert page.bar.why_label.text() == "Tick a group first."
+
+
+def test_small_backups_and_the_recovery_limit_are_named(qtbot: Any) -> None:
+    from beatneat.ui.genre_repair_text import recovery_text
+
+    page = checked(qtbot, Service())
+    assert "5.0 MB" in page._space(5_000_000) and "limit" in page._space(5_000_000)
+    assert "0.0 MB" not in page._space(1000)
+    question = recovery_text({"backup_bytes_needed": 5_000_000, "folder_bytes_now": 2_000_000})
+    assert "5.0 MB" in question and "2.0 MB" in question
+
+
+def test_switching_genre_checks_clears_old_ticks(qtbot: Any) -> None:
+    page = checked(qtbot, Service())
+    page.fix_choice.setCurrentIndex(page.fix_choice.findData(FIX_ORDER))
+    assert not page.cards.ticked() and not page.cards.isVisible()
+
+
+def test_a_genre_check_names_what_ran_in_activity(qtbot: Any) -> None:
+    page = checked(qtbot, Service())
+    assert "Checking genres" in page.job.label
+
+
+def test_written_genre_is_current_until_its_batch_is_undone(
+    qtbot: Any, confirmed: list[Any]
+) -> None:
+    service = Service()
+    service.result = {
+        "batches": [{"undo_operation_id": "b" * 32, "files": 1, "written_genres": {"1": ["Pop"]}}]
+    }
+    page = checked(qtbot, service)
+    repair(qtbot, page, service)
+    opened(qtbot, page, "junk")
+    assert page.tracks.table.item(0, 1).text() == "Pop"
+    assert page.tracks.table.item(1, 1).text() == "BadMusic"
+    undo(qtbot, page)
+    qtbot.waitUntil(lambda: page.tracks.table.item(0, 1).text() == "BadMusic")
+
+
+def test_an_individual_song_can_stay_out_of_the_genre_preview(
+    qtbot: Any, confirmed: list[Any]
+) -> None:
+    from PySide6.QtCore import Qt
+
+    service = Service()
+    page = checked(qtbot, service)
+    opened(qtbot, page, "junk")
+    item = page.tracks.table.item(0, 0)
+    assert item.checkState() == Qt.CheckState.Checked
+    item.setCheckState(Qt.CheckState.Unchecked)
+    page.show_groups()
+    repair(qtbot, page, service)
+    assert {str(p) for p in service.previews[-1]["paths"]} == {r["path"] for r in ROWS[1:4]}
+
+
+def test_genre_undo_names_the_exact_batch(qtbot: Any, confirmed: list[Any]) -> None:
+    service = Service()
+    service.result = {
+        "batches": [
+            {
+                "undo_operation_id": "b" * 32,
+                "files": 2,
+                "songs": ["Night Ferry", "Quiet Room"],
+                "written_at": "2026-12-17T14:40:00+00:00",
+            }
+        ]
+    }
+    page = checked(qtbot, service)
+    repair(qtbot, page, service)
+    undo(qtbot, page)
+    summary = confirmed[-1].summary
+    assert "2 files" in summary and "Night Ferry" in summary and "Quiet Room" in summary
+    assert "2026" in summary and ":" in summary
 
 
 def test_repair_takes_the_ticked_groups_and_asks_once(qtbot: Any, confirmed: list[Any]) -> None:
@@ -722,6 +876,7 @@ def test_after_a_repair_only_its_groups_wait_for_a_new_check(
     # Nothing is left of this check.
     assert not page.repair_button.isEnabled() and page.steps.current == PAGE_DONE
     assert page.bar.why_label.text() == "Check again to see what is left."
+    assert page.summary.headline_label.text() == "Check again to see what is left."
 
 
 def test_a_tick_of_another_group_survives_a_repair_of_one_source(
@@ -795,7 +950,10 @@ def test_an_undo_makes_only_its_own_group_ready_again(qtbot: Any, confirmed: lis
     service.result = {"undo": {"available": True, "operation_ids": ["1" * 32, "2" * 32]}}
     repair(qtbot, page, service)
     page.cards.cards["list"].tick.setChecked(True)
-    service.result = {"undo": {"available": True, "operation_ids": ["3" * 32]}}
+    service.result = {
+        "undo": {"available": True, "operation_ids": ["3" * 32]},
+        "batches": [{"undo_operation_id": "3" * 32, "files": 17}],
+    }
     repair(qtbot, page, service)
 
     def done() -> set[str]:
@@ -804,11 +962,13 @@ def test_an_undo_makes_only_its_own_group_ready_again(qtbot: Any, confirmed: lis
     assert done() == {"junk", "list"}
     undo(qtbot, page)
     assert service.undone == ["3" * 32] and done() == {"junk"}
+    assert "17 files" in confirmed[-1].summary
     listed = page.cards.cards["list"]
     # Not chosen again for the person, but ready at once.
     assert not listed.tick.isChecked() and listed.tick.isEnabled()
     undo(qtbot, page)
     assert done() == {"junk"}  # another batch of the same repair still stands
+    assert "17 files" not in confirmed[-1].summary
     undo(qtbot, page)
     assert done() == set()
     page.cards.cards["junk"].tick.setChecked(True)
@@ -934,6 +1094,17 @@ def test_a_window_that_only_reads_says_so_and_the_rules_are_one_click_away(
     assert [ask.action for ask in questions.asked] == ["audit genres"] and not page.running
     page.settings_button.click()
     assert window.navigation.currentRow() == Workspace.SETTINGS
+    # First display can finish loading the saved folds after opening the requested setting.
+    QTimer.singleShot(50, window, lambda: window.settings_workspace.set_show_advanced(False))
+    qtbot.wait(600)
+    target = window.settings_workspace.find_control("junkGenresEdit")
+    assert target is not None and not target.visibleRegion().isEmpty()
+    window.tools_wiring.show_genres_page()
+    page.fix_choice.setCurrentIndex(page.fix_choice.findData(FIX_ORDER))
+    page.settings_button.click()
+    qtbot.wait(600)
+    order = window.settings_workspace.find_control("genreHierarchyComboBox")
+    assert order is not None and not order.visibleRegion().isEmpty()
     window.tools_wiring.show_genres_page()
     # Opened again it is the same page, connected once.
     assert window.tools_workspace._genres_page is page

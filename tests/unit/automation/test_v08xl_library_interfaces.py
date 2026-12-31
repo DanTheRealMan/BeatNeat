@@ -133,9 +133,9 @@ def test_the_byte_check_of_named_files_through_every_interface(
     assert "exact_groups" in json.dumps(mcp.structured_content or {}, default=str)
     with pytest.raises(ValueError, match="either"):
         service.verify_duplicates("d" * 64, paths=paths)
-    with pytest.raises(ValueError, match="fingerprint_digest"):
+    with pytest.raises(ValueError, match="a fingerprint group or at least two files"):
         service.invoke("duplicates.verify", {})
-    with pytest.raises(ValueError, match="2-256"):
+    with pytest.raises(ValueError, match="at least two different files"):
         service.verify_duplicates(paths=[kept])
 
 

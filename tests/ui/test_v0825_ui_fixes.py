@@ -92,12 +92,22 @@ def test_search_counts_and_ranks_rows_with_the_whole_phrase_first(window: MainWi
     status = workspace.search_status.text()
     results = workspace.search_results
     assert results.count() >= 1
-    match = re.fullmatch(r"(\d+) match(?:es)? for “too long” · (\d+) with every word", status)
-    if match is None:  # every row that holds both words holds the phrase
-        assert re.fullmatch(r"\d+ match(?:es)?", status), status
-        phrased = results.count()
-    else:
-        phrased, every = int(match.group(1)), int(match.group(2))
-        assert 1 <= phrased < every == results.count()
-    top = [results.item(index).text() for index in range(phrased)]
-    assert any("Paths too long to write" in text for text in top)
+    assert "Paths too long to write" in results.item(0).text()
+    assert "mention" in status
+
+
+def test_search_names_the_switch_first_and_counts_other_mentions(window: MainWindow) -> None:
+    workspace = window.settings_workspace
+    workspace._update_search_results("full auto")
+    results = workspace.search_results
+    assert results.item(0).text().endswith("→  Full Auto Process")
+    names = [
+        results.item(i).text().split("→")[-1].strip().casefold() for i in range(results.count())
+    ]
+    named = sum("full auto" in name for name in names)
+    assert 1 < named < len(names)
+    assert workspace.search_status.text() == (
+        f"{named} settings are called so, {len(names) - named} mention it"
+    )
+    workspace._update_search_results("full auto confirmation")
+    assert results.item(0).text().endswith("→  Full Auto confirmation")

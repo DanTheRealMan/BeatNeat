@@ -151,7 +151,9 @@ def test_running_now_and_coming_up_sit_side_by_side_then_stack_then_go_dense(
     assert len(tops) == 1
     assert now.x() < coming.x() < later.x()
     assert panel.card(f"run:{'b' * 32}").parentWidget() is coming
-    assert panel.step_title.full_text() == "Identify 214 tracks"
+    assert panel.step_card.isHidden()
+    assert home.next_step.action == "process"
+    assert home.next_step_button.isVisible()
     assert (
         "starts after re-auditing past removals"
         in panel.card(f"run:{'b' * 32}").count_label.full_text()
@@ -345,14 +347,12 @@ def test_nothing_running_names_the_next_check_and_the_next_best_step(home: HomeW
     assert "waits for the background server" in panel.soon_detail.full_text()
     assert panel.badges["idle"].isVisibleTo(panel)
     assert panel.server_label.full_text().startswith("Background server not running")
-    assert panel.step_card.property("highlighted") is True
-    assert (
-        panel.step_button.text() == "Start review"
-        and panel.step_button.property("kind") == "primary"
-    )
+    assert panel.step_card.isHidden()
+    assert home.next_step_button.text() == "Start review"
+    assert home.next_step_button.property("kind") == "primary"
     asked: list[str] = []
     home.next_step_requested.connect(asked.append)
-    panel.step_button.click()
+    home.next_step_button.click()
     assert asked == ["open_review"]
 
 
@@ -379,7 +379,7 @@ def test_count_and_time_words() -> None:
     assert count_line(paused) == "1,204 of 3,254 files done · 37% · 2,050 left"
     # 0.8.61: while it runs without an estimate yet, and while it counts.
     running = JobView("run:z", "Fingerprinting", "running", done=10, total=3254)
-    assert count_line(running) == "10 of 3,254 files done · 0% · Estimating…"
+    assert count_line(running) == "10 of 3,254 files done · 0% · Working out the time"
     counting = JobView("run:w", "Scanning", "running", done=12)
     assert count_line(counting) == "Counting… 12 files so far"
     now = datetime(2026, 11, 26, 14, 27).astimezone()
@@ -434,9 +434,9 @@ class _Server(DesktopServer):
     def __init__(self) -> None:
         self.calls: list[tuple[str, ...]] = []
 
-    def call(self, operation: str, arguments: Any) -> dict[str, Any]:
-        self.calls.append((operation, str(arguments["run_id"])))
-        return {"run_id": arguments["run_id"], "status": "running"}
+    def control(self, run_id: str, action: str, **_options: Any) -> dict[str, Any]:
+        self.calls.append((f"operations.runs.{action}", run_id))
+        return {"run_id": run_id, "status": "running"}
 
     def resume(self, run_id: str, arguments: Any) -> dict[str, Any]:
         self.calls.append(("resume", run_id))

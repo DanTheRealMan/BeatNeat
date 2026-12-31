@@ -335,7 +335,7 @@ def test_restore_refuses_an_occupied_name_and_keeps_the_recovery_copy(tmp_path: 
     )
     (folder / "Folder.jpg").write_bytes(b"Windows Media Player wrote a new one")
 
-    with pytest.raises(FolderArtError, match="already holds the original name"):
+    with pytest.raises(FolderArtError, match="A file is still at this place"):
         FolderArtQuarantine.restore(receipt)
     assert Path(str(receipt["recovery_path"])).is_file()
     assert (folder / "Folder.jpg").read_bytes() == b"Windows Media Player wrote a new one"

@@ -22,7 +22,7 @@ abierto, marca **Mostrar siempre las pruebas** en el panel o elige Always show e
 | `S` | Omitir. La propuesta queda en **Omitidas** y se selecciona la siguiente que necesita una decisión. |
 | `P` | Pasa a la propuesta anterior. |
 | `J` | Pasa a la propuesta siguiente. |
-| `U` | Deshace la decisión. Una aprobación aún sin escribir vuelve a quedar pendiente. |
+| `U` | Deshace la decisión. Una aprobación aún sin escribir, o una propuesta omitida, vuelve a quedar pendiente. |
 | `E` | Abre o cierra el panel de pruebas. |
 | `C` | Corrige los valores (**Editar los valores propuestos…**). |
 | `/` | Busca en la lista de propuestas. |

@@ -36,20 +36,48 @@ from beatneat.application.recovery_capacity import (
     RecoveryCapacityAssessment,
     RecoveryCapacityError,
 )
-from beatneat.audio.lossless_codec import LosslessCodecError, read_wav_info_tags
+from beatneat.audio.lossless_codec import (
+    LosslessCodecError,
+    LosslessDecodeError,
+    read_wav_info_tags,
+)
 from beatneat.audio.media import inspect_media
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.domain.format_conversion import (
+    DAMAGED_SONG,
     ConversionAudioPlan,
     ConversionOptions,
     ConversionPlanningError,
     ConversionSourceAudio,
     ConversionTarget,
+    conversion_error,
     plan_conversion_audio,
 )
 from beatneat.domain.naming import sanitize_windows_segment, windows_segment_is_safe
 from beatneat.domain.path_limits import path_limit_violations
+from beatneat.filesystem.file_identity import require_conversion_access
+
+
+def _write_problem(folder: Path) -> str:
+    # A mirror or export can start several levels below an existing folder.
+    place = folder
+    try:
+        while True:
+            try:
+                place.stat()
+                break
+            except FileNotFoundError:
+                if place.parent == place:
+                    raise
+                place = place.parent
+        require_conversion_access(place)
+    except OSError:
+        return (
+            f"BeatNeat may not write in '{place.name or place.anchor}'. "
+            "Check folder permissions or choose another place."
+        )
+    return ""
 
 
 class ConversionLocation(StrEnum):
@@ -108,6 +136,7 @@ type ConversionPreviewStatus = Literal[
     "unreadable",
     "companions_blocked",
     "recovery_blocked",
+    "already",
 ]
 
 
@@ -153,6 +182,8 @@ def preview_format_conversion(
     assess_recovery: Callable[[Path, int, int], RecoveryCapacityAssessment] | None = None,
     max_path_length: int | None = None,
     inspect_tags: InspectTags | None = None,
+    already: Callable[[Path, ConversionAudioPlan], bool] | None = None,
+    leave_headroom: Callable[[Path, ConversionAudioPlan], ConversionAudioPlan] | None = None,
     intake_folders: Sequence[str],
 ) -> ConversionPreview:
     """Inspect a counted scope without creating directories, staging files or write authority."""
@@ -171,6 +202,8 @@ def preview_format_conversion(
             probe,
             max_path_length,
             inspect_tags,
+            already,
+            leave_headroom,
         )
         for candidate in candidates
     ]
@@ -247,6 +280,8 @@ def _preview_item(
     probe: Callable[[Path], ConversionSourceAudio],
     max_path_length: int | None,
     inspect_tags: InspectTags | None,
+    already: Callable[[Path, ConversionAudioPlan], bool] | None,
+    leave_headroom: Callable[[Path, ConversionAudioPlan], ConversionAudioPlan] | None,
 ) -> ConversionPreviewItem:
     source = candidate.path
     if (
@@ -287,9 +322,9 @@ def _preview_item(
             )
         target = _target_for(candidate, audio, placement)
     except ValueError as exc:
-        return replace(base, reason=str(exc))
+        return replace(base, reason=conversion_error(exc))
     except (MetadataMutationError, MutagenError, OSError) as exc:
-        return replace(base, status="unreadable", reason=str(exc))
+        return replace(base, status="unreadable", reason=conversion_error(exc))
     source_key, target_key = _key(source), _key(target)
     same_path = source_key == target_key
     same_path_replacement = same_path and base.retire_source
@@ -319,10 +354,19 @@ def _preview_item(
         _assert_no_reparse_components(target.parent)
         if not same_path_replacement and path_present(target):
             return replace(base, status="collision", reason="The destination already exists.")
+        if problem := _write_problem(target.parent):
+            return replace(base, status="unreadable", reason=problem)
         before = source_status if source_status is not None else checked_source_status(source)
         if (refusal := wavpack_path_change_refusal(source)) is not None:
             return replace(base, reason=refusal)
         audio_plan = plan_conversion_audio(probe(source), audio)
+        if already and already(source, audio_plan):
+            name = {ConversionTarget.OPUS: "Opus", ConversionTarget.OGG_VORBIS: "Ogg Vorbis"}.get(
+                audio.target, audio.target.value.upper()
+            )
+            return replace(base, status="already", reason=f"Already {name}")
+        if leave_headroom is not None:
+            audio_plan = leave_headroom(source, audio_plan)
         unmapped, loudness, names = (
             ((), None, ()) if inspect_tags is None else inspect_tags(source, audio_plan)
         )
@@ -337,10 +381,12 @@ def _preview_item(
             != (identity.size_bytes, identity.modified_time_ns)
         ):
             return replace(base, status="unreadable", reason="The audio changed during preview.")
+    except LosslessDecodeError:
+        return replace(base, status="unreadable", reason=DAMAGED_SONG)
     except ConversionPlanningError as exc:
-        return replace(base, reason=str(exc))
+        return replace(base, reason=conversion_error(exc))
     except (LosslessCodecError, MetadataMutationError, MutagenError, OSError, ValueError) as exc:
-        return replace(base, status="unreadable", reason=str(exc))
+        return replace(base, status="unreadable", reason=conversion_error(exc))
     ready_targets.add(target_key)
     return replace(
         base,
@@ -397,7 +443,9 @@ def _plan_companions(
                 raise CompanionFileError("Another conversion uses a planned companion destination.")
         except (CompanionFileError, MetadataMutationError, OSError, ValueError) as exc:
             for index in indexes:
-                items[index] = replace(items[index], status="companions_blocked", reason=str(exc))
+                items[index] = replace(
+                    items[index], status="companions_blocked", reason=conversion_error(exc)
+                )
             continue
         claimed.update(group_keys)
         for index, track_moves in lyrics_by_index.items():
@@ -466,7 +514,7 @@ def _recovery_for_replacements(
         needed_bytes = sum(source.size_bytes for source in sources)
         assessment = assess(root, len(sources), needed_bytes)
     except (OSError, MetadataMutationError, RecoveryCapacityError) as exc:
-        return None, str(exc)
+        return None, conversion_error(exc)
     if assessment.planned_file_count != len(sources) or assessment.planned_bytes != needed_bytes:
         return assessment, "The recovery check did not cover every planned original."
     return assessment, None if assessment.allowed else assessment.message

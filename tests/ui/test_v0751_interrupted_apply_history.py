@@ -46,7 +46,7 @@ def test_history_explains_and_reconciles_an_interrupted_apply(
     )
     assert window.history_controller.reconcile_recovery_inventory_button.isEnabled()
     assert (
-        "close an interrupted Apply"
+        "close a change that never wrote the file"
         in window.history_controller.recovery_resolution_guidance.text()
     )
 

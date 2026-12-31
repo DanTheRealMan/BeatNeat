@@ -93,7 +93,7 @@ def test_the_local_duplicate_merges_into_the_agent_match_titled_canonically() ->
     document = plan.document()
     assert document["primary_reason_text"].startswith("the online agent's match")
     assert document["identity_id"] == "k:alanoday" and document["mergeable"] is True
-    assert "not undone by the tool" in MERGE_UNDO_NOTE
+    assert "can't undo a merge of Plex artists" in MERGE_UNDO_NOTE
 
 
 def test_the_primary_order_agent_then_canonical_title_then_identity_guid_then_key() -> None:
@@ -116,8 +116,8 @@ def test_the_primary_order_agent_then_canonical_title_then_identity_guid_then_ke
     )
     assert (plan.primary, plan.primary_reason, plan.duplicates) == ("60", "local", ("70",))
     assert plan.retitle is not None and plan.retitle.lock is False
-    # Plex showed no sort title: it is the current title, so the canonical sort title is set.
-    assert plan.retitle.title_sort == ALAN
+    # A plain retitle preserves the absent sort field and its lock.
+    assert plan.retitle.title_sort is None
     locked = member("60", "ALAN O'DAY", tracks, guid="local://60", locked=True)
     plan = plan_merge(IDENTITIES["alanoday"], [local_a, locked], settings=MergeSettings())
     assert plan.mergeable and plan.retitle is None
@@ -215,16 +215,11 @@ def test_merge_counts_sum_the_plans() -> None:
     assert document["blocker_counts"] == {"identity_needs_decision": 1}
 
 
-def test_an_absent_sort_title_read_from_plex_is_the_current_title() -> None:
-    """Plex omits a sort title equal to the title (seen in a read-only Plex read)."""
+def test_an_absent_sort_title_is_only_set_for_a_different_sort_form() -> None:
 
     # Not read: an absent sort title is left (the audit's plan).
     assert planned_sort_title(None, "Benny Goodman") is None
-    # Read and absent: the current title is the sort title, so the retitle sets it.
-    assert (
-        planned_sort_title(None, "Benny Goodman", current_title="Arthur Clough/Brunswick Qt.")
-        == "Benny Goodman"
-    )
+    assert planned_sort_title(None, "River", current_title="Stream") is None
     assert planned_sort_title(None, "Jay-Z", current_title="Jay-Z") is None
     assert planned_sort_title(None, "The Young Rascals", current_title="Young Rascals") == (
         "Young Rascals, The"
@@ -252,7 +247,7 @@ def test_the_repair_plan_sets_the_sort_title_a_retitle_would_leave_stale() -> No
     assert step.title == "Peter Yarrow" and step.title_sort is None  # the audit: not read
     plan = plan_repair(goodman, classification, settings=RepairSettings(), title_sort_read=True)
     (step,) = plan.steps
-    assert step.title_sort == "Peter Yarrow"
+    assert step.title_sort is None
     # An item that agrees with its tags but still sorts as its previous title.
     yarrow = ItemFacts(
         rating_key="213158",

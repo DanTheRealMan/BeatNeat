@@ -113,7 +113,7 @@ def plan_leveling_gain(
     if gain > bounded:
         gain -= step_db if step_db is not None else 1 / tag_units_per_db
     if step_db is not None:
-        # A frame gain's stage is not metered again (frame_gain_peak_dbtp), so its bound decides.
+        # Allow room for the meter and decoder before checking the finished file.
         while frame_gain_peak_dbtp(true_peak, gain) > MAX_TRUE_PEAK_DBTP:
             gain -= step_db
     return LevelingGain(gain, peak_dbtp + gain, requested > ceiling)
@@ -126,7 +126,7 @@ def frame_gain_peak_dbtp(measured_peak: float, gain_db: float) -> float:
     the gain within 2e-6, and the source's true peak was measured on the same bytes (bound by
     SHA-256). So the stage's true peak is at most the measured peak, rounded up by the meter's
     three decimals, times the gain, plus that tolerance through the meter's 4x interpolation
-    (``_FRAME_GAIN_PEAK_ERROR``). A second true-peak decode of the stage would add nothing."""
+    (``_FRAME_GAIN_PEAK_ERROR``). The staged file is also measured directly."""
 
     if not math.isfinite(measured_peak) or measured_peak <= 0:
         raise ValueError("The measured true peak is unusable.")

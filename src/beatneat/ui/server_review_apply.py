@@ -11,7 +11,6 @@ from threading import Event, Thread
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtWidgets import QMessageBox
 
 from beatneat.application.backup_policy import backup_confirmation
 from beatneat.application.metadata_mutation import capture_source_identity
@@ -33,13 +32,16 @@ from beatneat.automation.desktop_server import (
 )
 from beatneat.automation.move_after_tags import MOVE_ANYWAY
 from beatneat.messages import current_catalog, using_catalog
+from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui.album_notes import year_document_note
 from beatneat.ui.classical_credits import credit_details, credit_summary, has_credits
 from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.disc_titles import disc_title_details, disc_title_summary
 from beatneat.ui.join_status import display_status, left_out
+from beatneat.ui.notices import show_notice
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
+from beatneat.ui.playlists_left_words import playlists_left_words
 from beatneat.ui.review_apply_repairs import (
     plans_from_preview,
     repair_rows,
@@ -52,12 +54,14 @@ from beatneat.ui.review_items import (
     apply_steps,
     apply_summary,
     folder_rest_rows,
-    mixed_backup_note,
     other_files_text,
     sort_name_details,
     sort_name_summary,
-    tag_backup_warnings,
+    tag_version_warnings,
+    undo_promise,
 )
+from beatneat.ui.review_run import check_run_approvals
+from beatneat.ui.review_run import finished as run_finished
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.song_artists import song_artist_details, song_artist_summary
 from beatneat.ui.window_jobs import WindowJob
@@ -156,6 +160,9 @@ class ServerApplyPreview:
     unread_moves: tuple[str, ...] = ()
     scope: tuple[tuple[Path, str], ...] = ()
     approvals: dict[Path, tuple[str, SourceIdentity]] | None = None
+    grouped: bool = False
+    insufficient_space: bool = False
+    approval_digest: str | None = None
 
     def same_write_as(self, fresh: ServerApplyPreview) -> bool:
         """The writer may now offer a different backup choice for the same exact write."""
@@ -370,20 +377,7 @@ def _review_confirmation(
     path_changes = tuple(mutation_path_change_kind(manifest) for manifest in manifests)
     retained = preview.get("backup_retained") is True
     kept = apply_backup_count(manifests, retained)
-    problems.extend(
-        tag_backup_warnings(
-            manifests,
-            retained,
-            show_backup_size=any(
-                m.managed_values.disc_title is not None
-                or m.managed_values.sort_names is not None
-                or m.managed_values.song_artists is not None
-                or m.managed_values.conductor is not None
-                or has_credits(m)
-                for m in manifests
-            ),
-        )
-    )
+    problems.extend(tag_version_warnings(manifests))
     return WriteConfirmationSpec(
         title=f"Apply {scope}?",
         summary=apply_summary(
@@ -425,7 +419,7 @@ def _review_confirmation(
                 manifests[0].backup_path.parent.parent,
                 retain_backup=kept == count,
                 batch=count > 1,
-                mixed=0 < kept < count,
+                mixed=0 < kept < count or bool(covers and not retained),
             ),
         ),
         **playlist_exception_dialog_fields(
@@ -436,9 +430,7 @@ def _review_confirmation(
         reversibility=(
             words.APPLY_RETAINED_SERVER()
             if kept == count
-            else mixed_backup_note(kept, count)
-            if kept
-            else "Activity keeps the record. These file changes can't be undone."
+            else undo_promise(kept + len(covers), count)
         ),
         confirm_label=words.DIALOG_APPLY_CHANGES.text,
         optional_choice=MOVE_ANYWAY if places else "",
@@ -461,6 +453,7 @@ class ServerReviewApply(QObject):
         self._task.failed.connect(self._failed)
         self._task.progress.connect(self._progress)
         self._paths: tuple[Path, ...] = ()
+        self._cover_undo: str | None = None
         self._selections: tuple[tuple[Path, str], ...] = ()
         self._reviewed: Callable[[], bool] | None = None
         self._still_apply_scope: Callable[[], bool] | None = None
@@ -518,12 +511,8 @@ class ServerReviewApply(QObject):
     ) -> None:
         # 0.8.65 (no silent refusals): each refusal says why; before, these did nothing, or
         # said the writer changed whatever held the Apply back. A queued Apply hears it too.
-        if not 1 <= len(selections) <= 256 or self.busy():
-            message = (
-                SERVER_JOB_WAITS
-                if self.busy()
-                else "Select between one and 256 proposals to apply."
-            )
+        if not selections or self.busy():
+            message = SERVER_JOB_WAITS if self.busy() else run_words.RUN_SELECT()
             self._status(message)
             if when_refused is not None:
                 when_refused(message)
@@ -553,7 +542,7 @@ class ServerReviewApply(QObject):
             )
         else:
             cover_choice = self._capture_visible_cover(selections) if use_visible_cover else None
-            self._running("Preparing the exact Apply preview.")
+            self._running(run_words.RUN_CHECK(), title=run_words.RUN_CHECK())
             self._task.start(
                 "preview",
                 lambda progress: self._preview(
@@ -604,12 +593,15 @@ class ServerReviewApply(QObject):
 
         def apply(progress: Progress) -> object:
             try:
-                if preview.arguments.get("navidrome_write_now") is True:
+                if preview.grouped or preview.arguments.get("navidrome_write_now") is True:
+                    # Rebuild the exact multi-part choice, including a one-run change
+                    # to tag history, not the user's standing backup preference.
                     fresh = self._preview(
                         preview.writer,
                         selections,
                         cover_choice=preview.cover_choice,
-                        write_now=True,
+                        write_now=preview.arguments.get("navidrome_write_now") is True,
+                        use_history=preview.arguments.get("use_history") is True,
                         approvals=preview.approvals,
                     )
                 else:
@@ -634,7 +626,9 @@ class ServerReviewApply(QObject):
     def _connect(self, holder: LeaseHolder) -> DesktopServer:
         writer = self._window.writer_lease_controller.connect_tool_server(expected_holder=holder)
         if writer is None:
-            raise DesktopServerUnavailable("The database writer changed. Open a fresh preview.")
+            raise DesktopServerUnavailable(
+                "The write access changed meanwhile. Open a fresh preview."
+            )
         if blocked := writer.review_request_blocker():
             raise ValueError(blocked)
         return writer
@@ -719,6 +713,7 @@ class ServerReviewApply(QObject):
             self._status(SERVER_JOB_WAITS)
             return
         self._paths = paths
+        self._cover_undo = operation_id if operation == "artwork.undo" else None
         self.job.begin(len(paths))
         self._running("Restoring the confirmed backup.", title="Undoing Review changes")
 
@@ -743,6 +738,8 @@ class ServerReviewApply(QObject):
         approvals: dict[Path, tuple[str, SourceIdentity]] | None = None,
         cover_choice: _CoverChoice | None = None,
         write_now: bool = False,
+        use_history: bool = False,
+        expected_approvals: str | None = None,
         progress: Progress | None = None,
     ) -> ServerApplyPreview:
         paths = tuple(path for path, _candidate in selections)
@@ -754,6 +751,8 @@ class ServerReviewApply(QObject):
         )
         if write_now:
             arguments["navidrome_write_now"] = True
+        if use_history:
+            arguments["use_history"] = True
         preview = call_showing_recovery_count(
             writer,
             "review.apply.bulk_preview" if bulk else "review.apply.preview",
@@ -763,6 +762,33 @@ class ServerReviewApply(QObject):
         if preview.get("writable") is False:
             refusal = preview.get("write_refusal") or {}
             raise ValueError(str(refusal.get("message") or "This file is not ready to apply."))
+        if expected_approvals is not None and (
+            preview.get("choice", {}).get("approvals") != expected_approvals
+        ):
+            raise ValueError("A recorded approval or its file changed. Review it again.")
+        if "choice" in preview and bulk:
+            from beatneat.ui.review_run import prepared
+
+            if approvals is not None:
+                check_run_approvals(preview, paths, approvals)
+            with using_catalog(self._catalog):
+                run = prepared(
+                    [{"path": str(path), "candidate_id": cid} for path, cid in selections],
+                    preview,
+                    keep=cover_choice.path if cover_choice and cover_choice.keep_current else None,
+                )
+            return ServerApplyPreview(
+                writer,
+                "review.apply.bulk_execute",
+                {**arguments, **run.arguments},
+                run.prompt,
+                cover_choice,
+                scope=selections,
+                approvals=approvals,
+                grouped=True,
+                insufficient_space=run.insufficient_space,
+                approval_digest=preview["choice"].get("approvals"),
+            )
         serial = preview.get("confirmation_manifests")
         confirmation = preview.get("confirmation_id")
         if not isinstance(confirmation, str) or not isinstance(serial, list) or not serial:
@@ -895,6 +921,18 @@ class ServerReviewApply(QObject):
                 self._settled("No eligible proposals are waiting for approval.")
                 return
             notes = []
+            if approval_set.get("own_edit_count"):
+                from beatneat.ui.messages_review import OWN_EDIT_COUNT
+
+                notes.append(OWN_EDIT_COUNT(n=approval_set["own_edit_count"]))
+            # 0.9.10: an older server sends no spellings.
+            if approval_set.get("respelled_artist_count"):
+                notes.append(
+                    words.QUEUE_ALL_ARTIST(
+                        n=approval_set["respelled_artist_count"],
+                        artist=approval_set["respelled_artist"],
+                    )
+                )
             if approval_set["date_change_count"]:
                 notes.append("Where a more precise file date is available, keep it.")
             if approval_set["skipped_count"]:
@@ -948,10 +986,13 @@ class ServerReviewApply(QObject):
                 message = f"Approval stopped. {message} Open Approve all again for the rest."
             if changed := result["changed"]:
                 message += f" {changed:,} changed meanwhile and wait in Review."
-                detail = QMessageBox(self._window)
+                detail = show_notice("box", self._window)
                 detail.setWindowTitle("Changed Review proposals")
                 detail.setText(message)
-                detail.setDetailedText("\n".join(tracks))
+                why = {row["path"]: row["message"] for row in result.get("left_out", ())}
+                detail.setDetailedText(
+                    "\n".join(f"{one}: {why[one]}" if one in why else one for one in tracks)
+                )
                 detail.open()
             self._window.tools_wiring.after_tool_write("review_approval")
             self._settled(message)
@@ -983,7 +1024,7 @@ class ServerReviewApply(QObject):
                 self._settled("Approved. The Review selection changed before Apply.")
                 return
             scope = self._selections
-            self._running("Approved. Preparing the exact Apply preview.")
+            self._running(run_words.RUN_CHECK(), title=run_words.RUN_CHECK())
             self._task.start(
                 "preview",
                 lambda progress: self._preview(
@@ -1023,7 +1064,7 @@ class ServerReviewApply(QObject):
                             if str(path) not in omit
                         }
                     )
-                    self._running("Checking the new Apply preview.")
+                    self._running(run_words.RUN_CHECK(), title=run_words.RUN_CHECK())
                     self._task.start(
                         "preview",
                         lambda progress: self._preview(
@@ -1037,8 +1078,33 @@ class ServerReviewApply(QObject):
                     )
                     return
             move_anyway: list[bool] = []
-            prompt = replace(preview.confirmation, confirm_label=words.DIALOG_APPLY_CHANGES())
-            if not confirm_write(self._window, prompt, on_choice=move_anyway.append):
+            prompt = preview.confirmation
+            again: list[frozenset[str]] = []
+            if not preview.grouped:
+                prompt = replace(prompt, confirm_label=words.DIALOG_APPLY_CHANGES())
+            accepted = confirm_write(
+                self._window, prompt, on_choice=move_anyway.append, on_preview_again=again.append
+            )
+            if again or (accepted and preview.insufficient_space):
+                if not preview.approval_digest:
+                    self._settled("The server did not supply a complete Review confirmation.")
+                    return
+                self._running(run_words.RUN_CHECK(), title=run_words.RUN_CHECK())
+                self._task.start(
+                    "preview",
+                    lambda progress: self._preview(
+                        preview.writer,
+                        preview.scope,
+                        cover_choice=preview.cover_choice,
+                        write_now=bool(preview.arguments.get("navidrome_write_now")),
+                        approvals=preview.approvals,
+                        use_history=True,
+                        expected_approvals=preview.approval_digest,
+                        progress=progress,
+                    ),
+                )
+                return
+            if not accepted:
                 self._settled(
                     "Approved. Apply was cancelled; nothing was written."
                     if self._approval_recorded
@@ -1058,13 +1124,17 @@ class ServerReviewApply(QObject):
                 self._settled("Apply confirmed. The queued job will start when it can.")
                 send_confirmed(preview)
                 return
-            self._running("Applying the confirmed changes.")
+            self._running("Applying the confirmed changes.", title="Applying Review changes")
             self._task.start(
                 "apply",
                 lambda progress: self._run_review(
                     preview.writer, preview.operation, preview.arguments, progress
                 ),
             )
+            return
+        if isinstance(value, dict) and value.get("chunk_run_id") and "written" in value:
+            self._window.tools_wiring.after_tool_write("review_apply")
+            self._settled(run_finished(value))
             return
         if isinstance(value, dict) and isinstance(stopped := value.get("stopped"), dict):
             kept = stopped.get("kept") or ()
@@ -1089,22 +1159,36 @@ class ServerReviewApply(QObject):
         self._approval_recorded = False
         self._window.tools_wiring.after_tool_write("review_apply")
         if phase == "undo":
+            from beatneat.ui import plex_undo
+            from beatneat.ui.messages_tools_plex import PLEX_UNDO_RESULT
+
+            pairs = plex_undo.restored_pairs(value)
+            if (
+                not pairs
+                and self._cover_undo
+                and value.get("parent_operation_id") == self._cover_undo
+                and len(self._paths) == 1
+            ):
+                pairs = ((self._paths[0], self._paths[0]),)
+            note, compare = plex_undo.after_restore(self._window, pairs)
+            if compare:
+                self._window.shell.announce(
+                    PLEX_UNDO_RESULT(), note, view=compare, view_label=plex_undo.compare_label()
+                )
             self._settled(
                 "Undo finished. Activity has the verified restoration."
+                + note
                 + "".join(
                     f" {value[key]}"
                     for key in ("saved_covers_note", "navidrome_note")
                     if value.get(key)
                 )
+                + (f" {playlists}" if (playlists := playlists_left_words([value])) else "")
             )
             return
         moves = value.get("navidrome_moves") or {}
         self._settled(
-            (
-                "Apply finished. Activity has the verified receipt and Undo."
-                if value.get("backup_retained") is True
-                else "Apply finished. Activity has the verified receipt."
-            )
+            "Apply finished. Activity has the verified receipt and Undo."
             + (f" {moves['message']}" if moves.get("message") else "")
         )
 
@@ -1179,13 +1263,14 @@ class ServerReviewApply(QObject):
         if refused is not None:
             refused(message)
 
-    def _running(self, text: str, *, title: str = "Applying Review changes") -> None:
+    def _running(self, text: str, *, title: str | None = None) -> None:
         self._window.status_label.setText(f"{SERVER_MODE_LABEL} · {text}")
         line = self._window.review_page.review_progress
-        if self._shows_progress:
+        if self._shows_progress and (title is None or line.title == title):
             line.set_step(text)
-        elif not line.busy:
-            line.start(title, text)
+        elif self._shows_progress or not line.busy:
+            self.job.label = title or "Applying Review changes"
+            line.start(self.job.label, text)
             self._shows_progress = True
 
     def _no_server_reason(self, then: str) -> str:

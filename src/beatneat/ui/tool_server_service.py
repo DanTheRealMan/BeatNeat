@@ -8,18 +8,27 @@ token says its Cancel discards the work (``discard_requested``) cancels the run
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import partial
 from inspect import signature
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from beatneat.automation.desktop_server import (
     LONG_PREVIEW_TIMEOUT_SECONDS,
+    DesktopRequestNeverArrived,
     DesktopRunUnconfirmed,
     DesktopServer,
     DesktopServerDisconnected,
+    DesktopServerRefused,
     DesktopServerUnavailable,
 )
+from beatneat.automation.desktop_versions import DESKTOP_TOOL_REQUESTS
 from beatneat.ui.action_availability import server_read_only_reason
 from beatneat.ui.service_task import Progress
 
@@ -39,6 +48,10 @@ _OPERATIONS: Final = {
     "preview_mp4_container_repair": "audio.repair_mp4_container.preview",
     "execute_mp4_container_repair": "audio.repair_mp4_container.execute",
     "undo_lossless_repairs": "audio.lossless_repairs.undo",
+    # 0.9.10: Repair files asks for each with ``progress``, so each is a run on the server.
+    "preview_repair_files": "audio.repair_files.preview",
+    "execute_repair_files": "audio.repair_files.execute",
+    "undo_repair_files": "audio.repair_files.undo",
     "preview_backup_replacement": "audio.replace_from_backup.preview",
     "execute_backup_replacement": "audio.replace_from_backup.execute",
     "preview_artist_name_unify": "library.artist_names.unify.preview",
@@ -81,6 +94,11 @@ _OPERATIONS: Final = {
     "preview_duplicate_copies_removal": "library.duplicates.remove.preview",
     "execute_duplicate_copies_removal": "library.duplicates.remove.execute",
     "restore_duplicate_copies": "library.duplicates.restore",
+    # 0.9.10: Compare with backup copies restores, and undoes a restore, on the server too.
+    "preview_recovery_restore": "library.recovery.restore.preview",
+    "execute_recovery_restore": "library.recovery.restore.execute",
+    "preview_recovery_restore_undo": "library.recovery.restore.undo.preview",
+    "execute_recovery_restore_undo": "library.recovery.restore.undo.execute",
     # 0.8.63: approvals a failed Apply marked as used (ui/rolled_back_approvals_tool.py).
     "preview_rolled_back_approvals": "review.rolled_back_approvals.preview",
     "execute_rolled_back_approvals": "review.rolled_back_approvals.execute",
@@ -184,12 +202,16 @@ _INVOKE: Final = frozenset(
         "library.tempo_key.batch.plan",
         "library.tempo_key.batch.results",
         "library.tempo_key.batch.preview",
+        "library.tempo_key.batch.writes",
         "library.mood.help",
         "library.mood.preview",
         "library.mood.execute",
         "library.mood.batch.plan",
         "library.mood.batch.results",
+        "library.mood.readings",
+        "library.mood.batch.writes",
         "review.undo",
+        "review.mood.confirm",
         "review.decisions.batch.preview",
         "review.decisions.batch.record",
     }
@@ -214,8 +236,17 @@ _CHECK_RUNS: Final = frozenset(
         "media_servers.jriver.playlists.repair.preview",
     }
 )
-# 0.9.1: these read each song whole, and an Undo copies it too.
+# 0.9.1: these read each song whole, and an Undo copies it too. 0.9.10: as a run, with progress
+# and Cancel, for a page that follows them.
 _LONG_TRIM_CALLS: Final = frozenset({"audio.trim.preview", "audio.trim.undo"})
+# 0.9.10: a conversion's plan reads every file, so it is a run for a page that follows it. Its
+# count only reads names, so this window makes it. An Undo copies one whole file back.
+_CONVERSION_COUNT: Final = "library.convert_formats.plan"
+_RUN_CONTROLS: Final = frozenset(
+    {"operations.runs.resume", "operations.runs.pause", "operations.runs.cancel"}
+)
+_CONVERSION_PLAN: Final = "library.convert_formats.preview"
+_CONVERSION_UNDO: Final = "library.convert_formats.undo"
 _PLAYLIST_RECIPE_RUNS: Final = frozenset(
     f"plex.playlists.recipes.{action}"
     for action in ("preview", "execute", "undo", "delete.preview", "delete")
@@ -243,7 +274,12 @@ _LONG_PLEX_REPEAT_CALLS: Final = frozenset(
 _LONG_CALLS: Final = frozenset(
     {
         "library.duplicates.remove.preview",
+        "audio.repair_truncated_frames.preview",
+        "audio.repair_truncated_frames.execute",
         "audio.repair_duration_header.preview",
+        # 0.9.10: every byte of each copy or restored file is compared.
+        "library.recovery.restore.preview",
+        "library.recovery.restore.undo.preview",
         "library.release_ids.repair.preview",
         "library.release_ids.repair.undo",
         "library.credits.repair.preview",
@@ -277,13 +313,21 @@ _SUBMIT_RUNS: Final = frozenset(
         "media_servers.kodi.covers.refresh",
         "media_servers.jriver.playlists.repair.execute",
         "library.convert_formats.execute",
+        # 0.9.10: Undo the latest restore, so Activity can stop it between songs.
+        "library.recovery.restore.undo.execute",
         "library.leveling.measure",
+        "library.leveling.preview",
         "library.leveling.execute",
         "audio.trim.find",
         "audio.trim.execute",
         "library.tempo_key.batch.measure",
+        "library.tempo_key.batch.preview",
         "library.tempo_key.batch.execute",
+        "library.tempo_key.batch.undo",
         "library.mood.batch.measure",
+        "library.mood.batch.preview",
+        "library.mood.batch.execute",
+        "library.mood.batch.undo",
         "library.conductor_research.run",
         "library.artist_names.alphabet_lookup.run",
         "library.tags.release.preview",
@@ -304,12 +348,23 @@ _WRITE_METHODS: Final = (
 )
 
 
-class ToolServerService:
-    """Present the tool adapter's existing calls while the local database stays read-only.
+# Set on a run that this window read itself, because its server did not answer.
+FROM_DATABASE: Final = "from_database"
+# A start that got none of these may have arrived all the same.
+UNANSWERED: Final = (DesktopServerDisconnected, DesktopRunUnconfirmed)
+_ACTIVE: Final = frozenset({"queued", "running"})
+_WAITS_FOR_CONTINUE: Final = frozenset({"paused", "interrupted"})
+# The database doesn't have the run, or can't be read now: then the first reason stands.
+_NOT_FOUND: Final = (LookupError, ValueError, SQLAlchemyError)
 
-    Preview and Apply use this same instance. A different lease, even on the same port,
-    is refused by the DesktopServer client. Unmapped writes never fall back to the desktop.
-    """
+
+class ServerRuns:
+    """The runs of the server that holds writing, for every page that starts, follows or stops one.
+
+    0.9.10: an answer can get lost while the run goes on and changes files. This window reads the
+    same database, so it looks there before a page says anything: for a start by what was asked,
+    and for everything else by the run's id. It never starts a second run. A page gets all of this
+    with :func:`start_run`, :func:`continue_run` and :func:`stop_run`, wherever its runs are."""
 
     writes_via_server: Final = True
 
@@ -317,11 +372,250 @@ class ToolServerService:
         self._local = local
         self._server = server
 
+    def submit_operation_run(
+        self,
+        operation: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        transport: str = "desktop",
+    ) -> dict[str, Any]:
+        values = arguments or {}
+        return self._followed_here(
+            _started(self._local, operation, values, lambda: self._server.submit(operation, values))
+        )
+
+    def resume_operation_run(
+        self, run_id: str, *, arguments: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return self._followed_here(
+            _continued(self._local, run_id, lambda: self._server.resume(run_id, arguments))
+        )
+
+    def pause_operation_run(self, run_id: str) -> dict[str, Any]:
+        return _stopped(self._local, run_id, "pause", lambda: self._server.control(run_id, "pause"))
+
+    def stop_operation_run(self, run_id: str) -> dict[str, Any]:
+        """0.8.61: the deprecated Stop is Pause."""
+
+        return self.pause_operation_run(run_id)
+
+    def cancel_operation_run(self, run_id: str) -> dict[str, Any]:
+        return _stopped(
+            self._local, run_id, "cancel", lambda: self._server.control(run_id, "cancel")
+        )
+
+    def get_operation_run(
+        self,
+        run_id: str,
+        *,
+        items_offset: int = 0,
+        items_limit: int = 0,
+        wait_seconds: float = 0.0,
+    ) -> dict[str, Any]:
+        """A run as its server tells it, and as the database has it while the server doesn't
+        answer. A run whose program ended says there that it was interrupted."""
+
+        try:
+            return self._server.get(
+                run_id,
+                items_offset=items_offset,
+                items_limit=items_limit,
+                wait_seconds=wait_seconds,
+            )
+        except DesktopServerRefused:
+            raise
+        except DesktopServerUnavailable:
+            asked = {"items_offset": items_offset, "items_limit": items_limit}
+            some = {name: value for name, value in asked.items() if value}
+            with suppress(*_NOT_FOUND):
+                return _from_database(self._local.get_operation_run(run_id, **some))
+            raise
+
+    def _followed_here(self, run: dict[str, Any]) -> dict[str, Any]:
+        """A run that this window found in its database is one of those that it asks about when it
+        closes, like one that the server answered for."""
+
+        if run.get(FROM_DATABASE):
+            self._server.followed.follow(self._server, run)
+        return run
+
+
+type RunService = AutomationService | ServerRuns
+
+
+def start_run(
+    service: RunService, operation: str, arguments: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Start a run that a page follows, here or on the server. 0.9.10: a start without an answer can
+    have arrived all the same. Then its run is in the database. If it isn't so far, the error
+    stays."""
+
+    values = dict(arguments or {})
+    if isinstance(service, ServerRuns):
+        return service.submit_operation_run(operation, values, transport="desktop")
+    service.operation_runs.background = True
+    return _started(
+        service,
+        operation,
+        values,
+        lambda: service.submit_operation_run(operation, values, transport="desktop"),
+    )
+
+
+def continue_run(
+    service: RunService, run_id: str, arguments: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Continue a run that a page follows. 0.9.10: without an answer, and when Continue is refused,
+    the database says whether the run went on all the same, here or in another window. If it still
+    waits, the error stays and so does the run."""
+
+    given: dict[str, Any] = {} if arguments is None else {"arguments": arguments}
+    if isinstance(service, ServerRuns):
+        return service.resume_operation_run(run_id, **given)
+    service.operation_runs.background = True
+    return _continued(service, run_id, lambda: service.resume_operation_run(run_id, **given))
+
+
+def stop_run(service: RunService, run_id: str, how: Literal["pause", "cancel"]) -> dict[str, Any]:
+    """Pause or cancel a run that a page follows. 0.9.10: without an answer, and when it is refused,
+    the database says whether the run has ended meanwhile, here or in another window. Then that run
+    is the answer, so the page shows its end and Undo."""
+
+    if how == "pause":
+        ask = partial(service.pause_operation_run, run_id)
+    else:
+        ask = partial(service.cancel_operation_run, run_id)
+    return ask() if isinstance(service, ServerRuns) else _stopped(service, run_id, how, ask)
+
+
+def look_at_run(service: RunService, run_id: str) -> dict[str, Any]:
+    """A run as it is now, also while its server doesn't answer
+    (:meth:`ServerRuns.get_operation_run`)."""
+
+    return service.get_operation_run(run_id)
+
+
+def _from_database(run: Mapping[str, Any]) -> dict[str, Any]:
+    return {**run, FROM_DATABASE: True}
+
+
+def _started(
+    local: AutomationService,
+    operation: str,
+    asked: Mapping[str, Any],
+    submit: Callable[[], dict[str, Any]],
+) -> dict[str, Any]:
+    """What ``submit`` answers. Without an answer: the newest run that began since with the same
+    confirmation, or with exactly these arguments when there is none. An older run can have had the
+    same ones: after its Undo the files are as they were."""
+
+    since = datetime.now(UTC)
+    try:
+        return submit()
+    except UNANSWERED:
+        with suppress(*_NOT_FOUND):
+            if (run := _begun(local, operation, asked, since)) is not None:
+                return _from_database(run)
+        raise
+
+
+def _begun(
+    local: AutomationService, operation: str, asked: Mapping[str, Any], since: datetime
+) -> dict[str, Any] | None:
+    confirmation = asked.get("confirmation_id")
+    same = json.loads(json.dumps(asked, default=str))
+    for listed in local.list_operation_runs(operation=operation, limit=5)["runs"]:
+        run = local.get_operation_run(listed["run_id"])
+        saved = run.get("arguments") or {}
+        if datetime.fromisoformat(run["submitted_at"]) >= since and (
+            saved == same if confirmation is None else saved.get("confirmation_id") == confirmation
+        ):
+            return run
+    return None
+
+
+def _continued(
+    local: AutomationService, run_id: str, resume: Callable[[], dict[str, Any]]
+) -> dict[str, Any]:
+    try:
+        return resume()
+    except (DesktopServerUnavailable, ValueError) as error:
+        with suppress(*_NOT_FOUND):
+            found = _became(local, run_id)
+            if found["run_id"] != run_id or found["status"] not in _WAITS_FOR_CONTINUE:
+                return _from_database(found)
+        _without_number(error, run_id)
+        raise
+
+
+def _stopped(
+    local: AutomationService,
+    run_id: str,
+    how: Literal["pause", "cancel"],
+    ask: Callable[[], dict[str, Any]],
+) -> dict[str, Any]:
+    """What ``ask`` answers. When it is refused or gets no answer: the run, once it has ended, or
+    once it is where Pause or Cancel wanted it."""
+
+    try:
+        return ask()
+    except (DesktopServerUnavailable, ValueError) as error:
+        with suppress(*_NOT_FOUND):
+            found = _became(local, run_id)
+            waits = found["status"] in _WAITS_FOR_CONTINUE
+            goes_on = found["status"] in _ACTIVE and found.get("control") != how
+            if not goes_on and not (waits and how == "cancel"):
+                return _from_database(found)
+        _without_number(error, run_id)
+        raise
+
+
+def _became(local: AutomationService, run_id: str) -> dict[str, Any]:
+    """The run as the database has it. An interrupted run stays one when it goes on: the run that
+    continues it counts then."""
+
+    run = local.get_operation_run(run_id)
+    if run["status"] == "interrupted":
+        for listed in local.list_operation_runs(operation=run["operation"], limit=20)["runs"]:
+            if (listed.get("progress") or {}).get("resumed_from") == run_id:
+                return local.get_operation_run(listed["run_id"])
+    return run
+
+
+def _without_number(error: Exception, run_id: str) -> None:
+    """The number of a run says nothing to a person."""
+
+    if run_id in (said := str(error)):
+        said = said.replace(f"Operation run {run_id}", "This run").replace(f": {run_id}", "")
+        error.args = (said.replace(f"run {run_id}", "this run").replace(run_id, "it"),)
+
+
+class ToolServerService(ServerRuns):
+    """Present the tool adapter's existing calls while the local database stays read-only.
+
+    Preview and Apply use this same instance. A different lease, even on the same port,
+    is refused by the DesktopServer client. Unmapped writes never fall back to the desktop.
+    """
+
     def invoke(
         self, operation: str, arguments: Mapping[str, Any], *, controls: Any = None
     ) -> dict[str, Any]:
         if operation not in _INVOKE:
             raise DesktopServerUnavailable(server_read_only_reason("run this action"))
+        if operation in _RUN_CONTROLS:
+            run_id = str(arguments.get("run_id"))
+
+            def ask() -> dict[str, Any]:
+                return self._server.call(operation, arguments)
+
+            if operation == "operations.runs.resume":
+                return self._followed_here(_continued(self._local, run_id, ask))
+            how: Literal["pause", "cancel"] = (
+                "pause" if operation == "operations.runs.pause" else "cancel"
+            )
+            return _stopped(self._local, run_id, how, ask)
+        if operation == _CONVERSION_COUNT:
+            return self._local.invoke(operation, dict(arguments), controls=controls)
         if operation in {"review.letters.preview", "library.conductor_research.run"}:
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
         if operation == _ALPHABET_LOOKUP:
@@ -345,7 +639,11 @@ class ToolServerService:
         if operation in _SIDECAR_RUNS and controls is not None:
             # 0.9.9: a plan reads every track of the folder, so it can outlast one request.
             return self._server.run_operation(operation, arguments, progress=controls.progress)
-        if operation.startswith("media_servers.kodi.album_covers.group."):
+        if (
+            operation.startswith("media_servers.kodi.album_covers.group.")
+            or operation in _LONG_TRIM_CALLS
+            or operation == _CONVERSION_PLAN
+        ):
             if controls is not None:
                 return self._server.run_operation(
                     operation,
@@ -367,7 +665,7 @@ class ToolServerService:
             )
         if operation.startswith("library.lyrics.local."):
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
-        if operation in {"media_servers.kodi.album_covers.scan.preview", *_LONG_TRIM_CALLS}:
+        if operation in {"media_servers.kodi.album_covers.scan.preview", _CONVERSION_UNDO}:
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
         if operation in _LONG_PLEX_REPEAT_CALLS or (
             operation == "plex.playlists.repeats.audit"
@@ -435,6 +733,7 @@ class ToolServerService:
             arguments = signature(local_method).bind(*args, **kwargs).arguments
             if any(key.startswith("_") for key in arguments):
                 raise DesktopServerUnavailable(server_read_only_reason("run this action"))
+            run_id: str | None = arguments.pop("operation_run_id", None)
             progress: Progress | None = arguments.pop("progress", None)
             control: Callable[[], bool] | None = arguments.pop("is_cancelled", None)
             # These are local presentation controls. The server validates recovery capacity
@@ -442,6 +741,8 @@ class ToolServerService:
             arguments.pop("recovery_capacity", None)
             arguments.pop("transport", None)
             encoded: dict[str, Any] = jsonable_encoder(arguments)
+            if run_id is not None or operation in DESKTOP_TOOL_REQUESTS:
+                _require_named_run(operation, progress)
             if operation in _FOLLOWED_CALLS:
                 return self._followed(operation, encoded, progress)
             if progress is not None:
@@ -449,13 +750,27 @@ class ToolServerService:
 
                 # Existing cover jobs return a run of their own. Other operations with a
                 # running progress contract use the same run surface as Plex Sync.
-                if operation in RUN_SPECS and operation != "artwork.cover_only_batch.execute":
-                    return self._server.run_operation(
-                        operation,
-                        encoded,
-                        progress=progress,
-                        control=lambda: server_control(control),
+                again: dict[str, Any] = {}
+                if operation in DESKTOP_TOOL_REQUESTS:
+                    # 0.9.10: it goes on in the server when the window loses it. So this window
+                    # names the run, and looks for that one for a while. A tool's journals keep
+                    # the name, too (``repair_files.journaled_repairs``).
+                    again.update(
+                        reconnect_while=lambda: True, identified_review=True, request_id=run_id
                     )
+                if operation in RUN_SPECS and operation != "artwork.cover_only_batch.execute":
+                    try:
+                        return self._server.run_operation(
+                            operation,
+                            encoded,
+                            progress=progress,
+                            control=lambda: server_control(control),
+                            **again,
+                        )
+                    except DesktopRequestNeverArrived as error:
+                        from beatneat.ui import review_messages as words
+
+                        raise DesktopRequestNeverArrived(words.TOOL_PAGE_NOT_SENT()) from error
             if operation in _LONG_CALLS:
                 return self._server.call(operation, encoded, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
             return self._server.call(operation, encoded)
@@ -477,11 +792,6 @@ class ToolServerService:
             raise DesktopServerUnavailable(TOOL_SERVER_RUN_CANCELLED())
         return result
 
-    def stop_operation_run(self, run_id: str) -> dict[str, Any]:
-        """0.8.61: the deprecated Stop is Pause."""
-
-        return self.pause_operation_run(run_id)
-
     def submit_operation_run(
         self,
         operation: str,
@@ -491,30 +801,7 @@ class ToolServerService:
     ) -> dict[str, Any]:
         if operation not in _SUBMIT_RUNS:
             raise DesktopServerUnavailable(server_read_only_reason("run this job"))
-        return self._server.submit(operation, arguments or {})
-
-    def get_operation_run(
-        self,
-        run_id: str,
-        *,
-        items_offset: int = 0,
-        items_limit: int = 0,
-        wait_seconds: float = 0.0,
-    ) -> dict[str, Any]:
-        return self._server.get(
-            run_id, items_offset=items_offset, items_limit=items_limit, wait_seconds=wait_seconds
-        )
-
-    def pause_operation_run(self, run_id: str) -> dict[str, Any]:
-        return self._server.control(run_id, "pause")
-
-    def cancel_operation_run(self, run_id: str) -> dict[str, Any]:
-        return self._server.control(run_id, "cancel")
-
-    def resume_operation_run(
-        self, run_id: str, *, arguments: Mapping[str, Any] | None = None
-    ) -> dict[str, Any]:
-        return self._server.resume(run_id, arguments)
+        return super().submit_operation_run(operation, arguments, transport=transport)
 
     def list_operation_runs(
         self, *, operation: str, status: str | None = None, limit: int = 50
@@ -588,7 +875,7 @@ class ToolWriteRoute:
         if self.holder is None:
             return not self.lease.change_refused(show, ask=True)
         if self.lease.tool_server_holder() != self.holder:
-            show("The database writer changed. Preview again.")
+            show("The write access changed meanwhile. Preview again.")
             return False
         return True
 
@@ -610,6 +897,19 @@ class ToolWritePreview:
     route: ToolWriteRoute
     service: ToolService
     data: dict[str, Any]
+
+
+def _require_named_run(operation: str, progress: Progress | None) -> None:
+    """0.9.10: a call that names its run, or whose operation is one that must have a name, goes as
+    a named run or not at all. Without the name, a lost answer could be mistaken for another
+    window's. This is the tool's own mistake, so it fails in its first test."""
+
+    from beatneat.automation.runs import RUN_SPECS
+
+    if progress is None:
+        raise RuntimeError(f"{operation}: pass progress, so it goes to the server as a named run.")
+    if operation not in DESKTOP_TOOL_REQUESTS or operation not in RUN_SPECS:
+        raise RuntimeError(f"{operation}: a named run needs DESKTOP_TOOL_REQUESTS and RUN_SPECS.")
 
 
 def server_control(is_cancelled: Callable[[], bool] | None) -> str | None:

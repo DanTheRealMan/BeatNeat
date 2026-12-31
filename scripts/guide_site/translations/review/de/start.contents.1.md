@@ -60,7 +60,7 @@
   - [Dateien löschen](user-guide/scanning-and-the-library.md#delete-files)
   - [Einen Bericht oder eine Wiedergabeliste exportieren](user-guide/scanning-and-the-library.md#export-a-report-or-playlist)
   - [Unterstützte Formate](user-guide/scanning-and-the-library.md#supported-formats)
-  - [Die Integritätsprüfung](user-guide/scanning-and-the-library.md#the-integrity-audit)
+  - [Die Integritätsprüfung](user-guide/scanning-and-the-library.md#the-integrity-check)
   - [Einen abgeschnittenen letzten Frame reparieren](user-guide/scanning-and-the-library.md#repairing-a-truncated-final-frame)
   - [Dateien, deren Inhalt nicht zum Namen passt](user-guide/scanning-and-the-library.md#files-whose-content-does-not-match-their-name)
   - [Audiodateien, die die Bibliothek nicht einliest](user-guide/scanning-and-the-library.md#audio-files-the-library-does-not-read)

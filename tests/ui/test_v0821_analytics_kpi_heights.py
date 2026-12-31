@@ -144,7 +144,7 @@ def test_a_row_wraps_into_balanced_lines_and_keeps_one_height(qtbot: Any) -> Non
             "Space freed",
             (0.0,),
             unit="bytes",
-            detail="From the removals whose receipt recorded the file's size.",
+            detail="From the removals that recorded the file's size.",
         ),
         MetricRow("time", "Playing time", (37_778_425.0,), unit="seconds"),
         MetricRow("long", "A very long value", (123_456_789_012_345.0,), unit="tracks"),

@@ -296,7 +296,7 @@ def test_changed_size_alone_without_a_stored_print(
     assert not reads
 
 
-def test_external_tags_are_current_before_planning_and_execute_uses_refreshed_row(
+def test_external_now_change_requires_fresh_approval_before_planning(
     approved: Approval,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -307,14 +307,13 @@ def test_external_tags_are_current_before_planning_and_execute_uses_refreshed_ro
     tags.save(path)
     _touch(path)
     reads = _sound(monkeypatch, _PRINT)
-    with _writing(service):
-        plan = service.preview_review_apply(path, seeded.candidate_id)
+    with _writing(service), pytest.raises(WriteRefusedError, match="values under Now changed"):
+        service.preview_review_apply(path, seeded.candidate_id)
     assert reads == [path]
     row = _row(service, path)
     assert row.title == "Outside title"
     assert (row.size_bytes, row.modified_time_ns) == (path.stat().st_size, path.stat().st_mtime_ns)
-    service.execute_review_apply(path, seeded.candidate_id, confirmation_id=plan["confirmation_id"])
-    assert reads == [path]
+    assert row.review_state == "required"
 
 
 def test_a_swap_during_fpcalc_cannot_refresh_the_row(

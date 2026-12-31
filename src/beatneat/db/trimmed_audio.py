@@ -57,7 +57,8 @@ from beatneat.db.identification_repository import (
 )
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import FingerprintModel, IdentificationRunModel, InventoryRecordModel
-from beatneat.domain.pipeline import FingerprintState, ReviewState
+from beatneat.db.proposal_continuity import select_again
+from beatneat.domain.pipeline import RECORDING_CHECK_REASONS, FingerprintState, ReviewState
 
 _IDENTIFICATION: Final = (
     "provider_lookup_state",
@@ -207,6 +208,9 @@ def put_back_outdated(
             or (linked is None and before.get("fingerprint_id") is not None)
         ):
             return False
+        approved = known._value("review_state") == ReviewState.APPROVED.value
+        if approved and not select_again(session, model, known._run_before()):
+            return False
         known.set_outdated(session, model, linked)
     return True
 
@@ -236,7 +240,15 @@ def as_it_was(
             return False
         run = model.current_identification_run_id
         waiting = model.review_state in {ReviewState.NOT_READY.value, ReviewState.REQUIRED.value}
-        if not waiting or (run is not None and (run == known._run_before() or not approved)):
+        same = run is not None and run == known._run_before()
+        # A scan keeps the proposal without its fingerprint, and asks for a check.
+        scanned = (
+            model.current_fingerprint_id is None
+            and model.unresolved_reason in RECORDING_CHECK_REASONS
+        )
+        if not waiting or (run is not None and (not scanned if same else not approved)):
+            return False
+        if same and approved and not select_again(session, model):
             return False
         known.set_outdated(session, model, linked)
     return True

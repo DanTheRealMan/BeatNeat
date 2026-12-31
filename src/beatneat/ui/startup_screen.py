@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat import APP_NAME
+from beatneat.application.job_progress import QUIET_SECONDS
 from beatneat.application.startup_admission import StartupAdmission, StartupRestartRequired
 from beatneat.application.startup_progress import (
     NOT_NEEDED_DETAIL,
@@ -56,6 +57,7 @@ from beatneat.application.startup_progress import (
 )
 from beatneat.application.startup_timings import StartupTimings
 from beatneat.ui.brand import Wordmark
+from beatneat.ui.messages_tools_shared import WORK_QUIET
 from beatneat.ui.theme import (
     DISPLAY_FAMILIES,
     SPACE,
@@ -735,11 +737,12 @@ class StartupDialog(QDialog):
                     status += f" · {event.completed} of {event.total}"
                 else:
                     status += f" · {event.percent}%"
-            if active and event.remaining_seconds:
-                status += f" · about {_time_text(event.remaining_seconds)} left"
-            if self._status_texts.get(step) != status:
-                self._status_texts[step] = status
-                self._show_status(step, status)
+            if active and now - received >= QUIET_SECONDS:
+                self._change_status(step, WORK_QUIET(n=int(now - received)))
+            else:
+                if active and event.remaining_seconds:
+                    status += f" · about {_time_text(event.remaining_seconds)} left"
+                self._change_status(step, status)
             elapsed = _time_text(event.elapsed + (now - received if active else 0))
             row.elapsed.setText(elapsed)
             if self._waiting_for_update and step == StartupStep.UPDATE:
@@ -766,6 +769,11 @@ class StartupDialog(QDialog):
         if cap is None:
             return text
         return label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, cap)
+
+    def _change_status(self, step: StartupStep, status: str) -> None:
+        if self._status_texts.get(step) != status:
+            self._status_texts[step] = status
+            self._show_status(step, status)
 
     def _show_status(self, step: StartupStep, status: str) -> None:
         label = self.rows[step].status

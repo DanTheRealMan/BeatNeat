@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from beatneat.ui.notices import show_notice
+
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
 
@@ -27,7 +29,8 @@ def offer_sign_in_recovery(window: QWidget) -> None:
     )
 
     def confirm(target: Path) -> bool:
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             window,
             "Start the server at sign-in?",
             "Windows setup stopped after pausing your background server. Put its sign-in "
@@ -43,7 +46,8 @@ def offer_sign_in_recovery(window: QWidget) -> None:
             state, startup = sign_in_locations(record.scope)
             recover_sign_in(root, state, startup, confirm=confirm)
     except (OSError, ValueError):
-        QMessageBox.warning(
+        show_notice(
+            "warning",
             window,
             "Check your sign-in entry",
             "Setup stopped before your server shortcut could be verified. Reopen Windows "

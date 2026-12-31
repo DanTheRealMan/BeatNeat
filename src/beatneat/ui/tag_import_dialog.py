@@ -378,11 +378,11 @@ class TagImportDialog(QDialog):
         elif document["status"] == "written":
             count = document["written"]
             tracks = "track" if count == 1 else "tracks"
-            self.status.setText(f"Wrote tags for {count} {tracks}. Undo is in History.")
+            self.status.setText(f"Wrote tags for {count} {tracks}. Undo is in Activity.")
             self._show_summary(document.get("import_summary"), "The summary is in Activity.")
             self.changed.emit(self._pending_paths)
         else:
-            self.status.setText("The tag import could not finish. See History for the outcome.")
+            self.status.setText("The tag import could not finish. See Activity for the outcome.")
             self._show_summary(document.get("import_summary"))
 
     def _review(self, preview: _Document) -> None:
@@ -448,7 +448,7 @@ class TagImportDialog(QDialog):
             ),
             extra_details="\n".join(problems) if more_refusals else "",
             extra_details_name="Refused CSV rows",
-            reversibility="One Undo in History restores the batch.",
+            reversibility="One Undo in Activity restores the batch.",
         )
         if not self._confirm(self, scope.confirmation(preview, specification)):
             self._show_summary(

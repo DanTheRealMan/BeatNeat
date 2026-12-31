@@ -37,16 +37,19 @@ from PySide6.QtCore import (
     Qt,
 )
 
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, OUTDATED_LABEL
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import review_state_parts
+from beatneat.ui.review_confidence import warning_text
 from beatneat.ui.review_labels import row_labels
 from beatneat.ui.review_queue_index import (
     CELL_KEYS,
     CELL_TEXTS,
     CELL_TONE,
     CHANGES_COLUMN,
+    CONFIDENCE_COLUMN,
     DURATION_COLUMN,
     EVIDENCE_COLUMN,
     REVIEW_COLUMNS,
@@ -192,6 +195,15 @@ class ReviewQueueModel(TextTableModel):
 
     def _value(self, source: int, column: int, role: int) -> object:
         cells = self._cells[source]
+        if (
+            column == CONFIDENCE_COLUMN
+            and role in (_ACCESSIBLE, Qt.ItemDataRole.ToolTipRole)
+            and self._orders_source is not None
+        ):
+            reasons = approval_warnings(self._orders_source.items[source])
+            if reasons:
+                tip = "\n".join(map(warning_text, reasons))
+                return tip if role != _ACCESSIBLE else f"{cells[CELL_TEXTS][column]} {tip}"
         if role in (_DISPLAY, _ACCESSIBLE) and viewing_draft():
             text = cells[CELL_TEXTS][column]
             if column in (CHANGES_COLUMN, EVIDENCE_COLUMN):

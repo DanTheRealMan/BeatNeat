@@ -26,6 +26,7 @@ steps (``document()``): the HTTP API answers it as a structured 400, never a 500
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -38,13 +39,17 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Final, Literal
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import aliased
 
 from beatneat.application.duplicate_recycle import is_network_path
 from beatneat.application.recovery_capacity import count_recovery_removal
 from beatneat.db.engine import SessionFactory
-from beatneat.db.models import ArtworkTransactionEventModel, FileTransactionEventModel
+from beatneat.db.models import (
+    AppSettingModel,
+    ArtworkTransactionEventModel,
+    FileTransactionEventModel,
+)
 from beatneat.db.pending_file_recovery import open_group_members
 from beatneat.filesystem import path_identity
 
@@ -163,6 +168,28 @@ class BackupRetentionError(RuntimeError, ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class TagCopy:
+    """Bind a preview to one stored prefix without exposing any of its tags."""
+
+    operation_id: str
+    size: int
+    sha256: str
+    stored_at: datetime
+
+    @classmethod
+    def from_row(cls, row: AppSettingModel) -> TagCopy:
+        from beatneat.application.review_tag_history import HISTORY_PREFIX
+
+        data = row.value.encode()
+        return cls(
+            row.key.removeprefix(HISTORY_PREFIX),
+            len(data),
+            hashlib.sha256(data).hexdigest(),
+            _as_utc(row.updated_at),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class BackupTransactionState:
     """Latest durable state for one Apply or Undo transaction."""
 
@@ -175,6 +202,7 @@ class BackupTransactionState:
     # 0.8.67: a song of a Bulk Apply or Bulk Undo that has not ended. Its own write did, but the
     # group still needs the original to put the song back.
     in_open_group: bool = False
+    history: TagCopy | None = None
 
     @property
     def interrupted(self) -> bool:
@@ -202,6 +230,8 @@ class BackupRetentionEntry:
     path: Path
     last_event_at: datetime
     files: tuple[BackupFileIdentity, ...]
+    history: tuple[TagCopy, ...] = ()
+    on_disk: bool = True
 
     @property
     def file_count(self) -> int:
@@ -243,6 +273,10 @@ class BackupRetentionPlan:
     )
 
     @property
+    def history_bytes(self) -> int:
+        return sum(copy.size for entry in self.entries for copy in entry.history)
+
+    @property
     def operation_count(self) -> int:
         return len(self.entries)
 
@@ -270,6 +304,7 @@ class BackupRetentionResult:
     total_bytes: int
     # 0.8.x (unreleased; part H): where the backups went (the Recycle Bin for a local folder).
     destination: ClearDestination = "permanent"
+    history_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +327,10 @@ class BackupClearPlan:
     _session_factory: SessionFactory | None = field(
         default=None, repr=False, compare=False, metadata={"serialize": False}
     )
+
+    @property
+    def history_bytes(self) -> int:
+        return sum(copy.size for entry in self.entries for copy in entry.history)
 
     @property
     def operation_count(self) -> int:
@@ -325,6 +364,7 @@ class BackupClearResult:
     files_left: int = 0
     # 0.8.62: the planned directories left (a Pause keeps them for Continue).
     left_paths: tuple[Path, ...] = ()
+    history_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +374,8 @@ class _Candidate:
     last_event_at: datetime
     path: Path
     operation_id: str
+    history: tuple[TagCopy, ...] = ()
+    on_disk: bool = True
 
 
 def kept_for_interrupted_words(count: int) -> str:
@@ -578,14 +620,23 @@ def _clear_candidates(
 
     aliases: dict[Path, bool] = {}
     latest: dict[str, tuple[BackupTransactionState, Path]] = {}
+    states = tuple(states)
+    stored = {
+        state.backup_operation_directory.name.casefold()
+        for state in states
+        if state.history and state.backup_operation_directory
+    }
     for state in states:
         _validate_operation_id(state.operation_id)
         if state.backup_operation_directory is None:
             continue
         operation_path = _journal_path_under_root(root, state.backup_operation_directory, aliases)
-        # The durable transaction journal intentionally outlives recovery files: only
-        # directories that currently exist directly beneath this root are considered.
-        if operation_path is None or not _exists(children_on_disk, operation_path):
+        # History can be the only copy: the verified temporary directory is
+        # normally gone. Group all its events before testing age and recovery.
+        if operation_path is None or (
+            not _exists(children_on_disk, operation_path)
+            and operation_path.name.casefold() not in stored
+        ):
             continue
         if earlier := latest.get(state.operation_id):
             previous, _path = earlier
@@ -605,6 +656,10 @@ def _clear_candidates(
     candidates: list[_Candidate] = []
     protected = interrupted = 0
     for _key, (operation_path, path_states) in sorted(states_by_path.items()):
+        on_disk = _exists(children_on_disk, operation_path)
+        history = tuple(s.history for s in path_states if s.history is not None)
+        if not on_disk and not history:
+            continue
         if any(
             state.interrupted or state.event_type == "RECOVERY_REQUIRED" for state in path_states
         ):
@@ -612,11 +667,13 @@ def _clear_candidates(
             interrupted += any(state.interrupted for state in path_states)
             continue
         newest = max(path_states, key=lambda item: _as_utc(item.occurred_at))
-        newest_at = _as_utc(newest.occurred_at)
+        newest_at = max([_as_utc(newest.occurred_at), *(copy.stored_at for copy in history)])
         if cutoff is not None and newest_at >= cutoff:
             protected += 1
             continue
-        candidates.append(_Candidate(newest_at, operation_path, newest.operation_id))
+        candidates.append(
+            _Candidate(newest_at, operation_path, newest.operation_id, history, on_disk)
+        )
     for name, is_directory in children_on_disk.items():
         if is_directory and name not in states_by_path:
             protected += 1
@@ -649,7 +706,9 @@ def _page(
             end = max(index, page_size)
             unchecked = tuple(item.path for item in ordered[index:end])
             return tuple(entries), len(ordered) - end, unchecked
-        files = known.files if known is not None else _scan_operation_directory(candidate.path)
+        files: tuple[BackupFileIdentity, ...] = ()
+        if candidate.on_disk:
+            files = known.files if known is not None else _scan_operation_directory(candidate.path)
         if entries and file_total + len(files) > _MAX_FILE_COUNT:
             return tuple(entries), len(ordered) - index, ()
         file_total += len(files)
@@ -659,6 +718,8 @@ def _page(
                 path=candidate.path,
                 last_event_at=candidate.last_event_at,
                 files=files,
+                history=candidate.history,
+                on_disk=candidate.on_disk,
             )
         )
         if progress is not None:
@@ -783,6 +844,7 @@ class BackupRetentionService:
         should_stop: Callable[[], bool] | None = None,
         progress: Callable[[int, int], None] | None = None,
         scanned: Iterable[BackupRetentionEntry] = (),
+        include_history: bool = True,
     ) -> BackupRetentionPlan:
         """The retention dry run. 0.8.62: it pauses before the next directory of its page
         (``should_stop``), and a continued one skips the directories it ``scanned``. The
@@ -793,7 +855,9 @@ class BackupRetentionService:
         plan = build_backup_retention_plan(
             backup_root=backup_root,
             retention_days=retention_days,
-            states=self._load_states(),
+            states=self._states_with_history()
+            if scope == "undo_copies" and include_history
+            else self._load_states(),
             now=now,
             scope=scope,
             limit=limit,
@@ -802,6 +866,30 @@ class BackupRetentionService:
             scanned=known,
         )
         return replace(plan, _session_factory=self._session_factory)
+
+    def _states_with_history(self) -> tuple[BackupTransactionState, ...]:
+        from beatneat.application.review_tag_history import HISTORY_PREFIX
+
+        tags: dict[str, TagCopy] = {}
+        with self._session_factory() as session:
+            for row in session.scalars(
+                select(AppSettingModel)
+                .where(AppSettingModel.key.startswith(HISTORY_PREFIX))
+                .execution_options(yield_per=16)
+            ):
+                copy = TagCopy.from_row(row)
+                tags[copy.operation_id] = copy
+        states = self._load_states()
+        if not tags:
+            return states
+        return tuple(
+            replace(state, history=tags[state.operation_id])
+            if state.transaction_kind == "file_apply"
+            and state.event_type in _SUCCESSFUL_EVENTS
+            and state.operation_id in tags
+            else state
+            for state in states
+        )
 
     def _load_states(self) -> tuple[BackupTransactionState, ...]:
         """Load only the latest event for each operation, not the complete event journal."""
@@ -876,6 +964,7 @@ class BackupRetentionService:
         progress: Callable[[int, int], None] | None = None,
         only: Iterable[Path] | None = None,
         scanned: Iterable[BackupRetentionEntry] = (),
+        include_history: bool = True,
     ) -> BackupClearPlan:
         """Plan one page (oldest first) of every terminal, non-recovery-required backup.
 
@@ -895,7 +984,7 @@ class BackupRetentionService:
                 reason="backup_folder_unavailable",
             )
         _reject_link_or_reparse(root)
-        states = self._load_states()
+        states = self._states_with_history() if include_history else self._load_states()
         candidates, protected, interrupted = _clear_candidates(
             root, states, _child_directories(root), cutoff=None
         )
@@ -947,6 +1036,7 @@ class BackupRetentionService:
             # Nothing planned: nothing is staged, sent to the Recycle Bin or removed.
             return BackupRetentionResult(0, 0, 0, destination)
         _check_open_groups(plan)
+        _check_history(plan, destination)
         completed = 0
 
         def report(entry: BackupRetentionEntry, increment: int) -> None:
@@ -959,6 +1049,7 @@ class BackupRetentionService:
             _recycle_revalidated_entries(plan.backup_root, rescanned, progress_callback=report)
         else:
             _delete_revalidated_entries(rescanned, progress_callback=report)
+            _delete_history(plan, plan.entries)
         # 0.9.7: the stored recovery figures count what left the folder.
         count_recovery_removal(
             plan.backup_root, plan.file_count, plan.total_bytes, started_wall=started
@@ -967,6 +1058,7 @@ class BackupRetentionService:
             operation_count=plan.operation_count,
             file_count=plan.file_count,
             total_bytes=plan.total_bytes,
+            history_bytes=plan.history_bytes,
             destination=destination,
         )
 
@@ -992,6 +1084,7 @@ class BackupRetentionService:
         if not rescanned:
             return BackupClearResult(0, 0, 0, destination)
         _check_open_groups(plan)
+        _check_history(plan, destination)
         completed_files = 0
 
         def report(entry: BackupRetentionEntry, increment: int) -> None:
@@ -1011,6 +1104,7 @@ class BackupRetentionService:
         done = {path for path in handled}
         cleared = [entry for entry, _current in rescanned if entry.path in done]
         left = [entry for entry, _current in rescanned if entry.path not in done]
+        _delete_history(plan, cleared)
         # 0.9.7: the stored recovery figures count what left the folder.
         count_recovery_removal(
             plan.backup_root,
@@ -1023,10 +1117,12 @@ class BackupRetentionService:
                 operation_count=plan.operation_count,
                 file_count=plan.file_count,
                 total_bytes=plan.total_bytes,
+                history_bytes=plan.history_bytes,
                 destination=destination,
             )
         return BackupClearResult(
             operation_count=len(cleared),
+            history_bytes=sum(copy.size for entry in cleared for copy in entry.history),
             file_count=sum(entry.file_count for entry in cleared),
             total_bytes=sum(entry.total_bytes for entry in cleared),
             destination=destination,
@@ -1034,6 +1130,71 @@ class BackupRetentionService:
             files_left=sum(entry.file_count for entry in left),
             left_paths=tuple(entry.path for entry in left),
         )
+
+
+def _check_history(
+    plan: BackupClearPlan | BackupRetentionPlan, destination: ClearDestination
+) -> None:
+    """Rebind even a folderless prefix to its current journal group and age."""
+    planned = [entry for entry in plan.entries if entry.history]
+    if not planned:
+        return
+    if destination != "permanent":
+        raise BackupRetentionError(
+            "Old tags in the database cannot go to the Recycle Bin. Preview permanent removal.",
+            reason="invalid_arguments",
+        )
+    if plan._session_factory is None or (
+        isinstance(plan, BackupRetentionPlan) and plan.scope != "undo_copies"
+    ):
+        raise BackupRetentionError("Review the Undo backups again.", reason="plan_changed")
+    states = BackupRetentionService(plan._session_factory)._states_with_history()
+    current, _, _ = _clear_candidates(
+        plan.backup_root,
+        states,
+        _child_directories(plan.backup_root),
+        cutoff=plan.cutoff if isinstance(plan, BackupRetentionPlan) else None,
+    )
+    eligible = {item.path: item for item in current}
+    for entry in planned:
+        if eligible.get(entry.path) != _Candidate(
+            entry.last_event_at, entry.path, entry.operation_id, entry.history, entry.on_disk
+        ):
+            raise BackupRetentionError(
+                "The Undo history changed. Review the backups again.", reason="plan_changed"
+            )
+
+
+def _delete_history(
+    plan: BackupClearPlan | BackupRetentionPlan, cleared: Iterable[BackupRetentionEntry]
+) -> None:
+    """Only after these exact backups were cleared. A stopped page keeps the rest."""
+    from beatneat.application.review_tag_history import HISTORY_PREFIX
+
+    copies = [copy for entry in cleared for copy in entry.history]
+    if not copies or plan._session_factory is None:
+        return
+    with plan._session_factory.begin() as session:
+        for copy in copies:
+            key = HISTORY_PREFIX + copy.operation_id
+            row = session.get(AppSettingModel, key)
+            if (
+                row is None
+                or TagCopy.from_row(row) != copy
+                or not session.scalar(
+                    delete(AppSettingModel)
+                    .where(
+                        AppSettingModel.key == key,
+                        AppSettingModel.value == row.value,
+                        AppSettingModel.updated_at == row.updated_at,
+                    )
+                    .returning(AppSettingModel.key)
+                )
+            ):
+                raise BackupRetentionError(
+                    "Old tags changed and were kept. Review the backups again.",
+                    reason="plan_changed",
+                )
 
 
 def _check_open_groups(plan: BackupClearPlan | BackupRetentionPlan) -> None:
@@ -1079,7 +1240,18 @@ def _revalidate_entries(
             raise BackupRetentionError(
                 "A planned backup path escaped the configured root.", reason="path_escaped"
             )
-        current = _scan_operation_directory(entry.path)
+        if entry.on_disk:
+            current = _scan_operation_directory(entry.path)
+        else:
+            try:
+                entry.path.lstat()
+            except FileNotFoundError:
+                if entry.history and not entry.files:
+                    rescanned.append((entry, ()))
+                    continue
+            raise BackupRetentionError(
+                "A backup folder changed. Review the backups again.", reason="plan_changed"
+            )
         rescanned.append((entry, current))
     if any(current != entry.files for entry, current in rescanned):
         raise BackupRetentionError(
@@ -1146,6 +1318,8 @@ def _delete_revalidated_entries(
         if is_cancelled is not None and is_cancelled():
             break
         handled.append(entry.path)
+        if not entry.on_disk:
+            continue
         removed = 0
         for file in entry.files:
             (entry.path / Path(file.relative_path)).unlink()

@@ -19,6 +19,7 @@ from beatneat.application.job_progress import progress_text as shared_progress_t
 from beatneat.domain.genre_hierarchy import HIERARCHY_REASON
 from beatneat.domain.genre_restore import REASON_LABELS
 from beatneat.messages import Message, display_date, display_number, viewing_draft
+from beatneat.ui import messages_progress as timing
 from beatneat.ui import review_messages as words
 from beatneat.ui.tool_left_open import LeftOpen
 from beatneat.ui.write_results import files_in_doubt
@@ -104,6 +105,7 @@ def progress_text(
     active_seconds: float,
     *,
     noun: str = "files",
+    live: bool = False,
     now: datetime | None = None,
 ) -> str:
     """'31,700 of 85,738 files done · 37% · about 1 h 20 min left · done around 15:40'.
@@ -122,17 +124,18 @@ def progress_text(
     if viewing_draft():
         from beatneat.ui.home_running import _progress, eta_words
 
-        text = _progress(done, total, noun)
+        text = _progress(done, total, noun, live=live)
     else:
-        text = shared_progress_text(done, total, noun)
+        text = shared_progress_text(done, total, noun, live=live)
+    measuring = words.HOME_ESTIMATING() if viewing_draft() else timing.MEASURING()
     if 0 < fraction < 1 and active_seconds > 0:
         if fraction < ETA_MIN_FRACTION and done < ETA_MIN_ITEMS:
-            return f"{text} · {words.HOME_ESTIMATING()}"
+            return f"{text} · {measuring}"
         left = active_seconds / fraction * (1 - fraction)
         estimate = eta_words(left, now) if viewing_draft() else eta_text(left, now=now)
         text += f" · {estimate}"
     elif fraction < 1:
-        text += f" · {words.HOME_ESTIMATING()}"
+        text += f" · {measuring}"
     return text
 
 
@@ -182,21 +185,29 @@ def evidence_text(row: Mapping[str, Any]) -> str:
     return message() if message else sentence
 
 
+def backup_size(value: int) -> str:
+    if 0 < value < 100_000:
+        return words.GENRES_TINY()
+    if value < 100_000_000:
+        return words.GENRES_MB(size=display_number(value / 1e6, decimals=1))
+    return words.GENRES_GB(size=display_number(value / 1e9, decimals=1))
+
+
 def recovery_text(recovery: Mapping[str, Any] | None) -> str:
     """The backups' space in the recovery folder."""
 
     if not recovery:
         return ""
     needed = int(recovery.get("backup_bytes_needed") or 0)
-    text = words.GENRE_NEEDED(size=display_number(needed / 1e9, decimals=1))
+    text = words.GENRES_BACKUPS(size=backup_size(needed))
     if recovery.get("folder_bytes_now") is not None:
-        occupied = int(recovery["folder_bytes_now"]) / 1e9
-        parts = [words.GENRE_OCCUPIED(size=display_number(occupied, decimals=1))]
+        occupied = int(recovery["folder_bytes_now"])
+        parts = [words.GENRES_OCCUPIED(size=backup_size(occupied))]
         if limit := recovery.get("limit_bytes"):
-            parts.append(words.GENRE_LIMIT(size=display_number(int(limit) / 1e9, decimals=0)))
+            parts.append(words.GENRES_LIMIT(size=backup_size(int(limit))))
         free = recovery.get("volume_free_bytes")
         if free is not None:
-            parts.append(words.GENRE_FREE(size=display_number(int(free) / 1e9, decimals=0)))
+            parts.append(words.GENRES_FREE(size=backup_size(int(free))))
         text += " (" + ", ".join(parts) + ")"
     if recovery.get("fits") is False:
         return text + ". " + words.GENRE_FULL()
@@ -233,6 +244,7 @@ def _open(plan: Mapping[str, Any]) -> list[tuple[Message, int, bool]]:
     counts = [
         (words.GENRES_NOT_REACHED, left if stopped else 0, False),
         (words.GENRES_FILES_UNREAD, _stat(plan, "files_unread"), False),
+        (words.TAGS_NOT_AT_SCAN, _stat(plan, "out_of_reach_count"), False),
         (
             words.GENRE_REQUIRED if order else words.GENRES_FIRST_ONLY,
             _stat(plan, "read_required"),
@@ -249,7 +261,7 @@ def _open(plan: Mapping[str, Any]) -> list[tuple[Message, int, bool]]:
 def unchecked_lines(plan: Mapping[str, Any]) -> list[str]:
     """What a check left open, each with its number and the reason."""
 
-    lines = [text(n=count) for text, count, _checked in _open(plan)]
+    lines = [text(n=count).rstrip(".") + "." for text, count, _checked in _open(plan)]
     return [words.GENRES_PART(), *lines] if plan.get("status") == "stopped" else lines
 
 

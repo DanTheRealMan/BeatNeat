@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,7 +20,7 @@ class BackupPolicyError(RuntimeError):
     """A committed temporary backup could not be released safely."""
 
 
-def requires_review_backup(manifest: MutationManifest) -> bool:
+def requires_review_backup(manifest: MutationManifest, cover_paths: Collection[Path] = ()) -> bool:
     """Keep this verified original even under Database history only.
 
     A removal is a per-file rule. A batch with companion or playlist changes, or one that takes
@@ -35,7 +35,8 @@ def requires_review_backup(manifest: MutationManifest) -> bool:
     artists = getattr(values, "song_artists", None)
     disc = getattr(values, "disc_title", None)
     return bool(
-        values.cleared
+        (cover_paths and manifest.source.path in cover_paths)
+        or values.cleared
         or (sorts is not None and sorts.previous is not None)
         or (artists is not None and (artists.previous or artists.switch_from is not None))
         or (disc is not None and disc.previous is not None)
@@ -60,23 +61,31 @@ def tag_backup_note(size_bytes: int, backup_root: Path, *, retained: bool) -> st
     )
 
 
-def review_backup_note(manifests: Sequence[MutationManifest], *, retained: bool) -> str:
+def review_backup_note(
+    manifests: Sequence[MutationManifest], *, retained: bool, cover_paths: Collection[Path] = ()
+) -> str:
     """Describe the established Apply policy, including a batch with some removals."""
     if not manifests:
         return ""
-    if not retained:
-        kept = sum(map(requires_review_backup, manifests))
-        if 0 < kept < len(manifests):
-            return (
-                f"Only {kept:,} of {len(manifests):,} originals are kept. "
-                "Undo is available for those files only. Bulk Undo is unavailable."
-            )
-        retained = bool(kept)
-    return tag_backup_note(
-        sum(m.backup_bytes for m in manifests),
+    if cover_paths:
+        covered = (m for m in manifests if retained or requires_review_backup(m, cover_paths))
+        return tag_backup_note(
+            sum(m.backup_bytes for m in covered)
+            + sum(m.source.size_bytes for m in manifests if m.source.path in cover_paths),
+            manifests[0].backup_path.parent.parent,
+            retained=True,
+        )
+    originals = [m for m in manifests if retained or requires_review_backup(m)]
+    if not originals:
+        return "Undo is possible. BeatNeat keeps the old tags."
+    note = tag_backup_note(
+        sum(m.backup_bytes for m in originals),
         manifests[0].backup_path.parent.parent,
-        retained=retained,
+        retained=True,
     )
+    if len(originals) < len(manifests):
+        note += " For the other songs BeatNeat keeps the old tags."
+    return note
 
 
 def backup_confirmation(write_id: str, retained: bool) -> str:

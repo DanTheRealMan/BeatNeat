@@ -347,7 +347,7 @@ def test_a_reviewed_url_is_bounded_by_the_displayed_picture(
     picker.picker.url_edit.setText(_DEEZER_URL)
     picker.picker.url_sha_edit.setText("ab" * 10)
     picker.use.click()
-    assert "64 hexadecimal characters" in picker.status.text()
+    assert "Check the picture code" in picker.status.text()
     picker.picker.url_sha_edit.setText("0" * 64)
     picker.use.click()
     _wait(qtbot, picker)

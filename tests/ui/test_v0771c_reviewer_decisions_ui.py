@@ -147,6 +147,8 @@ def _select_first_row(table: QTableView) -> None:
 
 def _select_track(window: MainWindow) -> None:
     window.navigation.setCurrentRow(Workspace.REVIEW)
+    # These decisions can already be approved or still waiting.
+    window.review_queue_controller.set_review_state_filter("all")
     # Decisions recorded through the service are read when Review renders its selection.
     window.review_queue_controller.reload_review_queue()  # type: ignore[attr-defined]
     assert window.review_page.review_model.rowCount() == 1
@@ -308,7 +310,7 @@ def test_review_records_a_cover_decision_for_the_selected_track(
         picker.url_edit.setText("https://cdn-images.dzcdn.net/images/cover/ab/1000x1000.jpg")
         dialog.note_edit.setPlainText("note")
         assert not dialog.record_button.isEnabled()
-        assert "cover code" in dialog.status.text()
+        assert dialog.status.text() == "Enter the web address and code of the picture you reviewed."
         picker.set_file(str(image))
         assert hashlib.sha256(image.read_bytes()).hexdigest() == picker.file_sha256()
 

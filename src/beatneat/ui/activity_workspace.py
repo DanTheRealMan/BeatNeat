@@ -35,7 +35,7 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from itertools import pairwise
 from typing import Final
@@ -72,6 +72,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.activity_feed import (
     ACTIVITY_FILTERS,
+    CHUNK_RUN_PREFIX,
     COVER_UNDO,
     FORMAT_RENAME,
     LEVELING_UNDO_OPERATION,
@@ -88,15 +89,18 @@ from beatneat.application.activity_feed import (
 from beatneat.application.program_activity import PROGRAM_SOURCES
 from beatneat.db.activity_repository import JournalStep
 from beatneat.messages import Message, display_time, viewing_draft
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import (
     ACTIVITY_GLYPH_SHAPES,
     ACTIVITY_GLYPH_STROKE,
     paint_state_glyph,
 )
-from beatneat.ui.activity_labels import entry_words, field_words, track_words
+from beatneat.ui.activity_labels import entry_words, field_words, said_undone, track_words
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import FlowLayout
+from beatneat.ui.focus_order import show_in_view
+from beatneat.ui.home_activity import is_undo
 from beatneat.ui.journal_labels import event_label
 from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.page_controls import PageControls
@@ -246,6 +250,12 @@ def local_time(moment: datetime) -> str:
 
 
 def step_words(step: JournalStep) -> str:
+    if step.journal == "recovery" and step.event_type in {"STARTED", "COMPLETED"}:
+        starting = step.event_type == "STARTED"
+        if step.recovery_kind in {"duplicate_restore", "folder_art_restore"}:
+            return pages.ACTIVITY_RESTORING() if starting else pages.ACTIVITY_RESTORED()
+        if step.recovery_kind in {"duplicate_remove", "library_delete", "folder_art_remove"}:
+            return pages.ACTIVITY_REMOVING() if starting else pages.ACTIVITY_REMOVED()
     if step.journal == "album_cover_file" and step.event_type == "PREPARED":
         return msg.ACTIVITY_STEP_ALBUM()
     if step.journal == "plex_nfo" and step.event_type == "PREPARED":
@@ -300,8 +310,8 @@ class ActivityFilterChips(QWidget):
             title, accessible = _FILTER_NAMES[key]
             button = QPushButton(title() if title else original)
             button.setObjectName(f"activityChip_{key}")
-            # The Review chips' look (ui/review_theme.py): one design for every filter row.
-            button.setProperty("reviewChip", True)
+            # One design for every filter row (ui/theme.py).
+            button.setProperty("filterChip", True)
             button.setProperty("actionIcon", "none")
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -388,6 +398,7 @@ class ActivityRow(QFrame):
         self.always_show_journal = False
         # 0.8.59: the lines of a leveling or conversion run's files, each with its Undo.
         self._undo_lines: list[QWidget] = []
+        self._undo_start = 0  # the first file of the page of them that shows
         self.setObjectName("activityRow")
         self.setProperty("activityKey", entry.key)
         self.setProperty("outcome", entry.outcome)
@@ -417,17 +428,15 @@ class ActivityRow(QFrame):
         words.setSpacing(4)
         self._title, detail_text = entry_words(entry)
         self.title_label = QLabel(self._title)
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.title_label.setObjectName("activityRowTitle")
         self.title_label.setProperty("typeStyle", "bodyStrong")
         self.title_label.setWordWrap(True)
         words.addWidget(self.title_label)
-        if entry.outcome == "undone" and "undone" not in entry.detail:
-            detail_text = (
-                f"{detail_text} · {msg.HOME_LATER_UNDONE()}"
-                if entry.detail
-                else msg.ACTIVITY_ROW_UNDONE()
-            )
+        if entry.outcome == "undone" and not is_undo(entry) and "undone" not in entry.detail:
+            detail_text = said_undone(detail_text) if entry.detail else msg.ACTIVITY_ROW_UNDONE()
         self.detail_label = QLabel(detail_text)
+        self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_label.setObjectName("activityRowDetail")
         self.detail_label.setProperty("typeStyle", "caption")
         self.detail_label.setWordWrap(True)
@@ -458,6 +467,18 @@ class ActivityRow(QFrame):
         self.tracks_box = QVBoxLayout()
         self.tracks_box.setSpacing(4)
         details_layout.addLayout(self.tracks_box)
+        pager = QHBoxLayout()
+        self._previous_songs = QPushButton(pages.ACTIVITY_SONGS_BACK(), self.details)
+        self._next_songs = QPushButton(pages.ACTIVITY_SONGS_NEXT(), self.details)
+        self._previous_songs.setObjectName("activitySongsPrevious")
+        self._next_songs.setObjectName("activitySongsNext")
+        for control in (self._previous_songs, self._next_songs):
+            control.hide()
+            pager.addWidget(control)
+        self._previous_songs.clicked.connect(lambda: self._page_songs(-50))
+        self._next_songs.clicked.connect(lambda: self._page_songs(50))
+        pager.addStretch()
+        details_layout.addLayout(pager)
         # 0.8.23: a chunked run's chunks, each with its own Undo (a run stopped
         # part-way can be undone a chunk at a time; the row's Undo reverses them all).
         self.chunks_box = QVBoxLayout()
@@ -491,6 +512,7 @@ class ActivityRow(QFrame):
         outer.addWidget(self.details)
         self.details.hide()
         self._detail: ActivityDetail | None = None
+        self._pending_song = 0
         self._detail_requested = False
         self._recycled_list: QPlainTextEdit | None = None
         self.setAccessibleName(f"{local_time(entry.at)}. {self._title}. {detail_text}")
@@ -615,7 +637,7 @@ class ActivityRow(QFrame):
         entry = self.entry
         spec = self._action_spec = self._spec_for(undo)
         if spec is not None and spec[0] == "undo":
-            count = entry.undo_count
+            count = entry.undo_asked
             label = msg.HOME_UNDO() if count <= 1 else msg.HOME_UNDO_ALL(count=count)
             if entry.source == "album_cover_group":
                 label = msg.HOME_UNDO_PICTURE(n=entry.count)
@@ -738,8 +760,10 @@ class ActivityRow(QFrame):
         self._set_journal_caption(msg.ACTIVITY_ROW_VERIFIED(n=count))
         self.journal_button.setAccessibleName(self._journal_caption)
         if self._contents_shown:
-            self._show_tracks(detail.tracks)
-            self._fill_steps(detail.steps)
+            self._show_tracks(
+                detail.tracks, detail.track_count, max(0, self._pending_song - detail.track_offset)
+            )
+            self._fill_steps(detail.steps, detail.verified_steps)
             self._show_recycled_files(detail)
             self._show_undo_items(detail)
 
@@ -748,6 +772,7 @@ class ActivityRow(QFrame):
         row is opened next, or now when it is open."""
 
         self._detail = None
+        self._pending_song = 0
         self._detail_requested = False
         if self.expanded and self._reads_detail:
             self._detail_requested = True
@@ -761,16 +786,26 @@ class ActivityRow(QFrame):
         self._contents_shown = True
         self._show_chunks(self.entry)
         detail = self._detail
-        self._show_tracks(detail.tracks if detail is not None else self.entry.tracks)
+        self._show_tracks(
+            detail.tracks if detail is not None else self.entry.tracks,
+            detail.track_count if detail is not None else 0,
+        )
         if detail is not None:
-            self._fill_steps(detail.steps)
+            self._fill_steps(detail.steps, detail.verified_steps)
             self._show_recycled_files(detail)
             self._show_undo_items(detail)
 
-    def _show_undo_items(self, detail: ActivityDetail, start: int = 0) -> None:
+    def _show_undo_items(self, detail: ActivityDetail, start: int | None = None) -> None:
         """0.8.59: each file of a leveling or conversion run, with its tool's own Undo of that
-        file (amber: it changes files; the one structured confirmation follows)."""
+        file (amber: it changes files; the one structured confirmation follows). ``start``: the
+        first file of another page; without it the page stays (0.9.10)."""
 
+        focus = QApplication.focusWidget()
+        focused = focus is not None and any(line.isAncestorOf(focus) for line in self._undo_lines)
+        was_at = "" if start is not None or focus is None else focus.property("undoItem") or ""
+        if start is None:
+            start = self._undo_start if self._undo_start < len(detail.undo_items) else 0
+        self._undo_start = start
         for line in self._undo_lines:
             self.chunks_box.removeWidget(line)
             line.hide()
@@ -803,6 +838,7 @@ class ActivityRow(QFrame):
                     line,
                 )
                 button.setObjectName("activityUndoItemButton")
+                button.setProperty("undoItem", item.operation_id)
                 button.setProperty("kind", "write")
                 button.setProperty("writeAction", True)
                 button.setProperty("actionIcon", "none")
@@ -829,9 +865,7 @@ class ActivityRow(QFrame):
                 layout.addWidget(button)
             self.chunks_box.addWidget(line)
             self._undo_lines.append(line)
-        if len(detail.undo_items) > UNDO_ITEM_LIMIT and (
-            self.entry.journal in {"file", "album_cover_file", "artwork"} or self._trim_run
-        ):
+        if len(detail.undo_items) > UNDO_ITEM_LIMIT:
             page = QWidget(self.details)
             controls = QHBoxLayout(page)
             controls.setContentsMargins(0, 0, 0, 0)
@@ -847,6 +881,27 @@ class ActivityRow(QFrame):
                 controls.addWidget(button)
             self.chunks_box.addWidget(page)
             self._undo_lines.append(page)
+        if focused:
+            self._focus_undo_item([item.operation_id for item in detail.undo_items], was_at)
+
+    def _focus_undo_item(self, items: list[str], was_at: str) -> None:
+        """The buttons were made anew while one of them had the focus: to the same file, or to
+        the next one that can still be undone; on another page to its first."""
+
+        buttons = [
+            button
+            for line in self._undo_lines
+            for button in line.findChildren(QPushButton)
+            if button.isEnabled()
+        ]
+        at = items.index(was_at) if was_at in items else 0
+        files = [button for button in buttons if button.property("undoItem")]
+        target = next(
+            (button for button in files if items.index(button.property("undoItem")) >= at),
+            next(iter(files[-1:] or buttons), self.expand_button),
+        )
+        target.setFocus(Qt.FocusReason.OtherFocusReason)
+        QTimer.singleShot(0, target, lambda: show_in_view(target))  # once it has its place
 
     def _show_recycled_files(self, detail: ActivityDetail) -> None:
         if not detail.recycled_files or self._recycled_list is not None:
@@ -923,21 +978,45 @@ class ActivityRow(QFrame):
                 layout.addWidget(button)
             self.chunks_box.addWidget(line)
 
-    def _show_tracks(self, tracks: Sequence[object]) -> None:
+    def _page_songs(self, delta: int) -> None:
+        next_start = self._song_start + delta
+        if next_start < 0 or next_start >= len(self._songs):
+            offset = self._detail.track_offset if self._detail else 0
+            self._pending_song = offset + next_start
+            self._previous_songs.setEnabled(False)
+            self._next_songs.setEnabled(False)
+            self._set_journal_caption(msg.ACTIVITY_ROW_READING())
+            self._callbacks.load_detail(replace(self.entry, detail_offset=self._pending_song))
+            return
+        self._show_tracks(self._songs, self._song_total, next_start)
+        self._fit_height()
+
+    def _show_tracks(self, tracks: Sequence[object], total: int = 0, start: int = 0) -> None:
+        self._songs, self._song_total, self._song_start = tracks, total, start
+        offset = self._detail.track_offset if self._detail else 0
+        can_read = (
+            self.entry.key.startswith(f"{CHUNK_RUN_PREFIX}:") and self.entry.journal == "file"
+        )
+        available = max(len(tracks), total if can_read else 0)
+        self._previous_songs.setVisible(available > 50)
+        self._next_songs.setVisible(available > 50)
+        self._previous_songs.setEnabled(offset + start > 0)
+        self._next_songs.setEnabled(offset + start + 50 < available)
         while self.tracks_box.count():
             item = self.tracks_box.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()
-        shown = list(tracks)[:50]
-        for index, track in enumerate(shown):
+        shown = tracks[start : start + 50]
+        for index, track in enumerate(shown, start):
             if isinstance(track, ActivityTrack):
                 title, detail = track_words(self.entry, index, track)
             else:
                 title = getattr(track, "title", "")
                 detail = getattr(track, "detail", "")
             label = QLabel(f"{title} — {detail}" if detail else str(title))
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setObjectName("activityTrack")
             label.setProperty("typeStyle", "caption")
             label.setWordWrap(True)
@@ -947,10 +1026,17 @@ class ActivityRow(QFrame):
             lines = [*([str(path)] if path else []), *changes]
             if lines:
                 label.setToolTip("\n".join(lines))
+                original = getattr(track, "original_path", None)
+                if path and path not in detail:
+                    location = f"{original} → {path}" if original and original != path else path
+                    label.setText(label.text() + "\n" + location)
+                if len(changes) > 3:
+                    label.setText(label.text() + "\n" + "\n".join(changes[3:]))
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.tracks_box.addWidget(label)
-        if len(list(tracks)) > len(shown):
-            more = QLabel(msg.ACTIVITY_ROW_MORE(n=len(list(tracks)) - len(shown)))
+            label.show()
+        if (total := max(total, len(tracks))) > offset + start + len(shown):
+            more = QLabel(msg.ACTIVITY_ROW_MORE(n=total - offset - start - len(shown)))
             more.setObjectName("activityTrack")
             more.setProperty("typeStyle", "caption")
             self.tracks_box.addWidget(more)
@@ -971,21 +1057,34 @@ class ActivityRow(QFrame):
         self.steps_box.setVisible(shown)
         self._set_journal_caption(self._journal_caption, opened=shown)
 
-    def _fill_steps(self, steps: Sequence[JournalStep]) -> None:
+    def _fill_steps(self, steps: Sequence[JournalStep], total: int) -> None:
         while self.steps_layout.count():
             item = self.steps_layout.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()
+        files = {
+            track.operation: track
+            for track in self._songs
+            if isinstance(track, ActivityTrack) and track.operation
+        }
         for step in steps[:200]:
-            label = QLabel(f"{local_time(step.occurred_at)}  {step_words(step)}")
+            caption = f"{local_time(step.occurred_at)}  {step_words(step)}"
+            track = files.get(step.operation_id) or files.get(step.parent)
+            if track:
+                caption += " · " + track.title
+            if path := step.source_path or (track.path if track else None):
+                caption += " · " + path
+            label = QLabel(caption)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
             label.setObjectName("activityJournalStep")
             label.setProperty("typeStyle", "caption")
             label.setToolTip(f"{step.journal} · {step.operation_id} · {step.event_type}")
             self.steps_layout.addWidget(label)
-        if len(steps) > 200:
-            more = QLabel(msg.ACTIVITY_ROW_MORE_STEPS(n=len(steps) - 200))
+        if total > 200:
+            more = QLabel(msg.ACTIVITY_ROW_MORE_STEPS(n=total - 200))
             more.setProperty("typeStyle", "caption")
             self.steps_layout.addWidget(more)
         tab = JOURNAL_TABS.get(self.entry.journal)

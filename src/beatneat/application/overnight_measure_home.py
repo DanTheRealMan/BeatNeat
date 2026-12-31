@@ -66,12 +66,6 @@ def _mood_available() -> bool:
     return mood_addon_available()
 
 
-def _roots(session: Session) -> list[Path]:
-    from beatneat.db.repositories import RootRepository
-
-    return [root.path for root in RootRepository(session).list_roots() if root.available]
-
-
 def progress_note(total: int, measured: int) -> str:
     """'12,400 of 150,274 measured', 'all 150,274 measured', 'no Library tracks yet'."""
 
@@ -115,7 +109,7 @@ def overnight_check(
             from beatneat.db.track_measurements import progress
 
             with session_factory() as session:
-                found = progress(session, _roots(session), schedule.kinds, current_tempo_rule=True)
+                found = progress(session, None, schedule.kinds, current_tempo_rule=True)
             note = progress_note(found.total, found.measured)
             if found.blocked:
                 labels = {

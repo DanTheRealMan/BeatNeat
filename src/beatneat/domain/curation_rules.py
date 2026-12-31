@@ -17,6 +17,8 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Final
 
+from beatneat.domain.name_lists import split_names
+
 # ---- rule (ak): the date sources -----------------------------------------------------------------
 
 # musicbrainz: MusicBrainz's own date of the album (its release group's first release);
@@ -133,11 +135,11 @@ CHARITY_ENSEMBLES: Final = (
 
 
 def name_list(value: str, *, label: str, maximum: int = 64) -> tuple[str, ...]:
-    """Comma- or semicolon-separated names (1-120 characters each, named once, at most
-    ``maximum``)."""
+    """Names separated by commas or semicolons, or one per line (``name_lists``): 1-120 characters
+    each, named once, at most ``maximum``."""
 
     names: list[str] = []
-    for part in (value or "").replace(";", ",").split(","):
+    for part in split_names(value):
         name = " ".join(part.split())
         if not name:
             continue

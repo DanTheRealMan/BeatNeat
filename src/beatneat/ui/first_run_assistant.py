@@ -113,6 +113,13 @@ def _configured_provider(label: str) -> str:
     return callback_text(label, words.SETUP_COMPATIBLE_PROVIDER)
 
 
+def unchanged_assistant(already: str) -> str:
+    """The summary when the optional step was skipped or left unchanged."""
+    if already:
+        return words.SETUP_ASSISTANT_SAME(provider=_configured_provider(already))
+    return words.SETUP_ASSISTANT_NONE()
+
+
 def _model_text(model: LocalModel) -> str:
     size = model.size_bytes / 1_000_000_000
     if model.loaded:
@@ -208,6 +215,8 @@ class AssistantStep(QWidget):
         self._test_runner = TaskRunner(owner or self)
         self._test_runner.succeeded.connect(self._show_trial)
         self._test_runner.failed.connect(self._test_failed)
+        self._test_runner.show_elapsed(self._waiting)
+        self._look_runner.show_elapsed(self._looking)
 
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -436,9 +445,7 @@ class AssistantStep(QWidget):
     def summary_line(self) -> str:
         choice, trial = self.choice(), self._trial
         if choice is None or trial is None:
-            if self._already:
-                return words.SETUP_ASSISTANT_SAME(provider=_configured_provider(self._already))
-            return words.SETUP_ASSISTANT_NONE()
+            return unchanged_assistant(self._already)
         if choice.provider in PROGRAMS:
             return words.SETUP_ASSISTANT_PC(program=PROGRAMS[choice.provider], model=choice.model)
         status = (
@@ -598,6 +605,14 @@ class AssistantStep(QWidget):
         test = self._callbacks.test
         self._test_runner.start("test", lambda _progress: test(choice, stop.is_set))
         self._describe()
+
+    def _waiting(self, seconds: int) -> None:
+        text = f"{words.SETUP_TESTING()} · {words.WORK_ELAPSED(n=seconds)}"
+        self.test_note.setText(text)
+        self.test_button.setAccessibleDescription(text)
+
+    def _looking(self, seconds: int) -> None:
+        self.local_option.show_found(f"{words.SETUP_LOOKING()} · {words.WORK_ELAPSED(n=seconds)}")
 
     def _forget_test(self) -> None:
         """Stop a running test. What it still answers is ignored."""

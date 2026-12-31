@@ -109,6 +109,7 @@ def _checked(qtbot: Any, window: MainWindow) -> None:
     controller = window.playlist_check_controller
     assert controller.check_now()
     qtbot.waitUntil(lambda: controller.job.thread is None, timeout=30_000)
+    qtbot.waitUntil(lambda: not controller._summary.busy, timeout=30_000)
 
 
 def _previewed(qtbot: Any, window: MainWindow) -> None:
@@ -117,6 +118,7 @@ def _previewed(qtbot: Any, window: MainWindow) -> None:
     controller = window.playlist_check_controller
     assert controller.preview_catch_up()
     qtbot.waitUntil(lambda: not controller.catch_up_busy(), timeout=30_000)
+    qtbot.waitUntil(lambda: not controller._summary.busy, timeout=30_000)
 
 
 def test_the_progress_line_offers_skip_only_while_a_whole_check_can_fall_back(
@@ -388,6 +390,7 @@ def test_leave_unchanged_takes_the_playlists_off_the_list(qtbot: Any, tmp_path: 
     assert banner is not None
 
     banner.action_buttons()[1].click()
+    qtbot.waitUntil(lambda: window.banners.area.banner(CATCH_UP_KEY) is None, timeout=30_000)
 
     assert window.banners.area.banner(CATCH_UP_KEY) is None
     assert playlist_index_for(window._session_factory).catch_up() == ()
@@ -469,6 +472,32 @@ def test_an_asked_check_steps_aside_for_other_work_and_starts_again_when_quiet(
     assert index.whole_check_ns() is not None
 
 
+def test_the_window_closes_once_the_check_it_waited_for_has_paused(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.10: "Pausing the check for new playlists before exit..." was said, and it stayed open."""
+
+    library = _Library(tmp_path)
+    window = library.window(qtbot)
+    controller = window.playlist_check_controller
+    listing, asked = threading.Event(), threading.Event()
+
+    def held_listing(path: str):  # type: ignore[no-untyped-def]
+        listing.set()
+        assert asked.wait(20)
+        return list_folder(path)
+
+    monkeypatch.setattr(playlist_index_for(window._session_factory), "_lister", held_listing)
+    window.show()
+    assert controller.check_now()
+    qtbot.waitUntil(listing.is_set, timeout=10_000)
+    assert not window.close() and window.isVisible()
+    assert "before exit" in window.status_label.text()
+    asked.set()
+    qtbot.waitUntil(lambda: not window.isVisible(), timeout=30_000)
+    assert controller.job.thread is None and not window._close_after_scan
+
+
 def test_the_notice_and_confirmation_words() -> None:
     items = (("C:/Music/Lists/A.m3u8", {}), ("C:/Music/Lists/B.m3u8", {}))
     notice = catch_up_notice(items, lambda: None, lambda: None)
@@ -501,6 +530,6 @@ def test_the_notice_and_confirmation_words() -> None:
     assert f"**{spec.button_label}**" in section and "**Catch up 1 playlist**" in section
     assert [row.track for row in spec.rows] == ["A.m3u8", "B.m3u8"]
     assert spec.problems == ("C.m3u8: The playlist could not be read. It stays on the list.",)
-    assert spec.reversibility.startswith("Undo in History puts each playlist back")
+    assert spec.reversibility.startswith("Undo in Activity puts each playlist back")
     for text in (spec.title, spec.summary, *spec.steps, *spec.problems, notice.text):
         assert "index" not in text.casefold() and "_" not in text

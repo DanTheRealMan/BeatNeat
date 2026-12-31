@@ -222,7 +222,10 @@ def _cover_caption(main: Mapping[str, Any], album_tracks: int, *, short: bool = 
 
 
 def _track_choices(
-    tracks: Sequence[Mapping[str, Any]], pictures: Mapping[str, bytes | None]
+    tracks: Sequence[Mapping[str, Any]],
+    pictures: Mapping[str, bytes | None],
+    *,
+    retained: bool = True,
 ) -> tuple[CoverChoice, ...]:
     """The odd tracks a cover would be written to, each with its thumbnail and default check."""
 
@@ -245,14 +248,16 @@ def _track_choices(
                 track=str(track.get("title") or _name(path)) + f" ({_name(path)})",
                 detail=detail,
                 picture=CoverPicture(pictures.get(path), words) if picture else None,
-                checked=bool(track.get("checked")),
+                checked=retained and bool(track.get("checked")),
                 flagged=bool(protection),
             )
         )
     return tuple(choices)
 
 
-def _tie_section(album: Mapping[str, Any], pictures: Mapping[str, bytes | None]) -> CoverSection:
+def _tie_section(
+    album: Mapping[str, Any], pictures: Mapping[str, bytes | None], *, retained: bool = True
+) -> CoverSection:
     """A tied album's section: its candidates side by side, none picked (0.8.19)."""
 
     options = []
@@ -267,7 +272,9 @@ def _tie_section(album: Mapping[str, Any], pictures: Mapping[str, bytes | None])
                     _cover_caption(candidate, int(album["tracks"]), short=True),
                     _cover_caption(candidate, int(album["tracks"])),
                 ),
-                choices=_track_choices(candidate.get("odd_tracks") or (), pictures),
+                choices=_track_choices(
+                    candidate.get("odd_tracks") or (), pictures, retained=retained
+                ),
                 note=note,
             )
         )
@@ -291,11 +298,12 @@ def mixed_covers_spec(
     """The one structured write confirmation of a preview (None: nothing to write)."""
 
     albums = list(preview.get("albums") or ())
+    retained = bool(preview.get("backup_retained", True))
     sections: list[CoverSection] = []
     protected: set[str] = set()
     for album in albums:
         if album.get("status") == "needs_choice" and album.get("candidates"):
-            section = _tie_section(album, pictures)
+            section = _tie_section(album, pictures, retained=retained)
             if any(option.selectable for option in section.candidates):
                 sections.append(section)
                 protected.update(
@@ -309,7 +317,7 @@ def mixed_covers_spec(
             continue
         main = album["main_cover"]
         source = str(main["source_path"])
-        choices = _track_choices(album.get("odd_tracks") or (), pictures)
+        choices = _track_choices(album.get("odd_tracks") or (), pictures, retained=retained)
         protected.update(choice.key for choice in choices if choice.flagged)
         if choices:
             sections.append(
@@ -347,7 +355,6 @@ def mixed_covers_spec(
     if isinstance(capacity, Mapping) and capacity.get("warning"):
         problems.append(f"Backup space: {capacity.get('warning')}")
     checked = sum(1 for section in sections for choice in section.choices if choice.checked)
-    retained = preview.get("backup_retained", True)
     summary = (
         "The album's main cover, read from one of the album's own files, is written into each "
         "checked track. Each file is backed up and verified first."
@@ -378,6 +385,7 @@ def mixed_covers_spec(
             if retained
             else "The old pictures are not kept. These cover writes cannot be undone."
         ),
+        no_undo=not retained,
         scope=_plural(len(sections), "album"),
         cover_sections=tuple(sections),
         count_label=write_label,
@@ -537,15 +545,8 @@ class MixedCoversFlow(QObject):
             unit="albums",
             busy=lambda: self.busy,
             controls=JobControls(
-                pause_note=(
-                    "The albums' cover write runs each album's verified cover write in one "
-                    "confirmed batch (at most 500 albums): it can't hold part-way from here."
-                ),
-                stop_note=(
-                    "The albums' cover write is one confirmed batch from the Albums view: it "
-                    "can't pause or be cancelled part-way here (as an operation run it can, "
-                    "between albums). The preview says which covers you can undo."
-                ),
+                pause_note=texts.WHOLE_COVER_CONTROLS(),
+                stop_note=texts.WHOLE_COVER_CONTROLS(),
                 writes_files=True,
             ),
         )
@@ -763,11 +764,13 @@ class MixedCoversFlow(QObject):
             self.host.status("Undo cancelled · nothing changed")
             return False
 
-        def work(_progress: Progress) -> object:
+        def work(progress: Progress) -> object:
             service = self.host.service_factory()
-            restored = [
-                str(service.undo_artwork(operation)["operation_id"]) for operation in operations
-            ]
+            restored = []
+            for i, operation in enumerate(reversed(operations)):
+                progress(i, len(operations), "")
+                restored.append(str(service.undo_artwork(operation)["operation_id"]))
+            progress(len(operations), len(operations), "")
             return {"restored": restored}
 
         self.host.status(f"Restoring {_plural(len(operations), 'file')} from their backups…")

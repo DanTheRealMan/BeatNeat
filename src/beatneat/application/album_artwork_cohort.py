@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
+
+from sqlalchemy import func, select
 
 from beatneat.application.release_policy import (
     looks_like_compilation_title,
     title_is_catalog_identifier,
 )
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import companion_filter, scope_expressions
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.identification import CandidateRecord, ReviewQueueItem
+from beatneat.domain.placeholder_tags import album_folder
 
 _MAX_ARTWORK_COHORT = 500
 
@@ -83,9 +89,11 @@ class AlbumArtworkCohortService:
                     artist=resolved_artist or "",
                     paths=(source,),
                 )
+            companions = companion_filter(session, source, Path(album_folder(source)))
             fast_inventory_matches = repository.list_exact_album_artwork_paths(
                 album=resolved_album or "",
                 artist=resolved_artist or "",
+                companions=companions,
             )
             matches.extend(
                 path.expanduser().resolve(strict=False) for path in fast_inventory_matches
@@ -107,10 +115,10 @@ class AlbumArtworkCohortService:
             if source_matches_identity and source not in matches:
                 offset = 0
                 while True:
-                    inventory_page = repository.list_page(limit=self._page_size, offset=offset)
+                    inventory_page = repository.list_page(
+                        limit=self._page_size, offset=offset, inventory_filter=companions
+                    )
                     for record in inventory_page:
-                        if record.status == "unavailable":
-                            continue
                         owner = record.album_artist or record.artist
                         if (
                             _identity_key(record.album) == album_key
@@ -134,12 +142,29 @@ class AlbumArtworkCohortService:
                     if review_rows is None
                     else review_rows
                 )
-                for item in rows:
-                    if (
-                        _fast_identity_key(item.proposed_album) == album_key
-                        and _fast_identity_key(item.proposed_artist) == artist_key
-                    ):
-                        matches.append(Path(item.path).expanduser().resolve(strict=False))
+                proposed = {
+                    item.inventory_record_id: item.path
+                    for item in rows
+                    if _fast_identity_key(item.proposed_album) == album_key
+                    and _fast_identity_key(item.researched_artist or item.proposed_artist)
+                    == artist_key
+                }
+                record_id = InventoryRecordModel.id
+                there = session.scalars(
+                    select(record_id).where(
+                        record_id.in_(
+                            select(
+                                func.json_each(json.dumps(list(proposed)))
+                                .table_valued("value")
+                                .c.value
+                            )
+                        ),
+                        *scope_expressions(companions),
+                    )
+                )
+                matches.extend(
+                    Path(proposed[found]).expanduser().resolve(strict=False) for found in there
+                )
 
         ordered = (source, *sorted({path for path in matches if path != source}, key=str))
         if len(ordered) > _MAX_ARTWORK_COHORT:

@@ -18,7 +18,7 @@ Every file-moving operation now runs inside :meth:`PlexPlaylistOperations.scope`
    Plex synchronization that discovers it) its item takes the entry's place (``CARRIED``): added,
    moved after the nearest surviving neighbour, and the stale entry removed when Plex has not
    purged it yet. A playlist that already holds the successor, or whose entry Plex relinked to a
-   same-guid copy, is left as it is: no playlist ever gets a second copy of an item.
+   same-guid copy, is left as it is. Repeats of the moving song keep their own places.
 
 ``plex.playlists.carry.list`` reports the journal; ``plex.playlists.carry.preview``/``.execute``
 retry open carries, name successors for removed files that had none and dismiss carries;
@@ -31,6 +31,11 @@ synchronization that indexes its successor gives them to the new item; a scope's
 reports it as ``user_data``. Removals (``library.delete``, the duplicate recycles) record
 nothing there: they have no renamed successor, and the duplicates removal carries user data
 itself.
+
+0.9.10: a restored song takes its own places again (:meth:`PlexPlaylistOperations.bring_back`):
+where its kept copy took the place, the song replaces it there; where the kept copy stood in the
+playlist already, the song is inserted at its old place. The new entries wait like every other
+one, until Plex lists the song.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ import os
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -57,13 +63,16 @@ from beatneat.application.plex_integration import (
     PlexPlaylistItem,
     plex_path_match_key,
 )
+from beatneat.application.plex_playlist_writer import Items, RecordedEntries, append_verified
 from beatneat.automation.serialization import jsonable
 from beatneat.config import UserSettings
 from beatneat.db.plex_playlist_carry_repository import (
     NewPlexPlaylistCarryEvent,
     PlexPlaylistCarry,
     PlexPlaylistCarryStore,
+    checkpoint,
 )
+from beatneat.db.plex_repair_journal import restore_receipts
 from beatneat.db.repositories import normalize_path
 from beatneat.db.writer_lease import WriterLease, WriterLeaseUnavailableError
 from beatneat.domain.plex_playlist_carry import (
@@ -72,19 +81,43 @@ from beatneat.domain.plex_playlist_carry import (
     PlaylistMembership,
     capture_memberships,
     plan_carry,
+    plan_return,
+)
+from beatneat.domain.plex_playlist_change import (
+    Order,
+    UnexplainedChange,
+    accept,
+    difference,
+    pairs,
+    record_addition,
+    restore_target,
+    target,
+    unconfirmed_add,
+)
+from beatneat.ui.messages_pages import (
+    DUP_RESTORE_PLEX_PLACE,
+    DUP_RESTORE_PLEX_VERIFIED,
+    DUP_RESTORE_PLEX_WAIT,
+)
+from beatneat.ui.messages_tools_plex import (
+    PLAYLIST_ADD_UNCONFIRMED,
+    PLAYLIST_BRING_BACK,
+    PLAYLIST_LEAVE,
+    PLAYLIST_TRANSFER,
 )
 
 if TYPE_CHECKING:
+    from beatneat.automation.playlist_settlements import PlaylistSettlements
     from beatneat.automation.rename_user_data import RenameCapture
     from beatneat.automation.service import AutomationService
 
 MAX_RUN_CARRIES: Final = 1_000
-MAX_SUCCESSOR_ASSIGNMENTS: Final = 1_000
 _LIST_LIMIT: Final = 5_000
 NOT_IN_PLEX_MESSAGE: Final = (
     "The successor file is not in Plex yet; a Plex synchronization of it carries the "
     "entry once Plex has indexed it."
 )
+_PLACE_WAIT: Final = DUP_RESTORE_PLEX_WAIT.text
 
 # One stack of open scopes per thread: a nested file operation (Full Auto -> Review Apply)
 # records its moves in the outer scope, which captured every playlist once.
@@ -118,6 +151,10 @@ def playlist_writer(service: AutomationService, operation: str, kind: str) -> It
             yield lease
         finally:
             lease.stop()
+
+
+class _UnconfirmedAdd(PlexIntegrationError):
+    """The journal still holds the intent, without Plex's new entry ID."""
 
 
 class _CaptureUnavailable(Exception):
@@ -362,8 +399,11 @@ Scope = CarryScope | _DelegatingScope | _NoScope
 class PlexPlaylistOperations:
     """Playlist carry for every automation interface; the service keeps thin delegates."""
 
-    def __init__(self, service: AutomationService) -> None:
+    def __init__(
+        self, service: AutomationService, settlements: PlaylistSettlements | None = None
+    ) -> None:
         self._service = service
+        self._settlements = settlements
 
     # ---------------------------------------------------------------- capture scope
 
@@ -539,6 +579,42 @@ class PlexPlaylistOperations:
     def _store(self) -> PlexPlaylistCarryStore:
         return PlexPlaylistCarryStore(self._service.session_factory)
 
+    def bring_back(self, paths: Sequence[Path], *, run_id: str) -> int:
+        """0.9.10: write down the places that these restored songs take again; how many. Nothing is
+        sent to Plex here. A place whose return is written down already is left alone."""
+
+        from beatneat.automation.rename_user_data import REMOVAL_KINDS, verified_restore
+
+        settings = self._service._settings()
+        if not paths or not settings.plex_enabled or not settings.plex_playlist_carry:
+            return 0
+        store = self._store()
+        # The places of each song's latest removal.
+        removed: dict[str, list[PlexPlaylistCarry]] = {}
+        for carry in store.captured(sources=[str(path) for path in paths]):
+            if carry.operation_kind in REMOVAL_KINDS and not carry.restored:
+                places = removed.setdefault(normalize_path(Path(carry.source_path)), [])
+                if places and places[0].batch_id != carry.batch_id:
+                    places.clear()
+                places.append(carry)
+        events: list[NewPlexPlaylistCarryEvent] = []
+        returns = {
+            _return_id(carry): (carry, path)
+            for path in paths
+            for carry in removed.get(normalize_path(path), ())
+        }
+        for recorded in store.carries(list(returns)):
+            returns.pop(recorded.carry_id, None)
+        receipts = restore_receipts(
+            self._service.session_factory, list({str(path) for _, path in returns.values()})
+        )
+        proofs = {path: verified_restore(receipt) for path, receipt in receipts.items()}
+        for return_id, (carry, path) in returns.items():
+            events += _return_events(carry, path, return_id, run_id, proofs.get(str(path)) or {})
+        if events:
+            self._append(events)
+        return sum(event.event_type == "CAPTURED" for event in events)
+
     def _append(
         self, events: Sequence[NewPlexPlaylistCarryEvent], *, retarget: bool = False
     ) -> None:
@@ -648,10 +724,30 @@ class PlexPlaylistOperations:
         items: list[dict[str, Any]] = []
         carries: list[PlexPlaylistCarry] = []
         capturing = set().union(*_CAPTURING.values())
-        for carry in store.open_carries():
-            if carry.successor_path is None or (
-                wanted is not None and carry.carry_id not in wanted
-            ):
+        # A saved place depends on the whole order, even if this run selects other songs.
+        pending: dict[str, set[str]] = {}
+        interrupted: dict[str, PlexPlaylistCarry] = {}
+        paused = False
+        opened = store.open_carries()
+        blocked = {c.playlist_key for c in opened if unconfirmed_add(c.outcome.get("place") or {})}
+        needs_choice = False
+        returns = {c.carry_id for c in opened if c.restored}
+        for carry in opened:
+            if carry.outcome.get("place"):
+                pending.setdefault(carry.playlist_key, set()).add(carry.carry_id)
+                if not carry.restored:
+                    interrupted[_return_id(carry)] = carry
+                    if _return_id(carry) in returns:
+                        continue  # Only the verified return may settle this interrupted change.
+            if wanted is not None and carry.carry_id not in wanted:
+                continue
+            if carry.playlist_key in blocked:
+                # Even a file Undo or a retry of a different song must wait for the choice.
+                needs_choice = True
+                counts["waiting_for_plex"] += 1
+                items.append(_item(carry, "waiting_for_plex", None))
+                continue
+            if carry.successor_path is None or (carry.outcome.get("place") or {}).get("manual"):
                 continue
             if normalize_path(Path(carry.successor_path)) in capturing:
                 continue
@@ -662,16 +758,21 @@ class PlexPlaylistOperations:
                 items.append(_item(carry, "source_still_present", None))
                 continue
             carries.append(carry)
-        carries = carries[:MAX_RUN_CARRIES]
         if not carries:
-            return {"status": "nothing_to_carry", "message": "", "counts": counts, "items": items}
+            return {
+                "status": "failed" if needs_choice else "nothing_to_carry",
+                "message": PLAYLIST_ADD_UNCONFIRMED.text if needs_choice else "",
+                "counts": counts,
+                "items": items,
+            }
         # A moved file's own old item is never its successor (a case-only rename can still
         # resolve to it until Plex purges it), unless an Undo put the file back at its captured
         # path before Plex purged the item: then that item is the file again.
         stale = {
             carry.membership.rating_key
             for carry in carries
-            if not _same_spelling(Path(carry.source_path), Path(cast(str, carry.successor_path)))
+            if not carry.restored
+            and not _same_spelling(Path(carry.source_path), Path(cast(str, carry.successor_path)))
         }
         successor_keys = {
             path: key
@@ -689,13 +790,37 @@ class PlexPlaylistOperations:
             ).items()
             if key not in stale
         }
+        from beatneat.automation.rename_user_data import verified_restore
+
+        receipts = restore_receipts(
+            self._service.session_factory,
+            [str(carry.successor_path) for carry in carries if carry.restored],
+        )
         machine_identifier = client.status().machine_identifier
+        if self._settlements:
+            blocked.update(
+                self._settlements.blocked(
+                    machine_identifier, client.server_url, include_carries=False
+                )
+            )
         by_playlist: dict[str, list[PlexPlaylistCarry]] = {}
         for carry in carries:
+            if carry.playlist_key in blocked:
+                needs_choice = True
+                counts["waiting_for_plex"] += 1
+                items.append(_item(carry, "waiting_for_plex", None))
+                continue
             by_playlist.setdefault(carry.playlist_key, []).append(carry)
         for playlist_key, members in by_playlist.items():
-            members.sort(key=lambda carry: (carry.membership.position, carry.captured_at))
-            aliases = self._entry_aliases(store, playlist_key)
+            unsettled = pending.get(playlist_key, set())
+            members.sort(
+                key=lambda c: (
+                    c.carry_id not in unsettled and c.carry_id not in interrupted,
+                    c.membership.position,
+                    c.captured_at,
+                )
+            )
+            aliases, stand_ins, additions = self._entry_aliases(store, playlist_key)
             try:
                 entries = client.list_playlist_items(playlist_key)
             except PlexIntegrationError as exc:
@@ -716,17 +841,93 @@ class PlexPlaylistOperations:
                     items.append(_item(carry, "playlist_missing" if gone else "failed", None))
                 continue
             for carry in members:
+                prior = interrupted.get(carry.carry_id) if carry.restored else None
+                if prior and unsettled != {prior.carry_id}:
+                    prior = None
+                if unsettled and unsettled != {carry.carry_id} and prior is None:
+                    # No permission to retry another entry, or no single provable next step.
+                    paused = True
+                    counts["waiting_for_plex"] += 1
+                    items.append(_item(carry, "waiting_for_plex", None))
+                    continue
                 successor_key = successor_keys.get(
                     normalize_path(Path(cast(str, carry.successor_path)))
                 )
                 if successor_key is None:
+                    if unsettled:
+                        paused = True
                     counts["waiting_for_plex"] += 1
                     items.append(_item(carry, "waiting_for_plex", None))
                     if record_missing:
                         self._finish(store, carry, "FAILED", NOT_IN_PLEX_MESSAGE, {})
                     continue
-                membership = _translated(carry.membership, aliases)
-                plan = plan_carry(membership, [_entry(item) for item in entries], successor_key)
+                if carry.restored:
+                    proof = verified_restore(receipts.get(str(carry.successor_path)))
+                    if not proof or (
+                        carry.restored_file is not None and proof != carry.restored_file
+                    ):
+                        if unsettled:
+                            paused = True
+                        self._finish(
+                            store,
+                            carry,
+                            "FAILED" if unsettled else "ABANDONED",
+                            _PLACE_WAIT if unsettled else DUP_RESTORE_PLEX_PLACE.text,
+                            {"reason": "restore_changed"},
+                        )
+                        counts["failed"] += 1
+                        items.append(_item(carry, "failed" if unsettled else "left_out", None))
+                        continue
+                if prior is not None:
+                    try:
+                        entries, stand_in = self._reverse_pending(
+                            client, store, prior, carry, entries, machine_identifier
+                        )
+                    except (PlexIntegrationError, ValueError):
+                        paused = True
+                        if not prior.outcome.get("choice"):
+                            self._finish(
+                                store,
+                                prior,
+                                "FAILED",
+                                DUP_RESTORE_PLEX_PLACE.text,
+                                {"choice": True},
+                            )
+                        counts["waiting_for_plex"] += 1
+                        items.append(_item(carry, "waiting_for_plex", None))
+                        continue
+                    unsettled.remove(prior.carry_id)
+                    if stand_in is not None:
+                        aliases[prior.membership.playlist_item_id] = stand_ins[carry.carry_id] = (
+                            stand_in
+                        )
+                # A retry can start after the replacement was settled but before the return
+                # finished. Bind it to that exact entry, even then.
+                if carry.restored and not carry.replaces and carry.carry_id in stand_ins:
+                    item_id, key = stand_ins[carry.carry_id]
+                    carry = replace(
+                        carry,
+                        replaces=True,
+                        membership=replace(
+                            carry.membership, playlist_item_id=item_id, rating_key=key, guid=None
+                        ),
+                    )
+                membership = _translated(carry.membership, aliases, stand_in=carry.replaces)
+                current = [_entry(item) for item in entries]
+                # An earlier occurrence of this moving song in this same batch is not
+                # evidence that the playlist already held the successor before the move.
+                owned = additions.setdefault((carry.batch_id, carry.source_path), set())
+                plan = (
+                    plan_return(membership, current, successor_key)
+                    if carry.replaces
+                    else plan_carry(
+                        membership,
+                        current,
+                        successor_key,
+                        returning=carry.restored,
+                        added_here=owned,
+                    )
+                )
                 try:
                     entries, outcome = self._execute_plan(
                         client,
@@ -734,34 +935,52 @@ class PlexPlaylistOperations:
                         plan,
                         successor_key,
                         entries,
+                        carry=carry,
+                        store=store,
+                        membership=membership,
                         machine_identifier=machine_identifier,
                     )
                 except (PlexIntegrationError, ValueError) as exc:
-                    self._finish(
-                        store,
-                        carry,
-                        "FAILED",
-                        f"Plex refused the playlist change: {str(exc) or type(exc).__name__}",
-                        {"action": plan.action},
-                    )
+                    paused = True
+                    unsettled.add(carry.carry_id)
+                    choice = isinstance(exc, UnexplainedChange) or bool(carry.outcome.get("place"))
+                    message = DUP_RESTORE_PLEX_PLACE.text if choice else _PLACE_WAIT
+                    if isinstance(exc, _UnconfirmedAdd):
+                        choice = needs_choice = True
+                        message = PLAYLIST_ADD_UNCONFIRMED.text
+                    if not carry.outcome.get("choice") or not isinstance(exc, UnexplainedChange):
+                        self._finish(
+                            store,
+                            carry,
+                            "FAILED",
+                            message,
+                            {"action": plan.action, "choice": choice},
+                        )
                     counts["failed"] += 1
                     items.append(_item(carry, "failed", plan.action))
-                    try:
-                        entries = client.list_playlist_items(playlist_key)
-                    except PlexIntegrationError:
-                        break
                     continue
                 new_entry = outcome.get("new_playlist_item_id")
-                if isinstance(new_entry, int):
-                    aliases[carry.membership.playlist_item_id] = new_entry
-                self._finish(store, carry, "CARRIED", plan.message, outcome)
+                if isinstance(new_entry, int) and outcome["action"] != "already_present":
+                    aliases[membership.playlist_item_id] = (new_entry, successor_key)
+                    if carry.batch_id and outcome["action"] in {"replaced", "inserted", "appended"}:
+                        owned.add(new_entry)
+                if outcome["action"] == "left_out":
+                    self._finish(store, carry, "ABANDONED", plan.message, outcome)
+                    counts["failed"] += 1
+                    items.append(_item(carry, "left_out", plan.action, outcome))
+                    continue
+                message = DUP_RESTORE_PLEX_VERIFIED.text if unsettled else plan.message
+                self._finish(store, carry, "CARRIED", message, outcome)
+                unsettled.discard(carry.carry_id)
                 counts["carried"] += 1
                 items.append(_item(carry, str(outcome["action"]), plan.action, outcome))
+        notice = PLAYLIST_ADD_UNCONFIRMED.text if needs_choice else _PLACE_WAIT
         return {
-            "status": "failed" if counts["failed"] else "carried",
+            "status": "failed" if counts["failed"] or paused or needs_choice else "carried",
             "message": (
                 f"{counts['carried']} playlist entr(y/ies) carried, "
                 f"{counts['waiting_for_plex']} waiting for Plex, {counts['failed']} failed."
+                + (f" {notice}" if paused or needs_choice else "")
             ),
             "counts": counts,
             "items": items,
@@ -785,13 +1004,15 @@ class PlexPlaylistOperations:
                 missing[mapper.to_plex(cast(str, carry.successor_path))] = key
             except PlexIntegrationError:
                 continue
-        if missing:
+        from itertools import batched
+
+        for page in batched(missing, MAX_RUN_CARRIES):
             tracks = client.list_tracks_for_paths(
                 cast(str, settings.plex_library_key),
-                path_titles=dict.fromkeys(missing),
+                path_titles=dict.fromkeys(page),
                 allow_catalog_fallback=False,
             )
-            by_match = {plex_path_match_key(path): key for path, key in missing.items()}
+            by_match = {plex_path_match_key(path): missing[path] for path in page}
             for track in tracks:
                 for path in track.file_paths or (track.file_path,):
                     found = by_match.get(plex_path_match_key(path))
@@ -807,80 +1028,182 @@ class PlexPlaylistOperations:
         successor_key: str,
         entries: tuple[PlexPlaylistItem, ...],
         *,
+        carry: PlexPlaylistCarry,
+        store: PlexPlaylistCarryStore,
+        membership: PlaylistMembership,
         machine_identifier: str,
     ) -> tuple[tuple[PlexPlaylistItem, ...], dict[str, Any]]:
-        if plan.action in {"already_present", "relinked_by_plex"}:
+        place = dict(carry.outcome.get("place") or {})
+        if not place and plan.action in {"already_present", "relinked_by_plex", "left_out"}:
+            if carry.restored and plan.action == "relinked_by_plex":
+                raise UnexplainedChange
             return entries, {
                 "action": plan.action,
                 "new_rating_key": plan.existing_rating_key,
                 "new_playlist_item_id": plan.existing_item_id,
-                "verified": True,
+                "verified": plan.action != "left_out",
             }
-        run = self._service._run_plex_mutation
-        before = {entry.playlist_item_id for entry in entries}
-        run(
-            client.add_playlist_item,
-            playlist_key,
-            successor_key,
-            machine_identifier=machine_identifier,
+        live = _order(entries)
+        if not place:
+            place = {
+                "before": live,
+                "base": live,
+                "wanted": target(live, plan, successor_key),
+                "machine": machine_identifier,
+                "key": successor_key,
+                "remove": plan.remove_item_id,
+                "action": "replaced"
+                if plan.remove_item_id is not None
+                else "appended"
+                if plan.appended
+                else "inserted",
+            }
+        elif place.get("key") != successor_key or place.get("manual") or place.get("returning"):
+            raise UnexplainedChange
+        elif (
+            carry.replaces
+            and place.get("remove")
+            and place["remove"] != membership.playlist_item_id
+        ):
+            # Only an independently journaled move can rebind a missing stand-in.
+            replacement = membership.playlist_item_id, membership.rating_key
+            if replacement not in live or not place.get("base"):
+                raise UnexplainedChange
+            place["base"] = [
+                replacement if i == place["remove"] else (i, k) for i, k in pairs(place["base"])
+            ]
+            place["remove"] = replacement[0]
+        entries = self._drive(client, store, carry, entries, place, machine_identifier)
+        return entries, _verified(place, _order(entries))
+
+    def _drive(
+        self,
+        client: PlexClient,
+        store: PlexPlaylistCarryStore,
+        carry: PlexPlaylistCarry,
+        entries: tuple[PlexPlaylistItem, ...],
+        place: dict[str, Any],
+        machine: str,
+    ) -> tuple[PlexPlaylistItem, ...]:
+        """Recompute the difference after every verified read. Never replay a request blindly."""
+        return self.drive_order(
+            client, carry.playlist_key, entries, place, machine, lambda: _save(store, carry, place)
         )
-        current = client.list_playlist_items(playlist_key)
-        added = [
-            entry
-            for entry in current
-            if entry.rating_key == successor_key and entry.playlist_item_id not in before
-        ]
-        if not added:
-            raise PlexIntegrationError("Plex did not add the successor to the playlist.")
-        new_entry = added[-1].playlist_item_id
-        if plan.anchor_item_id is not None or plan.move_to_top:
-            run(
-                client.move_playlist_item,
-                playlist_key,
-                new_entry,
-                after_item_id=plan.anchor_item_id,
-            )
-        if plan.remove_item_id is not None:
-            run(client.remove_playlist_item, playlist_key, plan.remove_item_id)
-        current = client.list_playlist_items(playlist_key)
-        order = [entry.playlist_item_id for entry in current]
-        position = order.index(new_entry) + 1 if new_entry in order else None
-        if plan.move_to_top:
-            verified = position == 1
-        elif plan.anchor_item_id is not None and plan.anchor_item_id != plan.remove_item_id:
-            verified = (
-                position is not None
-                and position >= 2
-                and order[position - 2] == plan.anchor_item_id
-            )
-        else:
-            verified = position is not None
-        if plan.remove_item_id is not None and plan.remove_item_id in order:
-            verified = False
-        action = {
-            "replace_in_place": "replaced",
-            "insert": "appended" if plan.appended else "inserted",
-        }[plan.action]
-        return current, {
-            "action": action,
-            "new_rating_key": successor_key,
-            "new_playlist_item_id": new_entry,
-            "position": position,
-            "verified": verified,
-        }
 
-    def _entry_aliases(self, store: PlexPlaylistCarryStore, playlist_key: str) -> dict[int, int]:
-        """Old entry id -> the successor's entry id, from carries already finished here.
+    def drive_order(
+        self,
+        client: PlexClient,
+        playlist: str,
+        entries: Items,
+        place: dict[str, Any],
+        machine: str,
+        save: Callable[[], None],
+    ) -> Items:
+        if not machine or place.get("machine") != machine:
+            raise UnexplainedChange
+        order = _order(entries)
+        if place.get("request"):
+            accept(place, order)
+        elif order != pairs(place["base"]):
+            raise UnexplainedChange
+        run = self._service._run_plex_mutation
+        while step := difference(order, pairs(place["wanted"])):
+            if place.get("retry"):
+                raise UnexplainedChange
+            place["retry"] = "request" in place
+            place["request"] = asdict(step)
+            save()
+            if step.action == "add":
 
-        Two neighbouring entries that moved in one batch anchor to each other through this.
-        """
+                def received(rows: Items) -> None:
+                    record_addition(place, _order(rows))
+                    save()
 
-        aliases: dict[int, int] = {}
-        for carry in reversed(store.list_recent(limit=_LIST_LIMIT, states=("CARRIED",))):
-            new_entry = carry.outcome.get("new_playlist_item_id")
-            if carry.playlist_key == playlist_key and isinstance(new_entry, int):
-                aliases[carry.membership.playlist_item_id] = new_entry
-        return aliases
+                try:
+                    entries = append_verified(
+                        client, playlist, machine, order, (step.key,), received, run=run
+                    )
+                    order = _order(entries)
+                except (PlexIntegrationError, ValueError) as exc:
+                    raise _UnconfirmedAdd(PLAYLIST_ADD_UNCONFIRMED.text) from exc
+                continue
+            recorded = RecordedEntries(pairs(place["base"]))
+            if step.action == "move":
+                recorded.move(client, playlist, step.item, step.after, run)
+            else:
+                recorded.remove(client, playlist, step.item, run)
+            entries = client.list_playlist_items(playlist)
+            order = _order(entries)
+            if not accept(place, order):
+                raise PlexIntegrationError(DUP_RESTORE_PLEX_PLACE.text)
+        return entries
+
+    def _reverse_pending(
+        self,
+        client: PlexClient,
+        store: PlexPlaylistCarryStore,
+        prior: PlexPlaylistCarry,
+        restored: PlexPlaylistCarry,
+        entries: tuple[PlexPlaylistItem, ...],
+        machine: str,
+    ) -> tuple[tuple[PlexPlaylistItem, ...], tuple[int, str] | None]:
+        """A verified file Undo supersedes the pending order, even between Add and Move."""
+        place = dict(prior.outcome["place"])
+        if (
+            prior.membership != restored.membership
+            or prior.source_path != restored.successor_path
+            or place.get("machine") != machine
+            or place.get("manual")
+        ):
+            raise UnexplainedChange
+        order = _order(entries)
+        if place.get("request"):
+            accept(place, order)
+        elif order != pairs(place["base"]):
+            raise UnexplainedChange
+        if not place.get("returning") and order == pairs(place["wanted"]):
+            completed = _verified(place, order)
+            self._finish(store, prior, "CARRIED", DUP_RESTORE_PLEX_VERIFIED.text, completed)
+            return entries, (completed["new_playlist_item_id"], completed["new_rating_key"])
+        if not place.get("returning"):
+            # The old entry is still there. Undo only our append, wherever we moved it.
+            place.pop("request", None)
+            place.pop("retry", None)
+            place.update(returning=True, wanted=place["before"])
+        entries = self._drive(client, store, prior, entries, place, machine)
+        self._finish(store, prior, "ABANDONED", DUP_RESTORE_PLEX_VERIFIED.text, {})
+        return entries, None
+
+    def _entry_aliases(
+        self, store: PlexPlaylistCarryStore, playlist_key: str
+    ) -> tuple[
+        dict[int, tuple[int, str]],
+        dict[str, tuple[int, str]],
+        dict[tuple[str | None, str], set[int]],
+    ]:
+        additions: dict[tuple[str | None, str], set[int]] = {}
+        aliases: dict[int, tuple[int, str]] = {}
+        stand_ins: dict[str, tuple[int, str]] = {}
+        for carry in store.replacements(playlist_key):
+            outcome = carry.outcome
+            new_entry, key = outcome.get("new_playlist_item_id"), outcome.get("new_rating_key")
+            if (
+                outcome.get("verified") is True
+                and outcome.get("action") != "already_present"
+                and isinstance(new_entry, int)
+                and isinstance(key, str)
+            ):
+                aliases[carry.membership.playlist_item_id] = (new_entry, key)
+                if (
+                    outcome.get("action") in {"replaced", "appended", "inserted"}
+                    and not carry.restored
+                ):
+                    stand_ins[_return_id(carry)] = (new_entry, key)
+                    if carry.batch_id:
+                        additions.setdefault((carry.batch_id, carry.source_path), set()).add(
+                            new_entry
+                        )
+        return aliases, stand_ins, additions
 
     def _finish(
         self,
@@ -960,6 +1283,7 @@ class PlexPlaylistOperations:
             counts[label] = counts.get(label, 0) + 1
         return {
             "open_count": len(open_carries),
+            "recoveries": self.recovery_rows(),
             "open_counts": counts,
             "open": [{**carry.document(), "label": _open_label(carry)} for carry in open_carries],
             "recent": [carry.document() for carry in recent],
@@ -970,17 +1294,176 @@ class PlexPlaylistOperations:
             ),
         }
 
+    def recovery_rows(self) -> list[dict[str, Any]]:
+        """Rows on the Playlists page, including recent settlements that can be undone."""
+        store = self._store()
+        pending = [c for c in store.open_carries() if c.outcome.get("place")]
+        recent = [
+            c
+            for c in store.list_recent(limit=50, states=["ABANDONED"])
+            if c.outcome.get("undo_order")
+        ]
+        used = {c.carry_id for c in store.carries([_undo_id(c) for c in recent])}
+        rows = [
+            {
+                "carry_id": c.carry_id,
+                "name": c.membership.playlist_title,
+                "position": c.membership.position,
+                "unconfirmed_add": unconfirmed_add(c.outcome["place"]),
+                "choices": ["undo"]
+                if not c.open
+                else ["restore", "leave"]
+                if isinstance(c.outcome["place"].get("before"), list)
+                else ["leave"],
+            }
+            for c in [*pending, *recent]
+            if c.open or _undo_id(c) not in used
+        ]
+        if self._settlements:
+            rows.extend(self._settlements.rows())
+        return rows
+
+    def _settle(
+        self,
+        ids: Sequence[str] | None,
+        settle: str,
+        successors: Mapping[str, str] | None,
+        dismiss: Sequence[str] | None,
+        *,
+        confirm: str | None = None,
+    ) -> dict[str, Any]:
+        """Bind a single choice to the exact journal heads and, for a write, the live order."""
+        problem = DUP_RESTORE_PLEX_PLACE.text
+        if (
+            not ids
+            or len(ids) != 1
+            or successors
+            or dismiss
+            or settle not in {"restore", "leave", "undo"}
+        ):
+            raise ValueError(problem)
+        store = self._store()
+        carry = store.carry(ids[0])
+        if carry is None and self._settlements:
+            return self._settlements.choose(self, ids[0], settle, confirm)
+        if not carry or not (place := carry.outcome.get("place")):
+            raise ValueError(problem)
+        undo = settle == "undo"
+        if undo:
+            if not carry.outcome.get("undo_order") or store.carry(_undo_id(carry)):
+                raise ValueError(problem)
+        elif not carry.open:
+            raise ValueError(problem)
+        linked = store.carry(_return_id(carry))
+        closing = [carry]
+        if linked and linked.open and linked.restored:
+            closing.append(linked)
+        preview: dict[str, Any] = {
+            "settle": settle,
+            "carry_ids": list(ids),
+            "name": carry.membership.playlist_title,
+            "playlist_key": carry.playlist_key,
+            "closing": {c.carry_id: c.event_count for c in closing},
+        }
+        if settle != "leave":
+            _, client, _ = self._service._configured_plex()
+            machine = client.status().machine_identifier
+            if (
+                not machine
+                or place.get("machine") != machine
+                or not any(
+                    item.rating_key == carry.playlist_key and not item.smart
+                    for item in client.list_static_audio_playlists()
+                )
+            ):
+                raise ValueError(problem)
+            entries = client.list_playlist_items(carry.playlist_key)
+            live = _order(entries)
+            if undo and carry.outcome["undo_order"] != _digest(live):
+                raise ValueError(problem)
+            before = pairs(place["backup" if undo else "before"])
+            preview.update(machine=machine, current=live, before=before)
+        token = hashlib.sha256(json.dumps(preview, sort_keys=True).encode()).hexdigest()
+        if confirm is None:
+            return {**preview, "preview_id": token, "confirmation_id": token}
+        if confirm != token:
+            raise ValueError(problem)
+        details: dict[str, Any] = {}
+        message = PLAYLIST_LEAVE.text
+        if settle != "leave":
+            # Undo is its own single-use journal. It has no automatic successor.
+            initial: list[NewPlexPlaylistCarryEvent] = []
+            if undo:
+                carry = replace(carry, carry_id=_undo_id(carry))
+                initial.append(
+                    NewPlexPlaylistCarryEvent(
+                        carry.carry_id,
+                        "CAPTURED",
+                        PLAYLIST_BRING_BACK.text,
+                        carry.source_path,
+                        carry.playlist_key,
+                        details={
+                            "membership": carry.membership.document(),
+                            "operation_kind": "plex.playlists.carry.undo",
+                        },
+                    )
+                )
+                closing = [carry]
+            manual: dict[str, Any] = {
+                "before": before,
+                "wanted": restore_target(before, live),
+                "machine": machine,
+                "manual": True,
+                "base": live,
+                "backup": live,
+            }
+            if place.get("manual") and not undo:
+                # A re-confirmed, interrupted recovery keeps its original Undo copy.
+                saved = dict(place)
+                try:
+                    if saved.get("request"):
+                        accept(saved, live)
+                    if live == pairs(saved["base"]):
+                        saved.pop("retry", None)
+                        saved.pop("request", None)
+                        manual = saved
+                except UnexplainedChange:
+                    pass  # A fresh preview explicitly covered this later edit.
+            store.append_many([*initial, *checkpoint(carry.carry_id, problem, manual)])
+            stored = store.carry(carry.carry_id)
+            if not stored or pairs(stored.outcome["place"]["backup"]) != pairs(manual["backup"]):
+                raise ValueError(problem)
+            try:
+                final = self._drive(client, store, carry, entries, manual, machine)
+            except UnexplainedChange as exc:
+                raise ValueError(problem) from exc
+            if not undo and carry.operation_kind != "plex.playlists.carry.undo":
+                details = {"undo_order": _digest(_order(final))}
+            message = DUP_RESTORE_PLEX_VERIFIED.text
+        store.append_many(
+            [
+                NewPlexPlaylistCarryEvent(
+                    row.carry_id, "ABANDONED", message, details=details if row == carry else None
+                )
+                for row in closing
+            ]
+        )
+        return {"status": "settled", "settle": settle, "carry_ids": list(ids)}
+
     def preview_run(
         self,
         *,
         carry_ids: Sequence[str] | None = None,
         successors: Mapping[str, str] | None = None,
         dismiss: Sequence[str] | None = None,
+        settle: str | None = None,
     ) -> dict[str, Any]:
+        if settle is not None:
+            return self._settle(carry_ids, settle, successors, dismiss)
         store = self._store()
         open_carries = {carry.carry_id: carry for carry in store.open_carries()}
         assignments = self._validated_assignments(open_carries, successors or {})
-        dismissed = sorted(dict.fromkeys(dismiss or ()))
+        dismissed = set(dismiss or ())
         unknown = [carry_id for carry_id in dismissed if carry_id not in open_carries]
         if unknown:
             raise ValueError(f"Not an open playlist carry: {', '.join(unknown[:5])}.")
@@ -990,11 +1473,11 @@ class PlexPlaylistOperations:
         missing = [carry_id for carry_id in selected_ids if carry_id not in open_carries]
         if missing:
             raise ValueError(f"Not an open playlist carry: {', '.join(missing[:5])}.")
-        if len(selected_ids) > MAX_RUN_CARRIES:
-            raise ValueError(f"One run carries at most {MAX_RUN_CARRIES} entries.")
         plan: list[dict[str, Any]] = []
         for carry_id in selected_ids:
             carry = open_carries[carry_id]
+            if carry_id in dismissed and carry.outcome.get("place"):
+                raise ValueError(DUP_RESTORE_PLEX_PLACE.text)
             if carry_id in dismissed:
                 action = "dismiss"
                 successor = carry.successor_path
@@ -1011,6 +1494,7 @@ class PlexPlaylistOperations:
                     "source_path": carry.source_path,
                     "successor_path": successor,
                     "state": carry.state,
+                    "event_count": carry.event_count,
                 }
             )
         authority = {"plan": plan}
@@ -1024,11 +1508,7 @@ class PlexPlaylistOperations:
             "carry_count": sum(item["action"] == "carry" for item in plan),
             "dismiss_count": sum(item["action"] == "dismiss" for item in plan),
             "needs_successor_count": sum(item["action"] == "needs_successor" for item in plan),
-            "effects": (
-                "Adds each successor's Plex item to its playlist after the entry's nearest "
-                "surviving neighbour and removes a stale entry of the moved file. Never adds an "
-                "item a playlist already holds; smart playlists and media files are not changed."
-            ),
+            "effects": PLAYLIST_TRANSFER.text,
         }
 
     def execute_run(
@@ -1038,7 +1518,13 @@ class PlexPlaylistOperations:
         carry_ids: Sequence[str] | None = None,
         successors: Mapping[str, str] | None = None,
         dismiss: Sequence[str] | None = None,
+        settle: str | None = None,
     ) -> dict[str, Any]:
+        if settle is not None:
+            with playlist_writer(
+                self._service, "plex.playlists.carry.execute", "Playlist recovery"
+            ):
+                return self._settle(carry_ids, settle, successors, dismiss, confirm=confirmation_id)
         preview = self.preview_run(carry_ids=carry_ids, successors=successors, dismiss=dismiss)
         if confirmation_id != preview["confirmation_id"]:
             raise ValueError("The open playlist carries changed since the preview; preview again.")
@@ -1083,8 +1569,6 @@ class PlexPlaylistOperations:
     def _validated_assignments(
         self, open_carries: Mapping[str, PlexPlaylistCarry], successors: Mapping[str, str]
     ) -> dict[str, str]:
-        if len(successors) > MAX_SUCCESSOR_ASSIGNMENTS:
-            raise ValueError(f"Name at most {MAX_SUCCESSOR_ASSIGNMENTS} successors at once.")
         by_source: dict[str, list[str]] = {}
         for carry in open_carries.values():
             by_source.setdefault(normalize_path(Path(carry.source_path)), []).append(carry.carry_id)
@@ -1122,11 +1606,110 @@ def inactive_scope() -> Scope:
 def _source_still_present(carry: PlexPlaylistCarry) -> bool:
     """The moved file is still at its path (not moved yet, or the move failed)."""
 
+    if carry.restored:
+        return False  # its source is the kept copy, which stays
     source = Path(carry.source_path)
     successor = carry.successor_path
     if successor is not None and normalize_path(Path(successor)) == normalize_path(source):
         return False  # a case-only rename: both spellings name one file on Windows
     return source.exists()
+
+
+def _verified(place: dict[str, Any], order: Order) -> dict[str, Any]:
+    return {
+        "action": place["action"],
+        "new_rating_key": place["key"],
+        "new_playlist_item_id": place["added"],
+        "position": order.index((place["added"], place["key"])) + 1,
+        "place": {"after": _digest(order)},
+        "verified": True,
+    }
+
+
+def _save(store: PlexPlaylistCarryStore, carry: PlexPlaylistCarry, place: dict[str, Any]) -> None:
+    message = PLAYLIST_ADD_UNCONFIRMED.text if unconfirmed_add(place) else _PLACE_WAIT
+    events = checkpoint(carry.carry_id, message, place)
+    if len(events) == 1:
+        store.append(events[0])
+    else:
+        store.append_many(events)
+
+
+def _undo_id(carry: PlexPlaylistCarry) -> str:
+    return hashlib.sha256(f"playlist-undo:{carry.carry_id}".encode()).hexdigest()[:32]
+
+
+def _return_id(carry: PlexPlaylistCarry) -> str:
+    """The id of the carry that gives this carry's place back: one for each removal's place."""
+
+    return hashlib.sha256(f"returned:{carry.carry_id}".encode()).hexdigest()[:32]
+
+
+def _return_events(
+    carry: PlexPlaylistCarry,
+    path: Path,
+    return_id: str,
+    run_id: str,
+    proof: dict[str, Any] | None = None,
+) -> list[NewPlexPlaylistCarryEvent]:
+    """The new entry of a restored song at ``path`` for the place that ``carry`` recorded."""
+
+    if carry.state == "ABANDONED":
+        return []  # the song did not leave then, or somebody dismissed it
+    events: list[NewPlexPlaylistCarryEvent] = []
+    membership = carry.membership.document()
+    new_entry = carry.outcome.get("new_playlist_item_id")
+    replaces = (
+        carry.state == "CARRIED"
+        and carry.outcome.get("action") in {"replaced", "inserted", "appended"}
+        and isinstance(new_entry, int)
+    )
+    if replaces:
+        membership |= {
+            "playlist_item_id": new_entry,
+            "rating_key": str(carry.outcome.get("new_rating_key") or ""),
+            "guid": None,
+        }
+    # A file restore cannot prove what Plex did with an interrupted replacement.
+    if carry.open and not carry.outcome.get("place"):
+        events.append(
+            NewPlexPlaylistCarryEvent(
+                carry_id=carry.carry_id,
+                event_type="ABANDONED",
+                message="The song was restored; it takes its own place again.",
+            )
+        )
+    title = carry.membership.playlist_title
+    events.append(
+        NewPlexPlaylistCarryEvent(
+            carry_id=return_id,
+            event_type="CAPTURED",
+            source_path=str(carry.successor_path if replaces else path),
+            playlist_key=carry.playlist_key,
+            successor_path=str(path),
+            message=f'The restored song takes its place in "{title}" again.',
+            details={
+                "membership": membership,
+                "operation_kind": "library.recovery.restore",
+                "batch_id": run_id,
+                "restored": True,
+                "restored_file": proof,
+                "replaces": replaces,
+            },
+        )
+    )
+    return events
+
+
+def _order(entries: Sequence[PlexPlaylistItem]) -> list[tuple[int, str]]:
+    order = [(entry.playlist_item_id, entry.rating_key) for entry in entries]
+    if len({item for item, _ in order}) != len(order):
+        raise PlexIntegrationError(DUP_RESTORE_PLEX_PLACE.text)
+    return order
+
+
+def _digest(order: Sequence[tuple[int, str]]) -> str:
+    return hashlib.sha256(json.dumps(order, separators=(",", ":")).encode()).hexdigest()
 
 
 def _entry(item: PlexPlaylistItem) -> PlaylistEntry:
@@ -1138,18 +1721,39 @@ def _entry(item: PlexPlaylistItem) -> PlaylistEntry:
     )
 
 
-def _translated(membership: PlaylistMembership, aliases: Mapping[int, int]) -> PlaylistMembership:
+def _translated(
+    membership: PlaylistMembership,
+    aliases: Mapping[int, tuple[int, str]],
+    *,
+    stand_in: bool = False,
+) -> PlaylistMembership:
     if not aliases:
         return membership
+
+    def now(item: int) -> int:
+        # An entry can have changed hands more than once: the kept copy's, then the song's again.
+        seen = {item}
+        while item in aliases and (after := aliases[item][0]) not in seen:
+            seen.add(after)
+            item = after
+        return item
+
+    item = membership.playlist_item_id
+    rating_key = membership.rating_key
+    if stand_in:
+        seen = {item}
+        while item in aliases and aliases[item][0] not in seen:
+            item, rating_key = aliases[item]
+            seen.add(item)
     return PlaylistMembership(
         playlist_key=membership.playlist_key,
         playlist_title=membership.playlist_title,
-        playlist_item_id=membership.playlist_item_id,
+        playlist_item_id=item,
         position=membership.position,
-        rating_key=membership.rating_key,
+        rating_key=rating_key,
         guid=membership.guid,
-        before_item_ids=tuple(aliases.get(item, item) for item in membership.before_item_ids),
-        after_item_ids=tuple(aliases.get(item, item) for item in membership.after_item_ids),
+        before_item_ids=tuple(now(item) for item in membership.before_item_ids),
+        after_item_ids=tuple(now(item) for item in membership.after_item_ids),
     )
 
 

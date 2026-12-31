@@ -44,6 +44,7 @@ from beatneat.automation.isolated_writes import (
     no_move_scope,
 )
 from beatneat.config import UserSettings
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel, ReviewDecisionModel
 from beatneat.db.repositories import RootRecord, RootRepository, normalize_path
 from beatneat.domain.duplicate_albums import AlbumTrack, album_unit_key, whole_album_units
@@ -59,6 +60,7 @@ from beatneat.domain.loudness import (
     valid_tag,
 )
 from beatneat.domain.placeholder_tags import album_folder
+from beatneat.filesystem.discovery import scanned_entries
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -182,25 +184,32 @@ def _membership(group: Sequence[InventoryRecordModel]) -> str:
     return _digest(sorted(row.normalized_path for row in group))
 
 
-def _directory_media(folder: Path) -> frozenset[str]:
-    """Snapshot the album directory and direct disc subfolders, refusing indirect paths."""
-    paths: set[str] = set()
+def _directory_files(folder: Path, *, hidden_folders: bool) -> dict[str, Path]:
+    """The files of the album folder and its direct disc subfolders that a scan counts.
 
-    def add(path: Path) -> None:
-        if is_library_media_path(path):
-            paths.add(normalize_path(path))
-            if len(paths) > MAX_PATHS:
-                raise ValueError(f"Album checks allow up to {MAX_PATHS} files.")
+    What the scan leaves out (a linked file, a folder named like a song) can never get into the
+    Library, so it must not hold an album. Writing a file still refuses a path through a link or
+    a junction (``checked_source_status``)."""
+    found: dict[str, Path] = {}
+    discs: list[Path] = []
 
-    for child in folder.iterdir():
-        add(child)
-        if _album_directory(child / "track") == folder:
-            if child.is_symlink() or child.is_junction():
-                raise ValueError("An indirect disc folder cannot be part of an album write.")
-            if child.is_dir():
-                for path in child.iterdir():
-                    add(path)
-    return frozenset(paths)
+    def read(directory: Path, *, top: bool) -> None:
+        for path, is_folder in scanned_entries(directory, include_hidden_folders=hidden_folders):
+            if not is_folder:
+                found[normalize_path(path)] = path
+                if len(found) > MAX_PATHS:
+                    raise ValueError(f"Album checks allow up to {MAX_PATHS} files.")
+            elif top and _album_directory(path / "track") == folder:
+                discs.append(path)
+
+    read(folder, top=True)
+    for disc in discs:
+        read(disc, top=False)
+    return found
+
+
+def _directory_media(folder: Path, *, hidden_folders: bool) -> frozenset[str]:
+    return frozenset(_directory_files(folder, hidden_folders=hidden_folders))
 
 
 def _complete_album(group: Sequence[InventoryRecordModel]) -> bool:
@@ -319,7 +328,9 @@ class LoudnessOperations:
         folder_paths: dict[str, frozenset[str]] = {}
         with self._service.session_factory() as session:
             if paths is None:
-                rows = list(session.scalars(current.offset(offset).limit(limit + 1)))
+                # 0.9.10: your library (``db/inventory_scope``).
+                library = current.where(*library_files(session))
+                rows = list(session.scalars(library.offset(offset).limit(limit + 1)))
                 next_offset = offset + limit if len(rows) > limit else None
                 rows = rows[:limit]
             else:
@@ -502,7 +513,10 @@ class LoudnessOperations:
                 )
             else:
                 try:
-                    live = _directory_media(_album_directory(group[0].path))
+                    live = _directory_media(
+                        _album_directory(group[0].path),
+                        hidden_folders=settings.scan_hidden_folders,
+                    )
                 except (OSError, ValueError):
                     reason = "The album folder could not be checked."
                 else:
@@ -785,7 +799,11 @@ class LoudnessOperations:
                 expected = unit[0].album_directory
                 if (
                     expected is not None
-                    and _directory_media(_album_directory(unit[0].path)) != expected
+                    and _directory_media(
+                        _album_directory(unit[0].path),
+                        hidden_folders=settings.scan_hidden_folders,
+                    )
+                    != expected
                 ):
                     raise ValueError("The album folder changed after confirmation.")
                 result = writer.write(

@@ -1283,11 +1283,11 @@ def _earlier_missing_words(names: Sequence[str]) -> str:
     if len(names) == 1:
         return (
             f" {names[0]} is missing: an earlier catch-up stopped while replacing it. Undo of "
-            "that catch-up in History puts it, and the other playlists it changed, back."
+            "that catch-up in Activity puts it, and the other playlists it changed, back."
         )
     return (
         f" {_names(names)} are missing: an earlier catch-up stopped while replacing them. Undo of "
-        "that catch-up in History puts them, and the other playlists it changed, back."
+        "that catch-up in Activity puts them, and the other playlists it changed, back."
     )
 
 
@@ -1371,6 +1371,15 @@ def caught_up_words(changed: int, *, unsettled: int = 0) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class CatchUpStep:
+    """0.9.10: one change of a playlist: when, and its size and SHA-256 before and after."""
+
+    at: datetime
+    before: tuple[int, str]
+    after: tuple[int, str]
+
+
+@dataclass(frozen=True, slots=True)
 class CatchUpState:
     """0.8.64 (review fix): what a catch-up's receipt says now, for Activity.
 
@@ -1395,6 +1404,9 @@ class CatchUpState:
     left_missing: tuple[str, ...] = ()
     kodi: bool = False
     waiting: bool = False
+    # 0.9.10: the playlist as another program saved it, before an Undo changed its own lines there
+    # (``application/playlist_versions``): that playlist.
+    kept: str = ""
 
     @property
     def undoable(self) -> bool:
@@ -1659,6 +1671,7 @@ def _receipt_state(receipt: Path, operation_id: str) -> CatchUpState | None:
             place = _replacing_place(item)
             if place == "published":
                 replaced += 1
+                to_undo += item.get("kept") is True
             elif place == "unsettled":
                 if (
                     operation_id not in _RUNNING
@@ -1684,7 +1697,43 @@ def _receipt_state(receipt: Path, operation_id: str) -> CatchUpState | None:
             isinstance(item, dict) and isinstance(item.get("edit"), dict) and "kodi" in item["edit"]
             for item in document["playlists"]
         ),
+        kept=_kept_playlist(document),
     )
+
+
+def _kept_playlist(document: Mapping[str, Any]) -> str:
+    """0.9.10: the playlist that a receipt of ``application/playlist_versions`` keeps ("": another
+    receipt)."""
+
+    for item in document["playlists"]:
+        if isinstance(item, dict) and item.get("kept") is True:
+            with contextlib.suppress(KeyError, TypeError):
+                return str(item["edit"]["original"]["identity"]["path"])
+    return ""
+
+
+def catch_up_steps(session_factory: SessionFactory, playlist: Path) -> list[CatchUpStep]:
+    """0.9.10: what catch-ups, playlist repairs and their Undos made of one playlist, by their
+    receipts, each at the time of its receipt."""
+
+    steps: list[CatchUpStep] = []
+    for place in _kept_places(session_factory).values():
+        receipt = platform_paths.managed_path(Path(place))
+        with contextlib.suppress(OSError, KeyError, TypeError, ValueError):
+            document = json.loads(receipt.read_text(encoding="utf-8"))
+            at = datetime.fromtimestamp(receipt.stat().st_mtime, UTC).replace(tzinfo=None)
+            for item in document["playlists"]:
+                edit = PlaylistEdit.from_document(item["edit"])
+                if _key(edit.path) != _key(playlist) or item.get("state") == "rolled_back":
+                    continue
+                identity = edit.original.identity
+                before = identity.size_bytes, identity.sha256_hex
+                after = edit.updated_size, edit.updated_sha256
+                undone = document.get("undone_at") is not None
+                steps.append(CatchUpStep(at, before, after))
+                if undone:
+                    steps.append(CatchUpStep(at, after, before))
+    return steps
 
 
 def _left_missing(item: Mapping[str, Any], operation_id: str) -> str | None:
@@ -1701,6 +1750,13 @@ def _left_missing(item: Mapping[str, Any], operation_id: str) -> str | None:
     return member.name
 
 
+def _kept_and_written(item: Mapping[str, Any]) -> bool:
+    """0.9.10: a version kept before an Undo that wrote its last journal entry, while the program
+    ended before it closed this receipt: the playlist is exactly the file which that Undo made."""
+
+    return item.get("kept") is True and _replacing_place(item) == "published"
+
+
 def _replacing_place(item: Mapping[str, Any]) -> str:
     """Where a playlist the receipt still names "replacing" is, by its file's ID, size and time
     (never by reading it): "published" (the staged object), "original" (the original, or the
@@ -1715,7 +1771,7 @@ def _replacing_place(item: Mapping[str, Any]) -> str:
         )
 
     try:
-        swap = item["swap"]
+        swap = item.get("swap") or item["objects"]
         path = Path(str(item["edit"]["original"]["identity"]["path"]))
         staged = key(swap["staged"])
         originals = {key(swap["before"]), key(swap["rollback"])}
@@ -1927,7 +1983,7 @@ def _member(item: object, operation_id: str) -> _Member:
         edit,
         backup,
         places,
-        item.get("state") == "replacing",
+        item.get("state") == "replacing" and not _kept_and_written(item),
         forward,
         state,
         attempt,
@@ -2168,6 +2224,7 @@ def _undo_catch_up(
     document = _read_receipt(recovery, operation_id)
     history_id = undo_id(operation_id)
     members = [_member(item, operation_id) for item in document["playlists"]]
+    kept = _kept_playlist(document)
     paths = tuple(member.edit.path for member in members)
     guard_file_paths(session_factory, paths)
     kodi_playlist_recovery.guard_playlist_paths(session_factory, paths)
@@ -2181,7 +2238,8 @@ def _undo_catch_up(
     if changed_since or missing_copies:
         reasons = []
         if changed_since:
-            reasons.append(f"{_names(changed_since)} changed since the catch-up")
+            since = "that Undo" if kept else "the catch-up"
+            reasons.append(f"{_names(changed_since)} changed since {since}")
         if missing_copies:
             reasons.append(f"the earlier copy of {_names(missing_copies)} is missing or changed")
         raise ValueError(f"Not undone: {'; '.join(reasons)}. Nothing was changed.")
@@ -2411,15 +2469,18 @@ def _undo_catch_up(
     count = len(restored)
     were = "it was" if count == 1 else "they were"
     message = (
-        f"Put back {count:,} playlist{'' if count == 1 else 's'} as {were} before the catch-up, "
-        "from the verified copies."
+        f"Put back {count:,} playlist{'' if count == 1 else 's'} as {were} before the "
+        f"{'Undo' if kept else 'catch-up'}, from the verified copies."
     )
     if unconfirmed:
         message += f" {_undo_words(unconfirmed, recovery)}"
     message += _left_stage_words(left)
     # A finished Undo never reports a lease error (History may refuse it after a takeover).
     if not _finish_history(
-        lambda: _record_undo(session_factory, history_id, message, failed=False), lost
+        lambda: _record_undo(
+            session_factory, history_id, message, failed=False, title=_undo_title(kept)
+        ),
+        lost,
     ):
         lost = True  # T1014f: History's line was refused by the writer lease
     # They name those old places on purpose now: they are not listed for them again (after a
@@ -2499,13 +2560,24 @@ def _stopped_undo(
     raise ValueError(message)
 
 
+def _undo_title(kept: str) -> str:
+    from beatneat.application.playlist_versions import KEPT_UNDO_TITLE
+
+    return KEPT_UNDO_TITLE if kept else CATCH_UP_UNDO_TITLE
+
+
 def _names(names: Sequence[str]) -> str:
     shown = ", ".join(names[:3])
     return shown + (f" and {len(names) - 3:,} more" if len(names) > 3 else "")
 
 
 def _record_undo(
-    session_factory: SessionFactory, operation_id: str, message: str, *, failed: bool
+    session_factory: SessionFactory,
+    operation_id: str,
+    message: str,
+    *,
+    failed: bool,
+    title: str = CATCH_UP_UNDO_TITLE,
 ) -> None:
     from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 
@@ -2513,14 +2585,14 @@ def _record_undo(
     store.append(
         operation_kind="tool_run",
         event_type="STARTED",
-        source_path=CATCH_UP_UNDO_TITLE,
+        source_path=title,
         message="Putting back playlists from a catch-up's verified copies.",
         operation_id=operation_id,
     )
     store.append(
         operation_kind="tool_run",
         event_type="FAILED" if failed else "COMPLETED",
-        source_path=CATCH_UP_UNDO_TITLE,
+        source_path=title,
         message=message,
         operation_id=operation_id,
     )

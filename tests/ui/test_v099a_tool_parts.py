@@ -269,7 +269,7 @@ def test_the_running_line_and_the_card_say_how_it_goes(qtbot: Any) -> None:
     card.log_toggled.connect(shown.append)
     card.set_log(True)
     card.log_button.click()
-    assert shown == [True] and card.log_button.text() == "Hide each step"
+    assert shown == [True] and card.log_button.text() == "Hide the steps"
     card.set_log(False)
     assert shown == [True, False]
     card.show_outcome("")

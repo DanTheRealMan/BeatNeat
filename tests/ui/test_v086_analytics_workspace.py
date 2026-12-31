@@ -201,6 +201,34 @@ def test_the_filters_scope_the_figures_and_their_drill_downs(
     assert not workspace.clear_filters_button.isVisibleTo(workspace)
 
 
+def test_duplicate_tiles_disclose_missing_fingerprints(window: MainWindow) -> None:
+    from dataclasses import replace
+
+    window.navigation.setCurrentRow(Workspace.ANALYTICS)
+    workspace = window.analytics_workspace
+    workspace.show_tab("health")
+    page = workspace.page("health")
+    report = page._result
+    prints = next(item for item in report.metrics if item.metric == "fingerprints")
+    copies = next(item for item in report.metrics if item.metric == "duplicate_kpis")
+    zero = replace(copies, rows=tuple(replace(r, values=(0,)) for r in copies.rows))
+    for checked in (0, 1, 4):
+        rows = (
+            replace(prints.rows[0], key="ready", values=(checked,)),
+            replace(prints.rows[0], key="not_started", values=(4 - checked,)),
+        )
+        page.show_result(replace(report, metrics=(zero, replace(prints, rows=rows))))
+        for tile in page.stat_rows["duplicate_kpis"].tiles:
+            if checked < 4:
+                assert f"{checked} of 4" in tile.detail.text()
+                assert "fingerprint" in tile.detail.text()
+            else:
+                assert "of 4" not in tile.detail.text()
+            if not checked:
+                assert "0" not in tile.value.text()
+    assert zero.rows[1].values == (0,)
+
+
 def test_change_tiles_and_charts_open_history_and_duplicates(window: MainWindow) -> None:
     window.navigation.setCurrentRow(Workspace.ANALYTICS)
     workspace = window.analytics_workspace
@@ -384,8 +412,8 @@ def test_home_shows_the_snapshots_health_and_opens_analytics_and_library(
     assert len(panel.changes_chart.result.rows) == 8
     assert "No changes were applied" in panel.changes_chart.result.note
     # 0.8.59: the snapshot's time sits on Library quality's Needs you heading.
-    assert panel.snapshot_label.text().startswith("Snapshot ")
-    assert "statistics snapshot of" in panel.snapshot_label.toolTip()
+    assert panel.snapshot_label.text().startswith("Statistics from ")
+    assert "from the statistics saved " in panel.snapshot_label.toolTip()
     assert not panel.note.isVisibleTo(panel)
     panel.table_button.click()
     assert panel.showing_table() and panel.table.rowCount() >= 3 + 8

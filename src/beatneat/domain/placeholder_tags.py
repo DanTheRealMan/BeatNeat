@@ -38,6 +38,7 @@ from functools import lru_cache
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Final, Literal
 
+from beatneat.domain.name_lists import split_names
 from beatneat.domain.naming_parts import names_a_year
 from beatneat.domain.plex_album_duplicates import unify_punctuation
 from beatneat.domain.various_artists import is_various_artists_name
@@ -112,12 +113,12 @@ def _container_names(names: tuple[str, ...]) -> frozenset[str]:
 
 
 def library_containers(value: str | Iterable[str] | None) -> tuple[str, ...]:
-    """The container folder names of ``library_container_folders`` (comma- or
-    semicolon-separated text, or names); ``None`` gives the generic defaults."""
+    """The container folder names of ``library_container_folders`` (its text, see
+    ``name_lists``, or names); ``None`` gives the generic defaults."""
 
     if value is None:
         return DEFAULT_LIBRARY_CONTAINER_FOLDERS
-    parts = value.replace(";", ",").split(",") if isinstance(value, str) else value
+    parts = split_names(value) if isinstance(value, str) else value
     return tuple(name for name in (" ".join(str(part).split()) for part in parts) if name)
 
 

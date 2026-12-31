@@ -36,6 +36,245 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.10 (2026-12-31)
+
+You can work through a library of 300,000 songs. Long jobs show progress and estimate the time
+left once the pace settles. One **Undo** in Activity covers the whole Apply.
+
+Everyday notices are silent. Choose **Settings > Appearance > Notifications > Sounds > Off**
+to silence alerts too. Messages stay visible and music keeps playing.
+
+- **[Genre explorer](docs/user-guide/genre-explorer.md)** opens only the tracks you click in
+  the tree or table, even after a selection in another view. Ctrl+click (Cmd+click on Mac)
+  adds or removes a selection. The button counts the tracks that open. An Analytics filter
+  clears the selection.
+- **Review** keeps earlier changes under **Applied** after an update, including plugin
+  suggestions. Editing tags, renaming a file or adding a cover in BeatNeat keeps the song
+  there. If a scan finds a change made outside BeatNeat, the earlier change stays in Activity.
+  Editing another tag, undoing a later Apply or restoring the removed file no longer brings
+  the old change back to **Applied**.
+- Once you confirm that you want to close BeatNeat, waiting Review changes and saved covers
+  cannot start writing while background work pauses, even if a cover search just finished.
+  If you cancel closing, the queue keeps working.
+- Full Auto respects your choice to keep a file name. A different recording at the same path
+  no longer inherits that choice or the Applied label. Earlier tool writes and their Undo no
+  longer hold back the whole album.
+- In Review, take back **Keep as is** directly from **Kept**. After Undo, the queue still
+  shows the suggested changes and confidence alongside the song's state.
+- Home stops counting an earlier write when a scan finds that another program changed
+  or restored the song. Activity keeps the history. Open **Repair files** directly from
+  **Unreadable files** to check a damaged song.
+
+### New pages
+
+- **Cover tools.** Write a cover keeps the songs selected in Library. Album song lines follow
+  writes and Undo, and Read cover facts opens the matching albums. Folder artwork keeps Move
+  in sight and shows both paths before and after a move.
+- **[Repair files](docs/user-guide/tools.md#repair-files)** replaces four tools. Check for cut-off
+  MP3 endings, wrong playing times and faulty FLAC or MP4 files. Tick the repairs and confirm once.
+  If a FLAC may have lost sound, listen to it before deciding.
+- **[Integrity check](docs/user-guide/tools.md#integrity-check)** can check files again and open
+  Repair files with the affected songs. **Trim** previews every cut you picked.
+- **Mood** shows songs in a list or on a map from calm to intense. Fill empty mood tags together.
+  **Audio leveling** and **BPM and key** keep settings beside the results.
+- **[Format conversion](docs/user-guide/review-and-apply.md#format-conversion)** shows what each
+  file would lose. It checks the source and destination first and skips matching songs by default.
+  It checks each speaker in the result. Lossy conversion can still lose detail. Try a few copies
+  and listen before replacing originals.
+- **Fingerprint look-alikes**, **Compare with backup copies** and **Files that changed by
+  themselves** show what they checked and what they couldn't read.
+- **Duplicates** explains each choice side by side. Expand **Show every step** to see which
+  difference decided it. Your pick stays selected.
+- **Review** puts warnings beside the score and proposed changes. You can choose a cover even
+  if the tags already match. Undoing a decision brings the song back to the list.
+  After you undo an applied change, **Undone** appears beside the score.
+- **Playlists** lets you rearrange long lists and save a PLS or XSPF order as M3U8. Check missing
+  songs before you copy a list.
+
+### Any size of library
+
+- Select across pages in Library. Open the whole selection in a tool, edit tags together or drop
+  the songs onto **Write a cover**. Long checks show what they're doing, even while counting.
+- After **Select all** and a tool write, **Back** keeps your choices across Library pages.
+  Songs you unchecked and new arrivals stay unchecked.
+- After **Select all**, unticking one song keeps the others selected, even on later pages.
+  The boxes on album covers work the same way. Use Shift to tick or untick a range.
+- **Select all** shows how many songs it has read. **Identify** counts files in the background.
+  The window responds more quickly while **Duplicates** compares copies, **Artist names**
+  checks spellings and **Identify** counts songs in large libraries. Cancelling Identify
+  can still pause the window briefly.
+- **Changed files**, **Trim** and **Integrity check** count songs still to check separately
+  from songs unavailable at the last scan.
+- **Artist names** shows how many files needed changes at the last check. Check again
+  after making changes or using Undo to see how many still need work.
+- **Apply** checks the whole selection, asks once and writes in parts. Pause between songs or
+  cancel and leave the rest approved. You can raise the recovery limit for this run alone if
+  the drive has room.
+- **[Full Auto](docs/user-guide/full-auto.md#what-full-auto-needs)** respects your backup choice.
+  Check the space estimate before you start. Afterwards, see which songs changed, which stayed
+  put and which album folders need attention. Conversions have a separate Undo.
+- An album too large for one safe rename stays together. To move it in parts, select smaller
+  groups in Library and use **Rename**.
+
+### Sync to Plex
+
+- **[Sync to Plex](docs/user-guide/tools.md#sync-to-plex)** tests the connection and compares
+  the whole selection in parts. See what differs and why some songs couldn't be compared.
+- Only split album merges start unticked. Check your choices and confirm once. Sync has no Undo.
+  BeatNeat skips artist refreshes and warns if Plex changes an unticked field.
+- A folder scan can check a song whose turn comes later. Sync keeps its choices for that
+  turn. If the list keeps changing, Sync tries twice more and tells you what it skipped.
+  An unticked date that still differs is listed as **Skipped**, even after a folder scan.
+- The question, progress and results count songs. A new comparison clears the search.
+- If Plex goes quiet, the progress line shows how long BeatNeat has waited. If an update
+  stops early and changes may have reached Plex, Activity marks it **No Undo**.
+- Cancel lets the current request finish. Songs that already matched are listed separately
+  from songs sent to Plex. Compare again to check the result. Plex playlists
+  link to repeated songs and offer Undo after you remove repeats.
+- Compare and confirm again if the file, its tags or its Plex entry changes. The same
+  applies if the song moves to another album. A cover goes only to the album you confirmed.
+  After a pause, Continue remembers what was sent. If Plex didn't confirm a change,
+  compare again. Only verified matches count.
+- When a new artist or title makes Plex split an album, Sync checks that every song is back
+  together, even after a stop. The result names any song whose album Plex could not confirm.
+  A song that Plex lists only after you compared
+  is updated, but joins no other album until you compare again.
+
+### Undo and safety
+
+- **Kodi Clean** shows possible new names and waits for you to scan in Kodi and check again
+  before you risk losing ratings or plays.
+- **Media servers** separates connection checks from refresh replies and names the devices
+  waiting for their own preview.
+
+- **[Activity](docs/user-guide/activity-undo-and-recovery.md#activity)** finds songs by their old
+  or new names. One Undo covers the tags, moves and approved covers in an Apply or Full Auto run.
+  With database history, BeatNeat keeps the copies it needs when tags alone can't restore the file.
+- If **Navidrome** scanned your latest Review edit and BeatNeat moved the song, choose
+  **Undo** in Review or on the tag change in Activity. BeatNeat checks the backups and
+  restores the old name, folder and tags together. Check Activity if a newer change blocks Undo.
+- **Continue Apply** checks for a saved cover even when the tags were written. Check Activity
+  for covers still due. Undo restores independent parts and lists any files to check before
+  you retry. Full Auto counts each song once, after all its changes have been undone.
+- If BeatNeat closed while moving an album and its folder picture, restart it and check
+  Activity. A temporary copy no longer blocks Undo. Choose **Undo** again if needed.
+- Backups shows the space used by old tags separately. Verified Undo releases those tags.
+  The Recycle Bin cannot take them. Preview permanent cleanup carefully before giving up Undo.
+- **Playlists.** If you edited an M3U or M3U8 playlist after BeatNeat switched entries to
+  the copy you kept, Undo restores the song and leaves the playlist alone. Those entries
+  still play the kept copy. Check the named songs in your playlist editor.
+- When Undo moves a file back or restores the original after conversion, even entries you
+  added follow it. Before updating an edited playlist, BeatNeat saves a copy you can restore
+  from Activity. If Undo puts a removed song beside a former neighbor, check its place.
+- You can undo a restore and send the songs back to the recovery folder. **Use this file from
+  now on** also has Undo for new decisions. Earlier decisions have no Undo.
+- After restoring duplicates, BeatNeat checks the recording before returning saved stars, plays
+  and playlist places in Plex. It checks the exact path, keeps each entry's tags and counts
+  shared plays once. Undo of a new playlist keeps songs you added. An interrupted
+  playlist change can no longer claim your copy of the same song. Open **Playlists**
+  to keep the current list or restore a saved copy if available. Restoring replaces later
+  edits. You can undo the restore while the restored list is unchanged.
+- When a new check finds the same audio, BeatNeat keeps the song's confirmed identity.
+  Undoing a genre repair also brings back the approval that the repair cleared.
+- Switching off lookups stops new requests even during a job. BeatNeat keeps earlier results.
+  It filters paths and email addresses from lookup text and AI reports. Check unusual tags
+  before sharing them. The assistant asks again if its address changes.
+
+### First start
+
+- Setup suggests a recovery folder for Undo and offers a shorter tour. After scanning, start
+  identification from Home. A missing drive is shown separately from an empty folder.
+- Look for **Recovery folder** in Backups and recovery. It holds the copies used for Undo.
+- On upgrade, let BeatNeat make and verify its database backup. An interrupted update continues
+  at the next start. Some checks ask you to **Check again** once.
+- BeatNeat is available in English. German, French and Spanish are still drafts.
+
+### Fixes
+
+- Review keeps your edits, evidence note and chosen alternative when the same proposal
+  reloads. You can approve, keep or correct an alternative with the mouse or keyboard.
+  If the songs, proposals, choice or edits change while a click waits, Review cancels
+  the click and asks you to select the songs again.
+- Activity names the copy you confirmed in Fingerprint look-alikes and shows where verified
+  Plex plays went. Duplicates counts hidden groups in the list you selected.
+- After Undo, Albums shows **No cover** when all pictures are gone. Home leaves fully undone
+  conversions out of **Written**. Review updates **Kept** and shows **Undone** on the card.
+- Tall Review cards scroll clear of the song. Collapsed Help headings fit every text size.
+  From Home, **Show files** opens all saved decode findings even with songs selected in Library.
+- The Library keyboard menu keeps your checked tracks. Tool descriptions follow your selection,
+  and Sync to Plex reports how many chosen tracks Plex confirmed.
+- In Artist names you can click or type either listed spelling and preview the changes.
+  Undo explains when Plex will update.
+- Review flags very different song titles even when the fingerprint matches.
+- Open the restored approvals or the proposals from a MusicBrainz check directly in
+  Review. The list includes earlier proposals still waiting for a decision.
+- A MusicBrainz check now tells you when none of the selected tracks has a match
+  or when all their matches are too recent to check.
+- Genres and Activity show how long BeatNeat has waited for Plex after a batch.
+  Completed groups drop out of the count of tracks still to repair.
+- Plex artist repairs show the sort title and locks they change. Undo checks both titles,
+  both locks and the match before writing, including a blank sort title. It leaves a newer
+  match in place and names any changes. A partial Undo offers another try only if it can resume.
+- Compare songs side by side in Duplicate albums. Song lengths stay visible when they
+  wrap onto a second line.
+- In Plex playlist repeats, the details follow the playlist you choose by name, radio
+  button or keyboard. If you stop after removing a repeat, choose the playlist again to
+  continue. The page translates the Apply label once, even when Plex needs a test first.
+  With no songs selected in Library or Review, choose **Plex playlists** to use
+  the current filter.
+- In Tools, point to a shortened comparison heading to read it in full.
+- Writing a cover and then BPM and key keeps pending songs in Review, even after Undo.
+  Writing playback tags keeps fingerprints and sound measurements.
+- If a file changed outside BeatNeat, scan it again before previewing a cover. A different
+  recording needs a new fingerprint and a fresh review.
+- Audio leveling names each file it skips because of its format and explains why.
+- **Library** keeps visible columns and opens tools on selected songs or albums. Full decode
+  check looks up results for just those songs and counts Library coverage once per refresh.
+  Edit tags explains mistakes as you type.
+- Reopening Conversion, Audio leveling, BPM and key or Mood for selected songs clears a plan
+  or readings for a different set of songs.
+- **Duplicates** shows which filters hide every group and how many copies can still be restored.
+- **Audio tools** separate progress from Library totals, recognize correctly named WAV files
+  and offer Repair files for a wrong playing time. Mood carries your choices between views.
+- **Restore** counts the whole album when applicable. Format conversion shows space added by
+  copies. When you open Fingerprint look-alikes, BeatNeat checks Plex ratings and plays again.
+- Long options wrap so cover cards fit narrow windows. The trial library can reopen after
+  a JRiver playlist repair. On Windows, the server log uses UTF-8 for both messages and errors.
+- A full recovery folder now links to its limit and usage. Database backup failures name the
+  folder and suggest another location. Activity shows both copies after restoring a duplicate.
+- Playlist steps follow the selected source.
+
+- **If you restored duplicates in the previous version**, check both songs in Plex. Removing
+  the kept copy too, then restoring both, could leave one song's stars, plays or tags on the wrong copy.
+  Check ratings, play counts, collections, labels, moods, genres and playlist positions.
+  Restore missing entries and correct any doubled counts.
+- **Other checks after 0.9.9.** Similar file names could point to the wrong Plex entry.
+  Compare the exact paths. Sync could count unverified matches and show a check time.
+  Compare again. After an interrupted playlist move, check for extra songs and the right order.
+- If Plex regrouped songs after you confirmed a cover, the picture could have gone to a
+  different album. Check the covers on both albums in Plex before syncing again.
+- Home could count old approvals in 0.9.9. Check the songs offered in Review before applying.
+  A paused check could show zero while counting, and early time estimates could be misleading.
+  Continue the check and wait for the final count. Selecting all songs, comparing duplicates,
+  opening Artist names and starting Identify could leave the window slow to respond.
+  Artist names could still show the original count after edits. Check again for a fresh count.
+- **Duplicates** no longer favors a hidden copy or one outside your folders. The default detailed
+  comparison holds a group if it might discard a whole song for a damaged or unmeasured copy.
+  Check Past removals and restore the whole copy if needed. With Basic, check the sound yourself.
+- A wrong length in a file's header no longer counts as damage to the sound. By default,
+  BeatNeat can keep the better copy and repair it when you remove the others.
+- A large rename within one playlist could stop Apply before it wrote anything. Preview it again.
+  A later artist spelling choice now keeps the artist and album artist consistent.
+- A cover write or rename could make a good file look damaged. Run Integrity check again.
+  The next scan corrects mono M4A files shown as stereo. An old trailing tag no longer makes a
+  complete FLAC look damaged.
+- Home, Tools and Statistics count present, visible songs in your folders. An unreadable file
+  no longer counts as a missing cover. Search matches more spellings across uppercase and lowercase.
+- Saving settings keeps unrelated changes made elsewhere. Tab leaves lists and tables. Arrow
+  keys no longer mark a copy for removal. Closing the window works after a restore or removal.
+
+[Upgrade instructions](docs/beatneat-upgrade.md) · [Changes for scripts, the API and MCP](docs/changelog/interface-changes.md#0910)
+
 ## 0.9.9 (2026-12-25)
 
 **Tools has a new list and new pages. Each tool shows what it found, every change it will make
@@ -58,8 +297,9 @@ look, check, tick what you want, confirm once.
 - **Undo.** The page offers only the Undo there really is, and says whether Activity has it too.
 - **A button that is off** says why.
 - **Long lists** no longer freeze a page while you filter or sort them.
-- **Keyboard.** Every tool works without a mouse. A column heading that is cut off shows its whole
-  text on hover, in every table. A narrow window keeps every word.
+- **Keyboard.** Every tool works without a mouse. After a check, Apply or Undo you are at the result,
+  and a screen reader says it. A column heading that is cut off shows its whole text on hover, in
+  every table. A narrow window keeps every word.
 
 ### The Tools list and the Library check-up
 

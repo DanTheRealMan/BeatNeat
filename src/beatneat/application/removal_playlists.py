@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import uuid4
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import CompanionFileError, path_present
@@ -29,13 +34,13 @@ from beatneat.application.playlist_file_transactions import (
     discard_unrecorded_stages,
     playlist_backup,
     playlist_before_is_intact,
+    playlist_changed_elsewhere,
     playlist_swaps_document,
     playlist_swaps_from_evidence,
     prepare_playlist_swaps,
     publish_playlist_swap,
     require_playlist_backup,
     require_playlist_publication,
-    require_written_playlist,
     settle_review_playlist_swaps,
     unrecorded_playlist_stages,
 )
@@ -51,6 +56,11 @@ from beatneat.application.playlist_file_updates import (
     require_playlist_recovery_root,
     require_playlist_roots,
 )
+from beatneat.application.playlist_turns import only_our_steps, playlist_turn
+from beatneat.application.playlist_versions import keep_version
+from beatneat.application.playlists_left import CHANGED_TOO, PLAYLISTS_LEFT, playlists_left_text
+from beatneat.application.plex_nfo_planning import NfoFileSnapshot
+from beatneat.application.plex_nfo_transactions import _write_new
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.media import media_audio_payload_digest
 from beatneat.config import UserSettings
@@ -65,6 +75,16 @@ from beatneat.domain.scope import ScanRoot
 
 if TYPE_CHECKING:
     from beatneat.application.duplicate_recycle import DuplicateRecycleReceipt
+    from beatneat.application.removal_playlist_undo import PlaylistUndo, RemovalPlaylistUndo
+
+# Seconds between the tries to finish a playlist that another program held for a moment.
+_FINISH_PAUSES = (0.0, 0.2, 0.5, 1.0)
+# 0.9.10: the removals of this process that still wait for a playlist that was in use. The next
+# change of that playlist finishes them first, and so does the next start.
+_UNFINISHED: set[str] = set()
+# 0.9.10: the playlist changes that a removal's preview showed, by its confirmation id.
+_SHOWN: OrderedDict[str, tuple[PlaylistEdit, ...]] = OrderedDict()
+_SHOWN_PREVIEWS = 64
 
 type PlaylistRemovalChoice = Literal["use_recovery", "leave_playlists"]
 PLAYLIST_REMOVAL_CHOICES: tuple[tuple[PlaylistRemovalChoice, str], ...] = (
@@ -80,6 +100,18 @@ class PlaylistRemovalPreviewRequired(ValueError):
         super().__init__(
             "This batch would affect local playlists. In Duplicates, use Remove and "
             "review the exact playlist changes in a separate preview."
+        )
+
+
+class RemovalPlaylistWaits(CompanionFileError):
+    """0.9.10: the song is in recovery, and a playlist that names it is in use."""
+
+    def __init__(self, source: Path, playlists: Iterable[Path]) -> None:
+        named = ", ".join(f'"{path}"' for path in playlists)
+        super().__init__(
+            f'"{source.name}" is in the recovery folder now, but BeatNeat could not finish the '
+            f"playlist {named} because it was in use. It does that before the next change of that "
+            "playlist, or at its next start."
         )
 
 
@@ -136,11 +168,11 @@ class PlaylistRemovalSuccessor:
             raise CompanionFileError(
                 "The retained playlist copy is outside available Library folders."
             )
-        if _retained_audio_digest(self.path) != self.audio_sha256:
+        if retained_audio_digest(self.path) != self.audio_sha256:
             raise CompanionFileError("The retained copy's audio changed after removal preview.")
 
 
-def _retained_audio_digest(path: Path) -> str:
+def retained_audio_digest(path: Path) -> str:
     try:
         _assert_no_reparse_components(path)
         before = path.stat()
@@ -223,6 +255,27 @@ class PlaylistRemovalPlan:
             authority["playlist_problems"] = [problem.document() for problem in self.problems]
         return authority
 
+    def confirmation(
+        self,
+        authority: Mapping[str, object],
+        digest: Callable[[object], str],
+        confirmed: str | None = None,
+    ) -> str:
+        """The preview's id. 0.9.10: ``confirmed``, the one that a person has agreed to, when
+        BeatNeat alone has changed these playlists since and this removal's lines are the same."""
+
+        current = digest({**authority, **self.authority()})
+        shown = _SHOWN.get(confirmed) if confirmed is not None and confirmed != current else None
+        if confirmed is not None and shown is not None and _same_lines(shown, self.edits):
+            earlier = replace(self, edits=shown)
+            if digest({**authority, **earlier.authority()}) == confirmed:
+                return confirmed
+        if self.edits:
+            _SHOWN[current] = self.edits
+            while len(_SHOWN) > _SHOWN_PREVIEWS:
+                _SHOWN.popitem(last=False)
+        return current
+
     def document(self, scope_id: str | None) -> dict[str, object]:
         exceptions = playlist_exception_preview_fields(scope_id or "", self.problems, self.notes)
         if scope_id is None or self.choice == "leave_playlists":
@@ -239,6 +292,16 @@ class PlaylistRemovalPlan:
                 if self.recycle_choice
             ],
         }
+
+
+def _same_lines(shown: tuple[PlaylistEdit, ...], now: tuple[PlaylistEdit, ...]) -> bool:
+    return len(shown) == len(now) and all(
+        (old.path, old.library_root, old.kodi) == (new.path, new.library_root, new.kodi)
+        and [(entry.before, entry.after) for entry in old.entries]
+        == [(entry.before, entry.after) for entry in new.entries]
+        and only_our_steps(old.path, old.original, new.original)
+        for old, new in zip(shown, now, strict=True)
+    )
 
 
 def preview_playlist_removal(
@@ -324,7 +387,7 @@ def _preview_removal_playlist_edits(
                 recorded_successors[target] = PlaylistRemovalSuccessor(
                     target,
                     root,
-                    _retained_audio_digest(successor_evidence_paths.get(target, target)),
+                    retained_audio_digest(successor_evidence_paths.get(target, target)),
                 )
             proven[source_key] = recorded_successors[target]
         return review, proven
@@ -345,50 +408,24 @@ def require_no_pending_managed_playlist_edits(
     )
     from beatneat.db.plex_repair_journal import RepairJournal
 
-    try:
-        guard_playlist_paths(factory, paths)
-        FormatConversionPlaylistStore(
-            factory, RepairJournal(factory, FORMAT_CONVERSION_SPEC)
-        ).require_no_pending(paths, exclude=exclude_conversion_id)
-    except ValueError as error:
-        raise CompanionFileError(str(error)) from error
-    for pending in DuplicateRecoveryEventStore(factory).pending_playlist_changes():
-        proof = _RemovalProof.from_event(pending)
-        if paths.intersection(edit.path for edit in proof.edits):
-            raise CompanionFileError("A selected playlist needs recovery from an earlier removal.")
-
-
-def require_playlist_restore_order(
-    entries: Iterable[Mapping[str, object]], factory: SessionFactory
-) -> None:
-    """Prove every selected playlist's reverse chain before a bulk Undo starts."""
-    simulated: dict[Path, tuple[int, str]] = {}
-    for entry in entries:
-        edits = _playlists_from_document(entry.get("playlist_edits", []))
-        if not edits:
-            continue
-        require_playlist_roots(edits, factory)
-        require_no_pending_managed_playlist_edits(edits, factory)
-        recovery = entry.get("recovery_path")
-        if not isinstance(recovery, str):
-            raise CompanionFileError("A confirmed removal is missing its playlist recovery folder.")
-        for edit in edits:
-            expected = simulated.get(edit.path)
-            if expected is None:
-                require_written_playlist(edit)
-            elif expected != (edit.updated_size, edit.updated_sha256):
+    # 0.9.10: in turn, so that a change that is only just being made is not taken for a broken one.
+    with playlist_turn(error=CompanionFileError):
+        try:
+            guard_playlist_paths(factory, paths)
+            FormatConversionPlaylistStore(
+                factory, RepairJournal(factory, FORMAT_CONVERSION_SPEC)
+            ).require_no_pending(paths, exclude=exclude_conversion_id)
+        except ValueError as error:
+            raise CompanionFileError(str(error)) from error
+        store = DuplicateRecoveryEventStore(factory)
+        for pending in store.pending_playlist_changes():
+            proof = _RemovalProof.from_event(pending)
+            if paths.intersection(edit.path for edit in proof.planned) and not (
+                pending.operation_id in _UNFINISHED and _settled_now(pending, store, factory)
+            ):
                 raise CompanionFileError(
-                    "Select all linked removals to restore this playlist in order."
+                    "A selected playlist needs recovery from an earlier removal."
                 )
-            from beatneat.platform_paths import managed_path
-
-            require_playlist_backup(
-                edit, managed_path(playlist_backup(Path(recovery).parent, edit))
-            )
-            simulated[edit.path] = (
-                edit.original.identity.size_bytes,
-                edit.original.identity.sha256_hex,
-            )
 
 
 class RemovalPlaylistBatch:
@@ -408,8 +445,17 @@ class RemovalPlaylistBatch:
     ) -> tuple[tuple[PlaylistEdit, ...], PlaylistRemovalSuccessor | None]:
         return self._batch.member(source), self.plan.successors.get(normalize_path(source))
 
+    def affects(self, source: Path) -> bool:
+        return self._batch.affects(source)
+
     def committed(self, swaps: tuple[PlaylistSwap, ...]) -> None:
         self._batch.committed(swaps)
+
+    def snapshots(self) -> dict[Path, NfoFileSnapshot]:
+        return self._batch.snapshots()
+
+    def put_back(self, before: Mapping[Path, NfoFileSnapshot]) -> None:
+        self._batch.put_back(before)
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,14 +468,66 @@ class _RemovalProof:
     restore: bool
     successor: PlaylistRemovalSuccessor | None
     details: dict[str, object]
+    operation_id: str
 
     @property
-    def edits(self) -> tuple[PlaylistEdit, ...]:
+    def playlist_folder(self) -> Path:
+        """Where the playlists lie as this operation found them; for an Undo, as it leaves them.
+        Those are the removal's own copies, or (0.9.10) ones that the Undo built anew."""
+
+        folder = self.recovery_path.parent
+        partial = self.details.get("playlist_undo")
+        if self.restore and isinstance(partial, dict) and partial.get("rebuilt") is True:
+            return folder / f"undo-{self.operation_id[:8]}"
+        return folder
+
+    @property
+    def planned(self) -> tuple[PlaylistEdit, ...]:
+        """The removal's own changes of its playlists."""
+
         return _playlists_from_document(self.details["playlist_edits"])
 
     @property
+    def edits(self) -> tuple[PlaylistEdit, ...]:
+        """The changes this operation makes, or takes back when it is an Undo."""
+
+        partial = self.details.get("playlist_undo") if self.restore else None
+        if partial is None:
+            return self.planned
+        from beatneat.application.removal_playlist_undo import undo_edits
+
+        return undo_edits(partial)
+
+    def evidence(self, swaps: tuple[PlaylistSwap, ...]) -> dict[str, object]:
+        document = playlist_swaps_document(swaps, self.operation_id)
+        if self.restore and "playlist_undo" in self.details:
+            document["undo"] = self.details["playlist_undo"]
+        return document
+
+    def swaps(self, evidence: dict[str, object] | None) -> tuple[PlaylistSwap, ...]:
+        """The staged playlists that the database holds as evidence of this operation."""
+
+        if self.restore and "playlist_undo" in self.details:
+            from beatneat.application.removal_playlist_undo import undo_swaps
+
+            if evidence is None or evidence.get("undo") != self.details["playlist_undo"]:
+                raise ValueError("Invalid playlist journal evidence for this operation.")
+            return undo_swaps(self.planned, self.source, evidence, operation_id=self.operation_id)
+        return playlist_swaps_from_evidence(
+            self.edits, evidence, undo=self.restore, operation_id=self.operation_id
+        )
+
+    @property
     def changes(self) -> dict[Path, Path | None]:
-        return {self.source: None if self.successor is None else self.successor.path}
+        """The removed file and the copy that its playlist lines name (None: they were taken
+        out). For an Undo that can be a copy that stayed later."""
+
+        successor = self.successor
+        partial = self.details.get("playlist_undo") if self.restore else None
+        if isinstance(partial, dict):
+            document = partial.get("successor")
+            successor = document and PlaylistRemovalSuccessor.from_document(document)
+        return {self.source: successor.path if successor else None}
 
     @classmethod
     def from_event(cls, event: DuplicateRecoveryEvent) -> _RemovalProof:
@@ -495,6 +593,7 @@ class _RemovalProof:
             restore,
             successor,
             cast(dict[str, object], details),
+            event.operation_id,
         )
 
     def require_successor(self, factory: SessionFactory) -> None:
@@ -538,19 +637,54 @@ def prepare_removal_playlists(
     proof.require_backup()
     proof.require_before_audio()
     proof.require_successor(factory)
-    swaps = prepare_playlist_swaps(
+    swaps: tuple[PlaylistSwap, ...] = prepare_playlist_swaps(
         edits,
         proof.changes,
-        proof.recovery_path.parent,
+        proof.playlist_folder,
         event.operation_id,
         undo=proof.restore,
     )
     try:
-        store.prepare_playlists(event, playlist_swaps_document(swaps, event.operation_id))
+        if proof.restore:
+            swaps = _keep_versions(event, proof, swaps, store, factory)
+        store.prepare_playlists(event, proof.evidence(swaps))
     except Exception:
         discard_prepared_playlist_swaps(swaps, event.operation_id)
         raise
     return swaps
+
+
+def _keep_versions(
+    event: DuplicateRecoveryEvent,
+    proof: _RemovalProof,
+    swaps: tuple[PlaylistSwap, ...],
+    store: DuplicateRecoveryEventStore,
+    factory: SessionFactory,
+) -> tuple[PlaylistSwap, ...]:
+    """0.9.10: keep the playlists that another program saved as they are before this restore."""
+
+    undo = proof.details.get("playlist_undo")
+    left = undo["left"] if isinstance(undo, dict) else []
+    if not (named := {str(each["path"]) for each in left if each["code"] in CHANGED_TOO}):
+        return swaps
+    planned = _playlists_from_document(proof.details["playlist_edits"])
+    removed = {edit.path: edit for edit in planned}
+    first = store.load_operation(str(proof.details["parent_operation_id"]))[0]
+    return tuple(
+        replace(
+            swap,
+            kept=keep_version(
+                factory,
+                first.occurred_at,
+                swap,
+                removed[swap.edit.path].updated_sha256,
+                proof.recovery_path.parent,
+            ),
+        )
+        if str(swap.edit.path) in named
+        else swap
+        for swap in swaps
+    )
 
 
 def publish_removal_playlists(
@@ -562,32 +696,107 @@ def publish_removal_playlists(
     proof.require_committed_audio()
     proof.require_successor(factory)
     for swap in swaps:
-        require_playlist_backup(swap.edit, playlist_backup(proof.recovery_path.parent, swap.edit))
+        require_playlist_backup(swap.edit, playlist_backup(proof.playlist_folder, swap.edit))
         publish_playlist_swap(swap, event.operation_id)
     for swap in swaps:
         require_playlist_publication(swap)
+
+
+def settle_removal_playlists(
+    event: DuplicateRecoveryEvent, store: DuplicateRecoveryEventStore, factory: SessionFactory
+) -> tuple[Path, ...] | None:
+    """0.9.10: the song has left its folder, but a playlist was changed or in use at that moment.
+    Settle it now as the next start would: every other playlist gets its change, and one that
+    something else saved stays as it is (the answer). None: the song is in its folder after all.
+    """
+
+    last = _settled_now(event, store, factory)
+    if last is None:
+        _UNFINISHED.add(event.operation_id)
+        proof = _RemovalProof.from_event(event)
+        raise RemovalPlaylistWaits(proof.source, (edit.path for edit in proof.edits))
+    if last.event_type != "COMPLETED":
+        return None
+    return tuple(map(Path, _left_of(last)))
+
+
+def _save_rebuilt(event: DuplicateRecoveryEvent, playlists: Mapping[Path, bytes]) -> None:
+    """The playlists as this Undo leaves them, saved and verified before anything changes."""
+
+    proof = _RemovalProof.from_event(event)
+    for edit in proof.edits:
+        target = playlist_backup(proof.playlist_folder, edit)
+        _assert_no_reparse_components(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _write_new(target, playlists[edit.path])
+        require_playlist_backup(edit, target)
+
+
+def _discard_rebuilt(proof: _RemovalProof) -> None:
+    """Those copies served this one Undo only."""
+
+    if proof.playlist_folder == proof.recovery_path.parent:
+        return
+    with suppress(CompanionFileError, OSError):
+        for edit in proof.edits:
+            copy = playlist_backup(proof.playlist_folder, edit)
+            if path_present(copy):
+                require_playlist_backup(edit, copy)
+                copy.unlink()
+        (proof.playlist_folder / "playlists").rmdir()
+        proof.playlist_folder.rmdir()
 
 
 def restore_with_playlists(
     factory: SessionFactory,
     original: DuplicateRecoveryEvent,
     receipt: DuplicateRecycleReceipt,
-) -> tuple[str, tuple[Path, ...], DuplicateRecycleReceipt]:
+    playlists: RemovalPlaylistUndo | None = None,
+    *,
+    context: Mapping[str, object] | None = None,
+) -> tuple[str, PlaylistUndo, DuplicateRecycleReceipt]:
+    """In turn with the other changes of playlists (0.9.10)."""
+
+    with playlist_turn():
+        return _restore_with_playlists(factory, original, receipt, playlists, context=context)
+
+
+def _restore_with_playlists(
+    factory: SessionFactory,
+    original: DuplicateRecoveryEvent,
+    receipt: DuplicateRecycleReceipt,
+    playlists: RemovalPlaylistUndo | None = None,
+    *,
+    context: Mapping[str, object] | None = None,
+) -> tuple[str, PlaylistUndo, DuplicateRecycleReceipt]:
+    """Bring the song back, with its lines in the playlists that still are as BeatNeat left
+    them. ``playlists``: the plan of a run that undoes several removals (0.9.10). ``context``: the
+    run of this restore, for its journal entries; the removal's own details name another run."""
+
     from beatneat.application.duplicate_recycle import DuplicateRecycleService
+    from beatneat.application.removal_playlist_undo import (
+        PlaylistUndoWaits,
+        PlaylistWait,
+        RemovalPlaylistUndo,
+    )
 
     parent = _RemovalProof.from_event(original)
-    edits = parent.edits
-    require_playlist_roots(edits, factory)
-    require_no_pending_managed_playlist_edits(edits, factory)
     parent.require_backup()
     parent.require_committed_audio()
-    for edit in edits:
-        require_written_playlist(edit)
-        require_playlist_backup(edit, playlist_backup(parent.recovery_path.parent, edit))
+    undo = (playlists or RemovalPlaylistUndo(factory)).plan(
+        original.operation_id, parent.source, parent.details
+    )
     restore_id = uuid4().hex
     store = DuplicateRecoveryEventStore(factory)
-    details = {**parent.details, "parent_operation_id": original.operation_id}
+    details: dict[str, object] = {
+        **parent.details,
+        **(context or {}),
+        "parent_operation_id": original.operation_id,
+    }
     details.pop("managed_removal_intent", None)
+    details.pop(PLAYLISTS_LEFT, None)  # that was the removal's end, not this one's
+    if not undo.plain:
+        details["playlist_undo"] = undo.document()
     event = store.append(
         operation_id=restore_id,
         transaction_kind="duplicate_restore",
@@ -597,16 +806,23 @@ def restore_with_playlists(
         details=details,
     )
     swaps: tuple[PlaylistSwap, ...] = ()
-    audio_started = False
+    audio_started = audio_back = False
     try:
+        if undo.rebuilt is not None:
+            _save_rebuilt(event, undo.rebuilt)
         swaps = prepare_removal_playlists(event, store, factory)
         audio_started = True
         restored = DuplicateRecycleService(factory).restore(
-            receipt, retain_recovery_copy=True, operation_id=restore_id
+            receipt,
+            retain_recovery_copy=True,
+            operation_id=restore_id,
+            evidence=details.get("prior_evidence"),
         )
+        audio_back = True
         publish_removal_playlists(event, swaps, factory)
     except Exception as exc:
         if not audio_started or not path_present(receipt.path):
+            discard_prepared_playlist_swaps(swaps, restore_id)
             store.append(
                 operation_id=restore_id,
                 transaction_kind="duplicate_restore",
@@ -615,22 +831,105 @@ def restore_with_playlists(
                 message=str(exc) or type(exc).__name__,
                 details=details,
             )
-            discard_prepared_playlist_swaps(swaps, restore_id)
-        raise
+            _discard_rebuilt(_RemovalProof.from_event(event))
+            raise
+        # The song is back. Finish the rest now, as the next start does.
+        settled = _finished_after_all(event, store, factory)
+        if settled is None:
+            if availability.unavailable(exc) or (audio_back and _name_was_taken(exc)):
+                waits = [PlaylistWait(edit.path, "playlist_unfinished") for edit in undo.edits]
+                raise PlaylistUndoWaits(*waits) from exc
+            raise
+        left, notice = settled
+        return restore_id, undo.leaving(left), replace(receipt, notice=notice)
+    # Before the last entry: no later start looks for them after it.
+    discard_prepared_playlist_swaps(swaps, restore_id)
     store.append(
         operation_id=restore_id,
         transaction_kind="duplicate_restore",
         event_type="COMPLETED",
         source_path=receipt.path,
         message=" ".join(
-            filter(None, ("Restored the verified audio and playlist files.", restored.notice))
+            filter(
+                None,
+                (
+                    "Restored the verified audio and playlist files."
+                    if undo.edits
+                    else "Restored the verified audio file.",
+                    *(f'"{each["path"]}": {each["message"]}' for each in undo.left_documents()),
+                    restored.notice,
+                ),
+            )
         ),
         details=details,
         # 0.8.64 (bus 0122): the original file back byte for byte: no tag field set.
         fields_set=(),
     )
-    discard_prepared_playlist_swaps(swaps, restore_id)
-    return restore_id, tuple(edit.path for edit in edits), restored
+    _discard_rebuilt(_RemovalProof.from_event(event))
+    return restore_id, undo, restored
+
+
+def _name_was_taken(error: BaseException | None) -> bool:
+    """A program that read the retired playlist kept its name for a moment, as a scanner does."""
+
+    while error is not None and not isinstance(error, FileExistsError):
+        error = error.__cause__ or error.__context__
+    return error is not None
+
+
+def _finished_after_all(
+    event: DuplicateRecoveryEvent, store: DuplicateRecoveryEventStore, factory: SessionFactory
+) -> tuple[tuple[str, ...], str] | None:
+    """The song is back, but the rest broke off: mostly a playlist was taken for an instant.
+    Finish it as the next start would, a few times. What still waits then (None), the next start
+    finishes. Otherwise the playlists that something else saved meanwhile, which stay as they are,
+    and what the last entry says."""
+
+    last = _settled_now(event, store, factory)
+    if last is None or last.event_type != "COMPLETED":
+        return None
+    return _left_of(last), str(last.payload["message"])
+
+
+def _settled_now(
+    event: DuplicateRecoveryEvent, store: DuplicateRecoveryEventStore, factory: SessionFactory
+) -> DuplicateRecoveryEvent | None:
+    """What the next start does, a few times. The last entry then; None: it still waits."""
+
+    for pause in _FINISH_PAUSES:
+        time.sleep(pause)
+        try:
+            last = store.load_operation(event.operation_id)[-1]
+            if last.event_type == event.event_type:
+                _recover_pending_removal(event, store, factory)
+                last = store.load_operation(event.operation_id)[-1]
+        except SQLAlchemyError:  # a full drive takes no journal entry either
+            return None
+        if last.event_type in {"COMPLETED", "FAILED"}:
+            _UNFINISHED.discard(event.operation_id)
+            return last
+    return None
+
+
+def _left_of(last: DuplicateRecoveryEvent) -> tuple[str, ...]:
+    details = cast(dict[str, object], last.payload["details"])
+    return tuple(map(str, cast(list[object], details.get(PLAYLISTS_LEFT, []))))
+
+
+def settle_playlist_restore(factory: SessionFactory, operation_id: str) -> str:
+    """Finish one restore with playlists that broke off after its song was back. An empty answer:
+    there is none, or it still waits."""
+
+    store = DuplicateRecoveryEventStore(factory)
+    for event in store.pending_playlist_changes():
+        if event.operation_id == operation_id:
+            try:
+                _recover_pending_removal(event, store, factory)
+            except SQLAlchemyError:
+                return ""
+            last = store.load_operation(operation_id)[-1]
+            return str(last.payload["message"]) if last.event_type == "COMPLETED" else ""
+    return ""
 
 
 def recover_pending_removal_playlists(factory: SessionFactory) -> int:
@@ -654,6 +953,7 @@ def _recover_pending_removal(
         present = path_present(proof.source)
         completed = present if proof.restore else not present
         evidence = store.playlist_proof(event.operation_id)
+        left: tuple[Path, ...] = ()
         swaps: tuple[PlaylistSwap, ...]
         if not completed:
             proof.require_before_audio()
@@ -661,22 +961,33 @@ def _recover_pending_removal(
                 _discard_unrecorded_copies(proof, edits, event.operation_id)
                 swaps = ()
             else:
-                swaps = playlist_swaps_from_evidence(
-                    edits, evidence, undo=proof.restore, operation_id=event.operation_id
-                )
-                if not all(playlist_before_is_intact(swap) for swap in swaps):
+                swaps = proof.swaps(evidence)
+                left = _changed_elsewhere(swaps)
+                if not all(
+                    playlist_before_is_intact(swap) for swap in swaps if swap.edit.path not in left
+                ):
                     raise CompanionFileError("A playlist changed before the removal finished.")
         else:
             proof.require_committed_audio()
             proof.require_successor(factory)
-            swaps = playlist_swaps_from_evidence(
-                edits, evidence, undo=proof.restore, operation_id=event.operation_id
-            )
+            swaps = proof.swaps(evidence)
             for edit in edits:
-                require_playlist_backup(edit, playlist_backup(proof.recovery_path.parent, edit))
-            if not settle_review_playlist_swaps(swaps, event.operation_id, commit=True):
+                require_playlist_backup(edit, playlist_backup(proof.playlist_folder, edit))
+            # What a person saved since stays as it is.
+            left = _changed_elsewhere(swaps)
+            ours = tuple(swap for swap in swaps if swap.edit.path not in left)
+            if not settle_review_playlist_swaps(ours, event.operation_id, commit=True):
                 raise CompanionFileError("Playlist recovery could not prove the current file.")
             _project_recovered_removal(proof, factory)
+        # Every playlist is settled, so its prepared copies are done with. They go before the last
+        # entry: nothing looks for one afterwards, and it would stay beside the playlist.
+        if not discard_prepared_playlist_swaps(swaps, event.operation_id):
+            return
+        if proof.restore:
+            # Also the song's hidden copy: a stop can leave it half written.
+            from beatneat.application.duplicate_recycle import restore_staging
+
+            restore_staging(proof.source, event.operation_id).unlink(missing_ok=True)
         store.append(
             operation_id=event.operation_id,
             transaction_kind=event.transaction_kind,
@@ -687,10 +998,15 @@ def _recover_pending_removal(
                 + (f' The recovery copy is at "{proof.recovery_path}".' if proof.restore else "")
                 if completed
                 else "The interrupted audio and playlist change did not complete."
+            )
+            + (f" {playlists_left_text(left)}" if left else ""),
+            details=(
+                {**proof.details, PLAYLISTS_LEFT: [str(path) for path in left]}
+                if left
+                else proof.details
             ),
-            details=proof.details,
         )
-        discard_prepared_playlist_swaps(swaps, event.operation_id)
+        _discard_rebuilt(proof)
     except (CompanionFileError, MetadataMutationError, KeyError, OSError, TypeError, ValueError):
         # Retain the pending exact journal and both verified sides for another recovery pass.
         return
@@ -709,13 +1025,21 @@ def _discard_unrecorded_copies(
         for copy in unrecorded_playlist_stages(
             edit,
             operation_id,
-            playlist_backup(proof.recovery_path.parent, edit),
+            playlist_backup(proof.playlist_folder, edit),
             proof.changes,
             undo=proof.restore,
         )
     )
     if not discard_unrecorded_stages(copies, operation_id):
         raise CompanionFileError("An unverified removal stage needs attention.")
+
+
+def _changed_elsewhere(swaps: Iterable[PlaylistSwap]) -> tuple[Path, ...]:
+    """0.9.10: the playlists another program saved after the change was interrupted. Its version
+    stays, and the verified audio settles without it: waiting for the exact earlier playlist would
+    never end, and would block every later change of that playlist."""
+
+    return tuple(swap.edit.path for swap in swaps if playlist_changed_elsewhere(swap))
 
 
 def _project_recovered_removal(proof: _RemovalProof, factory: SessionFactory) -> None:
@@ -729,6 +1053,7 @@ def _project_recovered_removal(proof: _RemovalProof, factory: SessionFactory) ->
             proof.source,
             status if isinstance(status, str) else None,
             error if isinstance(error, str) else None,
+            evidence=proof.details.get("prior_evidence"),
         )
         return
     with factory.begin() as session:

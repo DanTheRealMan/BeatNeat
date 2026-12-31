@@ -38,10 +38,14 @@ def program(name: str, *, console: bool) -> list[str]:
     return [str(python_beside(Path(sys.executable), console=console)), str(isolation.KIT / name)]
 
 
-def again_with(python: Path, file: Path, folder: Path, worktree: Path, low: bool) -> int:
+def again_with(
+    python: Path, file: Path, folder: Path, worktree: Path, low: bool, *, empty: bool = False
+) -> int:
     """Run the setup with the chosen worktree's own Python, which has that BeatNeat."""
 
     command = [str(python), "-I", str(file), "--to", str(folder), "--worktree", str(worktree)]
+    if empty:
+        command.append("--empty")
     return subprocess.run(
         command if low or sys.platform != "win32" else [*command, "--usual-rights"], check=False
     ).returncode
@@ -104,6 +108,8 @@ def start(folder: Path, *, window: bool) -> int:
     low = bool(configuration.get("low_rights", True))
     command = program("window.py", console=not window)
     command += [] if window else ["--check"]
+    if configuration.get("empty") is True:
+        command.append("--empty")
     command += [] if low else ["--usual-rights"]
     code = run_inside(folder, command, worktree=Path(configuration["worktree"]), low=low)
     if not window:

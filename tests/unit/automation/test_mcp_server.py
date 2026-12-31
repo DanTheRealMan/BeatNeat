@@ -222,14 +222,16 @@ def test_mcp_convenience_tools_delegate_to_shared_facade() -> None:
         "plex_list_libraries": {},
         "plex_compare": {"paths": ["track.mp3"]},
         "plex_misfiled_list": {"roots": ["."], "limit": 5},
-        "plex_sync_preview": {"paths": ["track.mp3"]},
+        "plex_sync_preview": {"paths": ["track.mp3"], "refresh_catalog": True},
         "plex_sync_execute": {
             "paths": ["track.mp3"],
+            "leave_out": {"track.mp3": ["album_merge"]},
             "confirmation_id": "confirm",
         },
         "plex_folder_sync_preview": {"roots": ["."]},
         "plex_folder_sync_execute": {
             "roots": ["."],
+            "leave_out": {"track.mp3": ["album_merge"]},
             "confirmation_id": "confirm",
         },
         "maintenance_backups_status": {},

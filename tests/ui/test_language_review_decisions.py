@@ -123,7 +123,7 @@ def test_refusal_before_any_confirmation_keeps_the_source(
         window.findChild(QPushButton, "applySelectedChangesButton").click()
         _idle(qtbot, window)
         assert warnings and warnings[0][0] == words.COVERS_WRITE_RECHECK()
-        assert "Dateien erneut prüfen" in warnings[0][1]
+        assert "Audiodateien > Integritätsprüfung" in warnings[0][1]
         assert "check again first" not in window.review_page.review_action_status.text()
         assert not confirmations
         assert seeded.source_path.read_bytes() == original

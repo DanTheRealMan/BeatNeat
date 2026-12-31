@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 
+from beatneat.application import run_capacity
 from beatneat.application.companion_files import is_audio_name
 from beatneat.application.duplicate_recycle import is_network_path
 from beatneat.application.format_conversion_preview import (
@@ -27,17 +31,21 @@ from beatneat.application.format_conversion_preview import (
     preview_format_conversion,
 )
 from beatneat.application.format_conversion_transactions import (
+    NEW_STAYS,
     ConversionStage,
     FormatConversionTransactions,
+    new_file_left,
     taken_back,
+    was_interrupted,
     what_it_says,
 )
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.metadata_mutation import _assert_no_reparse_components
 from beatneat.application.move_warnings import preview_moves
+from beatneat.application.original_names import lists_beside
 from beatneat.application.path_readiness import settings_max_path
-from beatneat.application.playlist_file_transactions import PlaylistUpdateBatch
+from beatneat.application.playlist_file_transactions import PlaylistSwap, PlaylistUpdateBatch
 from beatneat.application.playlist_file_updates import (
     PlaylistEdit,
     PlaylistProblem,
@@ -48,17 +56,28 @@ from beatneat.application.playlist_file_updates import (
     require_playlist_recovery_root,
     review_library_playlist_review,
 )
+from beatneat.application.playlists_left import (
+    PLAYLISTS_LEFT,
+    playlists_left_from,
+    playlists_result,
+)
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
+from beatneat.application.song_turns import SONG_IN_USE, SongTurns, song_turn
 from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.audio.format_conversion_codec import FormatConversionCodec
 from beatneat.audio.format_conversion_tags import read_conversion_tags, write_conversion_tags
-from beatneat.audio.lossless_codec import FfmpegCodec
+from beatneat.audio.lossless_codec import FfmpegCodec, LosslessCodecCancelled
 from beatneat.audio.loudness import measure_loudness
-from beatneat.audio.media import is_hidden_or_staging_name
+from beatneat.audio.media import SUPPORTED_MEDIA_SUFFIXES, is_hidden_or_staging_name
+from beatneat.audio.unsupported_audio import UNSUPPORTED_AUDIO
 from beatneat.config import UserSettings
+from beatneat.db.engine import SessionFactory
+from beatneat.db.format_conversion_repository import FORMAT_CONVERSION_SPEC
+from beatneat.db.inventory_scope import SavedFolder, library_files, library_filter
+from beatneat.db.left_out_files import left_out_files
 from beatneat.db.models import InventoryRecordModel
-from beatneat.db.plex_repair_journal import JournalEntry
-from beatneat.db.repositories import RootRepository, normalize_path
+from beatneat.db.plex_repair_journal import JournalEntry, RepairJournal
+from beatneat.db.repositories import InventoryRepository, RootRepository, normalize_path
 from beatneat.domain.format_conversion import (
     ConversionAudioPlan,
     ConversionOptions,
@@ -71,21 +90,27 @@ if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
 CONVERSION_EXECUTE: Final = "library.convert_formats.execute"
-_MAX_READY: Final = 10_000
-MAX_EXPLICIT_SCOPE_TRACKS: Final = 10_000
 CONVERSION_PILOT_THRESHOLD: Final = 1_000
 CONVERSION_PILOT_SIZE: Final = 50
 CONVERSION_PILOT_LOCATIONS: Final = frozenset(
     {ConversionLocation.BESIDE, ConversionLocation.REPLACE}
 )
 _PREVIEW_TTL: Final = timedelta(hours=1)
+_NOT_REACHED: Final = "The conversion stopped before this file."
+# An older scan never listed these: a Library choice of them also looks in the folders.
+_WALKED_SUFFIXES: Final = frozenset({".wav", ".wave", ".shn"})
+_AUDIO_SUFFIXES: Final = frozenset({*SUPPORTED_MEDIA_SUFFIXES, *UNSUPPORTED_AUDIO})
+
+
+class _Stopped(Exception):
+    """Cancel came while the files were counted or looked at."""
 
 
 class ConversionScope(BaseModel):
     """Exactly one selected-file, album, folder or filtered Library scope."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(None, min_length=1, max_length=MAX_EXPLICIT_SCOPE_TRACKS)
+    paths: list[Path] | None = Field(None, min_length=1)
     folder: Path | None = None
     album: str | None = Field(None, min_length=1, max_length=1024)
     album_artist: str | None = Field(None, min_length=1, max_length=1024)
@@ -133,11 +158,13 @@ class FormatConversionRequest(BaseModel):
     output_root: Path | None = None
     export_by_album: bool | None = None
     cover_max_dimension: int | None = Field(None, ge=0, le=10_000)
+    convert_matching: bool = False
     legacy_wav_shn: bool = False
     pilot_first: bool = False
 
 
 class _BoundConversion(BaseModel):
+    room: run_capacity.Allowance | None = None
     model_config = ConfigDict(frozen=True)
     options: ConversionOptions
     preview: ConversionPreview
@@ -148,6 +175,16 @@ class _BoundConversion(BaseModel):
     loudness_reference_lufs: float
     playlist_edits: tuple[PlaylistEdit, ...] = ()
     playlist_problems: tuple[PlaylistProblem, ...] = ()
+    # 0.9.10: a window that did not make the plan can plan its files again.
+    placement: ConversionPlacement | None = None
+    convert_matching: bool = False
+    preview_nonce: str = Field(default_factory=lambda: uuid4().hex)
+
+
+def _verified_plan(document: str, confirmation: str) -> _BoundConversion:
+    if sha256(document.encode()).hexdigest() != confirmation:
+        raise ValueError("The conversion preview expired or was already used. Preview again.")
+    return _BoundConversion.model_validate_json(document)
 
 
 class FormatConversionOperations:
@@ -155,25 +192,73 @@ class FormatConversionOperations:
         self._service = service
         self._sessions = service.session_factory
 
-    def plan(self, request: FormatConversionRequest) -> dict[str, Any]:
-        """Count candidate paths without reading audio."""
+    def plan(
+        self,
+        request: FormatConversionRequest,
+        *,
+        is_cancelled: Callable[[], bool] = lambda: False,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Count candidate paths without reading audio, in all and by their extension."""
+
+        del progress  # nobody knows the total before the count ends
         settings = self._service._settings()
         options, placement = self._selections(settings, request)
-        known_noops = self._count_known_noops(request, settings, options, placement)
-        total, possible = known_noops or 0, 0
-        if known_noops is None:
-            for candidate in self._candidates(request, settings):
-                total += 1
-                possible += not _beside_noop(candidate.path, options, placement)
+        document: dict[str, Any] = {}
+        counts = self._inventory_counts(request, settings)
+        if counts is None:
+            counts = Counter()
+            try:
+                for candidate in self._candidates(request, settings, is_cancelled):
+                    counts[candidate.path.suffix.casefold()] += 1
+            except _Stopped:
+                counts.clear()
+                document["cancelled"] = True
+        else:  # 0.9.10: the records of the last scan, so also what it could not reach
+            with self._sessions() as session:
+                document |= left_out_files(session).document()
+        total = counts.total()
+        same = (
+            counts[options.target.suffix] if placement.location is ConversionLocation.BESIDE else 0
+        )
         return {
             "total": total,
-            "potential_count": possible,
-            "same_extension_count": total - possible,
+            "potential_count": total - same,
+            "same_extension_count": same,
+            "extensions": dict(sorted(counts.items())),
             "target": options.target.value,
             "location": placement.location.value,
+            **document,
         }
 
-    def preview(self, request: FormatConversionRequest) -> dict[str, Any]:
+    def preview(
+        self,
+        request: FormatConversionRequest,
+        *,
+        is_cancelled: Callable[[], bool] = lambda: False,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """The plan to confirm. Stopped between two files, it keeps nothing to confirm."""
+
+        try:
+            return self._preview(request, is_cancelled, progress or (lambda *_: None))
+        except _Stopped:
+            return {
+                "cancelled": True,
+                "confirmation_id": None,
+                "items": [],
+                "ready_count": 0,
+                "total": 0,
+                "same_extension_count": 0,
+                "shown": 0,
+            }
+
+    def _preview(
+        self,
+        request: FormatConversionRequest,
+        is_cancelled: Callable[[], bool],
+        progress: Callable[[int, int, str], None],
+    ) -> dict[str, Any]:
         settings = self._service._settings()
         options, placement = self._selections(settings, request)
         if request.pilot_first and (
@@ -187,34 +272,70 @@ class FormatConversionOperations:
             )
         codec = self._codec(settings.ffmpeg_executable, settings.fingerprint_executable)
         candidates: list[ConversionCandidate] = []
+        later: list[str] = []
         known_noops = self._count_known_noops(request, settings, options, placement)
         skipped = known_noops or 0
-        scope_rows = self._candidates(request, settings) if known_noops is None else ()
+        scope_rows = (
+            self._candidates(request, settings, is_cancelled, progress)
+            if known_noops is None
+            else ()
+        )
         for candidate in scope_rows:
             if _beside_noop(candidate.path, options, placement):
                 skipped += 1
                 continue
-            if len(candidates) >= _MAX_READY:
-                raise ValueError("Narrow the selection to at most 10,000 possible conversions.")
+            if request.pilot_first and len(candidates) >= CONVERSION_PILOT_THRESHOLD:
+                # Beyond the threshold only the first 50 need probes. The other names are
+                # inputs to fresh previews, never part of this confirmation.
+                later.append(str(candidate.path))
+                continue
             candidates.append(candidate)
         pilot = None
-        if request.pilot_first and len(candidates) > CONVERSION_PILOT_THRESHOLD:
+        if later:
             pilot = {
                 "remaining_paths": [
                     str(candidate.path) for candidate in candidates[CONVERSION_PILOT_SIZE:]
-                ],
+                ]
+                + later,
                 "unchanged_count": skipped,
             }
             candidates = candidates[:CONVERSION_PILOT_SIZE]
             skipped = 0
+
+        def counted() -> Iterable[ConversionCandidate]:
+            for number, candidate in enumerate(candidates):
+                if is_cancelled():
+                    raise _Stopped
+                progress(number, len(candidates), candidate.path.name)
+                yield candidate
+            progress(len(candidates), len(candidates), "")
+
+        def already(path: Path, audio: ConversionAudioPlan) -> bool:
+            codec.check_source(path, audio, is_cancelled)
+            return not request.convert_matching and _matches_quality(path, audio, request)
+
+        def inspect(
+            path: Path, audio: ConversionAudioPlan
+        ) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]:
+            codec.check_fingerprint(audio)
+            return _tag_notes(path, audio)
+
+        def leave_headroom(path: Path, audio: ConversionAudioPlan) -> ConversionAudioPlan:
+            try:
+                return codec.leave_headroom(path, audio, is_cancelled=is_cancelled)
+            except LosslessCodecCancelled:
+                raise _Stopped from None
+
         preview = preview_format_conversion(
-            candidates,
+            counted(),
             options,
             placement,
             probe=codec.probe,
-            assess_recovery=self._capacity,
+            assess_recovery=self.preview_room,
             max_path_length=settings_max_path(settings),
-            inspect_tags=_tag_notes,
+            inspect_tags=inspect,
+            already=already,
+            leave_headroom=leave_headroom,
             intake_folders=settings.intake_folders,
         )
         root = self._recovery_root(settings)
@@ -234,6 +355,7 @@ class FormatConversionOperations:
         edits = playlists.edits
         require_playlist_recovery_root(edits, root)
         playlist_sizes = playlist_recovery_sizes(edits, moving)
+        room = None
         blocked_capacity = preview.recovery_assessment
         if ready and root is not None:
             blocked_capacity = self._capacity(
@@ -247,22 +369,15 @@ class FormatConversionOperations:
                 + sum(playlist_sizes),
                 reserve=False,  # 0.8.64: a preview reserves nothing
             )
-            self._service._require_recovery_capacity(blocked_capacity)
+            room = run_capacity.proposal(root, blocked_capacity)
         rows = [_item_document(item) for item in safe_items]
-        if request.legacy_wav_shn:
-            from beatneat.application.lossless_conversion import lossless_sidecars
-
-            by_folder: dict[Path, list[str]] = {}
-            for item, row in zip(safe_items, rows, strict=True):
-                if item.status != "ready":
-                    continue
-                if item.source.parent not in by_folder:
-                    by_folder[item.source.parent] = lossless_sidecars(item.source)
-                row["sidecars"] = by_folder[item.source.parent]
+        _name_sidecars(safe_items, rows)
+        _name_lists(safe_items, rows)
         album_groups = _ready_album_groups(preview, ready)
         confirmation = None
         if ready and root is not None:
             binding = _BoundConversion(
+                room=room,
                 options=options,
                 preview=ConversionPreview(ready, album_groups, None),
                 recovery_root=root,
@@ -276,10 +391,12 @@ class FormatConversionOperations:
                 loudness_reference_lufs=settings.loudness_tags_reference_lufs,
                 playlist_edits=edits,
                 playlist_problems=playlists.problems,
+                placement=placement,
+                convert_matching=request.convert_matching,
             )
             confirmation = self._retain(binding)
         document = {
-            "confirmation_id": confirmation,
+            **run_capacity.confirmation_fields(confirmation, room),
             **preview_moves(
                 settings,
                 (
@@ -292,6 +409,7 @@ class FormatConversionOperations:
             "ready_count": len(ready),
             "total": len(preview.items) + skipped,
             "same_extension_count": skipped,
+            "already_count": sum(item.status == "already" for item in safe_items),
             "shown": len(rows),
             "target": options.target.value,
             "location": placement.location.value,
@@ -330,131 +448,124 @@ class FormatConversionOperations:
         *,
         playlist_exception_confirmation_id: str | None = None,
     ) -> dict[str, Any]:
-        run_id = str(controls.run_id)
-        binding = self._load(confirmation, run_id=run_id)
+        binding, owner = self._claim(confirmation, controls)
         require_playlist_exception_confirmation(
             confirmation, binding.playlist_problems, playlist_exception_confirmation_id
         )
         transaction = FormatConversionTransactions(self._sessions)
         settings = self._service._settings()
-        if self._recovery_root(settings) != binding.recovery_root:
-            raise ValueError("The managed recovery folder changed. Make a new preview.")
         items = binding.preview.items
         codec = self._codec(binding.ffmpeg_executable, binding.fpcalc_executable)
-        roots = self._roots(settings)
-        for item in items:
-            if not any(item.source.is_relative_to(root) for root in roots):
-                raise ValueError("A source folder is no longer available in the Library.")
-        existing = {entry.entry_id: entry for entry in transaction.journal.run_entries(run_id)}
-        pending = [
-            item for index, item in enumerate(items) if _entry_id(run_id, index) not in existing
-        ]
-        album_copies = {
-            group.sources[0]: group.moves for group in binding.preview.album_copies if group.sources
-        }
-        if any(
-            item.source in album_copies
-            and is_manual_lane(item.source.parent, settings.intake_folders)
-            for item in pending
-        ):
-            raise ValueError("A source is now in an intake folder. Preview the conversion again.")
+        earlier = _Earlier(transaction, owner)
+        pending = [item for item in items if earlier.result(item) is None]
+        if changed := self._changed_settings(binding, settings, pending):
+            raise ValueError(f"{changed} Make a new conversion preview.")
+        album_copies = _album_copies(binding)
         moving = _playlist_successors(pending)
-        if (
-            moving
-            and (binding.playlist_edits or binding.playlist_problems)
-            and not settings.playlist_files_follow_changes
-        ):
-            raise ValueError("The playlist setting changed. Make a new conversion preview.")
         if moving and settings.playlist_files_follow_changes:
             current_playlists = review_library_playlist_review(self._sessions, moving)
-            if current_playlists.problems != binding.playlist_problems:
+            # A run that goes on asks about the files that are left only: the others' playlists
+            # may be right by now, and nothing may be new.
+            known = binding.playlist_problems
+            if (
+                any(problem not in known for problem in current_playlists.problems)
+                if len(pending) < len(items)
+                else current_playlists.problems != known
+            ):
                 raise ValueError(
                     "The local playlist problems changed. Make a new conversion preview."
                 )
             _require_reviewed_playlist_scope(binding.playlist_edits, current_playlists.edits)
         playlist_batch = PlaylistUpdateBatch(binding.playlist_edits, _playlist_successors(items))
+        playlist_batch.went_on(earlier.playlist_steps())
         if pending:
-            playlist_sizes = playlist_recovery_sizes(binding.playlist_edits, moving)
-            self._service._require_recovery_capacity(
-                self._capacity(
-                    binding.recovery_root,
-                    len(pending) + len(playlist_sizes),
-                    sum(
-                        item.source_identity.size_bytes
-                        for item in pending
-                        if item.source_identity is not None
-                    )
-                    + sum(playlist_sizes),
-                )
-            )
+            self._service._require_recovery_capacity(self._room(binding, pending))
         results: list[dict[str, Any]] = []
         workers = settings.conversion_workers
+        unread = [entry for entry in earlier.converted() if not self._in_library(entry)]
+        moved = {**moving, **_successors(unread)}
 
         def stage_tags(source: Path, stage: Path, audio: ConversionAudioPlan) -> None:
             self._stage_tags(source, stage, audio, binding)
 
         with (
             self._service._plex_playlists().scope(
-                list(moving),
+                list(moved),
                 operation_kind="library.convert_formats",
                 successors={
-                    source: target for source, target in moving.items() if target is not None
+                    source: target for source, target in moved.items() if target is not None
                 },
             ) as plex,
             ThreadPoolExecutor(max_workers=workers, thread_name_prefix="convert-local") as local,
             ThreadPoolExecutor(max_workers=workers, thread_name_prefix="convert-share") as share,
+            SongTurns() as turns,
         ):
+            for entry in unread:
+                # The program ended between this file's conversion and the Library's reading of it.
+                self._project(entry, undo=False)
+                for source, target in _successors([entry]).items():
+                    plex.moved(source, target)
             for batch in batched(enumerate(items), workers):
                 ordered: list[
                     tuple[ConversionPreviewItem, JournalEntry | Future[ConversionStage]]
                 ] = []
                 stopped = False
-                for index, item in batch:
-                    operation_id = _entry_id(run_id, index)
-                    previous = existing.get(operation_id)
-                    if previous is not None:
-                        # What the interrupted run left in the middle of this file, first.
-                        ordered.append((item, transaction.settle(previous)))
-                        continue
-                    if controls.should_stop():
-                        stopped = True
-                        break
-                    work = transaction.begin(
-                        item,
-                        recovery_root=binding.recovery_root,
-                        run_id=run_id,
-                        operation_id=operation_id,
-                        companions=(*item.lyrics_copies, *album_copies.get(item.source, ())),
-                        playlist_bound=playlist_batch.affects(item.source),
-                    )
-                    if isinstance(work, JournalEntry):
-                        ordered.append((item, work))
-                        continue
-                    lane = share if _network_stage(item, binding.recovery_root) else local
-                    future = lane.submit(
-                        transaction.stage,
-                        work,
-                        options=binding.options,
-                        codec=codec,
-                        apply_tags=stage_tags,
-                    )
-                    ordered.append((item, future))
-                for item, work_result in ordered:
-                    if isinstance(work_result, Future):
-                        outcome = transaction.publish(
-                            work_result.result(),
-                            playlist_batch=playlist_batch,
+                try:
+                    for index, item in batch:
+                        previous = earlier.result(item)
+                        if previous is not None:
+                            ordered.append((item, previous))
+                            continue
+                        if controls.should_stop():
+                            stopped = True
+                            break
+                        free = turns.take(item.source)
+                        work = transaction.begin(
+                            earlier.as_it_is(item),
+                            recovery_root=binding.recovery_root,
+                            run_id=owner,
+                            operation_id=earlier.new_id(str(controls.run_id), index),
+                            companions=(*item.lyrics_copies, *album_copies.get(item.source, ())),
+                            playlist_bound=playlist_batch.affects(item.source),
                         )
-                        if outcome.state == "COMMITTED":
-                            self._project(outcome, undo=False)
-                            if (target := moving.get(item.source)) is not None:
-                                plex.moved(item.source, target)
-                    else:
-                        outcome = work_result
-                    if outcome.state == "COMMITTED":
-                        playlist_batch.committed(transaction.playlists.swaps(outcome))
-                    results.append(_document(outcome))
-                    controls.position_progress(len(results), len(items), str(item.source))
+                        if isinstance(work, JournalEntry):
+                            ordered.append((item, work))
+                            continue
+                        if not free:
+                            refused = ConversionStage(work, None, SONG_IN_USE)
+                            ordered.append(
+                                (item, transaction.discard_prepared(refused, SONG_IN_USE))
+                            )
+                            continue
+                        lane = share if _network_stage(item, binding.recovery_root) else local
+                        future = lane.submit(
+                            transaction.stage,
+                            work,
+                            options=binding.options,
+                            codec=codec,
+                            apply_tags=stage_tags,
+                        )
+                        ordered.append((item, future))
+                    while ordered:
+                        item, work_result = ordered.pop(0)
+                        if isinstance(work_result, Future):
+                            outcome = transaction.publish(
+                                work_result.result(),
+                                playlist_batch=playlist_batch,
+                            )
+                            if outcome.state == "COMMITTED":
+                                self._project(outcome, undo=False)
+                                if (new_place := moving.get(item.source)) is not None:
+                                    plex.moved(item.source, new_place)
+                                playlist_batch.committed(transaction.playlists.swaps(outcome))
+                        else:
+                            outcome = work_result
+                        turns.done(item.source)
+                        results.append(_result_document(outcome, item))
+                        controls.position_progress(len(results), len(items), str(item.source))
+                except Exception:
+                    _put_away(transaction, ordered)
+                    raise
                 if stopped:
                     break
 
@@ -466,6 +577,84 @@ class FormatConversionOperations:
             "playlist_carry": plex.summary(),
         }
 
+    def _room(
+        self, binding: _BoundConversion, items: Sequence[ConversionPreviewItem], **options: bool
+    ) -> RecoveryCapacityAssessment:
+        """The room in the recovery folder that these files and their playlists need."""
+
+        lists = playlist_recovery_sizes(binding.playlist_edits, _playlist_successors(items))
+        songs = [item.source_identity.size_bytes for item in items if item.source_identity]
+        with run_capacity.allowed_for_run(binding.room):
+            return self._capacity(
+                binding.recovery_root, len(items) + len(lists), sum(songs) + sum(lists), **options
+            )
+
+    def _changed_settings(
+        self,
+        binding: _BoundConversion,
+        settings: UserSettings,
+        items: Sequence[ConversionPreviewItem],
+    ) -> str:
+        """Which setting no longer fits the confirmed plan of these files; "" when all do."""
+
+        if self._recovery_root(settings) != binding.recovery_root:
+            return "The managed recovery folder changed."
+        roots = self._roots(settings)
+        if not all(any(item.source.is_relative_to(root) for root in roots) for item in items):
+            return "A source folder is no longer available in the Library."
+        copies = _album_copies(binding)
+        if any(
+            item.source in copies and is_manual_lane(item.source.parent, settings.intake_folders)
+            for item in items
+        ):
+            return "A source is now in an intake folder."
+        if (
+            _playlist_successors(items)
+            and (binding.playlist_edits or binding.playlist_problems)
+            and not settings.playlist_files_follow_changes
+        ):
+            return "The playlist setting changed."
+        return ""
+
+    def continue_problem(self, confirmation: str) -> str | None:
+        """0.9.10: why a conversion that stopped can't go on now; None when it can.
+
+        Asked before the run that goes on is stored: a run is continued only once, so one that is
+        refused at its start would take the Continue with it. Read-only."""
+
+        with self._sessions() as session:
+            row = session.execute(
+                text(
+                    "SELECT plan_document, claimed_run FROM format_conversion_plans "
+                    "WHERE confirmation_id = :id AND claimed_run IS NOT NULL"
+                ),
+                {"id": confirmation},
+            ).first()
+        if row is None:
+            return None  # the run says it itself
+        binding = _verified_plan(row[0], confirmation)
+        transaction = FormatConversionTransactions(self._sessions)
+        last = _last_entries(transaction.journal.run_entries(str(row[1])))
+        middle = {place for place, entry in last.items() if transaction.is_in_the_middle(entry)}
+        left = [
+            item
+            for item in binding.preview.items
+            if (place := _place(item.source)) in middle or _is_left(last.get(place))
+        ]
+        folders = {path.parent for item in left for path in (item.source, item.target) if path}
+        try:
+            transaction.require_drives(
+                last.values(), [binding.recovery_root, *folders] if left else ()
+            )
+        except ValueError as error:
+            return str(error)
+        if changed := self._changed_settings(binding, self._service._settings(), left):
+            return f"{changed} Change it back, or choose Cancel and plan the files that are left."
+        if not left:
+            return None
+        room = self._room(binding, left, reserve=False)  # the run's own check reserves
+        return None if room.allowed else room.message
+
     def undo(self, operation_id: str) -> dict[str, Any]:
         transaction = FormatConversionTransactions(self._sessions)
         original = transaction.journal.entry(operation_id)
@@ -473,25 +662,47 @@ class FormatConversionOperations:
             raise ValueError("Unknown format conversion.")
         source, target = Path(original.scope), Path(original.started["target"])
         replace_original = original.started["retire_source"] is True
-        with self._service._plex_playlists().scope(
-            [target],
-            operation_kind="library.convert_formats.undo",
-            successors={target: source},
-            moving=replace_original and target != source,
-        ) as plex:
-            result = transaction.undo(
-                operation_id,
-                check_capacity=lambda root, count, size: self._service._require_recovery_capacity(
-                    self._capacity(root, count, size)
-                ),
+        with song_turn(source, target):
+            current = transaction.journal.entry(operation_id)
+            if current is not None and current.state == "UNDONE":
+                return (
+                    _document(current)
+                    | new_file_left(current)
+                    | {
+                        "already_undone": True,
+                        "undone_count": 0,
+                        "complete": False,
+                    }
+                )
+            with self._service._plex_playlists().scope(
+                [target],
+                operation_kind="library.convert_formats.undo",
+                successors={target: source},
+                moving=replace_original and target != source,
+            ) as plex:
+                result = transaction.undo(
+                    operation_id,
+                    check_capacity=lambda root, count, size: (
+                        self._service._require_recovery_capacity(self._capacity(root, count, size))
+                    ),
+                )
+                if result.state == "UNDONE":
+                    self._project(result, undo=True)
+                    if replace_original and target != source:
+                        plex.moved(target, source)
+        found = _document(result) | new_file_left(result)
+        if result.state == "UNDONE":
+            playlists = transaction.playlists.swaps(result, undo=True, required=False).edits
+            found |= playlists_result(
+                playlists,
+                playlists_left_from(result.outcome.get(PLAYLISTS_LEFT)),
             )
-            if result.state in {"UNDONE", "FAILED"}:
-                self._project(result, undo=True)
-                if result.state == "UNDONE" and replace_original and target != source:
-                    plex.moved(target, source)
-        found = _document(result)
-        if result.state == "FAILED":  # 0.9.9: it never got into place, and is taken back now
+        if result.state == "FAILED":
             found["message"] = taken_back(result)
+        found["undone_count"] = int(result.state == "UNDONE")
+        found["complete"] = result.state == "UNDONE" and not (
+            found.get("new_file_missed") or found.get(PLAYLISTS_LEFT)
+        )
         return found
 
     def _project(self, entry: JournalEntry, *, undo: bool) -> None:
@@ -499,9 +710,25 @@ class FormatConversionOperations:
         replaced = entry.started["retire_source"] is True
         if entry.started["enter_library"] is not True:
             return
+        if (
+            source == target
+            and entry.started.get("write_kind") == "audio_leveling"
+            and entry.outcome.get("audio_payload_sha256")
+        ):
+            # A playback tag edit already followed the song in the journal transaction.
+            # A second scan can replace its measured duration with a container estimate.
+            # Still register a new, changed or pending file through the ordinary scan.
+            with self._sessions() as session:
+                known = InventoryRepository(session).get_by_path(source)
+            if known and known.status == "ok":
+                with suppress(OSError):
+                    current = source.stat()
+                    if (known.size_bytes, known.modified_time_ns) == (
+                        current.st_size,
+                        current.st_mtime_ns,
+                    ):
+                        return
         if undo:
-            if target != source:
-                self._service._retire_converted_file(target, "format_conversion_undone")
             if replaced:
                 self._service._register_converted_file(source)
         else:
@@ -514,7 +741,9 @@ class FormatConversionOperations:
     ) -> None:
         tags = read_conversion_tags(source, audio.target)
         loudness = None
-        if audio.verification != "identical_pcm" and tags.loudness:
+        # 0.9.10: a song made quieter gets level tags in any case: players then play it as loud as
+        # the others.
+        if audio.headroom_db or (audio.verification != "identical_pcm" and tags.loudness):
             executable = FfmpegCodec(executable=binding.ffmpeg_executable).availability().ffmpeg
             if executable is None:
                 raise ValueError("FFmpeg is required to measure the converted audio's loudness.")
@@ -617,30 +846,51 @@ class FormatConversionOperations:
             != {suffix}
         ):
             return None
+        counts = self._inventory_counts(request, settings)
+        return None if counts is None else counts.total()
+
+    def _inventory_counts(
+        self, request: FormatConversionRequest, settings: UserSettings
+    ) -> Counter[str] | None:
+        """The Library's files of the last scan by extension, from their names alone; None for a
+        scope whose files are looked for."""
+
+        suffixes = {f".{item.removeprefix('.').casefold()}" for item in request.scope.suffixes}
+        if not request.scope.library or request.legacy_wav_shn or suffixes & _WALKED_SUFFIXES:
+            return None
+        counts: Counter[str] = Counter()
         roots = tuple(normalize_path(root).rstrip("\\/") + os.sep for root in self._roots(settings))
         if not roots:
-            return 0
+            return counts
         inventory = InventoryRecordModel
-        query = select(inventory.normalized_path, inventory.filename).where(
-            inventory.status != "unavailable",
-            func.lower(inventory.filename).endswith(suffix, autoescape=True),
-        )
+        name = func.lower(inventory.filename)
+        query = select(inventory.normalized_path, inventory.filename)
+        if suffixes:
+            query = query.where(or_(*(name.endswith(item, autoescape=True) for item in suffixes)))
         with self._sessions() as session:
-            rows = session.execute(query.execution_options(yield_per=4_000))
-            return sum(
-                1
-                for path, name in rows
-                if str(path).startswith(roots) and not is_hidden_or_staging_name(name)
-            )
+            query = query.where(*library_files(session))
+            for path, filename in session.execute(query.execution_options(yield_per=4_000)):
+                suffix = os.path.splitext(filename)[1].casefold()
+                if (
+                    suffix in _AUDIO_SUFFIXES
+                    and str(path).startswith(roots)
+                    and not is_hidden_or_staging_name(filename)
+                ):
+                    counts[suffix] += 1
+        return counts
 
     def _candidates(
-        self, request: FormatConversionRequest, settings: UserSettings
+        self,
+        request: FormatConversionRequest,
+        settings: UserSettings,
+        is_cancelled: Callable[[], bool] = lambda: False,
+        progress: Callable[[int, int, str], None] | None = None,
     ) -> Iterable[ConversionCandidate]:
         scope = request.scope
         roots = self._roots(settings)
         suffixes = {f".{suffix.removeprefix('.').casefold()}" for suffix in scope.suffixes}
         if request.legacy_wav_shn:
-            suffixes = {".wav", ".wave", ".shn"}
+            suffixes = set(_WALKED_SUFFIXES)
         seen: set[str] = set()
 
         def candidate(
@@ -671,38 +921,44 @@ class FormatConversionOperations:
             ):
                 raise ValueError("Choose a folder inside an available Library root.")
             _assert_no_reparse_components(folder)
-            for path in _walk_paths(folder):
+            for path in _walk_paths(folder, is_cancelled):
                 item = candidate(path)
                 if item:
                     yield item
             return
 
         if scope.paths:
-            with self._sessions() as session:
-                for path in scope.paths:
+            model = InventoryRecordModel
+            for start, batch in enumerate(batched(scope.paths, 500)):
+                if is_cancelled():
+                    raise _Stopped
+                if progress and len(scope.paths) > 1_000:
+                    progress(start * 500, len(scope.paths), batch[0].name)
+                for path in batch:
                     if not path.is_absolute() or ".." in path.parts:
                         raise ValueError("Choose absolute track paths within the Library.")
                     if not any(path.is_relative_to(root) for root in roots):
                         raise ValueError("A selected track is outside the available Library roots.")
-                    record = session.execute(
-                        select(InventoryRecordModel).where(
-                            InventoryRecordModel.normalized_path == normalize_path(path)
+                keys = [normalize_path(path) for path in batch]
+                with self._sessions() as session:
+                    facts = {
+                        key: (album_artist, artist, album)
+                        for key, album_artist, artist, album in session.execute(
+                            select(
+                                model.normalized_path, model.album_artist, model.artist, model.album
+                            ).where(model.normalized_path.in_(keys))
                         )
-                    ).scalar_one_or_none()
-                    item = candidate(
-                        path,
-                        record.album_artist if record else None,
-                        record.artist if record else None,
-                        record.album if record else None,
-                    )
+                    }
+                for path, key in zip(batch, keys, strict=True):
+                    if is_cancelled():
+                        raise _Stopped
+                    item = candidate(path, *facts.get(key, (None, None, None)))
                     if item:
                         yield item
             return
 
         inventory = InventoryRecordModel
-        query = select(
-            inventory.path, inventory.album_artist, inventory.artist, inventory.album
-        ).where(inventory.status != "unavailable")
+        query = select(inventory.path, inventory.album_artist, inventory.artist, inventory.album)
         if scope.album:
             query = query.where(func.lower(inventory.album) == scope.album.lower())
             if scope.album_artist:
@@ -711,19 +967,47 @@ class FormatConversionOperations:
                     == scope.album_artist.lower()
                 )
         with self._sessions() as session:
-            for stored_path, album_artist, artist, album in session.execute(
+            saved = [
+                SavedFolder.of(root.path, recursive=root.recursive)
+                for root in library_filter(session).scope_roots
+            ]
+            query = query.where(*library_files(session))
+            # The first pass visits even the names that won't need a probe. Give this
+            # pass its own total. The next pass starts at zero with just the candidates.
+            total = 0
+            if progress and scope.library:
+                total = session.scalar(query.with_only_columns(func.count(inventory.id))) or 0
+            records = session.execute(
                 query.order_by(inventory.id).execution_options(yield_per=1_000)
-            ):
-                item = candidate(Path(stored_path), album_artist, artist, album)
+            )
+            for index, (stored_path, album_artist, artist, album) in enumerate(records):
+                if is_cancelled():
+                    raise _Stopped
+                path = Path(stored_path)
+                if progress and total > 1_000 and index % 512 == 0:
+                    progress(index, total, path.name)
+                item = candidate(path, album_artist, artist, album)
                 if item:
                     yield item
-        if scope.library and suffixes & {".wav", ".wave", ".shn"}:
+        if scope.library and suffixes & _WALKED_SUFFIXES:
             # The original WAV/SHN preset works even for formats an older scan never inventoried.
             for library in roots:
-                for path in _walk_paths(library):
+                for path in _walk_paths(library, is_cancelled):
+                    key = normalize_path(path)
+                    if saved and not any(folder.holds(key) for folder in saved):
+                        continue
                     item = candidate(path)
                     if item:
                         yield item
+
+    def preview_room(self, root: Path, count: int, size: int) -> RecoveryCapacityAssessment:
+        """Keep eligible tracks for the final check including all playlist copies."""
+        first = self._capacity(root, count, size, reserve=False)
+        room = run_capacity.offer(root, first)
+        if not room:
+            return first
+        with run_capacity.allowed_for_run(room):
+            return self._capacity(root, count, size, reserve=False)
 
     def _capacity(
         self, root: Path, count: int, size: int, *, reserve: bool = True
@@ -738,7 +1022,8 @@ class FormatConversionOperations:
         return Path(value).expanduser().absolute() if value else None
 
     def _retain(self, binding: _BoundConversion) -> str:
-        confirmation = uuid4().hex + uuid4().hex
+        document = binding.model_dump_json()
+        confirmation = sha256(document.encode()).hexdigest()
         now = int(datetime.now(UTC).timestamp())
         with self._sessions.begin() as session:
             session.execute(
@@ -754,50 +1039,325 @@ class FormatConversionOperations:
                     "(confirmation_id, plan_document, created_at) "
                     "VALUES (:id, :plan, :now)"
                 ),
-                {"id": confirmation, "plan": binding.model_dump_json(), "now": now},
+                {"id": confirmation, "plan": document, "now": now},
             )
         return confirmation
 
-    def _load(self, confirmation: str, *, run_id: str | None = None) -> _BoundConversion:
-        cutoff = int((datetime.now(UTC) - _PREVIEW_TTL).timestamp())
-        with self._sessions.begin() as session:
-            if run_id is None:
-                row = session.execute(
-                    text(
-                        "SELECT plan_document, claimed_run FROM format_conversion_plans "
-                        "WHERE confirmation_id = :id AND created_at >= :cutoff"
-                    ),
-                    {"id": confirmation, "cutoff": cutoff},
-                ).first()
-                if row is not None and row[1] is not None:
-                    raise ValueError("This conversion preview has already been used.")
-                payload = None if row is None else row[0]
-            else:
-                payload = session.execute(
-                    text(
-                        "UPDATE format_conversion_plans SET claimed_run = :run "
-                        "WHERE confirmation_id = :id AND (claimed_run = :run OR "
-                        "(claimed_run IS NULL AND created_at >= :cutoff)) RETURNING plan_document"
-                    ),
-                    {"id": confirmation, "run": run_id, "cutoff": cutoff},
-                ).scalar_one_or_none()
-        if payload is None:
+    def _in_library(self, entry: JournalEntry) -> bool:
+        """Whether the Library knows this conversion: the new file, and that the original left."""
+
+        if entry.started["enter_library"] is not True:
+            return True
+        source, target = Path(entry.scope), Path(entry.started["target"])
+        with self._sessions() as session:
+            inventory = InventoryRepository(session)
+            new, old = inventory.get_by_path(target), inventory.get_by_path(source)
+            return (new is not None and new.status != "unavailable") and (
+                entry.started["retire_source"] is not True
+                or source == target
+                or old is None
+                or old.status == "unavailable"
+            )
+
+    def _claim(self, confirmation: str, controls: Any) -> tuple[_BoundConversion, str]:
+        """The confirmed plan, and the run it belongs to: its files stand in the journal under it.
+
+        A plan belongs to the run that took it first, for good. A run that was interrupted goes
+        on as a new one, which names the one before it (0.9.10): that one may use the plan, and no
+        other."""
+
+        run_id = str(controls.run_id)
+        binding = self._take(confirmation, run_id)
+        if binding is not None:
+            return binding, run_id
+        with self._sessions() as session:
+            row = session.execute(
+                text(
+                    "SELECT plan_document, claimed_run FROM format_conversion_plans "
+                    "WHERE confirmation_id = :id AND claimed_run IS NOT NULL"
+                ),
+                {"id": confirmation},
+            ).first()
+        if row is None or not self._goes_on(confirmation, str(row[1]), controls):
             raise ValueError("The conversion preview expired or was already used. Preview again.")
-        return _BoundConversion.model_validate_json(payload)
+        return _verified_plan(row[0], confirmation), str(row[1])
+
+    def _goes_on(self, confirmation: str, owner: str, controls: Any) -> bool:
+        """Whether this run continues the plan's run: each run between them was interrupted, and
+        none of them works any more. A run is continued only once (``automation/runs``)."""
+
+        before, seen = getattr(controls, "resumed_from", None), set[str]()
+        while isinstance(before, str) and before not in seen:
+            seen.add(before)
+            try:
+                run = self._service.get_operation_run(before)
+            except ValueError:  # its record is gone
+                return False
+            if (
+                run.get("operation") != CONVERSION_EXECUTE
+                or run.get("status") != "interrupted"
+                or (run.get("arguments") or {}).get("confirmation_id") != confirmation
+            ):
+                return False
+            if before == owner:
+                return True
+            before = (run.get("progress") or {}).get("resumed_from")
+        return False
+
+    def _take(self, confirmation: str, run_id: str) -> _BoundConversion | None:
+        """Take the plan for this run; None when it is too old, or another run's."""
+
+        with self._sessions.begin() as session:
+            payload = session.execute(
+                text(
+                    "UPDATE format_conversion_plans SET claimed_run = :run "
+                    "WHERE confirmation_id = :id AND (claimed_run = :run OR "
+                    "(claimed_run IS NULL AND created_at >= :cutoff)) RETURNING plan_document"
+                ),
+                {"id": confirmation, "run": run_id, "cutoff": _cutoff()},
+            ).scalar_one_or_none()
+            return None if payload is None else _verified_plan(payload, confirmation)
+
+    def _load(self, confirmation: str) -> _BoundConversion:
+        """A plan that no run has taken yet."""
+
+        with self._sessions() as session:
+            row = session.execute(
+                text(
+                    "SELECT plan_document, claimed_run FROM format_conversion_plans "
+                    "WHERE confirmation_id = :id AND created_at >= :cutoff"
+                ),
+                {"id": confirmation, "cutoff": _cutoff()},
+            ).first()
+        if row is None:
+            raise ValueError("The conversion preview expired or was already used. Preview again.")
+        if row[1] is not None:
+            raise ValueError("This conversion preview has already been used.")
+        return _verified_plan(row[0], confirmation)
+
+
+def _place(source: Path | str) -> str:
+    return os.path.normcase(str(source))
+
+
+def _last_entries(entries: Iterable[JournalEntry]) -> dict[str, JournalEntry]:
+    """What became of each file at last. A file that was taken back is converted again."""
+
+    return {_place(entry.scope): entry for entry in entries}
+
+
+def _is_left(entry: JournalEntry | None) -> bool:
+    """Whether a run that goes on converts this file."""
+
+    return entry is None or was_interrupted(entry)
+
+
+def _album_copies(binding: _BoundConversion) -> dict[Path, tuple[Any, ...]]:
+    """The pictures that go with an album, by the song that takes them along."""
+
+    return {
+        group.sources[0]: group.moves for group in binding.preview.album_copies if group.sources
+    }
+
+
+class _Earlier:
+    """What a conversion did with its files before this run went on with it.
+
+    ``owner``: the run its journal entries stand under. The files a stopped program left in the
+    middle are settled first, as each start does: finished when the new file is in its place, taken
+    back otherwise. Only a file that was taken back is converted again, under an id of its own; a
+    file that was converted, undone or refused stays as it is."""
+
+    def __init__(self, transaction: FormatConversionTransactions, owner: str) -> None:
+        self._transaction = transaction
+        self._entries = transaction.journal.run_entries(owner)
+        self._ids = {entry.entry_id for entry in self._entries}
+        self._last = {
+            place: transaction.settle_before_going_on(entry)
+            for place, entry in _last_entries(self._entries).items()
+        }
+
+    def _entry(self, item: ConversionPreviewItem) -> JournalEntry | None:
+        return self._last.get(_place(item.source))
+
+    def result(self, item: ConversionPreviewItem) -> JournalEntry | None:
+        """What became of a file; None when it is still to be converted."""
+
+        entry = self._entry(item)
+        return None if _is_left(entry) else entry
+
+    def playlist_steps(self) -> Iterator[PlaylistSwap]:
+        """Every playlist file that this conversion wrote, and that an Undo or a start put back."""
+
+        for entry in self._entries:
+            for undo in (False, True):
+                yield from self._transaction.playlists.swaps(entry, undo=undo, required=False)
+
+    def converted(self) -> list[JournalEntry]:
+        return [entry for entry in self._last.values() if entry.state == "COMMITTED"]
+
+    def as_it_is(self, item: ConversionPreviewItem) -> ConversionPreviewItem:
+        """The file as it is now. The one that was put back from its copy has the bytes the person
+        confirmed, and another time."""
+
+        entry = self._entry(item)
+        now = None if entry is None else self._transaction.original_identity(entry)
+        return item if now is None else replace(item, source_identity=now)
+
+    def new_id(self, run_id: str, index: int) -> str:
+        found = _entry_id(run_id, index)
+        while found in self._ids:
+            found = _entry_id(found, index)
+        self._ids.add(found)
+        return found
+
+
+def _put_away(
+    transaction: FormatConversionTransactions,
+    left: Iterable[tuple[ConversionPreviewItem, JournalEntry | Future[ConversionStage]]],
+) -> None:
+    """The conversion ends with an error: the new files that were made ahead of it are taken away,
+    and their originals stay. What can't be settled now is settled at the next start."""
+
+    for _item, work in left:
+        if isinstance(work, Future):
+            with suppress(Exception):
+                transaction.discard_prepared(work.result(), _NOT_REACHED)
+
+
+def conversion_files(sessions: SessionFactory, confirmation: str) -> dict[str, Any]:
+    """What the journal knows of the conversion of one confirmed plan (0.9.10): the run that took
+    the plan ("" while none did), and by file the last thing that became of it. Read-only: what a
+    window says about a conversion that failed, was interrupted or got no answer."""
+
+    with sessions() as session:
+        owner = session.execute(
+            text("SELECT claimed_run FROM format_conversion_plans WHERE confirmation_id = :id"),
+            {"id": confirmation},
+        ).scalar_one_or_none()
+    if owner is None:
+        return {"run_id": "", "files": []}
+    entries = RepairJournal(sessions, FORMAT_CONVERSION_SPEC).run_entries(str(owner))
+    return {
+        "run_id": str(owner),
+        "files": [
+            {
+                "id": entry.entry_id,
+                "scope": entry.scope,
+                "state": entry.state,
+                "message": what_it_says(entry),
+                "size_bytes": entry.outcome.get("size"),
+                # Only taken back because the program ended: a run that goes on converts it.
+                "again": was_interrupted(entry),
+                # Undo was refused or could not finish, and the new file is at its place.
+                "stays": entry.outcome.get(NEW_STAYS) is True,
+            }
+            for entry in _last_entries(entries).values()
+        ],
+    }
+
+
+def confirmed_conversion(sessions: SessionFactory, confirmation: str) -> dict[str, Any] | None:
+    """The files of a confirmed plan as its preview listed them, for a window that did not make it
+    (0.9.10); None when the plan is gone. Read-only."""
+
+    with sessions() as session:
+        payload = session.execute(
+            text("SELECT plan_document FROM format_conversion_plans WHERE confirmation_id = :id"),
+            {"id": confirmation},
+        ).scalar_one_or_none()
+    if payload is None:
+        return None
+    binding = _BoundConversion.model_validate_json(payload)
+    return {
+        "confirmation_id": confirmation,
+        "items": [_item_document(item) for item in binding.preview.items],
+        "target": binding.options.target.value,
+        "album_copies": _ALBUM_DOCUMENT.dump_python(binding.preview.album_copies, mode="json"),
+        "request": _asked(binding),
+    }
+
+
+def _asked(binding: _BoundConversion) -> dict[str, Any] | None:
+    """What the plan asked for, without its files; None for a plan that an older version kept."""
+
+    placement, options = binding.placement, binding.options
+    if placement is None:
+        return None
+    return {
+        "target": options.target.value,
+        "quality": options.quality,
+        "convert_matching": binding.convert_matching,
+        "bitrate_kbps": options.bitrate_kbps,
+        "mp3_preset": options.mp3_preset and options.mp3_preset.value,
+        "sample_rate_cap_hz": options.sample_rate_cap_hz,
+        "sample_bits_cap": options.sample_bits_cap,
+        "location": placement.location.value,
+        "output_root": placement.output_root and str(placement.output_root),
+        "export_by_album": placement.export_by_album,
+        "cover_max_dimension": binding.cover_max_dimension,
+    }
 
 
 _ITEM_DOCUMENT = TypeAdapter(ConversionPreviewItem)
 _ALBUM_DOCUMENT = TypeAdapter(tuple)
 
 
+def _name_sidecars(items: Sequence[ConversionPreviewItem], rows: list[dict[str, Any]]) -> None:
+    """Say which checksum, info and cue files beside a WAV or SHN file stay where they are."""
+
+    from beatneat.application.lossless_conversion import lossless_sidecars
+
+    by_folder: dict[Path, list[str]] = {}
+    for item, row in zip(items, rows, strict=True):
+        if item.status != "ready" or item.source.suffix.casefold() not in _WALKED_SUFFIXES:
+            continue
+        if item.source.parent not in by_folder:
+            by_folder[item.source.parent] = lossless_sidecars(item.source)
+        row["sidecars"] = by_folder[item.source.parent]
+
+
+def _name_lists(items: Sequence[ConversionPreviewItem], rows: list[dict[str, Any]]) -> None:
+    """Say which cue and checksum files beside a song will go on naming it after it is replaced."""
+
+    folders: dict[Path, dict[str, frozenset[str]]] = {}
+    for item, row in zip(items, rows, strict=True):
+        if item.status != "ready" or not item.retire_source or item.target == item.source:
+            continue
+        folder = item.source.parent
+        if folder not in folders:
+            folders[folder] = lists_beside(folder)
+        name = item.source.name.casefold()
+        if found := [path for path, names in folders[folder].items() if name in names]:
+            row["named_in"] = found
+
+
 def _document(entry: JournalEntry) -> dict[str, Any]:
-    return {**entry.document(), "message": what_it_says(entry)}
+    return {
+        **entry.document(),
+        "message": what_it_says(entry),
+        "size_bytes": entry.outcome.get("size"),
+    }
+
+
+def _result_document(entry: JournalEntry, item: ConversionPreviewItem) -> dict[str, Any]:
+    """What became of a file. One that was made quieter says by how much."""
+
+    document = _document(entry)
+    if entry.state == "COMMITTED" and item.audio is not None and item.audio.headroom_db:
+        document["headroom_db"] = item.audio.headroom_db
+        document["message"] = (
+            f"{document['message']} {-item.audio.headroom_db:.1f} dB quieter, so it doesn't clip."
+        ).strip()
+    return document
 
 
 def _item_document(item: ConversionPreviewItem) -> dict[str, Any]:
     result = cast(dict[str, Any], _ITEM_DOCUMENT.dump_python(item, mode="json"))
     if item.audio is not None:
         result["verification"] = item.audio.verification_description
+        result["quality_loss"] = item.audio.quality_loss
+        result["quality_note"] = item.audio.quality_note
         result["tag_note"] = (
             "Copies " + ", ".join(item.tags_to_copy) + "."
             if item.tags_to_copy
@@ -808,6 +1368,22 @@ def _item_document(item: ConversionPreviewItem) -> dict[str, Any]:
                 "The converted file will leave out the separate artist list (ARTISTS)."
             )
     return result
+
+
+def _cutoff() -> int:
+    """Plans made before this second are too old to confirm."""
+
+    return int((datetime.now(UTC) - _PREVIEW_TTL).timestamp())
+
+
+def _successors(entries: Iterable[JournalEntry]) -> dict[Path, Path]:
+    """The originals that conversions of the journal replaced, each with its new file."""
+
+    return {
+        Path(entry.scope): Path(entry.started["target"])
+        for entry in entries
+        if entry.started["retire_source"] is True and entry.scope != entry.started["target"]
+    }
 
 
 def _playlist_successors(
@@ -837,7 +1413,7 @@ def _tag_notes(
 ) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]:
     tags = read_conversion_tags(path, audio.target)
     loudness = None
-    if tags.loudness and audio.verification != "identical_pcm":
+    if audio.headroom_db or (tags.loudness and audio.verification != "identical_pcm"):
         loudness = "Measure new track loudness after conversion."
     return tags.unmapped, loudness, tags.names()
 
@@ -869,14 +1445,55 @@ def _ready_album_groups(
     )
 
 
+def _matches_quality(
+    path: Path, audio: ConversionAudioPlan, request: FormatConversionRequest
+) -> bool:
+    """Keep default quality. Never infer an explicit VBR preset from file size."""
+    from mutagen import MutagenError
+
+    from beatneat.audio.quality_analysis import read_header
+
+    if audio.sample_rate_hz != audio.source_sample_rate_hz or audio.dither:
+        return False
+    if audio.target.suffix != path.suffix.casefold() and path.suffix.casefold() not in {
+        ".aif",
+        ".aifc",
+        ".wave",
+        ".oga",
+        ".ogg",
+        ".mp4",
+    }:
+        return False
+    try:
+        header = read_header(path)
+    except (OSError, ValueError, MutagenError):
+        return False
+    target = audio.target
+    if header.codec != ("vorbis" if target == ConversionTarget.OGG_VORBIS else target.value):
+        return False
+    if target.lossless:
+        return audio.verification == "identical_pcm"
+    if request.bitrate_kbps is not None:
+        return header.bitrate_kbps is not None and round(header.bitrate_kbps) == audio.bitrate_kbps
+    if target == ConversionTarget.MP3:
+        if audio.mp3_preset == Mp3Preset.CBR_320:
+            return header.bitrate_mode == "cbr" and header.bitrate_kbps == 320
+        if request.mp3_preset is not None:
+            preset = "-V0" if request.mp3_preset == Mp3Preset.V0 else "-V2"
+            return preset in (header.encoder_settings or "").replace(" ", "").split(".")[0]
+    return request.quality is None
+
+
 def _beside_noop(path: Path, options: ConversionOptions, placement: ConversionPlacement) -> bool:
     return placement.location is ConversionLocation.BESIDE and (
         path.suffix.casefold() == options.target.suffix
     )
 
 
-def _walk_paths(root: Path) -> Iterable[Path]:
+def _walk_paths(root: Path, is_cancelled: Callable[[], bool]) -> Iterable[Path]:
     for directory, dirs, names in os.walk(root):
+        if is_cancelled():
+            raise _Stopped
         dirs[:] = sorted(
             name
             for name in dirs

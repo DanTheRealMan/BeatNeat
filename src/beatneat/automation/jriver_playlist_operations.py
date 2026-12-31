@@ -537,11 +537,15 @@ class JRiverPlaylistRepair:
         with follow_up.locked(), follow_up.saving_state():
             view = follow_up.view()
             former = follow_up.former_repairs()
-            existing = [
+            confirmed = [
                 entry
                 for entry in follow_up.journal.confirmed_entries(confirmation_id)
                 if entry.started.get("kind") == KIND
-                and (entry.scope == view.scope or entry.started.get("repair_id") in former)
+            ]
+            existing = [
+                entry
+                for entry in confirmed
+                if entry.scope == view.scope or entry.started.get("repair_id") in former
             ]
             if existing:
                 repair_id = str(existing[0].started.get("repair_id") or "")
@@ -561,7 +565,11 @@ class JRiverPlaylistRepair:
                 self._queue_old_entries(repair_id, sent)
                 return self._result(sent, repair_id, confirmation_id)
             if continuing:
-                raise ValueError("That JRiver playlist repair is not in the journal.")
+                raise ValueError(
+                    "That JRiver playlist repair is not in the journal."
+                    if confirmed  # sent under another address of JRiver
+                    else "Nothing was changed in JRiver yet. Check the playlists again."
+                )
             plan = self._plan(
                 playlist_ids=playlist_ids,
                 is_cancelled=is_cancelled,

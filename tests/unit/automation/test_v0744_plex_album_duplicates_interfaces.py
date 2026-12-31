@@ -54,7 +54,7 @@ def test_api_routes_delegate_to_the_shared_facade() -> None:
         missing = client.post(
             "/v1/plex/album-duplicates/consolidate/execute", json=groups, headers=headers
         )
-        too_many = client.post(
+        large = client.post(
             "/v1/plex/album-duplicates/consolidate/preview",
             json={"group_ids": [f"{index}:x" for index in range(257)]},
             headers=headers,
@@ -64,7 +64,7 @@ def test_api_routes_delegate_to_the_shared_facade() -> None:
         )
         schema = client.get("/openapi.json").json()
     assert missing.status_code == 400
-    assert too_many.status_code == 422 and bad_status.status_code == 422
+    assert large.status_code == 200 and bad_status.status_code == 422
     assert "/v1/plex/album-duplicates/consolidate/execute" in schema["paths"]
     service.audit_plex_album_duplicates.assert_called_once_with(
         artists=["The Beatles"],
@@ -77,7 +77,10 @@ def test_api_routes_delegate_to_the_shared_facade() -> None:
         refresh=False,
         report=False,
     )
-    service.preview_plex_album_consolidation.assert_called_once_with([GROUP], scope="group")
+    service.preview_plex_album_consolidation.assert_any_call([GROUP], scope="group")
+    service.preview_plex_album_consolidation.assert_called_with(
+        [f"{index}:x" for index in range(257)], scope="group"
+    )
     service.execute_plex_album_consolidation.assert_called_once_with(
         [GROUP], confirmation_id="c", scope="group"
     )

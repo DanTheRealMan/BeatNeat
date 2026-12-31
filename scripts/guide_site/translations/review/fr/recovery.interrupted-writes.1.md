@@ -66,7 +66,7 @@ ou clôt l’écriture. Dans le cas contraire, elle reste à l’état **Récup�
   **Mettre en pause**, **Reprendre** et **Annuler…** dans la barre d’activité et sur la page Accueil.
   - Si un fichier a changé depuis son écriture par le lot ou n’a pas de sauvegarde à restaurer,
     BeatNeat le laisse en l’état et en indique la raison. Il restaure tout de même les autres.
-    Si le dossier de sauvegarde d’un fichier ne répond pas, par exemple si un partage est
+    Si le dossier de récupération d’un fichier ne répond pas, par exemple si un partage est
     indisponible, BeatNeat laisse aussi ce fichier en l’état. Il le propose à nouveau dès que
     le dossier répond.
   - Si le serveur d’automatisation détient l’accès en écriture, l’annulation s’exécute sur ce

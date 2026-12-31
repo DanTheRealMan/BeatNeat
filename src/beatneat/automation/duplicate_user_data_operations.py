@@ -70,9 +70,10 @@ import os
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from itertools import batched
 from pathlib import Path, PureWindowsPath
 from stat import S_ISREG
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -89,7 +90,9 @@ from beatneat.application.path_readiness import settings_backup_root, settings_m
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
+    PlexLocalFileProbe,
     PlexPathMapper,
+    normalize_plex_path,
     plex_path_match_key,
 )
 from beatneat.application.write_readiness import record_integrity, write_refusal
@@ -113,6 +116,7 @@ from beatneat.domain.plex_user_data import (
     PlexCarryPlan,
     PlexUserData,
     plan_plex_carry,
+    with_waiting,
 )
 from beatneat.domain.user_frames import (
     USER_FRAME_SUFFIXES,
@@ -131,7 +135,6 @@ PREVIEW_OPERATION: Final = "library.duplicates.user_data.restore.preview"
 EXECUTE_OPERATION: Final = "library.duplicates.user_data.restore.execute"
 UNDO_OPERATION: Final = "library.duplicates.user_data.restore.undo"
 JOURNAL_OPERATION: Final = "library.duplicates.user_data.journal"
-MAX_RESTORE_TARGETS: Final = 2_000
 MAX_FALLBACK_BACKUPS: Final = 16
 _WRITE_CHUNK: Final = 256
 MAX_LISTED: Final = 5_000
@@ -367,6 +370,18 @@ class _PendingCarry:
 _READ_BACK_CHUNK: Final = 100
 
 
+def _restore_targets(targets: Iterable[TargetCarry], *, live: bool) -> list[TargetCarry]:
+    """The complete, ordered scope shared by the digest, preview and execution."""
+    return sorted(
+        (
+            target
+            for target in targets
+            if target.carries and not (live and target.plex_changes and target.plex_target is None)
+        ),
+        key=lambda target: target.target_path.casefold(),
+    )
+
+
 class DuplicateUserDataOperations:
     """The user-data carry of duplicate removals, its undo and the restore of past removals."""
 
@@ -562,6 +577,8 @@ class DuplicateUserDataOperations:
         settings: UserSettings,
         problem: Callable[..., None],
     ) -> dict[str, Any]:
+        from beatneat.automation.rename_user_data import restored_entries, still_waiting
+
         if not settings.plex_enabled:
             return {"status": "plex_off", "message": "Plex is off; no Plex user data is read."}
         try:
@@ -592,13 +609,17 @@ class DuplicateUserDataOperations:
         )
         try:
             keys, data = read(removed_paths)
+            # 0.9.10: a song that came back a moment ago can still wait for its own values.
+            waiting = still_waiting(restored_entries(self._service.session_factory, removed_paths))
             wanted_targets: list[str] = []
             for items in carries.values():
                 for carry in items:
                     for path in carry.removed:
-                        key = keys.get(_key(path))
-                        if key is not None and key in data:
-                            carry.plex_removed[path] = data[key]
+                        now = data.get(keys.get(_key(path)) or "")
+                        if (waits := waiting.get(_key(path))) is not None:
+                            now = waits if now is None else with_waiting(now, waits)
+                        if now is not None:
+                            carry.plex_removed[path] = now
                     if any(item.has_user_data("all") for item in carry.plex_removed.values()):
                         wanted_targets.append(carry.target_path)
             if wanted_targets:
@@ -627,7 +648,18 @@ class DuplicateUserDataOperations:
                 )
                 with_data += 1
                 if carry.plex_target is None and not plan.empty:
-                    problem(group, carry, "user_data_target_not_in_plex", path=carry.target_path)
+                    problem(
+                        group,
+                        carry,
+                        "user_data_target_not_in_plex",
+                        path=carry.target_path,
+                        # 0.9.10: the copies that have the data (the desktop names them).
+                        removed_paths=[
+                            path
+                            for path, item in carry.plex_removed.items()
+                            if item.has_user_data(tag_policy)
+                        ],
+                    )
                     continue
                 carry.plex_plan = plan
         return {
@@ -935,8 +967,13 @@ class DuplicateUserDataOperations:
 
     # -- undo ----------------------------------------------------------------------------------
 
-    def undo_entries(self, carry_ids: Sequence[str]) -> list[dict[str, Any]]:
-        """Undo these carries (newest first); a carry already undone is reported as such."""
+    def undo_entries(
+        self, carry_ids: Sequence[str], *, restore_run_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Undo these carries (newest first); a carry already undone is reported as such.
+
+        0.9.10: ``restore_run_id``: the restore run that asks. The journal names it, so the
+        run's own Undo gives back exactly what this took away."""
 
         journal = self._journal()
         entries = [
@@ -945,12 +982,14 @@ class DuplicateUserDataOperations:
             if entry is not None
         ]
         entries.sort(key=lambda entry: entry.sequence, reverse=True)
-        return [self._undo_one(journal, entry) for entry in entries]
+        return [self._undo_one(journal, entry, restore_run_id) for entry in entries]
 
     def run_carry_ids(self, run_id: str) -> list[str]:
         return [entry.entry_id for entry in self._journal().run_entries(run_id)]
 
-    def _undo_one(self, journal: RepairJournal, entry: JournalEntry) -> dict[str, Any]:
+    def _undo_one(
+        self, journal: RepairJournal, entry: JournalEntry, restore_run_id: str | None = None
+    ) -> dict[str, Any]:
         if entry.state not in {"CARRIED", "PARTIAL", "UNDO_FAILED"}:
             return {"carry_id": entry.entry_id, "result": "nothing_to_undo", "state": entry.state}
         applied = cast(dict[str, Any], entry.outcome.get("applied") or {})
@@ -961,7 +1000,7 @@ class DuplicateUserDataOperations:
         key = applied.get("target_rating_key")
         plex_work = bool(applied.get("rating") or applied.get("plays_added") or applied.get("tags"))
         if plex_work and isinstance(key, str):
-            self._undo_plex(key, applied, undone, failures, notes)
+            self._undo_plex(key, applied, undone, failures, notes, kept_path=entry.scope)
         started = entry.started
         operation = started.get("write_operation_id")
         if (
@@ -970,7 +1009,14 @@ class DuplicateUserDataOperations:
             and not started.get("merged_with_metadata_carry")
             and not undone.get("file_write")
         ):
-            result = self._service._duplicate_copies()._undo_carry(operation)
+            from beatneat.automation.restore_undo import carry_undo_id
+
+            result = self._service._duplicate_copies()._undo_carry(
+                operation,
+                undo_operation_id=(
+                    carry_undo_id(restore_run_id, operation) if restore_run_id else None
+                ),
+            )
             if result.get("status") == "undone":
                 undone["file_write"] = operation
             else:
@@ -991,6 +1037,7 @@ class DuplicateUserDataOperations:
                         "undone": undone,
                         "failures": failures,
                         "notes": notes,
+                        **({"restore_run_id": restore_run_id} if restore_run_id else {}),
                     }
                 ),
             )
@@ -1011,16 +1058,44 @@ class DuplicateUserDataOperations:
         undone: dict[str, Any],
         failures: list[str],
         notes: list[str],
+        kept_path: str | None = None,
     ) -> None:
+        """``kept_path``: the kept copy, which can have left Plex and come back since (0.9.10)."""
+
+        from beatneat.automation.restore_undo_plex import everything
+        from beatneat.automation.returned_copies import from_returned
+
         try:
             settings, client, _mapper = self._service._configured_plex()
             library_key = str(settings.plex_library_key or "")
             found = [item for item in client.read_user_data([key]) if item.rating_key == key]
+            back = (
+                None
+                if found or kept_path is None
+                else from_returned(self._service.session_factory, kept_path, applied)
+            )
+            if back is not None and back.key is not None:
+                key = back.key
+                found = [item for item in client.read_user_data([key]) if item.rating_key == key]
+                if found:
+                    applied = back.on(found[0], applied)
+                    undone["target_rating_key"] = key
         except (PlexIntegrationError, ValueError) as exc:
             failures.append(f"plex_unreadable: {str(exc)[:200]}")
             return
+        if back is not None and back.unsure is not None:
+            failures.append(f"plex_waits: {back.unsure}")
+            return
         if not found:
-            notes.append("Plex no longer has the retained copy's item; nothing to undo there.")
+            if back is None:
+                undone["plex_gone"] = True
+            elif back.from_waiting:
+                undone.update(everything(applied), from_waiting=True)
+            notes.append(
+                "The kept copy waits for Plex; it gets only its own rating, plays and tags."
+                if back is not None and back.from_waiting
+                else "Plex no longer has the retained copy's item; nothing to undo there."
+            )
             undone.update(rating=True, plays=True, tags=True)
             return
         current = found[0]
@@ -1032,6 +1107,7 @@ class DuplicateUserDataOperations:
                     before = rating.get("before")
                     run(client.rate_item, key, None if before is None else float(before))
                     undone["rating"] = True
+                    undone["rating_taken_back"] = True
                 except (PlexIntegrationError, ValueError) as exc:
                     failures.append(f"rating: {str(exc)[:200]}")
             else:
@@ -1053,6 +1129,7 @@ class DuplicateUserDataOperations:
                         run(client.scrobble_item, key)
                     undone["plays"] = True
                     undone["view_count"] = wanted
+                    undone["plays_taken_back"] = current.view_count - wanted
                 except (PlexIntegrationError, ValueError) as exc:
                     failures.append(f"plays: {str(exc)[:200]}")
         tags = applied.get("tags")
@@ -1077,6 +1154,7 @@ class DuplicateUserDataOperations:
                         present,
                         locked=bool(info.get("was_locked")),
                     )
+                    undone.setdefault("tags_taken_back", {})[str(kind)] = present
                 except (PlexIntegrationError, ValueError) as exc:
                     failures.append(f"{kind}: {str(exc)[:200]}")
             if not any(
@@ -1157,12 +1235,18 @@ class DuplicateUserDataOperations:
         """Removed copies whose user data a carry gave (not undone): path -> carry id."""
 
         found: dict[str, str] = {}
-        for entry in self._journal().list_recent(limit=5_000):
-            if entry.state not in {"CARRIED", "PARTIAL", "UNDO_FAILED"}:
-                continue
-            for item in entry.started.get("removed") or []:
-                if isinstance(item, Mapping) and isinstance(item.get("path"), str):
-                    found.setdefault(_key(str(item["path"])), entry.entry_id)
+        journal = self._journal()
+        before = None
+        while page := journal.recent_page(limit=5_000, run_id=None, before=before):
+            for entry in page:
+                if entry.state not in {"CARRIED", "PARTIAL", "UNDO_FAILED"}:
+                    continue
+                for item in entry.started.get("removed") or []:
+                    if isinstance(item, Mapping) and isinstance(item.get("path"), str):
+                        found.setdefault(_key(str(item["path"])), entry.entry_id)
+            if len(page) < 5_000:
+                break
+            before = page[-1].last_sequence
         return found
 
     # -- past removals ---------------------------------------------------------------------------
@@ -1442,15 +1526,7 @@ class DuplicateUserDataOperations:
         for item in items:
             item.pop("_target", None)
             item["message"] = STATUS_MESSAGES[str(item["status"])]
-        actionable = [
-            target
-            for target in targets.values()
-            if target.carries
-            and not (live_status["live"] and target.plex_changes and target.plex_target is None)
-        ]
-        bound = sorted(actionable, key=lambda target: target.target_path.casefold())[
-            :MAX_RESTORE_TARGETS
-        ]
+        bound = _restore_targets(targets.values(), live=live_status["live"])
         authority = {
             "operation": "library.duplicates.user_data.restore",
             "backup": [backup_identity(source) for source in backups],
@@ -1474,7 +1550,7 @@ class DuplicateUserDataOperations:
                 "removals_not_restored": len(removals),
                 **{status: int(statuses.get(status, 0)) for status in STATUS_MESSAGES},
                 "targets": len(targets),
-                "actionable_targets": len(actionable),
+                "actionable_targets": len(bound),
                 "bound_targets": len(bound),
                 "rated": sum(
                     1
@@ -1807,7 +1883,7 @@ class DuplicateUserDataOperations:
             for item in cast(list[dict[str, Any]], plan["items"])
             if item["status"] == "restorable"
         ]
-        document = self._retro_document(plan, items[:MAX_LISTED])
+        document = self._retro_document(plan, items)
         document.update(
             confirmation_id=plan["confirmation_id"],
             preview_id=plan["confirmation_id"],
@@ -1900,8 +1976,7 @@ class DuplicateUserDataOperations:
                 if not _same_user_data(target.plex_target, now):
                     changed.add(_key(target.target_path))
         run_id = uuid4().hex
-        writable = [target for target in bound if _key(target.target_path) not in changed]
-        written = self._write_frames(writable, settings, progress)
+        written: dict[str, bool] = {}
         results: list[dict[str, Any]] = []
         tally: Counter[str] = Counter()
         stopped: str | None = None
@@ -1932,9 +2007,15 @@ class DuplicateUserDataOperations:
             pending.clear()
 
         for number, target in enumerate(bound, start=1):
-            if _cancelled(is_cancelled):
-                stopped = "cancelled"
-                break
+            # Finish the journal for every frame already written before honouring a stop.
+            if (number - 1) % _WRITE_CHUNK == 0:
+                read_back()
+                if _cancelled(is_cancelled):
+                    stopped = "cancelled"
+                    break
+                part = bound[number - 1 : number - 1 + _WRITE_CHUNK]
+                writable = [t for t in part if _key(t.target_path) not in changed]
+                written = self._write_frames(writable, settings, None)
             if _key(target.target_path) in changed:
                 tally["SKIPPED"] += 1
                 results.append(
@@ -2224,30 +2305,74 @@ def own_values_plan(
 
 
 def _rating_keys(
-    client: PlexClient, mapper: Any, library_key: str, paths: Sequence[str]
+    client: PlexClient,
+    mapper: Any,
+    library_key: str,
+    paths: Sequence[str],
+    *,
+    batch_size: int | None = None,
+    stopped: Callable[[], bool] | None = None,
+    ambiguous: set[str] | None = None,
 ) -> dict[str, str]:
     """Each path's Plex item (exact path; no catalog fallback), by normalized path."""
 
     if not paths or not library_key:
         return {}
-    wanted: dict[str, str] = {}
+    wanted: dict[str, set[str]] = {}
+    aliases: dict[tuple[str, ...], set[str]] = {}
     for path in paths:
         try:
-            wanted[mapper.to_plex(path)] = path
+            name = normalize_plex_path(mapper.to_plex(path))
         except (PlexIntegrationError, ValueError):
             continue
-    if not wanted:
-        return {}
-    tracks = client.list_tracks_for_paths(
-        library_key, path_titles=dict.fromkeys(wanted), allow_catalog_fallback=False
-    )
-    by_match = {plex_path_match_key(plex_path): path for plex_path, path in wanted.items()}
+        wanted.setdefault(name, set()).add(_key(path))
+        aliases.setdefault(plex_path_match_key(name), set()).add(name)
+
+    # Keep the client's binding. A folded spelling is evidence only if unique on both
+    # sides, including across the bounded lookups of a large restore.
+    exact: dict[str, set[str]] = {}
+    folded: dict[str, set[str]] = {}
+    probe = PlexLocalFileProbe(getattr(mapper, "to_windows", None))
+    for chunk in batched(wanted, batch_size or len(paths)):
+        if stopped and stopped():
+            break
+        options: dict[str, Any] = {}
+        if ambiguous is not None:
+            options["ambiguous"] = ambiguous
+        tracks = client.list_tracks_for_paths(
+            library_key, path_titles=dict.fromkeys(chunk), allow_catalog_fallback=False, **options
+        )
+        for track in tracks:
+            bound = track.matched_path
+            for part in track.file_paths or (track.file_path,):
+                name = normalize_plex_path(part)
+                if name in wanted:
+                    exact.setdefault(name, set()).add(track.rating_key)
+                    continue
+                possible = aliases.get(plex_path_match_key(name))
+                if not possible:
+                    continue
+                if len(possible) != 1:
+                    if ambiguous is not None:
+                        ambiguous.update(possible)
+                    continue
+                (candidate,) = possible
+                if bound and normalize_plex_path(bound) != candidate:
+                    continue
+                if probe.is_distinct_file(candidate, name):
+                    if ambiguous is not None:
+                        ambiguous.add(candidate)
+                    continue
+                folded.setdefault(candidate, set()).add(track.rating_key)
     found: dict[str, str] = {}
-    for track in tracks:
-        for plex_path in track.file_paths or (track.file_path,):
-            local = by_match.get(plex_path_match_key(plex_path))
-            if local is not None:
-                found.setdefault(_key(local), track.rating_key)
+    for name, destinations in wanted.items():
+        keys = exact.get(name) or folded.get(name)
+        if len(destinations) == 1 and keys and len(keys) == 1:
+            found[next(iter(destinations))] = next(iter(keys))
+        elif ambiguous is not None and (
+            keys or len(destinations) > 1 or len(aliases[plex_path_match_key(name)]) > 1
+        ):
+            ambiguous.add(name)
     return found
 
 

@@ -90,7 +90,7 @@ def test_identify_selected_runs_in_worker_and_refreshes_pipeline(
     qtbot.waitUntil(lambda: window._identification_thread is None, timeout=3000)
 
     assert calls == [song]
-    assert "1 review" in window.status_label.text().lower()
+    assert "1 proposal" in window.status_label.text().lower()
     activity = WorkflowActivityEventStore(session_factory).list_recent(limit=1)
     assert len(activity) == 1
     assert activity[0].operation_kind == "research"
@@ -425,7 +425,7 @@ def test_identification_reports_group_eta_and_allows_one_nonidentification_task(
     activity_text = window.library_page.identification_activity_status.text()
     window._identification_thread = None
 
-    assert "ETA" in activity_text
+    assert "Working out the time" in activity_text or "left" in activity_text
     window._identification_thread = object()  # type: ignore[assignment]
     assert window._has_active_job()
     assert not window._has_active_job(ignore_identification=True)

@@ -455,6 +455,8 @@ def _mp4_protected(path: Path) -> bool:
 def _mp4_header(path: Path) -> HeaderFacts:
     from mutagen.mp4 import MP4
 
+    from beatneat.audio.mp4_reader import mp4_channels
+
     audio = cast(Any, MP4)(path)
     info = audio.info
     codec_name = str(getattr(info, "codec", "") or "").casefold()
@@ -473,7 +475,7 @@ def _mp4_header(path: Path) -> HeaderFacts:
         drm=drm,
         bitrate_kbps=round(info.bitrate / 1000.0, 1) if info.bitrate else None,
         sample_rate=int(info.sample_rate) if info.sample_rate else None,
-        channels=int(info.channels) if info.channels else None,
+        channels=mp4_channels(info, path),
         bits_per_sample=int(info.bits_per_sample)
         if lossless and getattr(info, "bits_per_sample", None)
         else None,

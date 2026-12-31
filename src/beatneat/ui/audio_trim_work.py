@@ -6,6 +6,7 @@
   one trim, so each one has a preview of its own.
 * :class:`CutBook` remembers the cuts a person moved, and the songs chosen to be trimmed though
   they are to be compared first, until the page closes. It makes the request for a finding.
+* :class:`TrimMarks` are the songs marked for the next trim.
 * :func:`unfinished_trims` says what became of the songs of a trim that did not finish, from the
   journal and in Activity's words.
 * :func:`read_levels` reads the sound the page draws.
@@ -13,15 +14,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
+from os.path import normcase
 from pathlib import Path
 from typing import Any, Final, Protocol
 
 from beatneat.application.audio_trim import KIND
 from beatneat.audio.edge_audio import read_whole
+from beatneat.automation.desktop_server import DesktopServerRefused
 from beatneat.domain.trim_plan import MINIMUM_KEPT_SECONDS
-from beatneat.ui.tool_server_service import ToolServerService, ToolService
+from beatneat.ui.album_picture_undo import PictureControls
+from beatneat.ui.tool_server_service import (
+    ToolServerService,
+    ToolService,
+    continue_run,
+    start_run,
+)
 from beatneat.ui.trim_waveform import Side
 
 FIND: Final = "audio.trim.find"
@@ -30,10 +39,10 @@ DISMISS: Final = "audio.trim.dismiss"
 PREVIEW: Final = "audio.trim.preview"
 EXECUTE: Final = "audio.trim.execute"
 UNDO: Final = "audio.trim.undo"
-# The most songs one trim takes.
-MAXIMUM_TRIMMED: Final = 256
-# So many of the journal's newest entries hold the songs of the last trim.
+# Read one page of events at a time.
 _JOURNAL_ENTRIES: Final = 1_000
+# The findings that :func:`sure_songs` reads at once.
+_SONGS_AT_ONCE: Final = 500
 
 type Document = dict[str, Any]
 type Finding = Mapping[str, Any]
@@ -48,8 +57,11 @@ def only_compared(item: Finding) -> bool:
 class SongTrimmer(Protocol):
     """What cuts songs. Every call may take long: the page makes them away from its window."""
 
-    def preview(self, requests: Sequence[Document]) -> Document:
-        """What each cut does; ``confirmation_id`` is None when none can be done."""
+    def preview(
+        self, requests: Sequence[Document], controls: PictureControls | None = None
+    ) -> Document:
+        """What each cut does; ``confirmation_id`` is None when none can be done. ``controls``
+        follow it song by song and can stop it (then the answer is ``cancelled``)."""
 
     def trim(
         self, requests: Sequence[Document], confirmation_id: str, paused_run: str = ""
@@ -57,9 +69,9 @@ class SongTrimmer(Protocol):
         """Start trimming the previewed songs, or go on with the paused run of them; answers the
         operation run that does it."""
 
-    def undo(self, run_ids: Sequence[str]) -> Document:
+    def undo(self, run_ids: Sequence[str], controls: PictureControls | None = None) -> Document:
         """Put the songs of one trim back as they were: one journal run, or one for each part of
-        a trim that was paused."""
+        a trim that was paused. A stop leaves the songs after it trimmed."""
 
 
 class ServiceTrimmer:
@@ -68,8 +80,10 @@ class ServiceTrimmer:
     def __init__(self, service: ToolService) -> None:
         self._service = service
 
-    def preview(self, requests: Sequence[Document]) -> Document:
-        return self._writable().invoke(PREVIEW, {"requests": list(requests)})
+    def preview(
+        self, requests: Sequence[Document], controls: PictureControls | None = None
+    ) -> Document:
+        return self._writable().invoke(PREVIEW, {"requests": list(requests)}, controls=controls)
 
     def trim(
         self, requests: Sequence[Document], confirmation_id: str, paused_run: str = ""
@@ -77,35 +91,24 @@ class ServiceTrimmer:
         arguments = {"requests": list(requests), "confirmation_id": confirmation_id}
         service = self._writable()
         if paused_run:
-            return resume_run(service, paused_run, arguments)
-        return submit_run(service, EXECUTE, arguments)
+            return continue_run(service, paused_run, arguments)
+        return start_run(service, EXECUTE, arguments)
 
-    def undo(self, run_ids: Sequence[str]) -> Document:
+    def undo(self, run_ids: Sequence[str], controls: PictureControls | None = None) -> Document:
         service = self._writable()
         results: list[Any] = []
         for run_id in run_ids:
-            results.extend(service.invoke(UNDO, {"run_id": run_id}).get("results") or ())
+            undone = service.invoke(UNDO, {"run_id": run_id}, controls=controls)
+            results.extend(undone.get("results") or ())
+            if undone.get("cancelled"):
+                return {"results": results, "cancelled": True}
         return {"results": results}
 
     def _writable(self) -> ToolService:
         service = self._service
         if not isinstance(service, ToolServerService) and not service.derived_writes_allowed():
-            raise ValueError("The Library writer must be ready to trim songs.")
+            raise ValueError("BeatNeat can't write to the library now. Try again in a moment.")
         return service
-
-
-def submit_run(service: ToolService, operation: str, arguments: Document) -> Document:
-    """Start an operation as a run the page can follow, pause and cancel."""
-
-    if not isinstance(service, ToolServerService):
-        service.operation_runs.background = True
-    return service.submit_operation_run(operation, arguments, transport="desktop")
-
-
-def resume_run(service: ToolService, run_id: str, arguments: Document | None = None) -> Document:
-    if not isinstance(service, ToolServerService):
-        service.operation_runs.background = True
-    return service.resume_operation_run(run_id, arguments=arguments)
 
 
 class CutBook:
@@ -218,6 +221,55 @@ class CutBook:
         return int(item["request"]["keep_from" if side == "start" else "keep_to"])
 
 
+class TrimMarks:
+    """The songs marked for the next trim (0.9.10), in the order they were marked and each as it
+    was seen. A mark ends when the song's file or proposal is another one."""
+
+    def __init__(self, cuts: CutBook) -> None:
+        self._cuts = cuts
+        self._songs: dict[str, Document] = {}
+
+    def __len__(self) -> int:
+        return len(self._songs)
+
+    def __contains__(self, item: Finding) -> bool:
+        marked = self._songs.get(_place(item))
+        return marked is not None and _key(marked) == _key(item)
+
+    def add(self, item: Finding) -> bool:
+        """Mark a song to decide; False when nothing would be cut from it as it stands."""
+
+        if item["state"] != "new" or self._cuts.request(item) is None:
+            return False
+        self._songs[_place(item)] = dict(item)
+        return True
+
+    def drop(self, path: str) -> None:
+        self._songs.pop(normcase(path), None)
+
+    def clear(self) -> None:
+        self._songs.clear()
+
+    def follow(self, items: Sequence[Finding]) -> None:
+        """What was just read about marked songs: one that changed loses its mark."""
+
+        for item in items:
+            if _place(item) in self._songs and not (item in self and self.add(item)):
+                self.drop(str(item["path"]))
+
+    def songs(self) -> list[Document]:
+        return list(self._songs.values())
+
+    def at(self, path: str) -> Document | None:
+        """The marked song at this path, or None when it is not marked."""
+
+        return self._songs.get(normcase(path))
+
+
+def _place(item: Finding) -> str:
+    return normcase(str(item["path"]))
+
+
 type _Key = tuple[object, ...]
 
 
@@ -240,36 +292,119 @@ def trimmed_parts(run: Document) -> list[Document]:
     return list(parts.values())
 
 
+# This many of the last looks are asked what they left unread.
+_LOOKS: Final = 10
+
+
+def whole_library(run: Document) -> bool:
+    """Whether a look was for every file of the Library."""
+
+    asked = run.get("arguments") or {}
+    return asked.get("paths") is None and not asked.get("only_unreadable")
+
+
+def unread_of(run: Document) -> dict[str, int]:
+    """The files of this look that got no answer: {reason: files}. No look opens the ones that the
+    last scan could not reach: they have a number of their own."""
+
+    result = run.get("result") or {}
+    told = {str(reason): int(count) for reason, count in (result.get("unread") or {}).items()}
+    if away := int(result.get("out_of_reach_count") or 0):
+        told["unreachable"] = told.get("unreachable", 0) + away
+    return told
+
+
+def left_unread(before: Mapping[str, int], run: Document) -> dict[str, int]:
+    """What is unread after this look. A look at the whole Library counts anew. A smaller one says
+    nothing about the other files, so what was unread ``before`` still counts."""
+
+    now = unread_of(run)
+    if not run.get("result") or not whole_library(run):
+        for reason, count in before.items():
+            now[reason] = max(count, now.get(reason, 0))
+    return now
+
+
+def last_unread(service: ToolService) -> dict[str, int]:
+    """The same for the earlier looks, back to the last one at the whole Library."""
+
+    looks: list[Document] = []
+    for listed in service.list_operation_runs(operation=FIND, limit=_LOOKS).get("runs") or ():
+        if listed.get("status") not in {"completed", "cancelled"}:
+            continue
+        try:
+            looks.append(service.get_operation_run(str(listed["run_id"])))
+        except (LookupError, ValueError, DesktopServerRefused):
+            # It was taken off the list of runs since.
+            continue
+        if looks[-1].get("result") and whole_library(looks[-1]):
+            break
+    unread: dict[str, int] = {}
+    for look in reversed(looks):
+        unread = left_unread(unread, look)
+    return unread
+
+
+def _journal_entries(service: ToolService, run_id: str | None = None) -> Iterator[Document]:
+    page = service.lossless_repairs_journal(run_id=run_id, limit=_JOURNAL_ENTRIES)
+    while True:
+        yield from page["entries"]
+        before = page.get("next_before")
+        if before is None:
+            return
+        page = service.lossless_repairs_journal(
+            run_id=run_id, limit=_JOURNAL_ENTRIES, before=before
+        )
+
+
 def unfinished_trims(service: ToolService, run: Finding) -> Document:
     """What the journal says about a trim that did not finish: how many of its songs it
-    ``trimmed``, how many have their originals ``back`` since, and how many are ``half`` done.
+    ``trimmed``, how many have their originals ``back`` since, and how many are ``half`` done;
+    ``songs``: how each of them stands (``repair_owners.how_it_stands``), by path; ``parts``: the
+    ones that an Undo would put back, as a trim's results have them (:func:`trimmed_parts`).
     ``open`` has a line for each song, of any trim, that each start looks at again
-    (``automation/media_repairs``). Its words are Activity's. ``run`` is empty to ask only for
-    these."""
+    (``automation/media_repairs``).
+    Its words are Activity's. ``run`` is empty to ask only for these."""
 
     from beatneat.application.activity_feed import not_finished
     from beatneat.automation.repair_owners import how_it_stands, looked_at_again
 
-    began = _when(run.get("started_at"))
+    began = when(run.get("started_at"))
     told: Document = {
         "run_id": str(run.get("run_id") or ""),
         "trimmed": 0,
         "back": 0,
         "half": 0,
         "open": [],
+        "songs": {},
+        "parts": [],
     }
-    for entry in service.lossless_repairs_journal(limit=_JOURNAL_ENTRIES)["entries"]:
+    parts: dict[str, Document] = {}
+    for entry in _journal_entries(service):
         if entry["started"].get("kind") != KIND:
             continue
         if looked_at_again(entry["state"], entry["outcome"]):
             why = not_finished(entry["message"], entry["outcome"])
             told["open"].append(f"{Path(str(entry['scope'])).name} · {why}")
-        at = _when(entry["started_at"])
+        at = when(entry["started_at"])
         if began is None or at is None or at < began:
             continue
         stands = how_it_stands(entry["state"], entry["outcome"])
+        # The newest entry of a song comes first.
+        told["songs"].setdefault(str(entry["scope"]), stands)
         if stands != "failed":
             told[{"repaired": "trimmed", "back": "back", "open": "half"}[stands]] += 1
+        if stands in {"repaired", "open"} and (part_id := entry.get("run_id")):
+            part = parts.setdefault(
+                part_id, {"run_id": part_id, "repaired_count": 0, "results": []}
+            )
+            part["repaired_count"] += stands == "repaired"
+            state = "REPAIRED" if stands == "repaired" else "STARTED"
+            part["results"].append(
+                {"path": str(entry["scope"]), "state": state, "repair_id": entry.get("id")}
+            )
+    # The journal has the newest first, and a trim's results the oldest.
+    told["parts"] = list(reversed(parts.values()))
     return told
 
 
@@ -282,8 +417,7 @@ def trims_now(service: ToolService, run_ids: Sequence[str]) -> Document:
     # 0.9.8: the songs an Undo would put back now (trimmed, or open), for its confirmation.
     paths: dict[str, None] = {}
     for run_id in run_ids:
-        journal = service.lossless_repairs_journal(run_id=run_id, limit=_JOURNAL_ENTRIES)
-        for entry in journal["entries"]:
+        for entry in _journal_entries(service, run_id):
             stands = how_it_stands(entry["state"], entry["outcome"])
             told[stands] += 1
             if stands in {"repaired", "open"} and entry.get("scope"):
@@ -292,12 +426,32 @@ def trims_now(service: ToolService, run_ids: Sequence[str]) -> Document:
     return told
 
 
-def _when(value: object) -> datetime | None:
+def when(value: object) -> datetime | None:
     try:
         found = datetime.fromisoformat(str(value))
     except ValueError:
         return None
     return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
+def sure_songs(service: ToolService) -> list[Document]:
+    """Every song to decide that only loses exact silence, on all pages of the list."""
+
+    found: list[Document] = []
+    while True:
+        page = service.invoke(
+            FINDINGS,
+            {
+                "limit": _SONGS_AT_ONCE,
+                "offset": len(found),
+                "state": "new",
+                "reasons": [],
+                "confidences": ["sure"],
+            },
+        )
+        found.extend(page["items"])
+        if not page["items"] or len(found) >= int(page["total"]):
+            return found
 
 
 def read_levels(path: Path, ffmpeg: str | None, is_cancelled: Callable[[], bool]) -> list[float]:
@@ -318,7 +472,6 @@ __all__ = [
     "EXECUTE",
     "FIND",
     "FINDINGS",
-    "MAXIMUM_TRIMMED",
     "PREVIEW",
     "UNDO",
     "CutBook",
@@ -326,11 +479,16 @@ __all__ = [
     "Finding",
     "ServiceTrimmer",
     "SongTrimmer",
+    "TrimMarks",
+    "last_unread",
+    "left_unread",
     "only_compared",
     "read_levels",
-    "resume_run",
-    "submit_run",
+    "sure_songs",
     "trimmed_parts",
     "trims_now",
     "unfinished_trims",
+    "unread_of",
+    "when",
+    "whole_library",
 ]

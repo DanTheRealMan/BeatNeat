@@ -4062,42 +4062,46 @@ def duplicates_steps(context: Context) -> list[Step]:
             page,
             "Fingerprint look-alikes",
             lambda c: _choose_menu_action(c, "duplicatesMoreButton", "Fingerprint look-alikes"),
-            expect=visible(named("duplicatesLookAlikesBackButton")),
-            timeout=300,
-            settle=3,
+            expect=visible(named("toolPageCheckButton")),
+            timeout=60,
         )
     )
-    steps.append(inventory_step(page, dup, "look-alikes"))
+    # 0.9.10: nothing is read before Check. "Entire Library" is the first scope.
     steps.append(
-        Step(
+        click(
             page,
-            "look-alike groups",
-            None,
-            expand=lambda c: _visible_list_steps(c, page, "duplicateGroupsTable"),
-        )
-    )
-    steps.append(
-        Step(
-            page,
-            "look-alike members",
-            None,
-            expand=lambda c: _visible_list_steps(c, page, "duplicateMemberTable", rows=2),
-        )
-    )
-    steps.append(
-        Step(
-            page,
-            "exact duplicate groups",
-            None,
-            expand=lambda c: _visible_list_steps(c, page, "exactDuplicateGroupsTable", rows=2),
+            "Look-alikes scope",
+            named("toolPageScopeButton"),
+            expect=lambda c: named("toolPageCheckButton")(c).isEnabled(),
         )
     )
     steps.append(
         click(
             page,
-            "Back to copies",
-            named("duplicatesLookAlikesBackButton", dup),
-            expect=lambda c: not _exists(c, "duplicatesLookAlikesBackButton", visible_only=True),
+            "Check look-alikes (read-only)",
+            named("toolPageCheckButton"),
+            expect=lambda c: not c.window.look_alikes_controller._busy(),
+            timeout=300,
+            settle=3,
+        )
+    )
+    steps.append(
+        inventory_step(page, lambda c: c.window.look_alikes_controller.page, "look-alikes")
+    )
+    steps.append(
+        Step(
+            page,
+            "look-alike groups",
+            None,
+            expand=lambda c: _visible_list_steps(c, page, "lookAlikesTable"),
+        )
+    )
+    steps.append(
+        click(
+            page,
+            "Back to Duplicates from look-alikes",
+            named("toolPageBackButton"),
+            expect=shown("DUPLICATES"),
             timeout=30,
         )
     )
@@ -4154,8 +4158,7 @@ def _visible_list_steps(context: Context, page: str, name: str, rows: int = 3) -
 # -- Tools ------------------------------------------------------------------------------------
 
 # Plex synchronization (plex_sync, plex_folder_sync) is left out: its Open compares and then asks
-# to confirm a Plex write. Final frames (final_frames) is left out: its Open starts the repair of
-# the Library's selection (a song write after its confirmation).
+# to confirm a Plex write.
 TOOL_IDS = (
     "plex_artists",
     "album_duplicates",
@@ -4175,7 +4178,7 @@ TOOL_IDS = (
 # production-size copy their audit is started only with --heavy and stopped after a minute.
 HEAVY_AUDITS = (
     "integrity",
-    "final_frames",
+    "repair_files",
     "cover_facts",
     "content_mismatch",
     "lossless",
@@ -4259,13 +4262,13 @@ def _tool_steps(context: Context, tool: str) -> list[Step]:
     from beatneat.ui.tools_workspace import ADAPTERS
 
     if tool == "integrity":
-        # 0.8.35: its Open shows Library and audits the Library's selection (no window).
+        # 0.9.10: a page of its own; its Check is not started (it saves verdicts).
         return [
             click(
                 page,
-                f"tool {tool}: Open (shows Library, audits the selection)",
+                f"tool {tool}: Open (its page)",
                 named(button_name),
-                expect=shown("LIBRARY"),
+                expect=visible(named("integrityCheckPage")),
                 timeout=60,
             )
         ]

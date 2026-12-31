@@ -19,10 +19,12 @@ from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
 from beatneat.ui.folder_art_panel import FolderArtworkPanel
 from beatneat.ui.job_choices import answer_with
+from beatneat.ui.named_files import NAMED
 from beatneat.ui.theme import stylesheet_for_theme
-from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
+from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool, lane_of
 from beatneat.ui.tool_catalog import ADAPTERS
 from beatneat.ui.tool_run import ToolRunPage
+from beatneat.ui.write_confirmation import WriteConfirmationPanel
 
 
 def test_folder_page_audits_quarantines_and_restores_reviewed_paths(
@@ -53,12 +55,84 @@ def test_folder_page_audits_quarantines_and_restores_reviewed_paths(
         page.run_action("quarantine")
         qtbot.waitUntil(lambda: not image.exists() and not page.busy, timeout=10_000)
         assert len(confirmed) == 1 and confirmed[0].kind == "remove"
-        assert "Folder.jpg" in confirmed[0].plain_text()
+        targets = tuple(backup.rglob("*.jpg"))
+        assert len(targets) == 3
+        moves = {(str(folder / path.name), str(path)) for path in targets}
+        assert {(row.before, row.after) for row in confirmed[0].rows} == moves
+        assert confirmed[0].filename_notes == ()
+        outcome = page._view.shell.outcome
+        assert outcome.files_list is not None and not outcome.files_list.isHidden()
+        for source, target in moves:
+            for path in (source, target):
+                assert path in outcome.files_list.toPlainText()
+                assert path in page.log.toPlainText()
+                assert path in confirmed[0].other_files
+                assert any(path in row.tooltip for row in confirmed[0].rows)
         assert page.undo_button.isEnabled()
         page.undo()
         qtbot.waitUntil(lambda: image.exists() and not page.busy, timeout=10_000)
         assert image.read_bytes() == original
         assert len(confirmed) == 2
+        assert {(row.after, row.before) for row in confirmed[1].rows} == moves
+        assert confirmed[1].filename_notes == ()
+        assert all(target in confirmed[1].other_files for _source, target in moves)
+        for question in confirmed:
+            panel = WriteConfirmationPanel(question, scroll_body=True)
+            qtbot.addWidget(panel)
+            panel.resize(760, 580)
+            panel.show()
+            panel.files_toggle.click()
+            assert panel.files_list.isVisible() and panel.files_list.isReadOnly()
+            assert panel.table.columnCount() == 2
+            for i, row in enumerate(question.rows):
+                for col, path in enumerate((row.before, row.after)):
+                    cell = panel.table.item(i, col)
+                    assert cell.text() == path and path in cell.toolTip()
+                    assert path in panel.files_list.toPlainText()
+            panel.close()
+
+
+def test_move_result_hover_names_the_image_under_the_pointer(qtbot: Any, monkeypatch: Any) -> None:
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QHelpEvent, QTextCursor
+    from PySide6.QtWidgets import QApplication, QToolTip
+
+    from beatneat.ui.tool_status_line import OutcomeCard
+
+    card = OutcomeCard()
+    qtbot.addWidget(card)
+    card.resize(800, 280)
+    card.show_outcome("Moved")
+    moves = {f"Music/{i}/cover.jpg": f"Recovery/{i}/cover.jpg" for i in range(8)}
+    card.show_files(moves, destinations=moves)
+    card.show()
+    listing = card.files_list
+    assert listing is not None
+    listing.moveCursor(QTextCursor.MoveOperation.End)
+    at = listing.cursorRect().center()
+    tips = []
+    monkeypatch.setattr(QToolTip, "showText", lambda _at, value, *_: tips.append(value))
+    event = QHelpEvent(QEvent.Type.ToolTip, at, listing.viewport().mapToGlobal(at))
+    QApplication.sendEvent(listing.viewport(), event)
+    assert tips == ["Music/7/cover.jpg → Recovery/7/cover.jpg"]
+
+
+def test_shared_image_move_is_in_view_without_scrolling(qtbot: Any, tmp_path: Path) -> None:
+    folder = club_style(tmp_path / "Music")
+    with closing(AutomationService.open(AppPaths.from_base(tmp_path / "app"))) as service:
+        page = _audit_page(qtbot, service, folder)
+        page.setStyleSheet(stylesheet_for_theme("midnight"))
+        panel = page.picture_panel
+        assert isinstance(panel, FolderArtworkPanel)
+        qtbot.waitUntil(panel.quarantine.isVisible)
+        button = panel.quarantine
+        # Also allow room for the window navigation and headers.
+        for width, height in ((1280, 760), (1000, 620)):
+            page.resize(width, height)
+            qtbot.wait(100)
+            assert button.visibleRegion().boundingRect() == button.rect()
+            assert button.height() >= 24
+            assert page.width() <= width and page.height() <= height
 
 
 def _audit_page(
@@ -115,7 +189,9 @@ def test_review_keys_and_filters_keep_approved_folders(
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
         sheet = panel.sheet
-        assert page.filter_value("state") == "clear"
+        # 0.9.10: the list of a chosen folder starts with everything in it.
+        assert page.filter_value("state") == NAMED and sheet.model.rowCount() == 40
+        page.set_filter_values({"state": "clear"})
         assert sheet.model.rowCount() == 40 and sheet.view.isVisible()
         assert "200" in panel.now_words.text() and "400" in panel.proposed_words.text()
         qtbot.waitUntil(lambda: panel.proposed.width() == panel.now.width() >= 96)
@@ -169,6 +245,19 @@ def test_no_cover_can_stay_unresolved_or_use_a_local_image(
         assert read_front_picture(track) is None
 
 
+def test_no_cover_has_no_size_under_it(qtbot: Any, tmp_path: Path) -> None:
+    folder = tmp_path / "Album"
+    write_track(folder / "01 Song.mp3", album="Album", artist="Example Act")
+    (folder / "Folder.jpg").write_bytes(cover_image(5, size=400))
+    with closing(AutomationService.open(AppPaths.from_base(tmp_path / "app"))) as service:
+        page = _audit_page(qtbot, service, folder)
+        panel = page.picture_panel
+        assert isinstance(panel, FolderArtworkPanel)
+        assert "400" in panel.proposed_words.text()
+        # 0.9.10: "No cover" had the size of the picture in the folder under it.
+        assert panel.now_words.text() == ""
+
+
 def test_ten_pictures_are_offered_and_mixed_covers_are_named(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -196,7 +285,7 @@ def test_ten_pictures_are_offered_and_mixed_covers_are_named(
         page = _audit_page(qtbot, service, folder)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert page.filter_value("state") == "waiting"  # Never a clear upgrade.
+        assert [lane_of(row) for row in page.rows] == ["waiting"]  # Never a clear upgrade.
         assert "1 track" in panel.now_words.text()
         assert "different covers" in panel.reason.text()
         panel.refresh_menu()
@@ -330,7 +419,10 @@ def test_reopen_offers_quarantine_undo_before_an_audit(
         preview = service.preview_folder_art_quarantine([folder])
         service.execute_folder_art_quarantine([folder], confirmation_id=preview["confirmation_id"])
         assert not image.exists()
-        page = ToolRunPage(lambda: service, confirm=lambda *_args: True)
+        confirmed = []
+        page = ToolRunPage(
+            lambda: service, confirm=lambda _parent, spec: not confirmed.append(spec)
+        )
         qtbot.addWidget(page)
         page.open_tool(FolderArtworkTool(), last_audit=None)
         qtbot.waitUntil(lambda: page.undo_button.isEnabled(), timeout=10_000)
@@ -338,6 +430,37 @@ def test_reopen_offers_quarantine_undo_before_an_audit(
         page.undo()
         qtbot.waitUntil(lambda: not page.busy and image.exists(), timeout=10_000)
         assert image.read_bytes() == before
+        assert {row.after: row.before for row in confirmed[0].rows} == preview["recovery_paths"]
+
+
+def test_this_folder_never_falls_back_to_the_whole_library() -> None:
+    import pytest
+
+    from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
+
+    tool = FolderArtworkTool()
+    query = {"folder": "", "recursive": False}
+    with pytest.raises(ValueError, match="Choose a folder"):
+        tool.audit(None, lambda *_: None, lambda: False, query=query)
+    assert "Choose a folder" in tool.coverage(None, query)
+
+
+def test_poster_preview_explains_why_no_change_can_be_made() -> None:
+    from beatneat.ui.tool_adapters_folder_art import _plex_preview
+
+    result = {
+        "upload_count": 0,
+        "refresh_count": 0,
+        "albums": [
+            {"album": "Garden", "status": "folder_art_still_in_folder"},
+            {"album": "River", "status": "needs_cover"},
+        ],
+    }
+    preview = _plex_preview(result, (), ())
+    assert preview.spec is None and preview.count == 0
+    assert "Move the shared image to recovery first" in preview.message
+    assert "No embedded cover" in preview.message
+    assert len(preview.lines) == 2
 
 
 def test_many_albums_show_individual_posters_and_keep_plex_repair(
@@ -383,7 +506,7 @@ def test_many_albums_show_individual_posters_and_keep_plex_repair(
         page = _audit_page(qtbot, service, folder)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert page.filter_value("state") == "shared"
+        assert [lane_of(row) for row in page.rows] == ["shared"]
         assert panel.all_albums.text() == "Show all 132 albums…"
         assert "128 albums have no cover" in panel.proposed_words.text()
         assert len(panel.proposed.covers) == 4

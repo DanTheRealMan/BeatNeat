@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QVBoxLayout,
@@ -57,6 +56,7 @@ from beatneat.installer.ui import Cancelled, Console, Toggle
 from beatneat.messages import current_catalog, using_catalog
 from beatneat.optional_addons import ADDONS_BY_KEY
 from beatneat.ui import review_messages as words
+from beatneat.ui.notices import show_notice
 
 _BUSY = {"running", "pause-requested", "paused", "stop-requested", "undoing", "finishing"}
 
@@ -585,7 +585,7 @@ class _GuiConsole(Console):
         return self._calls.call(prompt)
 
     def pause(self, message: str = "Press Enter to continue") -> None:
-        self._calls.call(lambda: QMessageBox.information(None, self._heading, message))
+        self._calls.call(lambda: show_notice("information", None, self._heading, message))
 
 
 def run_graphical(app: QApplication, session: Session, operation: Callable[[], int]) -> int:

@@ -224,9 +224,9 @@ only that album's lines:
 - When other albums changed the playlist since, `undo_shared_playlist` reads their lines from the
   journal: the other albums of the same sealed preview (`rename_batch_receipts`) whose edits name
   the same playlist and preview copy. Only those lines may differ, each with its old or new text.
-  With them at their old text, both the playlist and the backup must be the preview's copy. Any
-  other difference, such as a later Rename's line or a comment, refuses the Undo. The Undo then
-  stages the playlist as it is, with its own lines put back.
+  With them at their old text, both the playlist and the backup must be the preview's copy. The
+  Undo then stages the playlist as it is, with its own lines put back. With any other difference it
+  finds its lines by the files they name, as described below.
 - The evidence of that Undo binds the playlist it replaces and the rollback copy by content, and
   the staged copy by the size the Rename's own lines change. Before startup publishes such a staged
   copy, `require_shared_undo_stage` checks its bytes against the rollback copy.
@@ -259,14 +259,64 @@ Artist names uses the same shared edits for its chunks (`application/run_playlis
 - When a batch Undo stopped before it recorded its prepared copies, startup removes only copies
   with exactly the bytes that Undo would write again (`clear_shared_undo_stages`).
 
+The Undo of an Apply, a Rename and both conversions decides for each playlist
+(`PlaylistSwaps` in `application/playlist_file_transactions.py`):
+
+- A playlist that isn't as the change left it gets only this change's lines back. `undo_own_lines`
+  finds them by the file that goes, whoever changed the rest. Before startup publishes such a staged
+  copy, `require_own_lines_stage` makes it again from the rollback copy.
+- `PlaylistChanged` marks a playlist without any such line, or that is gone. The Undo
+  prepares no copy for it, and its plan and journal keep it in `playlists_left`
+  (`application/playlists_left.py`). The song and the other playlists go back.
+- Before that, `db/newer_playlist_changes.py` compares the playlist with what later changes of BeatNeat
+  recorded. If one that still stands wrote it, it can have changed these very lines, and the Undo asks
+  for that change first.
+- `leave_changed_playlists` looks again just before publication and when startup finishes an Undo.
+  Another program may have saved a playlist meanwhile. `discard_left_copies` removes the copies
+  prepared for it.
+- These still refuse the whole Undo before anything changes: a playlist that can't be opened, a
+  library folder that is away, and a saved copy that is missing or damaged.
+- The automatic recovery of a stopped group never leaves a playlist by itself. A person decides.
+- Results, Activity and the window take their words from `playlists_left` and
+  `ui/playlists_left_words.py`.
+
 Library Delete binds orphaned companions alongside the audio selection. It rechecks ownership
 after the last selected owner is removed. On shares it keeps the exact verified recovery copy
 and retires the source by identity. Locally it submits the verified private stage to the Recycle
 Bin. Recovery uses the recorded backup and the same no-replacement promotion as Rename.
 `application/removal_playlists.py` builds an exact removal plan for each affected track. The
 removal and restore journals bind prepared playlist stages to the audio recovery copy. The receipt
-records success only after both changes are verified. Activity's batch restore checks the reverse
-order of successive versions of a shared playlist. Recycle Bin removal requires an explicit choice
+records success only after both changes are verified.
+
+`application/removal_playlist_undo.py` plans what an Undo does to a playlist that several removals
+changed. `RemovalPlaylistUndo.plan` is the one rule for Activity, the tool pages and Duplicates.
+
+- When the playlist is as this removal left it, the copy that the removal saved comes back.
+- Otherwise the playlist is built from a saved copy and the changes that still stand, those of a
+  Rename, an Apply or a conversion among them. It is used only when the same steps give exactly the
+  playlist as it is now.
+- For a substitution, the current size and SHA-256 must match the recorded result or connect
+  to it through the before and after values of later journal entries. Replay must reproduce
+  the current bytes when the removal is reapplied. A gap leaves the entire playlist untouched.
+  Only a line taken out entirely can go beside one former neighbor (`put_song_back`, reported as
+  `playlist_placed`). When a path disappears on Undo, all its entries follow the file back.
+- When no neighbor is left, the song comes back and the playlist is left alone (`playlists_left`).
+- `saved_elsewhere` (`db/newer_playlist_changes.py`) says whether another program saved the playlist:
+  the journals of BeatNeat don't lead from what the change left to what it holds now. Then
+  `application/playlist_versions.py` keeps that version for every kind of Undo, before the playlist
+  changes, as the receipt of a playlist catch-up with the mark `kept`. `settle_version` closes the
+  receipt before the prepared copies go, also at the next start. Undos that follow each other share
+  one version.
+- A playlist that can't be opened now is never left alone, because the song would have no second Undo.
+  `PlaylistUndoWaits` stops the whole Undo before anything changes, and it is never a refusal that
+  stands. `RemovalPlaylistUndo.waiting` looks at every playlist of a run first.
+- A playlist that is taken between the copy of the song and its own replacement is tried again a few
+  times. What still waits then, the next start finishes. What a person saved right after BeatNeat's own
+  change stays, and the start completes the restore without touching it.
+- The journal entry keeps the removal's own changes, which the database compares word for word. What
+  a partial Undo does instead is in `playlist_undo`, and `undo_swaps` checks it against the removal.
+
+Recycle Bin removal requires an explicit choice
 when the original plan would edit a playlist, because Activity's combined Undo needs the verified
 copy. Direct Duplicates and Unreadable previews approve the whole playlist plan up front. Their
 inner Library calls consume the approved plan and advance it after each verified removal.
@@ -282,6 +332,17 @@ Any other file at such a name stays, and the removal stays pending.
 A Rename that ended before its `PREPARED` checkpoint moved no song either. Startup proves its copies
 the same way (`filename_playlist_recovery._unrecorded_copies`), removes them and records
 `ROLLED_BACK`. Any other file at such a name stays, and the Rename needs attention.
+
+Another program can save a playlist before startup finishes the change. `playlist_changed_elsewhere`
+finds one that is neither side of the change:
+
+- Startup never touches that playlist. It settles the proven audio and the other playlists.
+- The last event's `playlists_left` names it. The event keeps the exact plan, as the database's
+  trigger requires.
+- The prepared copies beside every playlist go before that last event. While another program holds
+  one, the change stays open and the next start removes it.
+- A later restore follows the rule above: that playlist stays as it is, and the others get their
+  lines back.
 
 Review Apply, Bulk Apply and Rename hold any playlist still owned by an interrupted removal.
 Tool-planned duplicate batches refuse affected selections until their top-level confirmation can
@@ -1534,9 +1595,8 @@ retention](database.md).
 - `application/recovery_usage.py`: `recovery_journal_mark` (the highest row id of each
   recovery-writing journal, taken before the walk) and `measurement_is_current` (same folder, same
   mark, at most 600 s old).
-- Desktop: any measurement is shown, and an early refusal comes only from a current one
-  (`_early_recovery_capacity`, before a duplicate removal's confirmation: limits from a current
-  measurement, the disk's free space always live). Every Review Apply checks in its preflight
+- Desktop: any measurement is shown. A duplicate removal's preview checks as the server does
+  (`service._recovery_capacity`, off the window's thread). Every Review Apply checks in its preflight
   worker, before its confirmation (`BackupControls.assess_recovery_capacity`; since 0.8.62 it
   answers from this process's figures within the headroom, or waits for a count), and since
   0.8.63 its write's worker checks again before it changes anything (below).
@@ -1621,7 +1681,7 @@ retention](database.md).
       declined, nothing to rename, refused, failed or closed: given back. The rename takes it: a
       committed one keeps it (its backups stay for Undo), a failed one once it began them
       (`FilenameRenameService.execute(backing_up=)`), else it is given back.
-    - Auto Deduplicate and one duplicate's removal (`LookAlikesController`, `BatchReservation`):
+    - The removal in Fingerprint look-alikes (`LookAlikesController`, `BatchReservation`):
       only the copies left in recovery stay counted.
   - A check that reserves after its owner ended (the window closed meanwhile) gives its room
     back at once.

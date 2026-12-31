@@ -50,7 +50,21 @@ def test_a_group_detail_confirms_only_the_chosen_song(
 
         monkeypatch.setattr(activity_wiring, "confirm_write", confirm)
         song.click()
-        assert [item.tooltip for item in decisions[0].rows] == [str(paths[0])]
+        # One line for each value that goes back, all of the chosen song.
+        rows = decisions[0].rows
+        assert {item.tooltip for item in rows} == {str(paths[0])}
+        assert [(item.field, item.before, item.after) for item in rows] == [
+            ("Title", "Synthetic Verified Title", "Synthetic Source"),
+            ("Album", "Synthetic Verified Album", "Synthetic Source Album"),
+            ("Date", "2026-01-01", "none"),
+            (
+                "MusicBrainz identifiers",
+                "Set: MusicBrainz release (album) id, MusicBrainz release group id, "
+                "MusicBrainz recording (track) id, MusicBrainz release type, "
+                "MusicBrainz release status, MusicBrainz release country",
+                "Tags from the verified backup",
+            ),
+        ]
         assert [path.read_bytes() for path in paths] == written
         song.click()
         qtbot.waitUntil(lambda: "Undone" in workspace.status_label.text(), timeout=30000)
@@ -94,7 +108,15 @@ def test_activity_offers_undo_on_a_group_of_individual_writes(
         row.action_button.click()
         qtbot.waitUntil(lambda: "cancelled" in workspace.status_label.text(), timeout=15000)
         assert [path.read_bytes() for path in paths] == written
-        assert [item.tooltip for item in decisions[0].rows] == [str(path) for path in paths[::-1]]
+        # The lines of each song's values, newest song first.
+        rows = decisions[0].rows
+        assert list(dict.fromkeys(item.tooltip for item in rows)) == [
+            str(path) for path in paths[::-1]
+        ]
+        assert [item.after for item in rows if item.field == "Title"] == [
+            "Old title 1",
+            "Synthetic Source",
+        ]
         assert "Bulk Apply" not in decisions[0].summary
         workspace.row(key).action_button.click()
         qtbot.waitUntil(lambda: "2 put back" in workspace.status_label.text(), timeout=30000)

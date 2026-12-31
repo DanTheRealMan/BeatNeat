@@ -7,10 +7,11 @@ import os
 import stat
 import threading
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from time import time_ns
 from typing import Any, Final, Literal, cast
@@ -55,16 +56,20 @@ from beatneat.db.analytics_expressions import (
     missing_expression,
     nonempty,
     owner_key,
+    tags_read,
 )
 from beatneat.db.audit_currency_sql import (
     current_audit_expression,
     outdated_audit_expression,
 )
 from beatneat.db.custom_tag_values import CustomTagSnapshot, store_custom_tag_snapshots
+from beatneat.db.folded_text import contains_text
 from beatneat.db.identification_carry import SETTLED_IDENTIFICATION_STATES, is_carried
 from beatneat.db.inventory_scope import (
     MISSING_FROM_SCAN_REASON,
     UNREACHABLE_AT_SCAN_REASON,
+    library_files,
+    library_filter,
     scope_expressions,
 )
 from beatneat.db.inventory_scope import normalize_path as normalize_path
@@ -76,9 +81,13 @@ from beatneat.db.models import (
     ProviderCacheEntryModel,
     ScanJobModel,
     ScanRootModel,
+    TrackMoodObservationModel,
 )
 from beatneat.db.plex_plays import PlexPlaysStore
+from beatneat.db.proposal_continuity import current_candidate, review_notice
 from beatneat.db.recent_file_changes import recent_verified_changes
+from beatneat.db.sound_continuity import SoundFacts
+from beatneat.db.undone_applies import all_undone_candidates, undone_candidates
 from beatneat.domain.audit_currency import effective_integrity_state
 from beatneat.domain.genre_values import genres_document
 from beatneat.domain.library import (
@@ -91,6 +100,7 @@ from beatneat.domain.library import (
 )
 from beatneat.domain.musicbrainz_recheck import RECHECK_PROVIDER
 from beatneat.domain.pipeline import (
+    LOOKING_UP,
     RECORDING_CHECK_REASONS,
     RECORDING_HOLDS,
     RECORDING_RETAINED,
@@ -107,6 +117,7 @@ from beatneat.domain.source_damage import (
     NON_DAMAGE_FAIL_CODES,
     REPAIRABLE_FINDING_CODES,
     SourceIntegrityClass,
+    audit_findings,
     classify_source_integrity,
 )
 from beatneat.security import contains_sensitive_key
@@ -196,6 +207,8 @@ class InventoryRecord:
     # 0.8.10: a candidate of the track was applied (filled by the paged reads; the
     # Library's State column says Applied).
     applied: bool = False
+    # 0.9.10: a candidate was applied and an Undo took the change back (State says Undone).
+    undone: bool = False
     # 0.8.13 (part X): the identification state was carried through BeatNeat's own write
     # (db.identification_carry.is_carried: no current research run, no candidates); filled
     # by ``_inventory_record``, False where a read does not know.
@@ -514,6 +527,8 @@ class InventoryRepository:
         modified_time_ns: int,
         status: str,
         observed_by_scan: bool,
+        scanned: ScannedFile | None = None,
+        changed_input: bool = False,
     ) -> InventoryRecordModel:
         """The change ``upsert_discovered_file`` makes to the row (a new row is added)."""
 
@@ -532,25 +547,83 @@ class InventoryRepository:
         else:
             previous = (model.size_bytes, model.modified_time_ns)
             current = (size_bytes, modified_time_ns)
-            source_changed = previous != current
+            source_changed = changed_input or previous != current
+            proven = bool(
+                scanned
+                and scanned.same_frames
+                and scanned.matched
+                and model.status != "unavailable"
+                and _inventory_record(model) == scanned.matched
+            )
+            facts = SoundFacts.capture(self._session, model) if source_changed and proven else None
+            carry = (
+                scanned is not None
+                and model.status != "unavailable"
+                and (proven or model.review_state != ReviewState.NOT_READY.value)
+            )
+            # A previous reading may be shown but must never count as a current match.
+            pending = (
+                (model.fingerprint, model.fingerprint_duration_seconds, model.fingerprinted_at)
+                if source_changed
+                and not proven
+                and scanned
+                and model.status != "unavailable"
+                and model.fingerprint
+                and model.fingerprinted_at is not None
+                else None
+            )
+            if source_changed and carry and scanned is not None:
+                from beatneat.db.proposal_continuity import move_current_run, now_differs, reopen
+
+                matched = (
+                    scanned.matched is not None and _inventory_record(model) == scanned.matched
+                )
+                if matched:
+                    move_current_run(self._session, model, size_bytes, modified_time_ns)
+                elif model.review_state != ReviewState.REJECTED.value:
+                    # Keep the proposal as a question only. A new fingerprint is due.
+                    model.unresolved_reason = LOOKING_UP
+                    _reset_fingerprint(model)
+                    model.identification_state = IdentificationState.NOT_STARTED.value
+                    model.provider_lookup_state = "not_started"
+                else:
+                    carry = False
+                if model.review_state == ReviewState.APPROVED.value and (
+                    not matched or now_differs(model, scanned.fields)
+                ):
+                    reopen(self._session, model)
             if source_changed:
                 # A stat failure can leave a 0/0 placeholder. A formerly absent file can be
                 # replaced at the same path. Neither proves that this file changed.
-                model.outside_change_observed_at_ns = (
-                    time_ns()
-                    if observed_by_scan
+                if (
+                    observed_by_scan
                     and model.status != "unavailable"
                     and previous != (0, 0)
                     and current != (0, 0)
-                    else None
-                )
+                ):
+                    model.outside_change_observed_at_ns = time_ns()
+                else:
+                    self._clear_outside_change(model)
             model.path = str(path)
             model.filename = path.name
             model.size_bytes = size_bytes
             model.modified_time_ns = modified_time_ns
             model.status = status
             if source_changed:
-                _reset_current_identification(model, now)
+                if not carry:
+                    _reset_current_identification(model, now)
+                elif not proven:
+                    _clear_integrity(model)
+                else:
+                    _end_missed_change(model)
+                if pending and model.current_fingerprint_id is None:
+                    (
+                        model.fingerprint,
+                        model.fingerprint_duration_seconds,
+                        model.fingerprinted_at,
+                    ) = pending
+                if facts is not None:
+                    facts.restore(self._session, model)
                 model.playlist_audio_ready = False
         return model
 
@@ -588,9 +661,23 @@ class InventoryRepository:
                 modified_time_ns=scanned.modified_time_ns,
                 status="pending",
                 observed_by_scan=not scanned.verified_export,
+                scanned=scanned,
             )
             models[key] = model
-            _apply_inspection(model, **scanned.fields)
+            fields = dict(scanned.fields)
+            if (
+                scanned.same_frames
+                and scanned.matched
+                and model.duration_seconds is not None
+                and model.id == scanned.matched.id
+                and model.current_fingerprint_id is not None
+                and model.current_fingerprint_id == scanned.matched.current_fingerprint_id
+            ):
+                fields.update(
+                    duration_seconds=model.duration_seconds,
+                    header_duration_seconds=model.header_duration_seconds,
+                )
+            _apply_inspection(model, **fields)
             if scanned.custom_tag_values is None:
                 custom_values.pop(key, None)
             else:
@@ -613,15 +700,51 @@ class InventoryRepository:
             _reset_current_identification(model, datetime.now(UTC))
             self._session.flush()
 
+    def _clear_outside_change(self, song: InventoryRecordModel) -> None:
+        """An independent edit must not put an older Review Apply back in the queue."""
+        if song.outside_change_observed_at_ns is None:
+            return
+        candidate = IdentificationCandidateModel
+        if (
+            self._session.scalar(
+                select(candidate.id)
+                .where(candidate.inventory_record_id == song.id, candidate.status == "applied")
+                .limit(1)
+            )
+            is None
+        ):
+            song.outside_change_observed_at_ns = None
+
     def project_verified_scan_identity(
-        self, *, path: Path, size_bytes: int, modified_time_ns: int
+        self,
+        *,
+        path: Path,
+        size_bytes: int,
+        modified_time_ns: int,
+        in_place_before: object = None,
+        tag_hashes: tuple[str, str] | None = None,
     ) -> None:
         """Keep a verified app write distinct from a later scan of an already indexed path."""
 
         model = self._model_for(path)
         if model is None:
             return
+        exact = (
+            isinstance(in_place_before, Mapping)
+            and (model.size_bytes, model.modified_time_ns)
+            == (in_place_before.get("size_bytes"), in_place_before.get("modified_time_ns"))
+            and model.status != "unavailable"
+        )
+        if exact and tag_hashes:
+            self._project_tag_write(model, size_bytes, modified_time_ns, tag_hashes)
+            return
         if (model.size_bytes, model.modified_time_ns) != (size_bytes, modified_time_ns):
+            if exact and (
+                model.review_state != ReviewState.NOT_READY.value
+                or model.current_identification_run_id
+            ):
+                self._project_encode(model, size_bytes, modified_time_ns)
+                return
             # Pending requests reinspection of tags and audio on the next scan.
             self._discovered(
                 model,
@@ -632,7 +755,68 @@ class InventoryRepository:
                 status="pending",
                 observed_by_scan=False,
             )
-        model.outside_change_observed_at_ns = None
+        self._clear_outside_change(model)
+
+    def _project_encode(self, model: InventoryRecordModel, size: int, modified: int) -> None:
+        """A verified encode changes the sound facts, never the live selection or decision."""
+        from beatneat.db.proposal_continuity import move_current_run
+
+        move_current_run(self._session, model, size, modified, recording_only=True)
+        model.size_bytes = size
+        model.modified_time_ns = modified
+        self._clear_outside_change(model)
+        model.status = "pending"
+        model.playlist_audio_ready = False
+        _reset_sound(model)
+
+    def project_restored_file(
+        self,
+        *,
+        path: Path,
+        size_bytes: int,
+        modified_time_ns: int,
+        evidence: object,
+        converted_output: tuple[int, int] | None = None,
+        tag_hashes: tuple[str, str] | None = None,
+    ) -> None:
+        """0.9.10: the original is back at ``path``, and its checksum proved every byte.
+        ``evidence``: what its record knew before (:meth:`identification_evidence`)."""
+
+        model = self._model_for(path)
+        if model is None:
+            return
+        if (
+            tag_hashes
+            and model.status != "unavailable"
+            and converted_output == (model.size_bytes, model.modified_time_ns)
+        ):
+            self._project_tag_write(model, size_bytes, modified_time_ns, tag_hashes)
+            return
+        # A removal leaves an unavailable row. An in-place conversion leaves a live
+        # recording, including any later withdrawal, new research or consumed Apply.
+        if model.status != "unavailable" and (
+            (
+                converted_output is not None
+                and converted_output == (model.size_bytes, model.modified_time_ns)
+            )
+            or (
+                converted_output is None
+                and isinstance(evidence, Mapping)
+                and "review_state" in evidence
+                and model.current_identification_run_id is not None
+                and model.current_identification_run_id
+                == evidence.get("current_identification_run_id")
+            )
+        ):
+            self._project_encode(model, size_bytes, modified_time_ns)
+            if isinstance(evidence, Mapping):
+                self.give_back_evidence(model, evidence, sound_only=True)
+            return
+        self.project_verified_scan_identity(
+            path=path, size_bytes=size_bytes, modified_time_ns=modified_time_ns
+        )
+        if isinstance(evidence, Mapping):
+            self.give_back_evidence(model, evidence, sound_only=converted_output is not None)
 
     def review_source_facts(self, paths: Sequence[Path]) -> dict[str, tuple[int, int]]:
         """The size and time to recheck before executing confirmed desktop manifests."""
@@ -730,6 +914,13 @@ class InventoryRepository:
         row.unresolved_reason = None
         self._session.flush()
 
+    def reopen_changed_approval(self, path: Path) -> None:
+        from beatneat.db.proposal_continuity import reopen
+
+        model = self._require_inventory_model(path)
+        if model.review_state == ReviewState.APPROVED.value:
+            reopen(self._session, model)
+
     def refresh_review_observation(
         self,
         expected: InventoryRecord,
@@ -773,6 +964,64 @@ class InventoryRepository:
         if not getattr(connection.connection.dbapi_connection, "in_transaction", False):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 
+    def _project_tag_write(
+        self,
+        song: InventoryRecordModel,
+        size: int,
+        modified: int,
+        hashes: tuple[str, str] | None,
+        *,
+        target: Path | None = None,
+        require_fingerprint: bool = False,
+    ) -> bool:
+        """Move the current research and sound together, in either direction of a write.
+
+        Call only for the receipt's exact input after the writer has verified the audio
+        payload. Whole-file hashes bind mood to the two versions. Capture before changing
+        the path or stat, as the inventory triggers discard old measurements on flush.
+        """
+        from beatneat.db.proposal_continuity import move_current_run
+
+        current = move_current_run(
+            self._session, song, size, modified, recording_only=not require_fingerprint
+        )
+        if require_fingerprint and not current:
+            return False
+        facts = None
+        if (size, modified) != (song.size_bytes, song.modified_time_ns) or (
+            target is not None and str(target) != song.path
+        ):
+            facts = SoundFacts.capture(self._session, song, hashes=hashes)
+        elif hashes and hashes[0] != hashes[1]:
+            # Equal-size tags on a coarse clock don't fire the invalidation triggers.
+            mood = TrackMoodObservationModel
+            self._session.execute(
+                update(mood)
+                .where(
+                    mood.track_id == song.id,
+                    mood.size_bytes == size,
+                    mood.modified_time_ns == modified,
+                    mood.sha256 == hashes[0],
+                )
+                .values(sha256=hashes[1])
+            )
+            self._session.connection().exec_driver_sql(
+                "DELETE FROM file_check_memory WHERE normalized_path=? AND size_bytes=? "
+                "AND modified_time_ns=? AND check_kind='file_sha256'",
+                (song.normalized_path, size, modified),
+            )
+        if target is not None:
+            song.path = str(target)
+            song.normalized_path = normalize_path(target)
+            song.filename = target.name
+        song.size_bytes = size
+        song.modified_time_ns = modified
+        self._clear_outside_change(song)
+        _end_missed_change(song)
+        if facts is not None:
+            facts.restore(self._session, song)
+        return current
+
     def project_artwork_source_identity(
         self,
         *,
@@ -782,6 +1031,7 @@ class InventoryRepository:
         status: str,
         previous: tuple[int, int] | None = None,
         inspection: InspectionResult | None = None,
+        hashes: tuple[str, str] | None = None,
     ) -> InventoryRecord | None:
         """Refresh an artwork-only file identity without discarding valid audio evidence.
 
@@ -797,18 +1047,37 @@ class InventoryRepository:
         if model is None:
             raise ValueError(f"Cannot project artwork for an unknown path: {path}")
         changed = previous is not None and (model.size_bytes, model.modified_time_ns) != previous
-        if changed:
-            if inspection is None:
-                return None
-            model.playlist_audio_ready = False
-        _preserve_recording_check(model, changed=changed, inspection=inspection)
+        if changed and inspection is None:
+            return None
         _remember_path_left(self._session, model, normalize_path(path), reason="artwork")
-        model.path = str(path)
-        model.normalized_path = normalize_path(path)
-        model.filename = path.name
-        model.size_bytes = size_bytes
-        model.modified_time_ns = modified_time_ns
-        model.outside_change_observed_at_ns = None
+        if changed and inspection is not None:
+            # The receipt proves only the edit to its own input. Even if the output
+            # happens to match the old stat, handle the gap exactly as a scan does.
+            self._discovered(
+                model,
+                path=path,
+                normalized_path=normalize_path(path),
+                size_bytes=size_bytes,
+                modified_time_ns=modified_time_ns,
+                status=status,
+                observed_by_scan=False,
+                scanned=ScannedFile(path, size_bytes, modified_time_ns, inspection.to_record()),
+                changed_input=True,
+            )
+            _apply_inspection(model, **inspection.to_record())
+            self._session.flush()
+            return _inventory_record(model)
+        _preserve_recording_check(model, changed=False, inspection=inspection)
+        if hashes and previous is not None and model.status != "unavailable":
+            self._project_tag_write(model, size_bytes, modified_time_ns, hashes, target=path)
+        else:
+            _end_missed_change(model)
+            model.path = str(path)
+            model.normalized_path = normalize_path(path)
+            model.filename = path.name
+            model.size_bytes = size_bytes
+            model.modified_time_ns = modified_time_ns
+            self._clear_outside_change(model)
         model.status = status
         self._session.flush()
         return _inventory_record(model)
@@ -902,13 +1171,82 @@ class InventoryRepository:
         if model is None:
             raise ValueError(f"Cannot mark an unknown path unavailable: {path}")
         model.status = "unavailable"
-        model.outside_change_observed_at_ns = None
+        self._clear_outside_change(model)
         model.error_message = reason
         _reset_current_identification(model, datetime.now(UTC))
         self._session.flush()
 
+    def identification_evidence(self, path: Path) -> dict[str, object]:
+        """0.9.10: what BeatNeat knows of this file's sound, for the journal of the change that
+        takes it from its record: a removal, a conversion, a write. A restore that proves the same
+        bytes gives it back (:meth:`give_back_evidence`). The measurements of other tables
+        (audio quality, decode check, mood, BPM, loudness, covers) stand under the file's size and
+        time, so they count again by themselves."""
+
+        model = self._model_for(path)
+        if model is None:
+            return {}
+        known: dict[str, object] = {
+            "size_bytes": model.size_bytes,
+            "modified_time_ns": model.modified_time_ns,
+        }
+        # A journal entry has room for 64 KB. A longer list of findings is made again instead.
+        whole = len(model.audio_integrity_findings or "") <= _EVIDENCE_FINDINGS_CHARS
+        for name in _EVIDENCE_COLUMNS if whole else _EVIDENCE_COLUMNS[:-_INTEGRITY_COLUMNS]:
+            value = getattr(model, name)
+            if value is not None:
+                known[name] = value.isoformat() if isinstance(value, datetime) else value
+        return known
+
+    def sound_evidence(self, path: Path) -> dict[str, object]:
+        """0.9.10: the part of :meth:`identification_evidence` that only stands for the audio. A
+        write that Review approved settles the song's identification, and its Undo leaves that."""
+
+        known = self.identification_evidence(path)
+        return {name: value for name, value in known.items() if name not in _RESEARCH_COLUMNS}
+
+    def give_back_evidence(
+        self, model: InventoryRecordModel, known: Mapping[str, Any], *, sound_only: bool = False
+    ) -> bool:
+        """0.9.10: a verified restore brought this file back. Its record gets back what the
+        change took, unless the file or the record is another one now."""
+
+        fingerprint_id = known.get("current_fingerprint_id")
+        run_id = None if sound_only else known.get("current_identification_run_id")
+        if (
+            (model.size_bytes, model.modified_time_ns)
+            != (known.get("size_bytes"), known.get("modified_time_ns"))
+            or model.current_fingerprint_id is not None
+            or (not sound_only and model.current_identification_run_id is not None)
+            or model.fingerprint_state != FingerprintState.NOT_STARTED.value
+        ):
+            return False
+        fingerprint = (
+            None
+            if fingerprint_id is None
+            else self._session.get(FingerprintModel, int(fingerprint_id))
+        )
+        if (fingerprint_id is not None and fingerprint is None) or (
+            run_id is not None and self._session.get(IdentificationRunModel, run_id) is None
+        ):
+            return False
+        for name in _EVIDENCE_COLUMNS:
+            if sound_only and name in _RESEARCH_COLUMNS:
+                continue
+            if (value := known.get(name)) is not None:
+                timed = name in _EVIDENCE_TIMES
+                setattr(model, name, datetime.fromisoformat(str(value)) if timed else value)
+        if fingerprint is not None and not known.get("fingerprint_shared"):
+            model.fingerprint = fingerprint.fingerprint_payload
+        self._session.flush()
+        return True
+
     def reconcile_completed_scan_scope(
-        self, *, scope: OperationScope, seen_normalized_paths: set[str]
+        self,
+        *,
+        scope: OperationScope,
+        seen_normalized_paths: set[str],
+        progress: Callable[[int], None] | None = None,
     ) -> int:
         """Mark formerly inventoried media absent from a successfully completed root scan.
 
@@ -939,7 +1277,11 @@ class InventoryRepository:
                 InventoryRecordModel.status,
             ).execution_options(yield_per=5000)
         )
+        checked = 0
         for record_id, path_text, normalized_path, status in rows:
+            checked += 1
+            if progress is not None and checked % 5000 == 0:
+                progress(checked)
             if status == "unavailable" or normalized_path in seen_normalized_paths:
                 continue
             path = Path(path_text)
@@ -951,6 +1293,8 @@ class InventoryRepository:
                 reasons.append((int(record_id), HIDDEN_OR_STAGING_FILE_REASON))
                 continue
             absent.append((int(record_id), path))
+        if progress is not None:
+            progress(checked)
         # Discovery deliberately skips unreadable directories. Only project a stale row
         # when the exact formerly inventoried path is now absent, not merely unseen.
         reasons.extend(_absence_reasons(absent, scope.roots))
@@ -966,7 +1310,7 @@ class InventoryRepository:
             for record_id, reason in batch.items():
                 model = models[record_id]
                 model.status = "unavailable"
-                model.outside_change_observed_at_ns = None
+                self._clear_outside_change(model)
                 model.error_message = reason
                 _reset_current_identification(model, datetime.now(UTC))
         self._session.flush()
@@ -1031,10 +1375,14 @@ class InventoryRepository:
         genres: Sequence[str] | None = None,
         playlist_audio_fields: Mapping[str, Any] | None = None,
         custom_tag_values: Mapping[str, tuple[str, ...]] | None = None,
+        keep_duration: bool = False,
     ) -> None:
         model = self._model_for(path)
         if model is None:
             raise ValueError(f"Cannot inspect unknown path: {path}")
+        if keep_duration and model.duration_seconds is not None:
+            duration_seconds = model.duration_seconds
+            header_duration_seconds = model.header_duration_seconds
         _apply_inspection(
             model,
             status=status,
@@ -1073,6 +1421,8 @@ class InventoryRepository:
         size_bytes: int,
         modified_time_ns: int,
         status: str,
+        verified_previous: tuple[int, int] | None = None,
+        hashes: tuple[str, str] | None = None,
     ) -> InventoryRecord:
         """Move one known inventory identity without creating an obsolete-path ghost row.
 
@@ -1094,17 +1444,87 @@ class InventoryRepository:
             ):
                 raise ValueError(f"Cannot relocate onto an existing inventory path: {target_path}")
         # 0.7.70: the path the record leaves resolves to it later (db.inventory_path_history).
+        same_audio = (
+            verified_previous == (model.size_bytes, model.modified_time_ns)
+            and model.status != "unavailable"
+        )
         _remember_path_left(self._session, model, target_normalized, reason="apply")
-        model.path = str(target_path)
-        model.normalized_path = target_normalized
-        model.filename = target_path.name
-        model.size_bytes = size_bytes
-        model.modified_time_ns = modified_time_ns
-        model.outside_change_observed_at_ns = None
+        if same_audio:
+            self._project_tag_write(model, size_bytes, modified_time_ns, hashes, target=target_path)
+            # Apply consumed its own approval. It did not change the recording.
+            model.candidate_count = 0
+            model.review_state = ReviewState.NOT_READY.value
+            model.unresolved_reason = None
+            model.playlist_audio_ready = False
+        else:
+            model.path = str(target_path)
+            model.normalized_path = target_normalized
+            model.filename = target_path.name
+            model.size_bytes = size_bytes
+            model.modified_time_ns = modified_time_ns
+            self._clear_outside_change(model)
+            _reset_current_identification(model, datetime.now(UTC))
         model.status = status
-        _reset_current_identification(model, datetime.now(UTC))
         self._session.flush()
         return _inventory_record(model)
+
+    def project_review_write(
+        self,
+        *,
+        path: Path,
+        previous: tuple[int, int],
+        size_bytes: int,
+        modified_time_ns: int,
+        inspection: InspectionResult,
+        payload: dict[str, object],
+        undo: object,
+        hashes: tuple[str, str] | None = None,
+    ) -> bool:
+        """Project an independent verified edit without consuming a Review decision."""
+        from beatneat.db.proposal_continuity import (
+            PRIOR_REVIEW,
+            approval_affected,
+            reopen,
+            restore_approval,
+        )
+
+        song = self._model_for(path)
+        if song is None or song.status == "unavailable":
+            return False
+        exact = previous == (song.size_bytes, song.modified_time_ns)
+        if not exact and song.review_state == ReviewState.NOT_READY.value:
+            return False
+        if exact:
+            if not self._project_tag_write(song, size_bytes, modified_time_ns, hashes):
+                # Research already belonged to different bytes before the receipt.
+                song.current_identification_run_id = None
+                song.candidate_count = 0
+                song.review_state = ReviewState.NOT_READY.value
+            restored = isinstance(undo, Mapping) and restore_approval(
+                self._session, song, undo.get(PRIOR_REVIEW)
+            )
+            if (
+                not restored
+                and song.review_state == ReviewState.APPROVED.value
+                and approval_affected(self._session, song, inspection.to_record())
+            ):
+                from beatneat.db.identification_carry import PRIOR_EVIDENCE
+
+                evidence = payload.setdefault(PRIOR_EVIDENCE, {})
+                if isinstance(evidence, dict):
+                    evidence[PRIOR_REVIEW] = reopen(self._session, song)
+                else:
+                    raise ValueError("Invalid evidence for the previous approval.")
+        else:
+            _preserve_recording_check(song, changed=True, inspection=inspection)
+            if song.review_state == ReviewState.APPROVED.value:
+                reopen(self._session, song)
+            song.size_bytes = size_bytes
+            song.modified_time_ns = modified_time_ns
+            self._clear_outside_change(song)
+            _end_missed_change(song)
+        song.playlist_audio_ready = False
+        return True
 
     def project_unchanged_audio(
         self,
@@ -1114,6 +1534,7 @@ class InventoryRepository:
         size_bytes: int,
         modified_time_ns: int,
         expected_run_id: str | None = None,
+        hashes: tuple[str, str] | None = None,
     ) -> bool:
         """Carry current evidence across a verified in-place write that preserves audio.
 
@@ -1136,23 +1557,14 @@ class InventoryRepository:
             run_id != expected_run_id or song.review_state != ReviewState.REQUIRED.value
         ):
             return False
-        if run_id is not None:
-            run = self._session.get(IdentificationRunModel, run_id)
-            if (
-                run is None
-                or run.status != "completed"
-                or run.inventory_record_id != song.id
-                or run.fingerprint_id != song.current_fingerprint_id
-                or (run.source_size_bytes, run.source_modified_time_ns) != previous
-            ):
-                return False
-            run.source_size_bytes = size_bytes
-            run.source_modified_time_ns = modified_time_ns
-        elif song.review_state == ReviewState.REQUIRED.value or song.candidate_count:
+        if run_id is None and (
+            song.review_state == ReviewState.REQUIRED.value or song.candidate_count
+        ):
             return False
-        song.size_bytes = size_bytes
-        song.modified_time_ns = modified_time_ns
-        song.outside_change_observed_at_ns = None
+        if not self._project_tag_write(
+            song, size_bytes, modified_time_ns, hashes, require_fingerprint=True
+        ):
+            return False
         self._session.flush()
         return True
 
@@ -1164,6 +1576,8 @@ class InventoryRepository:
         size_bytes: int,
         modified_time_ns: int,
         status: str,
+        verified_previous: tuple[int, int] | None = None,
+        hashes: tuple[str, str] | None = None,
     ) -> InventoryRecord:
         """Project a verified commit, absorbing only an unprocessed rescan observation.
 
@@ -1239,6 +1653,8 @@ class InventoryRepository:
             size_bytes=size_bytes,
             modified_time_ns=modified_time_ns,
             status=status,
+            verified_previous=verified_previous,
+            hashes=hashes,
         )
 
     def get_by_ids(self, record_ids: Sequence[int]) -> dict[int, InventoryRecord]:
@@ -1369,6 +1785,19 @@ class InventoryRepository:
 
         _remember_path_left(self._session, model, target_normalized, reason="filename_rename")
         carry_path(self._session, model.id, source_normalized, target_normalized)
+        facts = None
+        if (model.size_bytes, model.modified_time_ns) == (
+            previous or (size_bytes, modified_time_ns)
+        ) and (model.path, model.size_bytes, model.modified_time_ns) != (
+            str(target_path),
+            size_bytes,
+            modified_time_ns,
+        ):
+            from beatneat.db.proposal_continuity import move_current_run
+
+            facts = SoundFacts.capture(self._session, model, rename=True)
+            move_current_run(self._session, model, size_bytes, modified_time_ns)
+        _end_missed_change(model)
         model.path = str(target_path)
         model.normalized_path = target_normalized
         model.filename = target_path.name
@@ -1384,19 +1813,15 @@ class InventoryRepository:
                 _apply_inspection(model, **inspection.to_record())
         model.size_bytes = size_bytes
         model.modified_time_ns = modified_time_ns
-        model.outside_change_observed_at_ns = None
-        if model.review_state == ReviewState.APPROVED.value:
-            selected = tuple(
-                self._session.scalars(
-                    select(IdentificationCandidateModel).where(
-                        IdentificationCandidateModel.inventory_record_id == model.id,
-                        IdentificationCandidateModel.status == "selected",
-                    )
-                )
-            )
-            for candidate in selected:
-                candidate.status = "proposed"
-            model.review_state = ReviewState.REQUIRED.value
+        self._clear_outside_change(model)
+        if model.review_state == ReviewState.APPROVED.value and (
+            model.unresolved_reason in RECORDING_CHECK_REASONS
+        ):
+            from beatneat.db.proposal_continuity import reopen
+
+            reopen(self._session, model)
+        if facts is not None:
+            facts.restore(self._session, model)
         self._session.flush()
         return _inventory_record(model)
 
@@ -1411,6 +1836,17 @@ class InventoryRepository:
             return None
         record = _inventory_record(model)
         return _with_applied(self._session, [record])[0] if with_applied else record
+
+    def get_by_paths(self, paths: Sequence[Path]) -> list[InventoryRecord | None]:
+        """The record of each of ``paths``, or None where the Library has none. A few hundred at
+        a time are read together: one by one took ten times as long (0.9.10)."""
+
+        names = [normalize_path(path) for path in paths]
+        record, found = InventoryRecordModel, {}
+        for some in batched(dict.fromkeys(names), 500):
+            models = self._session.scalars(select(record).where(record.normalized_path.in_(some)))
+            found.update({model.normalized_path: _inventory_record(model) for model in models})
+        return [found.get(name) for name in names]
 
     def rename_destination_with_previous_albums(
         self, path: Path, folder: Path
@@ -1526,7 +1962,7 @@ class InventoryRepository:
         return _inventory_record(model)
 
     def count_artist_spellings(self, *names: str) -> dict[str, int]:
-        """How many inventory files carry each exact artist credit (case-insensitive) (0.7.9)."""
+        """How many library files carry each exact artist credit (case-insensitive) (0.7.9)."""
 
         cleaned_names = list(
             dict.fromkeys(cleaned for name in names if (cleaned := (name or "").strip()))
@@ -1540,7 +1976,10 @@ class InventoryRepository:
             str(key): int(total)
             for key, total in self._session.execute(
                 select(func.lower(InventoryRecordModel.artist), func.count())
-                .where(func.lower(InventoryRecordModel.artist).in_(lowered))
+                .where(
+                    func.lower(InventoryRecordModel.artist).in_(lowered),
+                    *library_files(self._session, intake=True),
+                )
                 .group_by(func.lower(InventoryRecordModel.artist))
             ).all()
         }
@@ -1649,7 +2088,11 @@ class InventoryRepository:
         """Persist that local fingerprint generation has begun."""
         model = self._require_inventory_model(path)
         model.fingerprint_state = FingerprintState.RUNNING.value
-        model.unresolved_reason = None
+        if (
+            model.review_state == ReviewState.NOT_READY.value
+            and model.unresolved_reason not in RECORDING_CHECK_REASONS
+        ):
+            model.unresolved_reason = None
         self._session.flush()
         return _inventory_record(model)
 
@@ -1670,8 +2113,15 @@ class InventoryRepository:
         self._session.flush()
         return _inventory_record(model)
 
-    def mark_fingerprint_blocked(self, path: Path, *, reason: str) -> InventoryRecord:
-        """Persist a missing prerequisite and block dependent identification work."""
+    def mark_fingerprint_blocked(
+        self, path: Path, *, reason: str, expected: InventoryRecord | None = None
+    ) -> InventoryRecord:
+        """Only block the snapshot for which the prerequisite was checked."""
+        if expected is not None:
+            self._lock_projection()
+            current = _inventory_record(self._require_inventory_model(path))
+            if current != expected:
+                return current
         return self._mark_fingerprint_terminal(
             path, fingerprint_state=FingerprintState.BLOCKED, reason=reason
         )
@@ -1700,6 +2150,9 @@ class InventoryRepository:
         the failure (migration 0090)."""
         model = self._require_inventory_model(path)
         timestamp = datetime.now(UTC)
+        from beatneat.db.proposal_continuity import has_live_proposal
+
+        keep = model.unresolved_reason == LOOKING_UP or has_live_proposal(self._session, model)
         failed = self._session.connection().execute(
             update(InventoryRecordModel)
             .where(
@@ -1710,22 +2163,28 @@ class InventoryRepository:
             )
             .values(
                 current_fingerprint_id=None,
-                current_identification_run_id=None,
                 fingerprint_state=FingerprintState.FAILED.value,
                 fingerprint_stored=None,
                 fingerprint_shared=False,
                 fingerprint_duration_seconds=None,
                 fingerprinted_at=None,
-                provider_lookup_state="not_started",
-                identification_state=IdentificationState.BLOCKED.value,
-                confidence_score=None,
-                recording_confidence_band="unmatched",
-                release_confidence_score=None,
-                release_confidence_band="unmatched",
-                review_state=ReviewState.NOT_READY.value,
-                unresolved_reason=reason,
-                candidate_count=0,
-                identified_at=None,
+                **(
+                    {}
+                    if keep
+                    else dict(
+                        current_identification_run_id=None,
+                        provider_lookup_state="not_started",
+                        identification_state=IdentificationState.BLOCKED.value,
+                        confidence_score=None,
+                        recording_confidence_band="unmatched",
+                        release_confidence_score=None,
+                        release_confidence_band="unmatched",
+                        review_state=ReviewState.NOT_READY.value,
+                        unresolved_reason=reason,
+                        candidate_count=0,
+                        identified_at=None,
+                    )
+                ),
                 pipeline_updated_at=timestamp,
                 fingerprint_engine_version=engine_version,
                 fingerprint_failure_kind=failure_kind,
@@ -1867,14 +2326,7 @@ class InventoryRepository:
     def _read_pipeline_counts(
         self, inventory_filter: InventoryFilter | None
     ) -> InventoryPipelineCounts:
-        # 0.8.10: the records with an applied candidate, read once through the status
-        # index (a correlated EXISTS per record took most of the header's 1.7 s on a
-        # production-size library).
-        applied_candidate = InventoryRecordModel.id.in_(
-            select(IdentificationCandidateModel.inventory_record_id).where(
-                IdentificationCandidateModel.status == "applied"
-            )
-        )
+        applied_candidate = InventoryRecordModel.id.in_(applied_record_ids(self._session))
         failed_or_blocked = or_(
             InventoryRecordModel.metadata_state == MetadataState.FAILED.value,
             InventoryRecordModel.fingerprint_state.in_(
@@ -2016,6 +2468,27 @@ class InventoryRepository:
         if include_needs:
             return self._read_page_needs(records, inventory_filter, between_chunks=between_chunks)
         return records
+
+    def processing_paths(
+        self,
+        inventory_filter: InventoryFilter,
+        *,
+        between_chunks: Callable[[], object] | None = None,
+    ) -> tuple[Path, ...]:
+        """Read just the path column, in the same order as the default Library page."""
+        recent = self._read_recent_filter(inventory_filter)
+        query = select(InventoryRecordModel.path)
+        condition = _inventory_filter_expression(inventory_filter, recent)
+        if condition is not None:
+            query = query.where(condition)
+        primary = _inventory_sort_expression(0, inventory_filter)
+        query = _order_inventory_page(query, primary, recent)
+        paths: list[Path] = []
+        for batch in self._session.scalars(query.execution_options(yield_per=2000)).partitions():
+            paths.extend(Path(path) for path in batch)
+            if between_chunks is not None:
+                between_chunks()
+        return tuple(paths)
 
     def page_ids(
         self,
@@ -2185,14 +2658,33 @@ class InventoryRepository:
         chunk: int = 5_000,
         between_chunks: Callable[[], object] | None = None,
     ) -> list[InventorySelectionRow]:
+        rows: list[InventorySelectionRow] = []
+        for part in self.selection_batches(
+            sort_column=sort_column,
+            descending=descending,
+            inventory_filter=inventory_filter,
+            chunk=chunk,
+        ):
+            rows.extend(part)
+            if between_chunks is not None:
+                between_chunks()
+        return rows
+
+    def selection_batches(
+        self,
+        *,
+        sort_column: int,
+        descending: bool,
+        inventory_filter: InventoryFilter | None,
+        chunk: int,
+    ) -> Iterator[list[InventorySelectionRow]]:
         """Every row of a filter in the table's order, narrow (0.8.34, part SA): the id, the
         path, the Review state and the fingerprint state.
 
         Library's Select all selected the filter's rows by paging every full record into the
         table on the GUI thread (500 a page: 6.5 minutes and stalls of up to 34 s for 146,369
         tracks on production). This one query reads only what the selection needs, in
-        ``list_page``'s order; ``between_chunks`` runs after each ``chunk`` rows (a worker
-        yields the interpreter lock there)."""
+        ``list_page``'s order. Stream it so a worker can yield after each batch."""
 
         sort_expression = _inventory_sort_expression(sort_column, inventory_filter)
         primary_order = desc(sort_expression) if descending else sort_expression
@@ -2206,22 +2698,21 @@ class InventoryRepository:
         filter_expression = _inventory_filter_expression(inventory_filter, recent)
         if filter_expression is not None:
             query = query.where(filter_expression)
-        result = self._session.execute(_order_inventory_page(query, primary_order, recent))
-        rows: list[InventorySelectionRow] = []
+        query = _order_inventory_page(query, primary_order, recent)
+        result = self._session.execute(query.execution_options(yield_per=chunk))
         for part in result.partitions(chunk):
-            rows.extend((int(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in part)
-            if between_chunks is not None:
-                between_chunks()
-        return rows
+            yield [(int(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in part]
 
     def list_exact_album_artwork_paths(
         self,
         *,
         album: str,
         artist: str,
+        companions: InventoryFilter | None = None,
         limit: int = 501,
     ) -> tuple[Path, ...]:
-        """Return a narrow, bounded current-tag match for artwork cohort discovery.
+        """Return a narrow, bounded current-tag match for artwork cohort discovery, among
+        ``companions`` (``companion_filter``; None: the library's files).
 
         Artwork sharing is initiated from the GUI thread, so walking every full inventory ORM
         record is both unnecessary and visibly expensive for six-figure libraries. SQLite's
@@ -2242,7 +2733,7 @@ class InventoryRepository:
         paths = self._session.scalars(
             select(InventoryRecordModel.path)
             .where(
-                InventoryRecordModel.status != "unavailable",
+                *scope_expressions(companions or library_filter(self._session)),
                 func.trim(InventoryRecordModel.album).collate("NOCASE") == album_value,
                 func.trim(owner).collate("NOCASE") == artist_value,
             )
@@ -2251,8 +2742,11 @@ class InventoryRepository:
         ).all()
         return tuple(Path(path) for path in paths)
 
-    def list_pending_fingerprint_paths(self, *, limit: int = 500) -> tuple[Path, ...]:
-        """Return one deterministic bounded batch ready for automatic fingerprinting."""
+    def list_pending_fingerprint_paths(
+        self, *, limit: int = 500, files: Sequence[Path] = ()
+    ) -> tuple[Path, ...]:
+        """Return one deterministic bounded batch ready for automatic fingerprinting: songs of
+        the library and the intake folders, and ``files``, which a person picked."""
 
         if limit < 1 or limit > 500:
             raise ValueError("Automatic fingerprint batches must contain 1-500 files.")
@@ -2262,41 +2756,48 @@ class InventoryRepository:
                 InventoryRecordModel.metadata_state == MetadataState.READ.value,
                 InventoryRecordModel.fingerprint_state == FingerprintState.NOT_STARTED.value,
                 # 0.7.29: a hidden or staging file is never fingerprinted as a track.
-                ~InventoryRecordModel.filename.startswith(".", autoescape=True),
+                *scope_expressions(library_filter(self._session, intake=True, files=files)),
             )
             .order_by(InventoryRecordModel.id)
             .limit(limit)
         ).all()
         return tuple(Path(path) for path in paths)
 
-    def list_cohort_inputs(
-        self, *, inventory_record_ids: tuple[int, ...]
-    ) -> tuple[CohortInventoryRecord, ...]:
-        """Return one bounded narrow projection for explicit inventory identities."""
+    def iter_cohort_inputs(
+        self,
+        *,
+        inventory_record_ids: tuple[int, ...] | None = None,
+        page_size: int = 500,
+        inventory_filter: InventoryFilter | None = None,
+    ) -> Iterator[CohortInventoryRecord]:
+        """Stream only the columns used for album inference in inventory ID order."""
+        query = select(
+            InventoryRecordModel.id,
+            InventoryRecordModel.path,
+            InventoryRecordModel.album_artist,
+            InventoryRecordModel.album,
+            InventoryRecordModel.artist,
+            InventoryRecordModel.track_number,
+            InventoryRecordModel.track_total,
+            InventoryRecordModel.disc_number,
+            InventoryRecordModel.disc_total,
+            InventoryRecordModel.date,
+            InventoryRecordModel.genre,
+            InventoryRecordModel.metadata_state,
+        ).order_by(InventoryRecordModel.id)
+        if inventory_filter is not None:
+            condition = self.filter_expression(inventory_filter)
+            if condition is not None:
+                query = query.where(condition)
+        if inventory_record_ids is None:
+            yield from self._cohort_rows(query.execution_options(yield_per=page_size))
+        else:
+            for ids in batched(sorted(set(inventory_record_ids)), 500):
+                yield from self._cohort_rows(query.where(InventoryRecordModel.id.in_(ids)))
 
-        if not 1 <= len(inventory_record_ids) <= 500:
-            raise ValueError("Cohort projection accepts 1-500 inventory record IDs.")
-        rows = self._session.execute(
-            select(
-                InventoryRecordModel.id,
-                InventoryRecordModel.path,
-                InventoryRecordModel.album_artist,
-                InventoryRecordModel.album,
-                InventoryRecordModel.artist,
-                InventoryRecordModel.track_number,
-                InventoryRecordModel.track_total,
-                InventoryRecordModel.disc_number,
-                InventoryRecordModel.disc_total,
-                InventoryRecordModel.date,
-                InventoryRecordModel.genre,
-                InventoryRecordModel.metadata_state,
-            )
-            .where(InventoryRecordModel.id.in_(inventory_record_ids))
-            .order_by(InventoryRecordModel.id)
-            .limit(501)
-        ).all()
-        return tuple(
-            CohortInventoryRecord(
+    def _cohort_rows(self, query: Select[*tuple[Any, ...]]) -> Iterator[CohortInventoryRecord]:
+        for row in self._session.execute(query):
+            yield CohortInventoryRecord(
                 id=row.id,
                 path=Path(row.path),
                 album_artist=row.album_artist,
@@ -2310,8 +2811,13 @@ class InventoryRepository:
                 genre=row.genre,
                 metadata_state=MetadataState(row.metadata_state),
             )
-            for row in rows
-        )
+
+    def list_cohort_inputs(
+        self, *, inventory_record_ids: tuple[int, ...]
+    ) -> tuple[CohortInventoryRecord, ...]:
+        if not inventory_record_ids:
+            raise ValueError("Choose at least one track.")
+        return tuple(self.iter_cohort_inputs(inventory_record_ids=inventory_record_ids))
 
     def _model_for(self, path: Path) -> InventoryRecordModel | None:
         return self._session.scalar(
@@ -2333,11 +2839,16 @@ class InventoryRepository:
         fingerprint_state: FingerprintState,
         reason: str,
     ) -> InventoryRecord:
+        from beatneat.db.proposal_continuity import has_live_proposal
+
         model = self._require_inventory_model(path)
-        _reset_current_identification(model, datetime.now(UTC))
+        if model.unresolved_reason == LOOKING_UP or has_live_proposal(self._session, model):
+            _reset_fingerprint(model)
+        else:
+            _reset_current_identification(model, datetime.now(UTC))
+            model.unresolved_reason = reason
+            model.identification_state = IdentificationState.BLOCKED.value
         model.fingerprint_state = fingerprint_state.value
-        model.identification_state = IdentificationState.BLOCKED.value
-        model.unresolved_reason = reason
         self._session.flush()
         return _inventory_record(model)
 
@@ -2348,12 +2859,12 @@ class ScanJobRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def create_queued(self, scope: OperationScope) -> ScanJobRecord:
+    def create_queued(self, scope: OperationScope, *, after_write: bool = False) -> ScanJobRecord:
         """Persist a queued scan job with an immutable serialized scope snapshot."""
         now = datetime.now(UTC)
         model = ScanJobModel(
             id=str(uuid.uuid4()),
-            scope_snapshot=_scope_snapshot_json(scope),
+            scope_snapshot=_scope_snapshot_json(scope, after_write=after_write),
             status="queued",
             files_seen=0,
             files_completed=0,
@@ -2374,6 +2885,7 @@ class ScanJobRepository:
         self,
         *,
         limit: int = 12,
+        for_activity: bool = False,
         sort_column: int = 4,
         descending: bool = True,
     ) -> list[ScanJobRecord]:
@@ -2392,8 +2904,21 @@ class ScanJobRepository:
             raise ValueError("Recent scan job sort column is invalid.")
         primary = sort_expressions[sort_column]
         ordered = primary.desc() if descending else primary.asc()
+        query = select(ScanJobModel)
+        if for_activity:
+            # Keep failed or unfinished reads visible. Filter before LIMIT so a large
+            # conversion cannot crowd out scans requested by the person.
+            query = query.where(
+                or_(
+                    ScanJobModel.status != "completed",
+                    ScanJobModel.error_count != 0,
+                    ~ScanJobModel.scope_snapshot.startswith(
+                        '{"after_write":true,', autoescape=True
+                    ),
+                )
+            )
         models = self._session.scalars(
-            select(ScanJobModel).order_by(ordered, desc(ScanJobModel.id)).limit(limit)
+            query.order_by(ordered, desc(ScanJobModel.id)).limit(limit)
         ).all()
         return [_scan_job_record(model) for model in models]
 
@@ -2813,8 +3338,9 @@ def _path_is_in_scanned_roots(path: Path, roots: tuple[ScanRoot, ...]) -> bool:
     return False
 
 
-def _scope_snapshot_json(scope: OperationScope) -> str:
+def _scope_snapshot_json(scope: OperationScope, *, after_write: bool = False) -> str:
     snapshot = {
+        **({"after_write": True} if after_write else {}),
         "roots": [{"path": str(root.path), "recursive": root.recursive} for root in scope.roots],
         "selected_files": [str(path) for path in scope.selected_files],
     }
@@ -3076,13 +3602,10 @@ def _indexed_track_needs(
     inventory_filter: InventoryFilter, *, page_ids: tuple[int, ...] = ()
 ) -> dict[LibraryNeed, ColumnElement[bool]]:
     model = InventoryRecordModel
-    inspected = model.metadata_state == MetadataState.READ.value
     return {
-        "no_cover": and_(inspected, model.artwork_count == 0),
-        "no_genre": and_(
-            inspected, missing_expression(model, "genre", inventory_filter.browse.junk_genres)
-        ),
-        "no_title": and_(inspected, missing_expression(model, "title")),
+        "no_cover": and_(tags_read(model), model.artwork_count == 0),
+        "no_genre": missing_expression(model, "genre", inventory_filter.browse.junk_genres),
+        "no_title": missing_expression(model, "title"),
         "damaged": damaged_source_expression(),
         "incomplete_album": _incomplete_album_need(inventory_filter, page_ids),
         "similar_audio": _similar_audio_need(inventory_filter),
@@ -3141,22 +3664,10 @@ def _inventory_filter_expression(
     # Analytics drill-downs, which scope an aliased inventory the same way).
     expressions: list[ColumnElement[bool]] = scope_expressions(inventory_filter)
     if inventory_filter.text:
-        text = inventory_filter.text.casefold()
-        searchable_columns = (
-            InventoryRecordModel.filename,
-            InventoryRecordModel.path,
-            InventoryRecordModel.title,
-            InventoryRecordModel.artist,
-            InventoryRecordModel.album,
-        )
-        expressions.append(
-            or_(
-                *(
-                    func.lower(column).contains(text, autoescape=True)
-                    for column in searchable_columns
-                )
-            )
-        )
+        # The path ends in the file's name.
+        track = InventoryRecordModel
+        searched = (track.path, track.title, track.artist, track.album)
+        expressions.append(contains_text(inventory_filter.text, searched))
     if inventory_filter.formats:
         # 0.8.10: the Library's Format filter, by the file name's extension.
         expressions.append(extension(InventoryRecordModel).in_(inventory_filter.formats))
@@ -3384,27 +3895,55 @@ def _read_inventory_records(
     return records
 
 
+def applied_record_ids(session: Session) -> Select[int]:
+    """Read the status index once for both counts. A correlated lookup per song is costly."""
+    written = (
+        select(IdentificationCandidateModel.inventory_record_id)
+        .join(InventoryRecordModel, current_candidate())
+        .where(IdentificationCandidateModel.status == "applied")
+    )
+    if undone := all_undone_candidates(session):
+        taken_back = func.json_each(json.dumps(sorted(undone))).table_valued("value")
+        written = written.where(IdentificationCandidateModel.id.not_in(select(taken_back.c.value)))
+    return written
+
+
 def _with_applied(session: Session, records: list[InventoryRecord]) -> list[InventoryRecord]:
-    """0.8.10: mark the records one of whose candidates was applied (one query)."""
+    """0.8.10: mark the records one of whose candidates was applied (one query). 0.9.10: a record
+    whose every Apply an Undo took back is ``undone`` instead (two more reads)."""
 
     if not records:
         return records
     ids = [record.id for record in records]
-    applied: set[int] = set()
+    written: dict[str, int] = {}
     for start in range(0, len(ids), 500):
-        applied.update(
-            session.scalars(
-                select(IdentificationCandidateModel.inventory_record_id)
+        written.update(
+            (str(candidate), int(record))
+            for candidate, record in session.execute(
+                select(
+                    IdentificationCandidateModel.id,
+                    IdentificationCandidateModel.inventory_record_id,
+                )
+                .join(InventoryRecordModel, current_candidate())
                 .where(
                     IdentificationCandidateModel.inventory_record_id.in_(ids[start : start + 500]),
                     IdentificationCandidateModel.status == "applied",
                 )
-                .distinct()
             )
         )
-    if not applied:
+    if not written:
         return records
-    return [replace(record, applied=True) if record.id in applied else record for record in records]
+    taken_back = undone_candidates(session, list(written))
+    applied = {record for candidate, record in written.items() if candidate not in taken_back}
+    undone = set(written.values()) - applied
+    return [
+        replace(record, applied=True)
+        if record.id in applied
+        else replace(record, undone=True)
+        if record.id in undone
+        else record
+        for record in records
+    ]
 
 
 def _root_record(model: ScanRootModel) -> RootRecord:
@@ -3468,7 +4007,7 @@ def _inventory_record(model: InventoryRecordModel) -> InventoryRecord:
         identification_state=IdentificationState(model.identification_state),
         confidence_score=model.confidence_score,
         review_state=ReviewState(model.review_state),
-        unresolved_reason=model.unresolved_reason,
+        unresolved_reason=review_notice(model.unresolved_reason) or model.unresolved_reason,
         candidate_count=model.candidate_count,
         identified_at=None if model.identified_at is None else _as_utc(model.identified_at),
         header_duration_seconds=model.header_duration_seconds,
@@ -3527,6 +4066,8 @@ class ScannedFile:
     fields: Mapping[str, Any]
     custom_tag_values: Mapping[str, tuple[str, ...]] | None = None
     verified_export: bool = False
+    matched: InventoryRecord | None = None
+    same_frames: bool = False
 
 
 def _custom_snapshot(
@@ -3637,12 +4178,8 @@ def _preserve_recording_check(
 
 def _reset_current_identification(model: InventoryRecordModel, timestamp: datetime) -> None:
     """Invalidate evidence for an older size/mtime while retaining history tables."""
-    model.current_fingerprint_id = None
+    _reset_sound(model)
     model.current_identification_run_id = None
-    model.fingerprint_state = FingerprintState.NOT_STARTED.value
-    model.fingerprint = None
-    model.fingerprint_duration_seconds = None
-    model.fingerprinted_at = None
     model.provider_lookup_state = "not_started"
     model.identification_state = IdentificationState.NOT_STARTED.value
     model.confidence_score = None
@@ -3654,15 +4191,93 @@ def _reset_current_identification(model: InventoryRecordModel, timestamp: dateti
     model.candidate_count = 0
     model.identified_at = None
     model.pipeline_updated_at = timestamp
-    # 0.8.x (unreleased; part Y): the last attempt's facts describe the old bytes.
+
+
+def _reset_sound(model: InventoryRecordModel) -> None:
+    _reset_fingerprint(model)
+    _clear_integrity(model)
+
+
+def _reset_fingerprint(model: InventoryRecordModel) -> None:
+    model.current_fingerprint_id = None
+    model.fingerprint_state = FingerprintState.NOT_STARTED.value
+    model.fingerprint = None
+    model.fingerprint_duration_seconds = None
+    model.fingerprinted_at = None
+    # The last attempt's facts describe the old bytes.
     model.fingerprint_engine_version = None
     model.fingerprint_failure_kind = None
     model.fingerprint_decoded_share = None
+
+
+def _end_missed_change(model: InventoryRecordModel) -> None:
+    """The row is current again, so a check that only said "the file changed" is over.
+
+    It judged the row, not the sound. A check that found anything else wrong stays."""
+
+    failed = {
+        code
+        for code, severity, _summary in audit_findings(model.audio_integrity_findings)
+        if severity == "fail"
+    }
+    if failed and failed <= {"stale_inventory", "changed_during_audit"}:
+        _clear_integrity(model)
+
+
+def _clear_integrity(model: InventoryRecordModel) -> None:
     model.audio_integrity_state = "not_checked"
     model.audio_integrity_summary = None
     model.audio_integrity_findings = None
     model.audio_integrity_version = None
     model.audio_integrity_checked_at = None
+
+
+# 0.9.10: what ``_reset_current_identification`` takes from a file's record. A verified restore
+# gives it back: the file is the same, byte for byte. The integrity check's columns are the last.
+_EVIDENCE_COLUMNS: Final = (
+    "current_fingerprint_id",
+    "current_identification_run_id",
+    "fingerprint_state",
+    "fingerprint_shared",
+    "fingerprint_duration_seconds",
+    "fingerprinted_at",
+    "provider_lookup_state",
+    "identification_state",
+    "confidence_score",
+    "recording_confidence_band",
+    "release_confidence_score",
+    "release_confidence_band",
+    "review_state",
+    "unresolved_reason",
+    "candidate_count",
+    "identified_at",
+    "fingerprint_engine_version",
+    "fingerprint_failure_kind",
+    "fingerprint_decoded_share",
+    "audio_integrity_state",
+    "audio_integrity_summary",
+    "audio_integrity_findings",
+    "audio_integrity_version",
+    "audio_integrity_checked_at",
+)
+_INTEGRITY_COLUMNS: Final = 5
+_RESEARCH_COLUMNS: Final = frozenset(
+    {
+        "current_identification_run_id",
+        "provider_lookup_state",
+        "identification_state",
+        "confidence_score",
+        "recording_confidence_band",
+        "release_confidence_score",
+        "release_confidence_band",
+        "review_state",
+        "unresolved_reason",
+        "candidate_count",
+        "identified_at",
+    }
+)
+_EVIDENCE_TIMES: Final = ("fingerprinted_at", "identified_at", "audio_integrity_checked_at")
+_EVIDENCE_FINDINGS_CHARS: Final = 4_096
 
 
 def _scan_job_record(model: ScanJobModel) -> ScanJobRecord:

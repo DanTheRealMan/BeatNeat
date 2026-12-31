@@ -43,6 +43,21 @@ def test_the_album_check_names_the_artists_that_plex_does_not_have(tmp_path: Pat
     assert again["total"] == 0 and again["artists_not_found"] == ["Nobody Here"]
 
 
+def test_the_album_check_says_what_plex_has_for_each_name(tmp_path: Path) -> None:
+    """0.9.10: a line for each typed name, from the albums that the check just read."""
+
+    service, plex, _music = albums_library(tmp_path)
+    names = ["QUEEN", "Nobody Here", "Queeen"]
+    service.audit_plex_album_duplicates(artists=names)
+    before = len(plex.requests)
+    found = service._plex_album_duplicates().artists_named(names)
+    assert len(plex.requests) == before
+    assert found[0]["title"] == "Queen" and found[0]["albums"] >= 1
+    assert [about["albums"] for about in found[1:]] == [0, 0]
+    assert found[1]["near"] == () and found[2]["near"] == ("Queen",)
+    assert found[1]["paths"] == [] and found[1]["elsewhere"] == 0
+
+
 def test_the_artist_check_counts_the_artists_with_tracks_it_could_not_compare(
     tmp_path: Path,
 ) -> None:

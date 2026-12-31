@@ -321,7 +321,8 @@ def test_the_kodi_library_tool_previews_the_clean_and_submits_a_run() -> None:
     assert service.calls == [("media_servers.kodi.clean.preview", {**query, "every_song": True})]
     (row,) = audit.rows
     assert row.starts_unchecked  # Clean has no Undo: nothing is ticked for the person
-    assert row.cells == ("gone.mp3", r"M:\Music\B", "9 plays · 3 stars")
+    # The end of the folder: it tells the rows apart. The pane has the whole path.
+    assert row.cells == ("gone.mp3", r"Music\B", "9 plays · 3 stars")
     assert tool.why(row).path == r"M:\Music\B\gone.mp3"
     preview = tool.preview(service, audit.rows, query=query)
     assert preview.count == 1 and preview.spec is not None

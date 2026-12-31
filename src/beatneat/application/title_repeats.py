@@ -27,6 +27,7 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.db.inventory_scope import library_sql
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.album_title import album_title_key
 from beatneat.domain.artist_names import artist_spelling_key
@@ -85,6 +86,9 @@ def _tracks(session: Session, folders: Iterable[str] | None = None) -> list[_Tra
                     {"low": low, "high": high},
                 ).all()
             )
+    elif wanted is None:
+        library, values = library_sql(session)
+        rows = list(session.execute(text(f"{_COLUMNS} AND {library}"), values).all())
     else:
         rows = list(session.execute(text(_COLUMNS)).all())
     found: list[_Track] = []

@@ -10,7 +10,7 @@
   „Freigeben“ und von **Mehr** für Ihre Auswahl, nach Zweck gruppiert. Die erneute
   Prüfung der gesamten Warteschlange und die Rücknahme der letzten Änderung bleiben
   unter „Mehr“. Hinzu kommen „Abspielen“, „Übergeordneten Ordner öffnen“, „In Bibliothek
-  anzeigen“, „Pfad kopieren“, „Mit Plex abgleichen“ und die Coveraktionen des Vorschlags.
+  anzeigen“, „Pfad kopieren“, „Mit Plex synchronisieren“ und die Coveraktionen des Vorschlags.
   Siehe [Kontextmenüs](the-desktop-app.md#right-click-menus).
 - **Kurzinfo zum Vorschlag.** Lassen Sie den Mauszeiger etwa eine Sekunde auf einer
   Zeile ruhen. Neben dem Zeiger erscheint eine kleine Karte mit dem Wichtigsten zum
@@ -23,8 +23,8 @@
   Datei oder am Titel, dann Warnungen (und N weitere unter „Warum dieser Vorschlag?“). Außerdem sehen Sie, welche Quellen übereinstimmen,
   welche widersprechen und welche zusammen mit den geprüften Regeln herangezogen wurden.
   Die Karte bleibt offen, solange der Zeiger darauf liegt. Bewegen Sie ihn weg, scrollen
-  Sie oder drücken Sie `Esc`, um sie zu schließen. Sind mehrere Zeilen ausgewählt und
-  zeigen Sie auf eine davon, sehen Sie eine Zusammenfassung der Auswahl („3 zu prüfen · 1 zum Anhören“). Die Karte erhält nie den
+  Sie in der Titelliste oder drücken Sie eine beliebige Taste, um sie zu schließen. Sind mehrere Zeilen ausgewählt und
+  zeigen Sie auf eine davon, sehen Sie eine Zusammenfassung der Auswahl („3 zu prüfen · 1 zum Anhören“). Nach dem Rückgängigmachen zeigt die Karte **Rückgängig gemacht** und zählt den Titel getrennt von den Titeln unter **Angewendet**. Bei langen Karten können Sie über oder unter der Zeile in der Karte scrollen. Die Karte erhält nie den
   Tastaturfokus. Wählen Sie mit der Tastatur die Zeile aus und lesen Sie den Abschnitt
   „**Warum dieser Vorschlag?**“. Die Karte schreibt niemals etwas und wird nur für die Zeile erstellt,
   auf der der Zeiger ruht. Unter **Einstellungen > Erkennung und Recherche > Prüfen > Beim Zeigen auf eine Zeile unter „Prüfen“** (`review_row_hover`) wählen Sie die Karte (Voreinstellung), eine
@@ -42,7 +42,7 @@
 | **Album erneut prüfen** | Nach einer früheren Regel wurde ein Album mit dem Titel einer Zusammenstellung vorgeschlagen. **Mehr > Ausgewählte Alben erneut prüfen** startet eine vertiefte Recherche, die Sie abbrechen können. Bei offenen Vorschlägen können Sie die angezeigte Auswahl auch mit **Freigeben** oder **Jetzt freigeben und anwenden…** übernehmen. **Alle freigeben** in der Bibliothek überspringt diese Zeilen. |
 | **Dateiname weicht ab** (Warnung) | Der ermittelte Titel passt nicht zum Dateinamen. „Prüfen“ zeigt beide Namen an. Mit „Freigeben“ halten Sie Ihre Auswahl für das Anwenden fest. Markieren Sie **Beibehalten** in der Zeile „Dateiname“, um den Namen zu behalten, oder wählen Sie **Erneut recherchieren**. Ergibt die Recherche denselben Titel, sehen Sie unter „Prüfen“ einen Hinweis. **Alle freigeben** überspringt diese Zeilen. |
 | Rote Zeile mit *Beschädigte Quelle · ...* | Die Datei ist eine [beschädigte Quelle](#damaged-sources-manual-review). |
-| Kennzeichnung *Mit früherer Version geprüft. Erneut prüfen.* | Eine frühere Version der Integritätsprüfung hat die Datei geprüft. Das gespeicherte Ergebnis gilt nicht als verlässlich und zählt niemals als Schaden. Mit [Dateien erneut prüfen](tools.md#check-files-again) aktualisieren Sie es. Beim Anwenden prüft BeatNeat die Datei vor dem Schreiben erneut. Ist das nicht möglich, lässt es die Datei mit dem Hinweis *Zuerst erneut prüfen* aus. |
+| Kennzeichnung *Mit älterer Version geprüft. Erneut prüfen.* | Eine ältere Version der Integritätsprüfung hat die Datei gelesen. Das gespeicherte Ergebnis gilt nicht als verlässlich und zählt niemals als Schaden. Mit der [Integritätsprüfung](tools.md#integrity-check) aktualisieren Sie es. Beim Anwenden prüft BeatNeat die Datei vor dem Schreiben erneut. Ist das nicht möglich, lässt es die Datei mit dem Hinweis *Zuerst erneut prüfen* aus. |
 
 Eine ältere, bereits angewendete Entscheidung verdrängt nie einen neueren aktuellen
 Vorschlag für denselben Bestandseintrag. Unter „Prüfen“ sehen Sie nur den aktuellen
@@ -70,6 +70,18 @@ Auswahl für das Anwenden fest.
 Enthält eine vor 0.8.65 erteilte Freigabe nur das Jahr und steht in der Datei ein
 genaueres Datum im selben Jahr, zeigt „Prüfen“ das genauere Datum und bittet Sie erneut
 um Freigabe. Beim Anwenden wartet dieser Titel, bis Sie ihn erneut freigeben.
+
+Eine Freigabe kann auch einen Namen aus **Band's preferred spellings** enthalten, obwohl Sie
+den Interpreten unter **Interpretennamen** anders schreiben. Ihre eigene Wahl geht vor: Eine
+solche Freigabe wird nicht angewendet, und der Grund wird genannt. Nehmen Sie die Freigabe
+zurück und geben Sie den Titel erneut frei.
+
+Wenn Sie später eine Schreibweise wählen und der freigegebene Interpret unverändert bleibt, behält derselbe Interpret auch als Albuminterpret die freigegebene Schreibweise. Die ausdrückliche Wahl, ein Feld beizubehalten, hat weiterhin Vorrang.
+
+Die Prüfung zeigt einen Interpreten so, wie eine Freigabe ihn schreibt: zuerst Ihre eigene Wahl,
+dann eine bevorzugte Schreibweise. Wählen Sie eine andere Schreibweise, nachdem die Titel angezeigt
+wurden, bleiben die Titel dieses Interpreten beim Freigeben mehrerer Titel in der Prüfung, und der
+Grund wird genannt. Sehen Sie sie sich noch einmal an und geben Sie sie dann frei.
 
 Die Dateinamenprüfung erkennt bestätigte Künstleraliase und Dateinamen in den Formen
 `Artist - Album` oder `Album - Track number - Title`, wenn sie zum Vorschlag passen.

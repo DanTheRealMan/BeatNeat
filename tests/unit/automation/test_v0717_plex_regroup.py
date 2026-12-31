@@ -327,7 +327,7 @@ def test_regroup_scope_adds_path_stable_tracks_only_in_rescanned_folders(tmp_pat
     assert everything == [renamed, neighbour, elsewhere]
 
 
-def test_reparenting_update_defers_the_cover_to_the_current_album_parent() -> None:
+def test_reparenting_cannot_authorize_an_upload_or_refresh() -> None:
     uploads: list[str] = []
     updates: list[dict[str, str]] = []
     client = SimpleNamespace(
@@ -363,7 +363,7 @@ def test_reparenting_update_defers_the_cover_to_the_current_album_parent() -> No
     assert uploads == []
 
     artwork_only = dict(misfiled, differences={"artwork": ("present", "missing")})
-    assert service._apply_plex_comparison_update(client, "1", artwork_only) == (0, 1)  # type: ignore[arg-type]
+    assert service._apply_plex_comparison_update(client, "1", artwork_only) == (0, 0)  # type: ignore[arg-type]
 
 
 def test_delayed_recheck_regroups_before_the_poster_check_with_one_bounded_retry() -> None:

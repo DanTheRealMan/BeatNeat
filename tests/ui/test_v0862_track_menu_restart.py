@@ -34,6 +34,7 @@ from beatneat.db.engine import SessionFactory, create_database, create_session_f
 from beatneat.db.writer_lease import LeaseHolder
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.track_context_menu import menu_action
 from beatneat.ui.track_server_runs import JOB_KEY, TrackServerRuns
 
 
@@ -176,12 +177,16 @@ def test_a_paused_track_menu_job_survives_a_restart_and_continue_resumes_that_ru
     window = runs._window
     assert runs.job.state == "stopped" and runs.job.can_continue() and runs.job.can_cancel()
     assert "1 of 4 tracks done" in runs.job.line()
-    item = next(
-        item
-        for item in window.track_menu_controller.library_menu().items
-        if item is not None and item.key == "continue_server_job"
-    )
-    assert item.text == "Continue identifying tracks (1 of 4 tracks)…"
+    installer = window.track_menu_controller.installers["library"]
+    menu = installer.build()
+    assert menu is not None and installer.spec is not None and installer.spec.count == 0
+    more = menu_action(menu, "more")
+    assert more is not None and more.isEnabled() and more.menu().isEnabled()
+    item = menu_action(more.menu(), "continue_server_job")
+    assert item is not None and item.isEnabled()
+    assert item.text() == "Continue identifying tracks (1 of 4 tracks)…"
+    rename = menu_action(menu, "rename")
+    assert rename is not None and not rename.isEnabled()
 
     with answer_with(start="continue") as asked:
         item.trigger()
@@ -223,7 +228,16 @@ def test_cancel_of_the_restored_job_cancels_its_run_on_the_server(
     _paused_run(qtbot, factory, server)
     runs = _restarted(qtbot, factory, server)
 
-    assert runs.job.cancel()
+    installer = runs._window.track_menu_controller.installers["review"]
+    menu = installer.build()
+    assert menu is not None and installer.spec is not None and installer.spec.count == 0
+    cancel = menu_action(menu, "cancel_server_job")
+    assert cancel is not None and cancel.isEnabled()
+    with answer_with(cancel=False):
+        cancel.trigger()
+    assert not server.sent("/cancel")
+    with answer_with(cancel=True):
+        cancel.trigger()
     # 0.8.62 (round 4): the job goes once the server confirms the Cancel.
     qtbot.waitUntil(lambda: runs.job.state == "idle")
     assert server.sent("/cancel") == ["POST /v1/operations/runs/run-1/cancel"]

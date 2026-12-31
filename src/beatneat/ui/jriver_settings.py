@@ -31,8 +31,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -42,6 +42,8 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.media_server_settings import TrustedCertificate
 from beatneat.ui import review_messages as msg
+from beatneat.ui.exact_values import entered_names, show_names
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import remember_table_layout
 
@@ -491,10 +493,11 @@ class TrustedCertificatesRow(QWidget):
             + ("\nApproved for another name than the address." if item.other_name else "")
             for item in self._values
         )
-        QMessageBox.information(self, "Trusted certificate", text)
+        show_notice("information", self, "Trusted certificate", text)
 
     def _remove(self) -> None:
-        choice = QMessageBox.question(
+        choice = show_notice(
+            "question",
             self,
             "Remove the trusted certificate",
             "Forget the trusted certificate? Requests to that address stop until you trust a "
@@ -547,6 +550,7 @@ class JRiverControls(QObject):
             "jriverMediaServerCopyHistory",
         )
         self.status = _label("jriverMediaServerStatus")
+        self._runner.time_label(self.status)
         self.status.setAccessibleName("JRiver status")
         actions = QHBoxLayout()
         actions.setSpacing(4)
@@ -568,12 +572,13 @@ class JRiverControls(QObject):
         self.history_to_carry = _combo(
             "jriverHistoryToCarryComboBox", "JRiver: History to carry", _HISTORY_TO_CARRY
         )
-        self.own_fields = QLineEdit()
+        self.own_fields = QPlainTextEdit()
+        self.own_fields.setMinimumHeight(24)
+        self.own_fields.setMaximumHeight(72)
         self.own_fields.setObjectName("jriverOwnFieldsLineEdit")
         self.own_fields.setAccessibleName("JRiver: My own fields")
-        self.own_fields.setPlaceholderText("Names of fields you made in JRiver, comma-separated")
-        self.own_fields.setMinimumHeight(24)
-        self.own_fields.textChanged.connect(lambda _text: self.changed.emit())
+        self.own_fields.setPlaceholderText("Names of fields you made in JRiver, one per line")
+        self.own_fields.textChanged.connect(self.changed.emit)
         self.old_entries = _combo(
             "jriverOldEntriesComboBox", "JRiver: Old entries of removed copies", _OLD_ENTRIES
         )
@@ -605,9 +610,13 @@ class JRiverControls(QObject):
         _select(self.update_mode, settings.jriver_update_mode)
         _select(self.moved_files, settings.jriver_moved_files)
         _select(self.history_copy, settings.media_server_history_copy)
-        _select(self.pace, settings.media_server_request_pace)
+        pace = settings.media_server_request_pace
+        if self.pace.findData(pace) < 0:
+            # Another number, from the API or a profile, is listed too.
+            self.pace.addItem(f"{pace} per second", pace)
+        _select(self.pace, pace)
         _select(self.history_to_carry, settings.jriver_history_to_carry)
-        self.own_fields.setText(settings.jriver_own_fields)
+        show_names(self.own_fields, settings.jriver_own_fields)
         _select(self.old_entries, settings.jriver_old_entries)
         self.certificates.set_values(settings.media_server_trusted_certificates)
         self._own_fields_used()
@@ -624,7 +633,7 @@ class JRiverControls(QObject):
             "media_server_request_pace": self.pace.currentData(),
             "media_server_trusted_certificates": self.certificates.values(),
             "jriver_history_to_carry": self.history_to_carry.currentData(),
-            "jriver_own_fields": self.own_fields.text().strip(),
+            "jriver_own_fields": entered_names(self.own_fields),
             "jriver_old_entries": self.old_entries.currentData(),
         }
 

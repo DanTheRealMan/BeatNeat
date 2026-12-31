@@ -200,7 +200,9 @@ def wait_for_update(data_dir: Path) -> QApplication | None:
     if in_multiprocessing_child():
         return None
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
+    from PySide6.QtWidgets import QApplication, QProgressDialog
+
+    from beatneat.ui.notices import show_notice
 
     application = cast(QApplication | None, QApplication.instance()) or QApplication(sys.argv)
     waiting = "Waiting for the update to finish"
@@ -265,7 +267,7 @@ def wait_for_update(data_dir: Path) -> QApplication | None:
     if not accepted:
         return None
     if restart.is_set():
-        QMessageBox.warning(dialog, "Restart BeatNeat", INSTALLATION_CHANGED_MESSAGE)
+        show_notice("warning", dialog, "Restart BeatNeat", INSTALLATION_CHANGED_MESSAGE)
         raise InstallationChangedError()
     _last_wait_seconds = time.monotonic() - started
     return application

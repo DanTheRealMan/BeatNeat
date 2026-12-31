@@ -17,7 +17,7 @@ from typing import Any
 
 from tests.ui.tool_pages import audit, idle, open_page, preview
 
-from beatneat.ui.album_duplicates_tool import MAX_ALBUM_GROUPS, AlbumDuplicatesTool
+from beatneat.ui.album_duplicates_tool import AlbumDuplicatesTool
 from beatneat.ui.plex_artists_tool import PlexArtistsTool
 from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
 from beatneat.ui.tool_run import (
@@ -143,20 +143,20 @@ def test_preview_promises_no_more_than_the_tool_plans(qtbot: Any) -> None:
 
 def test_the_plex_tools_declare_their_preview_limits() -> None:
     assert PlexArtistsTool.preview_limit == 256
-    assert AlbumDuplicatesTool.preview_limit == MAX_ALBUM_GROUPS == 256
+    assert getattr(AlbumDuplicatesTool, "preview_limit", None) is None
 
 
-def test_duplicate_albums_plans_no_more_than_its_limit() -> None:
+def test_duplicate_albums_plans_every_checked_group() -> None:
     class Albums:
         def preview_plex_album_consolidation(self, ids: list[str]) -> dict[str, Any]:
             self.ids = ids
             return {"groups": [], "refused": []}
 
     service = Albums()
-    rows = [ToolRow(str(index), ("A",) * 6, "why") for index in range(MAX_ALBUM_GROUPS + 4)]
+    rows = [ToolRow(str(index), ("A",) * 6, "why") for index in range(257)]
     AlbumDuplicatesTool().preview(service, rows)
 
-    assert len(service.ids) == MAX_ALBUM_GROUPS  # the page says so beside Apply (0.9.9)
+    assert service.ids == [row.key for row in rows]
 
 
 class _Repeats:
@@ -278,3 +278,18 @@ def test_auditing_again_keeps_a_working_undo_for_a_journaled_change(qtbot: Any) 
     idle(qtbot, page)
 
     assert specs and service.undone == ["jr-1"]
+
+
+def test_the_page_reports_progress_while_planning_every_album() -> None:
+    class Albums:
+        def preview_plex_album_consolidation(self, ids, *, progress, is_cancelled):
+            assert not is_cancelled()
+            progress(len(ids), len(ids), "")
+            return {"groups": [], "refused": []}
+
+    reports = []
+    rows = [ToolRow(str(i), ("A",) * 6, "why") for i in range(257)]
+    AlbumDuplicatesTool().preview(
+        Albums(), rows, progress=lambda done, total, _: reports.append((done, total))
+    )
+    assert reports[-1] == (257, 257)

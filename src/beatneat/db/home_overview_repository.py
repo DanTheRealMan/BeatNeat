@@ -12,16 +12,19 @@ fields a summary needs (a payload can hold a 64 KiB manifest). Nothing here writ
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Final, Literal
 
-from sqlalchemy import Select, and_, case, func, literal, select, text
+from sqlalchemy import Select, case, func, literal, select, text
 from sqlalchemy.orm import Session
 
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.db.analytics_expressions import nonempty, owner_name
+from beatneat.db.folded_text import folded_name
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import (
     ArtworkTransactionEventModel,
     BulkFileTransactionEventModel,
@@ -150,6 +153,7 @@ class JournalHead:
     letter_repair: bool = False
     # 0.9.9: a rename by Files named as another format, which has an Undo of its own.
     format_rename: bool = False
+    selection_id: str | None = None
 
 
 class HomeOverviewRepository:
@@ -162,33 +166,23 @@ class HomeOverviewRepository:
         """Current tracks, distinct albums and artists, and the last completed scan."""
 
         record = InventoryRecordModel
-        current = and_(
-            record.status != "unavailable",
-            ~record.filename.startswith(".", autoescape=True),
-        )
-        # An album is an album artist (else the track artist) and an album title; an artist is
-        # the album artist, else the track artist. Case-insensitive, trimmed, never empty.
-        artist_key = func.lower(
-            func.coalesce(
-                func.nullif(func.trim(record.album_artist), ""),
-                func.nullif(func.trim(record.artist), ""),
+        library = library_files(self._session)
+        tracks, size_bytes = self._session.execute(
+            select(func.count(record.id), func.coalesce(func.sum(record.size_bytes), 0)).where(
+                *library
             )
-        )
-        album_key = func.lower(func.nullif(func.trim(record.album), ""))
-        tracks, size_bytes, artists = self._session.execute(
-            select(
-                func.count(record.id),
-                func.coalesce(func.sum(record.size_bytes), 0),
-                func.count(func.distinct(artist_key)),
-            ).where(current)
         ).one()
-        albums_subquery = (
-            select(func.coalesce(artist_key, literal("")).label("artist"), album_key.label("album"))
-            .where(current, album_key.is_not(None))
+        # An album is an album artist (else the track artist) and an album title; an artist is
+        # the album artist, else the track artist. SQLite leaves few different spellings, and
+        # these are compared as everywhere else (``db/folded_text``).
+        names = self._session.execute(
+            select(func.lower(owner_name(record)), func.lower(nonempty(record.album)))
+            .where(*library)
             .distinct()
-            .subquery()
         )
-        albums = self._session.scalar(select(func.count()).select_from(albums_subquery)) or 0
+        found = {(folded_name(owner or ""), folded_name(album or "")) for owner, album in names}
+        artists = len({owner for owner, _album in found if owner})
+        albums = sum(1 for _owner, album in found if album)
         last_scan = self._session.scalar(
             select(func.max(ScanJobModel.finished_at)).where(ScanJobModel.status == "completed")
         )
@@ -230,6 +224,15 @@ class HomeOverviewRepository:
         heads.extend(self._recovery_heads(limit))
         return tuple(heads)
 
+    def file_writes(self, operation_ids: Sequence[str]) -> tuple[JournalHead, ...]:
+        """The heads of these file writes with their written values, however old they are."""
+
+        if not operation_ids:
+            return ()
+        return tuple(
+            self._file_heads(len(operation_ids), written_values=True, operations=operation_ids)
+        )
+
     def file_write_sequence(self, operation_id: str) -> int | None:
         """Where in its journal this file write was committed."""
 
@@ -257,7 +260,7 @@ class HomeOverviewRepository:
                 targets[journal] = found[1]
         return targets
 
-    def undoable_sequence(self, journal: str) -> int | None:
+    def undoable_sequence(self, journal: str, *, excluding: str | None = None) -> int | None:
         """The sequence of the event of the Apply ``journal``'s Undo would reverse, else None.
 
         0.8.33: each store's ``latest_undoable_apply`` reads it this way (newest first, a page at
@@ -266,14 +269,19 @@ class HomeOverviewRepository:
         the GIL from the window for minutes.
         """
 
-        found = self._newest_undoable(journal)
+        found = self._newest_undoable(journal, excluding=excluding)
         return None if found is None else found[0]
 
-    def _newest_undoable(self, journal: str) -> tuple[int, str] | None:
+    def _newest_undoable(
+        self, journal: str, *, excluding: str | None = None
+    ) -> tuple[int, str] | None:
         rule = _UNDO_RULES[journal]
         operations: dict[int, str] = {}
+        rows = self._newest_events(rule.model)
+        if excluding is not None:
+            rows = (row for row in rows if row[1] != excluding)
         sequence = newest_undoable_sequence(
-            self._remembered(self._newest_events(rule.model), operations),
+            self._remembered(rows, operations),
             apply_kind=rule.apply_kind,
             undo_kind=rule.undo_kind,
             apply_events=rule.apply_events,
@@ -387,7 +395,12 @@ class HomeOverviewRepository:
         return rows[:limit]
 
     def _file_heads(
-        self, limit: int, *, written_values: bool = False, through: int | None = None
+        self,
+        limit: int,
+        *,
+        written_values: bool = False,
+        through: int | None = None,
+        operations: Sequence[str] | None = None,
     ) -> list[JournalHead]:
         """0.8.37 (part SC): each head's payload is decoded once. The payload is compressed
         (0.8.31) and every reference to it in a statement inflated it again, seven times a head
@@ -408,7 +421,15 @@ class HomeOverviewRepository:
                     model.payload_document.label("document"),
                 )
                 .where(
-                    model.event_type == event_type,
+                    *(
+                        (model.event_type == event_type,)
+                        if operations is None
+                        # Not an index term: the walk must be by operation.
+                        else (
+                            model.operation_id.in_(operations),
+                            model.event_type.concat("") == event_type,
+                        )
+                    ),
                     *(() if through is None else (model.sequence <= through,)),
                 )
                 .order_by(model.sequence.desc())
@@ -504,23 +525,94 @@ class HomeOverviewRepository:
             for sequence, operation_id, parent, kind, occurred_at, member_count in rows
         ]
 
-    def _artwork_heads(self, limit: int) -> list[JournalHead]:
+    def whole_selections(self, heads: tuple[JournalHead, ...]) -> tuple[JournalHead, ...]:
+        """Include earlier receipts of visible selections, even across a page break."""
+        heads = self._rename_selections(heads)
+        for journal, reader in (
+            ("artwork", self._artwork_heads),
+            ("recovery", self._recovery_heads),
+        ):
+            selections = {h.selection_id for h in heads if h.journal == journal and h.selection_id}
+            if selections:
+                through = min(h.sequence for h in heads if h.journal == journal)
+                heads = (*heads, *reader(0, earlier=(through, json.dumps(sorted(selections)))))
+        return heads
+
+    def _rename_selections(self, heads: tuple[JournalHead, ...]) -> tuple[JournalHead, ...]:
+        """Expand only selected-album previews. Whole-library runs retain per-album Undo."""
+        ids = [h.operation_id for h in heads if h.transaction_kind == "filename_apply"]
+        if not ids:
+            return heads
+        selected = list(
+            self._session.scalars(
+                text(
+                    "SELECT preview_id FROM rename_batches WHERE preview_id IN "
+                    "(SELECT preview_id FROM rename_batch_receipts WHERE route='copy' "
+                    "AND operation_id IN (SELECT value FROM json_each(:ids))) "
+                    "AND json_extract(header,'$.summary.selected_albums')=1"
+                ),
+                {"ids": json.dumps(ids)},
+            )
+        )
+        if not selected:
+            return heads
+        rows = self._session.execute(
+            text(
+                "SELECT e.sequence,e.operation_id,e.occurred_at,"
+                "json_extract(e.payload_document,'$.member_count'),r.preview_id "
+                "FROM rename_batch_receipts r JOIN filename_rename_events e USING(operation_id) "
+                "WHERE r.preview_id IN (SELECT value FROM json_each(:ids)) AND r.route='copy' "
+                "AND e.transaction_kind='filename_apply' AND e.event_type='COMMITTED' "
+                "ORDER BY e.sequence DESC"
+            ),
+            {"ids": json.dumps(selected)},
+        )
+        group = {
+            op: JournalHead(
+                "filename",
+                seq,
+                op,
+                None,
+                "filename_apply",
+                _required_time(at),
+                member_count=int(count),
+                selection_id=key,
+            )
+            for seq, op, at, count, key in rows
+        }
+        return (*(h for h in heads if h.operation_id not in group), *group.values())
+
+    def _artwork_heads(
+        self, limit: int, *, earlier: tuple[int, str] | None = None
+    ) -> list[JournalHead]:
         """Both paths come from one extraction: each one inflates the whole payload."""
 
         model = ArtworkTransactionEventModel
-        rows = self._newest(
-            model,
-            select(
-                model.sequence,
-                model.operation_id,
-                model.parent_operation_id,
-                model.transaction_kind,
-                model.occurred_at,
-                func.json_extract(model.payload_document, "$.source_path", "$.backup_path"),
+        statement = select(
+            model.sequence,
+            model.operation_id,
+            model.parent_operation_id,
+            model.transaction_kind,
+            model.occurred_at,
+            func.json_extract(
+                model.payload_document, "$.source_path", "$.backup_path", "$.selection_id"
             ),
-            _COMMITTED,
-            limit,
         )
+        if earlier is None:
+            rows = self._newest(model, statement, _COMMITTED, limit)
+        else:
+            through, ids = earlier
+            rows = list(
+                self._session.execute(
+                    statement.where(
+                        model.sequence < through,
+                        model.event_type.in_(_COMMITTED),
+                        func.json_extract(model.payload_document, "$.selection_id").in_(
+                            select(func.json_each(ids).table_valued("value").c.value)
+                        ),
+                    ).order_by(model.sequence.desc())
+                )
+            )
         return [
             JournalHead(
                 journal="artwork",
@@ -531,9 +623,10 @@ class HomeOverviewRepository:
                 occurred_at=_required_time(occurred_at),
                 source=_text(source),
                 backup=_text(backup),
+                selection_id=_text(selection),
             )
             for sequence, operation_id, parent, kind, occurred_at, paths in rows
-            for source, backup in (json.loads(paths),)
+            for source, backup, selection in (json.loads(paths),)
         ]
 
     def _filename_heads(self, limit: int) -> list[JournalHead]:
@@ -566,7 +659,9 @@ class HomeOverviewRepository:
             for sequence, operation_id, parent, kind, occurred_at, members, format_rename in rows
         ]
 
-    def _recovery_heads(self, limit: int) -> list[JournalHead]:
+    def _recovery_heads(
+        self, limit: int, *, earlier: tuple[int, str] | None = None
+    ) -> list[JournalHead]:
         model = DuplicateRecoveryEventModel
         # Folder-art quarantines are their own kind of batch (History lists them apart); Home
         # summarizes the duplicate and Library removals and their restores.
@@ -579,48 +674,71 @@ class HomeOverviewRepository:
             func.json_array_length(model.payload_document, "$.details.receipts"),
             func.json_array_length(model.payload_document, "$.details.restored_paths"),
         )
-        rows = self._newest(
-            model,
-            select(
-                model.sequence,
-                model.operation_id,
-                model.transaction_kind,
-                model.occurred_at,
-                func.json_extract(model.payload_document, "$.source_path"),
-                func.json_extract(model.payload_document, "$.details.parent_operation_id"),
-                func.json_extract(model.payload_document, "$.details.batch_operation_id"),
-                case((folder_art == "folder_art", literal(1)), else_=literal(0)),
-                case((folder_art == "folder_art", images)),
-                case(
-                    (
-                        folder_art == "folder_art",
-                        func.json_array_length(model.payload_document, "$.details.blocked"),
-                    )
-                ),
+        selection = func.json_extract(model.payload_document, "$.details.selection_id")
+        statement = select(
+            model.sequence,
+            model.operation_id,
+            model.transaction_kind,
+            model.occurred_at,
+            func.json_extract(model.payload_document, "$.source_path"),
+            func.json_extract(model.payload_document, "$.details.parent_operation_id"),
+            func.json_extract(model.payload_document, "$.details.batch_operation_id"),
+            # 0.9.10: the run of Duplicates or Fingerprint look-alikes that removed the copy.
+            func.coalesce(
+                func.json_extract(model.payload_document, "$.details.duplicate_batch_run_id"),
+                func.json_extract(model.payload_document, "$.details.duplicate_run_id"),
             ),
-            _COMPLETED,
-            limit,
+            case((folder_art == "folder_art", literal(1)), else_=literal(0)),
+            case((folder_art == "folder_art", images)),
+            case(
+                (
+                    folder_art == "folder_art",
+                    func.json_array_length(model.payload_document, "$.details.blocked"),
+                )
+            ),
+            selection,
         )
+        if earlier is None:
+            rows = self._newest(model, statement, _COMPLETED, limit)
+        else:
+            through, ids = earlier
+            rows = list(
+                self._session.execute(
+                    statement.where(
+                        model.sequence < through,
+                        model.event_type.in_(_COMPLETED),
+                        selection.in_(select(func.json_each(ids).table_valued("value").c.value)),
+                    ).order_by(model.sequence.desc())
+                )
+            )
         return [
             JournalHead(
                 journal="recovery",
+                selection_id=(
+                    _text(selection_id)
+                    if kind == "library_delete" and not is_folder_art and not copies_run
+                    else None
+                ),
                 sequence=int(sequence),
                 operation_id=str(operation_id),
                 parent_operation_id=None if blocked else _text(parent),
                 transaction_kind=(
-                    str(kind)
-                    if not is_folder_art
-                    else "folder_art_restore"
-                    if kind == "duplicate_restore"
-                    else "folder_art_remove"
+                    ("folder_art_restore" if kind == "duplicate_restore" else "folder_art_remove")
+                    if is_folder_art
+                    else "duplicate_remove"
+                    if copies_run and kind == "library_delete"
+                    else str(kind)
                 ),
                 occurred_at=_required_time(occurred_at),
                 source=_text(source),
                 member_count=_count(count),
-                # The Undo of a removal takes its whole batch.
+                # One removal of folder images or (0.9.10) of copies is one row, and its Undo takes
+                # back that removal and nothing else.
                 removal_batch=(
                     _text(batch)
                     if kind == "duplicate_remove" or (is_folder_art and kind == "library_delete")
+                    else _text(copies_run)
+                    if kind == "library_delete"
                     else None
                 ),
             )
@@ -632,9 +750,11 @@ class HomeOverviewRepository:
                 source,
                 parent,
                 batch,
+                copies_run,
                 is_folder_art,
                 count,
                 blocked,
+                selection_id,
             ) in rows
         ]
 

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import os
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from tests.ui import test_v099_undo_stays as stays
+from tests.ui.measuring_pages import FakeRuns
 from tests.ui.slow_server import HOLDER
 from tests.unit.automation.test_v0770_cover_only_writes import _png
 
@@ -31,11 +33,16 @@ from beatneat.automation.desktop_server import DesktopServerUnavailable
 from beatneat.automation.folder_art_operations import FolderArtOperations
 from beatneat.automation.service import AutomationService
 from beatneat.ui import activity_wiring
-from beatneat.ui.change_undo import undo_covers
-from beatneat.ui.home_activity import row_detail
+from beatneat.ui.change_undo import images_back, undo_covers
+from beatneat.ui.format_conversion_files import FileRow
+from beatneat.ui.format_conversion_page import FormatConversionPage
+from beatneat.ui.home_activity import row_detail, series_words
+from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.repair_undo_words import undo_result
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.tool_server_service import NoAnswer
+from beatneat.ui.tools_workspace import ToolsWorkspace
 
 pytestmark = pytest.mark.allow_loopback
 covers = stays.covers
@@ -69,16 +76,23 @@ def _row(change: stays.Change, title: str = "Embedded 3 covers") -> ActivityEntr
     return row
 
 
+def _offered(qtbot: Any, window: MainWindow, older: set[str]) -> dict[str, Any]:
+    """The Undo buttons that the window shows, by the key of their row."""
+
+    shown = stays._offered(qtbot, window, older)
+    return {name.rsplit(", ", 1)[-1]: button for name, button in shown.items()}
+
+
 def _press(qtbot: Any, window: MainWindow) -> str:
     """The one Undo of a whole change that the window offers, and what the page says after it."""
 
     [button] = [
         button
-        for key, button in stays._offered(qtbot, window, set()).items()
+        for key, button in _offered(qtbot, window, set()).items()
         if not key.startswith("plex_artist:")  # one artist of the run
     ]
     button.click()
-    stays._offered(qtbot, window, set())
+    _offered(qtbot, window, set())
     return window.activity_workspace.status_label.text()
 
 
@@ -102,7 +116,7 @@ def test_the_covers_of_several_songs_go_back_together_or_one_by_one(
 ) -> None:
     factory = three.service.session_factory
     window = restart(three.service)
-    [(key, button)] = stays._offered(qtbot, window, set()).items()
+    [(key, button)] = _offered(qtbot, window, set()).items()
     assert "3" in button.text() and "3" in window.activity_workspace._rows[key].title_label.text()
 
     # One song, in the row's details. An answer of the service names each one's own Undo.
@@ -113,8 +127,14 @@ def test_the_covers_of_several_songs_go_back_together_or_one_by_one(
     assert [item.undo_operation for item in items] == [COVER_UNDO] * 3
     assert [item.title for item in items] == list(map(str, _songs(three)))
     before = {path: path.read_bytes() for path in _songs(three)}
-    window.activity_controller.undo_chunk(entry, items[1])
-    stays._offered(qtbot, window, set())
+    # 0.9.10: a row can be the newest part of a longer series. One song's question is about it.
+    series = replace(entry, at_least=True)
+    [stay] = activity_wiring.tool_undo_spec(series).problems
+    assert stay.startswith("The older songs of this series stay as they are.")
+    assert "Undo takes back only these 3," in series_words(series)
+    window.activity_controller.undo_chunk(series, items[1])
+    _offered(qtbot, window, set())
+    assert asked[-1].problems == ()
     changed = [path for path, data in before.items() if path.read_bytes() != data]
     assert changed == [Path(items[1].title)]
     assert asked[-1].scope == items[1].title and "1 file" in asked[-1].title
@@ -122,6 +142,7 @@ def test_the_covers_of_several_songs_go_back_together_or_one_by_one(
     # Then the rest.
     row = _row(three)
     assert "1 already put back" in row.title and row.undo_count == 2
+    assert "Undo takes back only these 2," in series_words(replace(row, at_least=True))
     items = read_activity_detail(factory, row).undo_items
     assert [item.undone for item in items] == [False, True, False]
     said = _press(qtbot, window)
@@ -163,7 +184,7 @@ def test_covers_without_a_backup_offer_nothing_and_say_why(three: stays.Change) 
             Path(backup).unlink()
     row = _row(three)
     assert row.undo_operation is None and row.undo_parts == ()
-    assert "None of these songs has a backup to go back to" in row.detail
+    assert "None of the songs left has a backup to go back to" in row.detail
     assert read_activity_detail(factory, row).undo_items == ()
     assert find_entry(factory, row.key) == row
 
@@ -188,7 +209,7 @@ def test_a_song_that_got_two_covers_goes_back_to_its_first_picture(
     [item] = read_activity_detail(factory, row).undo_items
     assert item.operation_id == row.operation_ids[0]
     said = _press(qtbot, restart(service))
-    assert "2 songs have their original files back" in said
+    assert "1 song has its original file back." in said  # 0.9.10: one song, not its two covers
     assert seeded.values_track.read_bytes() == before
 
 
@@ -263,6 +284,38 @@ def test_an_undo_of_several_covers_stops_between_two_songs_and_never_guesses() -
     assert [item["state"] for item in result["results"]] == ["UNDONE", "REFUSED", "REFUSED"]
 
 
+def test_an_undo_of_covers_counts_songs() -> None:
+    """0.9.10: a song is back once each of its covers is, whatever the others of the row do."""
+
+    parts = [
+        ActivityChunk(name, 1, COVER_UNDO, title=f"C:\\Music\\{name[0]}.mp3")
+        for name in ("a2", "b2", "a1", "b1", "c1")
+    ]
+
+    def undone(refused: str = "", cancel_after: int = 9) -> tuple[int, int, str]:
+        done: list[str] = []
+
+        def undo(operation: str) -> object:
+            done.append(operation)
+            if operation[0] == refused:
+                raise ValueError("The file changed.")
+            return {}
+
+        result = undo_covers(parts, undo, lambda *_: None, lambda: len(done) >= cancel_after)
+        said = undo_result(result)
+        return said.back, said.left, said.words
+
+    assert undone() == (3, 0, "3 songs have their original files back.")
+    assert undone(refused="b") == (
+        2,
+        1,
+        "2 songs have their original files back. 1 could not be put back: b.mp3: The file changed.",
+    )
+    # Cancelled: the first cover of a song is still in it, so that song has no original yet.
+    assert undone(cancel_after=2) == (0, 0, "")
+    assert undone(cancel_after=3) == (1, 0, "1 song has its original file back.")
+
+
 # Names after the format ---------------------------------------------------------------------------
 
 
@@ -277,14 +330,55 @@ def test_each_run_of_new_endings_has_its_own_undo_in_any_order(
         for path in paths:
             stays._confirmed(service, "library.content_mismatch.rename", {"paths": [str(path)]})
         window = restart(service)
-        offered = stays._offered(qtbot, window, set())
+        offered = _offered(qtbot, window, set())
         assert len(offered) == 2  # so close after each other, and still a row each
         first = min(offered, key=lambda key: window.activity_workspace._rows[key].entry.at)
         offered[first].click()
-        stays._offered(qtbot, window, set())
+        _offered(qtbot, window, set())
         assert paths[0].exists() and not paths[1].exists()
         assert "1 file" in asked[-1].title
-        assert stays._offered(qtbot, restart(service), set()).keys() == offered.keys() - {first}
+        assert _offered(qtbot, restart(service), set()).keys() == offered.keys() - {first}
+
+
+@stays.needs_ffmpeg
+@pytest.mark.parametrize("make", [stays.names_after_the_format, stays.artist_names])
+def test_a_refused_undo_of_names_says_so_with_its_reason(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    qtbot: Any,
+    restart: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    make: Any,
+) -> None:
+    change = make(stays.Case(request))
+    before = change.state()
+    change.write()
+    for name, data in change.state().items():
+        if data != before.get(name):
+            [path] = [
+                path
+                for path in tmp_path.rglob(Path(name).name)
+                if str(path).endswith(name) and path.read_bytes() == data
+            ]
+            path.write_bytes(data + b"written since")
+    now = change.state()
+    [row] = [
+        row
+        for row in read_activity(change.service.session_factory).entries
+        if row.undo_applies and row.undo_operation
+    ]
+    window = restart(change.service)
+    warned: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        window, "_show_operation_warning", lambda title, text: warned.append((title, text))
+    )
+    window.activity_controller.undo(row)
+    qtbot.waitUntil(lambda: bool(warned), timeout=60_000)
+    [(title, why)] = warned
+    assert title == "Undo refused" and "changed" in why, (title, why)
+    qtbot.waitUntil(lambda: not window.activity_controller.busy, timeout=60_000)
+    assert window.activity_workspace.status_label.text() == why
+    assert change.state() == now
 
 
 # Folder images ------------------------------------------------------------------------------------
@@ -298,6 +392,12 @@ def test_folder_images_come_back_and_one_whose_place_is_taken_stays(
     change.write()
     row = _row(change, "Moved")
     assert row.title == "Moved 3 folder images to recovery" and row.undo_count == 3
+    question = activity_wiring.tool_undo_spec(row)
+    assert len(question.rows) == 3 and question.filename_notes == ()
+    for move in question.rows:
+        assert Path(move.before).is_file() and not Path(move.after).exists()
+        assert Path(move.before).name == Path(move.after).name
+        assert move.before in question.other_files and move.after in question.other_files
     [folder] = [
         path.parent for path in tmp_path.rglob("Darude - Sandstorm.mp3") if len(before) == 7
     ]
@@ -305,14 +405,36 @@ def test_folder_images_come_back_and_one_whose_place_is_taken_stays(
     taken.write_bytes(b"a new picture")
     window = restart(change.service)
     said = _press(qtbot, window)
-    assert "Restored 2 images." in said and "1 image blocked." in said and warned
+    # 0.9.10: which picture stays away, and why.
+    assert said == (
+        "Restored 2 images. 1 image could not be put back. "
+        f"{folder.name}{os.sep}Folder.jpg: A file is still at this place, so nothing is restored "
+        "over it."
+    )
+    assert warned == [said]
     row = _row(change, "Moved")
     assert row.outcome == "done" and row.undo_count == 1
+    assert [move.after for move in activity_wiring.tool_undo_spec(row).rows] == [str(taken)]
     taken.unlink()
     _press(qtbot, window)
     assert change.state() == before
     titles = [row.title for row in read_activity(change.service.session_factory).entries]
     assert "Restored 3 images" in titles  # both, so close after each other
+
+
+def test_a_whole_undo_of_folder_images_counts_nothing_that_stays() -> None:
+    whole = {"restored_count": 3, "blocked_count": 0, "restores": []}
+    assert images_back(whole) == "Restored 3 images."
+
+
+def test_many_images_that_stay_away_are_named_up_to_three() -> None:
+    why = "The original folder no longer exists."
+    blocked = [{"path": f"M:/Album/{number}.jpg", "message": why} for number in range(5)]
+    said = images_back(
+        {"restored_count": 0, "blocked_count": 5, "restores": [{"blocked": blocked}]}
+    )
+    named = [f"Album{os.sep}{number}.jpg: {why.rstrip('.')}" for number in range(3)]
+    assert said == f"5 images could not be put back. {'; '.join(named)}; and 2 more files."
 
 
 def test_images_in_the_recycle_bin_have_no_undo_here(
@@ -337,22 +459,22 @@ def test_plex_artist_items_go_back_as_far_as_plex_lets_them(
 ) -> None:
     change = stays.plex_artists(stays.Case(request))
     change.write()
-    row = _row(change, "Plex artist repair")
-    assert row.title.startswith("Plex artist repair") and row.undo_count == 2
+    row = _row(change, "Plex artist items")
+    assert row.title.startswith("Plex artist items") and row.undo_count == 2
     _settings, client, _mapper = change.service._configured_plex()
     plex = client._transport
     plex.refuse_match = True  # Plex takes the title back, but not the match of the second artist
     window = restart(change.service)
     said = _press(qtbot, window)
-    assert "1 artist item is back as it was." in said
+    assert "1 artist is back as it was." in said
     assert "1 could not be put back" in said and "Choose Undo again for the rest." in said
     assert len(warned) == 1 and "2 artist" in asked[-1].title
-    row = _row(change, "Plex artist repair")
+    row = _row(change, "Plex artist items")
     assert "1 already put back" in row.title and row.undo_count == 1
     plex.refuse_match = False
     said = _press(qtbot, window)
-    assert "1 artist item is back as it was." in said and "1 artist" in asked[-1].title
-    row = _row(change, "Plex artist repair")
+    assert "1 artist is back as it was." in said and "1 artist" in asked[-1].title
+    row = _row(change, "Plex artist items")
     assert (row.outcome, row.undo_operation) == ("undone", None) and "undone later" in row.detail
 
 
@@ -398,3 +520,40 @@ def test_the_page_does_not_offer_what_activity_took_back(
     page.undone_elsewhere(taken_back)
     assert (page._undo_operation == "one") is (page._applied is not None) is stays_offered
     assert len(updates) == (not stays_offered)
+
+
+def test_no_other_page_offers_what_activity_took_back(qtbot: Any) -> None:
+    """0.9.10: Audio leveling and Convert audio formats have an Undo for each file."""
+
+    runs = FakeRuns()
+    leveling = LevelingWorkbench(lambda: runs)  # type: ignore[arg-type, return-value]
+    conversion = FormatConversionPage(lambda: runs)  # type: ignore[arg-type, return-value]
+    for page in (leveling, conversion):
+        qtbot.addWidget(page)
+        page.show()
+    songs = {"Low Lamp.mp3": "one", "Paper Boats.mp3": "two"}
+    leveling.changes = dict(songs)
+    conversion._rows = tuple(
+        FileRow(f"{song}.wav", song, "done", operation=operation)
+        for song, operation in songs.items()
+    )
+    conversion._converted = True
+    tools: Any = SimpleNamespace(_run_page=None, _tool_forms=[leveling, conversion])
+
+    def offered() -> list[str]:
+        bars = [page.bar for page in (leveling, conversion)]
+        return ["" if bar.done.isHidden() else bar.undo_button.text() for bar in bars]
+
+    leveling._update()
+    conversion._update()
+    assert offered() == ["Undo 2 changes…", "Undo 2 conversions…"]
+    for taken_back, left in (
+        ("other", ["Undo 2 changes…", "Undo 2 conversions…"]),
+        ("one", ["Undo 1 change…", "Undo 1 conversion…"]),
+        ("two", ["", ""]),
+    ):
+        ToolsWorkspace.undone_elsewhere(tools, (taken_back,))
+        assert offered() == left
+    assert [row.state for row in conversion._rows] == ["undone", "undone"]
+    leveling.shutdown()
+    conversion.shutdown()

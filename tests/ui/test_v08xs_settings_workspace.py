@@ -286,7 +286,7 @@ def test_accuracy_editors_keep_mixed_fields_unbuilt(
     requests_editor.setValue(requests_editor.minimum())
     assert isinstance(workspace.open_field(fields[2]), QSpinBox)
     assert workspace.findChild(QWidget, composers) is None
-    assert isinstance(workspace.open_field(fields[3]), QLineEdit)
+    assert isinstance(workspace.open_field(fields[3]), QPlainTextEdit)
     assert (
         window.settings_form.settings_from_controls().discogs_release_proof_requests
         == requests_editor.minimum()
@@ -356,8 +356,8 @@ def test_curation_text_editors_wait_for_their_categories_and_mark_a_refused_save
     assert workspace.findChild(QWidget, charity_name) is None
     assert workspace.findChild(QWidget, spelling_name) is None
     charity = workspace.open_field(charity_field)
-    assert isinstance(charity, QLineEdit)
-    charity.setText("Northern Lights")
+    assert isinstance(charity, QPlainTextEdit)
+    charity.setPlainText("Northern Lights")
     assert workspace.findChild(QWidget, spelling_name) is None
     spelling = workspace.open_field(spelling_field)
     assert isinstance(spelling, QPlainTextEdit)
@@ -1328,6 +1328,9 @@ def test_save_keeps_the_changes_and_ctrl_enter_saves(qtbot: Any, window: MainWin
     assert workspace.save_status.text() == "Saved just now"
 
     retention.setValue(76)
+    qtbot.waitUntil(lambda: bool(workspace.pending_changes))
+    assert workspace.save_status.isHidden() and not workspace.save_status.text()
+    assert not workspace.save_status.accessibleDescription()
     shortcuts = [
         shortcut
         for shortcut in workspace.findChildren(QShortcut)
@@ -1477,7 +1480,7 @@ def test_duplicates_why_kept_link_opens_the_duplicate_copies_row(window: MainWin
     window.navigation.setCurrentRow(Workspace.DUPLICATES)
     link = window.findChild(QPushButton, "duplicatesOrderSettingButton")
     assert link is not None
-    assert link.text() == "Ranking order in Settings"
+    assert link.text() == "Change the order in Settings"
     link.click()
     workspace = window.settings_workspace
     assert window.navigation.currentRow() == Workspace.SETTINGS
@@ -1515,6 +1518,30 @@ def test_an_invalid_value_is_named_under_its_row(window: MainWindow) -> None:
     window.settings_change_tracker.refresh()
     assert not error.isVisible()
     assert editor.property("invalid") is False
+
+
+def test_the_menu_marks_settings_while_it_asks_to_save(qtbot: Any, window: MainWindow) -> None:
+    """0.9.10: a click on Review marked Review, although Settings was still open."""
+
+    _open_settings(window)
+    retention = _control(window, "backup_retention_days")
+    assert isinstance(retention, QSpinBox)
+    retention.setValue(62)
+    menu = window.navigation
+    row = menu.item(Workspace.REVIEW)
+    qtbot.mouseClick(
+        menu.viewport(), Qt.MouseButton.LeftButton, pos=menu.visualItemRect(row).center()
+    )
+    prompt = window._settings_leave_prompt
+    assert prompt is not None and prompt.isVisible()
+    qtbot.waitUntil(
+        lambda: [menu.row(item) for item in menu.selectedItems()] == [Workspace.SETTINGS]
+    )
+    assert menu.currentRow() == window.workspace_stack.currentIndex() == Workspace.SETTINGS
+
+    discard = prompt.findChild(QWidget, "settingsUnsavedDiscardButton")
+    discard.click()  # type: ignore[union-attr]
+    assert [menu.row(item) for item in menu.selectedItems()] == [Workspace.REVIEW]
 
 
 def test_leaving_settings_with_unsaved_changes_asks(window: MainWindow) -> None:

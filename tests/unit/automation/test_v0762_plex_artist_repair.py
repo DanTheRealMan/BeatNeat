@@ -158,7 +158,7 @@ class FakePlex:
     ) -> bytes:
         parsed = urlparse(url)
         path = parsed.path
-        query = parse_qs(parsed.query)
+        query = parse_qs(parsed.query, keep_blank_values=True)
         self.requests.append((method, path, query))
         parts = path.split("/")
         if method == "PUT":
@@ -463,6 +463,150 @@ def test_another_acts_item_is_unmatched_retitled_and_its_match_restored_by_undo(
     assert match[2] == {"guid": [DAN_GUID], "name": ["Dan O'Day"]}
 
 
+@pytest.mark.parametrize("key", ["310614", "185471"])
+def test_undo_keeps_a_new_match_before_writing_any_field(tmp_path: Path, key: str) -> None:
+    service, plex, _ = _library(tmp_path)
+    plan = service.preview_plex_artist_repair([key])
+    result = service.execute_plex_artist_repair([key], confirmation_id=plan["confirmation_id"])
+    artist = plex.artists[key]
+    artist["guid"] = "plex://artist/new-choice"
+    writes = plex.writes()
+    [item] = service.undo_plex_artist_repair(result["batch_id"])["items"]
+    assert plex.writes() == writes
+    assert artist["guid"] == "plex://artist/new-choice"
+    assert item["outcome"] == "refused" and not item.get("can_retry")
+    assert item["changed_fields"] == ["guid"] and "match" in item["message"]
+    # The service can also run under a draft catalog, outside the artist page.
+    from beatneat.messages import load_catalog, using_catalog
+    from beatneat.ui import messages_tools_plex as words
+
+    for language in ("de", "fr", "es"):
+        with using_catalog(load_catalog(language)):
+            [translated] = service.undo_plex_artist_repair(result["batch_id"])["items"]
+            assert translated["message"] == words.PLEX_ARTISTS_UNDO_CHECK(
+                artist=artist["title"], fields=words.PLEX_ARTISTS_MATCH()
+            )
+    assert plex.writes() == writes
+
+
+def test_undo_checks_values_after_an_unmatch_even_if_retitle_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, plex, _ = _library(tmp_path)
+    original = plex._artist_item
+
+    def read(key: str) -> dict[str, Any]:
+        if key == "310614" and "none://" in plex.artists[key]["guid"]:
+            plex.refuse_edits = True
+        return original(key)
+
+    monkeypatch.setattr(plex, "_artist_item", read)
+    plan = service.preview_plex_artist_repair(["310614"])
+    result = service.execute_plex_artist_repair(["310614"], confirmation_id=plan["confirmation_id"])
+    assert result["failed_count"] == 1
+    artist = plex.artists["310614"]
+    assert "none://" in artist["guid"]
+    monkeypatch.setattr(plex, "_artist_item", original)
+    plex.refuse_edits = False
+    artist["title"] = "Harbour"
+    artist["locked"].add("titleSort")
+    writes = plex.writes()
+    [item] = service.undo_plex_artist_repair(result["batch_id"])["items"]
+    assert plex.writes() == writes
+    assert item["outcome"] == "refused"
+    assert set(item["changed_fields"]) == {"title", "title_sort_locked"}
+
+
+def test_undo_checks_the_match_again_between_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, plex, _ = _library(tmp_path)
+    plan = service.preview_plex_artist_repair(["310614"])
+    result = service.execute_plex_artist_repair(["310614"], confirmation_id=plan["confirmation_id"])
+    artist = plex.artists["310614"]
+    original = plex._artist_item
+
+    def read(key: str) -> dict[str, Any]:
+        if not artist["locked"]:
+            artist["guid"] = "plex://artist/new-choice"
+        return original(key)
+
+    monkeypatch.setattr(plex, "_artist_item", read)
+    writes = len(plex.writes())
+    [item] = service.undo_plex_artist_repair(result["batch_id"])["items"]
+    assert len(plex.writes()) == writes + 1
+    assert item["actions"] == ["title_restored"] and not item.get("can_retry")
+    assert item["changed_fields"] == ["guid"]
+
+
+def test_blank_sort_is_left_alone_on_a_plain_name_change(tmp_path: Path) -> None:
+    service, plex, _root = _library(tmp_path)
+    artist = plex.artists["185471"]
+    artist["titleSort"] = None
+    preview = service.preview_plex_artist_repair(["185471"])
+    result = service.execute_plex_artist_repair(
+        ["185471"], confirmation_id=preview["confirmation_id"]
+    )
+    assert result["verified_count"] == 1
+    assert "185471" not in service._plex_artists()._sort_followups()
+    undone = service.undo_plex_artist_repair(result["items"][0]["operation_id"])
+    assert undone["items"][0]["outcome"] == "undone"
+    assert artist["titleSort"] is None and artist["locked"] == set()
+    assert not any(k.startswith("titleSort.") for _, _, q in plex.writes() for k in q)
+
+
+@pytest.mark.parametrize("ignored", ["", "titleSort.locked", "titleSort.value", "guid"])
+def test_undo_reads_back_even_an_empty_sort_and_both_locks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignored: str
+) -> None:
+    service, plex, _root = _library(tmp_path)
+    artist = plex.artists["185471"]
+    artist["titleSort"] = None
+    # A separate sort form is needed here, as with a leading article.
+    monkeypatch.setattr("beatneat.domain.plex_artist_repair.sort_title", lambda _: "River, The")
+    preview = service.preview_plex_artist_repair(["185471"])
+    result = service.execute_plex_artist_repair(
+        ["185471"], confirmation_id=preview["confirmation_id"]
+    )
+    assert artist["titleSort"] == "River, The"
+    original = plex._artist_item
+
+    def read(key: str) -> dict[str, Any]:
+        if not artist["locked"] and ignored:
+            if ignored == "titleSort.locked":
+                artist["locked"].add("titleSort")
+            elif ignored == "titleSort.value":
+                artist["titleSort"] = artist["title"]
+            else:
+                artist["guid"] = "local://999"
+        return original(key)
+
+    monkeypatch.setattr(plex, "_artist_item", read)
+    undone = service.undo_plex_artist_repair(result["items"][0]["operation_id"])
+    assert undone["items"][0]["outcome"] == ("unverified" if ignored else "undone")
+    assert not undone["items"][0].get("can_retry")
+    assert plex.writes()[-1][2]["titleSort.value"] == [""]
+    if not ignored:
+        assert artist["titleSort"] == "" and not artist["locked"]
+
+
+def test_undo_refuses_a_sort_that_changed_after_repair(tmp_path: Path) -> None:
+    service, plex, _ = _library(tmp_path)
+    artist = plex.artists["185471"]
+    artist["titleSort"] = "Old  order"
+    preview = service.preview_plex_artist_repair(["185471"])
+    result = service.execute_plex_artist_repair(
+        ["185471"], confirmation_id=preview["confirmation_id"]
+    )
+    artist["titleSort"] = "Another order"
+    operation = result["items"][0]["operation_id"]
+    assert service.undo_plex_artist_repair(operation)["items"][0]["outcome"] == "refused"
+    assert artist["titleSort"] == "Another order"
+    artist["titleSort"] = artist["title"]
+    assert service.undo_plex_artist_repair(operation)["items"][0]["outcome"] == "undone"
+    assert artist["titleSort"] == "Old  order"
+
+
 def test_settings_keep_the_match_leave_titles_unlocked_or_report_only(tmp_path: Path) -> None:
     service, plex, _library_root = _library(
         tmp_path,
@@ -611,6 +755,7 @@ def test_a_partial_undo_is_journaled_and_a_retry_finishes_it(tmp_path: Path) -> 
     failed = service.undo_plex_artist_repair(operation_id)
     assert failed["items"][0]["outcome"] == "failed"
     assert failed["items"][0]["actions"] == ["title_restored"]
+    assert failed["items"][0]["can_retry"]
     artist = plex.artists["310614"]
     assert (artist["title"], artist["guid"]) == ("Dan O'Day", "tv.plex.agents.none://310614")
     store = PlexArtistRepairEventStore(service.session_factory)

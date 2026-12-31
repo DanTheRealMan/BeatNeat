@@ -163,7 +163,7 @@ def test_full_auto_stops_before_preparation_and_binds_the_choice(tmp_path, monke
         assert result["items"][0]["outcome"] == "media_server_review_required"
         assert result["applied_count"] == 0 and source.read_bytes() == original
         assert (
-            "1 song waits in Review" in result["media_server_summary"]
+            "1 song left out" in result["media_server_summary"]
             and "Jellyfin" in result["media_server_summary"]
         )
         service.update_settings({"full_auto_media_server_history": "change_anyway"})
@@ -188,7 +188,7 @@ def test_full_auto_holds_wav_before_conversion(sandbox):
     assert "favourites" not in plan["media_server_warning"]
     result = service.execute_full_auto([source], confirmation_id=preview["confirmation_id"])
     assert source.is_file() and not source.with_suffix(".flac").exists()
-    assert "1 song waits in Review" in result["media_server_summary"]
+    assert "1 song left out" in result["media_server_summary"]
     service.update_settings({"full_auto_media_server_history": "change_anyway"})
     assert service.preview_full_auto([source])["preview"]["lossless_conversion"]["paths"] == [
         str(source)
@@ -220,7 +220,7 @@ def test_emby_tag_hold_leaves_the_previous_approval_alone(tmp_path, monkeypatch,
         assert run["item"]["outcome"] == "media_server_review_required", run["item"].get("error")
         assert _state(service, source) == start
         assert source.read_bytes() == before and not run["item"]["artwork_operation_ids"]
-        assert "1 song waits in Review" in run["result"]["media_server_summary"]
+        assert "1 song left out" in run["result"]["media_server_summary"]
         assert "Emby" in run["result"]["media_server_summary"]
 
 
@@ -306,7 +306,7 @@ def test_planned_batches_carry_the_fact_and_one_summary(tmp_path, monkeypatch):
             preview["batches"], confirmation_id=preview["confirmation_id"]
         )
         assert result["media_server_review_count"] == 1
-        assert "1 song waits in Review" in result["media_server_summary"]
+        assert "1 song left out" in result["media_server_summary"]
 
 
 def test_auto_excludes_refused_writes_and_warns_only_for_a_possible_rename(tmp_path):

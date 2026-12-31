@@ -32,13 +32,39 @@ def test_a_match_that_goes_is_shown_as_the_match_plex_has(tmp_path: Path) -> Non
     assert _rows(preview, "310614") == [
         ("Online match", "Matched online", None),
         ("Title", title, entry["plan"]["steps"][1]["title"]),
+        ("Title lock", "Unlocked", "Locked"),
     ]
+
+
+def test_name_sort_and_both_locks_are_in_one_question() -> None:
+    planned = item("11", "Pines", "title_differs", retitle("The Pines", sort="Pines, The"))
+    planned["before"] = {"title": "Pines", "title_sort": None, "title_sort_locked": True}
+    preview = {"items": [planned], "refused": [], "confirmation_id": "c" * 32}
+    assert _rows(preview, "11") == [
+        ("Title", "Pines", "The Pines"),
+        ("Title lock", "Unlocked", "Locked"),
+        ("Sorts as", None, "Pines, The"),
+        ("Sort title lock", "Locked", "Locked"),
+    ]
+
+
+def test_every_artist_in_a_full_repair_is_named() -> None:
+    items = [item(str(i), f"River {i}", "title_differs", retitle("River")) for i in range(256)]
+    preview = {"items": items, "refused": [], "confirmation_id": "c" * 32}
+    spec = repair_preview(preview, [str(i) for i in range(256)]).spec
+    assert spec is not None
+    assert len({row.track for row in spec.rows}) == 256
 
 
 def test_a_sort_title_that_changes_shows_the_one_plex_has() -> None:
     planned = item("11", "The Glass Pines", "ok", retitle("The Glass Pines", sort="Glass Pines"))
     preview = {"items": [planned], "refused": [], "confirmation_id": "c" * 32}
     planned["before"] = {"title": "The Glass Pines", "title_sort": "Pines", "agent_matched": True}
-    assert _rows(preview, "11") == [("Sorts as", "Pines", "Glass Pines")]
+    assert _rows(preview, "11") == [
+        ("Title", "The Glass Pines", "The Glass Pines"),
+        ("Title lock", "Unlocked", "Locked"),
+        ("Sorts as", "Pines", "Glass Pines"),
+        ("Sort title lock", "Unlocked", "Locked"),
+    ]
     planned["before"]["title_sort"] = None
-    assert _rows(preview, "11") == [("Sorts as", None, "Glass Pines")]
+    assert _rows(preview, "11")[2] == ("Sorts as", None, "Glass Pines")

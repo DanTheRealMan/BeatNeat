@@ -16,27 +16,45 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
+    QAbstractSpinBox,
     QApplication,
+    QComboBox,
+    QHeaderView,
     QLabel,
+    QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QScrollBar,
     QTableView,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
+from tests.ui import mood_library as moods
 from tests.ui import plex_playlist_page as playlists
 from tests.ui import plex_sidecar_page as sidecars
+from tests.ui import test_audio_trim_page as trim
+from tests.ui import test_format_conversion_page as conversion
+from tests.ui import test_v0910p_integrity_check as integrity
+from tests.ui import test_v0910q_changed_files as changed
+from tests.ui import test_v0910r_measuring_page as measuring
 from tests.ui import test_v099d_plex_sync as plex_sync
 from tests.ui import test_v099i_genres as genres
 from tests.ui import test_v099k_cover_facts as covers
 from tests.ui import test_v099k_decode_check as decode
 from tests.ui import test_v099l_musicbrainz_check as matches
 from tests.ui import test_v099l_research as research
+from tests.ui.look_alikes_pages import look_alikes_page
 from tests.ui.test_v099a_tool_page import _Service
 from tests.ui.tool_pages import idle, open_page, spoken, tab_stops
 from tests.ui.tool_stand_in import StandIn
 
 from beatneat.ui.focus_order import focus_run
+from beatneat.ui.look_alikes_cards import CopyPanel
 from beatneat.ui.plex_sync_rows import sync_review
 from beatneat.ui.tool_catalog import ADAPTERS
 from beatneat.ui.tool_inspector import WhyInspector, tool_results_with_detail
@@ -59,7 +77,7 @@ def _down_the_page(qtbot: Any, shell: ToolShell, state: str) -> list[QWidget]:
         if stop.isVisible() and stop.isEnabled() and stop.focusPolicy() & Qt.FocusPolicy.TabFocus
     ]
     there = tab_stops(qtbot, shell.header.back_button, ends[-1])
-    parts = (
+    frame: tuple[QWidget, ...] = (
         shell.header,
         shell.notice,
         shell.scope,
@@ -71,6 +89,12 @@ def _down_the_page(qtbot: Any, shell: ToolShell, state: str) -> list[QWidget]:
         shell.below,
         shell.bar,
     )
+    # A page may put the status line into its body: then it is read there.
+    parts = [
+        part
+        for part in frame
+        if not any(other is not part and other.isAncestorOf(part) for other in frame)
+    ]
     places = [
         next(n for n, part in enumerate(parts) if part is stop or part.isAncestorOf(stop))
         for stop in there
@@ -80,7 +104,94 @@ def _down_the_page(qtbot: Any, shell: ToolShell, state: str) -> list[QWidget]:
     lists = {view for view in shell.findChildren(QTableView) if view.isVisible()}
     assert lists <= {*there}, f"{state}: Tab never reaches a list: {names}"
     assert tab_stops(qtbot, there[-1], there[0], back=True) == there[::-1], state
+    assert len({*there}) == len(there), f"{state}: Tab comes to a control twice: {names}"
+    for control in _controls(shell):
+        name = control.objectName() or type(control).__name__
+        assert spoken(control), f"{state}: a control without a name: {name}"
+        assert control in there or _beside_a_stop(control, there), f"{state}: no Tab to {name}"
     return there
+
+
+_CONTROLS = (
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
+    QAbstractSpinBox,
+    QComboBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
+)
+
+
+def _controls(shell: ToolShell) -> list[QWidget]:
+    """What can be used on the page now. A part of another control, such as the field of a number
+    box or the header of a table, is not one of its own."""
+
+    return [
+        control
+        for control in shell.findChildren(QWidget)
+        if isinstance(control, _CONTROLS)
+        and not isinstance(control, (QHeaderView, QScrollBar))
+        and control.isVisible()
+        and control.isEnabled()
+        and not isinstance(control.parentWidget(), _CONTROLS)
+    ]
+
+
+def _beside_a_stop(control: QWidget, stops: list[QWidget]) -> bool:
+    """Of choices of which one holds, Tab reaches one and the arrow keys reach the others."""
+
+    group = control.group() if isinstance(control, QAbstractButton) else None
+    return group is not None and any(button in stops for button in group.buttons())
+
+
+def _decisions(shell: ToolShell) -> list[object]:
+    """What the person decided on this page: the ticks in its lists, and Keep or Remove."""
+
+    ticks = [
+        model.index(row, column).data(Qt.ItemDataRole.CheckStateRole)
+        for table in shell.findChildren(QTableView)
+        if (model := table.model()) is not None
+        for row in range(min(20, model.rowCount()))
+        for column in range(model.columnCount())
+    ]
+    kept = [
+        button.isChecked()
+        for card in shell.findChildren(CopyPanel)
+        for button in card.choice.findChildren(QPushButton)
+    ]
+    return [*ticks, *kept]
+
+
+def _arrows_decide_nothing(shell: ToolShell, stops: list[QWidget]) -> None:
+    """From each button that is no choice of what the page shows, the arrow keys only move."""
+
+    cards = shell.findChildren(CopyPanel)
+    before = _decisions(shell)
+    for stop in stops:
+        if not isinstance(stop, QPushButton) or stop.group() is not None or not stop.isVisible():
+            continue
+        stop.setFocus(Qt.FocusReason.TabFocusReason)
+        for key in (Qt.Key.Key_Right, Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Left):
+            focus = QApplication.focusWidget()
+            if focus is None or not shell.isAncestorOf(focus):
+                break
+            alone = isinstance(focus, QAbstractButton) and focus.group() is None
+            if not alone and not any(card.isAncestorOf(focus) for card in cards):
+                break  # there the keys choose what the page shows, as in any row of choices
+            QTest.keyClick(focus, key)
+        assert _decisions(shell) == before, f"an arrow key from {stop.objectName()} decided"
+
+
+def _has_a_place(qtbot: Any, shell: ToolShell, step: str) -> None:
+    """After a step the focus is on something of use on the page, and never on Back."""
+
+    qtbot.wait(20)
+    focus = shell.window().focusWidget()
+    assert focus is not None and shell.isAncestorOf(focus), f"{step}: the focus is gone"
+    assert focus.isVisible() and focus.isEnabled(), f"{step}: {focus.objectName()} is of no use"
+    assert focus is not shell.header.back_button, f"{step}: the focus fell to Back"
 
 
 @pytest.mark.parametrize("key", sorted(ADAPTERS))
@@ -104,9 +215,14 @@ def test_every_tool_from_the_first_step_to_apply_and_back(qtbot: Any, key: str) 
         if spec.kind == "cards":
             page.set_filter_values({spec.key: spec.choices[-1][1]})
 
+    def press(button: QPushButton, ended: Callable[[], bool], step: str) -> None:
+        button.setFocus(Qt.FocusReason.TabFocusReason)
+        button.click()
+        idle(qtbot, page, ended)
+        _has_a_place(qtbot, view.shell, step)
+
     def check() -> None:
-        page.audit_button.click()
-        idle(qtbot, page, lambda: bool(page.rows))
+        press(page.audit_button, lambda: bool(page.rows), "checked")
 
     check()
     page.table.selectRow(0)
@@ -120,16 +236,18 @@ def test_every_tool_from_the_first_step_to_apply_and_back(qtbot: Any, key: str) 
         assert page.apply_button in stops or not page.apply_button.isVisible()
     if page.apply_button.isVisible():
         page.set_checked(["one"])
-        page.apply_button.click()
-        idle(qtbot, page, page.undo_button.isVisible)
+        press(page.apply_button, page.undo_button.isVisible, "applied")
         page.table.selectRow(0)
         stops = _down_the_page(qtbot, view.shell, "applied")
         assert page.undo_button in stops
+        press(page.undo_button, lambda: not page.undo_button.isVisible(), "undone")
     tool.paused = True
     check()
     assert page.check_paused()
     page.table.selectRow(0)
-    assert page.continue_button in _down_the_page(qtbot, view.shell, "paused")
+    stops = _down_the_page(qtbot, view.shell, "paused")
+    assert page.continue_button in stops
+    _arrows_decide_nothing(view.shell, stops)
 
 
 def _cards_and_chips() -> tuple[ToolFilter, ...]:
@@ -313,6 +431,12 @@ def _genres(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
     return genres.checked(qtbot, genres.Service())
 
 
+def _integrity(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+    page, end = integrity.checked_page(qtbot, qtbot._request.getfixturevalue("tmp_path"))
+    monkeypatch.setattr(page, "end_of_test", (end,), raising=False)
+    return page
+
+
 def _matches(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> ToolShell:
     job = matches._job(matches.FakeService())
     page = matches._page(qtbot, job, matches._Call(matches._LIBRARY), matches._Call({}))
@@ -347,10 +471,78 @@ def _sync(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
     return page
 
 
+def _mood(view: str) -> Callable[[Any, pytest.MonkeyPatch], ToolShell]:
+    def opened(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+        page = moods.mood_page(moods.MoodRuns(moods.few_songs()))
+        qtbot.addWidget(page)
+        page.show()
+        page.show_view(view)
+        page.open_saved()
+        moods.read(qtbot, page)
+        return page
+
+    return opened
+
+
+def _conversion(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+    songs = [Path(f"C:/Example/{number} Tape.wav") for number in range(1, 4)]
+    service = conversion._Service([conversion._item(song) for song in songs])
+    page = conversion._page(qtbot, service, *songs)
+    conversion._plan(qtbot, page)
+    page.files.selectRow(0)
+    return page
+
+
+def _trim(view: str) -> Callable[[Any, pytest.MonkeyPatch], ToolShell]:
+    """Audio trim has three views: what was found, one song, and the songs that were trimmed."""
+
+    def opened(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+        found = [trim._finding(number, Path("C:/Example")) for number in range(1, 4)]
+        done = [{"state": "REPAIRED", "path": found[0]["path"]}]
+        result = {"run_id": trim.JOURNAL_RUN, "repaired_count": 1, "results": done}
+        runs = [trim._run(trim.TRIM_RUN, "completed", result=result)]
+        page = trim.desk_of(qtbot, found, trim_runs=runs).page
+        if view == "overview":
+            page.overview.show()
+        else:
+            trim._mark(page, 1)
+        if view == "results":
+            page.trim_button.click()
+            qtbot.waitUntil(lambda: page.undo_button.isVisible())
+        qtbot.waitUntil(lambda: trim._idle(page))
+        assert getattr(page, "detail" if view == "song" else view).isVisible()
+        monkeypatch.setattr(page, "end_of_test", (page.shutdown,), raising=False)
+        return page
+
+    return opened
+
+
+def _measuring(qtbot: Any, _monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+    page, _asked = measuring._measured(qtbot, measuring._Songs())
+    page.change_button.click()  # the settings stand beside the readings
+    return page
+
+
+def _changed(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> ToolShell:
+    page, ends = changed.page_with_findings(qtbot)
+    monkeypatch.setattr(page, "end_of_test", ends, raising=False)
+    return page
+
+
 _OWN_PAGES: dict[str, Callable[[Any, pytest.MonkeyPatch], ToolShell]] = {
+    "audio_trim_page": _trim("overview"),
+    "audio_trim_page: a song": _trim("song"),
+    "audio_trim_page: the results": _trim("results"),
+    "changed_files_page": _changed,
     "cover_facts_dialog": _covers,
     "decode_verify_dialog": _decode,
+    "format_conversion_page": _conversion,
     "genres_page": _genres,
+    "integrity_check_page": _integrity,
+    "look_alikes_page": look_alikes_page,
+    "measuring_page": _measuring,
+    "mood_page": _mood("map"),
+    "mood_page_list": _mood("list"),
     "musicbrainz_recheck_page": _matches,
     "plex_playlists_dialog": _playlists,
     "plex_sidecars_page": _sidecars,
@@ -368,7 +560,8 @@ def test_a_page_of_its_own_goes_down_and_back_too(
         for width in (760, 1900):
             page.resize(width, 800)
             qtbot.wait(20)
-            _down_the_page(qtbot, page, f"{width} wide")
+            stops = _down_the_page(qtbot, page, f"{width} wide")
+        _arrows_decide_nothing(page, stops)
     finally:
         for end in getattr(page, "end_of_test", ()):
             end()
@@ -380,20 +573,19 @@ _UI = Path(__file__).parents[2] / "src" / "beatneat" / "ui"
 def test_every_page_in_the_shared_frame_has_a_keyboard_test() -> None:
     """A page that fills ``ToolShell`` itself is in no list of adapters: its own test walks it."""
 
-    frame = re.compile(r"class (\w+)\(ToolShell\b|\bToolShell\(")
+    # ``AudioToolPage`` is the frame of the audio tools; the pages that stand on it are looked at.
+    frame = re.compile(r"class (\w+)\((ToolShell|AudioToolPage)\b|\bToolShell\(")
     own: Mapping[str, str] = {
         path.stem: path.read_text(encoding="utf-8")
         for path in _UI.rglob("*.py")
-        if path.stem not in {"tool_shell", "tool_page_view"}
+        if path.stem not in {"tool_shell", "tool_page_view", "audio_tool_page"}
     }
-    walked = "\n".join(
-        text
-        for path in Path(__file__).parent.glob("test_*.py")
-        if re.search(r"tab_stops\(|Key_Tab\b", text := path.read_text(encoding="utf-8"))
-    )
-    missing = [
-        name
-        for name, text in own.items()
-        if name not in _OWN_PAGES and frame.search(text) and f"beatneat.ui.{name} " not in walked
-    ]
+    missing = [name for name, text in own.items() if name not in _OWN_PAGES and frame.search(text)]
+    if missing:  # the thousand test files are read only then
+        walked = "\n".join(
+            text
+            for path in Path(__file__).parent.glob("test_*.py")
+            if re.search(r"tab_stops\(|Key_Tab\b", text := path.read_text(encoding="utf-8"))
+        )
+        missing = [name for name in missing if f"beatneat.ui.{name} " not in walked]
     assert missing == [], "test these pages with tests.ui.tool_pages.tab_stops"

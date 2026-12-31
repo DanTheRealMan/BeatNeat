@@ -22,6 +22,7 @@ from beatneat.application.bulk_metadata_mutation import (
     BulkMutationPlan,
 )
 from beatneat.application.file_projection import FileProjectionService
+from beatneat.application.lookup_consent import pause_reason
 from beatneat.application.metadata_mutation import MetadataMutationError
 from beatneat.application.path_readiness import settings_backup_root
 from beatneat.automation.lyrics_operations import (
@@ -173,13 +174,17 @@ class LyricsBatchOperations:
                     item, skipped = self._lookup_track(
                         path, settings, gateway, should_stop, (inventory_id, size, modified)
                     )
-                except ProviderHttpError:
+                except ProviderHttpError as error:
                     if controls.should_stop():
                         break
                     return {
                         **state.summary(),
                         "paused": True,
-                        "stop_reason": LYRICS_PROVIDER_UNAVAILABLE,
+                        "stop_reason": (
+                            pause_reason(error)
+                            if error.failure_kind == "not_sent"
+                            else LYRICS_PROVIDER_UNAVAILABLE
+                        ),
                     }
                 pending = state.pending if item is None else [*state.pending, item.payload()]
                 updated = state.model_copy(

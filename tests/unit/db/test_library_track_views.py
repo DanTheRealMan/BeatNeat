@@ -161,8 +161,14 @@ def test_recent_journal_reads_are_reused_until_a_write(
     calls: list[datetime] = []
 
     def read_applies(
-        _session: object, model: object, _journal: str, _field: str, since: datetime
+        _session: object,
+        model: object,
+        _journal: str,
+        _field: str,
+        since: datetime,
+        active_only: bool,
     ) -> list[tuple[str, datetime]]:
+        assert not active_only
         if model is recent_file_changes.FileTransactionEventModel:
             calls.append(since)
             if recorded >= since:

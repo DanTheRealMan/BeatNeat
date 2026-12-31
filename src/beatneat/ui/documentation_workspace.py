@@ -38,6 +38,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
+from beatneat.ui import messages_full_auto, messages_review
 from beatneat.ui import review_messages as msg
 from beatneat.ui.appearance import style_sheet_notifier
 from beatneat.ui.deferred_layout import deferred_layout_timer
@@ -341,7 +342,7 @@ DOCUMENTATION_SECTIONS = (
                 "The compact Inventory heading keeps the read-only <b>Audit</b>, "
                 "<b>Fingerprint</b>, <b>Identify</b>, <b>Research</b>, <b>Deep Research</b> and "
                 "<b>Export</b> actions. The Integrity documentation button explains why Scan and "
-                'Audit are separate (<a href="doc:audio-integrity">Audio integrity audit</a>).',
+                'Audit are separate (<a href="doc:audio-integrity">Audio integrity check</a>).',
                 "In Apply stage 5, <b>Rename</b> uses selected proposal rows first and selected "
                 "Library rows only when no proposal row is selected. It omits tracks that already "
                 "match, safely withholds conflicting destinations, preserves MP3 bytes, tags and "
@@ -370,17 +371,13 @@ DOCUMENTATION_SECTIONS = (
             ),
             DocHeading("Full Auto from the Library", anchor="library/full-auto"),
             bullets(
-                "Full Auto is off by default, but its selected-track command always opens the "
-                "<b>Auto Processing Studio</b> and explains the exact missing setting. Full Auto "
-                "requires <b>Full Auto Process</b>, online lookup, artwork embedding and a backup "
-                "directory.",
-                "Once enabled, its queue and current-to-chosen details update live: a "
-                "<b>proposed</b> value is indigo, and an <b>approved and written</b> one green.",
+                messages_full_auto.SETUP_HELP(),
+                "The preview shows any risk to your play history before you start.",
                 (
                     "Its controls:",
                     (
                         "<b>Pause</b> waits for a safe track boundary;",
-                        "<b>Rewind</b> navigates completed decisions;",
+                        "<b>Go back one song</b> shows the previous result.",
                         "<b>Undo selected</b> restores that item's verified metadata and artwork "
                         "transactions while the remaining queue stays paused;",
                         "<b>Continue</b> goes on with the unstarted tracks;",
@@ -388,9 +385,8 @@ DOCUMENTATION_SECTIONS = (
                         "work stays, with its Undo.",
                     ),
                 ),
-                "Expected outcomes are reported separately as <b>Applied</b>, <b>No Changes</b>, "
-                "<b>Provider Retry Queued</b>, <b>Manual Release Review</b> or <b>Unresolved After "
-                "Complete Research</b>.",
+                "See which songs were written, unchanged, left out or failed. Use Undo in "
+                "Activity to put back the changes in the run, even after restarting BeatNeat.",
                 "A temporary provider failure receives one bounded deferred retry while the saved "
                 "evidence remains intact.",
                 "High-confidence title and artist evidence can proceed while uncertain album, "
@@ -400,8 +396,7 @@ DOCUMENTATION_SECTIONS = (
                 "while backup, artwork, tag and path writes remain serialized in selection order.",
                 "Evidence that cannot pass the file-name and current-identity guard is never "
                 "approved automatically.",
-                "A truncated final MP3 frame follows the Safety setting (repair, write as is, or "
-                "skip).",
+                msg.HELP_LIBRARY_FRAME(),
                 "When automatic Plex sync is enabled, every successfully processed selected track "
                 "is reconciled, even when no media write was necessary, and per-track "
                 "synchronization is reported only after that exact track verifies.",
@@ -541,20 +536,20 @@ DOCUMENTATION_SECTIONS = (
     ),
     DocumentationSection(
         "audio-integrity",
-        "Audio integrity audit",
+        "Audio integrity check",
         "library",
         (
-            "Run bounded read-only structural, parser, technical-quality, and duration-consistency "
-            "checks against exact inventory snapshots."
+            "Check that songs are whole and readable. The check reads parts of each file and "
+            "changes none."
         ),
         (
-            "Select up to 256 Library rows and choose Audit selected. The audit samples bounded "
-            "file regions, validates ID3/MPEG or MP4 container structure, checks parser facts, "
-            "and compares parsed duration with current fingerprint duration when available.",
-            "Pass, Attention, and Fail are persisted only for the current size/modified-time "
-            "identity. A later scan resets evidence for changed files. Findings are advisory and "
-            "never authorize repair or deletion by themselves. Selecting one Library row shows "
-            "its summary beside Audit selected; Not checked means the separate audit has not run.",
+            "Select up to 256 rows in Library and choose Check audio integrity. The check reads "
+            "parts of each file, looks at the structure of its MP3 or MP4 parts, and compares the "
+            "length the file gives with the length of its fingerprint, when it has one.",
+            "Pass, Attention and Fail hold until the file changes; the next scan then clears them. "
+            "A finding never repairs or deletes anything by itself. Select one row in Library to "
+            "see its result beside Check audio integrity. Not checked means that this check has "
+            "not run yet.",
         ),
         Workspace.LIBRARY,
         "Open Library",
@@ -591,25 +586,51 @@ DOCUMENTATION_SECTIONS = (
                 ),
                 stretch=(1, 5),
             ),
+            DocHeading("Integrity check", "integrity"),
+            DocText(
+                "In Tools, open Audio files and choose <b>Integrity check</b>. Choose the tracks "
+                "selected in Library, those an older version of the check looked at, those never "
+                "checked, or a folder. The check reads parts of each file and saves what it "
+                "finds. No file changes. Pause keeps your place, also after a restart."
+            ),
+            DocText(
+                "The files that need a look come first, each with its earlier verdict beside "
+                "today's. A file that changed since the last scan waits for the next scan. "
+                "<b>Open Repair files</b> goes on with the files that a repair can fix."
+            ),
+            DocHeading("Repair files", "integrity"),
+            DocText(
+                "In Tools, open Audio files and choose <b>Repair files</b>. One check looks for "
+                "four repairs: a cut-short last MP3 frame, a wrong MP3 duration header, a damaged "
+                "FLAC and a wrong size in an MP4. It only reads. Tick what you want and choose "
+                "<b>Repair</b>. BeatNeat shows every change and asks once. <b>Undo</b> puts the "
+                "originals back."
+            ),
+            DocText(
+                "A file that may be missing audio starts unticked. So does a FLAC whose audio "
+                "doesn't match its own checksum. Listen to it first."
+            ),
             DocHeading("Files that changed by themselves", "integrity"),
             DocText(
                 "In Tools, open Audio files and choose <b>Files that changed by themselves</b>. "
-                "Choose the Library or a saved folder. <b>Remember these files</b> reads your "
-                "files and saves a record for each one that has none. <b>Compare files</b> "
-                "reads them again, even if the size and date stayed the same. Neither changes "
-                "your music. A manifest check or Duplicates can provide an earlier record. "
-                "If no record is available, choose <b>Remember these files</b> first."
+                "Choose the entire Library or a saved folder, then <b>Check</b>. One check reads "
+                "each file, even if its size and date stayed the same: a file with a record is "
+                "compared with it, and a file without one gets its <b>First record</b> for next "
+                "time. It never changes your music. A manifest check or Duplicates can provide "
+                "an earlier record too."
             ),
             DocText(
                 "Gentle reads about 30 MB/s, Normal about 100 MB/s. As fast as possible has "
                 "no speed limit. Set hours for one session or leave it unlimited. Pause keeps "
-                "your place. After a restart or a lost connection, choose Continue. "
+                "your place, and you can leave the page. After a restart or a lost connection, "
+                "choose Continue. "
                 "If the Library database stays busy, the check pauses. Choose Continue to "
                 "try again. The check waits for disk work, writes and playback in this app. "
                 "It cannot detect playback in another BeatNeat process."
             ),
             DocText(
-                "<b>Needs a look</b> shows differences and earlier records that disagree. "
+                "<b>Needs a look</b> shows missing files, differences and earlier records that "
+                "disagree. "
                 "<b>Changed by itself</b> means the bytes changed but the size and date did "
                 "not. <b>The sound differs</b> compares audio alone. It cannot tell you "
                 "whether the tags or cover changed. A change cannot tell you "
@@ -619,8 +640,9 @@ DOCUMENTATION_SECTIONS = (
             DocText(
                 "A different date alone is a match when every byte is the same. BeatNeat "
                 "also remembers the sound when it can separate it from tags and cover art. "
-                "A change to the sound needs a look even after a save. If the sound could not "
-                "be recorded separately, the details say so."
+                "A change to the sound needs a look even after a save. <b>Sound not compared</b> "
+                "means that the file was saved and its record has no sound to compare with. "
+                "BeatNeat can't tell a normal save from damage then."
             ),
             DocText(
                 "<b>Tags or cover changed</b>. Only the tags or the cover changed. "
@@ -632,33 +654,44 @@ DOCUMENTATION_SECTIONS = (
                 "<b>Needs a look</b> when you accept ordinary saves."
             ),
             DocText(
-                "Choose <b>Remember this save</b> for one trusted save. For the ordinary "
-                "saves in the chosen filter, choose <b>Use the present files from now on</b> "
-                "and confirm the number. This includes every page. It leaves findings alone. "
+                "The answer is for the folder you chose, and only after a check that ran to its "
+                "end. For one trusted save, select it and choose "
+                "<b>Use this file from now on</b>. A file whose sound was not compared is "
+                "accepted one at a time, after a question that says so. "
+                "For every ordinary save, choose <b>Saved since then</b> above the list, then "
+                "the button below it, and confirm the number. This includes every page. It "
+                "leaves findings alone. "
                 "A proven BeatNeat write or Undo can update its own record. A Rename in "
                 "BeatNeat keeps the record. An earlier finding stays with the same Library "
                 "track after a tag save or outside move. Check it again at the new location. "
                 "If BeatNeat changes a song during the check, the next check shows its new state."
             ),
             DocText(
-                "For a finding, select the files you trust on this page and choose "
-                "<b>Use selected files from now on</b>. The earlier record is given up. "
+                "For a finding, select the files you trust in the list and choose "
+                "<b>Use this file from now on</b> beside it. The earlier record is given up. "
                 "BeatNeat can't tell any more whether this file was damaged before. "
                 "Each file must still match what you reviewed. Only the record changes."
+            ),
+            DocText(
+                "<b>Undo the latest decision</b> brings the earlier records of its files back. "
+                "To undo it for some files, select them and choose <b>Undo</b> beside the list. "
+                "A file saved again since, or with a newer result, keeps its record, and the "
+                "page names it with the reason. "
+                "Decisions made before version 0.9.10 have no Undo."
             ),
             DocText(
                 "A locked file keeps its earlier finding. BeatNeat checks files that changed "
                 "during the run once more at the end. Continue keeps the original folders. "
                 "<b>Show in folder</b> opens the folder. <b>Copy path</b> copies the full "
-                "file name. <b>Save the list</b> saves every row of the filter to a new CSV."
+                "file name. <b>Save the list</b> saves every file of the group to a new CSV."
             ),
             DocHeading("Truncated final MP3 frame", "integrity"),
             DocText(
-                "A file whose last MPEG frame was cut short fails the audit. <b>Repair Frames</b> "
-                "beside Audit selected trims only that partial frame (about 26 ms that cannot be "
-                "decoded; never more than 8,192 bytes), keeps every complete frame, the tags, and "
-                "any APEv2 or ID3v1 trailer, re-audits the file, and records a repair receipt. "
-                "It accepts 1-256 selected rows and always asks first."
+                "A file whose last MPEG frame was cut short fails the integrity check. "
+                "<b>Repair truncated frames…</b> in Library trims only that partial frame "
+                "(about 26 ms that cannot be decoded; never more than 8,192 bytes), keeps every "
+                "complete frame, the tags, and any APEv2 or ID3v1 trailer, checks the file again, "
+                "and records the repair. It accepts 1-256 selected rows and always asks first."
             ),
             DocText(
                 "Undo works with either backup strategy because the repair keeps the few bytes "
@@ -677,6 +710,7 @@ DOCUMENTATION_SECTIONS = (
             ),
             # 0.8.x (part D): the lossless repairs.
             DocHeading("Lossless repairs: duration header, FLAC, backup copy", "integrity"),
+            DocText(msg.DECODE_HELP_REPAIR.text),
             DocText(
                 "<b>Repair duration header…</b> gives an MP3 whose header shows players a wrong "
                 "playing time (no VBR header on a variable bit rate, a frame the encoder reserved "
@@ -695,7 +729,7 @@ DOCUMENTATION_SECTIONS = (
                 "decoder already drops. <b>Take audio from a backup copy…</b> gives a file the "
                 "audio of a copy in the mirror folders that is the same recording and decodes with "
                 "fewer errors, under the file's own tags. Neither runs automatically. Every repair "
-                "keeps the original in managed recovery; Activity offers Undo."
+                "keeps the original in the recovery folder; Activity offers Undo."
             ),
         ),
         settings_links=_fields(
@@ -710,7 +744,7 @@ DOCUMENTATION_SECTIONS = (
         "Damaged sources (manual review)",
         "review",
         (
-            "A file whose integrity audit found damage a tag write cannot fix is retained for "
+            "A file whose integrity check found damage a tag write cannot fix is retained for "
             "manual review, with or without a research proposal, and is never written "
             "automatically."
         ),
@@ -799,10 +833,11 @@ DOCUMENTATION_SECTIONS = (
         "WAV and SHN to FLAC (lossless conversion)",
         "library",
         (
-            "WAV and SHN files are never tagged or inventoried. With lossless conversion on (the "
-            "default), Library > More > Convert WAV and SHN to FLAC and Full Auto turn them into "
-            "FLAC files whose "
-            "decoded audio is proven identical to the original's."
+            "With lossless conversion on (the default), Library > More > Convert WAV and SHN to "
+            "FLAC and Full Auto turn these files into FLAC files whose decoded audio is proven "
+            "identical to the original's. To keep WAV files and tag them, set WAV files in Full "
+            "Auto and processing to Tag in place. SHN files can't be tagged: they need the "
+            "conversion."
         ),
         (
             "Library > Format conversion… with the WAV and SHN to FLAC preset converts the "
@@ -817,8 +852,8 @@ DOCUMENTATION_SECTIONS = (
             "samples (MD5 and length) and its STREAMINFO block names the source's sample rate, "
             "channels, bit depth, sample count and sample MD5. Then it is renamed to the source's "
             "name with .flac, never over an existing file, and handed to a Library scan.",
-            "With Converted originals on (the default) the original then moves to verified "
-            "managed recovery in the backup folder (lossless-conversion-recovery); it is never "
+            "With Converted originals on (the default) the original then moves to the recovery "
+            "folder in the backup folder (lossless-conversion-recovery); it is never "
             "deleted. Undo (in Activity) restores the original and moves the FLAC to recovery; "
             "it is refused when the FLAC changed since. With the option off the original stays "
             "next to the FLAC.",
@@ -941,6 +976,7 @@ DOCUMENTATION_SECTIONS = (
             "musicbrainz_requests_per_second",
             "musicbrainz_mirror_url",
             "musicbrainz_mirror_requests_per_second",
+            "deezer_enabled",
             "deezer_requests_per_second",
             "itunes_requests_per_second",
             "acoustid_requests_per_second",
@@ -1066,8 +1102,8 @@ DOCUMENTATION_SECTIONS = (
                 "With <b>Full file backup</b> (the default), you can put back the cover, tags "
                 "and file name after a single Apply. "
                 "After a restart or after a Bulk Apply that wrote covers, use <b>Undo</b> in "
-                "Activity. After Undo the State reads <b>Undone · Cover kept</b>. The saved cover "
-                "stays. It is used only if you choose it in a new approval.",
+                "Activity. After Undo the State reads <b>Undone at 14:05 · Cover kept</b>. The "
+                "saved cover stays. It is used only if you choose it in a new approval.",
             ),
             DocTable(
                 ("Key", "What it does"),
@@ -1081,7 +1117,7 @@ DOCUMENTATION_SECTIONS = (
                     ),
                     (
                         "<code>U</code>",
-                        "Undo the decision: an approval not written yet waits again.",
+                        "Undo the decision: an approval not written yet, or a skip, waits again.",
                     ),
                     (
                         "<code>S</code>",
@@ -1107,7 +1143,7 @@ DOCUMENTATION_SECTIONS = (
                 "in Activity."
             ),
             bullets(
-                "By default, one confirmation covers up to 256 approved files, including moves. "
+                "One confirmation covers the approved files, including moves. "
                 "With immediate Apply on, <code>Ctrl+Enter</code> can write without asking. "
                 "BeatNeat always asks before removing a date, genre, track or disc number and "
                 "keeps a backup of that file.",
@@ -1189,7 +1225,7 @@ DOCUMENTATION_SECTIONS = (
                     ),
                     (
                         "<b>Keep as is</b> (K)",
-                        "Reject every candidate and keep current tags; the track waits under Kept.",
+                        messages_review.KEPT_HELP(),
                     ),
                     (
                         "<b>Skip</b> (S)",
@@ -1531,7 +1567,7 @@ DOCUMENTATION_SECTIONS = (
                 "album that is right; in a folder of many albums one album's cover becomes every "
                 "album's poster. Library &gt; <b>Folder Artwork</b> audits folders (read-only), "
                 "quarantines the images of mixed-album folders after a preview and a confirmation "
-                "(verified managed recovery by default), repairs the Plex posters and undoes "
+                "(the recovery folder by default), repairs the Plex posters and undoes "
                 "the quarantine. Single-album folders, "
                 "the configured intake folders and their subfolders (the manual lane), and "
                 "audio files are never changed by Quarantine."
@@ -1545,9 +1581,8 @@ DOCUMENTATION_SECTIONS = (
                         "albums without an embedded cover. Nothing changes.",
                     ),
                     (
-                        "<b>Preview Quarantine…</b>",
-                        "Show the images of the selected mixed-album folders and where they go; "
-                        "confirm to move them (journaled, SHA-256 verified).",
+                        f"<b>{msg.FOLDER_ART_SHARED_MOVE()}</b>",
+                        msg.FOLDER_ART_RECOVER_ONE_TIP(),
                     ),
                     (
                         "<b>Repair Plex posters…</b>",
@@ -1556,7 +1591,7 @@ DOCUMENTATION_SECTIONS = (
                         "without a poster are listed as needing a cover.",
                     ),
                     (
-                        "<b>Undo last quarantine</b>",
+                        f"<b>{msg.FOLDER_ART_RECOVER_BACK()}</b>",
                         "Restore the images with their exact bytes and attributes; an occupied "
                         "name is refused and its recovery copy kept.",
                     ),
@@ -1604,7 +1639,7 @@ DOCUMENTATION_SECTIONS = (
                         "album remains, holding every track, with the artist and title unchanged.",
                     ),
                     (
-                        "<b>More &gt; Show the merge journal</b>",
+                        "<b>More &gt; Show earlier merges</b>",
                         "List the recorded merges with each album that was merged into which.",
                     ),
                     (
@@ -1798,7 +1833,8 @@ DOCUMENTATION_SECTIONS = (
             ),
             DocCallout(
                 "info",
-                "Never a second copy",
+                msg.PLAYLIST_PLACES.text,
+                msg.PLAYLIST_PLACES_HELP.text + " "
                 "A playlist that already holds the successor keeps its first entry. An entry "
                 "Plex already relinked to another copy of the song is kept as it is. Smart "
                 "playlists are rules and are never changed, and media files are never touched. "
@@ -1819,8 +1855,8 @@ DOCUMENTATION_SECTIONS = (
                 "&quot; and spacing do not count; Plex's agent match, MusicBrainz research and "
                 "the MusicBrainz alias graph are evidence) and gives every artist one exact "
                 "spelling: your choice, else the title of Plex's matched artist, else "
-                "MusicBrainz's name, else the spelling most files use; a look-alike stand-in is "
-                "never chosen. Run it before Duplicate Albums."
+                "MusicBrainz's name, else the spelling most files use. "
+                + msg.ARTIST_NAMES_HELP_CHOICE.text
             ),
             DocTable(
                 ("Class", "What happens"),
@@ -2007,7 +2043,7 @@ DOCUMENTATION_SECTIONS = (
                 "agreeing. Other versions (live, remix, edit, remaster, explicit or clean, mono or "
                 "stereo), longer or shorter cuts and two tracks of one album are kept separate. "
                 "The copy kept has the best audio (lossless, then the higher bit rate, then the "
-                "integrity audit); a file made from a lossy one counts as that file. When the "
+                "integrity check); a file made from a lossy one counts as that file. When the "
                 "audio is equal, the copy whose most specific listed "
                 "folder comes first in the location priority (for example Albums, then other "
                 "folders, then Device Backups; by default no folder is preferred), then "
@@ -2081,14 +2117,14 @@ DOCUMENTATION_SECTIONS = (
                         "(Various Artists, a compilation release, a DJ, promo or compilation "
                         "series such as Promo Only): that carry is held back and the summary "
                         "counts it. The other copies go to the previewed destination, usually "
-                        "verified managed recovery. Their "
+                        "the recovery folder. Their "
                         "Plex playlist entries follow the kept copy and Plex is synchronized. A "
                         "damaged kept copy, a changed file, a playlist the carry cannot follow or "
                         "copies on different albums refuse their group.",
                     ),
                     (
                         "<b>Restore…</b>",
-                        "Restore the last removal's copies from managed recovery and undo its "
+                        "Restore the last removal's copies from the recovery folder and undo its "
                         "tag carries (Recycle Bin copies are restored from the Recycle Bin).",
                     ),
                     (
@@ -2201,6 +2237,7 @@ DOCUMENTATION_SECTIONS = (
         blocks=(
             DocHeading("What each program gets", anchor="media-servers/what"),
             bullets(
+                msg.SERVERS_HELP_OVERVIEW.text,
                 "<b>JRiver Media Center</b>: a moved or renamed file's entry is pointed at the "
                 "new file name, so its rating, plays, last-played time and playlist places stay. "
                 "When a write changed a file's tags, JRiver reads that one file again (never "
@@ -2248,7 +2285,7 @@ DOCUMENTATION_SECTIONS = (
                 "Removed duplicate copies in JRiver", anchor="media-servers/jriver-removed-copies"
             ),
             bullets(
-                "When a duplicate removal moves a copy to managed recovery or the Recycle Bin, "
+                "When a duplicate removal moves a copy to the recovery folder or the Recycle Bin, "
                 "its JRiver rating, plays and last-played time go to the kept copy's entry, by "
                 "your <b>Duplicate copies: user data</b> choices (Off sends nothing). The removal "
                 "never reads JRiver: its confirmation only says so, and the changes join the "
@@ -2333,8 +2370,7 @@ DOCUMENTATION_SECTIONS = (
                 "Ratings go to Kodi's <b>user rating</b>, your own. One star equals two points; "
                 "an odd value rounds to the nearest star, a half up, wherever BeatNeat shows "
                 "stars. The new song's own rating from its tags wins; plays are added.",
-                "A scan is never asked for while Kodi is scanning: Kodi would stop its own "
-                "scan. BeatNeat waits, then waits for its scan to finish.",
+                msg.KODI_HELP_SCAN.text,
                 "For a replaced picture, use <b>Kodi: Refresh cached covers</b>. For a new "
                 "picture, choose <b>More &gt; Scan saved folders in Kodi</b> after saving "
                 "in <b>Tools &gt; Media servers &gt; Kodi &gt; Album covers</b>, or use Kodi's "
@@ -2378,6 +2414,7 @@ DOCUMENTATION_SECTIONS = (
                 "never runs on its own: open <b>Tools &gt; Media servers &gt; Kodi &gt; Clean "
                 "library</b>, choose <b>Check</b>, review the songs it would remove and confirm. "
                 "Nothing undoes a Clean.",
+                msg.KODI_HELP_RENAMES.text.format(update=f"<b>{msg.KODI_HELP_UPDATE.text}</b>"),
                 "It is refused, with the reason, while a mapped folder is not reachable here, "
                 "while a Kodi music source looks missing from this computer (its folder isn't "
                 "reachable here, or none of its songs is on disk), while Kodi's own library no "
@@ -2812,8 +2849,7 @@ DOCUMENTATION_SECTIONS = (
             bullets(
                 "Tag and path Apply requires a current approved proposal and a backup directory "
                 "outside the library scope.",
-                "Bulk Apply accepts 2-256 explicitly selected approvals, shows one complete "
-                "preview, and executes an all-or-restored durable batch.",
+                messages_review.RUN_HELP(),
                 "Right arrows show Scan through Review proposals to Apply approved changes and "
                 "Applied. The Applied card shows its file count and opens Review with completed "
                 "rows first. Opening pipeline stage 5 outlines the decision row in amber.",
@@ -2924,8 +2960,9 @@ DOCUMENTATION_SECTIONS = (
                 "<b>Backup strategy</b> decides whether Undo remains possible. <i>Full file "
                 "backup</i> (the default) keeps each verified original until manual cleanup. "
                 "<i>Database history only</i> still creates and verifies a temporary backup for "
-                "crash safety. It usually releases the copy after the write and library update, "
-                "so file Undo is then unavailable. A truncated final frame repair keeps the few "
+                "crash safety. It usually releases the copy after the write and library update. "
+                "An Apply in Review keeps the old tags first, so Undo still works. Some tools "
+                "have no Undo then. A truncated final frame repair keeps the few "
                 "bytes it removed for Undo with either setting.",
             ),
             DocCallout(
@@ -3111,10 +3148,7 @@ DOCUMENTATION_SECTIONS = (
         "Open Tools",
         blocks=(
             # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
-            DocText(
-                "Open Tools &gt; Write a cover, or start with your selection in Library, Review "
-                "or Albums. Back returns to where you opened it."
-            ),
+            DocText(msg.COVER_LIBRARY_HELP()),
             bullets(
                 "Compare Now and New. Choose an image file, an image URL, a saved picture or a "
                 "cover found by searching for the album. Each album waits for its own choice "
@@ -3225,6 +3259,7 @@ DOCUMENTATION_SECTIONS = (
                 "songs to trim</b> reads the entire Library, or the tracks selected there, and "
                 "changes no file. Nothing looks or trims by itself, and Full Auto never trims."
             ),
+            DocText(msg.TRIM_HELP_TOTALS.text),
             DocTable(
                 ("How sure", "What it means"),
                 (
@@ -3333,7 +3368,7 @@ DOCUMENTATION_SECTIONS = (
         "duplicates",
         (
             "Compare the copies of one recording, keep the best (or the one you "
-            "choose) and move the others to the Recycle Bin or managed recovery, with their "
+            "choose) and move the others to the Recycle Bin or the recovery folder, with their "
             "Plex ratings, plays and playlist entries carried to the kept copy."
         ),
         (),
@@ -3396,11 +3431,12 @@ DOCUMENTATION_SECTIONS = (
                 "The kept copy comes first. Clear <b>Remove this copy</b> to keep another "
                 "copy too. <b>Play</b> plays the selected copy. <b>Show 30-second waveforms</b> "
                 "measures waveforms to show beside Play.",
-                "<b>Why this copy is kept</b> lists the ranking steps on the right. "
-                "<b>Decides</b> marks the fact that settled the ranking when the card shows "
-                "the difference. Otherwise the card says what decided. "
+                "<b>Why this copy is kept</b> on the right lists the copies that stay and the "
+                "ones that go, each with one short reason. Two bars or two values show what "
+                "decided: this copy beside the one you keep.",
+                "<b>Show every step</b> opens the whole comparison, in the order that "
                 '<a href="settings:library/duplicateCopiesLocationPriorityEdit">Settings &gt; '
-                "Duplicates &gt; Comparing and ranking copies</a> changes the order.",
+                "Duplicates &gt; Comparing and ranking copies</a> sets.",
                 "<b>Keep a different copy</b> keeps another copy instead (<b>Keep · your "
                 "choice</b>); the removal then carries the other copies' Plex data and reviewed "
                 "tags to it. A group kept or removed with its whole albums cannot keep a "
@@ -3412,20 +3448,23 @@ DOCUMENTATION_SECTIONS = (
             bullets(
                 "<b>Remove N copies…</b> asks once: every copy that leaves and every value the "
                 "kept copy receives, problems first.",
-                "The completion message's <b>Undo</b> restores the copies from managed recovery "
+                "The completion message's <b>Undo</b> restores the copies from the recovery folder "
                 "and takes the carries back.",
             ),
             DocCallout(
                 "safety",
                 "Permanent deletion is never used",
-                "Removed copies go to the Recycle Bin or managed recovery, and Undo brings them "
-                'back. See <a href="doc:activity">Activity</a> for every removal and its Undo.',
+                "Removed copies go to the Recycle Bin or the recovery folder. Undo brings them "
+                "back from the recovery folder. Restore the ones in the Recycle Bin in Windows. "
+                'See <a href="doc:activity">Activity</a> for every removal and its Undo.',
             ),
             DocHeading("More tools", anchor="duplicates/more"),
             bullets(
-                "<b>More &gt; Fingerprint look-alikes…</b> keeps the earlier view: fingerprint "
-                "candidate groups with a 100-point keep score, Verify selected bytes, Auto "
-                "Deduplicate, Recycle lower-scored, one-file recycle and Undo Managed Removal.",
+                "<b>More &gt; Fingerprint look-alikes…</b> shows the groups that only sound "
+                "alike, side by side. <b>Keep suggested in N sure groups</b> marks the other "
+                "copies of the sure groups. Look through <b>Decided</b>, then choose <b>Remove N "
+                "copies…</b> and confirm.",
+                msg.LOOK_ALIKES_HELP_FACTS.text,
                 "<b>More &gt; Broken albums…</b> shows which albums earlier removals broke.",
                 "<b>More &gt; Repair playlists…</b> previews missing Plex playlist entries and "
                 "repairs them after you confirm.",
@@ -3459,11 +3498,11 @@ DOCUMENTATION_SECTIONS = (
                     ),
                     (
                         "<b>Remove N copies…</b>",
-                        "One confirmation; Recycle Bin or managed recovery; Undo restores.",
+                        "One confirmation. Undo brings copies back from the recovery folder.",
                     ),
                     (
                         "<b>More > Fingerprint look-alikes…</b>",
-                        "Fingerprint groups, keep scores, Auto Deduplicate, one-file recycle.",
+                        "Copies side by side: listen, mark what goes, confirm once.",
                     ),
                     (
                         "<b>More > Broken albums… / Repair playlists…</b>",
@@ -3556,7 +3595,9 @@ DOCUMENTATION_SECTIONS = (
                 "first, with the existing recovery choices. <b>Check and settle</b> checks each "
                 "file and finishes recording the change, or records that the original was never "
                 "replaced, and never writes a media file. <b>Open in Review</b> decides the files "
-                "again; <b>Details</b> opens the journal's recovery list.",
+                "again; <b>Details</b> opens the journal's recovery list. When BeatNeat starts, "
+                "it also finishes the playlist changes of a removal or restore that you "
+                "confirmed. A playlist that something else saved since stays as it is.",
             ),
             DocText(
                 '<b>All journal entries</b> (<a href="doc:history">its own section</a>) opens '
@@ -3617,36 +3658,27 @@ DOCUMENTATION_SECTIONS = (
                 "Tools lists every maintenance tool in four groups: Plex, Other media servers, "
                 "Tags and names, and Audio files. Some Plex tools appear once Plex is set up. Each "
                 "row shows what the tool does, what it changes and its state as a badge: Never "
-                "run, N to fix, OK and when, N damaged, Last update and when. Ctrl+K finds a tool."
+                "run, N to fix, OK and when, N damaged, Last update and when. Ctrl+K finds a tool, "
+                "from every page."
             ),
             bullets(
                 "Most tools have the new tool page: Scope, Check, Review, Apply and Done. Apply "
                 "plans the ticked rows, shows every change and asks once, so there is no Preview "
                 "to run first.",
-                "Compare with backup copies, Audio leveling, Format conversion, BPM and key and "
-                "the file repairs open in five steps. 1 Audit reads your files and never writes; "
-                "the line beside it says when it ran and what it read.",
-                "2 Review results lists what it found: check the rows to change; a row that needs "
-                "your choice stays unchecked until you decide, and Use another value… saves which "
-                "value a row uses without writing a file. 3 Preview plans exactly the checked rows "
-                "and writes nothing.",
-                "4 Apply… stays off until a preview has run for the checked rows, and asks once "
-                "through the confirmation Review uses, listing every change before and after. 5 "
-                "Undo… restores files when their verified backups are kept.",
-                "The step indicator shows where you are. If an action has to wait, its tooltip "
-                "or the tool's message names the job. A shortcut gives the same reason.",
-                "Read cover facts, Full decode check, Missing albums, Research and Check matched "
-                "tracks against MusicBrainz have the new tool page without Apply. Proposals from "
-                "the last two wait in Review.",
-                "Integrity audit, Check files again and Files that changed by themselves have "
-                "three steps: Choose what to check, Run and Results. They change no file, so "
-                "there is no Preview, Apply or Undo.",
-                "Every tool's More about this tool opens its Help topic. A tool can also have "
-                "filters above the results, Load more for the next page, options above the footer, "
-                "More with its actions that never write (Artist names: your saved spellings and "
-                "its journal), and under the results the selected row in full and the Results of "
-                "each step.",
-                "Those that work on the tracks selected in Library open Library and run there.",
+                "The steps stand on the page from top to bottom. If an action has to wait, its "
+                "tooltip or the tool's message names the job. A shortcut gives the same reason.",
+                "Undo… restores files when their verified backups are kept. Activity has it too.",
+                "Format conversion and Trim song starts and ends have a page of their own. Both "
+                "show a plan first, ask once, and have an Undo.",
+                "Integrity check, Read cover facts, Full decode check, Missing albums, Research "
+                "and Check matched tracks against MusicBrainz have the new tool page without "
+                "Apply. Proposals from the last two wait in Review.",
+                "Files that changed by themselves has three steps: Scope, Check and Review. It "
+                "changes no file, so there is no Apply.",
+                "More about this tool opens the tool's page in Help. More holds its other "
+                "actions, for example Artist names' earlier changes. A tool can also have filters "
+                "above the results and Load more for the next page.",
+                msg.LIBRARY_OPEN_TOOL_HELP(),
                 "A running audit shows its progress; it reads only, so it is safe to leave. A write"
                 " keeps the window open until it has finished, and its result appears in Activity "
                 "with Undo.",
@@ -3671,10 +3703,9 @@ DOCUMENTATION_SECTIONS = (
                     ),
                     (
                         "<b>Audio files</b>",
-                        "Duplicates, Fingerprint look-alikes, Integrity audit, Check files again, "
-                        "Files that changed by themselves, Full decode check, Audio leveling, Trim "
-                        "song starts and ends, BPM and key, Mood, the repairs of final frames, MP3 "
-                        "duration headers, FLAC files and MP4 containers, Format conversion, "
+                        "Duplicates, Fingerprint look-alikes, Integrity check, Files that changed "
+                        "by themselves, Full decode check, Audio leveling, Trim song starts and "
+                        "ends, BPM and key, Mood, Repair files, Format conversion, "
                         "Files named as another format (AAC and other audio under "
                         "an .mp3 name renamed to its own extension, and audio-only .webm and "
                         ".mkv files renamed .mka for media servers while Matroska: rename "
@@ -3788,7 +3819,8 @@ DOCUMENTATION_SECTIONS = (
                 "gets holds its genres in order: move one, leave one out or add another. The "
                 "first is the main genre.",
                 "Repair reads the ticked tracks again and shows one confirmation, then writes in "
-                "batches and synchronizes with Plex. Each batch has one Activity row with Undo "
+                "batches. " + msg.GENRES_HELP_WAIT.text + " "
+                "Each batch has one Activity row with Undo "
                 "when its backups are kept.",
                 "Pause waits for the batch being written and keeps the rest for Continue; "
                 "Cancel (it asks first) ends there and discards the rest, and the written files "
@@ -3840,18 +3872,29 @@ DOCUMENTATION_SECTIONS = (
         blocks=(
             DocText(
                 "A backup copy of the Library (a mirror folder) holds each file at the same path "
-                "relative to its Library root. The audit lists every audio file of each mirror "
-                "and looks for it in the Library. Nothing is written."
+                "relative to its Library root. The check looks in the Library for every audio "
+                "file of each backup copy, and the page answers first: is any music missing? "
+                "The check only reads. A restore moves files, after one confirmation."
             ),
             bullets(
-                "Each missing, changed or emptied file gets a class: Unexpected, Removed by the "
-                "app (Library Delete or an unreadable file), A poorer duplicate (its kept copy is "
-                "in the Library) or Gone before the first scan. Unchanged files and the app's own "
+                msg.BACKUPS_HELP_SCOPE.text,
+                "Nothing is missing shows only when every file of every backup copy was "
+                "compared and accounted for. What could not be read, and links, are named under "
+                "Not compared.",
+                "Is this the right backup folder? shows when almost no file has a place in the "
+                "Library. A backup folder needs the same folders inside as its Library folder.",
+                "By size compares sizes, not the contents: a damaged song that kept its size is "
+                "not noticed. By size and SHA-256 in Settings reads both copies.",
+                "Show the files lists each file in a group: "
+                + msg.BACKUPS_MISSING.text
+                + ", Not compared, Removed by BeatNeat, "
+                "Replaced by a better copy (removed as a duplicate, its kept copy is in the "
+                "Library) or Gone before BeatNeat saw them. Unchanged files and BeatNeat's own "
                 "moves and writes are only counted.",
-                "A removed file whose managed-recovery copy is still there can be restored: "
-                "tick it, Preview, then Apply… restores it through the recovery's own restore, "
-                "after one confirmation. Unexpected files are ticked; the others wait for your "
-                "choice.",
+                "A ticked file that is not restored is named with its reason. The files a "
+                "stopped restore did not try stay ticked: choose Restore… to go on.",
+                "Undo… after a restore, or More, Undo the latest restore… later, puts things "
+                "back. The page names each song that stays, with the reason.",
                 "The scheduled Library manifest check (weekly, Sunday 03:00 by default) runs in "
                 "the background server. Its findings, such as a file that became empty since the "
                 "last check, join this list. Tick Run a Library manifest check first to run one "
@@ -3880,27 +3923,27 @@ DOCUMENTATION_SECTIONS = (
         "tool-missing-albums",
         "Missing albums",
         "tuning",
-        "The albums MusicBrainz knows for an artist that your Library lacks.",
+        "The albums MusicBrainz knows for an artist that your library lacks.",
         (),
         Workspace.TOOLS,
         "Open Tools",
         blocks=(
             DocText(
                 "Missing albums reads an artist's discography from MusicBrainz and lists the "
-                "release groups your Library lacks, sorted by release type: albums, EPs, "
+                "release groups your library lacks, sorted by release type: albums, EPs, "
                 "singles, live, compilations and other releases. It only reads: it never "
                 "downloads music and never changes a file or a Library record."
             ),
             bullets(
                 "Open it from a track or an album in Library (right-click, Missing albums of "
                 "this artist…), or from Tools and type the artist.",
-                "Your Library has a release group when your matched files belong to it. An "
+                "Your library has a release group when your matched files belong to it. An "
                 "album whose files are not matched yet counts as one release group of the same "
                 "title (case, accents, punctuation, a leading The and a qualifier such as "
                 "(Remastered) are ignored): the single, EP or album its track count suggests, "
                 "then the one released nearest its year.",
                 "Choose the release types, a year range and official releases only or all. "
-                "Show the albums you have too lists the release groups your Library has, with "
+                "Show the albums you have too lists the release groups your library has, with "
                 "how each was matched.",
                 "The discography is read 100 release groups at a time, with the percentage and "
                 "the time left. Pause ends it between pages, and so does a MusicBrainz that "
@@ -3945,10 +3988,12 @@ DOCUMENTATION_SECTIONS = (
                 "Left out lists files in doubt, with the reason: a newer decision of yours or an "
                 "agent's (a Keep counts, also without current research), a write or research "
                 "since, a changed file, or a write you undid yourself with Undo.",
-                "No longer in the Library lists files removed to managed recovery or gone from "
+                "No longer in the Library lists files removed to the recovery folder or gone from "
                 "disk. There is nothing to do.",
                 "Give back asks once. It changes only BeatNeat's records: no file is written, and "
-                "the files are approved and ready to write in Review again. Each file is read "
+                "the files are approved and ready to write in Review again. "
+                + msg.LOST_APPROVALS_HELP_OPEN.text
+                + " Each file is read "
                 "again just before its record changes; one that changed is left out. Undo "
                 "marks the approvals as used again, unless something about the file changed "
                 "since.",
@@ -4227,9 +4272,7 @@ DOCUMENTATION_SECTIONS = (
                 "In Approved, select 1 to 256 tracks, preview the exact changes, verify as "
                 "configured, then confirm in the browser. Find the result and Undo in "
                 "desktop Activity. Lyrics and cover tools run from the desktop.",
-                "Apply in the browser needs a kept backup of every selected file. Full file "
-                "backup (the default) does that. With Database history only, the browser "
-                "usually sends you to the BeatNeat window.",
+                "Apply in the browser works with either backup setting, and Activity can undo it.",
                 "The page lists the background server's jobs with how many items are done and "
                 "the time left. With Control jobs from browser Review on, Pause and Continue "
                 "work there; Pause keeps the progress.",
@@ -5116,7 +5159,7 @@ def _section_policy(section: DocumentationSection) -> QSizePolicy.Policy:
     A section's size hint is its height at its widest child's width: a diagram's 960 px, or a
     code block's. In a narrower column it needs more height than that, and Maximum held it to the
     hint, squeezing its blocks: paragraphs of How it works, Deep Research, Plex, Apply and the
-    audio integrity audit lost their last lines (8,854 px short in How it works at 1366 x 768,
+    audio integrity check lost their last lines (8,854 px short in How it works at 1366 x 768,
     14,310 px at 1024 with Large text), and an opened example card's list items their second
     line. Such a section is Preferred; the column's stretch takes any spare space. The others
     keep Maximum, which they never exceed: Preferred everywhere changed how Settings in detail

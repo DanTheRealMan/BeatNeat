@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from beatneat import APP_NAME
 from beatneat.data_folders import FolderChoiceRequired, FolderSummary, choice_file
 from beatneat.file_locations import choice_reset_hint
+from beatneat.ui.notices import show_notice
 
 
 def _application() -> QApplication:
@@ -19,7 +20,7 @@ def _application() -> QApplication:
 
 
 def _message(text: str) -> QMessageBox:
-    box = QMessageBox()
+    box = show_notice("box")
     box.setWindowTitle(APP_NAME)
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setText(text)

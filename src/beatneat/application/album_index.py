@@ -36,7 +36,7 @@ import weakref
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from operator import attrgetter, itemgetter
 from pathlib import Path
@@ -61,14 +61,14 @@ from beatneat.application.worker_reads import inventory_rows_estimate, read_in_w
 from beatneat.db.analytics_expressions import album_folder_key
 from beatneat.db.cover_marker_repository import MAX_MARKED_COVERS, marked_cover_commits
 from beatneat.db.data_generations import Generations, read_generations
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.folded_text import NAME_SEPARATOR, folded_name
+from beatneat.db.inventory_scope import library_filter, normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.rehearsal import active_rehearsal
-from beatneat.db.repositories import RootRepository, _inventory_filter_expression
+from beatneat.db.repositories import _inventory_filter_expression
 from beatneat.db.reviewed_cover_retry_repository import ReviewedCoverRetryRepository
 from beatneat.domain.cover_facts import PictureFact
 from beatneat.domain.library import InventoryFilter
-from beatneat.domain.scope import ScanRoot
 from beatneat.domain.various_artists import is_various_artists_name
 
 type AlbumFilter = Literal[
@@ -165,7 +165,7 @@ DEFAULT_SMALL_COVER_MIN_PIXELS: Final = 300
 _CHUNK: Final = 900
 # Rows fetched and grouped at a time by a library-wide read (0.8.15: they die young).
 FETCH_ROWS: Final = 4096
-_SEPARATOR: Final = "\x1f"
+_SEPARATOR: Final = NAME_SEPARATOR
 # A date-and-venue title: "1977-05-08: Barton Hall, Cornell" (the date first, as
 # release_policy's compilation markers recognise it) or "Cornell, 1977-05-08" (the date last).
 _DATE: Final = r"(?:1[89]|20)\d\d-[01]\d-[0-3]\d"
@@ -737,16 +737,7 @@ def _most_common(counts: Mapping[str, int]) -> str | None:
 def library_scope(session: Session, *, text_filter: str = "") -> InventoryFilter:
     """The Library's tracks: the saved roots, current files only (as ``library.albums.list``)."""
 
-    roots = tuple(
-        ScanRoot(root.path, recursive=root.recursive)
-        for root in RootRepository(session).list_roots()
-    )
-    return InventoryFilter(
-        text=text_filter,
-        scope_roots=roots,
-        scope_required=bool(roots),
-        include_unavailable=False,
-    )
+    return replace(library_filter(session), text=text_filter)
 
 
 class AlbumGrouper:
@@ -783,7 +774,7 @@ class AlbumGrouper:
         owner = " ".join(str(raw_owner).split())
         entry: _Accumulator | None = None
         if album_title:
-            key = owner.casefold() + _SEPARATOR + album_title.casefold()
+            key = folded_name(owner) + _SEPARATOR + folded_name(album_title)
             entry = self._albums.get(key)
             if entry is None:
                 entry = self._albums[key] = _Accumulator()
@@ -823,7 +814,8 @@ class AlbumGrouper:
             if not album:
                 without_album += 1
                 continue
-            raw_owner = album_artist or artist or ""
+            # Blank is no name, as in every other count of the albums.
+            raw_owner = (album_artist and album_artist.strip(" ") and album_artist) or artist or ""
             spellings = pairs.get(album)
             pair = None if spellings is None else spellings.get(raw_owner)
             if pair is None:
@@ -1110,7 +1102,7 @@ def _record_ids_for_paths(session: Session, paths: Iterable[str]) -> dict[str, i
 _APPROVED_COVERS = text(
     "SELECT d.inventory_record_id FROM reviewer_decisions AS d "
     "JOIN inventory_records AS r ON r.id = d.inventory_record_id "
-    "WHERE d.kind = 'cover' AND r.artwork_count = 0 "
+    "WHERE d.kind = 'cover' AND r.artwork_count = 0 AND r.review_state = 'approved' "
     "AND coalesce(json_extract(d.document, '$.cover.keep_current'), 0) != 1 "
     "AND NOT EXISTS (SELECT 1 FROM reviewer_decision_events AS e "
     "WHERE e.decision_id = d.id AND e.event IN ('stale', 'superseded', 'revoked'))"

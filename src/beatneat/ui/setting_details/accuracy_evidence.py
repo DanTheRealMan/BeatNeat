@@ -827,7 +827,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "credit_model_composer_names": SettingDetails(
         decides=(
-            "Extra composer names, comma-separated, that the credit model reads like the "
+            "Extra composer names that the credit model reads like the "
             "built-in classical composers: an artist tag naming one of them reads as the song's "
             "composer, and Classical artist decides its credit. " + _CREDIT_RESEARCH
         ),
@@ -837,7 +837,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "Only the composer tag, work relationships and the built-in list of 138 "
                 "classical composers.",
             ),
-            level("Names", "At most 64 names, each 1-80 characters and named once."),
+            level("One name per line", "At most 64 names, each 1-80 characters and named once."),
         ),
         default="Empty: the built-in list covers the classical repertoire's composers.",
         example=(

@@ -29,14 +29,13 @@ from tests.ui.tool_pages import audit, open_page
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.messages import Catalog, using_catalog
+from beatneat.ui.repair_files_tool import RepairFilesTool
 from beatneat.ui.table_fit import fitter_for
 from beatneat.ui.theme import stylesheet_for_theme
-from beatneat.ui.tool_adapters_audio_repairs import AudioRepairTool
-from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY
+from beatneat.ui.tool_catalog import ADAPTERS
 from beatneat.ui.tool_chips import FilterRow, OptionRow
 from beatneat.ui.tool_model import ToolAction, ToolFilter, ToolOption
 from beatneat.ui.tool_run import ToolRunPage
-from beatneat.ui.tools_wiring import _SCOPED_AUDIO_TOOLS
 
 # The room a tool page has in the smallest window (1080 x 680) beside the navigation, and in the
 # half of a 1920 x 1080 screen that 200% scaling leaves (960 x 540).
@@ -46,7 +45,7 @@ SCALED = (740, 460)
 
 class _WordyTool(_LabelTool):
     key = "example_wordy"
-    actions = (ToolAction("journal", "Show the journal", "Reads.", reads_only=True),)
+    actions = (ToolAction("journal", "Show earlier changes", "Reads.", reads_only=True),)
     free_choice = "Type another value…"
     filters = (
         ToolFilter(
@@ -147,16 +146,12 @@ def test_every_tool_fits_with_large_text_on_the_new_page(
     """Missing albums' filters needed 949 of 798 pixels: no tool may push its page wider."""
 
     repairs = {
-        key: AudioRepairTool(
-            key,
-            TOOLS_BY_KEY[key].name,
+        "repair_files": RepairFilesTool(
             (Path("C:/Synthetic/track.flac"),),
             1,
             service_factory=lambda: object(),  # type: ignore[arg-type,return-value]
-            blocker=lambda: None,
+            blocker=lambda _fresh: None,
         )
-        for key in _SCOPED_AUDIO_TOOLS
-        if key in TOOLS_BY_KEY and key != "integrity"
     }
     wide = []
     for key, adapter in sorted({**ADAPTERS, **repairs}.items()):

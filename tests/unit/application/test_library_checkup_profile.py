@@ -14,6 +14,7 @@ from beatneat.application.settings_profile import (
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
+    V09100_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -35,7 +36,7 @@ def test_checkup_schedule_round_trips_and_v99_preserves_the_current_value(tmp_pa
     service = SettingsProfileService()
     service.export(settings, path)
     content = json.loads(path.read_text(encoding="utf-8"))
-    assert content["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
+    assert content["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v117"
     assert (
         service.preview_import(path, UserSettings()).settings.library_checkup_deep_schedule
         == "07:00"
@@ -61,6 +62,7 @@ def test_checkup_schedule_round_trips_and_v99_preserves_the_current_value(tmp_pa
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
+        | V09100_PROFILE_FIELDS
     ):
         del content["settings"][field]
     path.write_text(json.dumps(content), encoding="utf-8")

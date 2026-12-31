@@ -44,7 +44,7 @@ from beatneat.db.models import (
     InventoryRecordModel,
     ReviewDecisionModel,
 )
-from beatneat.db.repositories import InventoryRepository
+from beatneat.db.repositories import InventoryRepository, _reset_current_identification
 from beatneat.db.review_repository import (
     IdentificationReviewRepository,
     ReviewDecisionTarget,
@@ -400,6 +400,24 @@ def test_an_apply_undone_on_request_keeps_its_approval_used(tmp_path: Path) -> N
         )
         service.undo_review_apply(str(receipt["operation_id"]))
 
+        (row,) = service.list_review()["items"]
+        assert row["undone_at"]
+        page = service.review_queue_page(state="decide")
+        assert [item["undone_at"] for item in page["rows"]] == [row["undone_at"]]
+        assert not service.review_queue_page(state="applied")["rows"]
+        from beatneat.automation.browser_review.projection import QueueQuery
+
+        model = service.review_read_model()
+        query = QueueQuery.parse(
+            state="decide", facets=None, search=None, sort=None, descending=False
+        )
+        record_id = model.page(query, cursor=None).rows[0]["_record_id"]
+        old_skip = QueueQuery.parse(
+            state="skipped", facets=None, search=None, sort=None, descending=False
+        )
+        assert not model.page(old_skip, cursor=None, skipped=[record_id]).rows
+        assert service.approve_all()["approved"] == 0
+
         found = service.invoke(PREVIEW, {})
     finally:
         service.close()
@@ -488,6 +506,36 @@ def test_a_single_file_apply_put_back_by_recovery_after_its_projection(tmp_path:
         service.close()
 
 
+def test_an_approval_lost_before_0910_comes_back_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Up to 0.9.9 the put-back also cleared the song's research. Such a record is given back
+    with it."""
+
+    service, selections = _library(tmp_path, "older", 2)
+    try:
+        before = _states(service, selections)[0]
+        _failed_bulk_apply_as_in_0861(service, selections, monkeypatch, failing=1)
+        with service.session_factory.begin() as session:
+            record = session.scalar(
+                select(InventoryRecordModel).where(
+                    InventoryRecordModel.path == selections[0]["path"]
+                )
+            )
+            assert record is not None
+            _reset_current_identification(record, record.pipeline_updated_at)
+        preview = service.invoke(PREVIEW, {})
+        assert [item["path"] for item in preview["items"]] == [selections[0]["path"]]
+        service.invoke(EXECUTE, {"confirmation_id": preview["confirmation_id"]})
+        after = _states(service, selections)[0]
+    finally:
+        service.close()
+
+    kept = ("current_identification_run_id", "confidence_score", "review_state", "candidate_count")
+    assert after[1] == before[1] == "selected"
+    assert [dict(after[0])[name] for name in kept] == [dict(before[0])[name] for name in kept]
+
+
 def test_the_journal_keeps_each_record_s_before_and_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -510,7 +558,9 @@ def test_the_journal_keeps_each_record_s_before_and_after(
     assert set(started["before"]) == set(RESTORED_COLUMNS) == set(started["after"])
     assert started["before"]["review_state"] == "not_ready"
     assert started["after"]["review_state"] == "approved"
-    assert started["before"]["current_identification_run_id"] is None
+    # 0.9.10: a verified write keeps the song's research; only its approval was used up.
+    research = started["before"]["current_identification_run_id"]
+    assert research and research == started["after"]["current_identification_run_id"]
     assert started["evidence"]["kind"] == "failed_batch"
     assert started["candidate_status"] == {"before": "applied", "after": "selected"}
 

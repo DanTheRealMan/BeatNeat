@@ -939,7 +939,7 @@ def test_a_recycle_bin_move_whose_plex_rescan_is_verified_shows_no_banner(
         qtbot, monkeypatch, tmp_path, {"status": "completed", "verified": True}
     )
 
-    qtbot.waitUntil(lambda: "Recoverable Delete complete" in window.status_label.text())
+    qtbot.waitUntil(lambda: "Delete finished" in window.status_label.text())
     assert window.banners.banner(plex_sync.REMOVAL_RESCAN_BANNER_KEY) is None
     window.close()
 

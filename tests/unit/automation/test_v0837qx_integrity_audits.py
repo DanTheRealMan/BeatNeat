@@ -34,7 +34,13 @@ from beatneat.application.backup_comparison import (
 )
 from beatneat.application.genre_loss import COLLAPSED, REPLACED, judge, normalised_genres
 from beatneat.application.genre_repair import EarliestWrite, before_state_genres
-from beatneat.application.library_history import LibraryHistory, Removal, path_key
+from beatneat.application.library_history import (
+    KnownFile,
+    LibraryHistory,
+    Removal,
+    Write,
+    path_key,
+)
 from beatneat.application.library_manifest import ManifestEntry
 from beatneat.application.manifest_check import diff
 from beatneat.application.uat_seed import UatSeedResult, seed_synthetic_uat
@@ -241,6 +247,12 @@ def test_each_missing_file_gets_the_class_its_records_give(tmp_path: Path) -> No
     album = library / "Artist" / "Album"
     gone_moved = str(album / "02 Title.mp3")
     history.moves[path_key(gone_moved)] = path_key(str(moved))
+    history.current[path_key(str(kept))] = 1
+    history.record_path[1] = str(kept)
+    history.discovered[1] = datetime(2026, 1, 1, tzinfo=UTC)
+    history.known[path_key(str(kept))] = KnownFile(
+        10, modified_time_ns=1, read="2026-10-01 00:00:00.000000"
+    )
     duplicate = str(album / "01 Title.mp3")
     history.removals[path_key(duplicate)] = [
         _removal(duplicate, reason="duplicate", kept_path=str(kept), detail="same_recording")
@@ -285,9 +297,11 @@ def test_a_changed_file_is_written_by_the_app_or_unexpected(tmp_path: Path) -> N
     changed = classify_changed(0, path, later, mirror, "m", history)
     assert not isinstance(changed, str) and changed.klass == "unexpected"
     history.discovered[7] = datetime(2026, 12, 1, tzinfo=UTC)
+    history.known[path_key(path)] = KnownFile(120)
     before = classify_changed(0, path, later, mirror, "m", history)
     assert not isinstance(before, str) and before.klass == "before_first_scan"
     history.written.add(path_key(path))
+    history.writes = lambda _trail: [Write("2026-11-01", "metadata", 1, 100, None, 120, None, None)]
     assert classify_changed(0, path, later, mirror, "m", history) == "written_by_app"
 
 
@@ -434,6 +448,77 @@ def test_a_stopped_comparison_goes_on_where_it_stopped(
     assert first <= 4
 
 
+@pytest.mark.parametrize("change", ["backup", "library"])
+def test_a_continued_comparison_starts_over_when_its_files_changed(
+    mp3_library: tuple[UatSeedResult, AutomationService, Path], change: str
+) -> None:
+    """0.9.10: a file that came or went moves the place it stopped at: nothing is skipped."""
+
+    seeded, service, mirror = mp3_library
+    tracks = [_track(seeded, service, f"0{index} Track.mp3") for index in range(4)]
+    copies = [_mirror_of(seeded, mirror, path) for path in tracks]
+    tracks[1].unlink()
+    service.update_settings({"backup_compare_mirror_roots": [f"{seeded.media_directory}={mirror}"]})
+    compared: list[str] = []
+
+    def progress(_done: int, _total: int, text: str) -> None:
+        if text.startswith("Comparing with"):
+            compared.append(text)
+
+    stopped = service.backup_compare_audit(
+        fresh=True, is_cancelled=lambda: bool(compared), progress=progress
+    )
+    assert stopped["status"] == "stopped" and stopped["next_offset"] == 1
+    if change == "backup":
+        copies[0].unlink()  # every later file moves one place up
+    else:
+        tracks[0].unlink()  # a file that was compared already is missing now
+    finished = service.backup_compare_audit()
+    missing = {Path(row["library_path"]).name for row in finished["rows"]}
+    assert missing == {"01 Track.mp3"} | ({"00 Track.mp3"} if change == "library" else set())
+    assert finished["listed"] == (3 if change == "backup" else 4)
+
+
+def test_only_the_restored_files_are_compared_again(
+    mp3_library: tuple[UatSeedResult, AutomationService, Path],
+) -> None:
+    """0.9.10: after a restore and after its Undo only their files are read, with the same
+    answer as a whole comparison."""
+
+    from beatneat.automation.integrity_operations import IntegrityOperations
+
+    seeded, service, mirror = mp3_library
+    deleted = _track(seeded, service, "04 Deleted.mp3")
+    lost = _track(seeded, service, "03 Lost.mp3")
+    for path in (deleted, lost):
+        _mirror_of(seeded, mirror, path)
+    lost.unlink()
+    preview = service.preview_library_delete([deleted])
+    service.execute_library_delete([deleted], confirmation_id=str(preview["confirmation_id"]))
+    service.update_settings({"backup_compare_mirror_roots": [f"{seeded.media_directory}={mirror}"]})
+    found = service.backup_compare_audit(fresh=True)["rows"]
+    assert len(found) == 2
+    again = IntegrityOperations(service)
+
+    def without_source(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{key: row.get(key) for key in row if key != "source"} for row in rows]
+
+    # Nothing changed: the same findings, word for word.
+    assert without_source(again.backup_compare_again(found)) == without_source(found)
+
+    shutil.copyfile(seeded.source_path, deleted)
+    assert [Path(row["library_path"]) for row in again.backup_compare_again(found)] == [lost]
+    shutil.copyfile(seeded.source_path, lost)
+    assert again.backup_compare_again(found) == []
+    lost.write_bytes(b"")
+    (emptied,) = again.backup_compare_again(found)
+    assert emptied["kind"] == "zero_length" and emptied["class"] == "unexpected"
+    # Without its Library folder nothing is called missing.
+    seeded.media_directory.rename(seeded.media_directory.with_name("away"))
+    with pytest.raises(OSError, match="does not answer"):
+        again.backup_compare_again(found)
+
+
 def test_the_comparison_needs_a_mirror(
     mp3_library: tuple[UatSeedResult, AutomationService, Path],
 ) -> None:
@@ -468,6 +553,7 @@ def test_the_check_reports_emptied_missing_and_changed_files(tmp_path: Path) -> 
     removed = str(tmp_path / "Music" / "A" / "04 Removed.mp3")
     history.removals[path_key(removed)] = [_removal(removed)]
     history.written.add(path_key(str(tmp_path / "Music" / "A" / "05 Written.mp3")))
+    history.writes = lambda _trail: [Write("2026-11-01", "metadata", 1, 10, None, 12, None, None)]
     findings, counts = diff(previous, current, history)
     kinds = {Path(item["path"]).name: item["kind"] for item in findings}
     assert kinds == {
@@ -613,7 +699,7 @@ def test_a_v81_profile_predates_the_integrity_settings(tmp_path: Path) -> None:
     from beatneat.config import UserSettings
 
     fields = settings_profile.V0837QX_PROFILE_FIELDS
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v117"
     # One v82 for the 0.8.37 parts: a v81 profile names none of their settings.
     assert fields <= settings_profile.V0837_PROFILE_FIELDS
     assert set(settings_profile._V81_PORTABLE_FIELDS) == set(
@@ -671,6 +757,7 @@ def test_a_v81_profile_predates_the_integrity_settings(tmp_path: Path) -> None:
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
         | settings_profile.V0990_PROFILE_FIELDS
+        | settings_profile.V09100_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3
@@ -700,6 +787,9 @@ def test_the_check_time_is_a_24_hour_time(value: str) -> None:
 
     with pytest.raises(ValueError):
         UserSettings(library_manifest_check_time=value)
+
+
+_RESTORED = {"operation_id": "e" * 32, "path": "M:\\Music\\Artist\\Album\\02 Title.mp3"}
 
 
 class _FakeService:
@@ -737,17 +827,20 @@ class _FakeService:
             ],
         }
 
-    def preview_recovery_restore(self, *, operation_ids: list[str]) -> dict[str, Any]:
+    def preview_recovery_restore(
+        self, *, operation_ids: list[str], retry_refused: bool = False
+    ) -> dict[str, Any]:
+        assert retry_refused  # a restore that failed once may be tried again at once
         self.calls.append({"preview": operation_ids})
         return {
             "confirmation_id": "f" * 64,
-            "restorable": [{"path": "M:\\Music\\Artist\\Album\\02 Title.mp3"}],
+            "restorable": [_RESTORED],
             "refused": [],
         }
 
     def execute_recovery_restore(self, **values: Any) -> dict[str, Any]:
         self.calls.append({"execute": values})
-        return {"restored": [{"path": "M:\\Music\\Artist\\Album\\02 Title.mp3"}], "failed": []}
+        return {"restored": [_RESTORED], "failed": []}
 
 
 def test_the_desktop_adapter_lists_restorable_rows_and_restores_through_recovery() -> None:
@@ -758,15 +851,27 @@ def test_the_desktop_adapter_lists_restorable_rows_and_restores_through_recovery
     outcome = tool.audit(
         service, lambda *_args: None, lambda: False, query={"manifest_check": True}
     )
-    assert [row.cells[1] for row in outcome.rows] == ["Unexpected", "Removed by the app"]
+    assert [row.payload["class"] for row in outcome.rows] == ["unexpected", "removed_by_app"]
+    assert [row.cells[3] for row in outcome.rows] == [
+        "No copy found",
+        "Yes, from the recovery folder",
+    ]
+    # Only what nothing explains counts as missing.
+    assert outcome.found == 1 and outcome.counts["removed_by_app"] == 1
     empty, removed = outcome.rows
     assert not empty.selectable and removed.selectable and removed.needs_choice
     assert service.calls[0]["fresh"] is True and service.calls[0]["manifest_check"] is True
+    assert service.calls[1] == {"preview": ["e" * 32]}
     continued = tool.audit(service, lambda *_args: None, lambda: False, offset=4)
-    assert [row.payload["index"] for row in continued.rows] == [5]
-    assert service.calls[-1]["fresh"] is False
+    # A continued comparison returns everything it found, and the page replaces its list.
+    assert tool.continue_replaces and [row.payload["index"] for row in continued.rows] == [3, 5]
+    assert len(service.calls) == 4
+    assert service.calls[2]["fresh"] is False and service.calls[2]["manifest_check"] is False
+    assert service.calls[3] == {"preview": ["e" * 32]}
     preview = tool.preview(service, [removed])
+    assert len(service.calls) == 5 and service.calls[-1] == {"preview": ["e" * 32]}
     assert preview.spec is not None and preview.count == 1
     applied = tool.apply(service, preview, lambda *_args: None)
     assert applied.count == 1 and applied.undo_operation_id is None
+    assert applied.written == (removed.key,)
     assert service.calls[-1]["execute"]["operation_ids"] == ["e" * 32]

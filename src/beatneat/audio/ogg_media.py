@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import shutil
 import struct
 import zlib
@@ -69,6 +70,10 @@ _BITSWAP = bytes(sum(((value >> bit) & 1) << (7 - bit) for bit in range(8)) for 
 _FLAG_CONTINUED = 0x01
 _FLAG_FIRST = 0x02
 _FLAG_LAST = 0x04
+
+
+# The first streams of a file that are looked at for its audio codec (a picture track can be ahead).
+_FIRST_PAGES = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,6 +303,24 @@ def replace_ogg_artwork_in_staged_copy(
             f"The staged {codec.label} artwork copy could not be verified safely."
         ) from exc
     return staged
+
+
+def ogg_codec_is_lossless(path: str | PathLike[str]) -> bool | None:
+    """Whether an Ogg file holds FLAC, by the first packet of its audio stream. None: it names no
+    codec that is known here."""
+
+    with Path(path).open("rb") as stream:
+        size, position = os.fstat(stream.fileno()).st_size, 0
+        for _number in range(_FIRST_PAGES):
+            page = read_page(stream, position, size)
+            if page is None or not page.flags & _FLAG_FIRST:
+                break
+            if page.body.startswith(b"\x7fFLAC"):
+                return True
+            if page.body.startswith((b"\x01vorbis", b"OpusHead", b"Speex   ")):
+                return False
+            position += page.size
+    return None
 
 
 def require_ogg_writable(path: Path, *, codec: _OggCodec = _VORBIS) -> None:

@@ -53,8 +53,10 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
+from uuid import uuid4
 
 from beatneat.application.album_artwork_cohort import AlbumArtworkCohort
 from beatneat.application.album_index import AlbumTrack, album_tracks, read_album_index
@@ -64,7 +66,6 @@ from beatneat.application.backup_policy import backup_confirmation
 from beatneat.application.cover_fact_reader import read_front_picture
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.mixed_covers import (
-    MAX_ALBUMS,
     AlbumCoverPlan,
     MixedCoverRules,
     plan_mixed_covers,
@@ -83,9 +84,8 @@ if TYPE_CHECKING:
 PLAN: Final = "library.albums.mixed_covers.plan"
 PREVIEW: Final = "library.albums.mixed_covers.preview"
 EXECUTE: Final = "library.albums.mixed_covers.execute"
-MAX_KEYS: Final = MAX_ALBUMS
 MAX_PAGE: Final = 500
-MAX_PREVIEW_TRACKS: Final = 5_000
+COVER_WRITE_SIZE: Final = 500
 PREVIEW_SECONDS: Final = 15 * 60
 MAX_HELD_PREVIEWS: Final = 16
 PLAN_STATUSES: Final = ("all", "offered", "needs_choice", "skipped")
@@ -222,13 +222,13 @@ def _identity(path: str) -> tuple[int, int] | None:
 def _keys_argument(keys: object, *, required: bool) -> list[str] | None:
     if keys is None:
         if required:
-            raise ValueError("Select between 1 and 500 albums from the album list.")
+            raise ValueError("Choose at least one album.")
         return None
     if isinstance(keys, str) or not isinstance(keys, Sequence):
         raise ValueError("keys is a list of album keys.")
     values = [str(key) for key in keys if isinstance(key, str) and key]
-    if len(values) != len(keys) or not 1 <= len(values) <= MAX_KEYS:
-        raise ValueError(f"Choose 1 to {MAX_KEYS} albums.")
+    if len(values) != len(keys) or not values:
+        raise ValueError("Choose at least one album.")
     return list(dict.fromkeys(values))
 
 
@@ -253,8 +253,6 @@ def _choices_argument(choices: object, keys: Sequence[str] | None = None) -> dic
                 "choices maps album keys to the SHA-256 (64 hex digits) of a tied picture."
             )
         found[key] = digest
-    if len(found) > MAX_KEYS:
-        raise ValueError(f"choices names at most {MAX_KEYS} albums.")
     if keys is not None:
         outside = sorted(set(found) - set(keys))
         if outside:
@@ -401,12 +399,6 @@ class MixedCoversOperations:
         rules = self._rules()
         factory = service.session_factory
         plan = plan_mixed_covers(factory, rules, wanted, choices=picked)
-        offered = [album for album in plan.albums if album.offered]
-        if sum(len(album.odd) for album in offered) > MAX_PREVIEW_TRACKS:
-            raise ValueError(
-                f"These albums offer more than {MAX_PREVIEW_TRACKS:,} tracks; preview fewer "
-                "albums at a time."
-            )
         index = read_album_index(factory)
         all_records = [
             record
@@ -692,6 +684,7 @@ class MixedCoversOperations:
         written_paths: list[Path] = []
         failed_paths: list[str] = []
         stopped = False
+        selection_id = uuid4().hex
         for album in albums:
             if is_cancelled is not None and is_cancelled():
                 stopped = True
@@ -699,7 +692,9 @@ class MixedCoversOperations:
             targets = [track for track in album.tracks if track.record_id in chosen]
             if progress is not None:
                 progress(done, total, f"Writing the cover of {album.title or 'an album'}…")
-            outcome = self._write_album(album, targets, settings, held.backup_retained)
+            outcome = self._write_album(
+                album, targets, settings, held.backup_retained, selection_id
+            )
             outcomes.append(outcome)
             receipts.extend(outcome.pop("_receipts"))
             written_paths.extend(Path(path) for path in outcome["written_paths"])
@@ -738,7 +733,12 @@ class MixedCoversOperations:
         return result
 
     def _write_album(
-        self, album: _HeldAlbum, targets: Sequence[_HeldTrack], settings: Any, backup_retained: bool
+        self,
+        album: _HeldAlbum,
+        targets: Sequence[_HeldTrack],
+        settings: Any,
+        backup_retained: bool,
+        selection_id: str | None = None,
     ) -> dict[str, Any]:
         """One album: re-check its main cover's file and its tracks, then write the cover by the
         existing artwork transaction, one plan per container."""
@@ -788,11 +788,14 @@ class MixedCoversOperations:
         for track in targets:
             media = media_format_for_path(track.path)
             groups.setdefault("" if media is None else media.key, []).append(track)
-        for group in groups.values():
+        for group in (
+            part for tracks in groups.values() for part in batched(tracks, COVER_WRITE_SIZE)
+        ):
             try:
                 plan = self._artwork_plan(album, group, data, str(picture.mime_type), settings)
                 written = self._service._execute_confirmed_artwork_plan(
-                    replace(plan, backup_retained=backup_retained), synchronize_plex=False
+                    replace(plan, backup_retained=backup_retained, selection_id=selection_id),
+                    synchronize_plex=False,
                 )
             except (ArtworkMutationError, OSError, ValueError) as error:
                 outcome["failed_paths"].extend(track.path for track in group)
@@ -880,6 +883,12 @@ class MixedCoversOperations:
             ),
         )
         identities = tuple(capture_source_identity(path) for path in paths)
+        if any(
+            (source_identity.size_bytes, source_identity.modified_time_ns)
+            != (track.size_bytes, track.modified_time_ns)
+            for source_identity, track in zip(identities, targets, strict=True)
+        ):
+            raise ValueError("A song changed since the preview. Check the album again.")
         width, height = image_size(artwork.data) or (album.width, album.height)
         plan_document = {
             "operation": EXECUTE,
@@ -920,7 +929,6 @@ class MixedCoversOperations:
 
 __all__ = [
     "EXECUTE",
-    "MAX_KEYS",
     "PLAN",
     "PREVIEW",
     "PREVIEW_SKIPS",

@@ -65,7 +65,7 @@ def test_approved_sorts_use_their_own_ids_and_bind_the_confirmation_and_undo(tmp
         assert source.read_bytes() == before
 
 
-def test_database_history_only_is_explicit_and_never_silently_overridden(tmp_path, monkeypatch):
+def test_database_history_only_is_explicit_and_still_has_an_undo(tmp_path, monkeypatch):
     seeded = seed_sorts(tmp_path, monkeypatch)
     with closing(AutomationService.open(seeded.app_paths)) as service:
         service.update_settings(
@@ -74,10 +74,13 @@ def test_database_history_only_is_explicit_and_never_silently_overridden(tmp_pat
         service.approve(seeded.source_path, seeded.candidate_id)
         preview = _preview(service, seeded)
         assert preview["backup_retained"] is False
-        assert "be undone" in preview["backup_note"] and "Backups" in preview["backup_note"]
+        assert preview["backup_note"] == "Undo is possible. BeatNeat keeps the old tags."
+        original = seeded.source_path.read_bytes()
         result = _confirm(service, seeded, preview)
         assert result["backup_retained"] is False
         _assert_sorts(Path(result["target_path"]))
+        service.undo_review_apply(result["operation_id"])
+        assert seeded.source_path.read_bytes() == original
 
 
 def test_existing_sorts_are_left_alone(tmp_path, monkeypatch):

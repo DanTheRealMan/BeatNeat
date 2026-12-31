@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
@@ -29,7 +29,9 @@ from beatneat.db.recovery_resolution_fields import MARKED_RESOLVED, SUPERSEDED
 from beatneat.domain.playlist_files import PlaylistEntryChange
 
 if TYPE_CHECKING:
+    from beatneat.application.playlist_file_transactions import WithJournal
     from beatneat.application.playlist_file_updates import PlaylistEdit
+    from beatneat.application.playlists_left import PlaylistLeft
 
 FilenameRenameKind = Literal["filename_apply", "filename_undo"]
 FilenameRenameEventType = Literal[
@@ -45,6 +47,8 @@ type PlaylistCheckpoint = Literal["PREPARED", "READY"]
 CHECKPOINT_LIMIT: Final = 262_144
 # 0.8.67: the Applies a rename finished, in its receipt (automation/move_after_tags).
 FOLLOWS_APPLY: Final = "follows_apply"
+# What a recovery, or a finished Undo (0.9.10), has to say about one Rename.
+REPORT: Final = -2
 # From here down: what was decided about a Rename that stopped for good (0181).
 FIRST_DECISION: Final = -4
 
@@ -146,6 +150,16 @@ class FilenameRenameEventStore:
             payload_document=document,
             occurred_at=datetime.now(UTC),
         )
+        if model.event_index == 1:
+            from beatneat.db.full_auto_runs import link_intent
+
+            link_intent(session, operation_id, transaction_kind, model.occurred_at)
+        if event_type == "COMMITTED":
+            from beatneat.db.full_auto_runs import project_move
+
+            project_move(
+                session, parent_operation_id or operation_id, undo=parent_operation_id is not None
+            )
         session.add(model)
         session.flush()
         return _event(model)
@@ -241,17 +255,29 @@ class FilenameRenameEventStore:
         )
 
     def shared_playlist_lines(
-        self, operation_id: str, edit: PlaylistEdit
+        self,
+        operation_id: str,
+        edit: PlaylistEdit,
+        *,
+        newest: bool = False,
+        keep: WithJournal | None = None,
     ) -> tuple[PlaylistEntryChange, ...]:
         """0.9.8: the lines the other albums of the same whole-library Rename (the same sealed
         preview) have in a playlist ``operation_id`` shares with them: the entries of each
         other finished album whose edit names the same playlist as the same preview read it
-        (``edit.shared_base``)."""
+        (``edit.shared_base``). 0.9.10: ``newest`` only raises, while the playlist is as a newer
+        change of BeatNeat left it."""
 
         from beatneat.application.playlist_file_updates import PlaylistEdit
         from beatneat.db.inventory_scope import normalize_path
+        from beatneat.db.newer_playlist_changes import require_newest_playlist_change
 
-        if edit.shared_base is None:
+        if (newest or keep) and (events := self.load_transaction(operation_id)):
+            if keep is not None:
+                keep(self._session_factory, events[-1].occurred_at)
+                return ()
+            require_newest_playlist_change(self._session_factory, edit, events[-1].occurred_at)
+        if newest or edit.shared_base is None:
             return ()
         _validate_operation_id(operation_id)
         size, sha256 = edit.shared_base
@@ -491,6 +517,21 @@ class FilenameRenameEventStore:
             session.add(row)
             session.flush()
 
+    def record_playlists_left(
+        self, event: FilenameRenameEvent, left: Iterable[PlaylistLeft], *, session: Session
+    ) -> None:
+        """0.9.10: the playlists that the Undo ``event`` leaves as they are, with its end."""
+
+        self.record_recovery(event, REPORT, [{**each.record()} for each in left], session=session)
+
+    def playlists_left(self, operation_id: str) -> tuple[PlaylistLeft, ...]:
+        """0.9.10: those of one finished Undo."""
+
+        from beatneat.application.playlists_left import playlists_left_from
+
+        report = self.recovery_evidence(operation_id).get(REPORT, [])
+        return playlists_left_from([each for each in report if set(each) == {"path", "code"}])
+
     def recovery_evidence(self, operation_id: str) -> dict[int, list[dict[str, object]]]:
         _validate_operation_id(operation_id)
         model = FilenameRecoveryEventModel
@@ -568,7 +609,7 @@ def validate_filename_playlist_evidence(
     undo = kind == "filename_undo"
     if phase == "PREPARED":
         playlist_swaps_from_evidence(
-            plan.playlist_edits, evidence, undo=undo, operation_id=operation_id
+            plan.playlist_edits, evidence, undo=undo, operation_id=operation_id, own_lines=True
         )
         return
     destinations = evidence.get("destinations")

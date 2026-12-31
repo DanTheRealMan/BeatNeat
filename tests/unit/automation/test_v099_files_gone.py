@@ -12,7 +12,7 @@ import errno
 import os
 import shutil
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,15 +20,25 @@ from typing import Any
 import pytest
 from sqlalchemy import select, update
 
-from beatneat.application.cover_facts import cover_facts_coverage, library_scope
+from beatneat.application.cover_facts import (
+    cover_facts_coverage,
+    left_out_of_library,
+    library_scope,
+)
 from beatneat.application.credits_audit import WriteJournal, credit_files
+from beatneat.application.duplicate_service import DuplicateAnalysisService
+from beatneat.application.missing_albums import artist_left_out
 from beatneat.application.release_id_audit import written_files
+from beatneat.application.repair_candidates import count_out_of_reach, repair_candidates
 from beatneat.application.research_outcomes import read_filtered_scope
 from beatneat.application.scan_service import ScanService
 from beatneat.application.tool_states import read_tool_states
+from beatneat.application.unchecked_files import read_unchecked_counts, unchecked_by_tool
 from beatneat.audio.media import inspect_media
 from beatneat.audio.synthetic_media import mp4_aac_bytes
+from beatneat.automation.integrity_check_results import integrity_coverage
 from beatneat.automation.musicbrainz_recheck_runs import MusicBrainzRecheckRuns
+from beatneat.automation.plex_sync_coverage import folders_left_out
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
 from beatneat.db import repositories
@@ -41,8 +51,10 @@ from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.identification import CandidateProposal
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import OperationScope, ScanRoot
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
 _RECORD = InventoryRecordModel
+_ARTIST = "Tide Pool"
 _REMOVED = "Moved to the recovery folder from duplicate evidence."
 
 
@@ -392,6 +404,120 @@ def _by_musicbrainz_check(unread: str) -> Callable[[_Library], tuple[int, int]]:
     return count
 
 
+def _by_the_sound(away: Callable[[_Library], int]) -> Callable[[_Library], tuple[int, int]]:
+    """The pages for the sound name no deleted file, so there is one number to compare."""
+
+    return lambda library: (library.count().gone, away(library))
+
+
+def _to_repair(library: _Library) -> int:
+    kinds = ("mp4_container",)
+    return count_out_of_reach(library.service.session_factory, kinds, flagged=False)
+
+
+def _by_measuring(tool: str) -> Callable[[_Library], tuple[int, int]]:
+    """0.9.10: what a measurement of the whole Library would leave out."""
+
+    def count(library: _Library) -> tuple[int, int]:
+        scope: dict[str, Any] = {"scope": {"library": True}}
+        if tool == "leveling":
+            scope = {"request": scope}
+        found = library.service.invoke(f"library.{tool}.plan", scope)
+        return found["gone_count"], found["out_of_reach_count"]
+
+    return count
+
+
+def _by_the_moods(library: _Library) -> int:
+    """The saved readings of the whole Library say which songs have none."""
+
+    found = library.service.invoke("library.mood.readings", {})["left_open"]["unread"]
+    return int(found.get("unavailable", 0))
+
+
+def _numbers(answer: Mapping[str, Any]) -> tuple[int, int]:
+    return answer["gone_count"], answer["out_of_reach_count"]
+
+
+def _by_genres(order: bool) -> Callable[[_Library], tuple[int, int]]:
+    """0.9.10: both checks of the genres, and the count that their page shows before one."""
+
+    def count(library: _Library) -> tuple[int, int]:
+        library.service.update_settings({"genre_hierarchy": "prefer_specific"})
+        before = _numbers(library.service.invoke("library.genres.read", {"count_only": True}))
+        plan = library.service.invoke("library.genres.repair.plan", {"compare_hierarchy": order})
+        assert _numbers(plan["stats"]) == before
+        return before
+
+    return count
+
+
+def _by_artist_names(library: _Library) -> tuple[int, int]:
+    found = library.service.invoke("library.artist_names.audit", {"refresh": True})
+    return _numbers(found["sources"])
+
+
+def _by_missing_albums(library: _Library) -> tuple[int, int]:
+    """0.9.10: the files of one artist; here every song is theirs."""
+
+    return _numbers(artist_left_out(library.service.session_factory, _ARTIST).document())
+
+
+def _by_plex_folders(library: _Library) -> tuple[int, int]:
+    """0.9.10: what a comparison of the saved folders with Plex names, file by file."""
+
+    with library.service.session_factory() as session:
+        found = folders_left_out(session, library.roots)
+    return len(found["not_found"]), len(found["not_reached"])
+
+
+def _by_playlist_tags(library: _Library) -> tuple[int, int]:
+    """What reading the tags for the playlists says it left out."""
+
+    with library.service.session_factory() as session:
+        found = left_out_of_library(session)
+    return found.gone, found.unread
+
+
+def _by_the_trims(library: _Library) -> tuple[int, int]:
+    return _numbers(library.service.invoke("audio.trim.findings"))
+
+
+def _by_conversion(library: _Library) -> tuple[int, int]:
+    """0.9.10: what the page of Format conversion says under its choice of files."""
+
+    whole = {"request": {"scope": {"library": True}, "location": "beside"}}
+    return _numbers(library.service.invoke("library.convert_formats.plan", whole))
+
+
+def _by_look_alikes(library: _Library) -> tuple[int, int]:
+    """0.9.10: what the page says before a check and after it, and the program's answer."""
+
+    service = DuplicateAnalysisService(library.service.session_factory)
+    before, after = service.fingerprint_coverage(), service.list_look_alikes().coverage
+    found = library.service.invoke("duplicates.groups.list")
+    assert before == after
+    assert _numbers(found) == (after.gone, after.gaps.get("unreachable", 0))
+    return _numbers(found)
+
+
+def _by_changed_files(library: _Library) -> tuple[int, int]:
+    """0.9.10: what the page says before a check, and the check's own answer. Together the saved
+    folders say what the whole Library does."""
+
+    def told(folder: Path | None = None) -> tuple[int, int]:
+        scope = {"folder": folder and str(folder)}
+        before = library.service.invoke("library.changed_files.preview", scope)
+        after = library.service.invoke("library.changed_files.run", scope)
+        assert _numbers(before) == _numbers(after)
+        return _numbers(after)
+
+    here, there = map(told, library.roots)
+    everywhere = told()
+    assert everywhere == (here[0] + there[0], here[1] + there[1])
+    return everywhere
+
+
 _COUNTERS: dict[str, Callable[[_Library], tuple[int, int]]] = {
     "the rule": lambda library: (library.count().gone, library.count().unread),
     "the rule, row by row": _by_the_rows,
@@ -403,7 +529,78 @@ _COUNTERS: dict[str, Callable[[_Library], tuple[int, int]]] = {
     "Credits and Comments": _by_written_files(credit_files),
     "Release IDs": _by_written_files(written_files),
     "Wrong file endings": _by_file_endings,
+    "Integrity check": _by_the_sound(
+        lambda library: integrity_coverage(library.service.session_factory).away
+    ),
+    "Repair files": _by_the_sound(_to_repair),
+    "Audio leveling": _by_measuring("leveling"),
+    "BPM and key": _by_measuring("tempo_key.batch"),
+    "Mood": _by_measuring("mood.batch"),
+    "Mood, the saved readings": _by_the_sound(_by_the_moods),
+    "Genres": _by_genres(order=False),
+    "Genres, their order": _by_genres(order=True),
+    "Artist names": _by_artist_names,
+    "Missing albums": _by_missing_albums,
+    "Sync to Plex": _by_plex_folders,
+    "Trim song starts and ends": _by_the_trims,
+    "Plex playlists, the songs' tags": _by_playlist_tags,
+    "Format conversion": _by_conversion,
+    "Fingerprint look-alikes": _by_look_alikes,
+    "Files that changed by themselves": _by_changed_files,
 }
+
+
+# 0.9.10: which counters are whose, for every tool of the catalog that checks what the Library
+# knows about its songs.
+_COUNTERS_OF: dict[str, tuple[str, ...]] = {
+    "plex_sync": ("Sync to Plex",),
+    "plex_playlists": ("Plex playlists, the songs' tags",),
+    "artist_names": ("Artist names",),
+    "release_ids": ("Release IDs",),
+    "credits": ("Credits and Comments",),
+    "comment_frames": ("Credits and Comments",),
+    "genres": ("Genres", "Genres, their order"),
+    "research": ("Research",),
+    "missing_albums": ("Missing albums",),
+    "musicbrainz_recheck": ("MusicBrainz check", "MusicBrainz check, due"),
+    "cover_facts": ("Read cover facts",),
+    "integrity": ("Integrity check",),
+    "decode_verify": ("Full decode check",),
+    "audio_leveling": ("Audio leveling",),
+    "audio_trim": ("Trim song starts and ends",),
+    "tempo_key": ("BPM and key",),
+    "mood": ("Mood", "Mood, the saved readings"),
+    "repair_files": ("Repair files",),
+    "content_mismatch": ("Wrong file endings",),
+    "lossless": ("Format conversion",),
+    "look_alikes": ("Fingerprint look-alikes",),
+    "changed_files": ("Files that changed by themselves",),
+}
+# Every other tool, and why no such number belongs to it. A new tool goes here only with a reason
+# that a person could read; "it was forgotten" is none.
+_NO_COUNTER: dict[str, str] = {
+    "plex_artists": "Checks Plex's list; a track that the Library can't tell about is named there.",
+    "album_duplicates": "Checks Plex's list; a track without known tags is named there.",
+    "plex_playlist_repeats": "Reads the playlists of Plex, no song of the Library.",
+    "plex_sidecars": "Works on one song that somebody chose, and says when it is not there.",
+    "media_servers": "Tells other programs to look again; it checks no song.",
+    "rolled_back_approvals": "Goes through old approvals and names each file it can't look at.",
+    "folder_art": "Reads the folders themselves and names each one it can't open.",
+    "cover_only": "Works on songs that somebody chose, and names each one it can't open.",
+    "backup_compare": "Reads the folders of the copy and of the Library, and names each away.",
+}
+
+
+def test_every_tool_names_what_is_out_of_reach_or_has_a_reason_not_to() -> None:
+    """0.9.10: the next tool can't miss the rule. It counts like the others (a counter above), or
+    its reason is written down here."""
+
+    counted, excused = set(_COUNTERS_OF), set(_NO_COUNTER)
+    assert not counted & excused
+    assert counted | excused == set(TOOLS_BY_KEY), "a tool without a counter and without a reason"
+    named = {name for names in _COUNTERS_OF.values() for name in names}
+    assert named == {name for name in _COUNTERS if not name.startswith("the rule")}
+    assert all(len(reason) > 20 for reason in _NO_COUNTER.values())
 
 
 def _deleted(library: _Library, _tmp_path: Path) -> None:
@@ -468,9 +665,34 @@ def test_every_check_counts_a_missing_file_alike(
         for album in ("Low Tide", "High Tide"):
             for name in ("one", "two"):
                 _match(library, library.song(root, album, name))
+                library.write(library.song(root, album, name), artist=_ARTIST)
     happens(library, tmp_path)
     found = {name: count(library) for name, count in _COUNTERS.items()}
     assert found == dict.fromkeys(_COUNTERS, expected)
+
+
+def test_the_checks_of_the_sound_also_take_what_the_scan_could_not_read(library: _Library) -> None:
+    """These are often the damaged files. For them only a file out of reach is not checked without
+    a look at it, in the pages, the Tools list and the Library check-up alike."""
+
+    failed, away = library.song(library.here), library.song(library.there)
+    library.write(failed, status="error", error_message="Synthetic.")
+    library.write(away, status="unavailable", error_message=UNREACHABLE_AT_SCAN_REASON)
+    factory = library.service.session_factory
+    assert library.count() == LeftOutFiles(unreachable=1, scan_failed=1)
+
+    def unchecked(tool: str) -> tuple[int, int]:
+        with factory() as session:
+            return unchecked_by_tool(read_unchecked_counts(session))[tool]
+
+    for tool in ("integrity", "repair_files"):
+        assert unchecked(tool) == (1, 7)
+    assert unchecked("genres")[0] == 2
+    assert (integrity_coverage(factory).never_checked, integrity_coverage(factory).away) == (7, 1)
+    library.service.recheck_outdated_integrity(which="never_checked")
+    for tool in ("integrity", "repair_files"):
+        assert unchecked(tool) == (1, 0)
+    assert failed in repair_candidates(factory, ("mp4_container",), flagged=False)
 
 
 def test_a_state_no_version_writes_any_more_proves_nothing(library: _Library) -> None:

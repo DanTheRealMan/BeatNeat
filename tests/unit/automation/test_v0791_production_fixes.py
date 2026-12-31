@@ -76,6 +76,7 @@ from beatneat.automation.service import (
 )
 from beatneat.automation.tranche_operations import _FULL_AUTO_DETAIL, TrancheOperations
 from beatneat.db.models import InventoryRecordModel
+from beatneat.db.repositories import normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.curation_rules_0791 import split_accompaniment
 
@@ -341,9 +342,9 @@ def test_the_album_spelling_at_write_time(service: AutomationService) -> None:
             session.add(
                 InventoryRecordModel(
                     path=str(Path(record.path).with_name(f"velvet-{index}.mp3")),
-                    normalized_path=str(Path(record.path).with_name(f"velvet-{index}.mp3"))
-                    .casefold()
-                    .replace("\\", "/"),
+                    normalized_path=normalize_path(
+                        Path(record.path).with_name(f"velvet-{index}.mp3")
+                    ),
                     filename=f"velvet-{index}.mp3",
                     size_bytes=1,
                     modified_time_ns=1,
@@ -396,7 +397,7 @@ def test_the_approval_records_the_librarys_album_spelling_and_apply_writes_it(
                 session.add(
                     InventoryRecordModel(
                         path=str(peer),
-                        normalized_path=str(peer).casefold().replace("\\", "/"),
+                        normalized_path=normalize_path(peer),
                         filename=peer.name,
                         size_bytes=1,
                         modified_time_ns=1,

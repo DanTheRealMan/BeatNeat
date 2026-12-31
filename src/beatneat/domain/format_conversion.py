@@ -3,9 +3,49 @@
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final, Literal
+from typing import Any, Final, Literal
+
+DAMAGED_SONG = "This file is damaged. Try Repair files first."
+CONVERSION_IO_ERROR = (
+    "BeatNeat could not read or write the file. Check the folder permissions and free space."
+)
+
+
+_QUOTED = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+# What Python writes for an error of the system, as a part of a longer text.
+_SYSTEM_ERROR: Final = re.compile(
+    r"\[(?:WinError|Errno) -?\d+\] ."
+    rf"""(?:[^'":]*: {_QUOTED}(?: -> {_QUOTED})?|[^'"]*?(?= [A-Z]|$))"""
+)
+
+
+def left_as_changed(answer: Mapping[str, Any]) -> bool:
+    """0.9.10: whether an Undo ended a stopped write without the original at its place: another
+    program had saved or replaced the song meanwhile, so that file stays."""
+
+    outcome = answer.get("outcome")
+    return (
+        answer.get("state") == "FAILED"
+        and isinstance(outcome, Mapping)
+        and outcome.get("settlement") == "changed"
+    )
+
+
+def conversion_error(error: BaseException | str) -> str:
+    """The error in plain words. The row of a write that waits also says where the original and the
+    new file are: those sentences stay, also when they name a hidden copy."""
+
+    if isinstance(error, OSError):
+        return CONVERSION_IO_ERROR
+    message = _SYSTEM_ERROR.sub(CONVERSION_IO_ERROR, str(error))
+    rest = re.sub(r'"[^"]*"', "", message)
+    if any(part in rest for part in ("[WinError", "[Errno", ".convert-")):
+        return CONVERSION_IO_ERROR
+    return message
 
 
 class ConversionPlanningError(ValueError):
@@ -44,6 +84,7 @@ class Mp3Preset(StrEnum):
 type ConversionVerification = Literal[
     "identical_pcm", "identical_transformed_pcm", "duration_and_fingerprint"
 ]
+type ConversionLoss = Literal["", "reduced", "lossy", "lossy_again"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +99,7 @@ class ConversionSourceAudio:
     channels: int
     sample_bits: int | None
     lossless: bool
+    channel_layout: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +130,10 @@ class ConversionAudioPlan:
     mp3_preset: Mp3Preset | None = None
     warning: str | None = None
     playback_note: str | None = None
+    channel_layout: str | None = None
+    # 0.9.10: 0 or less. So much quieter is the lossless file of a lossy song with peaks above
+    # full scale made, because it would clip otherwise.
+    headroom_db: float = 0.0
 
     @property
     def verification_description(self) -> str:
@@ -98,12 +144,45 @@ class ConversionAudioPlan:
                 f"Exact copy of the {self.pcm_sample_bits}-bit/"
                 f"{self.sample_rate_hz / 1_000:g} kHz version."
             )
-        return "Matching audio length and fingerprint."
+        return "Matching audio length and sound."
+
+    @property
+    def from_lossy(self) -> bool:
+        """The source is a lossy file: only such a one has a warning."""
+
+        return self.warning is not None
+
+    @property
+    def quality_loss(self) -> ConversionLoss:
+        """What the new file lacks for good (0.9.10); "" when it holds the same sound."""
+
+        if not self.target.lossless:
+            return "lossy_again" if self.from_lossy else "lossy"
+        smaller = self.dither or self.sample_rate_hz != self.source_sample_rate_hz
+        return "reduced" if smaller else ""
+
+    @property
+    def quality_note(self) -> str:
+        """:attr:`quality_loss` as a sentence."""
+
+        rate = f"{self.sample_rate_hz / 1_000:g} kHz"
+        note = {
+            "": self.warning or "The new file holds the same sound.",
+            "reduced": f"The sound is reduced to {self.pcm_sample_bits}-bit/{rate} for good.",
+            "lossy": f"{self.target.value.upper()} is lossy, so quality is lost for good.",
+            "lossy_again": "The file is lossy already. Converting it again loses more quality for "
+            "good.",
+        }[self.quality_loss]
+        if self.headroom_db:
+            note = f"{note} {-self.headroom_db:.1f} dB quieter, so it doesn't clip."
+        return note
 
 
 _MP3_RATES: Final = (8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000)
 _AAC_RATES: Final = (7_350, *_MP3_RATES, 64_000, 88_200, 96_000)
 _OPUS_RATES: Final = (8_000, 12_000, 16_000, 24_000, 48_000)
+# The encoder refuses more, so a mono song gets this where a stereo one gets up to 510.
+OPUS_KBPS_A_CHANNEL: Final = 256
 _SUPPORTED_CAP_DEPTHS: Final = (8, 16, 24, 32)
 _MAX_CHANNELS: Final = {
     ConversionTarget.FLAC: 8,
@@ -129,6 +208,22 @@ def plan_conversion_audio(
     target = options.target
     if type(source.channels) is not int or not 1 <= source.channels <= _MAX_CHANNELS[target]:
         raise ConversionPlanningError(f"{target.value.upper()} cannot keep the source channels.")
+    layout = source.channel_layout
+    # The Vorbis mapping (also Opus family 1) assigns one speaker order per count.
+    if (
+        (
+            target in {ConversionTarget.OPUS, ConversionTarget.OGG_VORBIS}
+            and layout
+            and source.channels > 2
+            and layout not in {"3.0", "quad", "5.0", "5.1", "6.1", "7.1"}
+        )
+        or (target is ConversionTarget.AAC and layout == "7.1(wide)")
+        or (target is ConversionTarget.ALAC and layout == "7.1")
+        or (target is ConversionTarget.AIFF and (layout == "5.1" or source.channels in {16, 24}))
+    ):
+        raise ConversionPlanningError(
+            "This format cannot keep the speaker positions. Try WAV instead."
+        )
     if type(source.lossless) is not bool:
         raise ConversionPlanningError("The source codec could not be verified.")
     bits = source.sample_bits
@@ -143,6 +238,8 @@ def plan_conversion_audio(
         raise ConversionPlanningError("Choose an 8, 16, 24 or 32-bit sample-depth cap.")
 
     quality, bitrate, mp3_preset = _encoder_quality(options)
+    if target is ConversionTarget.OPUS and bitrate is not None:
+        bitrate = min(bitrate, OPUS_KBPS_A_CHANNEL * source.channels)
     sample_rate = _encoder_sample_rate(source.sample_rate_hz, options, mp3_preset)
     sample_bits = _pcm_precision(source.sample_bits, options)
     encoded_bits = _encoded_precision(target, sample_bits)
@@ -160,8 +257,9 @@ def plan_conversion_audio(
         or (bits is None and options.sample_bits_cap is not None and sample_bits < 24)
     )
     verification: ConversionVerification = "duration_and_fingerprint"
-    if source.lossless and target.lossless:
-        if sample_rate == source.sample_rate_hz and not dither:
+    if target.lossless:
+        # A lossy song is decoded and stored: also there, every sample can be compared.
+        if source.lossless and sample_rate == source.sample_rate_hz and not dither:
             verification = "identical_pcm"
         else:
             verification = "identical_transformed_pcm"
@@ -179,6 +277,7 @@ def plan_conversion_audio(
         sample_rate_hz=sample_rate,
         decoded_sample_rate_hz=48_000 if target is ConversionTarget.OPUS else sample_rate,
         channels=source.channels,
+        channel_layout=layout,
         pcm_sample_bits=sample_bits,
         encoded_sample_bits=encoded_bits,
         dither=dither,
@@ -188,7 +287,9 @@ def plan_conversion_audio(
         mp3_preset=mp3_preset,
         warning=warning,
         playback_note=(
-            "Opus always works at 48 kHz. That adds no detail to the sound."
+            "The cap limits the Opus encoder. Players decode Opus at 48 kHz."
+            if target is ConversionTarget.OPUS and options.sample_rate_cap_hz is not None
+            else "Opus always works at 48 kHz. That adds no detail to the sound."
             if target is ConversionTarget.OPUS
             else None
         ),
@@ -256,7 +357,7 @@ def _encoder_sample_rate(
         supported = _OPUS_RATES
     if supported is None or maximum in supported:
         return maximum
-    if options.target is ConversionTarget.OPUS:
+    if options.target is ConversionTarget.OPUS and (cap is None or cap >= 48_000):
         # 0.9.9: the next higher rate, for 44.1 kHz too. The next lower one, 24 kHz, cut off
         # everything above 12 kHz.
         return next((rate for rate in supported if rate >= maximum), supported[-1])

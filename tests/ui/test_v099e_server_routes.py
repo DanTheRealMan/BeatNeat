@@ -110,3 +110,11 @@ def test_the_run_passes_its_progress_and_says_why_it_cannot_pause(
     assert seen[0]["names"] == [argument] and seen[0]["progress"] is told
     service.invoke(operation, values)
     assert "progress" not in seen[1]
+
+
+def test_a_large_album_preview_runs_with_progress() -> None:
+    tools, server = routes()
+    tools.preview_plex_album_consolidation(
+        [f"{i}:a" for i in range(257)], progress=told, is_cancelled=lambda: False
+    )
+    assert server.runs == ["plex.album_duplicates.consolidate.preview"]

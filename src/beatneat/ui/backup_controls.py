@@ -45,7 +45,7 @@ import contextlib
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -82,7 +82,6 @@ from beatneat.application.recovery_capacity import (
     assess_recovery_capacity_for,
     evaluate_recovery_capacity,
     measure_recovery_usage,
-    recovery_disk_space,
     recovery_figures,
     recovery_figures_age,
     recovery_root_key,
@@ -91,10 +90,13 @@ from beatneat.application.recovery_capacity import (
     warm_recovery_usage,
 )
 from beatneat.application.recovery_usage import measurement_is_current, recovery_journal_mark
+from beatneat.application.review_tag_history import history_bytes
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory, database_path_of
 from beatneat.db.repositories import RootRepository
 from beatneat.filesystem.path_identity import absolute_path_spelling
+from beatneat.ui import messages_full_auto as auto
+from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
@@ -102,6 +104,7 @@ from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.home_health import age_words
 from beatneat.ui.home_running import _unit
 from beatneat.ui.job_choices import guard_start
+from beatneat.ui.notices import show_notice
 from beatneat.ui.recovery_count import RecoveryCountStop, stopped_text
 from beatneat.ui.removal_recovery import choose_recovery_location, recovery_limit_text
 from beatneat.ui.service_task import TaskRunner
@@ -116,27 +119,13 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class _EarlyCapacityRead:
-    """What the check before a removal's confirmation reads (0.8.65, off the window's thread:
-    ``early_recovery_capacity_later``): the planned files and bytes, the write journals' mark
-    when ``measured`` (the background measurement then) is of the folder (``None``: not read, or
-    unreadable), and the disk's size and free space."""
-
-    planned_file_count: int
-    planned_bytes: int
-    journal_mark: tuple[int, ...] | None
-    disk_total: int
-    disk_free: int
-    measured: RecoveryUsageMeasurement | None
-
-
-@dataclass(frozen=True, slots=True)
 class _UsageWalk:
     """A background measurement and the write journals' mark read after its walk ended
     (``None``: unreadable), so the GUI thread never reads the mark itself (0.8.61)."""
 
     measurement: RecoveryUsageMeasurement
     mark_after: tuple[int, ...] | None
+    history_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +313,10 @@ def _keep_paused_status(
     return checkpoint
 
 
+def _history_size(size: int) -> str:
+    return " · " + pages.BACKUP_HISTORY_SIZE(size=format_bytes(size)) if size else ""
+
+
 def _read_backup_plans(
     session_factory: SessionFactory,
     kind: Literal["retention", "clear"],
@@ -333,6 +326,7 @@ def _read_backup_plans(
     token: ScanCancellationToken | None = None,
     progress: Callable[[int, int, str], None] | None = None,
     preview: _ClearPreview | None = None,
+    include_history: bool = True,
     keep: Callable[[BackupClearPlan], JobCheckpoint | None] | None = None,
     continuing: JobCheckpoint | None = None,
     keep_retention: Callable[[BackupRetentionPlan], JobCheckpoint | None] | None = None,
@@ -361,6 +355,7 @@ def _read_backup_plans(
         try:
             clear_plan = service.preview_clear(
                 backup_root=root,
+                include_history=include_history,
                 should_stop=None if token is None else token.is_cancelled,
                 progress=checked,
                 only=chosen.only,
@@ -445,6 +440,7 @@ class BackupControls(JobController):
         self._backup_usage_runner.failed.connect(self._on_backup_usage_failed)
         self._backup_usage_runner.busy_changed.connect(self._on_backup_usage_runner_busy)
         self._backup_usage_measurement: RecoveryUsageMeasurement | None = None
+        self._history_bytes = 0
         self._backup_usage_measured_at: datetime | None = None
         self._backup_usage_requested: Path | None = None
         self._backup_usage_running_key: str | None = None
@@ -458,14 +454,6 @@ class BackupControls(JobController):
         self._backup_mark_runner.failed.connect(lambda _phase, _message: self._mark_read_ended())
         self._backup_mark_wanted: Path | None = None
         self._backup_mark_strict = False
-        # 0.8.65: the check before a removal's confirmation reads the files' sizes, the
-        # journals and the disk's free space off the GUI thread (``early_recovery_capacity_later``).
-        self._early_capacity_runner = TaskRunner(self._window)
-        self._early_capacity_runner.succeeded.connect(self._on_early_capacity_read)
-        self._early_capacity_runner.failed.connect(self._on_early_capacity_failed)
-        self._early_capacity_wanted: (
-            tuple[Path, Callable[[RecoveryCapacityAssessment | None, str], None]] | None
-        ) = None
         # 0.7.80: Settings > Safety's dry runs (and a confirmed prune) off the GUI thread.
         self._backup_plan_runner = TaskRunner(self._window)
         self._backup_plan_runner.succeeded.connect(self._on_backup_plan_ready)
@@ -631,10 +619,7 @@ class BackupControls(JobController):
         root = Path(str(saved.details.get("root") or ""))
         days = self._window.settings_controls.backup_retention_setting.value()
         if not root_value or recovery_root_key(Path(root_value)) != recovery_root_key(root):
-            self._retention_status(
-                "Review eligible backups stays paused · the backup folder changed since it "
-                "paused; Start over reviews the new folder"
-            )
+            self._retention_status(pages.SETTINGS_PAUSED_FOLDER())
             return False
         if days != saved.details.get("retention_days"):
             self._retention_status(
@@ -748,8 +733,7 @@ class BackupControls(JobController):
         root = Path(str(saved.details.get("root") or ""))
         if not root_value or recovery_root_key(Path(root_value)) != recovery_root_key(root):
             self._window.settings_controls.backup_retention_status.setText(
-                "Clear all backups stays paused · the backup folder changed since it paused; "
-                "Start over clears the new folder"
+                pages.SETTINGS_PAUSED_FOLDER()
             )
             return False
         if self._backup_plan_runner.busy or self.clear_job.thread is not None:
@@ -816,9 +800,6 @@ class BackupControls(JobController):
 
         self.count_stop.stop()
         self._count_status_timer.stop()
-        # 0.8.65: a removal's early check that is still reading is not answered any more.
-        self._early_capacity_runner.discard()
-        self._early_capacity_wanted = None
         if self._backup_plan_runner.busy and self._backup_plan_runner.phase == "clear":
             self._stop_clear()
         # 0.8.62: a retention dry run pauses there too; its own thread keeps its page on disk.
@@ -837,7 +818,7 @@ class BackupControls(JobController):
         if self._cleanup_blocked():
             return
         if not self._window.settings_controls.backup_directory_setting.text().strip():
-            status.setText("Choose a backup directory before clearing interrupted-stage copies.")
+            status.setText(auto.ASK_FOLDER())
             return
         from beatneat.ui.interrupted_stage_dialog import InterruptedStageDialog
 
@@ -862,7 +843,7 @@ class BackupControls(JobController):
             return
         root_value = self._window.settings_controls.backup_directory_setting.text().strip()
         if not root_value:
-            status.setText("Choose a backup directory before freeing recovery space.")
+            status.setText(auto.ASK_FOLDER())
             return
         from beatneat.ui.free_recovery_space import FreeRecoverySpaceDialog
 
@@ -890,9 +871,7 @@ class BackupControls(JobController):
             return
         root_value = self._window.settings_controls.backup_directory_setting.text().strip()
         if not root_value:
-            self._window.settings_controls.backup_retention_status.setText(
-                "Choose a backup directory before reviewing retention."
-            )
+            self._window.settings_controls.backup_retention_status.setText(auto.ASK_FOLDER())
             return
         # 0.8.62: a paused dry run asks first: Continue from N of M, or Start over.
         if not guard_start(self._window, self.retention_job):
@@ -921,6 +900,10 @@ class BackupControls(JobController):
         """
 
         retention_days = self._window.settings_controls.backup_retention_setting.value()
+        permanent = (
+            self._window.settings_controls.backup_clear_destination_setting.currentData()
+            == "permanent"
+        )
         session_factory = self._window._session_factory
         if self._cleanup_blocked():
             return
@@ -948,6 +931,7 @@ class BackupControls(JobController):
                     kind,
                     root,
                     retention_days,
+                    include_history=permanent,
                     token=token,
                     progress=progress,
                     preview=preview,
@@ -986,9 +970,7 @@ class BackupControls(JobController):
             # running or offered for a folder that is no longer the backup directory.
             self._settle_for_other_root(result)
             self._window.settings_controls.backup_retention_status.setToolTip("")
-            self._window.settings_controls.backup_retention_status.setText(
-                "The backup directory changed during the review · nothing was changed; review again"
-            )
+            self._window.settings_controls.backup_retention_status.setText(auto.FOLDER_CHANGED())
             return
         self._present_backup_plans(result)
 
@@ -1162,7 +1144,8 @@ class BackupControls(JobController):
                 msg.RECOVERY_BACKUP_ALL(
                     count=clear_plan.operation_count,
                     files=clear_plan.file_count,
-                    size=format_bytes(clear_plan.total_bytes),
+                    size=format_bytes(clear_plan.total_bytes)
+                    + _history_size(clear_plan.history_bytes),
                     protected=clear_plan.protected_operation_count,
                     totals=protected_totals,
                     note=_interrupted_note(clear_plan),
@@ -1252,7 +1235,7 @@ class BackupControls(JobController):
     def _choose_backup_directory(self) -> None:
         selected = QFileDialog.getExistingDirectory(
             self._window,
-            "Choose backup directory",
+            auto.ASK_FOLDER(),
             self._window.settings_controls.backup_directory_setting.text().strip(),
         )
         if selected:
@@ -1325,13 +1308,11 @@ class BackupControls(JobController):
         if not root_value:
             self._backup_usage_requested = None
             self._backup_usage_runner.discard()
-            self._window.settings_controls.backup_usage_status.setText(
-                "Choose a backup directory to measure usage"
-            )
+            self._window.settings_controls.backup_usage_status.setText(auto.USAGE())
             self._window.settings_controls.backup_usage_status.setToolTip("")
             if hasattr(self._window.settings_controls, "recovery_limit_settings"):
                 self._window.settings_controls.recovery_limit_settings.show_unavailable(
-                    "choose a backup directory."
+                    auto.ASK_FOLDER()
                 )
             return
         root = Path(root_value)
@@ -1418,7 +1399,7 @@ class BackupControls(JobController):
                 after: tuple[int, ...] | None = recovery_journal_mark(session_factory)
             except SQLAlchemyError:
                 after = None
-            return _UsageWalk(measurement, after)
+            return _UsageWalk(measurement, after, history_bytes(session_factory))
 
         self._backup_usage_running_key = key
         self._backup_usage_runner.start("backup_usage", work)
@@ -1573,7 +1554,9 @@ class BackupControls(JobController):
                 )
             return
         mark_after: tuple[int, ...] | None = None
+        stored = 0
         if isinstance(result, _UsageWalk):
+            stored = result.history_bytes
             mark_after = result.mark_after
             result = result.measurement
         if not isinstance(result, RecoveryUsageMeasurement):
@@ -1582,6 +1565,7 @@ class BackupControls(JobController):
         if requested is None or not result.is_for(requested):
             return
         self._backup_usage_measurement = result
+        self._history_bytes = stored
         self._backup_usage_mark_after = mark_after
         self._backup_usage_measured_at = datetime.now()
         shown = self._window.settings_controls.backup_directory_setting.text().strip()
@@ -1616,7 +1600,7 @@ class BackupControls(JobController):
         ``recovery_usage_refresh_minutes``). Before, figures more than ten minutes past their
         walk's start were walked again at every visit: a walk of 115,000 network folders (about
         20 minutes on production) was never that young when it ended, so every visit started it
-        over. An early refusal before a removal still needs a current measurement (unchanged).
+        over.
 
         0.8.61: ``mark`` is the journals' mark, read off the GUI thread (``_read_backup_mark``)."""
 
@@ -1738,168 +1722,11 @@ class BackupControls(JobController):
             f"{assessment.current_file_count:,} files · "
             f"{format_bytes(assessment.current_bytes)} · "
             f"{assessment.disk_free_percent:.1f}% disk space free{warning}"
+            + _history_size(self._history_bytes)
         )
         self._window.settings_controls.backup_usage_status.setToolTip(
             f"{assessment.message} Measured in the background{self._backup_usage_as_of()}; "
             "every write measures the folder itself before it changes anything."
-        )
-
-    def _early_recovery_capacity(
-        self, root: Path, *, planned_file_count: int, planned_bytes: int
-    ) -> RecoveryCapacityAssessment:
-        """The check before a removal's confirmation, without walking the folder (0.7.74).
-
-        The disk's free space is measured now (one call), so the low-disk confirmation is
-        asked exactly as before. The folder's file-count and storage limits are judged here
-        only from a provably current background measurement; without one they are left to
-        the removal's own check, which measures the folder in its worker before it changes
-        anything (as every write always has) and refuses at the ceiling.
-
-        0.8.65: read here in one go; the desktop reads it off the window's thread
-        (``early_recovery_capacity_later``).
-        """
-
-        return self._early_assessment(
-            root, self._read_early_capacity(root, planned_file_count, planned_bytes)
-        )
-
-    def _read_early_capacity(
-        self, root: Path, planned_file_count: int, planned_bytes: int
-    ) -> _EarlyCapacityRead:
-        """What the early check reads (any thread): the journals' mark, when the background
-        measurement is of ``root``, and the disk's free space."""
-
-        measured = self._backup_usage_measurement
-        mark: tuple[int, ...] | None = None
-        if measured is not None and measured.is_for(root):
-            try:
-                mark = recovery_journal_mark(self._window._session_factory)
-            except SQLAlchemyError:
-                mark = None
-        disk_total, disk_free = recovery_disk_space(root)
-        return _EarlyCapacityRead(
-            planned_file_count, planned_bytes, mark, disk_total, disk_free, measured
-        )
-
-    def early_recovery_capacity_later(
-        self,
-        root: Path,
-        paths: Sequence[Path],
-        then: Callable[[RecoveryCapacityAssessment | None, str], None],
-    ) -> bool:
-        """The check before a removal's confirmation (``_early_recovery_capacity``), with the
-        files' sizes, the journals' mark and the disk's free space read off the window's thread
-        (0.8.65: a slow or sleeping backup disk, or a busy database, held the window before the
-        confirmation). ``then(assessment, "")`` follows on the window's thread, or
-        ``then(None, reason)`` when they could not be read. Tests and embedders read them at
-        once. False when an earlier check still reads (nothing started)."""
-
-        files = tuple(paths)
-
-        def read(_progress: object) -> _EarlyCapacityRead:
-            planned = sum(path.stat().st_size for path in files)
-            return self._read_early_capacity(root, len(files), planned)
-
-        if not self._window._defer_startup_work:
-            try:
-                result = read(None)
-            except (OSError, ValueError, RuntimeError) as exc:
-                then(None, safe_status_error(str(exc)))
-                return True
-            self._judge_early_capacity(root, result, then)
-            return True
-        if self._early_capacity_runner.busy:
-            return False
-        self._early_capacity_wanted = (root, then)
-        return self._early_capacity_runner.start("early_recovery_capacity", read)
-
-    @property
-    def early_capacity_reading(self) -> bool:
-        """A removal's early check is reading off the window's thread (0.8.65)."""
-
-        return self._early_capacity_runner.busy
-
-    @Slot(str, object)
-    def _on_early_capacity_read(self, _phase: str, result: object) -> None:
-        wanted, self._early_capacity_wanted = self._early_capacity_wanted, None
-        if wanted is None or not isinstance(result, _EarlyCapacityRead):
-            return
-        root, then = wanted
-        self._judge_early_capacity(root, result, then)
-
-    def _judge_early_capacity(
-        self,
-        root: Path,
-        read: _EarlyCapacityRead,
-        then: Callable[[RecoveryCapacityAssessment | None, str], None],
-    ) -> None:
-        """Judge what the early check read and answer ``then``. An error from the judgement is
-        the same refusal as an error from the read, as in 0.8.64 ("Recovery capacity could not
-        be verified"). Before, it escaped this slot: nothing was recorded, and the status line
-        kept saying the check was running."""
-
-        try:
-            assessment = self._early_assessment(root, read)
-        except (OSError, ValueError, RuntimeError) as exc:
-            then(None, safe_status_error(str(exc)))
-            return
-        then(assessment, "")
-
-    @Slot(str, str)
-    def _on_early_capacity_failed(self, _phase: str, message: str) -> None:
-        wanted, self._early_capacity_wanted = self._early_capacity_wanted, None
-        if wanted is not None:
-            wanted[1](None, safe_status_error(message))
-
-    def _early_assessment(self, root: Path, read: _EarlyCapacityRead) -> RecoveryCapacityAssessment:
-        """The early check judged from what it read (the window's thread; no I/O): the limits
-        only from the background measurement it read the journals for, while that one is still
-        the latest and provably current."""
-
-        measurement = read.measured
-        current = (
-            measurement is not None
-            and measurement is self._backup_usage_measurement
-            and measurement.is_for(root)
-            and read.journal_mark is not None
-            and measurement_is_current(
-                measurement, root_key=measurement.root_key, journal_mark=read.journal_mark
-            )
-        )
-        if not current:
-            self._measure_backup_usage(root)
-        basis = RecoveryUsageMeasurement(
-            root_key=recovery_root_key(root),
-            file_count=measurement.file_count if current and measurement else 0,
-            total_bytes=measurement.total_bytes if current and measurement else 0,
-            disk_total_bytes=read.disk_total,
-            disk_free_bytes=read.disk_free,
-            started_monotonic=time.monotonic(),
-            finished_monotonic=time.monotonic(),
-        )
-        assessment = evaluate_recovery_capacity(
-            basis,
-            mode=self._window._user_settings.recovery_limit_mode if current else "disabled",
-            maximum_file_count=self._window._user_settings.recovery_max_file_count,
-            maximum_bytes=self._window._user_settings.recovery_max_bytes,
-            planned_file_count=read.planned_file_count,
-            planned_bytes=read.planned_bytes,
-            minimum_free_percent=self._window._user_settings.recovery_min_free_percent,
-            proposal_share_percent=self._window._user_settings.recovery_limit_proposal_share_percent,
-            limit_sizing=self._window._user_settings.recovery_limit_sizing,
-        )
-        if current:
-            return assessment
-        warning = (
-            f"Warning: the recovery disk would have {assessment.projected_disk_free_percent:.1f}% "
-            f"free space, below the configured {assessment.minimum_free_percent}% threshold. "
-            if assessment.low_disk_warning
-            else ""
-        )
-        return replace(
-            assessment,
-            message=warning
-            + "The recovery folder's limits are checked before anything is changed.",
         )
 
     @Slot()
@@ -1911,9 +1738,7 @@ class BackupControls(JobController):
             return
         root_value = self._window.settings_controls.backup_directory_setting.text().strip()
         if not root_value:
-            self._window.settings_controls.backup_retention_status.setText(
-                "Choose a backup directory first."
-            )
+            self._window.settings_controls.backup_retention_status.setText(auto.ASK_FOLDER())
             return
         # 0.8.62: a paused Clear all backups asks Continue from N of M or Start over first.
         if not guard_start(self._window, self.clear_job):
@@ -1953,20 +1778,26 @@ class BackupControls(JobController):
         if continued_clear and continuing is not None:
             # Back to the paused clear's line (its files) while you confirm the rest.
             self._hold_paused(continuing)
+        destination = self._window.settings_controls.backup_clear_destination_setting.currentData()
+        kept = (
+            " " + pages.BACKUP_HISTORY_KEPT()
+            if destination == "recycle_bin" and self._history_bytes
+            else ""
+        )
         if not plan.entries:
             self.clear_durable.finished()
             self.clear_job.forget()
             self._window.settings_controls.backup_retention_status.setText(
                 "No terminal transaction backups can be cleared · "
                 f"{plan.protected_operation_count} active, recovery-required, or unknown"
-                f"{_interrupted_note(plan)}"
+                f"{_interrupted_note(plan)}{kept}"
             )
             return
-        destination = self._window.settings_controls.backup_clear_destination_setting.currentData()
         summary = (
             f"{plan.operation_count} transaction directories · {plan.file_count} files · "
             f"{format_bytes(plan.total_bytes)}"
         )
+        summary += _history_size(plan.history_bytes)
         # 0.7.74: the totals come from the last background measurement of this folder (the
         # walk is not repeated on the GUI thread); the clear itself uses only the exact plan.
         usage = self._known_backup_usage(Path(root_value))
@@ -2012,7 +1843,7 @@ class BackupControls(JobController):
                 else "Move the exact reviewed transaction backups to the Windows Recycle Bin."
             )
             + continued_words,
-            scope=storage_scope,
+            scope=storage_scope + kept,
             changes=(
                 f"Clear {summary}.",
                 "Remove Undo availability for the affected completed transactions.",
@@ -2158,7 +1989,8 @@ class BackupControls(JobController):
         )
         message = (
             f"{action}: {result.file_count:,} files in {result.operation_count:,} "
-            f"transactions; {format_bytes(result.total_bytes)} cleared."
+            f"transactions · {format_bytes(result.total_bytes)} cleared."
+            + _history_size(result.history_bytes)
         )
         if result.operations_left and not job.cancel_requested:
             # 0.8.62: a Pause (or closing the window) keeps the backups left on disk.
@@ -2269,14 +2101,9 @@ class BackupControls(JobController):
             self.refresh_backup_usage()
 
     def _recovery_max_bytes_value(self) -> int:
-        """0.7.88 (part A): Maximum recovery space in bytes; a saved value that is not a whole
-        GiB is kept exactly while the control still shows its rounded value."""
+        """0.7.88 (part A): Maximum recovery space in bytes (``RecoveryLimitSettingsGroup``)."""
 
-        saved = self._window._user_settings.recovery_max_bytes
-        shown = self._window.settings_controls.recovery_max_gib_setting.value()
-        if shown == max(1, round(saved / 1024**3)):
-            return saved
-        return shown * 1024**3
+        return self._window.settings_controls.recovery_limit_settings.max_bytes()
 
     def assess_recovery_capacity(
         self,
@@ -2418,7 +2245,8 @@ class BackupControls(JobController):
     def confirm_low_disk_warning(self, assessment: RecoveryCapacityAssessment) -> bool:
         if not assessment.low_disk_warning:
             return True
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self._window,
             "Low Backup Disk Space",
             assessment.message + "\n\nContinue with this operation?",

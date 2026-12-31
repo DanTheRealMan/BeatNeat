@@ -35,13 +35,15 @@ _SELECTED = text("""
            c.id, c.status, c.album_artist, c.album, c.original_release_date, c.release_date,
            d.proposed_album, d.proposed_date, i.date, i.year,
            (i.review_state = 'not_ready' AND i.identification_state = 'identified'
-            AND i.current_identification_run_id IS NULL AND i.candidate_count = 0) AS carried
+            AND i.candidate_count = 0) AS carried
       FROM inventory_records i
       LEFT JOIN identification_candidates c ON c.inventory_record_id = i.id
         AND c.identification_run_id IS i.current_identification_run_id
         AND ((i.review_state = 'approved' AND c.status = 'selected')
           OR (i.review_state != 'approved' AND c.status = 'proposed'
-              AND (i.current_identification_run_id IS NOT NULL OR i.candidate_count > 0)))
+              AND (i.current_identification_run_id IS NOT NULL OR i.candidate_count > 0)
+              AND NOT (i.review_state = 'not_ready' AND i.identification_state = 'identified'
+                       AND i.candidate_count = 0)))
       LEFT JOIN review_decisions d ON c.status = 'selected' AND d.sequence = (
           SELECT max(r.sequence) FROM review_decisions r
            WHERE r.candidate_id = c.id AND r.inventory_record_id = i.id AND r.decision = 'approved')
@@ -49,8 +51,9 @@ _SELECTED = text("""
 """).bindparams(bindparam("paths", expanding=True))
 
 
-# A write clears the run tied to the old bytes. For a carried identification only,
-# find the decision the journal actually committed, even if there is no release page.
+# A write uses its proposals up. Since 0.9.10 the song keeps its research run after a checked tag
+# write; an older write or another one cleared it. For such a song only, find the decision the
+# journal actually committed, even if there is no release page.
 _APPLIED = text("""
     SELECT d.inventory_record_id, d.candidate_id, d.id, d.proposed_album
       FROM review_decisions d

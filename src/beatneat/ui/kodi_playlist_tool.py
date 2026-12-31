@@ -20,6 +20,7 @@ from beatneat.ui.media_servers_page import (
     file_and_folder,
     first_names,
 )
+from beatneat.ui.path_words import path_ends
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import plural
 from beatneat.ui.tool_left_open import UNREADABLE
@@ -77,12 +78,14 @@ def _write(service: Any, operation: str, arguments: dict[str, str]) -> Mapping[s
 
 @dataclass(frozen=True, slots=True)
 class _Playlist:
-    """The playlist of an entry to repair, shared by its rows (``ToolRow.change`` has the entry),
-    or (``plan`` None) one with an entry that can't be repaired and why."""
+    """The playlist of an entry to repair, shared by its rows (``entries``: each line's whole
+    change; ``ToolRow.change`` has its ends), or (``plan`` None) one with an entry that can't be
+    repaired and why."""
 
     path: str
     reason: str = ""
     plan: tuple[str, object, int] | None = None
+    entries: dict[str, Change] = field(default_factory=dict, compare=False)
 
 
 def _in_chip(row: ToolRow, value: str) -> bool:
@@ -165,13 +168,15 @@ class KodiPlaylistTool(KodiTask):
             name, payload = file_and_folder(path)[0], _Playlist(path, plan=plan)
             for entry in playlist["entries"]:
                 line, before, after = str(entry["line"]), entry["before"], entry["after"]
+                payload.entries[line] = Change(before, after)
+                now, then = path_ends(before, after)
                 rows.append(
                     ToolRow(
                         f"{path}:{line}",
-                        (name, line, f"{before} → {after}"),
+                        (name, line, f"{now} → {then}"),
                         "",
-                        tooltip=path,
-                        change=Change(before, after),
+                        tooltip=f"{path}\n{before} → {after}",
+                        change=Change(now, then, whole=f"{before} → {after}"),
                         payload=payload,
                     )
                 )
@@ -234,7 +239,7 @@ class KodiPlaylistTool(KodiTask):
             title=row.cells[0],
             path=playlist.path,
             text=words.KODI_WHY_ENTRY(),
-            changes=((words.TOOL_KODI_LINE(value=row.cells[1]), row.change),),
+            changes=((words.TOOL_KODI_LINE(value=row.cells[1]), playlist.entries[row.cells[1]]),),
             note=words.KODI_WHY_ENTRY_NOTE(),
         )
 
@@ -269,7 +274,7 @@ class KodiPlaylistTool(KodiTask):
                     words.TOOL_KODI_LINE(value=row.cells[1]),
                     row.change.now,
                     row.change.after or "",
-                    tooltip=row.payload.path,
+                    tooltip=row.tooltip,
                 )
                 for row in selected
                 if row.change is not None

@@ -55,17 +55,17 @@ elle prend du temps. La lecture du journal a pris de 17 à 20 s pour 241 000 t
 La vérification d’une page de dossiers (jusqu’à 10 000) a pris quelques secondes de plus sur
 un disque local et davantage sur un partage réseau.
 
-- **Mettre en pause** interrompt la simulation avant le dossier de sauvegarde suivant, une fois
+- **Mettre en pause** interrompt la simulation avant le lot de sauvegardes suivant, une fois
   le journal lu. La liste des dossiers vérifiés et de ceux qui restent à vérifier est conservée
   sur disque, même si vous fermez BeatNeat. La barre d’activité indique où la simulation s’est
-  arrêtée (« N sur M dossiers de sauvegarde traités »).
+  arrêtée (« N sur M dossiers de récupération traités »).
 - **Reprendre** relit le journal pour mettre le plan à jour et ne vérifie que les dossiers
   restants. Vous pouvez aussi choisir **Examiner les sauvegardes admissibles…**,
   qui propose **Reprendre à N sur M** ou **Recommencer**. Le plan est le même que si la
   simulation n’avait pas été interrompue et la suppression exige toujours votre confirmation.
 - **Annuler…** vous demande d’abord confirmation puis oublie quels dossiers ont été vérifiés.
   La simulation n’a rien modifié. Il n’y a donc rien à restaurer.
-- Si le dossier de sauvegarde ou la valeur de **Durée de conservation en jours**
+- Si le dossier de récupération ou la valeur de **Durée de conservation en jours**
   a changé depuis la mise en pause, la commande Reprendre vous le signale et la simulation reste
   en pause. **Recommencer** relance l’examen avec le nouveau paramètre.
 

@@ -17,7 +17,7 @@
 
 **Titres des disques.** Le disque 2 d’un coffret peut s’appeler *Night takes*. Pour enregistrer
 ce nom, ouvrez **Paramètres > Albums and releases (Albums et éditions) > Editions and dates
-(Éditions et dates) > Advanced (Avancé) > Titres des disques**. Activez **Compléter les titres
+(Éditions et dates) > Avancé > Titres des disques**. Activez **Compléter les titres
 de disque manquants**. Cette option est désactivée par défaut.
 
 La commande Appliquer complète un titre de disque vide uniquement pour une édition comportant
@@ -38,7 +38,7 @@ Full Auto peut ajouter ce titre lors de l’écriture d’autres tags. Si seul l
 disque manque, Full Auto n’écrit rien et ne déplace pas le fichier.
 
 Avec cette option, changer d’album ou de disque peut effacer le titre du disque précédent,
-même si vous l’avez saisi. La vérification affiche le nouveau titre ou **Supprimé** si aucun
+même si vous l’avez saisi. La vérification affiche le nouveau titre ou **Retiré** si aucun
 titre n’est confirmé. Conservez l’album et le disque pour garder le titre. Il est aussi
 conservé si seule l’orthographe change ou pour le même disque de la même édition. Les titres
 contradictoires et les anciens tags, dont les tags APEv2 des MP3, restent intacts.
@@ -57,8 +57,8 @@ Si vous aviez sélectionné la dernière ligne, BeatNeat sélectionne la ligne p
 
 **Confirmation et ordre des écritures.**
 
-- Par défaut, le réglage **Paramètres > Sauvegarde et récupération > Writes (Écritures) > Apply confirmation (Confirmation avant application)**
-  prévoit une demande de confirmation. Si vous activez **Apply approved changes immediately (no confirmation window) (Appliquer immédiatement les modifications approuvées sans fenêtre de confirmation)**,
+- Par défaut, le réglage **Paramètres > Sauvegarde et récupération > Écritures > Apply confirmation (Confirmation avant application)**
+  prévoit une demande de confirmation. Si vous activez **Appliquer immédiatement les modifications approuvées (sans fenêtre de confirmation)**,
   l’application de bureau peut effectuer les modifications courantes sans poser la question
   habituelle. BeatNeat vérifie toujours la source, la sauvegarde, refuse les conflits de
   destination et enregistre la modification dans Activité. La possibilité d’annuler une
@@ -68,12 +68,7 @@ Si vous aviez sélectionné la dernière ligne, BeatNeat sélectionne la ligne p
   Appliquer demande aussi toujours confirmation avant la suppression explicite d’un champ,
   même pour une ancienne approbation. La question nomme les champs et indique le nombre de
   fichiers pour lesquels une sauvegarde vérifiée sera conservée.
-- Même avec l’option **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**, BeatNeat conserve l’original de chaque fichier
-  pour lequel vous avez explicitement demandé la suppression d’un champ. Si la commande Appliquer
-  intègre ensuite une pochette enregistrée, cette sauvegarde est aussi conservée. L’annulation
-  restaure d’abord la pochette puis les tags. Les autres fichiers suivent votre réglage de
-  sauvegarde, sauf si le lot nécessite toutes ses sauvegardes, par exemple pour une modification
-  commune d’une liste de lecture.
+- **Historique de la base uniquement** conserve aussi l’original de chaque fichier dont vous retirez explicitement un champ. Si Appliquer intègre ensuite une pochette enregistrée, cette sauvegarde est aussi conservée. L’annulation rétablit d’abord la pochette puis les tags. Pour les autres fichiers, BeatNeat garde les anciens tags, sauf si le lot exige toutes les sauvegardes, par exemple pour modifier une liste partagée.
 - Pendant l’écriture d’un fichier, vous pouvez mettre en attente l’application de modifications
   approuvées à un autre fichier individuel. BeatNeat écrit les fichiers l’un après l’autre.
   Pour une bibliothèque sur un partage SMB, des mises en place simultanées multiplieraient les
@@ -102,13 +97,7 @@ Si vous aviez sélectionné la dernière ligne, BeatNeat sélectionne la ligne p
   réessaie d’écrire l’image enregistrée. Si le morceau a changé entre-temps, Vérification
   vous invite à le vérifier de nouveau.
 
-Le réglage **Stratégie de sauvegarde** sous **Paramètres > Sauvegarde et récupération > Sauvegardes et annulation**
-est défini par défaut sur **Sauvegarde complète du fichier · Recommandé**. Avec **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**,
-BeatNeat crée et vérifie toujours une copie de récupération. En général, il libère cette copie
-une fois que l’écriture et la mise à jour de la bibliothèque ont toutes deux réussi. Activité
-conserve la trace de l’opération mais ne permet plus d’annuler cette modification du fichier.
-Lorsqu’une sauvegarde est nécessaire, par exemple pour annuler la suppression explicite d’un
-champ, BeatNeat la conserve. Ces règles valent aussi pour la ligne de commande, l’API et MCP.
+La **Stratégie de sauvegarde** dans **Paramètres > Sauvegarde et récupération > Sauvegardes et annulation** est réglée par défaut sur **Sauvegarde complète du fichier**. Avec **Historique de la base uniquement**, BeatNeat crée et vérifie aussi une copie de récupération. Il la libère normalement après la réussite de l’écriture et de la mise à jour de la bibliothèque. Activité permet toujours d’annuler une application de toute taille. Les morceaux sont restaurés à partir des tags enregistrés et du son inchangé. BeatNeat garde les copies nécessaires pour annuler un changement de pochette ou le retrait explicite d’un champ. Il garde aussi la copie des morceaux qu’il n’a pas pu reconstruire ainsi. Ces règles valent aussi pour la ligne de commande, l’API et MCP.
 
 **Reprendre une application de modifications antérieure.**
 
@@ -135,7 +124,7 @@ l’album**. Chacun peut par exemple devenir « Alders, The ».
 Le motif de chaque omission apparaît aussi en mode album.
 
 Avec cette option, un changement d’artiste peut effacer son ancien nom de tri, même si
-vous l’avez saisi. La vérification affiche le nouveau nom ou **Supprimé** sans remplacement
+vous l’avez saisi. La vérification affiche le nouveau nom ou **Retiré** sans remplacement
 confirmé. Conservez l’artiste pour garder ce nom de tri. Il est aussi conservé si seule
 l’orthographe change, si l’identifiant reste le même ou si le nom de tri contient déjà
 les mots du nouveau nom. Si seul un invité est ajouté ou retiré, le nom de tri reste le
@@ -147,21 +136,6 @@ automatique complet ne modifie ces noms qu’en écrivant d’autres tags. La
 figure aussi dans le menu contextuel de votre sélection dans la Bibliothèque. Elle
 complète uniquement les champs vides. Vous pouvez mettre l’écriture en pause et la reprendre.
 
-Si vous supprimez ou remplacez un nom de tri ou un titre de disque avec Appliquer, vous
-pouvez annuler ce changement. BeatNeat garde l’original même avec **Historique de la base de
-données uniquement**. Vos réglages de sauvegarde habituels s’appliquent aux champs vides.
+Quand Appliquer efface ou remplace un nom de tri ou un titre de disque, BeatNeat garde l’original pour l’annulation même avec **Historique de la base uniquement**. Si un champ vide est rempli, l’annulation fonctionne avec les deux modes de sauvegarde.
 
-Pour chaque champ vide, un seul identifiant d’artiste, un seul crédit et un seul nom de tri
-doivent correspondre dans les recherches enregistrées pour la parution MusicBrainz approuvée.
-Le champ reste vide si plusieurs artistes sont crédités ou si le nom diffère du nom
-principal de l’artiste. Les différences de casse, de ponctuation et d’accent sont admises.
-Pour actualiser les anciens résultats, lancez l’identification ou la recherche approfondie
-sur un ou plusieurs morceaux. Seul l’enregistrement de la première proposition est consulté
-à nouveau pour compléter les informations sur l’artiste. Si MusicBrainz est indisponible,
-BeatNeat utilise la page enregistrée et explique pourquoi le nom de tri manque.
-Le traitement automatique, le traitement automatique complet et l’application des changements
-ne lancent pas cette requête supplémentaire. MP3, MP2, M4A,
-MP4, FLAC, Ogg Vorbis et Opus acceptent ces champs. Les autres formats ne sont pas pris en
-charge. La vérification demande confirmation même si l’application immédiate est activée.
-Gardez les sauvegardes complètes pour pouvoir annuler. L’historique de la base de données
-ne suffit pas à rétablir un morceau.
+Pour chaque champ vide, un seul identifiant d’artiste, un seul crédit et un seul nom de tri doivent correspondre dans les recherches enregistrées pour la parution MusicBrainz approuvée. Le champ reste vide si plusieurs artistes sont crédités ou si le nom diffère du nom principal de l’artiste. Les différences de casse, de ponctuation et d’accent sont admises. Pour actualiser les anciens résultats, lancez l’identification ou la recherche approfondie sur un ou plusieurs morceaux. Seul l’enregistrement de la première proposition est consulté à nouveau pour compléter les informations sur l’artiste. Si MusicBrainz est indisponible, BeatNeat utilise la page enregistrée et explique pourquoi le nom de tri manque. Le traitement automatique, le traitement automatique complet et l’application des changements ne lancent pas cette requête supplémentaire. MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis et Opus acceptent ces champs. Les autres formats ne sont pas pris en charge. La vérification demande confirmation même si l’application immédiate est activée. L’annulation fonctionne dans les deux modes de sauvegarde.

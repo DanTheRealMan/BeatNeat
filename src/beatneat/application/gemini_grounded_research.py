@@ -13,6 +13,7 @@ from beatneat.application.ai_evidence import (
     report_settings,
     select_tracks,
 )
+from beatneat.application.ai_evidence_runs import saved_connect
 from beatneat.application.assistant_setup import key_store_factory
 from beatneat.config import UserSettings
 from beatneat.db.ai_evidence_repository import AiEvidenceStore, month_of, utc_now
@@ -87,7 +88,9 @@ def request_grounded_result(
                 raise AssistantError(
                     "no_key", "Store the Gemini key in Settings > AI providers > Assistant."
                 )
-            client = GeminiGroundingClient(feature.model, key)
+            client = GeminiGroundingClient(
+                feature.model, key, connect=saved_connect(session_factory, settings, feature)
+            )
         result, usage = client.search_report(prompt, is_cancelled=is_cancelled)
         store.record_gemini_research_spend(
             feature.model, usage, cost_microusd("gemini", feature.model, usage)

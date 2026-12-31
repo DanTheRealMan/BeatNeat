@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Library and scanning](library.md) · Next: [Albums and releases](albums.md)
 
-How songs are recognised and which online services can help. This page explains the 117 settings of **Settings > Identification and research**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+How songs are recognised and which online services can help. This page explains the 118 settings of **Settings > Identification and research**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 117 Identification and research settings at a glance</summary>
+<summary>The 118 Identification and research settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -21,8 +21,9 @@ How songs are recognised and which online services can help. This page explains 
 | `fingerprint_executable` | [Identification and research → Fingerprints → fpcalc executable](#setting-fingerprint-executable) | fpcalc | fpcalc (a program name) · An absolute path to fpcalc.exe · A name or path that cannot be found | Chromaprint executable used for local fingerprints. | machine-local |
 | `automatic_fingerprinting` | [Identification and research → Fingerprints → Automatic fingerprinting](#setting-automatic-fingerprinting) | Off | On · Off | Fingerprint newly inspected files after each scan in cancellable 500-file batches. | yes |
 | `review_album_mode` | [Identification and research → Review → Album mode in Review](#setting-review-album-mode) | Off | `off` · `on` | Review and apply one folder's album proposals with one Undo. | yes |
+| `deezer_enabled` | [Identification and research → Request rates and outages → Ask Deezer](#setting-deezer-enabled) | On | On · Off | Look for covers, artist pictures and original albums on Deezer. | yes |
 | `acoustid_contributions_enabled` | [Identification and research → Online sources → Advanced → AcoustID contributions](#setting-acoustid-contributions-enabled) | Off | On · Off | Offer one separately confirmed fingerprint contribution for a manually approved match. | yes |
-| `fingerprint_skip_folders` | [Identification and research → Fingerprints → Advanced → Missing fingerprints: skip folders](#setting-fingerprint-skip-folders) | Empty | Empty · Names or paths, separated by semicolons | Skip these folders when finding files that still need fingerprints. | yes |
+| `fingerprint_skip_folders` | [Identification and research → Fingerprints → Advanced → Missing fingerprints: skip folders](#setting-fingerprint-skip-folders) | Empty | Empty · Names or paths, one per line | Skip these folders when finding files that still need fingerprints. | yes |
 | `fingerprint_run_chunk_size` | [Identification and research → Fingerprints → Advanced → Missing fingerprints: files per chunk](#setting-fingerprint-run-chunk-size) | 256 files | 16-1,000 files · 256 files (default) | Choose how many files each part of a fingerprinting run handles. | yes |
 | `fingerprint_run_workers` | [Identification and research → Fingerprints → Advanced → Missing fingerprints: fpcalc processes](#setting-fingerprint-run-workers) | 8 | 1-8 processes · 8 processes (default) | Choose how many files to fingerprint at the same time. | yes |
 | `fingerprint_short_clip_containment` | [Identification and research → Fingerprints → Advanced → Clips under 30 s](#setting-fingerprint-short-clip-containment) | Containment | `contain` · `off` | Choose whether a short clip can match part of a longer version of the recording. | yes |
@@ -140,17 +141,17 @@ How songs are recognised and which online services can help. This page explains 
 **Choices and their effect**
 
 - **On**: Provider requests are allowed, each still gated by its own switch and credential (AcoustID, MusicBrainz, Discogs catalog, the cover sources) and sent through the provider cache, the provider's rate limiter and its circuit breaker.
-- **Off**: No provider request is sent. Identify, Deep Research, the research of Process To Approval and artwork discovery cannot run ("Online provider lookups are disabled in Settings."), Find cover artwork is unavailable, an image URL is refused (an image file still works), and Full Auto is refused ("Full Auto Process requires Online Lookup in Settings \> Identification and research \> Online sources."). Local work still runs: Scan, fingerprinting, the integrity audit, Review of stored results, tag writes and Undo. Configured servers and update checks have their own controls. The BeatNeat version check contacts only GitHub's API. SQLite has a separate check. Neither sends library data. The default schedule is daily. Only when I check stops both scheduled checks.
+- **Off**: No provider request is sent. Identify, Deep Research, the research of Process To Approval and artwork discovery cannot run ("Online provider lookups are disabled in Settings."), Find cover artwork is unavailable, an image URL is refused (an image file still works), and Full Auto is refused ("Full Auto Process requires Online Lookup in Settings \> Identification and research \> Online sources."). Local work still runs: Scan, fingerprinting, the integrity check, Review of stored results, tag writes and Undo. Configured servers and update checks have their own controls. The BeatNeat version check contacts only GitHub's API. SQLite has a separate check. Neither sends library data. The default schedule is daily. Only when I check stops both scheduled checks.
 
 **Default.** Off: a new installation asks no music provider until you consent; Identification and research states that no provider request is sent unless online lookup is enabled. The desktop's Safe Mode turns it off for its session as well. (The update check to GitHub is a separate consent, Update checks.)
 
 **Example.** Turn this on before using MusicBrainz for release details or AcoustID for a fingerprint lookup.
 
-**Works with other settings.** Gates AcoustID, MusicBrainz, Discogs catalog and the cover sources (Covers): none of them sends anything while this is off. Full Auto Process needs it together with Embedding and a Backup directory. The request rates and Cache retention apply to whatever it allows.
+**Works with other settings.** Gates AcoustID, MusicBrainz, Discogs catalog and the cover sources (Covers): none of them sends anything while this is off. Full Auto Process needs it together with Embedding and a Recovery folder. The request rates and Cache retention apply to whatever it allows.
 
 **When to change it.** Turn it on once you accept that fingerprints, titles, artists and album names are sent to the providers you enable; Identify, Deep Research, artwork search and Full Auto need it. Turn it off to ask no music provider and work on stored results; for no update check either, set Update checks to Only when I check, and Plex sync talks only to your own server.
 
-**What never changes.** Either way no audio is uploaded (AcoustID receives only a fingerprint and its duration), secrets are never stored in settings, every provider request is HTTPS-only to a validated public address and fails closed, and no provider answer is written to a file without Review approval or Full Auto's gates.
+**What never changes.** No audio is uploaded except the excerpt of up to 10 seconds you approve for AudD (AcoustID receives only a fingerprint and its duration), secrets are never stored in settings, every provider request is HTTPS-only to a validated public address and fails closed, and no provider answer is written to a file without Review approval or Full Auto's gates.
 
 *Settings → Identification and research → Online sources → Network privacy · exported and imported with settings profiles.*
 
@@ -396,6 +397,31 @@ System status checks its version once per session and recommends an upgrade belo
 
 </details>
 
+<a id="setting-deezer-enabled"></a>
+<details>
+<summary><b>Ask Deezer</b> · <code>deezer_enabled</code> · default: On</summary>
+
+**What it decides.** Whether BeatNeat sends anything to Deezer when it searches for a cover or researches a song. Every interface reads it, and the settings update saves it. If Deezer refuses 20 requests in a row on at least 3 of the last 7 days, BeatNeat tries it once a day. Searches can finish without it until it answers again.
+
+**Choices and their effect**
+
+- **On**: Deezer is one of the sources of covers, artist pictures and original albums.
+- **Off**: Nothing is sent to Deezer. Searches use the other sources and are complete without it.
+
+**Default.** On: Deezer is asked for covers, artist pictures and original albums.
+
+**Example.** With this off, a cover search asks the Cover Art Archive, Apple and your other sources.
+
+**Works with other settings.** Needs Network privacy. Deezer requests per second sets how fast it is asked. Songs are never identified with Deezer.
+
+**When to change it.** Turn it off if you don't want to use Deezer, or if the line below the switch says that it hasn't answered for a long time.
+
+**What never changes.** Covers and evidence that came from Deezer stay as they are. A Deezer cover that you chose but that isn't in the file yet can't be downloaded while this is off.
+
+*Settings → Identification and research → Request rates and outages → Ask Deezer · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-acoustid-contributions-enabled"></a>
 <details>
 <summary><b>AcoustID contributions</b> · <code>acoustid_contributions_enabled</code> · default: Off</summary>
@@ -430,11 +456,11 @@ System status checks its version once per session and recommends an upgrade belo
 **Choices and their effect**
 
 - **Empty**: Every file never fingerprinted is selected.
-- **Names or paths, separated by semicolons**: Their files are left out; they stay unfingerprinted until the entry is removed or a call names them (`paths`, or `skip_folders` \[\]).
+- **Names or paths, one per line**: Their files are left out; they stay unfingerprinted until the entry is removed or a call names them (`paths`, or `skip_folders` \[\]).
 
 **Default.** Empty: the tool fingerprints every file unless told otherwise; add the folders of audiobooks or other long spoken-word files that need no fingerprint.
 
-**Example.** Audio Books; Podcasts leaves out X:\\Audio\\Audio Books\\Dune (hours-long chapters with no duplicate copies to prove) and every Podcasts folder, and fingerprints every other file never fingerprinted.
+**Example.** Audio Books and Podcasts leave out X:\\Audio\\Audio Books\\Dune (hours-long chapters with no duplicate copies to prove) and every Podcasts folder, and fingerprints every other file never fingerprinted.
 
 **Works with other settings.** Only Fingerprint missing files reads it; fingerprinting of named files and Automatic fingerprinting fingerprint whatever they are given.
 
@@ -540,7 +566,7 @@ System status checks its version once per session and recommends an upgrade belo
 
 **When to change it.** Choose A failed fingerprint to keep gating such clips.
 
-**What never changes.** Every other write gate (readable source, integrity audit, Review) still applies.
+**What never changes.** Every other write gate (readable source, integrity check, Review) still applies.
 
 *Settings → Identification and research → Fingerprints → Advanced → Clips under 3 s · exported and imported with settings profiles.*
 
@@ -1573,7 +1599,7 @@ An album MusicBrainz marks Live or Compilation is Live or a Compilation; a live 
 
 **Default.** Albums and EPs: they are what most people mean by a missing album, and most singles are on an album already.
 
-**Example.** An artist with 9 albums, 3 EPs, 40 singles and 2 live albums on MusicBrainz, of which your Library has 7 albums: Albums and EPs lists 2 albums and 3 EPs; Every release type also lists the singles and the live albums you lack.
+**Example.** An artist with 9 albums, 3 EPs, 40 singles and 2 live albums on MusicBrainz, of which your library has 7 albums: Albums and EPs lists 2 albums and 3 EPs; Every release type also lists the singles and the live albums you lack.
 
 **Works with other settings.** Missing albums: official releases only and the run's year range narrow the list further. The Tools page's Release types box starts from this choice.
 
@@ -1598,7 +1624,7 @@ An album MusicBrainz marks Live or Compilation is Live or a Compilation; a live 
 
 **Default.** On: bootlegs and promotions are seldom what you want to find, and some artists have hundreds of them.
 
-**Example.** An artist with 12 official albums and 30 bootleg concert recordings: on, the report compares the 12 albums with your Library; off, it lists the bootlegs as missing too.
+**Example.** An artist with 12 official albums and 30 bootleg concert recordings: on, the report compares the 12 albums with your library; off, it lists the bootlegs as missing too.
 
 **Works with other settings.** The pages MusicBrainz sends differ for each choice, so the first run with the other choice reads the discography again (then it comes from the cache). Missing albums: release types still applies.
 
@@ -1620,7 +1646,7 @@ Each album counts as one release group of its title: the one of the kind its tra
 
 **Choices and their effect**
 
-- **On**: An unmatched album of the artist named like a release group puts one release group of that title in your Library; the report says it matched by title.
+- **On**: An unmatched album of the artist named like a release group puts one release group of that title in your library; the report says it matched by title.
 - **Off**: Only matched files count, so an album you have that was never identified is listed as missing.
 
 **Default.** On: many albums in a library were never identified, and listing them as missing would make the report noisy.
@@ -1888,7 +1914,7 @@ Deep Research reads it when it ranks a recording's releases (Process To Approval
 
 **Choices and their effect**
 
-- **Hold them for Review · Recommended** (`review`): A proposal that only repeats those tags gets a recording confidence of at most 0.70, the marker "embedded tagger identity conflicts with the file and folder names" and evidence naming the conflict; Full Auto holds it on every route, and research never settles the track as already correct. A file name of no evidence ("Track 03", only digits) and generic folders (Music, CD1, a letter range, and your Library container folders and intake folders) never count as a conflict.
+- **Hold them for Review · Recommended** (`review`): A proposal that only repeats those tags gets a recording confidence of at most 0.70, the marker "embedded tagger identity conflicts with the file and folder names" and evidence naming the conflict; Full Auto holds it on every route, and research never settles the track as already correct. A file name of no evidence ("Track 03", only digits) and generic folders (Music, CD1, a letter range, and your library container folders and intake folders) never count as a conflict.
 - **Trust the tags** (`off`): Such proposals keep the confidence research gave them.
 
 **Default.** Hold them for Review: an automatic tagger's lookup can name an entirely different recording (a song tagged as a language lesson, folk tracks tagged as unrelated acts), and research would repeat that identity at high confidence.
@@ -1935,7 +1961,7 @@ Deep Research reads it when it ranks a recording's releases (Process To Approval
 <details>
 <summary><b>Damaged or joined file (length mismatch)</b> · <code>duration_mismatch_hold</code> · default: Hold it for a listen</summary>
 
-**What it decides.** What happens to a file whose decoded audio runs materially longer than the length its MPEG header gives (a Xing or Info frame count, or the frames the reader counted): more than 15 % and more than ten seconds longer. Such a file is damaged or several recordings joined into one, and neither length is the song's. Research (Process To Approval, Deep Research) marks every proposal `duration_mismatch` (damaged or concatenated) and compares the header's length, the first recording's; Full Auto holds the whole track for a listen (`duration_mismatch`); Review shows the reason; the audio-integrity audit (the audio-integrity check, whose findings Review and Activity show) reports the finding `duration_mismatch`. A header that claims more than the decoded audio is the unreliable file header, not this.
+**What it decides.** What happens to a file whose decoded audio runs materially longer than the length its MPEG header gives (a Xing or Info frame count, or the frames the reader counted): more than 15 % and more than ten seconds longer. Such a file is damaged or several recordings joined into one, and neither length is the song's. Research (Process To Approval, Deep Research) marks every proposal `duration_mismatch` (damaged or concatenated) and compares the header's length, the first recording's; Full Auto holds the whole track for a listen (`duration_mismatch`); Review shows the reason; the audio-integrity check (the audio-integrity check, whose findings Review and Activity show) reports the finding `duration_mismatch`. A header that claims more than the decoded audio is the unreliable file header, not this.
 
 **Choices and their effect**
 
@@ -1998,7 +2024,7 @@ The full and album routes, which have MusicBrainz release proof, are held too: t
 
 **Example.** A file header says 3 minutes and decoding finds 4 minutes. Leave the album for Review keeps that album decision out of an automatic write.
 
-**Works with other settings.** An MP3 whose header gives only an estimate (a variable bitrate without a Xing/Info/VBRI frame count, a bogus first frame) has its frames counted when it is inspected: the inventory's length is the counted one, the estimate is kept beside it (`header_duration_seconds`), research compares the counted length, and the file is not held here. The integrity audit reports the header problem separately; a repaired file is researched again.
+**Works with other settings.** An MP3 whose header gives only an estimate (a variable bitrate without a Xing/Info/VBRI frame count, a bogus first frame) has its frames counted when it is inspected: the inventory's length is the counted one, the estimate is kept beside it (`header_duration_seconds`), research compares the counted length, and the file is not held here. The integrity check reports the header problem separately; a repaired file is researched again.
 
 **When to change it.** Choose Trust the decoded length when the header problems of your library are known and the decoded comparison is enough.
 
@@ -2361,7 +2387,7 @@ Each new change starts the wait again, so busy work reads the whole queue once p
 
 **Example.** If a cover lookup and an album lookup run together, both draw from the same Deezer request limit.
 
-**Works with other settings.** Independent of Requests per second; needs Network privacy. Deezer has no switch of its own: it is a credential-free source of artwork discovery and of Deep Research (which needs MusicBrainz, MusicBrainz). Empty Deezer searches are cached 6 hours, others for Cache retention.
+**Works with other settings.** Independent of Requests per second; needs Network privacy and Ask Deezer. Deep Research also needs MusicBrainz. Empty Deezer searches are cached 6 hours, others for Cache retention.
 
 **When to change it.** Keep 2.0; lower it only if Deezer starts refusing requests (its circuit breaker opens).
 

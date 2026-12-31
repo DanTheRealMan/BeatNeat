@@ -12,6 +12,7 @@ from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, OUTDATED_LABEL
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import integrity_badge, review_state_parts
+from beatneat.ui.messages_review import UNDONE_AT
 from beatneat.ui.review_album_dialog import ReviewAlbumDialog
 from beatneat.ui.review_bulk import ReviewBulkBar
 from beatneat.ui.review_hover_card import HoverChange, hover_card_content, selection_summary
@@ -33,12 +34,22 @@ def test_english_states_are_only_translated_when_shown(language: str) -> None:
         assert review_state_parts("No Changes")[0].word == words.LIBRARY_BADGE_UP_TO_DATE()
         assert review_state_parts("Applied · Cover waiting")[2] != "Cover waiting"
         assert review_state_parts("Approved · Cover only")[2] != "Cover only"
-        assert review_state_parts("Undone · Cover kept")[1] != "Undone · cover kept"
+        undone, word, detail = review_state_parts("Undone at 14:05 · Cover kept")
+        assert (undone.key, word) == ("undone", None)
+        assert undone.word == UNDONE_AT(time="14:05")
+        assert detail == words.QUEUE_COVER_KEPT() != "Cover kept"
         assert review_state_parts("Album Recheck Needed")[1] != "Album recheck needed"
         assert integrity_badge(DAMAGED_SOURCE_BADGE) == ("failed", words.LIBRARY_DAMAGED())
         assert integrity_badge(OUTDATED_LABEL)[1] == words.LIBRARY_INTEGRITY_OUTDATED()
         assert integrity_badge("Unknown detail") == ("not_started", "Unknown detail")
     assert review_state_parts(source)[1:] == (None, "Filename/path change")
+    undone, word, detail = review_state_parts("Undone at 14:05 · Cover kept")
+    assert (undone.key, undone.word, word, detail) == (
+        "undone",
+        "Undone at 14:05",
+        None,
+        "Cover kept",
+    )
 
 
 @pytest.mark.parametrize("language", ["de", "fr", "es"])
@@ -81,6 +92,10 @@ def test_hover_and_long_title(qtbot: Any, language: str) -> None:
     with using_catalog(load_catalog(language)):
         hover = hover_card_content(item, document)
         assert hover.check_title == words.WHY_CHECK()
+        undone = _item(candidate_status="applied", apply_undone=True)
+        badge = hover_card_content(undone, document).state_word
+        assert badge not in ("Undone", words.LIBRARY_BADGE_APPLIED())
+        assert selection_summary([undone] * 2, {}) == (words.RECOVERY_ROW_UNDONE(n=2),)
         assert HoverChange("Artist", "Track", "TRACK").difference_label != "Capitals only"
         lines = selection_summary([item] * 3, {})
         assert "3" in lines[0] and "need review" not in lines[0]

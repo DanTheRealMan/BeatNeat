@@ -45,7 +45,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import threading
 import time
 import uuid
@@ -62,6 +61,9 @@ from beatneat.application.companion_files import path_present
 from beatneat.application.filename_playlist_recovery import guard_rename_paths
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.mutation_plan import SourceIdentity
+from beatneat.application.song_turns import HELD, SONG_IN_USE
+from beatneat.application.song_turns import LOCK as _LOCK
+from beatneat.application.song_turns import song_key as _song
 from beatneat.automation.recovery_transaction import (
     SongChanged,
     Standing,
@@ -93,6 +95,7 @@ from beatneat.automation.repair_owners import (
     this_program,
 )
 from beatneat.db.inventory_path_history import places_since
+from beatneat.db.newer_song_changes import newer_song_change
 from beatneat.db.plex_repair_journal import (
     JournalEntry,
     JournalSpec,
@@ -114,7 +117,7 @@ _IN_BACKUP: Final = "The original is in the backup folder."
 _CHANGED: Final = f"{SongChanged()} Nothing was repaired."
 _PROTECTED: Final = "This song is write-protected. Remove the protection, then {} it."
 _BACK: Final = "The original file is back."
-_BUSY: Final = "Another repair of this song is running. Wait until it has finished."
+_BUSY: Final = SONG_IN_USE
 _TO_SCAN: Final = "The Library could not be updated for 1 song: scan its folder."
 # What an older BeatNeat journaled when neither file got the place.
 _UNPLACED: Final = frozenset({"kept_in_recovery", "name_taken"})
@@ -135,8 +138,7 @@ class _Turn:
 
 
 _TURNS: Final[WeakValueDictionary[str, _Turn]] = WeakValueDictionary()
-_RUNNING: Final[set[str]] = set()  # the confirmations being carried out now, and their songs
-_LOCK: Final = threading.Lock()  # of these two
+_RUNNING: Final = HELD  # the confirmations being carried out now, and their songs
 
 
 class MediaRepairs:
@@ -244,12 +246,15 @@ class MediaRepairs:
             self._append(identifier, "STARTED", run, path, message, started)
             yield JournalEntry(identifier, run, path, "STARTED", message, now, now, started, {}, 1)
 
-    def journal(self, *, run_id: str | None = None, limit: int = 200) -> dict[str, Any]:
-        entries = self._journal().list_recent(limit=limit, run_id=run_id)
+    def journal(
+        self, *, run_id: str | None = None, limit: int = 200, before: int | None = None
+    ) -> dict[str, Any]:
+        entries = self._journal().recent_page(limit=limit, run_id=run_id, before=before)
         return {
             "entries": [entry.document() for entry in entries],
             "count": len(entries),
-            "runs": self._journal().runs(limit=20),
+            "runs": self._journal().runs(limit=20) if before is None else [],
+            **({"next_before": entries[-1].last_sequence} if len(entries) == limit else {}),
             "interrupted": [entry.entry_id for entry in entries if entry.state in _UNFINISHED],
         }
 
@@ -355,11 +360,16 @@ class MediaRepairs:
                     continue
                 if progress is not None:
                     progress(number - 1, len(ready), Path(item["path"]).name)
+                if is_cancelled is not None and is_cancelled():
+                    results.extend(
+                        self._not_started(other["path"]) for other in ready[number - 1 :]
+                    )
+                    break
                 started = time.monotonic()
                 result = carry_out(item, run, backup)
                 result["elapsed_seconds"] = round(time.monotonic() - started, 3)
                 results.append(result)
-            if progress is not None:
+            if progress is not None and not any(item.get("cancelled") for item in results):
                 progress(len(ready), len(ready), "done")
         left_out = [item for item in current["items"] if item["status"] != "ready"]
         return self._outcome(run, results, left_out)
@@ -388,6 +398,7 @@ class MediaRepairs:
             "run_id": run,
             "results": results,
             "counts": counts,
+            **({"cancelled": True} if counts.get("not_started") else {}),
             "repaired_count": len(repaired),
             "failed_count": counts.get("FAILED", 0),
             # Not settled: each start, and Undo, looks at them again.
@@ -677,12 +688,20 @@ class MediaRepairs:
                     return path
         return None
 
+    def _newer(self, entry: JournalEntry, place: Path) -> str:
+        """0.9.10: which newer change of BeatNeat took the song away and is undone first, if any."""
+
+        return newer_song_change(
+            self._service.session_factory, (Path(entry.scope), place), entry.started_at
+        )
+
     def _nowhere(self, entry: JournalEntry, place: Path, digest: str, size: Any) -> bool:
         """Whether nobody can say where the song of an empty place is: BeatNeat didn't move it,
         and neither its folder nor the Library has these bytes. Then a person who presses Undo
-        gets the original back, as before 0.9.1. A start never acts on this."""
+        gets the original back, as before 0.9.1. A start never acts on this. 0.9.10: after a
+        conversion or a removal of BeatNeat it is known: that change is undone first."""
 
-        if self._places(entry):
+        if self._places(entry) or self._newer(entry, place):
             return False
         return size is None or self._moved_by_somebody(entry, place, digest, int(size)) is None
 
@@ -748,9 +767,8 @@ class MediaRepairs:
                 by = f"it is not known who moved it: BeatNeat stopped during its {noun}."
             if unclear and older:
                 by += " If it was not you, Undo puts the original back."
-            reason = self._moved(entry, swap.place) or (
-                f"The song is no longer at {swap.place}, and {by}"
-            )
+            reason = self._newer(entry, swap.place) or self._moved(entry, swap.place)
+            reason = reason or (f"The song is no longer at {swap.place}, and {by}")
         elif promised:
             reason = (
                 f"Another file is at {swap.place} now, so the original could not go back. Move or "
@@ -827,7 +845,7 @@ class MediaRepairs:
         it said before stays in it, and a look that found nothing new is not journaled."""
 
         copy = _path(staged.get("recovery_path"))
-        held = _held(copy, swap.old)
+        held = _held(swap, copy, swap.old)
         message = f"{reason}{held}"
         details = {**_files(staged), "problem": reason, **_given({"looked": looked()})}
         known = bool(held)
@@ -1000,7 +1018,8 @@ class MediaRepairs:
             if where == "old":
                 if is_write_protected(place):
                     raise OSError(_PROTECTED.format("undo"))
-                # Of an Undo that stopped before its swap.
+                # Of an Undo that stopped before its swap: its copy can be half written.
+                discard(swap.incoming, None, left)
                 discard_new(swap, left)
                 discard_old(swap, left)
                 entry, swap, begun = self._undo_begins(entry, forward, swap, on_disk(place), backup)
@@ -1042,7 +1061,7 @@ class MediaRepairs:
             begun = {}  # the files are as they were before this Undo
             problem += " Nothing was changed."
         else:
-            problem = (problem or self._why_not(entry, swap, where)) + _held(copy, original)
+            problem = (problem or self._why_not(entry, swap, where)) + _held(swap, copy, original)
         message = f"The Undo stopped. {problem}"
         seen_now = looked() or outcome.get("looked")
         journaled = entry.message == message and outcome.get("looked") == seen_now
@@ -1227,6 +1246,8 @@ class MediaRepairs:
         """Why an Undo does not go on although every file could be read."""
 
         noun = self._noun(entry.started)
+        if where == "gone" and (newer := self._newer(entry, swap.place)):
+            return newer
         if moved := self._moved(entry, swap.place):
             return (
                 f"{moved} If it is this song, undo its later change first, then undo the {noun}. "
@@ -1322,7 +1343,7 @@ class MediaRepairs:
         service = self._service
         outcome: dict[str, Any] = {"inventory": "scanned"}
         steps: tuple[tuple[str, Callable[[], object]], ...] = (
-            ("scan", lambda: service.scan(selected_files=[path])),
+            ("scan", lambda: service.scan(selected_files=[path], after_write=True)),
             ("integrity_audit", lambda: service.integrity_audit([path])),
             ("fingerprint", lambda: service.fingerprint([path])),
         )
@@ -1407,13 +1428,27 @@ def spelled(path: Path) -> Path:
         return path
 
 
-def _held(copy: Path | None, original: str) -> str:
-    """The sentence that names the backup copy, when it was seen there with the original's bytes."""
+def _held(swap: Swap, copy: Path | None, original: str) -> str:
+    """The sentence that says where the song is: the person's own changed file, which still has its
+    hidden name, before the older backup copy, when that was seen with the original's bytes. A
+    hidden file that can't be read now (its drive is away) is named together with the copy."""
 
+    hidden = ""
+    if (aside := swap.aside) is not None and path_present(aside):
+        there = None
+        with suppress(Exception):
+            there = seen(aside)
+        if there != swap.old:
+            hidden = (
+                f" Your song has this hidden name for now: {aside} Do not delete it. Undo, or the "
+                "next start of BeatNeat, gives it its own name back."
+            )
+        if there is not None and hidden:
+            return hidden
     with suppress(Exception):
         if copy is not None and seen(managed_path(copy)) == original:
-            return f" The original is in the backup folder: {copy}"
-    return ""
+            return f"{hidden} The original is in the backup folder: {copy}"
+    return hidden
 
 
 def _given(details: Mapping[str, Any]) -> dict[str, Any]:
@@ -1444,12 +1479,6 @@ def _sizes(*sizes: Any) -> tuple[int, ...]:
     """The sizes, when each is known."""
 
     return () if None in sizes else tuple(int(size) for size in sizes)
-
-
-def _song(path: Path) -> str:
-    """The key under which one repair or Undo works on a song."""
-
-    return os.path.normcase(path.absolute())
 
 
 @contextmanager

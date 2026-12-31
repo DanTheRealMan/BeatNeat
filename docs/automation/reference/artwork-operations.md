@@ -37,7 +37,7 @@ The 32 operations of this area, generated from the code like the rest of the [op
 | [`artwork.artist_images.execute`](#op-artwork-artist_images-execute) | writes media and database | yes | `preview_id` | Save one exact confirmed artist image. |
 | [`artwork.artist_images.undo`](#op-artwork-artist_images-undo) | writes media and database | yes | `operation_id` | Undo a committed artist image write. |
 | [`library.folder_art.audit`](#op-library-folder_art-audit) | read-only |  | — | List the folder-level images Plex or Windows Media Player show as album art, and classify each folder as single-album or mixed-album. |
-| [`library.folder_art.quarantine.preview`](#op-library-folder_art-quarantine-preview) | preview |  | — | Bind the folder images of 1-256 mixed-album folders (at most 4,096 images) by size and modification time into a confirmation identifier. |
+| [`library.folder_art.quarantine.preview`](#op-library-folder_art-quarantine-preview) | preview |  | — | Bind the folder images of the selected mixed-album folders by size and modification time into a confirmation identifier. |
 | [`library.folder_art.quarantine.execute`](#op-library-folder_art-quarantine-execute) | writes media and database |  | `preview_id` | Move an unchanged preview's folder images out of the folders: to verified managed recovery by default (SHA-256 receipts, preserving hidden, system and read-only attributes). |
 | [`library.folder_art.restore`](#op-library-folder_art-restore) | writes media and database |  | `operation_id` | Undo a folder-art quarantine batch or one folder operation: restore every managed-recovery image to its exact path and attributes after SHA-256 verification. |
 
@@ -150,8 +150,8 @@ For paid models a picture starts only while this month's and this run's remainin
 per-picture cap (`ai_cover_reading_image_budget_usd`). A custom endpoint needs both token prices or
 the free local setting.
 
-- **Arguments:** *`count_only`*, *`limit`*, *`paths`*, *`refresh`*. `paths` (up to 10,000), `limit`,
-  `refresh`, `count_only`.
+- **Arguments:** *`count_only`*, *`limit`*, *`paths`*, *`refresh`*. `paths`, `limit`, `refresh`,
+  `count_only`.
 - **Result:** as `library.ai_research_report.run`, plus `skipped` (no picture, an unreadable file or
   picture).
 - **Safety:** evidence only; writes only its own tables, never a file, a tag, a cover or a Review
@@ -407,9 +407,11 @@ Tags and names are unchanged.
 <details>
 <summary><code>artwork.cover_only_batch.execute</code>: Start a cover write for separately reviewed albums.</summary>
 
-- **Arguments:** *`albums`*, *`synchronize_plex`*. `albums` (ordered `path` and `confirmation_id`
-  pairs from `artwork.cover_only.preview`), `synchronize_plex` (left out: as in Settings; true: also
-  when Settings update Plex by hand; false: never).
+- **Arguments:** *`albums`*, *`raise_limits`*, *`selection_id`*, *`synchronize_plex`*. `albums`
+  (ordered `path` and `confirmation_id` pairs from `artwork.cover_only.preview`), `raise_limits`
+  (true only after confirming the extra recovery space for this run), optional `selection_id` (32
+  lowercase hex digits shared by parts of one choice), `synchronize_plex` (left out: as in Settings;
+  true: also when Settings update Plex by hand; false: never).
 - **Result:** an operation run, with the albums' posters in Plex in `plex_posters`. Pause or Cancel
   between albums, and Continue with the same plans while the originating service holds them. After a
   restart, check Activity and preview the remaining tracks again.
@@ -723,9 +725,9 @@ from the inventory, else the file's tags.
 
 <a id="op-library-folder_art-quarantine-preview"></a>
 <details>
-<summary><code>library.folder_art.quarantine.preview</code>: Bind the folder images of 1-256 mixed-album folders (at most 4,096 images) by size and modification time into a confirmation identifier.</summary>
+<summary><code>library.folder_art.quarantine.preview</code>: Bind the folder images of the selected mixed-album folders by size and modification time into a confirmation identifier.</summary>
 
-- **Arguments:** `folders`, *`excluded_roots`*. `folders` (1-256), `excluded_roots`.
+- **Arguments:** `folders`, *`excluded_roots`*. `folders`, `excluded_roots`.
 - **Result:** the images and `confirmation_id`.
 - **Safety:** read-only.
 - **Limits:** single-album folders, configured intake folders, explicit `excluded_roots`, their

@@ -99,6 +99,14 @@ give the same advice. The server stops before it can open a browser page. For 15
 after that attempt, the status icon and the command to open Review in a browser can also
 explain why the server didn't start.
 
+If BeatNeat was stopped during an update of the database, start it again. It goes on where it was.
+In rare cases it stops and says:
+
+> An earlier update of this library was interrupted. BeatNeat can't tell whether what it left is
+> safe to replace, so it changed none of it. Go back with the backup from before the update.
+
+If the Windows program made that backup, the message names the file.
+
 Going back requires the verified database backup you made **before the update**.
 Restoring it loses later changes to the library. Keep a separate backup of the current
 library before restoring anything.

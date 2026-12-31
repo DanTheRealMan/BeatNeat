@@ -115,6 +115,9 @@ def _window(
     )
     qtbot.addWidget(window)
     window.navigation.setCurrentRow(Workspace.REVIEW)
+    # 0.9.10: a proposal that matches the song has nothing to decide; All shows it.
+    window.review_queue_controller.set_review_state_filter("all")
+    qtbot.waitUntil(lambda: window.review_page.review_model.rowCount() == 1)
     window.review_page.review_table.selectRow(0)
     return window, candidate_id
 

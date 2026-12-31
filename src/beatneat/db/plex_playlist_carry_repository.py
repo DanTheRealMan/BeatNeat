@@ -11,6 +11,7 @@ move or a carry a reviewer dismissed. The legal transitions are enforced here an
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -96,6 +97,12 @@ class PlexPlaylistCarry:
     attempts: int
     outcome: dict[str, Any]
     event_count: int
+    # 0.9.10: the run it belongs to; whether a restored song takes its own place again, and whether
+    # its kept copy stands there until then.
+    batch_id: str | None = None
+    restored: bool = False
+    replaces: bool = False
+    restored_file: dict[str, Any] | None = None
 
     @property
     def open(self) -> bool:
@@ -214,8 +221,20 @@ class PlexPlaylistCarryStore:
                 "occurred_at": timestamp,
             },
         )
+        sequence = int(result.scalar_one())
+        if event.details and {"place", "page", "pages"} & event.details.keys():
+            # Verify every part before committing the batch and releasing the Plex request.
+            saved = session.scalar(
+                text(
+                    "SELECT payload_document FROM plex_playlist_carry_events "
+                    "WHERE sequence=:sequence AND carry_id=:carry AND playlist_key=:playlist"
+                ),
+                {"sequence": sequence, "carry": event.carry_id, "playlist": playlist_key},
+            )
+            if saved != document:
+                raise ValueError("The saved playlist is incomplete.")
         return PlexPlaylistCarryEvent(
-            sequence=int(result.scalar_one()),
+            sequence=sequence,
             carry_id=event.carry_id,
             event_index=event_index,
             event_type=event.event_type,
@@ -252,6 +271,49 @@ class PlexPlaylistCarryStore:
 
         return self._carries_with_heads(OPEN_EVENTS, limit=None)
 
+    def captured(
+        self, *, sources: Iterable[str] = (), batch_id: str | None = None
+    ) -> tuple[PlexPlaylistCarry, ...]:
+        """0.9.10: every carry recorded for one of these files, or in this run, oldest first."""
+
+        where, parameters = (
+            (
+                "lower(source_path) IN (SELECT lower(value) FROM json_each(:value))",
+                {"value": json.dumps(list(sources))},
+            )
+            if batch_id is None
+            else (
+                "json_extract(payload_document, '$.details.batch_id') = :value",
+                {"value": batch_id},
+            )
+        )
+        with self._session_factory() as session:
+            identifiers = [
+                str(row[0])
+                for row in session.execute(
+                    text(
+                        "SELECT carry_id FROM plex_playlist_carry_events "
+                        f"WHERE event_type = 'CAPTURED' AND {where} "  # nosec B608
+                        "ORDER BY sequence"
+                    ),
+                    parameters,
+                )
+            ]
+        return self.carries(identifiers)
+
+    def replacements(self, playlist_key: str) -> tuple[PlexPlaylistCarry, ...]:
+        """All completed steps in one playlist, in the order they took effect."""
+
+        with self._session_factory() as session:
+            ids = session.scalars(
+                text(
+                    "SELECT carry_id FROM plex_playlist_carry_events "
+                    "WHERE playlist_key = :key AND event_type = 'CARRIED' ORDER BY sequence"
+                ),
+                {"key": playlist_key},
+            ).all()
+        return self.carries(ids)
+
     def list_recent(
         self, *, limit: int = 200, states: Iterable[str] | None = None
     ) -> tuple[PlexPlaylistCarry, ...]:
@@ -285,6 +347,14 @@ class PlexPlaylistCarryStore:
                     {"limit": limit},
                 ).all()
             ]
+        return self.carries(identifiers)
+
+    def carries(self, identifiers: Sequence[str]) -> tuple[PlexPlaylistCarry, ...]:
+        """These carries, in this order; one that is not in the journal is left out."""
+
+        if not identifiers:
+            return ()
+        with self._session_factory() as session:
             rows = (
                 session.execute(
                     text(
@@ -307,6 +377,24 @@ class PlexPlaylistCarryStore:
         )
 
 
+def checkpoint(
+    carry_id: str, message: str, place: dict[str, Any]
+) -> list[NewPlexPlaylistCarryEvent]:
+    """One atomic append, including for playlists larger than an event's 64 KiB limit."""
+
+    def part(details: dict[str, Any]) -> NewPlexPlaylistCarryEvent:
+        return NewPlexPlaylistCarryEvent(carry_id, "FAILED", message, details=details)
+
+    data = json.dumps(place, separators=(",", ":"))
+    if len(data) < 55_000:
+        return [part({"place": dict(place)})]
+    pages = [part({"page": data[i : i + 28_000]}) for i in range(0, len(data), 28_000)]
+    return [
+        *pages,
+        part({"pages": len(pages), "digest": hashlib.sha256(data.encode()).hexdigest()}),
+    ]
+
+
 def fold_carry(events: tuple[PlexPlaylistCarryEvent, ...]) -> PlexPlaylistCarry:
     """Summarize a carry's events (oldest first) into its current state."""
 
@@ -317,6 +405,21 @@ def fold_carry(events: tuple[PlexPlaylistCarryEvent, ...]) -> PlexPlaylistCarry:
     if not isinstance(membership, dict):
         raise ValueError("A captured Plex playlist carry lacks its membership.")
     outcome = head.details if head.event_type in {"CARRIED", "FAILED"} else {}
+    if head.details.get("undo_order"):
+        outcome = head.details
+    if head.event_type in OPEN_EVENTS or outcome.get("undo_order"):
+        for index in range(len(events) - 1, -1, -1):
+            event = events[index]
+            if "pages" in event.details:
+                count = event.details["pages"]
+                data = "".join(e.details["page"] for e in events[index - count : index])
+                if hashlib.sha256(data.encode()).hexdigest() != event.details["digest"]:
+                    raise ValueError("The saved playlist is incomplete.")
+                outcome = {**outcome, "place": json.loads(data)}
+                break
+            if "place" in event.details:
+                outcome = {**outcome, "place": event.details["place"]}
+                break
     return PlexPlaylistCarry(
         carry_id=first.carry_id,
         state=head.event_type,
@@ -331,6 +434,10 @@ def fold_carry(events: tuple[PlexPlaylistCarryEvent, ...]) -> PlexPlaylistCarry:
         attempts=sum(event.event_type == "FAILED" for event in events),
         outcome=outcome,
         event_count=len(events),
+        batch_id=_optional_text(details.get("batch_id")),
+        restored=details.get("restored") is True,
+        replaces=details.get("replaces") is True,
+        restored_file=details.get("restored_file"),
     )
 
 

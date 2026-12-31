@@ -1,6 +1,6 @@
 """0.8.61: the recovery notice names the files and opens Check and resolve.
 
-"Transaction recovery needs attention" listed two files without a way to fix them. The
+"Interrupted changes need attention" listed two files without a way to fix them. The
 window banner and Home's Configuration and health now name the files and offer Check and resolve
 first; the journal's recovery list and Activity's interrupted-changes banner open it too. The
 dialog shows each file as it is now; Mark as resolved (normal style: it changes no file) records
@@ -59,7 +59,7 @@ def test_the_notice_names_the_file_and_opens_check_and_resolve(
     try:
         banner = window.banners.area.banner(RECOVERY_KEY)
         assert banner is not None
-        assert banner.spec.title == "Transaction recovery needs attention"
+        assert banner.spec.title == "Interrupted changes need attention"
         assert "“066 - Easybeats - Friday On My Mind.mp3” (a tag change and rename)" in (
             banner.spec.text
         )
@@ -104,7 +104,7 @@ def test_home_lists_the_notice_with_check_and_resolve(
         need = next(
             row
             for row in panel.need_rows()
-            if row.fact and row.fact.label == "Transaction recovery needs attention"
+            if row.fact and row.fact.label == "Interrupted changes need attention"
         )
         assert need.fact is not None
         assert need.fact.destination == f"banner:{RECOVERY_KEY}"

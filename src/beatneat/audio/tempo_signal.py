@@ -209,7 +209,21 @@ def analyse_file(
     return replace(
         result,
         decoder_windows=tuple(places),
-        decoder_note=DECODER_NOTE if any(place.skipped for place in places) else None,
+        decoder_note=DECODER_NOTE
+        if any(
+            place.skipped
+            and not (
+                path.suffix.casefold() == ".mp3"
+                and place.accepted
+                and not place.forced_mp3
+                and not place.error_lines
+                and not place.interrupted
+                and not place.timed_out
+                and 0 < place.requested_samples - place.received_samples <= SAMPLE_RATE * 0.08
+            )
+            for place in places
+        )
+        else None,
     )
 
 
@@ -347,6 +361,8 @@ def _vote(evidence: list[_WindowEvidence], *, planned: int) -> TempoKeyMeasureme
     key, key_agreements = _vote_key(
         [item.key for item in evidence if item.key is not None], planned
     )
+    if len(evidence) == 1 and evidence[0].seconds < 10:
+        key, key_agreements = None, 0
     confidence: Literal["lower", "supported"] | None = None
     if bpm_agreements:
         confidence = "lower" if bpm_agreements == 1 else "supported"

@@ -67,7 +67,7 @@ class _LabelTool:
     has_full_tool = False
     takes_query = True
     rows_are_files = False
-    actions = (ToolAction("journal", "Show the journal", "Reads.", reads_only=True),)
+    actions = (ToolAction("journal", "Show earlier changes", "Reads.", reads_only=True),)
     filters = (
         ToolFilter(
             "state",
@@ -501,6 +501,22 @@ class _CardTool(_LabelTool):
     def coverage(self, service: _Service, query: Any) -> str:
         service.calls.append(f"coverage {query['scope']}")
         return f"Covers {query['scope']}."
+
+
+def test_changing_cards_keeps_the_reason_a_check_failed(qtbot: Any) -> None:
+    service = _Service()
+    service.fail = "audit"
+    page, _ = open_page(qtbot, service, _CardTool())
+    view = page._view
+    assert view is not None
+    cards = view.cards["scope"].cards
+    cards["all"].button.click()
+    page.audit_button.click()
+    idle(qtbot, page)
+    assert "The folder is away." in page.message_label.text()
+    cards["folder"].button.click()
+    qtbot.waitUntil(lambda: view.coverage.text() == "Covers folder.")
+    assert page.message_label.isVisible() and "The folder is away." in page.message_label.text()
 
 
 def test_nothing_is_checked_before_a_scope_is_chosen(qtbot: Any) -> None:

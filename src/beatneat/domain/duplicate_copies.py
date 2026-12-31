@@ -1,8 +1,8 @@
 """Duplicate copies of one recording: proof, versions, ranking and the kept copy (0.7.61).
 
 The duplicate-copies rule: for duplicate copies of the same track, keep the copy with the best
-audio (lossless, then the higher effective bit rate, then the integrity audit's verdict: pass,
-then not yet checked, then attention, then fail); on a tie prefer the copy under the first folder
+audio. Compare playback damage before format, bit rate and the structural check.
+On a tie prefer the copy under the first folder
 of the location priority (for example an ``Albums`` folder, then every other folder, then a
 ``Device Backups`` folder last; :data:`DEFAULT_LOCATION_PRIORITY` is only ``*``, which prefers no
 folder), then the copy whose tags
@@ -44,6 +44,7 @@ This module holds the pure rules (no I/O):
 from __future__ import annotations
 
 import hashlib
+import ntpath
 import os
 import re
 import unicodedata
@@ -151,7 +152,7 @@ INTEGRITY_ORDER: Final[Mapping[str, int]] = {
     "damaged": 0,
 }
 INTEGRITY_LABELS: Final[Mapping[str, str]] = {
-    "pass": "passes the integrity audit",  # nosec B105 # an integrity verdict, not a password
+    "pass": "passes the integrity check",  # nosec B105 # an integrity verdict, not a password
     "not_checked": "integrity not checked",
     "outdated": "integrity checked by an older version",
     "attention": "integrity: attention",
@@ -187,6 +188,8 @@ _FAMILIES: Final[Mapping[str, str]] = {
     ".mkv": "matroska",
     ".webm": "matroska",
 }
+# The families whose ending doesn't say whether a file is lossless: its header does.
+ASKED_FAMILIES: Final = frozenset({"mp4", "asf", "wavpack", "matroska", "ogg"})
 # WAV and supported AIFF encodings carry uncompressed audio.
 _LOSSLESS_SUFFIXES: Final = frozenset(
     {".flac", ".ape", ".wav", ".aif", ".aiff", ".aifc", ".dsf", ".dff"}
@@ -256,6 +259,8 @@ def lossless_suffix(suffix: str) -> bool:
 # them about 2.3 million times for some hundred thousand distinct values on a production-size
 # library, so each keeps its recent answers (bounded; the same answers, computed once).
 KEY_MEMORY: Final = 1 << 17
+# 0.9.10: what a ranking asks again and again of the same few paths, while it ranks one group.
+_GROUP_MEMORY: Final = 1 << 10
 
 
 def _folded_text(value: str | None) -> str:
@@ -378,6 +383,7 @@ STANDARD_NAME_LABELS: Final[Mapping[int, str]] = {
 }
 
 
+@lru_cache(maxsize=_GROUP_MEMORY)
 def name_standardness(name: str, rendered: str | None = None) -> int:
     """How standard a file name is (higher is better):
 
@@ -469,8 +475,14 @@ def _absolute_folder(entry: str) -> bool:
     return os.name != "nt" and PurePosixPath(entry).is_absolute()
 
 
+@lru_cache(maxsize=_GROUP_MEMORY)
 def _folder_key(value: str) -> str:
     return str(PureWindowsPath(value)).rstrip("\\").casefold()
+
+
+@lru_cache(maxsize=_GROUP_MEMORY)
+def _file_name(path: str) -> str:
+    return PureWindowsPath(path).name
 
 
 def location_rank(path: str, priority: Sequence[str]) -> tuple[int, str]:
@@ -719,7 +731,7 @@ class CopyFacts:
     folder_fit: FolderFit | None = None
     # 0.7.88 part B: the copy's audio-quality profile (None: neither cached nor read), its
     # length, and its fingerprint's mean bit error rate against the group's other copies (None:
-    # not compared). Only the detailed quality model reads them.
+    # not compared). Both models read saved evidence of playback damage.
     quality: QualityProfile | None = field(default=None, compare=False)
     duration: float | None = None
     fingerprint_ber: float | None = None
@@ -730,10 +742,11 @@ class CopyFacts:
     # The lossy file this lossless file was made from, when that is known. Such a copy ranks as
     # that file (:func:`ranked_as`): ``lossless`` is then False and ``bitrate`` its source's.
     origin: aq.LossyOrigin | None = None
+    repair_codes: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
-        return PureWindowsPath(self.path).name
+        return _file_name(self.path)
 
     @property
     def standard_name(self) -> int:
@@ -763,9 +776,8 @@ class RankedCopy:
     # 0.7.85: the kept copy a removed copy is removed in favour of (the best copy of its own
     # format class when both classes are kept); None for a kept copy.
     successor: str | None = None
-    # 0.7.88 part B (the detailed quality model): the copy's quality in a few words, and for a
-    # removed copy why it lost to its kept copy ("the kept copy has fewer decoder errors: no
-    # decoder error against 3 decoder error(s)"); None under the basic model.
+    # The detailed model's short summary and the reason a copy lost. Both models
+    # explain a loss on playback damage.
     quality_summary: str | None = None
     quality_reason: str | None = None
     # 0.8.36 part DQ: a kept copy whose only integrity findings are repairable (a truncated final
@@ -775,6 +787,9 @@ class RankedCopy:
     repair: str | None = None
     # A detailed factor can have several steps, such as the integrity verdict and decoder errors.
     deciding_stage: str | None = None
+    # 0.9.10: the copy that ruled this one out at that step, when the kept copy alone wouldn't
+    # have: it was never measured there, or its value is within the band. None otherwise.
+    decided_against: str | None = None
 
     @property
     def repair_planned(self) -> bool:
@@ -864,7 +879,8 @@ def _value(facts: CopyFacts, criterion: str, priority: Sequence[str]) -> object:
         return facts.standard_name
     if criterion == "remaster":
         return 1 if facts.remaster else 0
-    return (-len(facts.path), _reverse(facts.path.casefold()))
+    # 0.9.10: the names as Windows compares them, then the exact path: two files never tie.
+    return (-len(facts.path), _reverse(ntpath.normcase(facts.path)), _reverse(facts.path))
 
 
 def _reverse(text: str) -> tuple[int, ...]:
@@ -906,6 +922,7 @@ def copy_sort_key(
     facts = ranked_as(facts)
     names = criteria(order, prefer_fitting_folders=prefer_fitting_folders, remaster=facts.remaster)
     return (
+        aq.playback_rank(quality_view(facts)),
         *(_value(facts, name, priority) for name in names[:3]),
         1 if facts.origin is None else 0,
         *(_value(facts, name, priority) for name in names[3:]),
@@ -959,6 +976,8 @@ def deciding_step(
         )
         return "path" if loss is None else loss.stage
     winner, other = ranked_as(winner), ranked_as(other)
+    if aq.playback_rank(quality_view(winner)) != aq.playback_rank(quality_view(other)):
+        return aq.playback_step(quality_view(other))
     names = _with_origin(
         criteria(
             order,
@@ -1021,7 +1040,7 @@ def rank_copies(
     its own class (``successor``).
 
     0.7.88 part B: with ``quality`` of the detailed model, :func:`rank_copies_detailed` ranks
-    (``order`` is then not read); the basic model (or no ``quality``) is the 0.7.87 ranking.
+    (``order`` is then not read). Both models compare playback damage first.
     """
 
     if len(copies) < 2:
@@ -1056,6 +1075,8 @@ def rank_copies(
     def deciding(first: CopyFacts, other: CopyFacts) -> str:
         for name, mine, theirs in zip(names, key(first), key(other), strict=True):
             if mine != theirs:
+                if name == "integrity.playback":
+                    return aq.playback_step(quality_view(other))
                 return name
         return "path"
 
@@ -1074,6 +1095,9 @@ def rank_copies(
             else deciding(successor, facts)
         )
         reasons = describe(facts, priority)
+        reason = None
+        if decided in {"integrity.playback", "integrity.errors"} and successor is not None:
+            reason = loss_reason(aq.playback_loss(quality_view(successor), quality_view(facts)))
         ranked.append(
             RankedCopy(
                 facts=facts,
@@ -1082,6 +1106,7 @@ def rank_copies(
                 location=entry,
                 location_rank=location,
                 reasons=reasons,
+                quality_reason=reason,
                 decided_by=decided if decided == "format_class" else aq.factor_of(decided),
                 key=key(facts),
                 deciding_stage=decided,
@@ -1194,6 +1219,7 @@ def quality_view(facts: CopyFacts) -> aq.CopyQuality:
         fingerprint_ber=facts.fingerprint_ber,
         origin=origin,
         source=facts,
+        repair_codes=facts.repair_codes,
     )
 
 
@@ -1254,8 +1280,13 @@ def _basic_steps(
         names = (*names[:position], "repair", *names[position:])
     names = _with_origin(names, copies)
     own_source = _with_own_source(copies)
+    playback = {facts.path: aq.playback_rank(quality_view(facts)) for facts in copies}
+    if len(set(playback.values())) > 1:
+        names = ("integrity.playback", *names)
 
     def value(facts: CopyFacts, name: str) -> object:
+        if name == "integrity.playback":
+            return playback[facts.path]
         if name == "integrity" and facts.path in repaired:
             return INTEGRITY_ORDER["pass"]
         if name == "repair":
@@ -1307,8 +1338,7 @@ def detailed_pairwise(
     context = aq.group_context(views, quality)
     stages = [
         aq.drm_stage(),
-        _class_stage(),
-        *aq.ordered_stages(quality, context),
+        *aq.ordered_stages(quality, context, format_stages=[_class_stage()]),
         *_tie_stages(
             priority,
             quality=quality,
@@ -1317,6 +1347,8 @@ def detailed_pairwise(
         ),
     ]
     loss = aq.pairwise(views[0], views[1], stages, key=_view_key)
+    if loss is not None and loss.stage == "integrity.playback":
+        return aq.playback_loss(views[0], views[1])
     return _class_loss(views[1]) if loss is not None and loss.stage == "lossless" else loss
 
 
@@ -1363,7 +1395,13 @@ def unproven_resolution(
     )
 
 
-UnprovenCode = Literal["kept_copy_lossy", "kept_copy_origin_unclear", "kept_copy_detail_unproven"]
+UnprovenCode = Literal[
+    "kept_copy_flawed",
+    "kept_copy_lossy",
+    "kept_copy_origin_unclear",
+    "kept_copy_detail_unproven",
+    "kept_copy_unmeasured",
+]
 
 
 def unproven_replacement(
@@ -1379,6 +1417,7 @@ def unproven_replacement(
 ) -> UnprovenCode | None:
     """Why a person decides before ``removed`` goes for ``kept``, or None.
 
+    - ``kept_copy_flawed``: an album or format decision would displace a better copy.
     - ``kept_copy_lossy``: a lossless copy would go for a lossy one.
     - ``kept_copy_origin_unclear``: the kept lossless copy may come from a lossy file, and the
       removed one would win if it did. Either ``possible_origin`` names that file (the journal
@@ -1388,9 +1427,13 @@ def unproven_replacement(
       one would win by the known bit rates: only a measured cutoff speaks against it, and that
       can be where the recording itself ends.
     - ``kept_copy_detail_unproven``: :func:`unproven_resolution`.
+    - ``kept_copy_unmeasured``: choosing between the copies would require a missing decode.
     """
 
     kept, removed = ranked_as(kept), ranked_as(removed)
+    stays, goes = quality_view(kept), quality_view(removed)
+    if doubt_code := playback_hold(stays, goes):
+        return doubt_code
 
     def loses(kept: CopyFacts, quality: QualitySettings | None) -> bool:
         first = rank_copies(
@@ -1441,6 +1484,18 @@ def unproven_replacement(
     return None
 
 
+def playback_hold(stays: aq.CopyQuality, goes: aq.CopyQuality) -> UnprovenCode | None:
+    """Even identical payloads cannot explain conflicting evidence about playback."""
+
+    if not stays.analysed and (goes.analysed or aq.damage_known(goes)):
+        return "kept_copy_unmeasured"
+    if not goes.analysed and aq.playback_rank(stays) <= 0 and not aq.damage_known(goes):
+        return "kept_copy_unmeasured"
+    if goes.analysed and aq.playback_rank(stays) < aq.playback_rank(goes):
+        return "kept_copy_flawed"
+    return None
+
+
 def detailed_best(
     copies: Sequence[CopyFacts],
     *,
@@ -1455,8 +1510,7 @@ def detailed_best(
     context = aq.group_context(views, quality)
     stages = [
         aq.drm_stage(),
-        _class_stage(),
-        *aq.ordered_stages(quality, context),
+        *aq.ordered_stages(quality, context, format_stages=[_class_stage()]),
         *_tie_stages(
             priority,
             quality=quality,
@@ -1468,8 +1522,11 @@ def detailed_best(
     return winner.source  # type: ignore[no-any-return]
 
 
-def _quality_bucket(view: aq.CopyQuality) -> int:
-    return (2 if view.header.drm else 0) + (0 if view.header.lossless else 1)
+_Bucket = tuple[bool, int, bool]
+
+
+def _quality_bucket(view: aq.CopyQuality) -> _Bucket:
+    return view.header.drm, -aq.playback_rank(view), not view.header.lossless
 
 
 def rank_copies_detailed(
@@ -1482,8 +1539,8 @@ def rank_copies_detailed(
 ) -> tuple[RankedCopy, ...]:
     """Rank a group's copies with the detailed quality model (0.7.88 part B).
 
-    The copies fall into buckets in this order: not DRM-protected lossless, not protected
-    lossy, then the DRM-protected ones (never kept for a copy without DRM). Within a bucket the
+    The buckets compare DRM protection, playback damage and finally format class.
+    A protected copy never replaces an unprotected one. Within a bucket the
     copies pass the quality factors in the order of ``duplicate_copies_quality_factors`` and then
     the location priority, folder fit, reviewed tags, standard name and path
     (:func:`audio_quality.eliminate`); each dropped copy keeps the stage and both values. The
@@ -1500,13 +1557,13 @@ def rank_copies_detailed(
         remaster=any(facts.remaster for facts in copies),
     )
 
-    buckets: dict[int, list[aq.CopyQuality]] = {}
+    buckets: dict[_Bucket, list[aq.CopyQuality]] = {}
     for view in views:
         buckets.setdefault(_quality_bucket(view), []).append(view)
     order: list[aq.CopyQuality] = []
     losses: dict[str, aq.Loss] = {}
-    stages_of: dict[int, list[aq.Stage]] = {}
-    first_of: dict[int, str] = {}
+    stages_of: dict[_Bucket, list[aq.Stage]] = {}
+    first_of: dict[_Bucket, str] = {}
     repaired: dict[str, str] = {}
     for number in sorted(buckets):
         members = buckets[number]
@@ -1535,8 +1592,9 @@ def rank_copies_detailed(
         return own
 
     def loss_against(view: aq.CopyQuality, kept: aq.CopyQuality) -> aq.Loss | None:
-        """Where ``view`` dropped out in its bucket's first round, told against ``kept`` (which
-        passed that stage, so it is the better there); across buckets DRM or the class."""
+        """Where ``view`` dropped out in its bucket's first round, told against ``kept`` when
+        that copy is the better there, else against the one that was (``best_key``); across
+        buckets DRM or the class."""
 
         number = _quality_bucket(view)
         if number == _quality_bucket(kept):
@@ -1547,9 +1605,14 @@ def rank_copies_detailed(
                     kept, view, [*aq.ordered_stages(quality, context), *ties], key=_view_key
                 )
             stage = next(item for item in stages_of[number] if item.name == found.stage)
-            return replace(found, best=stage.value(kept), best_detail=stage.describe(kept))
+            value = stage.value(kept)
+            if value is None or stage.within(found.value, value):
+                return found
+            return replace(found, best=value, best_detail=stage.describe(kept), best_key=kept.key)
         if view.header.drm and not kept.header.drm:
             return aq.Loss("drm", 0, 1, "DRM-protected", "not protected")
+        if aq.playback_rank(view) != aq.playback_rank(kept):
+            return aq.playback_loss(kept, view)
         return _class_loss(view)
 
     summaries = {view.key: _view_summary(view, quality, brief=True) for view in views}
@@ -1560,6 +1623,7 @@ def rank_copies_detailed(
         kept = view.key in kept_keys
         successor = None if kept else successor_of(view)
         reason: str | None = None
+        against: str | None = None
         if index == 0:
             decided_loss = loss_against(runner_up, winner)
             stage = "path" if decided_loss is None else decided_loss.stage
@@ -1568,7 +1632,9 @@ def rank_copies_detailed(
         else:
             loss = loss_against(view, cast_view(successor))
             stage = "path" if loss is None else loss.stage
-            reason = _loss_reason(loss)
+            if loss is not None and loss.best_key not in {"", cast_view(successor).key}:
+                against = loss.best_key
+            reason = _loss_reason(loss, third=against is not None)
         ranked.append(
             RankedCopy(
                 facts=facts,
@@ -1584,6 +1650,7 @@ def rank_copies_detailed(
                 quality_summary=summaries[view.key],
                 quality_reason=reason,
                 repair=_repair_of(view.key, view.integrity, repaired) if kept else None,
+                decided_against=against,
             )
         )
     return tuple(ranked)
@@ -1595,6 +1662,8 @@ class RankingStep:
     label: str
     state: aq.StepState
     values: tuple[str | None, ...]
+    # 0.9.10: the paths of the copies that this step ruled out; later steps never compared them.
+    out: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1688,8 +1757,7 @@ def ranking_evidence(
             factors = ("drm", *quality.factors, *_LABELLED_TIES)
             stages = [
                 aq.drm_stage(),
-                *_class_stages(counted[winner]),
-                *aq.ordered_stages(quality, context),
+                *aq.ordered_stages(quality, context, format_stages=_class_stages(counted[winner])),
                 *_tie_stages(
                     priority,
                     quality=quality,
@@ -1707,7 +1775,7 @@ def ranking_evidence(
             )
             stages = _basic_evidence_stages(factors, stage_value, priority)
         observed: dict[str, aq.StepState] = {}
-        aq.eliminate(views, stages, key=_view_key, observed=observed)
+        losses = aq.eliminate(views, stages, key=_view_key, observed=observed).losses
         if observed.get("integrity.repair") == "decides":
             position = factors.index("remaster")
             factors = (*factors[:position], "integrity.repair", *factors[position:])
@@ -1716,7 +1784,14 @@ def ranking_evidence(
         if detailed and observed.get("lossless") == "decides":
             factors = (factors[0], "lossless", *factors[1:])
         factors = _origin_row(factors, observed)
-        rows = [_ranking_row(factor, views, stages, observed, priority) for factor in factors]
+        factors = tuple(name for name in factors if name != "integrity.playback")
+        if observed.get("integrity.playback") == "decides":
+            factors = tuple(name for name in factors if name != "integrity")
+            position = 1 if detailed else 0
+            factors = (*factors[:position], "integrity", *factors[position:])
+        rows = [
+            _ranking_row(factor, views, stages, observed, priority, losses) for factor in factors
+        ]
         rounds.append(RankingRound(tuple(view.key for view in views), tuple(rows), winner))
     return tuple(rounds)
 
@@ -1764,6 +1839,8 @@ def _basic_evidence_stages(
     priority: Sequence[str],
 ) -> list[aq.Stage]:
     def stage_for(name: str) -> aq.Stage:
+        if name == "integrity.playback":
+            return aq.playback_stage()
         return aq.Stage(
             name,
             lambda view: value(view.source, name),
@@ -1779,6 +1856,7 @@ def _ranking_row(
     stages: Sequence[aq.Stage],
     observed: Mapping[str, aq.StepState],
     priority: Sequence[str],
+    losses: Mapping[str, aq.Loss],
 ) -> RankingStep:
     matching = [
         stage
@@ -1801,7 +1879,11 @@ def _ranking_row(
             (stage.describe(view) or None) if stage.value(view) is not None else None
             for view in views
         )
-    return RankingStep(factor, _STEP_LABELS[factor], state, values)
+    names = {stage.name for stage in matching}
+    out = tuple(
+        view.key for view in views if view.key in losses and losses[view.key].stage in names
+    )
+    return RankingStep(factor, _STEP_LABELS[factor], state, values, out)
 
 
 def _repair_of(key: str, integrity: str, repaired: Mapping[str, str]) -> str | None:
@@ -1819,16 +1901,16 @@ def loss_reason(loss: aq.Loss | None) -> str:
     return _loss_reason(loss)
 
 
-def _loss_reason(loss: aq.Loss | None) -> str:
+def _loss_reason(loss: aq.Loss | None, *, third: bool = False) -> str:
     """A removed copy's reason: the quality stage it lost, or the tie-break after every quality
-    factor tied."""
+    factor tied. ``third``: another copy of the group was better there, not the kept one."""
 
     if loss is None:
         return "the copies tie on every quality factor and every tie-break"
     if loss.stage == "lossless":
         return f"the kept copy is {loss.best_detail} ({loss.detail} here)"
     if loss.stage in {"drm", *ORIGIN_STEPS} or aq.factor_of(loss.stage) in aq.QUALITY_FACTORS:
-        return aq.loss_sentence(loss)
+        return aq.loss_sentence(loss, "another copy" if third else "the kept copy")
     return (
         "the copies tie on every quality factor; the kept copy wins the tie-break: "
         f"{criterion_label(loss.stage)}"
@@ -1933,7 +2015,9 @@ def kept_because(ranked: Sequence[RankedCopy]) -> str:
 
 def _kept_because(ranked: Sequence[RankedCopy]) -> str:
     winner = ranked[0]
-    if winner.quality_summary is not None and _quality_decided(ranked):
+    if (winner.quality_summary is not None and _quality_decided(ranked)) or any(
+        entry.quality_reason and entry.quality_summary is None for entry in ranked
+    ):
         return detailed_kept_because(ranked)
     criterion = winner.decided_by or "path"
     label = _CRITERIA_LABELS.get(criterion, criterion)

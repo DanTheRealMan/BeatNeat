@@ -301,13 +301,13 @@ class ArtworkLookupController(JobController):
     def restore_saved_cover(self, item: ReviewQueueItem, candidate: CandidateRecord) -> bool:
         """Show the cover the row's approval saved as its approved cover again (0.8.65).
 
-        Only a row the queue marks (``saved_cover``) is read: its decision by the track's record
-        and the picture from the reviewed-cover store, both bounded by one track. A cover the
-        reviewer is choosing for this proposal right now is left as it is."""
+        Read the saved decision for a pending cover or an undone Apply. Undo clears
+        the pending flag. The retained picture is evidence only, never a new selection.
+        Leave a cover the reviewer is choosing for this proposal alone."""
 
         selection = self._window.review_selection
         if (
-            not item.saved_cover
+            not (item.saved_cover or item.apply_undone)
             or item.top_candidate_id != candidate.id
             or selection.candidate_id != candidate.id
             or selection.artwork_candidate is not None
@@ -333,6 +333,9 @@ class ArtworkLookupController(JobController):
                 "Choose the cover again and approve."
             )
             return False
+        if item.apply_undone:
+            page.cover_art_metadata_status.setText(kept_after_undo_sentence())
+            return True
         chosen = ArtworkCandidate(image=saved.image(), thumbnail=payload)
         self.restore_artwork_selection(
             ArtworkSelectionSnapshot(
@@ -346,13 +349,10 @@ class ArtworkLookupController(JobController):
                 payload=payload,
                 provenance=saved.provenance(),
             ),
-            # Its Apply was undone: the cover is only kept, so it doesn't show as approved.
-            approved=not item.apply_undone,
+            approved=True,
         )
         page.cover_art_metadata_status.setText(
-            kept_after_undo_sentence()
-            if item.apply_undone
-            else "This cover was saved with the approval. Apply embeds it."
+            "This cover was saved with the approval. Apply embeds it."
         )
         return True
 
@@ -371,7 +371,7 @@ class ArtworkLookupController(JobController):
         selection = self._window.review_selection
         current = selection.current_tags
         if (
-            item.review_state != ReviewState.REQUIRED.value
+            (item.review_state != ReviewState.REQUIRED.value and not item.matching_proposal)
             or item.candidate_status == "applied"
             or not candidate.album
             or not candidate.artist
@@ -394,7 +394,10 @@ class ArtworkLookupController(JobController):
                     row.saved_cover
                     and row.inventory_record_id != item.inventory_record_id
                     and not metadata_values_differ(row.proposed_album, candidate.album)
-                    and not metadata_values_differ(row.proposed_artist, candidate.artist)
+                    and (
+                        row.proposed_artist == item.proposed_artist
+                        or not metadata_values_differ(row.proposed_artist, candidate.artist)
+                    )
                 ):
                     source = row
                 position = marked.find(1, position + 1)

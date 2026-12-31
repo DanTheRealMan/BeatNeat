@@ -4,6 +4,7 @@ from typing import Final
 
 from beatneat.domain.pipeline import FingerprintState
 from beatneat.messages import Message
+from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
 from beatneat.ui.window_text import friendly_pipeline_label
 
@@ -43,7 +44,7 @@ def live_label(stage: str) -> str:
 
 _BADGES: Final[dict[str, tuple[Message, Message]]] = {
     "not_started": (words.LIBRARY_BADGE_NOT_STARTED, words.LIBRARY_BADGE_NOT_STARTED_TIP),
-    "read": (words.LIBRARY_BADGE_READ, words.LIBRARY_BADGE_READ_TIP),
+    "read": (msg.LIBRARY_SCANNED, words.LIBRARY_BADGE_READ_TIP),
     "no_match": (words.LIBRARY_BADGE_NO_MATCH, words.LIBRARY_BADGE_NO_MATCH_TIP),
     "retryable": (words.LIBRARY_BADGE_RETRYABLE, words.LIBRARY_BADGE_RETRYABLE_TIP),
     "unresolved": (words.LIBRARY_BADGE_UNRESOLVED, words.LIBRARY_BADGE_UNRESOLVED_TIP),
@@ -51,12 +52,13 @@ _BADGES: Final[dict[str, tuple[Message, Message]]] = {
     "ready": (words.LIBRARY_BADGE_READY, words.LIBRARY_BADGE_READY_TIP),
     "approved": (words.LIBRARY_BADGE_APPROVED, words.LIBRARY_BADGE_APPROVED_TIP),
     "applied": (words.LIBRARY_BADGE_APPLIED, words.LIBRARY_BADGE_APPLIED_TIP),
+    "undone": (words.LIBRARY_BADGE_UNDONE, words.LIBRARY_BADGE_UNDONE_TIP),
     "blocked": (words.LIBRARY_BADGE_BLOCKED, words.LIBRARY_BADGE_BLOCKED_TIP),
     "failed": (words.LIBRARY_BADGE_FAILED, words.LIBRARY_BADGE_FAILED_TIP),
     "no_cover": (words.LIBRARY_BADGE_NO_COVER, words.LIBRARY_BADGE_NO_COVER_TIP),
     "some_missing": (words.LIBRARY_BADGE_SOME_MISSING, words.LIBRARY_BADGE_SOME_MISSING_TIP),
     "check_cover": (words.LIBRARY_BADGE_CHECK_COVER, words.LIBRARY_BADGE_CHECK_COVER_TIP),
-    "mixed_covers": (words.LIBRARY_BADGE_MIXED_COVERS, words.LIBRARY_BADGE_MIXED_COVERS_TIP),
+    "mixed_covers": (words.COVER_MIXED, words.LIBRARY_BADGE_MIXED_COVERS_TIP),
     "small_cover": (words.LIBRARY_BADGE_SMALL_COVER, words.LIBRARY_BADGE_SMALL_COVER_TIP),
 }
 
@@ -89,7 +91,7 @@ _PIPELINE: Final[dict[str, Message]] = {
     "pass": words.LIBRARY_PIPELINE_PASS,
     "attention": words.LIBRARY_PIPELINE_ATTENTION,
     "fail": words.LIBRARY_PIPELINE_FAIL,
-    "read": words.LIBRARY_BADGE_READ,
+    "read": msg.LIBRARY_TAGS_READ,
     "not_started": words.LIBRARY_BADGE_NOT_STARTED,
     "no_match": words.LIBRARY_BADGE_NO_MATCH,
     "unresolved": words.LIBRARY_BADGE_UNRESOLVED,

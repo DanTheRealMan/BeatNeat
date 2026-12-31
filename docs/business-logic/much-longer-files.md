@@ -24,6 +24,11 @@ would lend its 0.99 to the album recording, as if the file were an edit of it.
 | Research (`_with_edit_identity`) | A proposal the file is that much longer than keeps its own, length-penalised identity score (0.62 for Lou Rawls, below Full Auto's 0.80 identity gate) and no *identity from the edit's own recording v1*. Journey "Journey From Eden" (44 % shorter than the album take) and an album version somewhat longer than a single take still take the matching recording's score and go to the parent album |
 | Full Auto (`_full_auto_file_much_longer_than_recording`) | For saved research too: the Review row's comparison of the file (the decoded length where the header is unreliable) with the proposal's recording (`duration_local_seconds`, `duration_expected_seconds`) holds the release on every route (release hold `file_much_longer_than_recording`, never overridden by the catalog route), unless the fingerprint names the recording. Confident title, artist and composer fixes are still written with the album, date and cover kept; with nothing to write the hold is the outcome. A saved automatic approval of such a proposal is replayed with its release kept |
 
+**Since 0.9.10** Full Auto leaves every song with a warning in Review to the person. A length that
+differs materially from the proposed recording gives such a warning, in either direction. The song
+then waits in Review, and Full Auto writes none of its values, not even a confident title. The rules
+above still decide what research proposes, and what an approval may write.
+
 **Why 1.5.** The bound comes from the data. Among strong Review rows with a measured length, the
 files longer than the proposed recording are longer by a median of 0.4 %, 90 % of them by at most
 1.7 % and 99 % by at most 10.6 %; only a handful exceed 1.4 times. An absolute bound would catch

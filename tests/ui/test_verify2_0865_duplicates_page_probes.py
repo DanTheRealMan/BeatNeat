@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QLabel
-from tests.ui.test_review_0865_duplicates_probes import _open_duplicates, _ranked_pair
+from tests.ui.test_review_0865_duplicates_probes import _open_duplicates, _ranked_pair, _steps
 from tests.ui.test_v0864_duplicates_panes import SavedComparison
 
 from beatneat.config import UserSettings
@@ -30,7 +29,7 @@ class _PlanLikeTheService(SavedComparison):
         return planned
 
 
-def test_the_ladder_stays_on_the_page_after_the_plan_arrives(qtbot: Any, tmp_path: Path) -> None:
+def test_the_steps_stay_on_the_page_after_the_plan_arrives(qtbot: Any, tmp_path: Path) -> None:
     """With a plan shaped as the real service writes it, the right column loses "Ranking steps,
     in your order" and its highlighted step a quarter of a second after the group is selected,
     and the kept card loses its "Decoded audio" line. A fix must guarantee: the ladder the owner
@@ -46,8 +45,8 @@ def test_the_ladder_stays_on_the_page_after_the_plan_arrives(qtbot: Any, tmp_pat
     service = _open_duplicates(window, qtbot, [group])  # waits for the plan
     controller = window.duplicates_controller
     comparison = window.duplicates_workspace.comparison
-    shown = [label.text() for label in comparison.ranking.findChildren(QLabel) if label.isVisible()]
-    assert "Decides" in shown, "the released fake's plan keeps the ladder"
+    comparison.why.set_steps_open(True)
+    assert "Decides" in _steps(comparison), "the released fake's plan keeps the steps"
 
     real_shape = _PlanLikeTheService([group])
     controller._hooks = dataclasses.replace(controller._hooks, service_factory=lambda: real_shape)
@@ -62,10 +61,7 @@ def test_the_ladder_stays_on_the_page_after_the_plan_arrives(qtbot: Any, tmp_pat
     for _ in range(5):
         qtbot.wait(20)
     assert service is not real_shape
-    shown = [label.text() for label in comparison.ranking.findChildren(QLabel) if label.isVisible()]
-    assert comparison.ranking.isVisible() and "Decides" in shown, (
-        f"ladder visible: {comparison.ranking.isVisible()}, its words: {shown}"
-    )
+    assert comparison.why.steps_box.isVisible() and "Decides" in _steps(comparison)
     assert "Decoded audio" in comparison.cards[0].values
     window.close()
 

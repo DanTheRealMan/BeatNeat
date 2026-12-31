@@ -14,12 +14,10 @@ the identification of a file's recording got:
 * ``not_started``, ``queued``, ``querying``: no identification of this file yet, or one running;
 * ``blocked``, ``failed``: the last identification could not run or failed.
 
-Every write resets the inventory projection for the new bytes (``repositories.
-_reset_current_identification``): the fingerprint, the current research run and the Review row
-belong to the old size and modification time. Until this change the reset also dropped the
-identification itself, so every Applied track (Review Apply, Full Auto, a tranche) and every
-track a later write touched read "not identified" again, and a later fingerprint run made it
-"ready to identify" (on a copy of the production database, 128,901 of 147,907 tracks).
+An unverified change resets the inventory projection for the new bytes. A verified tag
+write on the exact source keeps its current recording and fingerprint. Apply consumes the
+approval without detaching that evidence. The carried state below also covers files for
+which no current recording run was available.
 
 A *carried* identification is the state a write keeps: the projection of a committed write sets
 it (``FileProjectionService``: ``identified`` after the Apply of an approval, the state before
@@ -42,6 +40,10 @@ from beatneat.db.models import FingerprintModel, IdentificationRunModel, Invento
 SETTLED_IDENTIFICATION_STATES: Final[frozenset[str]] = frozenset(
     {"identified", "ambiguous", "unresolved"}
 )
+# 0.9.10: where a journal entry keeps what its change takes from the song's Library record
+# (``InventoryRepository.identification_evidence``). An Undo that proves the same bytes gives it
+# back.
+PRIOR_EVIDENCE: Final = "prior_evidence"
 # The source-bound anchor rows (identification_repository.UNAVAILABLE_FINGERPRINT_ALGORITHM and
 # MANUAL_FINGERPRINT_ALGORITHM): no audio fingerprint a new one could disagree with.
 _ANCHOR_ALGORITHMS: Final[frozenset[str]] = frozenset({"unavailable", "manual"})
@@ -53,6 +55,17 @@ def is_carried(model: InventoryRecordModel) -> bool:
     return (
         model.current_identification_run_id is None
         and int(model.candidate_count or 0) == 0
+        and str(model.identification_state) in SETTLED_IDENTIFICATION_STATES
+    )
+
+
+def is_settled(model: InventoryRecordModel) -> bool:
+    """A settled state with no proposal left to decide. 0.9.10: a write keeps the song's research
+    run and fingerprint, so such a song is not "carried", and is identified all the same."""
+
+    return (
+        int(model.candidate_count or 0) == 0
+        and str(model.review_state) == "not_ready"
         and str(model.identification_state) in SETTLED_IDENTIFICATION_STATES
     )
 
@@ -82,4 +95,9 @@ def carried_state_survives(
     return int(run_fingerprint) == int(fingerprint_id) or str(algorithm) in _ANCHOR_ALGORITHMS
 
 
-__all__ = ["SETTLED_IDENTIFICATION_STATES", "carried_state_survives", "is_carried"]
+__all__ = [
+    "SETTLED_IDENTIFICATION_STATES",
+    "carried_state_survives",
+    "is_carried",
+    "is_settled",
+]

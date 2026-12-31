@@ -96,6 +96,28 @@ def read_mp4_audio_samples(path: str | PathLike[str]) -> Mp4AudioSamples | None:
         return None
 
 
+def read_mp4_decoder_config(path: str | PathLike[str]) -> bytes:
+    """0.9.10: what the first audio track's ``esds`` says to a decoder (empty: nothing readable)."""
+
+    try:
+        target = Path(path)
+        size = target.stat().st_size
+        with target.open("rb") as stream:
+            movie = _child(stream, b"moov", 0, size)
+            for kind, start, end in _children(stream, *movie) if movie else ():
+                media = _child(stream, b"mdia", start, end) if kind == b"trak" else None
+                hdlr = _child(stream, b"hdlr", *media) if media else None
+                if not media or not hdlr or _payload(stream, *hdlr, 1024)[8:12] != b"soun":
+                    continue
+                place: tuple[int, int] | None = media
+                for name in (b"minf", b"stbl", b"stsd"):
+                    place = _child(stream, name, *place) if place else None
+                return _sample_description(_payload(stream, *place, 65_536))[2] if place else b""
+    except (OSError, struct.error, _Malformed, ValueError, IndexError):
+        pass
+    return b""
+
+
 def readable_mp4_audio_header(stream: BinaryIO, size: int) -> bool:
     """Require a file type and a usable sound track before comparing media boxes alone."""
     try:

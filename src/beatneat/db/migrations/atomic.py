@@ -9,7 +9,9 @@ from alembic import op
 
 
 def atomic_step(step: Callable[[], None]) -> Callable[[], None]:
-    """Start the outer transaction before the first DDL. Leave its commit to Alembic."""
+    """Start the outer transaction before the first DDL. Leave its commit to Alembic.
+
+    ``env.py`` begins every revision's transaction since 0.9.10, so a new revision needs none."""
 
     @wraps(step)
     def run() -> None:

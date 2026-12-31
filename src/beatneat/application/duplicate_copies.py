@@ -80,7 +80,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Final, cast
 
 from mutagen import MutagenError
-from sqlalchemy import String, bindparam, select, text, type_coerce
+from sqlalchemy import String, bindparam, func, select, text, type_coerce
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.audio_origins import AudioOrigins
@@ -120,6 +120,7 @@ from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.config import UserSettings
 from beatneat.db.compressed_text import inventory_fingerprint_sql, sql_text
 from beatneat.db.duplicate_exclusion_repository import ExcludedCopy, ExcludedPair
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import (
     FingerprintModel,
     IdentificationCandidateModel,
@@ -148,9 +149,8 @@ from beatneat.domain.identification import (
     DUPLICATE_COPIES_PROVIDER,
     TRANSACTION_ONLY_PROVIDERS,
 )
-from beatneat.domain.lossy_origin import cutoffs_decide
 from beatneat.domain.naming_parts import without_leading_year
-from beatneat.domain.source_damage import classify_source_integrity
+from beatneat.domain.source_damage import classify_source_integrity, repair_codes
 from beatneat.filesystem.path_identity import mapped_drive_roots
 
 STATUSES: Final = ("copies", "kept_by_album_scope", "keep_separate", "unproven")
@@ -222,6 +222,14 @@ REASON_MESSAGES: Final[Mapping[str, str]] = {
         "measured shows that the extra detail is real. Choose Analyse the audio, or choose the "
         "copy to keep."
     ),
+    # 0.9.10: a copy known to be whole never goes for a damaged or a never measured one.
+    "kept_copy_flawed": (
+        "The copy that would stay has more damage. Choose which copy to keep before removing any."
+    ),
+    "kept_copy_unmeasured": (
+        "The sound of one or more copies has not been measured. Choose Analyse the audio "
+        "before removing any copies."
+    ),
     # 0.7.85: look-alikes whose Chromaprint fingerprints clearly differ.
     "fingerprint_differs": (
         "The files' acoustic fingerprints differ enough to indicate another recording or "
@@ -250,7 +258,7 @@ REASON_MESSAGES: Final[Mapping[str, str]] = {
         "The comparison reached the limit in Duplicate copies: audio read per audit before "
         "checking these files."
     ),
-    # 0.7.85: duplicate_copies_acoustic_match = measure, MAX_MEASURED_FINGERPRINTS reached.
+    # Older saved reports can still carry this reason.
     "fingerprint_limit_reached": (
         "The audit measured as many fingerprints as one audit may before these files were "
         "compared. Fingerprint the library and compare again."
@@ -297,11 +305,6 @@ REASON_MESSAGES: Final[Mapping[str, str]] = {
     ),
 }
 MAX_CLUSTER_MEMBERS: Final = 128
-# 0.7.85: the most fingerprints one audit measures in memory with fpcalc: every
-# unfingerprinted look-alike of a library of 200,000 files once. In a real library the
-# look-alikes of about 2,000 repeated-song Plex groups alone needed more than 50,000; with the
-# files' identical-audio reads an audit measured about 13 a second from a network share.
-MAX_MEASURED_FINGERPRINTS: Final = 200_000
 # 0.7.85: look-alikes whose fingerprints differ in this share of their bits or more are another
 # recording (a live take, a re-recording, another mix): kept separate.
 DIFFERENT_RECORDING_BIT_ERROR_RATE: Final = 0.30
@@ -577,8 +580,11 @@ def load_rows(
     paths: Sequence[Path] | None = None,
     include_unavailable: bool = False,
     videos: VideoTrackIndex | None = None,
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> list[CopyRow]:
-    """The current inventory files (all, or exactly ``paths``), with their stored proofs.
+    """The files of your library (all, or exactly ``paths``), with their stored proofs. A file
+    that is hidden or outside the saved folders is no copy (0.9.10): keeping it would take the song
+    out of the library.
 
     ``include_unavailable`` (0.7.88 part B, with ``paths``): also the records of files no longer
     there (a removed copy's record keeps its facts while the copy waits in managed recovery).
@@ -633,12 +639,12 @@ def load_rows(
         fingerprint.fingerprint_digest,
     )
     base = select(*columns).outerjoin(fingerprint, fingerprint.id == table.current_fingerprint_id)
-    if not (include_unavailable and paths is not None):
-        base = base.where(table.status.not_in(("unavailable", "error")))
     raw: list[Any] = []
     with session_factory() as session:
+        if not (include_unavailable and paths is not None):
+            base = base.where(table.status != "error", *library_files(session))
         if paths is None:
-            raw.extend(_plain_rows(session, base))
+            raw.extend(_plain_rows(session, base, progress=progress))
         else:
             keys = sorted({normalize_path(path) for path in paths})
             for start in range(0, len(keys), _BATCH):
@@ -649,7 +655,9 @@ def load_rows(
     # the whole library (190,000 on the synthetic library) kept the window waiting for the
     # interpreter lock at each of its calls into Python.
     rows: list[CopyRow] = []
-    for row in raw:
+    for index, row in enumerate(raw):
+        if progress and index % 1000 == 0:
+            progress(index, len(raw), "Checking file details.")
         pause_for_gui()
         copy = CopyRow(
             record_id=int(row.id),
@@ -691,6 +699,8 @@ def load_rows(
         )
         rows.append(copy)
     # 0.8.64: freed when this function returned, the driver's rows held the lock for 40-50 ms.
+    if progress and raw:
+        progress(len(raw), len(raw), "Checking file details.")
     release_pausing(raw, recordings)
     if videos is not None:
         rows = videos.leave_out(rows)
@@ -706,7 +716,9 @@ def load_rows(
 PLAIN_FETCH_ROWS: Final = 5_000
 
 
-def _plain_rows(session: Session, statement: Any) -> list[Any]:
+def _plain_rows(
+    session: Session, statement: Any, *, progress: Callable[[int, int, str], None] | None = None
+) -> list[Any]:
     """0.8.12: every row of ``statement`` read on the driver's cursor, as named tuples of its
     columns: the values the session gives (the columns are integers, reals and text), without
     its per-row processing (about 3 s for the whole library on a production-size one).
@@ -714,6 +726,10 @@ def _plain_rows(session: Session, statement: Any) -> list[Any]:
     0.8.37 (part SC): :data:`PLAIN_FETCH_ROWS` rows at a time, pausing for a busy window
     between them (``gui_yield``); the same rows in the same order."""
 
+    total = 0
+    if progress:
+        total = int(session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+        progress(0, total, "Reading file records.")
     compiled = statement.compile(
         dialect=session.get_bind().dialect, compile_kwargs={"literal_binds": True}
     )
@@ -725,6 +741,8 @@ def _plain_rows(session: Session, statement: Any) -> list[Any]:
         while chunk := cursor.fetchmany(PLAIN_FETCH_ROWS):
             pause_for_gui()
             rows.extend(shape._make(values) for values in chunk)
+            if progress:
+                progress(len(rows), total, "Reading file records.")
         return rows
     finally:
         cursor.close()
@@ -806,20 +824,17 @@ class FolderIndex:
             return rules.FolderNeighbours(files, albums, artists)
         session_factory = cast(sessionmaker[Session], self._session_factory)
         with session_factory() as session:
+            table = InventoryRecordModel
             rows = session.execute(
-                text(
-                    "SELECT album, artist, album_artist FROM inventory_records "
-                    "WHERE normalized_path > :low AND normalized_path < :high "
-                    "AND instr(substr(normalized_path, :start), :separator) = 0 "
-                    "AND status NOT IN ('unavailable', 'error') LIMIT :limit"
-                ),
-                {
-                    "low": prefix,
-                    "high": prefix[:-1] + chr(ord(separator) + 1),
-                    "start": len(prefix) + 1,
-                    "separator": separator,
-                    "limit": _FOLDER_LIMIT,
-                },
+                select(table.album, table.artist, table.album_artist)
+                .where(
+                    table.normalized_path > prefix,
+                    table.normalized_path < prefix[:-1] + chr(ord(separator) + 1),
+                    func.instr(func.substr(table.normalized_path, len(prefix) + 1), separator) == 0,
+                    table.status != "error",
+                    *library_files(session),
+                )
+                .limit(_FOLDER_LIMIT)
             )
             for album_value, artist_value, album_artist_value in rows:
                 album, artist = rules.neighbour_keys(album_value, artist_value, album_artist_value)
@@ -892,7 +907,12 @@ class _Union:
         return True
 
 
-def candidate_clusters(rows: Sequence[CopyRow], *, tolerance: float) -> list[list[CopyRow]]:
+def candidate_clusters(
+    rows: Sequence[CopyRow],
+    *,
+    tolerance: float,
+    progress: Callable[[int, int, str], None] | None = None,
+) -> list[list[CopyRow]]:
     """Clusters of look-alike files (database facts only), each sorted by path.
 
     0.8.64: every loop pauses for a busy window (``gui_yield``; a comparison reads the whole
@@ -906,6 +926,8 @@ def candidate_clusters(rows: Sequence[CopyRow], *, tolerance: float) -> list[lis
     by_file: dict[tuple[str, str], list[int]] = defaultdict(list)
     by_audio: dict[tuple[object, ...], list[int]] = defaultdict(list)
     for index, row in enumerate(rows):
+        if progress and index % 1000 == 0:
+            progress(index, len(rows), "Finding possible copies.")
         pause_for_gui()
         artist = rules.artist_key(row.artist)
         title = rules.loose_title_key(row.title)
@@ -929,6 +951,8 @@ def candidate_clusters(rows: Sequence[CopyRow], *, tolerance: float) -> list[lis
                     round(row.duration, 3),
                 )
             ].append(index)
+    if progress and rows:
+        progress(len(rows), len(rows), "Finding possible copies.")
     for members in by_name.values():
         if len(members) < 2:
             continue
@@ -958,12 +982,16 @@ def candidate_clusters(rows: Sequence[CopyRow], *, tolerance: float) -> list[lis
     clusters: dict[int, list[CopyRow]] = defaultdict(list)
     for index, row in enumerate(rows):
         pause_for_gui()
+        if progress and index % 1000 == 0:
+            progress(index, len(rows), "Counting groups.")
         clusters[union.find(index)].append(row)
     found: list[list[CopyRow]] = []
     for copies in clusters.values():
         if len(copies) >= 2:
             pause_for_gui()
             found.append(sorted(copies, key=lambda item: (item.path.casefold(), item.record_id)))
+    if progress and rows:
+        progress(len(rows), len(rows), "Counting groups.")
     release_pausing(clusters, union.parent, union.size)
     sort_pausing(found, key=lambda members: members[0].path.casefold())
     return found
@@ -1365,33 +1393,51 @@ class FileReader:
             checks.remember(path, "audio_payload", {"digest": digest}, before)
         return digest
 
-    def is_alac(self, path: str) -> bool:
-        from mutagen.mp4 import MP4
+    def codec_is_lossless(self, path: str, family: str) -> bool | None:
+        """0.9.10: whether the header of a file whose ending doesn't say it (``ASKED_FAMILIES``)
+        names a lossless codec. None: the header can't be read, so nobody knows."""
 
         self.touch(path)
         try:
-            info = cast(Any, MP4)(path).info
+            if family == "mp4":
+                from mutagen.mp4 import MP4
+
+                codec = str(getattr(cast(Any, MP4)(path).info, "codec", ""))
+                return codec.casefold().startswith("alac") if codec else None
+            if family == "asf":
+                from mutagen.asf import ASF
+
+                name = str(getattr(cast(Any, ASF)(path).info, "codec_name", ""))
+                return "lossless" in name.casefold() if name else None
+            if family == "wavpack":
+                from beatneat.audio.wavpack_media import wavpack_is_hybrid
+
+                return not wavpack_is_hybrid(Path(path))
+            if family == "ogg":
+                from beatneat.audio.ogg_media import ogg_codec_is_lossless
+
+                return ogg_codec_is_lossless(path)
+            from beatneat.audio.matroska_media import main_codec_is_lossless
+
+            return main_codec_is_lossless(path)
         except Exception:
-            return False
-        return str(getattr(info, "codec", "")).casefold().startswith("alac")
+            return None
+
+    def is_alac(self, path: str) -> bool:
+        return self.codec_is_lossless(path, "mp4") is True
 
     def is_wma_lossless(self, path: str) -> bool:
         """0.7.85: a WMA whose codec is Windows Media Audio Lossless (read once per file)."""
 
-        from mutagen.asf import ASF
-
-        self.touch(path)
-        try:
-            info = cast(Any, ASF)(path).info
-        except Exception:
-            return False
-        return "lossless" in str(getattr(info, "codec_name", "")).casefold()
+        return self.codec_is_lossless(path, "asf") is True
 
     def is_wavpack_lossless(self, path: str) -> bool:
-        from beatneat.audio.wavpack_media import wavpack_is_lossless
+        return self.codec_is_lossless(path, "wavpack") is True
 
-        self.touch(path)
-        return wavpack_is_lossless(Path(path))
+    def is_ogg_lossless(self, path: str) -> bool:
+        """0.9.10: FLAC inside an .ogg or .oga file."""
+
+        return self.codec_is_lossless(path, "ogg") is True
 
     def stored_fingerprint(self, record_id: int) -> str | None:
         """0.7.85: the compressed fingerprint the inventory stores for a ready file (no read
@@ -1457,6 +1503,24 @@ class FileReader:
             # Only a measured print is remembered (never a failure or a missing fpcalc).
             checks.remember(path, "fingerprint", {"fingerprint": result.fingerprint}, before)
         return result.fingerprint
+
+    def whole_fingerprint(self, path: str) -> str | None:
+        """0.9.10: the fingerprint of the file's audio to its end, measured now and never stored.
+        Its first two minutes are :meth:`measured_fingerprint`'s; None when a part can't be read."""
+
+        from beatneat.audio.fingerprint import ChromaprintAdapter, FingerprintGenerationError
+
+        self.touch(path)
+        try:
+            return (
+                ChromaprintAdapter(
+                    executable=self._fingerprint_executable, which=self.find_executable
+                )
+                .fingerprint(Path(path), full_track=True)
+                .fingerprint
+            )
+        except (FingerprintGenerationError, OSError, ValueError):
+            return None
 
     def structural_integrity(self, path: str) -> tuple[str, str] | None:
         """The bounded structural integrity audit in memory (nothing stored)."""
@@ -2043,12 +2107,18 @@ class Member:
             return check.state, check.findings
         return self.row.integrity_state, self.row.integrity_findings
 
+    def repair_codes(self) -> tuple[str, ...]:
+        if self.integrity != "repairable":
+            return ()
+        return repair_codes(self.verdict()[1])
+
     def facts(self) -> rules.CopyFacts:
         return rules.CopyFacts(
             path=self.row.path,
             lossless=self.lossless,
             bitrate=self.row.bitrate,
             integrity=self.integrity,
+            repair_codes=self.repair_codes(),
             tag_status=self.tags.status,
             sample_rate=self.row.sample_rate,
             channels=self.row.channels,
@@ -2067,7 +2137,13 @@ class Member:
 
         settings = self.quality
         if settings is None or not settings.detailed:
-            return None
+            if self.profile is None or self.profile.decoded is None:
+                return None
+            return {
+                "profile": self.profile.document(),
+                "analysed": True,
+                "status": self.profile.status,
+            }
         view = rules.quality_view(self.facts())
         transcode = aq.transcode_assessment(
             view.header, view.decoded, settings.transcode_sensitivity
@@ -2116,6 +2192,7 @@ class Member:
             "sample_rate": row.sample_rate,
             "channels": row.channels,
             "integrity": self.integrity,
+            "repair_codes": list(self.repair_codes()),
             "integrity_source": self.integrity_source,
             # 0.8.12: how fresh the integrity verdict is.
             "integrity_checked": self.integrity_checked(),
@@ -2144,6 +2221,8 @@ class Member:
             # 0.7.88 part B: the audio-quality profile and the removed copy's quality reason.
             "quality": self.quality_document(),
             "quality_reason": None if ranked is None else ranked.quality_reason,
+            # 0.9.10: the copy that was better at the deciding step, when it isn't the kept one.
+            "decided_against": None if ranked is None else ranked.decided_against,
             # 0.8.36 part DQ: kept with a repairable finding, repaired with the removal.
             "repair_planned": bool(ranked is not None and ranked.repair_planned),
             "repair_reason": None if ranked is None or not ranked.kept else ranked.repair,
@@ -2260,7 +2339,7 @@ class GroupItem:
 
     @property
     def removable(self) -> bool:
-        return self.status == "copies" and not self.not_removable
+        return self.status == "copies" and not self.not_removable and bool(self.removed)
 
     @property
     def folder_relation(self) -> str:
@@ -2571,11 +2650,10 @@ class DuplicateCopiesAuditor:
             if profiles is not None or not settings.quality.detailed
             else QualityProfiles(session_factory, settings.analysis)
         )
-        # 0.9.9: the basic model compares no profile, but audio already analysed that ends early
-        # holds a group there too (nothing is read for it).
+        # Both models need saved playback evidence. Basic never starts a decode.
         self._measured_profiles = (
             QualityProfiles(session_factory, replace(settings.analysis, on_preview="off"))
-            if self.profiles is None and cutoffs_decide(settings.quality)
+            if self.profiles is None
             else None
         )
         self.reader = reader or FileReader(
@@ -2602,7 +2680,7 @@ class DuplicateCopiesAuditor:
         self._fits: dict[tuple[int, str], rules.FolderFit | None] = {}
         self._names: dict[tuple[int, str], str | None] = {}
         # 0.7.85: decompressed fingerprints per file (None: unavailable), and how many fpcalc
-        # measured in memory in this audit (bounded by MAX_MEASURED_FINGERPRINTS). 0.8.12: kept
+        # measured in this audit. Release prints after the cluster. 0.8.12: kept
         # packed (about 4 KB a print instead of about 40 KB of integers), and the stored ones
         # of a cluster's look-alikes are read in one query before its pairs are compared.
         self._acoustics: dict[str, AcousticPrint | None] = {}
@@ -2617,9 +2695,6 @@ class DuplicateCopiesAuditor:
         )
         self.fingerprints_measured = 0
         self.fingerprints_compared = 0
-        # Files left unmeasured because the limit was reached (their look-alikes are listed
-        # unproven with fingerprint_limit_reached).
-        self._unmeasured: set[str] = set()
         # 0.8.36 part DQ: files whose shared recording id no fingerprint confirmed (listed
         # unproven with recording_unconfirmed).
         self._unconfirmed: set[str] = set()
@@ -2654,6 +2729,17 @@ class DuplicateCopiesAuditor:
             ]
 
     def audit_cluster(self, cluster: Sequence[CopyRow]) -> list[GroupItem]:
+        """Keep each print for all of its comparisons, then release only this cluster."""
+        try:
+            return self._audit_cluster(cluster)
+        finally:
+            for row in cluster:
+                key = albums.path_key(row.path)
+                with self._lock:
+                    self._acoustics.pop(key, None)
+                    self._stored.pop(row.record_id, None)
+
+    def _audit_cluster(self, cluster: Sequence[CopyRow]) -> list[GroupItem]:
         # 0.8.61: a file with a video track is never a member of a group (Files with a video
         # track in Duplicates = Leave out): never ranked, kept, removed or swapped. 0.8.62: nor,
         # under Include, a Matroska or WebM one (a read-only row).
@@ -2680,21 +2766,15 @@ class DuplicateCopiesAuditor:
         tags = self.history.statuses(
             [members[index].row for index in sorted(grouped)] if grouped else []
         )
-        if self.profiles is not None and grouped:
-            # 0.7.88 part B: the grouped copies' cached profiles in one read.
-            self.profiles.prefetch(
+        profiles = self.profiles or self._measured_profiles
+        if profiles is not None and grouped:
+            profiles.prefetch(
                 (
                     members[index].row.path,
                     members[index].row.size_bytes,
                     members[index].row.modified_time_ns,
                 )
                 for index in sorted(grouped)
-            )
-        elif self._measured_profiles is not None and grouped:
-            self._measured_profiles.prefetch(
-                (row.path, row.size_bytes, row.modified_time_ns)
-                for index in sorted(grouped)
-                if self._reads_measured(row := members[index].row)
             )
         for index in grouped:
             member = members[index]
@@ -3117,14 +3197,8 @@ class DuplicateCopiesAuditor:
         payload = self._stored_payload(member.row) if member.row.fingerprint_digest else None
         if payload is None and self.settings.acoustic_match == "measure":
             with self._lock:
-                allowed = self.fingerprints_measured < MAX_MEASURED_FINGERPRINTS
-                if allowed:
-                    self.fingerprints_measured += 1
-            if allowed:
-                payload = self.reader.measured_fingerprint(member.row.path)
-            else:
-                with self._lock:
-                    self._unmeasured.add(key)
+                self.fingerprints_measured += 1
+            payload = self.reader.measured_fingerprint(member.row.path)
         found = None if payload is None else self._print(payload)
         with self._lock:
             self._acoustics[key] = found
@@ -3152,9 +3226,9 @@ class DuplicateCopiesAuditor:
                 "mode": self.settings.acoustic_match,
                 "fingerprints_measured": self.fingerprints_measured,
                 "fingerprints_compared": self.fingerprints_compared,
-                "measure_limit": MAX_MEASURED_FINGERPRINTS,
-                "limit_reached": bool(self._unmeasured),
-                "files_not_measured": len(self._unmeasured),
+                "measure_limit": None,
+                "limit_reached": False,
+                "files_not_measured": 0,
             }
 
     def _confirm_recording(self, a: Member, b: Member) -> PrintAgreement:
@@ -3335,17 +3409,6 @@ class DuplicateCopiesAuditor:
         if any(member.signature.error for member in members):
             return [_reason("unreadable", detail=detail)]
         with self._lock:
-            unmeasured = sum(
-                1 for member in members if albums.path_key(member.row.path) in self._unmeasured
-            )
-        if unmeasured:
-            return [
-                _reason(
-                    "fingerprint_limit_reached",
-                    detail={**detail, "not_measured": unmeasured},
-                )
-            ]
-        with self._lock:
             unconfirmed = sum(
                 1 for member in members if albums.path_key(member.row.path) in self._unconfirmed
             )
@@ -3361,11 +3424,11 @@ class DuplicateCopiesAuditor:
     # -- ranking and removability --------------------------------------------------------------
 
     def lossless(self, row: CopyRow) -> bool:
-        """Use the codec header for M4A, WMA and WavPack (read once per file)."""
+        """Use the codec header for M4A, WMA, WavPack and Ogg (read once per file)."""
 
         if rules.lossless_suffix(row.suffix):
             return True
-        if row.family not in {"mp4", "asf", "wavpack", "matroska"}:
+        if row.family not in rules.ASKED_FAMILIES:
             return False
         key = albums.path_key(row.path)
         with self._lock:
@@ -3382,7 +3445,7 @@ class DuplicateCopiesAuditor:
 
                 known = matroska_lossless(row.path)
             else:
-                check = getattr(self.reader, "is_wavpack_lossless", None)
+                check = getattr(self.reader, f"is_{row.family}_lossless", None)
                 known = bool(check(row.path)) if callable(check) else False
             with self._lock:
                 self._lossless[key] = known
@@ -3565,20 +3628,13 @@ class DuplicateCopiesAuditor:
                 )
         elif self._measured_profiles is not None and member.profile is None:
             row = member.row
-            if lossless or self._reads_measured(row):
-                member.profile = self._measured_profiles.profile(
-                    row.path, row.size_bytes, row.modified_time_ns
-                )
+            member.profile = self._measured_profiles.profile(
+                row.path, row.size_bytes, row.modified_time_ns
+            )
         member.lossless, member.origin, member.possible_origin = lossless, None, None
         if lossless:
             self._read_origin(member)
         return member.facts()
-
-    def _reads_measured(self, row: CopyRow) -> bool:
-        """Whether the basic model looks at a file's stored measurements: a lossless file may end
-        early, and where one copy of all kinds is kept a lossy one shows whether it does too."""
-
-        return not self.settings.keep_per_format_class or self.lossless(row)
 
     def _read_origin(self, member: Member) -> None:
         """0.9.9: whether a lossless file was made from a lossy one, by BeatNeat's own journals
@@ -3610,14 +3666,22 @@ class DuplicateCopiesAuditor:
                 quality=settings.quality,
             )
             by_path = {entry.facts.path: entry for entry in ranked}
-            keeper = next(member for member in item.members if by_path[member.row.path].kept)
-            if keeper.integrity not in UNKNOWN_INTEGRITY or id(keeper) in checked:
+            # 0.9.10: every copy that another one would go for is checked, not only the first,
+            # and what the check found is ranked again. Each round checks at least one more copy,
+            # so this ends. A kept copy that nothing goes for decides nothing: it isn't read.
+            favoured = {entry.successor for entry in ranked}
+            unchecked = [
+                member
+                for member in item.members
+                if member.row.path in favoured
+                and member.integrity in UNKNOWN_INTEGRITY
+                and id(member) not in checked
+            ]
+            if not unchecked:
                 break
-            checked.add(id(keeper))
-            before = keeper.integrity
-            self._measure(keeper)
-            if keeper.integrity == before:
-                break
+            for member in unchecked:
+                checked.add(id(member))
+                self._measure(member)
         for member in item.members:
             member.ranked = by_path[member.row.path]
         item.members.sort(key=lambda member: cast(rules.RankedCopy, member.ranked).rank)
@@ -3644,6 +3708,10 @@ class DuplicateCopiesAuditor:
             for member in favoured.values():
                 if member.integrity in UNKNOWN_INTEGRITY:
                     self._measure(member)
+                    ranked = cast(rules.RankedCopy, member.ranked)
+                    if member.integrity == "repairable" and ranked.repair is None:
+                        # 0.9.10: a fault found only now is repaired with the removal too.
+                        member.ranked = replace(ranked, repair="repairable")
             if any(member.integrity == "damaged" for member in favoured.values()):
                 item.not_removable.append("kept_copy_damaged")
             elif any(_storage_unreachable(member) for member in favoured.values()):
@@ -3653,6 +3721,8 @@ class DuplicateCopiesAuditor:
         elif _storage_unreachable(keeper):
             item.not_removable.append("kept_copy_unreachable")
         item.not_removable.extend(self._unproven(item))
+        if "kept_copy_unmeasured" in item.not_removable:
+            item.kept_because = REASON_MESSAGES["kept_copy_unmeasured"]
         self._plan_carry(item, keeper)
         if settings.album_scope == "same_album" and item.album_relation != "same_album":
             item.not_removable.append("different_albums")
@@ -3677,6 +3747,11 @@ class DuplicateCopiesAuditor:
                 continue
             pair = frozenset((albums.path_key(kept.row.path), albums.path_key(member.row.path)))
             if pair in same_audio:
+                hold = rules.playback_hold(
+                    rules.quality_view(kept.facts()), rules.quality_view(member.facts())
+                )
+                if hold is not None:
+                    yield hold
                 continue
             ranked = member.ranked
             same = ranked is not None and ranked.successor == kept.row.path
@@ -3752,6 +3827,7 @@ class DuplicateCopiesAuditor:
                 decided_by="chosen",
                 deciding_stage="chosen",
                 quality_reason=None,
+                decided_against=None,
             )
             decision = member.album_decision
             if decision is not None:
@@ -3769,6 +3845,54 @@ class DuplicateCopiesAuditor:
         item.kept_because = keep_choice_sentence(item, chosen)
         self.conclude(item)
         return None
+
+    def chosen_item(self, stays: Sequence[CopyRow], goes: Sequence[CopyRow]) -> GroupItem:
+        """0.9.10: a group of identical fingerprints as a person decided it in Fingerprint
+        look-alikes: ``stays`` (the best first) and ``goes``. No rule changes the decision. The
+        plays, ratings and playlist places of a copy that goes are for the first staying copy of
+        its own format class, else for the first staying copy. Staying copies that were never
+        checked are measured in memory, so the question can name a damaged one."""
+
+        members = [Member(row) for row in (*stays, *goes)]
+        for member in members:
+            self.copy_facts(member)
+        for member in members[: len(stays)]:
+            if member.integrity in UNKNOWN_INTEGRITY:
+                self._measure(member)
+        ranked = {
+            entry.facts.path: entry
+            for entry in rules.rank_copies(
+                [member.facts() for member in members],
+                order=self.settings.quality_order,
+                priority=self.settings.location_priority,
+                prefer_fitting_folders=self.settings.prefer_fitting_folders,
+                quality=self.settings.quality,
+            )
+        }
+        kept = members[: len(stays)]
+        for place, member in enumerate(members):
+            stays_here = place < len(stays)
+            successor = next((each for each in kept if each.lossless == member.lossless), kept[0])
+            member.ranked = replace(
+                ranked[member.row.path],
+                rank=place + 1,
+                kept=stays_here,
+                successor=None if stays_here else successor.row.path,
+                decided_by="chosen",
+                deciding_stage="chosen",
+                quality_reason=None,
+                decided_against=None,
+                repair=None,
+            )
+            member.because = KEEP_CHOICE_SENTENCE if stays_here else KEEP_CHOICE_REMOVED_SENTENCE
+        return GroupItem(
+            "copies",
+            members,
+            proof_kind="same_fingerprint",
+            kept_because=KEEP_CHOICE_SENTENCE,
+            kept_by=KEPT_BY_YOU,
+            quality_model=self.settings.quality.model,
+        )
 
     def apply_album_decision(
         self,
@@ -3806,10 +3930,19 @@ class DuplicateCopiesAuditor:
             member.album_judged = True
             member.album_decision = copy
             stage = ranked.deciding_stage
-            reason = ranked.quality_reason
+            reason, against = ranked.quality_reason, None
             if copy.kept != (ranked.rank == 1):
                 stage = "album"
-            if not copy.kept and copy.successor is not None:
+            if (
+                not copy.kept
+                and not ranked.kept
+                and copy.successor is not None
+                and albums.path_key(copy.successor) == albums.path_key(ranked.successor or "")
+            ):
+                # 0.9.10: it goes for the copy that the ranking kept too, so the ranking's own
+                # step stands (against that copy alone, another one could seem to decide).
+                stage, against = ranked.deciding_stage, ranked.decided_against
+            elif not copy.kept and copy.successor is not None:
                 successor = by_key.get(albums.path_key(copy.successor))
                 place = None if successor is None else successor.per_track or successor.ranked
                 if successor is not None and place is not None:
@@ -3835,6 +3968,7 @@ class DuplicateCopiesAuditor:
                 decided_by=None if stage is None else aq.factor_of(stage),
                 deciding_stage=stage,
                 quality_reason=None if copy.kept else reason,
+                decided_against=against,
                 repair=(
                     (ranked.repair or ("repairable" if member.integrity == "repairable" else None))
                     if copy.kept
@@ -3983,6 +4117,12 @@ def _album_reason(
     """0.8.36 part DQ: why an album-decided copy is removed, against the copy it is removed for
     (None under the basic model, whose reasons are the album sentences)."""
 
+    stays, goes = rules.quality_view(successor.facts()), rules.quality_view(member.facts())
+    if aq.playback_rank(stays) != aq.playback_rank(goes):
+        return (
+            f"the album keeps this track ({aq.playback_detail(stays)}) "
+            f"in place of this copy ({aq.playback_detail(goes)})"
+        )
     if not settings.quality.detailed:
         return None
     if not ranks_better:
@@ -4089,6 +4229,10 @@ def _group_sentence(
         )
         for unit in ordered
     ]
+    for member in item.members:
+        view = rules.quality_view(member.facts())
+        if aq.damage_known(view) or (view.analysed and view.integrity == "repairable"):
+            sentences.append(f"{member.row.name} ({aq.playback_detail(view)}).")
     codes = [copy.code for copy in group.copies]
     if "loose_kept_too" in codes:
         sentences.append(

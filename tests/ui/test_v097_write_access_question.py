@@ -393,11 +393,11 @@ _ENTRY_POINTS: dict[str, Callable[[MainWindow], object]] = {
     ),
     "Library: level audio, Measure": lambda window: (
         window.tools_wiring.open_audio_leveling(Workspace.LIBRARY),
-        window.tools_workspace._audio_leveling_page._measure_or_preview(),  # type: ignore[union-attr]
+        window.tools_workspace._audio_leveling_page.notice.switch_button.click(),  # type: ignore[union-attr]
     ),
     "Library: tempo and key, Measure": lambda window: (
         window.tools_wiring.open_tempo_key(Workspace.LIBRARY),
-        window.tools_workspace._tempo_key_page._measure_or_review(),  # type: ignore[union-attr]
+        window.tools_workspace._tempo_key_page.notice.switch_button.click(),  # type: ignore[union-attr]
     ),
     # 0.9.7 join (parts P and W): the follow-up's Keep Plex's artist and its Undo.
     "Plex: keep Plex's artist": lambda window: window.plex_sync_controller.keep_plex_artist(
@@ -459,9 +459,11 @@ _ASKS = frozenset(
     }
 )
 _SHOWS = frozenset({"setText", "set_status", "show_notice", "show_banner", "_set_message"})
-# Reasons shown where nobody clicked: a timer's retry, the Review menu's tooltips.
+# Reasons shown where nobody clicked: a timer's retry, the Review menu's tooltips. The cover tool
+# hands its reason to the shared page, which asks at Write.
 _NOT_AT_A_CLICK = frozenset(
     {
+        ("reviewer_decisions_controller.py", "open_cover_tool"),
         ("navidrome_moves.py", "_start_next"),
         ("review_selection_controller.py", "sync_review_menu_actions"),
         ("write_confirmation.py", "_update_confirmation_enabled"),  # the button's state
@@ -789,7 +791,7 @@ def test_keep_and_its_undo_wait_for_a_reread_and_never_end_silently(
 
 # Words that refuse a click because this window does not hold the writing role (0.9.7 join:
 # part P's Keep Plex's artist refusal said only this, in the status line).
-_ROLE_WORDS = "writing role"
+_ROLE_WORDS = ("needs write access", "writing role")
 
 
 def test_a_writing_role_refusal_shown_at_a_click_also_asks() -> None:
@@ -803,7 +805,7 @@ def test_a_writing_role_refusal_shown_at_a_click_also_asks() -> None:
     role_messages = {
         name
         for name, value in vars(review_messages).items()
-        if isinstance(value, Message) and _ROLE_WORDS in value.text
+        if isinstance(value, Message) and any(words in value.text for words in _ROLE_WORDS)
     }
     assert "SYNC_DIALOG_KEEP_WRITER" in role_messages
 
@@ -812,7 +814,7 @@ def test_a_writing_role_refusal_shown_at_a_click_also_asks() -> None:
             (
                 isinstance(inner, ast.Constant)
                 and isinstance(inner.value, str)
-                and _ROLE_WORDS in inner.value
+                and any(words in inner.value for words in _ROLE_WORDS)
             )
             or (isinstance(inner, ast.Call) and _called(inner) in role_messages)
             for inner in ast.walk(node)
@@ -837,9 +839,10 @@ def test_a_writing_role_refusal_shown_at_a_click_also_asks() -> None:
 
 
 # Where a refusal helper may say ``ask=False``: nobody clicked there (a queued Apply, a worker's
-# answer, a check reached only while this window writes).
+# answer, a check reached only while this window writes, a group of duplicates that is drawn).
 _ASK_FALSE_NOT_A_CLICK = frozenset(
     {
+        ("duplicates_controller.py", "_show"),
         ("plex_sync_controller.py", "_tool_writer_current"),
         ("review_apply_controller.py", "_start_recorded_queued_apply"),
         ("review_approvals_controller.py", "written"),

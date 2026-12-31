@@ -169,7 +169,7 @@ Plex container reads retry through `PlexReadRetry`; commands and uploads never r
 
 - `application/provider_runtime.musicbrainz_rate` / `deezer_rate` / `itunes_rate` /
   `acoustid_rate` read `musicbrainz_requests_per_second` (default 1.0, at most 1.0),
-  `deezer_requests_per_second` (2.0, at most 2.0), `itunes_requests_per_second` (2.0, at most 2.0)
+  `deezer_requests_per_second` (2.0, at most 2.0), `itunes_requests_per_second` (0.3, at most 2.0)
   and `acoustid_requests_per_second` (3.0, at most 3.0).
 - `musicbrainz_fixed_id_cache_days` (default 180) is read by
   `provider_runtime.musicbrainz_fixed_id_cache_days`; `MusicBrainzGateway(fixed_id_cache_days=)`
@@ -191,6 +191,21 @@ Plex container reads retry through `PlexReadRetry`; commands and uploads never r
   type to recognize it even when the message changes. User cancellation stays separate.
 - `providers/credentials.py`: `delete_keyring_secret(reference)`,
   `github_reference_problem(reference)`, `looks_like_github_token(value)`.
+
+</details>
+
+<details>
+<summary><strong>A provider that stops answering</strong></summary>
+
+- `providers/presence.py`: `ProviderPresence.ask` counts refusals in the provider cache and raises
+  `ProviderAwayError` once a provider is away. `JsonHttpClient(ask_through=…)` sends each JSON request
+  through it, outside the circuit breaker and inside the coalescer.
+- `provider_runtime.deezer_http_client` builds the client of all three Deezer gateways, and
+  `deezer_silence` reads the record for Settings and `system.status`.
+- `CombinedOriginalAlbumGateway` skips a catalog that is away. `ArtworkSourceOutcome.of_failure`
+  records it as `away`, which `discovery_completeness` doesn't count.
+- Test: `tests/unit/providers/test_v0910_presence.py`,
+  `tests/unit/application/test_v0910_deezer_away.py`.
 
 </details>
 

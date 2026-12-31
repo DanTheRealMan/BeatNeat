@@ -20,14 +20,14 @@ from PySide6.QtWidgets import (
     QTreeView,
 )
 
-from beatneat.ui import audio_leveling_page, changed_files_page, format_conversion_page
+from beatneat.ui import changed_files_results, format_conversion_files, measuring_parts
 from beatneat.ui.charts import prepare_table
 from beatneat.ui.table_fit import TableFit, explain_cut_titles, fit_table
 from beatneat.ui.table_widgets import remember_table_layout
 from beatneat.ui.write_confirmation import _ChangeTable
 
 TITLE = "Actuellement dans Plex"
-SOURCE = Path(changed_files_page.__file__).parent
+SOURCE = Path(measuring_parts.__file__).parent
 BUILT = re.compile(
     r"(?:= |return )(?:QTableWidget|QTableView|QTreeWidget|QTreeView|"
     r"(?:Selection|ScopeSelection)CheckBoxTableView)\(|"
@@ -139,6 +139,20 @@ def test_the_question_before_apply_explains_its_headings(qtbot: Any) -> None:
     assert _hover(table, 2) == "Valeur actuelle du fichier"
 
 
+def test_the_tool_inspector_explains_comparison_headings(qtbot: Any) -> None:
+    from beatneat.ui.tool_inspector import WhyInspector
+    from beatneat.ui.tool_model import Why
+
+    panel = WhyInspector()
+    qtbot.addWidget(panel)
+    title = "The complete name of the album currently in the Library"
+    panel.show_why(Why("Album", comparison=((title, ("Harbor",)), ("After", ("Harbor",)))))
+    panel.resize(340, 480)
+    panel.show()
+    QApplication.processEvents()
+    assert _hover(panel.comparison, 0) == title
+
+
 def test_every_table_explains_its_cut_headings() -> None:
     """A new table without one of the shared helpers would cut its headings silently again."""
 
@@ -153,6 +167,6 @@ def test_every_table_explains_its_cut_headings() -> None:
     built = {p.name for p in SOURCE.glob("*.py") if BUILT.search(p.read_text(encoding="utf-8"))}
     assert built >= {
         Path(module.__file__ or "").name
-        for module in (audio_leveling_page, changed_files_page, format_conversion_page)
+        for module in (changed_files_results, format_conversion_files, measuring_parts)
     }
     assert built >= NOT_HERE

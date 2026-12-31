@@ -59,6 +59,10 @@
     "literal": 3,
     "sha256": "8a741fe1f3c5df81290bbbba2083303165d01cfdf794da8ec017a351236b194c"
   },
+  "src/beatneat/ui/activity_wiring.py": {
+    "literal": 2,
+    "sha256": "9e111425f92c2ff0f56822d1b2189d6482fe8416dd006bc5a302282c0060edaa"
+  },
   "src/beatneat/ui/activity_workspace.py": {
     "choice": 2,
     "sha256": "1455f707d4af4b50877f172f37a8dcd7d1fbc30f9b75298f063b5fa2470e0964"
@@ -94,12 +98,12 @@
     "sha256": "5d1f05a0ed85317c8cc43e7809e884e00442ea08b729377f8143ad3626d89107"
   },
   "src/beatneat/ui/artwork_apply_controller.py": {
-    "literal": 31,
-    "sha256": "7496d2c7473874599f1467dc54cbb412284b47dfb145f80a0f1c121e9c5d8e6d"
+    "literal": 32,
+    "sha256": "599c1fe6bbc237d7451875c8cda5250d8a38bfa92fc512d19ecc1705d3dcff09"
   },
   "src/beatneat/ui/artwork_lookup_controller.py": {
     "literal": 49,
-    "sha256": "57fcef2eba86534542b6dfa2b3c900adf218858294955ce60edaab0c23f1bcbf"
+    "sha256": "8bdad8fade32b2aef0cb58abc9ee7067ec14697bcc1b9463e22e0e42893d7be0"
   },
   "src/beatneat/ui/artwork_search_indicator.py": {
     "literal": 1,
@@ -125,13 +129,13 @@
     "literal": 15,
     "sha256": "51a9b7b4466bf390cdff24a59daf52e33ec40bf474de11225c2bd7477800fc59"
   },
-  "src/beatneat/ui/audio_leveling_page.py": {
-    "choice": 2,
-    "sha256": "81fe505f696d9d1bc7a6e9b0a6b0a2184454e8a1bf61d8566f6c9d9c66760239"
+  "src/beatneat/ui/audio_problems.py": {
+    "literal": 2,
+    "sha256": "3a1d95dc36e55f837b20510593e712680a491ae91692fa3eaec8be3880e4b3b6"
   },
   "src/beatneat/ui/audio_trim_page.py": {
-    "literal": 1,
-    "sha256": "056bbd1ffd87afa9910fc88fddf4e6500ef0cbb8c51689bc023a0a041d1e8f98"
+    "choice": 7,
+    "sha256": "3a6f577f57be0d81cd8485f80e7336b003875281b8e6add477e08aea3da3baf7"
   },
   "src/beatneat/ui/automation_access_settings.py": {
     "literal": 29,
@@ -139,8 +143,8 @@
   },
   "src/beatneat/ui/backup_controls.py": {
     "choice": 11,
-    "literal": 37,
-    "sha256": "733a8d5b1b401169e52bd11fd5576a960e8a234583bdce60f809775d77715b54"
+    "literal": 30,
+    "sha256": "9b2c6f29397f5b34749805fbac42e0ffcfbfd479b4e07a591bee4085aa50266e"
   },
   "src/beatneat/ui/browser_review_launch.py": {
     "literal": 2,
@@ -159,8 +163,8 @@
     "sha256": "8ca6514e1708a6fcdef40ef415a922c4f4ce6a01cffc4bf5ab0ecb7ba1214a97"
   },
   "src/beatneat/ui/cover_followup_settings.py": {
-    "literal": 10,
-    "sha256": "67b1a2b0e1da7d95af4d388900154cd3b4cc0c4088bce7ae9208be04eaf9c784"
+    "literal": 9,
+    "sha256": "0ac9425206174323eace763dfafd9ad19fbe88a2a64cb71bd6a630eed05b28db"
   },
   "src/beatneat/ui/cover_only_dialog.py": {
     "choice": 5,
@@ -169,7 +173,7 @@
   },
   "src/beatneat/ui/damaged_sources_panel.py": {
     "literal": 17,
-    "sha256": "d64a14c2b8ba763c3dd22744f92c9ec3098e459ddae8707312e9392cc12ee967"
+    "sha256": "a1a9bba01b897915415f1325f944aadb3489bb28c092eedcbeb07d043bf2e10e"
   },
   "src/beatneat/ui/data_cutover_dialog.py": {
     "literal": 10,
@@ -215,23 +219,23 @@
   },
   "src/beatneat/ui/duplicate_copies_settings.py": {
     "literal": 39,
-    "sha256": "9c6ebd7034cc2cda80a79366d700c105aa1842ef9925004c73588ec8f8956591"
+    "sha256": "047ceb19e676a9af849abb49ebec168e881d85815cd72f3a8416bc5ad7274c45"
   },
   "src/beatneat/ui/duplicate_exclusions_dialog.py": {
     "literal": 8,
     "sha256": "e9cba007cc27f0aac608fa26f11865652cbacbf96ebf8bb0e3615523cb74e3e6"
   },
   "src/beatneat/ui/duplicate_quality_settings.py": {
-    "literal": 22,
-    "sha256": "7d719c0d9f3bb4b08420aa49e4ad4eec8f5e27f5c7b64a9f9dff155cca900a93"
+    "literal": 21,
+    "sha256": "382ffbad7ccee531f7729a4a843b6b769fdd1aaf5c3f8fb7f3a3d0d4937e03a2"
   },
   "src/beatneat/ui/duplicate_swaps_dialog.py": {
     "literal": 3,
     "sha256": "fdbdc930afd1affd5453921d1007619e7c4c7df8d78b99035665179d2f1687a5"
   },
   "src/beatneat/ui/duplicates_workspace.py": {
-    "literal": 2,
-    "sha256": "1539f2fc5045a5de7239414263ae5ee52e5653b554f28feb45582843c2f28fe6"
+    "literal": 1,
+    "sha256": "6290ceea3cc9f682e86797fe9271191344743805dd04953f03bd258fc63a168a"
   },
   "src/beatneat/ui/earlier_commands.py": {
     "literal": 8,
@@ -246,8 +250,8 @@
     "sha256": "5a99ec8563bcd342a7089ca8dfa7e840f3587c1442518f8b965bea8fa44b0ac1"
   },
   "src/beatneat/ui/filename_rename_controller.py": {
-    "literal": 5,
-    "sha256": "2ff10820ae656a84d7caca2861c1d01f0368e6e20df390683cca56c68194d7d1"
+    "literal": 6,
+    "sha256": "a52eaddcb1acd55729d15d3d668bce0c514575a59f1574f9d09289ad61192f6b"
   },
   "src/beatneat/ui/fingerprint_controller.py": {
     "literal": 12,
@@ -258,13 +262,13 @@
     "sha256": "25272400c1ba5cbadd8ff13c87c8b6b41364817af4816bb8227c65414910f82b"
   },
   "src/beatneat/ui/fingerprint_run_settings.py": {
-    "literal": 7,
-    "sha256": "cbb8fd95e28d1fdd6ddf76196fc12d346867f0310dd8463c743576b1293e35e6"
+    "literal": 6,
+    "sha256": "3e2d8391a2dcfd79bb9973eb9ddec631552e598105a40c59cd8ff9e9e373f1c1"
   },
   "src/beatneat/ui/first_run.py": {
-    "choice": 2,
+    "choice": 4,
     "literal": 1,
-    "sha256": "cff42c1ad6cb550c9ebe65970ab3f31179049a093c3d60650fd60cb521f6f90d"
+    "sha256": "2fad12a4d335b84a0a1df31b062552ef1f4ea7274674eabae524f3f6a5a34128"
   },
   "src/beatneat/ui/first_run_assistant.py": {
     "choice": 1,
@@ -274,22 +278,18 @@
     "literal": 2,
     "sha256": "62b3ce01801c5b2f8c1a5940b6494619f9e9e4f4222d4b129a35fb6d818ba545"
   },
-  "src/beatneat/ui/format_conversion_page.py": {
-    "choice": 3,
-    "sha256": "9eac5086bea6c88778ad0bb7bf1092cf61b4d96b444121c37734133729f2cc46"
-  },
   "src/beatneat/ui/free_recovery_space.py": {
     "literal": 15,
     "sha256": "1e53965ba737d7995e6572d5b209d44199707ab88803fa51b7664cccbc95becc"
   },
   "src/beatneat/ui/full_auto_controller.py": {
-    "literal": 58,
-    "sha256": "abf541732b368bc8670f710967a877397758d367c91c289ce32629d0aace3ed1"
+    "literal": 54,
+    "sha256": "febed76cc1a4e5e2311aa60fe67e31b28c0723cea35e1ac40a214e7bae07feaf"
   },
   "src/beatneat/ui/full_auto_panel.py": {
     "choice": 1,
-    "literal": 31,
-    "sha256": "d0e467c22f5693ee01b700ad72648b4f9782e2e1bb0653433a468ca2a8596a33"
+    "literal": 22,
+    "sha256": "1c982fa48141559e0ab7cf29d6776e98567f3651c9b2ad6f3715967c908329e0"
   },
   "src/beatneat/ui/full_auto_quality_settings.py": {
     "literal": 14,
@@ -361,8 +361,8 @@
     "sha256": "3eb7dfe0e1d973b677aaccac464a6b88f237c50c2db83cbf42b6d17abe28d115"
   },
   "src/beatneat/ui/jriver_settings.py": {
-    "literal": 16,
-    "sha256": "844615d04361040a20813bd5e7509a459661666c0d204537a9bb4c6bed44cb84"
+    "literal": 17,
+    "sha256": "a2d3c190061f73d255fe7968cfa72375a414a4fd553f958198d3249d2725b8ce"
   },
   "src/beatneat/ui/kodi_settings.py": {
     "literal": 21,
@@ -377,8 +377,8 @@
     "sha256": "0544b834e150873b5eb83faad4cbb401679ae13885b59e6cf5ea8c3a759fdabf"
   },
   "src/beatneat/ui/library_delete_controller.py": {
-    "literal": 16,
-    "sha256": "fa162430204064aff25f27afa24a8363af0f1ff7c2cd2bd83cb20d21847d5ab9"
+    "literal": 7,
+    "sha256": "d3a01aab3e585691de3a6471617bc86dd7c7f5c8c172d6c16a72f90bea30d5ac"
   },
   "src/beatneat/ui/library_page.py": {
     "choice": 1,
@@ -405,14 +405,9 @@
     "literal": 9,
     "sha256": "26f4e1a7d3f9edbdf342e10b865bc07a97d692fe9e115df66e0aad5781a0531f"
   },
-  "src/beatneat/ui/look_alikes_controller.py": {
-    "choice": 1,
-    "literal": 1,
-    "sha256": "f70565eccb0a761e53c59c53fc0b054a1d72b43fe237b7dde80467f439518970"
-  },
   "src/beatneat/ui/lossless_conversion_settings.py": {
-    "literal": 24,
-    "sha256": "cfbb0bf81c9422d387f48c900fe0415c15340bf03e423e3b5b6d097f04d88fc7"
+    "literal": 23,
+    "sha256": "f266be97e0622d964d373c8ef0c4f602593dc8b47bc9c283843b76d9d4828094"
   },
   "src/beatneat/ui/lossy_origin_dialog.py": {
     "literal": 19,
@@ -431,12 +426,20 @@
     "sha256": "1af2ed01c6a0694b3c4e3eef234d4b1220002f49787864166337d41b4902a18f"
   },
   "src/beatneat/ui/main_window.py": {
-    "literal": 28,
-    "sha256": "66801eabe8bfc57d9aa1f245c17fc7aa88291b0a04965bedfacdce48b53acf64"
+    "literal": 25,
+    "sha256": "432d0ebc232b070edf059275e2a56f580b58dcbacde987905314d93ddd4eed75"
   },
   "src/beatneat/ui/maintenance_controller.py": {
-    "literal": 43,
-    "sha256": "17eb2f59ef0c5d9d33be483455ea07416af7a19854e4b4126d089351e89702b2"
+    "literal": 42,
+    "sha256": "cabc1ab1e0d4b888ae119e6c7c14746827df3abc3b8136454d03de8d21d48f93"
+  },
+  "src/beatneat/ui/measuring_page.py": {
+    "choice": 2,
+    "sha256": "0bac805e565de42beca8009fccb6dd32db5586e19426e85a9440a13fd4a0a0d1"
+  },
+  "src/beatneat/ui/measuring_parts.py": {
+    "choice": 5,
+    "sha256": "4629f3c860cf697f5c41f89bb1434d151a2fc2ea6beb357f2c584b38ba5df83b"
   },
   "src/beatneat/ui/media_server_follow_up.py": {
     "literal": 5,
@@ -455,8 +458,8 @@
     "sha256": "e33b28bde8bef6fc2e56b73a8b1576d2a09851eb4e72bd2cc2a07bd6adb6f517"
   },
   "src/beatneat/ui/mood_settings.py": {
-    "literal": 3,
-    "sha256": "3e08efb32e2bc483d80307604fe3882a6354bb2d046a9d347c0ef2b453343010"
+    "literal": 2,
+    "sha256": "d6634f1135131185cac7d9a0bc78b13508c4639a5a8252886c6ed306a48c4ed5"
   },
   "src/beatneat/ui/named_profiles_controller.py": {
     "literal": 14,
@@ -533,6 +536,10 @@
     "literal": 3,
     "sha256": "beaac9f38a274de04ea6a15c7d64c28721d32921233ab878383c991bed8b6a25"
   },
+  "src/beatneat/ui/playlist_rule_rows.py": {
+    "choice": 2,
+    "sha256": "28edd7e21d626d8ef5955d69299f101c5f06010f0bb283432684f7d15fe8e77d"
+  },
   "src/beatneat/ui/plex_artist_repair_settings.py": {
     "literal": 20,
     "sha256": "42d6a2049c401a65f49a641c1d983d30f1f873a0ef5e6da22893ea014356e030"
@@ -543,15 +550,15 @@
   },
   "src/beatneat/ui/plex_check_settings.py": {
     "literal": 27,
-    "sha256": "5856befd61799f3a3dcc8c13b8401e8d8d3494b8f5575a5f908ef84f0bd6086c"
+    "sha256": "5ff7280553ebaa58b933710f78e48670f6f8b93660344d846bad50a11270a09f"
   },
   "src/beatneat/ui/plex_nfo_dialog.py": {
     "literal": 2,
     "sha256": "339345f1ba2b0f61cc172d09c9c908c4e1dfe1312d70969684b2b4bd0a22e613"
   },
   "src/beatneat/ui/plex_playlists_dialog.py": {
-    "choice": 3,
-    "sha256": "51559acdcd121a5232d2c9358bdd66fa717c69d8166ec7509b1f3d09a80c1510"
+    "choice": 4,
+    "sha256": "7b069728bd6a92107873b64ba729467b42fa4a59959a1c8017f670ca8ae4e24c"
   },
   "src/beatneat/ui/plex_read_retry_settings.py": {
     "literal": 4,
@@ -563,16 +570,24 @@
   },
   "src/beatneat/ui/plex_sync_controller.py": {
     "choice": 1,
-    "literal": 15,
-    "sha256": "e0cc904ddc60be0f2c9a7209930a33412fc727dc782500f021a4e3b43714e7df"
+    "literal": 14,
+    "sha256": "a57cfeb896b67f4be18b21df613ada6b84764dd6660583f6399571b2505c6256"
+  },
+  "src/beatneat/ui/plex_sync_form.py": {
+    "choice": 1,
+    "sha256": "8c720114bd7982c6afc43170be8a1842744a5209a6d41124dd9a9144461ccfd0"
+  },
+  "src/beatneat/ui/plex_sync_rows.py": {
+    "choice": 1,
+    "sha256": "1317e7a9c5f316b9fb84ba86acb28cd3e1ac172a0ca3af4ba33db2a8e5ae4d1d"
   },
   "src/beatneat/ui/plugin_manager.py": {
     "literal": 17,
     "sha256": "c8a31bc884303f285d3834f86f6aa7ea60ffad6e063e47d89d700876cf6fb175"
   },
   "src/beatneat/ui/plugin_run_dialog.py": {
-    "literal": 8,
-    "sha256": "2fc1234b94b2c8251b7df82b655c534d7d2a16832f5f9f8a3f053127db5683bd"
+    "literal": 6,
+    "sha256": "a792a8f5ae642ffc657f4063ba550f8efec415d44080ad8e365341f24fff0fe5"
   },
   "src/beatneat/ui/plugin_settings.py": {
     "literal": 17,
@@ -609,8 +624,8 @@
     "sha256": "6acd5f7d6d86e0148183f3d28ed208b9c60911242226d497c728e20106ea194a"
   },
   "src/beatneat/ui/recovery_limit_settings.py": {
-    "literal": 15,
-    "sha256": "493b1bf05d5b4f82ae8fb302af4fbc364c5301292b23d5d0fe183db0dcdff244"
+    "literal": 14,
+    "sha256": "7a71cede15a5540dfdc734b8c246fe616f26c9cd63b6f1aeae0a882b396a002c"
   },
   "src/beatneat/ui/recovery_usage_settings.py": {
     "literal": 6,
@@ -622,7 +637,7 @@
   },
   "src/beatneat/ui/removal_recovery.py": {
     "literal": 4,
-    "sha256": "3db466d4890585594806c1f999af90a30098a0ecf4acccc5974721b510a76f9b"
+    "sha256": "4f4009d0ab8690038c4dd4a4c9d075b443ca6c44f32b6d51417b9c0d32752c5c"
   },
   "src/beatneat/ui/repair_cleanup_controller.py": {
     "literal": 6,
@@ -642,12 +657,12 @@
   },
   "src/beatneat/ui/review_apply_controller.py": {
     "choice": 1,
-    "literal": 62,
-    "sha256": "4529e572cc44933e845721ed2bb6c199b23f093fd8b48d41ef414644b5a758d1"
+    "literal": 64,
+    "sha256": "3c7408a845b7dbf2e2fb5bab6ef5b6705f48a711d71936f51243ba4e1cc377c9"
   },
   "src/beatneat/ui/review_approvals_controller.py": {
-    "literal": 24,
-    "sha256": "16918224a11bb03620976d6d68edace60e9f2da1a36785738396e22b8e1ed68c"
+    "literal": 21,
+    "sha256": "aa71f29721d4d02e2909f2ceee69b4416ba2cf6a696ef44933749b1e36a8a156"
   },
   "src/beatneat/ui/review_bulk.py": {
     "literal": 10,
@@ -663,7 +678,7 @@
   },
   "src/beatneat/ui/review_fields_controller.py": {
     "literal": 16,
-    "sha256": "9eb9d28fc3e3c11c8eef41d46496e1f729a3af6d258d1532290aabd2f3592e89"
+    "sha256": "a12cea3e2a64d1bf5165837bee1e46e17ffeb165699818383ae9d0e333b5abe1"
   },
   "src/beatneat/ui/review_gemini.py": {
     "literal": 4,
@@ -684,8 +699,8 @@
     "sha256": "20e64c8dcac0c6e35292a69cdc4acb398050408d252a2cb1ce4b6d3093f30602"
   },
   "src/beatneat/ui/review_kept_view.py": {
-    "literal": 8,
-    "sha256": "58080f4d5383c9cf1484c4049099a62e6caa84832574bef631479a69f4fbc0f9"
+    "literal": 7,
+    "sha256": "6e4c41370e1a501a13a4b2ade69cb35142edb40eef7729265f8a06bb9bd2d895"
   },
   "src/beatneat/ui/review_lastfm_tags_dialog.py": {
     "literal": 13,
@@ -693,12 +708,12 @@
   },
   "src/beatneat/ui/review_page.py": {
     "choice": 1,
-    "literal": 64,
-    "sha256": "5b7f3dda3d7710be3aead2fd18fd443ff00a45773b739586ef181b4bf0a78494"
+    "literal": 61,
+    "sha256": "252d50ebd9c8125af0ca8309bf830dc4c38bf2d374787ed1412e1f271428f6af"
   },
   "src/beatneat/ui/review_progress.py": {
     "literal": 4,
-    "sha256": "fbe0802047ea8d614a8e4c15cb7d8749772e07e35159972af5d2860b2ae17221"
+    "sha256": "cbaba80030e4935c20c7d6cdc8ce8d249d2d5b1d55a3942198182f3fa8872a6d"
   },
   "src/beatneat/ui/review_queue_controller.py": {
     "literal": 21,
@@ -713,8 +728,9 @@
     "sha256": "1442cd15b604fc5a8d05c7c7880940576978d98e7410eeedbb1d3070c21e1f77"
   },
   "src/beatneat/ui/review_selection_controller.py": {
-    "literal": 30,
-    "sha256": "6968d4241e81f5439f4c08b44efd4085125e52995a8e24e4130ddbd7015f672c"
+    "choice": 1,
+    "literal": 25,
+    "sha256": "05acc80ccf00bed141ed527c2fbc469d590eaa45033bc99e4b509168fa53050b"
   },
   "src/beatneat/ui/review_title_label.py": {
     "choice": 1,
@@ -746,8 +762,8 @@
     "sha256": "80562427edf246e88044b7badcdae84984e9de7333f79f0444a2f200170743ca"
   },
   "src/beatneat/ui/scan_controller.py": {
-    "literal": 14,
-    "sha256": "aa7a509eb79b9b7f5e276f8acb027c6a410c85137a3163bc4cf3a794ca013edb"
+    "literal": 11,
+    "sha256": "ae226a614cb23cca78357fb6fcbe1c74459cbbbfaed693353fb5a145739db5b4"
   },
   "src/beatneat/ui/segmented_choice.py": {
     "choice": 1,
@@ -756,6 +772,10 @@
   "src/beatneat/ui/server_review_apply.py": {
     "literal": 1,
     "sha256": "4221765369b620f2dc4a7610b6a7e929b9b885cef45d34403af721176be0abb2"
+  },
+  "src/beatneat/ui/service_task.py": {
+    "choice": 4,
+    "sha256": "872475f6a9dbe09dad2f398b4e724e3c64409ada6ded9d1174ac64b1f9b7cab0"
   },
   "src/beatneat/ui/setting_info.py": {
     "literal": 14,
@@ -767,8 +787,8 @@
   },
   "src/beatneat/ui/settings_controls.py": {
     "choice": 2,
-    "literal": 97,
-    "sha256": "59d77aad036401eb0259e3c5ad9a4eaebcb4b1defc80ab1e1339db12e0f38e12"
+    "literal": 91,
+    "sha256": "11793f2510bf577be315df1d6ca826721186131d82b4ae48c87feaca387c20ae"
   },
   "src/beatneat/ui/settings_credentials.py": {
     "literal": 4,
@@ -815,31 +835,51 @@
   },
   "src/beatneat/ui/tag_editor_dialog.py": {
     "literal": 42,
-    "sha256": "c5e544725c2c4c05ee78cfb99184e7d97c4e81afa9dcfe88f977f0ab4c9597d3"
+    "sha256": "12e4f4e812490a380a67fe60b21266e11cb89600f889128ed96a132f48242547"
+  },
+  "src/beatneat/ui/tag_form.py": {
+    "choice": 3,
+    "sha256": "1383b51d2e0888bf826dbae7e3b9d652d3960eadc015cd54006c7d7bc97b96fa"
   },
   "src/beatneat/ui/tag_import_dialog.py": {
     "literal": 31,
-    "sha256": "5e307bdded591e0a239d9781a06856121fa7ef0ead949235d558d4796c9c0b0f"
+    "sha256": "2f17f3e459b38871e608148d133e5c55a582efe4e54ad77307991739700ec84d"
   },
   "src/beatneat/ui/tag_name_pattern_panel.py": {
     "literal": 7,
     "sha256": "be59b444cfb52e49b63fb282448f904d15a365b9d0faf2b47a2370461453ced7"
   },
-  "src/beatneat/ui/tempo_key_page.py": {
-    "choice": 3,
-    "sha256": "d5f7bc2b5ef9f909738738ebf4e4b16699995be0cea87de57931c37dd40ca3fc"
-  },
   "src/beatneat/ui/toast.py": {
     "literal": 8,
     "sha256": "346727726579a1b5399fd02885f926969e296563706e09fcd58fb529cf0c8649"
+  },
+  "src/beatneat/ui/tool_focus.py": {
+    "choice": 4,
+    "sha256": "63a2bf20b1031e1bdb29b712ed2351b30e52b230661ff70fdeb0160853ee6da3"
   },
   "src/beatneat/ui/tool_page_view.py": {
     "choice": 1,
     "sha256": "8a5b047492b8217dbc6a406d10db9278490dfed6bcb0df000930b1de67818d8a"
   },
+  "src/beatneat/ui/tool_run.py": {
+    "choice": 1,
+    "sha256": "4e29a3b476cb55a9f9ef2de58ee31477d4e00fae030997f26b1db5007c82003d"
+  },
+  "src/beatneat/ui/tool_status_line.py": {
+    "choice": 2,
+    "sha256": "6744b9de48e3ed322e47144db006681e1161387096af5bbda5042020681e9760"
+  },
   "src/beatneat/ui/tools_list.py": {
     "choice": 2,
     "sha256": "f46e63031018d674f70f35b442b3e83dcfef1ce58d8f593a2d3d416fd5d15b5a"
+  },
+  "src/beatneat/ui/tools_open_audio.py": {
+    "choice": 2,
+    "sha256": "d7fd5eda64d9eeca7b50ab32e5f30a9c61be46f4d0657d08d09545dab836799c"
+  },
+  "src/beatneat/ui/tools_open_tags.py": {
+    "choice": 2,
+    "sha256": "d1eaf6a3b5c7e7275d28b2f6e3529f9a29018deac8d35811c4a7d7b790bf23c6"
   },
   "src/beatneat/ui/tour.py": {
     "literal": 10,
@@ -925,8 +965,8 @@
   },
   "src/beatneat/ui/writer_lease_controller.py": {
     "choice": 5,
-    "literal": 63,
-    "sha256": "ea71bd198752898c4849e16334f8c26a5004d5f214994ddffc9e89fde2d662c3"
+    "literal": 60,
+    "sha256": "05b1b5694b7a2569b0df8c95d01bc817760c0307e2fc258fb53333e26b2c181d"
   },
   "src/beatneat/ui/writer_takeover_dialog.py": {
     "literal": 5,

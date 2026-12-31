@@ -25,7 +25,6 @@ from beatneat.audio.loudness_tags import read_loudness_tags
 from beatneat.audio.media import media_audio_payload_digest
 from beatneat.automation import audio_leveling_operations, audio_leveling_writes
 from beatneat.automation.service import AutomationService
-from beatneat.domain.audio_leveling import frame_gain_peak_dbtp
 from beatneat.domain.loudness import ALBUM_GAIN, TRACK_GAIN
 
 
@@ -89,10 +88,14 @@ def _execute(service: AutomationService, preview):
 def test_track_mode_writes_verified_lossless_aac_gain_and_undo_restores_it(
     tmp_path: Path, ffmpeg: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def no_second_decode(*_arguments, **_keywords):
-        raise AssertionError("A proven frame gain needs no second true-peak decode.")
+    read_peak = audio_leveling_writes.verify_leveling_true_peak
+    readings = []
 
-    monkeypatch.setattr(audio_leveling_writes, "verify_leveling_true_peak", no_second_decode)
+    def observe(*args, **kwargs):
+        readings.append(read_peak(*args, **kwargs))
+        return readings[-1]
+
+    monkeypatch.setattr(audio_leveling_writes, "verify_leveling_true_peak", observe)
     seeded = _library(tmp_path)
     source = encode_m4a(ffmpeg, seeded.media_directory / "Synthetic.m4a", clicks=False)
     original = source.read_bytes()
@@ -122,9 +125,7 @@ def test_track_mode_writes_verified_lossless_aac_gain_and_undo_restores_it(
         # Only the global gains changed: the bytes are exactly the planned stage.
         assert hashlib.sha256(written).hexdigest() == plan_aac_gain(copy, steps).staged_sha256
         peak = receipt["outcome"]["output_true_peak_dbtp"]
-        assert peak == pytest.approx(
-            frame_gain_peak_dbtp(item["track_peak"], steps * AAC_GAIN_STEP_DB)
-        )
+        assert readings == [peak]
         assert peak <= -1.0
         before, after = decode_floats(ffmpeg, copy), decode_floats(ffmpeg, source)
         factor = 2.0 ** (steps / 4)

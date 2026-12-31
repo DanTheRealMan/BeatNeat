@@ -25,7 +25,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.db.engine import SessionFactory
-from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON
+from beatneat.db.inventory_scope import (
+    MISSING_FROM_SCAN_REASON,
+    UNREACHABLE_AT_SCAN_REASON,
+    library_files,
+)
 from beatneat.db.models import InventoryRecordModel, TrackMeasurementModel
 from beatneat.db.operation_run_repository import OperationRunRepository
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
@@ -307,10 +311,20 @@ def _unreadable_count(session: Session, query: Select[Any]) -> int:
     return int(session.scalar(select(func.count()).select_from(paths)) or 0)
 
 
+def _library_candidates(session: Session) -> Select[Any]:
+    """0.9.10: the candidates among the Library's files (``db/inventory_scope``)."""
+
+    query, record = _unreadable_candidates(None), InventoryRecordModel
+    mine = select(literal(1)).where(
+        record.id == query.selected_columns.inventory_id, *library_files(session)
+    )
+    return query.where(mine.exists())
+
+
 def unreadable_measurement_ids(session: Session) -> list[int]:
     """The inventory ids of the files that ``unreadable_measurements`` lists."""
 
-    query = _unreadable_candidates(None)
+    query = _library_candidates(session)
     only = query.with_only_columns(query.selected_columns.inventory_id)
     return sorted(session.scalars(only.distinct()))
 
@@ -318,8 +332,9 @@ def unreadable_measurement_ids(session: Session) -> list[int]:
 def unreadable_measurements(
     session: Session, *, paths: Sequence[str] | None, offset: int, limit: int
 ) -> tuple[int, list[UnreadableMeasurement]]:
-    """List corroborated decoder failures for current files, once per file."""
-    candidates = _unreadable_candidates(paths)
+    """List corroborated decoder failures for current files, once per file: of the Library, or of
+    the files ``paths`` names, wherever these are."""
+    candidates = _library_candidates(session) if paths is None else _unreadable_candidates(paths)
     track = candidates.selected_columns
     latest = candidates.add_columns(
         func.row_number()
@@ -666,7 +681,13 @@ class TempoKeyBatchRepository:
             rows = session.execute(
                 select(_TRACKS.c.normalized_path, _TRACKS.c.measurement_document).where(
                     _TRACKS.c.run_id == run_id,
-                    _TRACKS.c.normalized_path.in_(normalized_paths),
+                    _TRACKS.c.normalized_path.in_(
+                        select(
+                            func.json_each(json.dumps(list(normalized_paths)))
+                            .table_valued("value")
+                            .c.value
+                        )
+                    ),
                     _TRACKS.c.measurement_document.is_not(None),
                 )
             )

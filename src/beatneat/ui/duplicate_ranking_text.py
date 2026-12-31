@@ -1,4 +1,4 @@
-"""Display the saved duplicate ranking without changing its decisions or supplied data."""
+"""The words a duplicate ranking saved in English, in the viewer's language."""
 
 from __future__ import annotations
 
@@ -7,28 +7,6 @@ from collections.abc import Mapping
 from beatneat.messages import Message, viewing_draft
 from beatneat.ui import review_messages as msg
 
-_STEPS = {
-    "drm": msg.DUP_STEP_DRM,
-    "lossless": msg.DUP_STEP_LOSSLESS,
-    "integrity": msg.DUP_STEP_INTEGRITY,
-    "completeness": msg.DUP_STEP_COMPLETENESS,
-    "authenticity": msg.DUP_STEP_AUTHENTICITY,
-    "origin": msg.DUP_STEP_ORIGIN,
-    "resolution": msg.DUP_STEP_RESOLUTION,
-    "bitrate": msg.DUP_STEP_BITRATE,
-    "encoding": msg.DUP_STEP_ENCODING,
-    "level": msg.DUP_STEP_LEVEL,
-    "fingerprint": msg.DUP_STEP_FINGERPRINT,
-    "repair": msg.DUP_STEP_REPAIR,
-    "remaster": msg.DUP_STEP_REMASTER,
-    "location": msg.DUP_STEP_LOCATION,
-    "folder_fit": msg.DUP_STEP_FOLDER_FIT,
-    "tags": msg.DUP_STEP_TAGS,
-    "standard_name": msg.DUP_STEP_STANDARD_NAME,
-    "reach": msg.DUP_STEP_REACH,
-    "path": msg.DUP_STEP_PATH,
-    "integrity.repair": msg.DUP_STEP_REPAIR,
-}
 _CRITERIA = {
     "lossless": msg.DUP_FACTOR_LOSSLESS,
     "bitrate": msg.DUP_FACTOR_BITRATE,
@@ -73,6 +51,7 @@ _CRITERIA = {
     "resolution": msg.DUP_FACTOR_RESOLUTION,
     "encoding": msg.DUP_FACTOR_ENCODING,
     "level": msg.DUP_FACTOR_LEVEL,
+    "integrity.playback": msg.DUP_FACTOR_INTEGRITY,
     "integrity.verdict": msg.DUP_FACTOR_INTEGRITY,
     "integrity.repair": msg.DUP_FACTOR_REPAIR,
     "bitrate.lossy": msg.DUP_FACTOR_BITRATE,
@@ -122,20 +101,6 @@ _ORIGINS = (
     msg.DUP_ORIGIN_MUSEPACK,
     msg.DUP_ORIGIN_LOSSY,
 )
-_RULES = {
-    rule.text: rule for rule in (msg.DUP_RANK_TOGETHER, msg.DUP_RANK_DECIDED, msg.DUP_RANK_BOTH)
-}
-
-
-def policy_text(text: str) -> str:
-    rule = _RULES.get(text)
-    return rule() if rule else text
-
-
-def step_label(step: Mapping[str, object]) -> str:
-    original = str(step.get("label") or "")
-    label = _STEPS.get(str(step.get("id")))
-    return label() if label and original == label.text else original
 
 
 def origin_text(text: str) -> str:
@@ -158,6 +123,8 @@ def _origin_value(text: str) -> str:
 
 
 def step_value(step: Mapping[str, object], value: object) -> str:
+    """A saved value of the ranking's steps; one that is not known stays as it was saved."""
+
     if not value:
         return msg.DUP_PROOF_UNMEASURED()
     original = str(value)
@@ -169,11 +136,6 @@ def step_value(step: Mapping[str, object], value: object) -> str:
     if original.startswith("Made from "):
         return _origin_value(original)
     return next((word() for word in _VALUES.get(step_id, ()) if word.text == original), original)
-
-
-def decision_fact(stage: str, original: str) -> str:
-    wording = _CRITERIA.get(stage)
-    return wording() if wording and wording.text == original else original
 
 
 def ranking_sentence(original: str) -> str:

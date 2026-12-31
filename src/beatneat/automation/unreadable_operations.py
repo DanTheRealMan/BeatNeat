@@ -68,6 +68,7 @@ from beatneat.application.removal_playlists import (
     preview_playlist_removal,
 )
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.db.tempo_key_batch_repository import (
@@ -164,11 +165,15 @@ class UnreadableOperations:
     def _unreadable_rows(self, paths: Sequence[Path] | None) -> list[Any]:
         table = InventoryRecordModel
         with self._service.session_factory() as session:
-            query = select(table).where(
-                table.fingerprint_state == "failed",
-                table.fingerprint_failure_kind.is_not(None),
-            )
-            if paths is not None:
+            if paths is None:
+                # 0.9.10: the Library's files, as Home counts them. A named file is read
+                # wherever it is.
+                query = select(table).where(
+                    table.fingerprint_state == "failed",
+                    table.fingerprint_failure_kind.is_not(None),
+                    *library_files(session),
+                )
+            else:
                 wanted = [normalize_path(Path(path)) for path in paths]
                 query = select(table).where(table.normalized_path.in_(wanted))
             rows = list(session.scalars(query))
@@ -185,6 +190,7 @@ class UnreadableOperations:
                         (table.fingerprint_engine_version.is_(None))
                         | (table.fingerprint_engine_version < FINGERPRINT_ENGINE_VERSION),
                         table.status.not_in(_UNAVAILABLE),
+                        *library_files(session),
                     )
                 )
                 or 0
@@ -359,6 +365,7 @@ class UnreadableOperations:
                         "path": row.path,
                         "message": row.message,
                         "status": "measurement_failed",
+                        "empty": row.empty,
                         "fingerprinted": row.fingerprinted,
                         "fingerprint_blocked_by_scan": row.fingerprint_blocked_by_scan,
                     }

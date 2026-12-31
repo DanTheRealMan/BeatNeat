@@ -242,7 +242,8 @@ its panel (`build_picture_panel`).
   `not_reached` give its reason for the detail pane.
 - What a check left open is in `AuditOutcome`:
   - `unread` counts the files that were not compared, from `sources` (`files_unread`,
-    `manual_lane_rows_excluded`, `files_with_several_artists`), and 1 when Plex gave no answer;
+    `out_of_reach_count`, `manual_lane_rows_excluded`, `files_with_several_artists`), and 1 when Plex
+    gave no answer;
   - `unsolved` counts the artists that nothing here changes, such as one whose name has to stay.
     Different artists that are kept apart are neither.
 - An artist whose files agree while Plex lists it more than once has the group `ONLY_PLEX` and is
@@ -358,16 +359,44 @@ Tests: `tests/ui/test_v099i_artist_names.py`, `tests/ui/test_v099i_honest_end.py
 - `application/library_history.py`: `load_history` reads what the app recorded about Library
   paths in one pass (inventory paths and path history, the journal index of
   `credits_audit.journal_index` for moves and writes, lossless conversions, the repair journals,
-  truncated-frame receipts, managed removals and their restores). `LibraryHistory.chain` follows
-  a path through moves to a present file; `removal_of` gives its latest unrestored removal;
-  `recovery_state` says where the removed copy is. `known` holds each path's last recorded size and
-  whether a scan saw it changed outside BeatNeat; `writes` reads the journaled writes of one path.
-- `application/backup_comparison.py`: `list_audio` (folder listings only), `classify_missing`,
-  `classify_changed` and `compare` (the classes `unexpected`, `not_compared`, `removed_by_app`,
-  `poorer_duplicate`, `before_first_scan`; counted `unchanged`, `moved_by_app`,
+  truncated-frame receipts, managed removals and their restores). `LibraryHistory.trails`
+  gives one `Trail` for every song that ever had a path: where that song went, whether it is there
+  now and which removal took it. It follows the inventory record, so another song that got the name
+  later has a trail of its own. `recovery_state` says where a removed copy is. `known` holds each
+  path's last recorded size and whether a scan saw it changed outside BeatNeat.
+  - `stays` gives the time a song was at each of its paths. The first one starts with its first
+    scan, or when the song before it left. `trail_at` gives the song that had a path at one moment;
+    `Trail.unsure` says that the records can't tell.
+  - `lives` splits an inventory record into the songs it had. A scan gives a file the record of its
+    path, also when BeatNeat had removed or converted the song that was there before.
+  - `steps` gives everything BeatNeat did to one song's file, the newest first: journaled writes,
+    repairs and conversions, each with the size and hash before and after it.
+  - `kept_copies` follows a duplicate removal to the copy that was kept, also through further
+    removals. `untouched` says whether the records prove that a file is what it was at a moment: a
+    scan or a journal step, with the same size and date (or bytes).
+- `application/backup_comparison.py`: `list_audio` (folder listings only), `classify`,
+  `classify_missing`, `classify_changed` and `compare` (the classes `unexpected`, `not_compared`,
+  `removed_by_app`, `poorer_duplicate`, `before_first_scan`; counted `unchanged`, `moved_by_app`,
   `written_by_app`). A pair whose folder does not answer is skipped. `list_audio` collects each
-  folder, file and link it could not look into (`Unread`). `_unaccounted` checks a written, moved or
-  kept file against the last recorded size and BeatNeat's own writes before it is counted as fine.
+  folder, file and link it could not look into (`Unread`). `unaccounted` checks a written, moved or
+  kept file against the last recorded size before it is counted as fine. BeatNeat's own writes must
+  also lead back to the backup copy without a gap. Where they don't, the sound decides.
+  - A conversion gives a song another sound. Its original in the recovery folder speaks for it.
+    Without one the answer is `UNPROVEN_NOTE` (`not_compared`), never a counted file.
+  - An explanation is not the song. "There" needs a file that is proven now, so `removed_by_app` is
+    never a part of the all-clear, and a removed duplicate is `poorer_duplicate` only with a proven
+    kept copy (`_kept_lost`): `untouched`, or else its sound (`_by_sound`). A length proves nothing.
+  - A removal explains only the song that was removed (`not_the_one_removed`), and only while no
+    scan, rename or write had the song after it.
+  - `_Judged` compares the sounds of a few hundred songs side by side. A stopped comparison goes on
+    from the first song that was not judged.
+  - When several songs had a path, all of them must be accounted for, unless the backup copy's
+    SHA-256 or its sound says whose copy it is.
+  - `tests/unit/automation/test_v0910_backup_chains.py` compares random chains of changes with a
+    model that knows the truth. A new kind of change belongs there too.
+- `application/sound_match.py`: `same_sound` compares the sound of two files without their tags, by
+  its length from the headers or by its bytes. `same_recording` compares the fingerprints of two
+  whole files, whatever their formats, up to the end.
 - `application/manifest_check.py`: `run_check` (the incremental manifest, `diff` against the
   previous check, the report, pruning the check's own files) and `latest_report`.
 - `application/manifest_schedule.py`: `decide`, `latest_moment`, `next_moment`, the state file
@@ -379,8 +408,33 @@ Tests: `tests/ui/test_v099i_artist_names.py`, `tests/ui/test_v099i_honest_end.py
   its rows in `_plan_lost_genres`.
 - `automation/integrity_operations.py`: `library.genres.loss_audit`,
   `library.backup_compare.audit` (reports under the data folder's `backup-compare`, a stopped
-  comparison kept per mirror set) and `library.manifest.check`. The desktop adapter is
-  `ui/backup_compare_tool.py`; the settings rows `ui/integrity_settings.py`.
+  comparison kept per mirror set) and `library.manifest.check`. The settings rows are
+  `ui/integrity_settings.py`.
+  - A stopped comparison keeps a digest of the listed files. When files came or went since, the
+    next run starts over: its position would point at other files.
+  - A report has one finding to a line (`_finding_lines`) and is still one JSON document. It is
+    written and read a finding at a time, so a long one doesn't hold the interpreter lock.
+    `report_rows` reads the first findings for the page without the rest.
+  - When a rule of the comparison changes, count up `rules` in the digest of a stopped comparison:
+    what older rules counted is never gone on with.
+  - `backup_compare_again` compares only the files it is given (the desktop's `recheck` after a
+    restore or its Undo).
+- `ui/backup_compare_tool.py`: the adapter on the redesigned page (0.9.10). Its `BackupFacts` say
+  what the last comparison read.
+- `ui/backup_compare_answer.py`: `BackupAnswer`, above the page's own table.
+  - The all-clear needs `BackupFacts.all_compared`, a finished check, no option changed since, and
+    no row that is missing, not compared or from before the first scan. With songs that BeatNeat
+    removed it says "Nothing else is missing", is not green and counts them.
+  - `ListedAnswer` counts the rows once, inside the check. The page only draws it.
+  - An album's **Restore** ticks that album's rows and calls `ToolRunPage.apply_checked`: the
+    plan, the confirmation, the write and the Undo are the page's. It never writes by itself.
+  - `UndoLeft` lists the files an Undo refused or did not finish, with the reasons.
+  - Tests: `tests/ui/test_v0910q_backup_compare.py`. `tests/ui/test_v0910_backup_loss_table.py`
+    has every way to lose a song: add a new way there.
+- `application/interrupted_restores.py`: `settle_broken_restore` finishes a restore that broke off
+  after its file was back, as the next start would. What it can't finish waits
+  (`RestoreUnfinishedError`): `waiting_restores` lists it on Home and in Activity. Tests:
+  `tests/unit/automation/test_v0910_broken_restores.py`.
 
 </details>
 
@@ -433,7 +487,23 @@ A wrong proposal is worse than a missed one: every rule below leaves a song alon
 | `application/audio_trim_find.py` | The job, a folder at a time |
 | `db/audio_trim_repository.py` | `audio_trim_scans` (measurements by size and time) and `audio_trim_findings` (migration 0188) |
 | `automation/audio_trim_find_operations.py` | `audio.trim.find`, `.findings`, `.dismiss` |
-| `ui/audio_trim_page.py` | The page; `audio_trim_detail.py` the chosen song, `trim_waveform.py` its picture, `audio_trim_work.py` the calls (`SongTrimmer`, `CutBook`) |
+| `ui/audio_trim_page.py` | The page, on `AudioToolPage` (`ui/audio_tool_page.py`): where to look, one song after the other, the trim |
+| `ui/audio_trim_overview.py` | How many songs were found and how sure, and the table of a trim |
+| `ui/audio_trim_detail.py` | The song shown, with `trim_waveform.py` for its picture |
+| `ui/audio_trim_words.py` | What a run or the trim tool answered, in words |
+| `ui/audio_trim_work.py` | The calls (`SongTrimmer`) and the marked cuts (`CutBook`) |
+
+**The keys of the page** (T, N, S, J, K, U and Space) act only while a song is shown, and never while
+the focus is in a field.
+
+**A trim is exactly what was asked for** (0.9.10). A confirmation holds for the songs and cuts that were
+checked. Right before the question the page compares each request with the marks (`_changed_since`),
+leaves out what the person changed meanwhile and checks the others once more. Continue does the same.
+A refused, failed or unfinished song loses its mark. Tests: `tests/ui/test_v0910v_trim_answers.py`.
+
+**The sound** of the page ends when the page is hidden. The window tells the page only about songs it
+started (`MainWindow._show_playback_status`). Stop also ends a start that is still being checked
+(`PlaybackRequest.cancelled`). Tests: `tests/ui/test_v0910v_playback_stop.py`.
 
 **Where the song begins.** The two copies' spectra are lined up at five places, so a copy that runs a
 little faster still fits; the waveform then gives the sample. The cut goes where the file's bands hold
@@ -483,6 +553,11 @@ read that goes wrong is `failed`: it is listed (`AudioTrimRepository.not_read`),
 again by the next run, and an earlier finding stands. Only a decoder that cannot start is raised. The
 finder judges and saves each song by itself when something about it breaks, and names it in `problems`.
 A stored finding that cannot be read is an item with a `problem`.
+
+**What a look leaves open** (0.9.10) is its result's `unread`, `{reason: files}`. The page adds up the
+looks since the last one at the whole Library (`last_unread`), takes `unreadable` from the stored
+measurements, and shows both as a `LeftOpen` (`ui/tool_left_open.py`). `left_alone` and `not_supported`
+are not in it. Tests: `tests/ui/test_v0910v_trim_unread.py`.
 
 **Nothing is proposed for a song before its whole album was looked at**, so a pause in the middle never
 leaves a cut inside an album that plays on. What was read is kept earlier: at the end of each folder, and

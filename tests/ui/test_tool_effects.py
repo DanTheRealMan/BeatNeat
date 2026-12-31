@@ -14,7 +14,7 @@ from beatneat.ui.kodi_album_cover_tool import KodiAlbumCoverTool
 from beatneat.ui.kodi_library_tool import KodiCachedPicturesTool, KodiLibraryTool, _CleanScope
 from beatneat.ui.kodi_playlist_tool import KodiPlaylistTool
 from beatneat.ui.media_servers_tool import MediaServersTool
-from beatneat.ui.tool_adapters_audio_repairs import _REPAIRS, AudioIntegrityTool, AudioRepairTool
+from beatneat.ui.repair_files_tool import RepairFilesTool
 from beatneat.ui.tool_adapters_duplicates import DuplicateCopiesTool
 from beatneat.ui.tool_catalog import ADAPTERS, TOOL_ALIASES, TOOLS_BY_KEY
 from beatneat.ui.tool_header import OUTSIDE
@@ -32,7 +32,7 @@ _SEPARATE = {
     "musicbrainz_recheck",
     "cover_facts",
     "look_alikes",
-    "integrity_recheck",
+    "integrity",
     "changed_files",
     "decode_verify",
     "audio_leveling",
@@ -52,11 +52,10 @@ ADAPTER_TYPES: dict[str, Any] = {
             KodiPlaylistTool,
             JRiverPlaylistsTool,
             WriteCoverTool,
-            AudioIntegrityTool,
+            RepairFilesTool,
             DuplicateCopiesTool,
         )
     },
-    **dict.fromkeys(("final_frames", *_REPAIRS), AudioRepairTool),
 }
 FILES = {
     "artist_names",
@@ -67,10 +66,7 @@ FILES = {
     "backup_compare",
     "folder_art",
     "cover_only",
-    "final_frames",
-    "duration_header",
-    "flac_rebuild",
-    "mp4_container",
+    "repair_files",
     "kodi_album_covers",
     "kodi_playlists",
 }
@@ -88,7 +84,7 @@ def test_every_apply_and_more_action_has_the_right_file_warning() -> None:
         **dict.fromkeys(FILES, "write"),
         **dict.fromkeys(LIBRARIES, "change"),
         **dict.fromkeys(("media_servers", "kodi_library", "jriver_playlists"), "read"),
-        **dict.fromkeys(("missing_albums", "integrity"), "report"),
+        "missing_albums": "report",
         "duplicate_copies": "remove",
     }
     assert {
@@ -98,6 +94,7 @@ def test_every_apply_and_more_action_has_the_right_file_warning() -> None:
         if action.writes
     } == {
         ("kodi_album_covers", "scan"): "change",
+        ("backup_compare", "undo_latest"): "remove",
         ("folder_art", "quarantine"): "remove",
         ("folder_art", "quarantine_listed"): "remove",
         ("folder_art", "plex_posters"): "change",
@@ -175,8 +172,16 @@ ROUTES: dict[str, dict[str, Any]] = {
     },
     "backup_compare": {
         "apply": ("library.recovery.restore.execute",),
-        "more": {},
-        "undo": (),  # Restoring is final. The restore has no Undo of its own.
+        "more": {
+            # 0.9.10: the same reviewed Undo, for the newest restore after the page was closed.
+            "undo_latest": (
+                "library.recovery.restore.undo.preview",
+                "library.recovery.restore.undo.execute",
+            ),
+        },
+        "undo": (),  # Always reviewed first.
+        "review_undo": ("library.recovery.restore.undo.preview",),
+        "undo_reviewed": ("library.recovery.restore.undo.execute",),
     },
     "missing_albums": {
         "apply": (),  # Read-only adapter.
@@ -246,26 +251,11 @@ ROUTES: dict[str, dict[str, Any]] = {
         "more": {},
         "undo": ("artwork.undo",),
     },
-    "integrity": {"apply": (), "more": {}, "undo": ()},  # Read-only audit.
-    "final_frames": {
-        "apply": ("audio.repair_truncated_frames.execute",),
+    # 0.9.10: one tool for the four audio repairs.
+    "repair_files": {
+        "apply": ("audio.repair_files.execute",),
         "more": {},
-        "undo": ("audio.repair.undo",),
-    },
-    "duration_header": {
-        "apply": ("audio.repair_duration_header.execute",),
-        "more": {},
-        "undo": ("audio.lossless_repairs.undo",),
-    },
-    "flac_rebuild": {
-        "apply": ("audio.rebuild_flac.execute",),
-        "more": {},
-        "undo": ("audio.lossless_repairs.undo",),
-    },
-    "mp4_container": {
-        "apply": ("audio.repair_mp4_container.execute",),
-        "more": {},
-        "undo": ("audio.lossless_repairs.undo",),
+        "undo": ("audio.repair_files.undo",),
     },
     "media_servers": {
         # Recheck the exact scope, then ask the servers to refresh.
@@ -343,7 +333,6 @@ class _RecordingService:
         # Use the desktop writer's real translations for named calls. The remaining
         # helpers run on the local service only, without a ToolServerService route.
         local = {
-            "execute_recovery_restore": "library.recovery.restore.execute",
             "artist_name_overrides": "library.artist_names.overrides.list",
             "artist_name_journal": "library.artist_names.journal",
             "plex_album_merge_journal": "plex.album_duplicates.journal",
@@ -386,7 +375,8 @@ def _observed_routes(key: str) -> dict[str, Any]:
     from beatneat.ui.kodi_album_cover_tool import _Cover, _Plan
     from beatneat.ui.kodi_playlist_tool import _Repair
     from beatneat.ui.media_servers_tool import _RefreshPlan
-    from beatneat.ui.tool_adapters_audio_repairs import _RepairPreview, _UndoReceipt
+    from beatneat.ui.repair_files_tool import _Plan as _RepairPlan
+    from beatneat.ui.repair_files_tool import _Receipt
     from beatneat.ui.tool_adapters_folder_art import (
         QUARANTINE,
         REPAIR,
@@ -411,16 +401,19 @@ def _observed_routes(key: str) -> dict[str, Any]:
     action_contexts: dict[str, Any] = {}
     row = ToolRow("id", ("Artist",), "", payload={"mergeable": True, "class": "duplicate_items"})
 
-    if adapter is AudioRepairTool:
-        tool = adapter(key, key, paths, 1, service_factory=lambda: service, blocker=lambda: None)
-        contexts = [_RepairPreview(paths, token)]
-        tool._receipts = (_UndoReceipt("receipt", path),)
-        tool._undo_anchor = "receipt"
-    elif adapter is AudioIntegrityTool:
-        tool = adapter(paths, 1, service_factory=lambda: service, audit_blocker=lambda: None)
+    if adapter is RepairFilesTool:
+        tool = adapter(paths, 1, service_factory=lambda: service, blocker=lambda _fresh: None)
+        contexts = [_RepairPlan({path: {}}, (), ("final_frame",), token, {})]
+        tool._receipts = (_Receipt("receipt", str(path)),)
+        tool._undo_name = "receipt"
     elif adapter is WriteCoverTool:
         tool = adapter(UserSettings(), lambda: service, paths=paths)
-        album = {"source": str(path), "cohort_paths": paths, "confirmation_id": token}
+        album = {
+            "source": str(path),
+            "cohort_paths": paths,
+            "cohort_count": len(paths),
+            "confirmation_id": token,
+        }
         contexts = [_HeldWrite(service, (album,), False)]
     else:
         tool = adapter()
@@ -430,7 +423,7 @@ def _observed_routes(key: str) -> dict[str, Any]:
     elif key == "kodi_playlists":
         contexts = [_Repair("Den", token, frozenset({"list.m3u"}))]
     elif key == "media_servers":
-        contexts = [_RefreshPlan(("receipt",), (), 1, 0, 0, None)]
+        contexts = [_RefreshPlan(("receipt",), (), 1, 0, 0, None, staged=())]
     elif key == "kodi_album_covers":
         cover = _Cover("Den", str(path), "Album", "folder.jpg", "save", 1, None)
         contexts = [(_Plan(cover, token),), (_Plan(cover, token, "group"),)]
@@ -440,7 +433,7 @@ def _observed_routes(key: str) -> dict[str, Any]:
         contexts = [{**common, "what": what} for what in ("", "merge", "splits")]
         contexts.pop(-1 if key == "plex_artists" else 1)
     elif key == "plex_playlist_repeats":
-        contexts = [("playlist", "plan", "Title")]
+        contexts = [("playlist", "plan", "Title", None, {})]  # Plex passed its test before.
         action_contexts["verify"] = ("playlist", token)
     elif key == "folder_art":
         contexts = [_CoverBatch(service, (_CoverPlan(path, token, 1, False, paths, True),), False)]
@@ -482,6 +475,13 @@ def _observed_routes(key: str) -> dict[str, Any]:
         )
         observed["undo_reviewed"] = service.trace(
             tool.undo_reviewed, SimpleNamespace(confirmation=token), progress, lambda: False
+        )
+    if key == "backup_compare":
+        observed["review_undo"] = service.trace(
+            tool.review_undo, ApplyOutcome("", "restore"), progress
+        )
+        observed["undo_reviewed"] = service.trace(
+            tool.undo_reviewed, {"confirmation_id": token}, progress, lambda: False
         )
     return observed
 
@@ -547,9 +547,10 @@ def test_desktop_confirmation_and_file_warnings_follow_the_catalog(qtbot: Any) -
 
 def test_only_a_tool_that_activity_can_undo_says_so() -> None:
     """The header, the steps and the line beside Undo follow ``touches``. Activity undoes a
-    change by the operation of its own list. No tool has its Undo only on its page: it was lost
-    there with the next tool."""
+    change by the operation of its own list. An Undo only on its page was lost there with the next
+    tool, so only Compare with a backup has it: More finds its latest restore again."""
 
+    from beatneat.automation.repair_files import KINDS, REPAIR_FILES_UNDO, UNDO_OPERATIONS
     from beatneat.ui.activity_wiring import _TOOL_UNDOS
 
     class Service:
@@ -566,6 +567,8 @@ def test_only_a_tool_that_activity_can_undo_says_so() -> None:
         read = getattr(cls, "read_undo", None)
         claims = {*tool.touches, *((read(Service()),) if read else ())}
         undo = ROUTES.get(key, {}).get("review_undo", ()) + ROUTES.get(key, {}).get("undo", ())
+        if undo == (REPAIR_FILES_UNDO,):  # Activity takes back each repair of the song by itself
+            undo = tuple(UNDO_OPERATIONS[kind] for kind in KINDS)
         if claims & {"undo", "can_undo"}:
             in_activity.add(key)
             assert undo and set(undo) <= _TOOL_UNDOS, key
@@ -586,8 +589,10 @@ def test_only_a_tool_that_activity_can_undo_says_so() -> None:
         "cover_only",
         "folder_art",
         "plex_artists",
+        "repair_files",
     }
-    assert not only_here
+    assert only_here == {"backup_compare"}
+    assert "undo_latest" in {action.key for action in ADAPTER_TYPES["backup_compare"].actions}
 
 
 def test_a_cover_question_says_where_its_undo_is() -> None:

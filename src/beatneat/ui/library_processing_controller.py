@@ -26,6 +26,7 @@ from beatneat.application.content_classes import personal_recording_reasons
 from beatneat.application.deep_research_service import deep_research_scoring_policy_version
 from beatneat.application.fingerprint_service import FingerprintService
 from beatneat.application.home_overview import plural
+from beatneat.application.job_progress import ScopeProgress
 from beatneat.application.library_processing import (
     LibraryProcessingProgress,
     LibraryProcessingResult,
@@ -40,11 +41,14 @@ from beatneat.application.provider_runtime import (
 from beatneat.db.library_processing_checkpoint_repository import (
     LibraryProcessingCheckpointRepository,
 )
+from beatneat.db.repositories import InventoryRepository
+from beatneat.ui import messages_pages as pages
+from beatneat.ui import messages_progress as timing
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import LibraryProcessingWorker, ScanCancellationToken
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, JobState, WindowJob
-from beatneat.ui.window_text import batch_eta_label, deep_stage_eta_label, safe_status_error
+from beatneat.ui.window_text import measured_time_left, safe_status_error
 from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
@@ -69,26 +73,19 @@ class LibraryProcessingController(JobController):
             on_state=self._job_state_changed,
             on_discard=self._discard_when_idle,
         )
+        self.preparing_inventory = False
         self._library_processing_paths: frozenset[Path] = frozenset()
         self._library_processing_checkpoint_last_saved = -1
         self._library_processing_operation_id: str | None = None
         self._library_processing_path_count = 0
         self._library_processing_scope_label = "Library files"
         self._library_processing_started_at = 0.0
-        self._library_processing_historical_seconds_per_unit: float | None = None
-        self._library_processing_deep_seconds_per_item = 60.0
-        self._library_processing_completed_elapsed = 0.0
-        self._library_processing_network_started_at: float | None = None
         self._library_processing_completed_units = 0
         self._library_processing_total_units = 0
         self._library_processing_current_stage = "Preparing"
         self._library_processing_current_message = ""
         self._library_processing_current_path: Path | None = None
-        self._library_processing_stage_started_at = 0.0
-        self._library_processing_stage_completed = 0
-        self._library_processing_stage_total = 0
-        self._library_processing_stage_completed_elapsed = 0.0
-        self._library_processing_stage_active = False
+        self.stage_progress = ScopeProgress(clock=lambda: self.job.progress.active_seconds())
         self._library_processing_eta_timer = QTimer(self._window)
         self._library_processing_eta_timer.setInterval(1_000)
         self._library_processing_eta_timer.timeout.connect(self.update_library_processing_elapsed)
@@ -116,7 +113,7 @@ class LibraryProcessingController(JobController):
         """0.8.61: Cancel clears the restart checkpoint once nothing runs (a running job's
         end clears it, ``_on_library_processing_finished``)."""
 
-        if self.job.thread is None:
+        if self.job.thread is None and not self.preparing_inventory:
             self.discard_checkpoint()
 
     def discard_checkpoint(self) -> None:
@@ -164,9 +161,27 @@ class LibraryProcessingController(JobController):
 
         self._library_processing_eta_timer.stop()
 
+    def process_home_scope(self) -> None:
+        """Home names the complete scanned scope, independent of any highlighted rows."""
+        if self._window._reject_start_while_busy():
+            return
+        if (
+            not self._window._provider_settings_ready()
+            or not self._window._deep_research_settings_ready()
+        ):
+            dialog = self._window.guidance.show_first_run()
+            if dialog is not None:
+                dialog.show_identification()
+            return
+        self._window.library_workspace.show_library_view("tracks")
+        self.start_automatic_processing_from_inventory()
+
     def start_automatic_library_processing(self) -> None:
         """Process selected inventory paths, or rescan/process all when none are selected."""
 
+        if self.preparing_inventory:
+            self._window.status_label.setText(pages.LIBRARY_IDENTIFY_WAIT())
+            return
         selected_paths = self._window.library_actions_controller.selected_inventory_paths()
         if selected_paths:
             if self.job.thread is not None:
@@ -206,8 +221,11 @@ class LibraryProcessingController(JobController):
             ):
                 self._window.status_label.setText("Wait for the conflicting active task to finish")
                 return
-            overlap = self._window.full_auto_controller._full_auto_paths.intersection(
-                path.absolute() for path in selected_paths
+            owned = self._window.full_auto_controller._full_auto_paths
+            overlap = (
+                frozenset(path.absolute() for path in selected_paths).intersection(owned)
+                if owned
+                else frozenset()
             )
             if overlap:
                 self._window.status_label.setText(
@@ -282,12 +300,9 @@ class LibraryProcessingController(JobController):
         resume_completed_units: int = 0,
         resume_stage: str = "Preparing",
     ) -> None:
-        paths = (
-            self._window.library_actions_controller.all_inventory_paths()
-            if paths is None
-            else tuple(dict.fromkeys(paths))
-        )
-        if not paths:
+        if paths is not None:
+            paths = tuple(dict.fromkeys(paths))
+        if paths == ():
             self._window._automatic_processing_after_scan = False
             self._window.status_label.setText(
                 "Automated processing found no inventoried audio files"
@@ -338,40 +353,52 @@ class LibraryProcessingController(JobController):
                 else None
             ),
         )
-        self.job.cancellation = ScanCancellationToken()
-        self._library_processing_paths = frozenset(path.absolute() for path in paths)
-        self._window._resumable_library_processing_paths = ()
-        self._window._resumable_library_processing_selected_scope = False
-        self._window._resumable_library_processing_completed_units = 0
-        self._window._resumable_library_processing_stage = "Preparing"
+        token = self.job.cancellation = ScanCancellationToken()
+        factory = self._window._session_factory
         self._library_processing_checkpoint_last_saved = resume_completed_units
-        with self._window._session_factory.begin() as checkpoint_session:
-            LibraryProcessingCheckpointRepository(checkpoint_session).begin(
-                tuple(path.absolute() for path in paths),
-                selected_scope=selected_scope,
-                stage=resume_stage,
-                completed_units=resume_completed_units,
-            )
-        self.update_background_queue_status()
-        self._library_processing_path_count = len(paths)
+
+        def checkpoint(snapshot: tuple[Path, ...]) -> None:
+            with factory.begin() as session:
+                LibraryProcessingCheckpointRepository(session).begin(
+                    snapshot,
+                    selected_scope=selected_scope,
+                    stage=resume_stage,
+                    completed_units=resume_completed_units,
+                )
+
+        self.preparing_inventory = paths is None
+        if paths is None:
+            scope = self._window.library_actions_controller.processing_filter()
+
+            def boundary() -> None:
+                if token.checkpoint():
+                    raise RuntimeError(pages.LIBRARY_IDENTIFY_STOPPED())
+                time.sleep(0.002)
+
+            def prepare() -> tuple[Path, ...]:
+                with factory() as session:
+                    snapshot = InventoryRepository(session).processing_paths(
+                        scope, between_chunks=boundary
+                    )
+                if not snapshot:
+                    raise ValueError(pages.LIBRARY_IDENTIFY_EMPTY())
+                absolute = tuple(path.absolute() for path in snapshot)
+                boundary()
+                checkpoint(absolute)
+                return absolute
+
+            self._window.status_label.setText(pages.LIBRARY_IDENTIFY_COUNTING())
+        else:
+            absolute = tuple(path.absolute() for path in paths)
+            checkpoint(absolute)
+            self._set_processing_scope(frozenset(absolute), len(paths))
         self._library_processing_scope_label = (
             "selected Library files" if selected_scope else "Library files"
         )
         self._library_processing_started_at = time.monotonic()
-        historical_per_file = self._window._historical_eta_seconds_per_item("library_process")
-        self._library_processing_historical_seconds_per_unit = (
-            None if historical_per_file is None else historical_per_file / 5
-        )
-        historical_deep = self._window._historical_eta_seconds_per_item("deep_research")
-        self._library_processing_deep_seconds_per_item = max(
-            60.0,
-            historical_deep or 0.0,
-            0.0 if historical_per_file is None else historical_per_file * 1.5,
-        )
-        self._library_processing_network_started_at = None
+        self.stage_progress.reset()
         self._library_processing_completed_units = resume_completed_units
-        self._library_processing_total_units = len(paths) * 5
-        self._library_processing_completed_elapsed = 0.0
+        self._library_processing_total_units = self._library_processing_path_count * 5
         self._library_processing_current_stage = resume_stage
         self._library_processing_current_message = (
             "Audit → Fingerprint → Identify → Research → Deep Research when needed."
@@ -379,21 +406,20 @@ class LibraryProcessingController(JobController):
         self._library_processing_current_message += " Artwork is retained for Review when needed."
         self._library_processing_current_path = None
         self._window._library_processing_active_paths.clear()
-        self._library_processing_stage_started_at = self._library_processing_started_at
-        self._library_processing_stage_completed = 0
-        self._library_processing_stage_total = 0
-        self._library_processing_stage_completed_elapsed = 0.0
-        self._library_processing_stage_active = False
         self._window._library_processing_status_suspended = False
-        self.job.begin(len(paths) * 5, done=resume_completed_units)
+        self.job.begin(self._library_processing_total_units or None, done=resume_completed_units)
+        # The stages have unrelated costs. Do not project quick local checks onto
+        # online research in Home or Activity.
+        self.job.progress.mixed_stages = True
         self.job.thread = QThread(self._window)
         self.job.worker = LibraryProcessingWorker(
             service,
-            paths,
-            self.job.cancellation,
+            paths if paths is not None else prepare,
+            token,
             resume_completed_units=resume_completed_units,
         )
         self.job.worker.moveToThread(self.job.thread)
+        self.job.worker.prepared.connect(self._on_inventory_prepared)
         self.job.worker.progress.connect(self._on_library_processing_progress)
         self.job.worker.finished.connect(self._on_library_processing_finished)
         self.job.worker.failed.connect(self._on_library_processing_failed)
@@ -404,7 +430,7 @@ class LibraryProcessingController(JobController):
         self.job.thread.finished.connect(self._on_library_processing_thread_finished)
         self.job.thread.finished.connect(self.job.thread.deleteLater)
         self._window._automatic_processing_after_scan = False
-        self._window.progress_bar.setRange(0, len(paths) * 5)
+        self._window.progress_bar.setRange(0, self._library_processing_total_units)
         self._window.progress_bar.setValue(resume_completed_units)
         self._window.progress_bar.show()
         self._window._configure_cancel_action(fingerprinting=False, identifying=True)
@@ -412,14 +438,36 @@ class LibraryProcessingController(JobController):
         self._window.cancel_button.setAccessibleName("Cancel automated Library processing")
         self._window.cancel_button.setEnabled(True)
         self.update_library_processing_elapsed()
-        eta_detail = (
-            "Estimated time remaining counts down from comparable completed operations in "
-            "Activity, then recalibrates as this batch completes files. Slow "
-            "networks and Deep Research can change it."
-        )
+        eta_detail = timing.PACE()
         self._window.status_label.setToolTip(eta_detail)
         self._window.library_page.identification_activity_status.setToolTip(eta_detail)
         self._library_processing_eta_timer.start()
+        if paths is not None:
+            self._record_processing_start(selected_scope)
+        self._window.library_actions_controller.update_library_actions()
+        thread_lifetime.start_worker(self.job.thread, self.job.worker)
+
+    def _set_processing_scope(self, paths: frozenset[Path], count: int) -> None:
+        self._library_processing_paths = paths
+        self._library_processing_path_count = count
+        self._window._resumable_library_processing_paths = ()
+        self._window._resumable_library_processing_selected_scope = False
+        self._window._resumable_library_processing_completed_units = 0
+        self._window._resumable_library_processing_stage = "Preparing"
+        self.update_background_queue_status()
+
+    @Slot(object, int)
+    def _on_inventory_prepared(self, paths: frozenset[Path], count: int) -> None:
+        self._set_processing_scope(paths, count)
+        self.preparing_inventory = False
+        self._library_processing_total_units = count * 5
+        self.job.advance(self._library_processing_completed_units, count * 5)
+        self._window.progress_bar.setMaximum(count * 5)
+        self._record_processing_start(False)
+        self.update_library_processing_elapsed()
+        self._window.library_actions_controller.update_library_actions()
+
+    def _record_processing_start(self, selected_scope: bool) -> None:
         self._library_processing_operation_id = self._window._record_workflow_activity(
             operation_kind="research",
             event_type="STARTED",
@@ -432,42 +480,18 @@ class LibraryProcessingController(JobController):
                 else "Automated Library processing started."
             ),
         )
-        self._window.library_actions_controller.update_library_actions()
-        thread_lifetime.start_worker(self.job.thread, self.job.worker)
 
     @Slot(object)
     def _on_library_processing_progress(self, value: object) -> None:
         if not isinstance(value, LibraryProcessingProgress):
             return
-        local_setup_units = self._library_processing_path_count * 2
-        if (
-            self._library_processing_network_started_at is None
-            and self._library_processing_completed_units < local_setup_units <= value.completed
-        ):
-            self._library_processing_network_started_at = time.monotonic()
-        if value.completed > self._library_processing_completed_units:
-            eta_started_at = (
-                self._library_processing_started_at
-                if self._library_processing_historical_seconds_per_unit is not None
-                else self._library_processing_network_started_at
-                or self._library_processing_started_at
-            )
-            self._library_processing_completed_elapsed = max(0.0, time.monotonic() - eta_started_at)
-        now = time.monotonic()
         if value.stage != self._library_processing_current_stage:
-            self._library_processing_stage_started_at = now
-            self._library_processing_stage_completed = 0
-            self._library_processing_stage_total = value.stage_total or 0
-            self._library_processing_stage_completed_elapsed = 0.0
+            self.stage_progress.reset()
             self._window._library_processing_active_paths.clear()
-        if value.stage_completed is not None:
-            if value.stage_completed > self._library_processing_stage_completed:
-                self._library_processing_stage_completed_elapsed = max(
-                    0.0, now - self._library_processing_stage_started_at
-                )
-            self._library_processing_stage_completed = value.stage_completed
-        if value.stage_total is not None:
-            self._library_processing_stage_total = value.stage_total
+        if value.stage_completed is not None and value.stage_total:
+            if not self.stage_progress.started:
+                self.stage_progress.start(value.stage_total, done=value.stage_completed)
+            self.stage_progress.advance(value.stage_completed, value.stage_total)
         self._window.progress_bar.setMaximum(value.total)
         self._window.progress_bar.setValue(value.completed)
         self.job.advance(value.completed, value.total)
@@ -493,13 +517,10 @@ class LibraryProcessingController(JobController):
                 self._window._library_processing_active_paths.add(value.path.absolute())
             else:
                 self._window._library_processing_active_paths.discard(value.path.absolute())
-            self._library_processing_stage_active = bool(
-                self._window._library_processing_active_paths
-            )
             stage = value.stage.casefold()
             if value.active:
                 column, label = (
-                    (3, "Auditing…")
+                    (3, "Checking…")
                     if stage == "audit"
                     else (4, "Fingerprinting…")
                     if stage == "fingerprint"
@@ -528,51 +549,11 @@ class LibraryProcessingController(JobController):
             return
         elapsed = max(0, round(time.monotonic() - self._library_processing_started_at))
         minutes, seconds = divmod(elapsed, 60)
-        completed = self._library_processing_completed_units
-        total = self._library_processing_total_units
-        local_setup_units = self._library_processing_path_count * 2
-        if (
-            self._library_processing_current_stage.casefold() == "deep research"
-            and self._library_processing_stage_total > 0
-        ):
-            eta = deep_stage_eta_label(
-                started_at=self._library_processing_stage_started_at,
-                completed=self._library_processing_stage_completed,
-                total=self._library_processing_stage_total,
-                historical_seconds_per_item=self._library_processing_deep_seconds_per_item,
-                completed_elapsed_seconds=self._library_processing_stage_completed_elapsed,
-                active=self._library_processing_stage_active,
-            )
-        elif (
-            self._library_processing_historical_seconds_per_unit is None
-            and (
-                completed <= local_setup_units
-                or self._library_processing_network_started_at is None
-            )
-            and completed < total
-        ):
-            eta = "ETA calculating"
-        else:
-            eta = batch_eta_label(
-                started_at=(
-                    self._library_processing_started_at
-                    if self._library_processing_historical_seconds_per_unit is not None
-                    else self._library_processing_network_started_at
-                    or self._library_processing_started_at
-                ),
-                completed=(
-                    completed
-                    if self._library_processing_historical_seconds_per_unit is not None
-                    else max(0, completed - local_setup_units)
-                ),
-                total=(
-                    total
-                    if self._library_processing_historical_seconds_per_unit is not None
-                    else max(0, total - local_setup_units)
-                ),
-                historical_seconds_per_unit=(self._library_processing_historical_seconds_per_unit),
-                completed_elapsed_seconds=self._library_processing_completed_elapsed,
-            )
+        eta = (
+            timing.MEASURING()
+            if self.job.progress.snapshot().waiting
+            else measured_time_left(self.stage_progress, stage=True)
+        )
         filename = (
             ""
             if self._library_processing_current_path is None
@@ -588,6 +569,9 @@ class LibraryProcessingController(JobController):
             f"{scope} · {self._library_processing_current_stage} · "
             f"{self._library_processing_current_message}{filename} · "
             f"{minutes}:{seconds:02d} elapsed · {eta}"
+        )
+        self._window.home_workspace.set_processing_detail(
+            f"{self._library_processing_current_stage} · {eta}"
         )
         self._window.progress_bar.setFormat(f"%p% · {eta}")
         self._window.status_label.setText(status)
@@ -624,12 +608,28 @@ class LibraryProcessingController(JobController):
             f"{value.review_candidates:,} ready for Review, {value.unresolved:,} unresolved, "
             f"{value.blocked_or_failed:,} blocked or failed"
         )
+        if not value.cancelled:
+            from beatneat.ui import messages_full_auto as auto
+
+            message = " ".join(
+                (
+                    auto.ONE()
+                    if value.review_candidates == 1
+                    else auto.MANY(n=f"{value.review_candidates:,}"),
+                    auto.UNRECOGNIZED_ONE()
+                    if value.unresolved == 1
+                    else auto.UNRECOGNIZED(n=f"{value.unresolved:,}"),
+                    auto.UNAVAILABLE(n=f"{value.blocked_or_failed:,}"),
+                )
+            )
         if value.failed_tracks:
             # 0.7.29: tracks whose research raised; the batch went on without them.
             message += (
                 f" ({value.failed_tracks:,} stopped on an unexpected error; each was released "
                 "and is researched again next time)"
             )
+        if value.lookups_off:
+            message += f". {value.lookups_off}"
         self._window.status_label.setText(message)
         self._window.status_label.setToolTip("")
         self._window.library_page.identification_activity_status.setToolTip("")
@@ -668,6 +668,12 @@ class LibraryProcessingController(JobController):
         self._library_processing_eta_timer.stop()
         self._window.progress_bar.setFormat("%p%")
         detail = safe_status_error(message)
+        if self.preparing_inventory:
+            # The worker has not committed a scope. Do not touch a previous checkpoint.
+            self._window.progress_bar.hide()
+            self._window.status_label.setText(pages.LIBRARY_IDENTIFY_RETRY(detail=detail))
+            return
+        self.job.notify_failure(self._window)
         self._window.status_label.setText("Automated Library processing failed safely")
         self._window.status_label.setToolTip(detail)
         self._window.library_page.identification_activity_status.setToolTip(detail)
@@ -748,25 +754,18 @@ class LibraryProcessingController(JobController):
     def _on_library_processing_thread_finished(self) -> None:
         close_after_job = self._window._close_after_scan
         self.job.release()
+        self.preparing_inventory = False
+        self._window.home_workspace.set_processing_detail("")
         self._library_processing_paths = frozenset()
         self._library_processing_path_count = 0
         self._library_processing_scope_label = "Library files"
         self._library_processing_started_at = 0.0
-        self._library_processing_historical_seconds_per_unit = None
-        self._library_processing_deep_seconds_per_item = 60.0
-        self._library_processing_network_started_at = None
         self._library_processing_completed_units = 0
         self._library_processing_total_units = 0
-        self._library_processing_completed_elapsed = 0.0
         self._library_processing_current_stage = "Preparing"
         self._library_processing_current_message = ""
         self._library_processing_current_path = None
         self._window._library_processing_active_paths.clear()
-        self._library_processing_stage_started_at = 0.0
-        self._library_processing_stage_completed = 0
-        self._library_processing_stage_total = 0
-        self._library_processing_stage_completed_elapsed = 0.0
-        self._library_processing_stage_active = False
         self._window._library_processing_status_suspended = False
         self._library_processing_eta_timer.stop()
         self._window._identification_pause_requested = False
@@ -797,11 +796,15 @@ class LibraryProcessingController(JobController):
         self.update_background_queue_status()
 
     def owned_background_batch_paths(self) -> frozenset[Path]:
-        paths = set(self.owned_library_processing_paths())
-        paths.update(self._window.full_auto_controller._full_auto_paths)
-        return frozenset(paths)
+        paths = self.owned_library_processing_paths()
+        other = self._window.full_auto_controller._full_auto_paths
+        return paths.union(other) if other else paths
 
     def owned_library_processing_paths(self) -> frozenset[Path]:
+        # Updating the controls asks twice. A whole-library Identify already owns
+        # an immutable snapshot, so both overlap checks can read it directly.
+        if not self._window._pending_library_processing_batches:
+            return self._library_processing_paths
         paths = set(self._library_processing_paths)
         for batch in self._window._pending_library_processing_batches:
             paths.update(path.absolute() for path in batch)

@@ -163,7 +163,8 @@ def test_a_song_plex_does_not_have_is_asked_about_again_later(
     _choose_jazz(page)
     settle(qtbot, page)
     assert plex.taken()["paths"] == 6
-    assert "no single exact Plex path match" in page.summary.note_label.text()
+    assert "Not found" in page.comparison.skipped.toPlainText()
+    assert page.comparison.model.rowCount() == 5
     page.order.order.setCurrentIndex(page.order.order.findData("field"))
     settle(qtbot, page)
     assert plex.taken() == LIVE

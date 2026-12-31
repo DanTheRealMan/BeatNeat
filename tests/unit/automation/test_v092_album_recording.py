@@ -1,4 +1,7 @@
-"""An outside tag save before preview must not stale that very album confirmation."""
+"""An outside save before preview must not stale that very album confirmation.
+
+A save that changes a value under Now ends the approval since 0.9.10. A picture changes none.
+"""
 
 from __future__ import annotations
 
@@ -12,14 +15,13 @@ from tests.unit.automation.test_review_album_mode import album as album
 from tests.unit.automation.test_v0864_preview_reservations import _counted, _reserved
 from tests.unit.automation.test_v092_reader_previews import Album, _prepare
 from tests.unit.automation.test_v092_review_recording import _PRINT, _row, _sound, _touch, _writing
-from tests.unit.automation.test_v092_writer_recording import _outside_edit
+from tests.unit.automation.test_v092_writer_recording import _outside_edit, _outside_picture
 
 from beatneat.application.write_readiness import WriteRefusedError
 from beatneat.automation.album_review_operations import AlbumReviewAuthority
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.pipeline import FingerprintState
-from beatneat.ui.review_album_dialog import _confirmation
 
 pytestmark = [pytest.mark.ai_apps_default, pytest.mark.allow_loopback]
 
@@ -56,7 +58,9 @@ def test_the_writer_releases_room_for_a_refusal_before_intent(
     assert {path: path.read_bytes() for path in tracks} == original
 
 
-def _changed(album: Album, tmp_path: Path, *, both: bool, title: bool) -> dict[str, Any]:
+def _changed(
+    album: Album, tmp_path: Path, *, both: bool, title: bool = False, picture: bool = False
+) -> dict[str, Any]:
     service, (one, two, _), _other = album
     args = _prepare(album, tmp_path)
     for song in [one, two] if both else [one]:
@@ -67,6 +71,8 @@ def _changed(album: Album, tmp_path: Path, *, both: bool, title: bool) -> dict[s
             row.fingerprint, row.fingerprint_duration_seconds = _PRINT, 52.0
         if title:
             _outside_edit(song)
+        elif picture:
+            _outside_picture(song)
         else:
             _touch(song)
     args[_ALBUM]["review_id"] = service.invoke("review.album.inspect", {"path": str(one)})[
@@ -80,7 +86,7 @@ def test_all_recordings_refused_names_the_first_and_counts_the_rest(
     album: Album, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     service, (first, second, _), _other = album
-    args = _changed(album, tmp_path, both=True, title=False)[operation]
+    args = _changed(album, tmp_path, both=True)[operation]
     _sound(monkeypatch, None)
     with pytest.raises(ValueError) as refusal:
         service.invoke(operation, args)
@@ -90,7 +96,7 @@ def test_all_recordings_refused_names_the_first_and_counts_the_rest(
 
 
 @pytest.mark.parametrize(
-    ("operation", "writer", "both", "title"),
+    ("operation", "writer", "both", "picture"),
     [
         (_ALBUM, True, False, False),
         (_ALBUM, True, True, False),
@@ -108,10 +114,10 @@ def test_apply_accepts_its_first_exact_plan_after_an_outside_edit(
     operation: str,
     writer: bool,
     both: bool,
-    title: bool,
+    picture: bool,
 ) -> None:
     service, (first, second, outlier), other = album
-    args = _changed(album, tmp_path, both=both, title=title)[operation]
+    args = _changed(album, tmp_path, both=both, picture=picture)[operation]
     originals = {p: p.read_bytes() for p in (first, second, outlier, other)}
     reads = _sound(monkeypatch, _PRINT)
     with _writing(service) if writer else nullcontext():
@@ -128,10 +134,8 @@ def test_apply_accepts_its_first_exact_plan_after_an_outside_edit(
                 service.invoke("review.album.inspect", {"path": str(first)})["review_id"]
                 == args["review_id"]
             )
-        if title:
-            changes = _confirmation(preview).rows
-            assert sum(change.before == "Other title" for change in changes) == len(checked)
-            assert _row(service, first).title != "Other title"
+        if picture:
+            assert _row(service, first).artwork_count == 1  # a preview saves nothing
         assert reads == checked * 2
     with _writing(service):
         result = service.invoke(
@@ -147,12 +151,26 @@ def test_apply_accepts_its_first_exact_plan_after_an_outside_edit(
     assert all(path.read_bytes() == data for path, data in originals.items())
 
 
+@pytest.mark.parametrize("operation", [_ALBUM, _BULK])
+def test_a_title_changed_outside_needs_a_new_approval(
+    album: Album, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    service, (first, second, outlier), other = album
+    args = _changed(album, tmp_path, both=False, title=True)[operation]
+    originals = {p: p.read_bytes() for p in (first, second, outlier, other)}
+    _sound(monkeypatch, _PRINT)
+    with _writing(service), pytest.raises(ValueError, match="values under Now changed") as left:
+        service.invoke(operation, args)
+    assert first.name in str(left.value) and second.name not in str(left.value)
+    assert all(path.read_bytes() == data for path, data in originals.items())
+
+
 @pytest.mark.parametrize("changed", ["file", "row", "proposal", "digest", "another_refresh"])
 def test_album_does_not_accept_unrelated_changes(
     album: Album, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
 ) -> None:
     service, (first, second, outlier), other = album
-    operations = _changed(album, tmp_path, both=False, title=True)
+    operations = _changed(album, tmp_path, both=False, picture=True)
     args = operations[_ALBUM]
     _sound(monkeypatch, _PRINT)
     with _writing(service):
@@ -189,7 +207,7 @@ def test_only_the_confirmed_matches_can_change_the_album_view(
     album: Album, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, race: str
 ) -> None:
     service, (first, second, outlier), other = album
-    args = _changed(album, tmp_path, both=True, title=True)[_ALBUM]
+    args = _changed(album, tmp_path, both=True, picture=True)[_ALBUM]
     _sound(monkeypatch, _PRINT)
     with _writing(service):
         preview = service.invoke(_ALBUM, args)
@@ -224,7 +242,7 @@ def test_only_the_confirmed_matches_can_change_the_album_view(
                         row.fingerprint_duration_seconds = 18.0
             refreshed = save(authority, sessions, matches, selections)
             if race == "after_refresh":
-                assert _row(service, first).title == "Other title"
+                assert _row(service, first).artwork_count == 2
                 with sessions.begin() as session:
                     row = session.get(InventoryRecordModel, original_first.id)
                     assert row is not None

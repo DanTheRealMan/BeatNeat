@@ -19,6 +19,21 @@ from beatneat.ui.app import load_application_icon
 from beatneat.ui.startup_screen import StartupDialog, StartupPresenter, StartupView
 
 
+def test_startup_names_a_quiet_recovery_without_guessing_time_left(qtbot, monkeypatch):
+    now = 0.0
+    monkeypatch.setattr(startup_screen, "time", SimpleNamespace(monotonic=lambda: now))
+    screen = StartupDialog(load_application_icon(), StartupView("always", "light", "medium", None))
+    qtbot.addWidget(screen)
+    step = StartupStep.RECOVERY
+    screen.update_progress(StartupEvent(step, "working", 4, 1, 5))
+    now = 20.0
+    screen.update_progress(StartupEvent(StartupStep.LEASE, "done", 0.1))
+    status = screen.rows[step].status.text()
+    assert "No news for 20 seconds" in status and "left" not in status
+    screen.update_progress(StartupEvent(step, "done", 25))
+    assert screen.rows[step].status.text() == "Done"
+
+
 @pytest.mark.parametrize(("mode", "shows"), [("always", True), ("slow", False), ("never", False)])
 def test_fast_start_shows_only_when_requested(
     qapp: QApplication, mode: str, shows: bool, tmp_path: Path

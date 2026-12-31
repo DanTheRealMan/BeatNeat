@@ -47,6 +47,7 @@ from beatneat.domain.assistant import (
     provider_label,
 )
 from beatneat.ui.assistant_controller import ask_secret
+from beatneat.ui.notices import show_notice
 from beatneat.ui.settings_credentials import (
     CHANGE_CREDENTIAL,
     CredentialStatusLabel,
@@ -349,7 +350,8 @@ class AssistantSettingsGroup:
 
 
 def _confirm_removal(parent: QWidget, provider: str) -> bool:
-    answer = QMessageBox.question(
+    answer = show_notice(
+        "question",
         parent,
         "Remove the Assistant's key?",
         f"Remove the {provider_label(provider)} key from the Windows Credential Manager?\n\n"

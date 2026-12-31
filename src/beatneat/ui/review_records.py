@@ -27,6 +27,7 @@ from beatneat.application.cover_originals import PreservedCover
 from beatneat.application.folder_rest_plan import FolderRest, StayingFiles
 from beatneat.application.mutation_plan import MutationManifest, SourceIdentity
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
+from beatneat.application.why_builder import WhyContext
 from beatneat.application.write_readiness import WriteRefusal
 from beatneat.audio.id3_reader import EmbeddedArtworkPreview, ID3Metadata, InspectionResult
 from beatneat.config import UserSettings
@@ -54,6 +55,10 @@ if TYPE_CHECKING:
     from beatneat.db.review_read_observer import ReviewReadVersion
     from beatneat.ui.damaged_sources_panel import DamagedSourceRow
     from beatneat.ui.recovery_recheck import ApplyReservation
+
+
+# Inventory identity, exact path and the proposal displayed in the queue.
+type ReviewRowIdentity = tuple[int, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +139,8 @@ class FileApplyPreflight:
     unread_moves: tuple[Path, ...] = ()
     navidrome_write_now: bool = False
     reduced_group: bool = False
+    # 0.9.10: tracks this Approve & Apply did not approve, each with why; they stay in Review.
+    not_approved: tuple[tuple[Path, str], ...] = ()
     folder_image_notes: tuple[str, ...] = ()
 
 
@@ -169,6 +176,8 @@ class BulkApplyPreflight:
     unread_moves: tuple[Path, ...] = ()
     navidrome_write_now: bool = False
     reduced_group: bool = False
+    # 0.9.10: tracks this Approve & Apply did not approve, each with why; they stay in Review.
+    not_approved: tuple[tuple[Path, str], ...] = ()
     folder_image_notes: tuple[str, ...] = ()
 
 
@@ -367,15 +376,15 @@ class CurrentCoverRead:
 class ReviewSelectionLoad:
     """One background read of the selected Review row (0.8.33, part RA).
 
-    ``candidates`` (None when only another candidate's details were asked), the shown
-    candidate's ``details``, the file's ``current_tags`` (None: unreadable), the available
+    The current ``candidates``, the chosen candidate's ``details``, the file's
+    ``current_tags`` (None: unreadable), the available
     library ``roots`` the target-path preview places the file under, the embedded ``cover``, and
     the reviewer decisions of the selected tracks (``decisions``: the read's page, or its error).
     """
 
     generation: int
     path: str
-    candidates: tuple[CandidateRecord, ...] | None
+    candidates: tuple[CandidateRecord, ...]
     details: ReviewCandidateDetails | None
     current_tags: ID3Metadata | None
     roots: tuple[Path, ...]
@@ -388,6 +397,11 @@ class ReviewSelectionLoad:
     ai_evidence: TrackAiEvidence | None = None
     recognition_evidence: RecognitionEvidence | None = None
     album_artist_keeps: dict[str, str | None] = field(default_factory=dict)
+    # 0.9.10: the artist an approval of the shown candidate records.
+    artist_spelling: str | None = None
+    selection_changed: bool = False
+    applied_operation: str | None = None
+    matched_tags: WhyContext | None = None
 
 
 type ReviewSelection = tuple[frozenset[str], str | None]

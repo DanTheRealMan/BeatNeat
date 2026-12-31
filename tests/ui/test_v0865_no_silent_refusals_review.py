@@ -225,7 +225,7 @@ def test_the_server_apply_and_undo_say_why_they_do_not_start(
     status = window.review_page.review_action_status
 
     changes.start(())
-    assert status.text().endswith("Select between one and 256 proposals to apply.")
+    assert status.text().endswith("Select approved songs to apply.")
 
     # This window holds writing: before, "The database writer changed".
     changes.start(((song, "invented-candidate"),))

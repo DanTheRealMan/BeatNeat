@@ -214,9 +214,11 @@ def _searched(name: str, *, title: str | None = None, artist: str | None = None)
     ),
 )
 def test_research_looks_for_the_song_and_not_for_a_number(name: str) -> None:
-    """Neither the year nor the disc and track number is searched as an artist or a title."""
+    """Neither the year nor the disc and track number is searched as an artist or a title. 0.9.10:
+    a bare name says nothing without an artist; it may be anything ("My voice note")."""
 
-    assert _searched(name) == [(None, "Low Tide")]
+    assert _searched(name) == []
+    assert _searched(name, artist="The Alders") == [("The Alders", "Low Tide"), (None, "Low Tide")]
     assert _searched(name, title="Low Tide", artist="The Alders")[0] == ("The Alders", "Low Tide")
     assert {title for _artist, title in _searched(name, title="Low Tide")} == {"Low Tide"}
 
@@ -226,7 +228,7 @@ def test_research_still_finds_the_artist_in_a_name() -> None:
                  "1999 - The Alders - Low Tide", "The Alders - 1999 - Low Tide"):  # fmt: skip
         assert _searched(name)[0] == ("The Alders", "Low Tide"), name
     # A song whose title is a year keeps it.
-    assert _searched("07 - 1999") == [(None, "1999")]
+    assert _searched("07 - 1999", artist="The Alders")[0] == ("The Alders", "1999")
     assert _searched("The Alders - 1999")[0] == ("The Alders", "1999")
 
 

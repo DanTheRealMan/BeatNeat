@@ -12,7 +12,8 @@ TRACK_GAIN: Final = "REPLAYGAIN_TRACK_GAIN"
 TRACK_PEAK: Final = "REPLAYGAIN_TRACK_PEAK"
 ALBUM_GAIN: Final = "REPLAYGAIN_ALBUM_GAIN"
 ALBUM_PEAK: Final = "REPLAYGAIN_ALBUM_PEAK"
-ALBUM_MEMBERSHIP: Final = "MP3_CLEANER_REPLAYGAIN_ALBUM_MEMBERSHIP"
+LEGACY_MEMBERSHIP: Final = "MP3_CLEANER_REPLAYGAIN_ALBUM_MEMBERSHIP"
+ALBUM_MEMBERSHIP: Final = "BEATNEAT_REPLAYGAIN_ALBUM_MEMBERSHIP"
 TRACK_TAGS: Final = (TRACK_GAIN, TRACK_PEAK)
 ALBUM_TAGS: Final = (ALBUM_GAIN, ALBUM_PEAK, ALBUM_MEMBERSHIP)
 R128_TRACK_GAIN: Final = "R128_TRACK_GAIN"
@@ -27,6 +28,17 @@ _R128_MAXIMUM: Final = 32767
 _GAIN = re.compile(r"[+-]?(?:[0-9]{1,3}(?:\.[0-9]{1,9})?|\.[0-9]{1,9}) dB", re.I)
 _PEAK = re.compile(r"(?:[0-9]{1,4}(?:\.[0-9]{1,12})?|\.[0-9]{1,12})")
 _MEMBERSHIP = re.compile(r"[0-9a-f]{64}")
+
+
+def managed_name(name: str) -> str | None:
+    """The loudness field that a free-text tag name means, in capitals; None for any other tag.
+
+    A song that MP3 Cleaner leveled still has the album mark under its old name."""
+
+    name = name.upper()
+    if name == LEGACY_MEMBERSHIP:
+        return ALBUM_MEMBERSHIP
+    return name if name in TAG_NAMES else None
 
 
 def valid_tag(name: str, value: object) -> bool:

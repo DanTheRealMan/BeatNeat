@@ -103,7 +103,9 @@ control is shown in both places, so changes stay in the Settings draft when you 
 **Search settings.** The search field above the groups (**Search all … settings**) matches group
 names, setting names, choices, control help, accessible names and the words of each setting's
 explanation as you type, folded settings included. A matching sentence appears under a result.
-A setting found only through its explanation is listed after the others. Results appear as keyboard- and pointer-operable
+An exact setting name comes first. The count separates names containing the search phrase
+from other mentions. The save confirmation disappears when you have unsaved changes.
+Results appear as keyboard- and pointer-operable
 links. Each names the category, section and sub-group, such as **Identification and research ›
 Online sources › AcoustID fingerprint lookup → AcoustID application API key**. Choosing one opens the
 category, expands its section when needed, focuses the setting and tints its row for a moment.
@@ -286,6 +288,7 @@ intake check is scheduled and no folder is held back for hand management.
 | The K key in Review | `review_k_key` |
 | Review opens on | `review_start_state` |
 | Interrupted runs on Home | `home_interrupted_run_days` |
+| Sounds | `notification_sounds` |
 | Brave Image Search | `brave_search_credential_ref` |
 | Cache volume: danger below | `cache_space_danger_percent` |
 | Cache volume: warn below | `cache_space_warning_percent` |
@@ -500,7 +503,7 @@ How the window looks, what shows on Home and which notifications appear.
 |---|---|---:|---|
 | Appearance | **Theme**, **Startup screen**, **Library check-up**, **Scheduled deep check-up**, **Show Duplicates in the menu**, **Write a pilot first**, **Text size**, **Row height**, **Documentation width**, **Accessibility**, **Duration display** | — | [Theme, text size, row height and motion](the-desktop-app.md#theme-text-size-row-height-and-motion) |
 | Home | **Home sections**, **Approval pace** | 6 | [Home](the-desktop-app.md#home) |
-| Notifications | **Windows notifications** | — | [Windows notifications](the-desktop-app.md#windows-notifications) |
+| Notifications | **Windows notifications**, **Sounds** | — | [Windows notifications](the-desktop-app.md#windows-notifications) |
 
 ### Updates and diagnostics
 
@@ -789,7 +792,7 @@ Review.
 | **Fill missing soloists** | `fill_missing_soloists` | Off | [Manual Apply and Fill](review-and-apply.md#fill-missing-orchestra-and-soloists) can add the confirmed soloists of a classical recording, each with an instrument or voice. Existing credits stay. MP3 files with ID3v2.3 tags get none. Full Auto skips this field. |
 | **Fill missing conductor** | `fill_missing_conductor` | Off | [Manual Apply and Fill](review-and-apply.md#fill-missing-conductor) can add one confirmed conductor from the approved MusicBrainz recording. Existing values stay. A numbered movement is optional. Full Auto skips this field. |
 | **Performer length tolerance** | `credit_model_length_tolerance_seconds` | 3 s (1-15 s) | How many seconds the performer's recording may be from the file's length. |
-| **More composers** | `credit_model_composer_names` | Empty | Extra composer names, comma-separated, read like the built-in classical composers (at most 64). |
+| **More composers** | `credit_model_composer_names` | Empty | Extra composer names, one per line, read like the built-in classical composers (at most 64). |
 | **Classical artist** | `credit_model_classical_artist` | The performer | A classical recording's artist and album artist are its performer or orchestra as released, with the composer in the composer tag; or its composer; or "composer; performer". |
 | **Performer proposals** | `credit_model_full_auto` | Leave them for Review | Full Auto leaves credit-model proposals for Review; or writes the performer and the composer field while keeping the album, date and the other release fields. |
 
@@ -878,7 +881,7 @@ Research uses them as evidence, and audits find the ones a later decision contra
 | **Unresolved rows against library copies** | `album_choice_library_fingerprint_holds` | Settle what the copies prove | An approved copy with the same fingerprint settles a row research corroborates; or it is only reported; or not checked. |
 | **Approved copies a later decision contradicts** | `approved_copy_contradictions` | Rewrite them in a follow-up | Listed by `library.approved_contradictions.audit` and rewritten after your confirmation; or listed only. |
 | **Contradiction audit evidence** and **Contradiction audit recordings** | `approved_contradictions_evidence`, `approved_contradictions_identity` | MusicBrainz release facts; a direct fingerprint match | The audit reads MusicBrainz's release facts (album types, the original edition's tracks, plausible dates, printed titles) and pairs two copies only by a direct fingerprint match; or the tags and links. |
-| **Contradiction audit spellings** | `approved_contradictions_spelling` | The name authority and the release's title | The audit spells artists by the artist-name authority and the preferred spellings, and album titles by the release's own title (the Library's majority only breaks ties); or by the Library's majority. |
+| **Contradiction audit spellings** | `approved_contradictions_spelling` | The name authority and the release's title | The audit spells artists by your own pick, the preferred spellings and the artist-name authority, and album titles by the release's own title (the Library's majority only breaks ties); or by the Library's majority. |
 | **Contradiction audit Various Artists copies** | `approved_contradictions_va_authority` | Only a proven original | A Various Artists copy decides the other approved copies' album only as a proven original; or whenever no artist copy is dated before it. |
 | **Approved copies in album rips** | `approved_copy_album_rips` | Leave them intact | An approved copy inside a complete album rip is listed for review and left intact; or rewritten like other copies. |
 | **Longer tape rips** | `approved_longer_copy_no_fingerprint` | Writeable | A copy 4-6 s longer without a fingerprint match is written like its twin. |
@@ -914,7 +917,7 @@ Which spelling of an act or a title is written, and how a reviewer's own values 
 | **Display-only spellings** | `write_display_only_spelling` | Write them when decided | A decided change of only case, an apostrophe or an ellipsis is written; or treated as no change. |
 | **Repeated titles** | `title_repeat_suffix` | Number the later copies | A title repeated inside one album or show gets (2), (3) on its later copies ("Saint Stephen (2)" for the second performance in one show), so every file gets the standard name; or titles stay as decided. |
 | **Album artist convergence: scope** | `album_artist_convergence_scope` | Only the same act | An album artist converges only to copies of the same act (the same spelling, or a related name tied by the release group or the MusicBrainz artist); or to any related name on an album of the same title. |
-| **Album artist convergence: spelling** | `album_artist_convergence_spelling` | The spelling order | The act's spelling comes from the preferred spelling, your override, the release's billing or the recorded Plex name, in that order; or the spelling most copies use. |
+| **Album artist convergence: spelling** | `album_artist_convergence_spelling` | The spelling order | The act's spelling comes from your own pick in Artist names, the preferred spelling, the name in your alphabet (while that setting is on), the release's billing or the recorded Plex name, in that order; or the spelling most copies use. Your own pick for an artist comes first with either choice. |
 | **Reviewer values** | `manual_value_convergence` | Write them as given | A reviewer's own album artist (values rows included) is written as given; or it converges like a research value and the item records that its value was replaced. |
 | **Clearing fields in values rows** | `reviewer_values_clear` | Allow clearing | A reviewer's values may clear a stale date, genre, track or disc number (journaled, with the backup kept for Undo); or values can only set fields. |
 

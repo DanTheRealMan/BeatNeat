@@ -37,7 +37,7 @@ def conversion_library(tmp_path: Path):
     return seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-conversion-playlists")
 
 
-def test_replacement_repoints_shared_playlist_and_undo_restores_each_exact_version(
+def test_replacement_repoints_shared_playlist_and_undo_restores_it_in_any_order(
     conversion_library,
 ) -> None:
     first = conversion_library.media_directory / "First.wav"
@@ -62,13 +62,13 @@ def test_replacement_repoints_shared_playlist_and_undo_restores_each_exact_versi
         final = before.replace(b".wav", b".flac")
         assert playlist.read_bytes() == final
         assert not first.exists() and not second.exists()
-        with pytest.raises(ValueError, match="playlist"):
-            service.invoke("library.convert_formats.undo", {"operation_id": first_result["id"]})
-        assert playlist.read_bytes() == final
-        assert not first.exists() and not second.exists()
-        for result in (second_result, first_result):
+        for result, now in (
+            (first_result, final.replace(b"First.flac", b"First.wav")),
+            (second_result, before),
+        ):
             undo = service.invoke("library.convert_formats.undo", {"operation_id": result["id"]})
             assert undo["state"] == "UNDONE", undo
+            assert playlist.read_bytes() == now
         assert playlist.read_bytes() == before
         assert all(path.read_bytes() == data for path, data in original_audio.items())
 

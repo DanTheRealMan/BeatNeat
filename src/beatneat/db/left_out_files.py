@@ -30,9 +30,8 @@ opened, and no drive is asked.
 
 from __future__ import annotations
 
-import os
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, NamedTuple
@@ -45,12 +44,10 @@ from beatneat.db.inventory_scope import (
     ABSENT_AT_SCAN_REASONS,
     MISSING_FROM_SCAN_REASON,
     UNREACHABLE_AT_SCAN_REASON,
+    SavedFolder,
     normalize_path,
-    scope_expressions,
 )
 from beatneat.db.models import InventoryRecordModel, ScanRootModel
-from beatneat.domain.library import InventoryFilter
-from beatneat.domain.scope import ScanRoot
 
 GONE: Final = "gone"
 # The documents of the operations call it ``not_found``: in the result of a paused run,
@@ -79,6 +76,13 @@ class LeftOutFiles(NamedTuple):
 
         return self.unreachable + self.scan_failed
 
+    def document(self) -> dict[str, int]:
+        """The two that a tool which works with saved facts names in its answer (0.9.10): what the
+        last scan could not reach, and what is no longer there. It counts the files that the scan
+        could not read itself."""
+
+        return {"out_of_reach_count": self.unreachable, "gone_count": self.gone}
+
 
 class LeftOutSql(NamedTuple):
     """The three kinds as conditions on an inventory row. No row fits two of them."""
@@ -100,23 +104,6 @@ class LeftOutSql(NamedTuple):
             func.count().filter(self.gone),
             func.count().filter(self.unreachable),
             func.count().filter(self.scan_failed),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class SavedFolder:
-    root: ScanRoot
-    # The start of every normalized path in it.
-    prefix: str
-
-    @classmethod
-    def of(cls, path: Path | str, *, recursive: bool = True) -> SavedFolder:
-        root = ScanRoot(Path(path), recursive=recursive)
-        return cls(root, normalize_path(root.path).rstrip("\\/") + os.sep)
-
-    def holds(self, key: str) -> bool:
-        return key.startswith(self.prefix) and (
-            self.root.recursive or os.sep not in key[len(self.prefix) :]
         )
 
 
@@ -155,21 +142,36 @@ class SavedFolders:
         )
 
 
-def _inside(folders: Sequence[SavedFolder], model: Any) -> ColumnElement[bool]:
-    if not folders:
-        return false()
-    scope = InventoryFilter(
-        scope_roots=tuple(folder.root for folder in folders),
-        scope_required=True,
-        include_unavailable=True,
+def _inside(
+    folders: Sequence[SavedFolder], model: Any, *, visible: bool = False
+) -> ColumnElement[bool]:
+    return or_(
+        false(),
+        *(
+            and_(folder.rows(model), folder.visible(model)) if visible else folder.rows(model)
+            for folder in folders
+        ),
     )
-    return and_(*scope_expressions(scope, model))
+
+
+def in_folders(
+    folders: Iterable[Path | str], model: Any = InventoryRecordModel
+) -> ColumnElement[bool]:
+    """The rows of these folders and of all below them, to narrow the rule to."""
+
+    return _inside([SavedFolder.of(folder) for folder in folders], model)
 
 
 def left_out_sql(
-    session: Session, model: Any = InventoryRecordModel, *, folders: SavedFolders | None = None
+    session: Session,
+    model: Any = InventoryRecordModel,
+    *,
+    folders: SavedFolders | None = None,
+    in_scope: bool = False,
 ) -> LeftOutSql:
-    """The rule as conditions on ``model``'s rows (the inventory table or an alias of it)."""
+    """The rule as conditions on ``model``'s rows (the inventory table or an alias of it).
+    ``in_scope``: the query has the conditions of :func:`left_out_scope` too, so none of these
+    asks for the saved folders again."""
 
     saved = SavedFolders.read(session) if folders is None else folders
     unavailable = model.status == "unavailable"
@@ -183,7 +185,7 @@ def left_out_sql(
         and_(_inside(saved.away, model), ~_inside(saved.reached, model)) if saved.away else false()
     )
     every_folder = (*saved.reached, *saved.away)
-    kept = _inside(every_folder, model) if every_folder else true()
+    kept = _inside(every_folder, model) if every_folder and not in_scope else true()
     return LeftOutSql(
         gone=and_(missed, ~away) if saved.away else missed,
         unreachable=or_(and_(missed, away), and_(unproven, kept))
@@ -207,12 +209,12 @@ def left_out_scope(
     session: Session, model: Any = InventoryRecordModel, *, folders: SavedFolders | None = None
 ) -> tuple[ColumnElement[bool], ...]:
     """Where the Library's files are, as SQL: the saved folders (everywhere when none is saved),
-    without the hidden files, which are no Library files."""
+    without the hidden files and those in hidden folders, which are no Library files."""
 
     saved = SavedFolders.read(session) if folders is None else folders
     every = (*saved.reached, *saved.away)
     return (
-        *([_inside(every, model)] if every else []),
+        *([_inside(every, model, visible=True)] if every else []),
         ~model.filename.startswith(".", autoescape=True),
     )
 
@@ -229,7 +231,7 @@ def left_out_files(
 
     record = InventoryRecordModel
     saved = SavedFolders.read(session)
-    rule = left_out_sql(session, folders=saved)
+    rule = left_out_sql(session, folders=saved, in_scope=True)
     scope = left_out_scope(session, folders=saved)
     query = select(*rule.counts()).where(rule.every, *scope, *where)
     if folder is not None:
@@ -318,6 +320,7 @@ __all__ = [
     "LeftOutSql",
     "SavedFolder",
     "SavedFolders",
+    "in_folders",
     "left_out_files",
     "left_out_scope",
     "left_out_sql",

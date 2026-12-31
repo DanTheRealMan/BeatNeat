@@ -41,6 +41,7 @@ from beatneat.application.server_checks import (
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.db.ui_state_repository import ToolAuditRepository
 from beatneat.messages import Message
+from beatneat.ui import messages_tools_plex as notes
 from beatneat.ui import review_messages as words
 from beatneat.ui.server_job_watch import JobEnd, JobWatch, job_end
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -126,24 +127,25 @@ _TASKS: Final = {task.key: task for server in SERVERS for task in server.tasks}
 # How many names a line lists.
 _NAMED: Final = 5
 # What a saved answer means. Lidarr's are about its tag settings; the rest are shared.
-_ANSWERED: Final = frozenset({"ok", "clear", "checked", "shared_library"})
+_ANSWERED: Final = frozenset({"ok", "clear", "checked", "shared_library", "reachable"})
 # The answers that say nothing against "Nothing waits": all is well, a request was taken, the
 # last write was in none of its folders, or changes wait (they are counted).
 _CLEAR: Final = _ANSWERED | {"accepted", "deferred", "waiting", "already_waiting", "unmapped"}
-# A server that answered, and said that something is wrong with it.
-_TROUBLE: Final = frozenset(
+# What a test of the connection doesn't see: a server can answer it and still have missed a
+# request, or have a scan or a setting to look at.
+_NOT_TESTED: Final = frozenset(
     {
-        "warning",
+        "failed",
         "partial",
         "refused",
-        "version_not_tested",
-        "too_old",
         "tag_settings",
         "startup_scan",
         "scan_problem",
         "history_not_carried",
     }
 )
+# A server that answered, and something is wrong with it.
+_TROUBLE: Final = _NOT_TESTED | {"warning", "version_not_tested", "too_old"}
 _ANSWERS: Final[dict[str, Message]] = {
     "accepted": words.TOOL_RECEIPT_ACCEPTED,
     "deferred": words.TOOL_RECEIPT_DEFERRED,
@@ -158,6 +160,9 @@ _ANSWERS: Final[dict[str, Message]] = {
     "unknown": words.TOOL_RECEIPT_UNKNOWN,
     "unavailable": words.TOOL_RECEIPT_UNAVAILABLE,
     "not_answering": words.TOOL_RECEIPT_UNAVAILABLE,
+    "unreachable": words.TOOL_RECEIPT_UNAVAILABLE,
+    "timeout": words.TOOL_RECEIPT_UNAVAILABLE,
+    "missing_credential": words.TOOL_RECEIPT_CREDENTIAL_MISSING,
     "waiting": words.SERVERS_HAS_WAITING,
     "already_waiting": words.TOOL_RECEIPT_ALREADY_WAITING,
     "refused": words.TOOL_RECEIPT_REFUSED,
@@ -452,6 +457,22 @@ class ServerTabs(QWidget):
         row.buttons[row.value()].setFocus(Qt.FocusReason.OtherFocusReason)
 
 
+@dataclass(frozen=True)
+class RefreshAnswers:
+    receipts: tuple[str, ...]
+    replies: Mapping[str, str]
+
+    def updated(self, row: ToolRow) -> ToolRow:
+        if row.key not in self.receipts:
+            return row
+        payload = mapping(row.payload)
+        answers = [
+            (name, self.replies.get(name, words.SERVERS_NO_ANSWER_YET()))
+            for name in payload.get("mapped_servers", ())
+        ]
+        return replace(row, payload={**payload, "answers": answers})
+
+
 class ServerPlaces(QObject):
     """Which task the page shows. A child of the page, so it lives and ends with it."""
 
@@ -531,6 +552,8 @@ class ServerPlaces(QObject):
             note = build(self._page)
             view._scope_widgets.append(note)
             column.insertWidget(column.indexOf(view.shell.summary) + 1, note)
+        if tool.task == REFRESH:
+            self._page.set_filter_values({"scope": "recent"})
         if getattr(tool, "apply_kind", "write") == "read":
             tool.on_applied = self._applied
         if getattr(tool, "audit_uses_writer", False):
@@ -539,12 +562,26 @@ class ServerPlaces(QObject):
             # Tools read the last check under the tool's key: before 0.9.9 that was the refresh's.
             self._page.note_label.setText(words.TOOL_RUN_RUN_NOTE())
 
+    def scan_requested(self, result: ApplyOutcome) -> None:
+        """Follow a scan independently of the earlier cover save and its Undo."""
+        if isinstance(result.context, StartedJob):
+            self._watch.follow(result.context.run_id)
+        elif self._page._view is not None:
+            self._page._view.done = False
+
     def _applied(self, result: ApplyOutcome) -> None:
         """A task asked a server for something, or started a job for it. Nobody knows yet what
         became of its rows, so none keeps its tick (the page does that only for a write of its
         own). The page tells how the job ends."""
 
         self._page.set_checked([])
+        if isinstance(result.context, RefreshAnswers):
+            page = self._page
+            page.note_label.setText(notes.SERVERS_EARLIER(note=page._read_note))
+            page._rows = tuple(result.context.updated(row) for row in page.rows)
+            page._fill_table()
+            if page._view is not None:
+                page._view.show_row(page._selected_row())
         if isinstance(result.context, StartedJob):
             self._watch.follow(result.context.run_id)
 
@@ -736,7 +773,7 @@ class MediaServersHome(ServerTask):
         words.SERVERS_WAITS.text,
         words.SERVERS_HERE.text,
     )
-    column_widths = (120, 260, 160, 360)
+    column_widths = (120, 220, 320, 240)
 
     def __init__(
         self, read_health: Callable[[Any], tuple[MediaServerHealth, ...]] = _saved_health
@@ -764,8 +801,36 @@ class MediaServersHome(ServerTask):
         *,
         query: Mapping[str, Any] | None = None,
     ) -> AuditOutcome:
-        del progress, is_cancelled, query
-        servers = self._read_health(service)
+        del query
+        saved = self._read_health(service)
+        checked = []
+        for index, server in enumerate(saved):
+            if is_cancelled():
+                return AuditOutcome((), "", "", 0, cancelled=True)
+            progress(index, len(saved), notes.SERVERS_ASKING(name=_name(server)))
+            try:
+                if server.label == "Kodi":
+                    state = service.test_kodi(device=server.device or None)["status"]
+                elif server.label == "JRiver":
+                    state = service.test_jriver()["status"]
+                else:
+                    state = service.test_stored_credential(server.label.casefold()).status
+                    if server.label == "Lidarr" and state in _ANSWERED:
+                        # Its line is about its tag settings. Their check comes second: without
+                        # a shared folder it asks nobody.
+                        state = service.check_lidarr_tag_settings()["status"]
+            except (ValueError, RuntimeError, OSError):
+                state = "not_answering"
+            if (
+                state in _ANSWERED
+                and server.state in _NOT_TESTED
+                and server.label not in {"Jellyfin", "Emby"}
+            ):
+                checked.append(server)  # still so, as far as anybody knows
+                continue
+            checked.append(replace(server, state=str(state), checked_at=datetime.now(UTC)))
+        servers = tuple(checked)
+        progress(len(saved), len(saved), "")
         self._any, self._unfinished = bool(servers), False
         self._asked = not all(map(_never, servers))
         if not servers:
@@ -780,8 +845,8 @@ class MediaServersHome(ServerTask):
             for server in servers
         ]
         rows: list[ToolRow] = []
-        for server, item in zip(servers, waits, strict=True):
-            row = self._row(server, item)
+        for server, item, last in zip(servers, waits, saved, strict=True):
+            row = self._row(server, item, last)
             # Two devices can have one name.
             taken = sum(other.cells[0] == row.cells[0] for other in rows)
             rows.append(replace(row, key=f"{row.key} {taken + 1}") if taken else row)
@@ -791,11 +856,20 @@ class MediaServersHome(ServerTask):
             for label in rows_of
         )
         never = [_name(server) for server in servers if _never(server)]
-        silent = [_name(server) for server in servers if _silent(server)]
+        silent = [
+            _name(server)
+            for server, row in zip(servers, rows, strict=True)
+            if row.unread and not _never(server)
+        ]
         unclear = [
             _name(server)
-            for server in servers
-            if not _never(server) and (_silent(server) or server.state in _TROUBLE)
+            for server, row in zip(servers, rows, strict=True)
+            if not _never(server)
+            and (
+                _silent(server)
+                or server.state in _TROUBLE
+                or (row.unsolved and server.label in {"Jellyfin", "Emby"})
+            )
         ]
         unfinished = [
             _name(server) for server, item in zip(servers, waits, strict=True) if item.unfinished
@@ -805,7 +879,7 @@ class MediaServersHome(ServerTask):
         if short and "JRiver" not in rows_of:
             unfinished.append("JRiver")
         self._unfinished = bool(unfinished)
-        note = words.SERVERS_READ(n=len(servers))
+        note = notes.SERVERS_LIVE()
         if short:
             note += " " + words.JRIVER_SHORT(names=", ".join(short)) + "."
         if unclear:
@@ -839,13 +913,33 @@ class MediaServersHome(ServerTask):
         return (words.SERVERS_NOTHING if clear else words.SERVERS_ANSWERED_NOTHING)()
 
     @staticmethod
-    def _row(server: MediaServerHealth, waiting: _Waits) -> ToolRow:
+    def _row(server: MediaServerHealth, waiting: _Waits, last: MediaServerHealth) -> ToolRow:
         count, name = waiting.count, _name(server)
         unread = _never(server) or _silent(server)
         if server.checked_at is None:
             answer = words.SERVERS_NO_ANSWER_YET()
         else:
             answer = f"{answer_words(server.label, server.state)} · {ago(server.checked_at)}"
+        tooltip = ""
+        refresh = ""
+        if (
+            server.label in {"Jellyfin", "Emby"}
+            and last.checked_at
+            and server.checked_at
+            and last.state not in _ANSWERED
+        ):
+            probe = answer_words(server.label, server.state)
+            if _silent(server) and server.state not in {"missing_credential", "credential_missing"}:
+                probe = notes.SERVERS_CHECK_FAILED()
+            answer = f"{probe} · {server.checked_at.astimezone():%H:%M:%S}"
+            if last.state == "accepted":
+                unread = False
+            reply = answer_words(last.label, last.state)
+            refresh = f"{reply} · {last.checked_at.astimezone():%x %H:%M:%S}"
+            tooltip = (
+                f"{answer} · {server.checked_at.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC\n"
+                f"{refresh} · {last.checked_at.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC"
+            )
         waits = {
             "Jellyfin": words.SERVERS_TOLD,
             "Emby": words.SERVERS_TOLD,
@@ -864,7 +958,7 @@ class MediaServersHome(ServerTask):
             (
                 name,
                 answer,
-                waits()
+                (refresh or waits())
                 if waits is not None
                 else words.SERVERS_UNFINISHED()
                 if waiting.unfinished
@@ -876,7 +970,14 @@ class MediaServersHome(ServerTask):
             "",
             selectable=False,
             unread=unread,
-            unsolved=not unread and (server.state in _TROUBLE or waiting.unfinished),
+            tooltip=tooltip,
+            unsolved=not unread
+            and (
+                server.state in _TROUBLE
+                or waiting.unfinished
+                or _silent(server)
+                or (refresh != "" and last.state not in _CLEAR)
+            ),
         )
 
     # The Overview writes nothing: the page offers none of these.

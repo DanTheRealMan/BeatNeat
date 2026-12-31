@@ -74,6 +74,7 @@ from beatneat.installation_guard import (
     installation_changed,
 )
 from beatneat.logging import diagnostic_event
+from beatneat.ui import messages_pages as words
 
 DESKTOP_WRITER_KIND: Final = "desktop app"
 
@@ -629,11 +630,7 @@ def album_files_left_message(names: tuple[str, ...]) -> str:
 def read_only_reason(holder: str | None) -> str:
     """The refusal of a read-only desktop's change, naming the holder."""
 
-    return (
-        "Read-only: another BeatNeat process holds the database writer lease "
-        f"({holder or 'unknown holder'}), so this window changes nothing. A change made after "
-        "that process stops takes the lease (startup recovery runs first)."
-    )
+    return words.WINDOW_OTHER() + (f" ({holder})" if holder else "")
 
 
 # The holder kinds ``ui/writer_takeover`` names (spelled here: that module imports this one).
@@ -672,12 +669,7 @@ def read_only_title(record: LeaseHolder | None) -> str:
 def read_only_details(holder: str | None) -> str:
     """What Show details unfolds: the holder's process, id and computer, and recovery."""
 
-    return (
-        f"Writing now: {holder or 'another BeatNeat process'} (it holds the database writer "
-        "lease). Startup recovery was left to that process (it recovers interrupted work "
-        "whenever it takes the lease); nothing was changed. After it stops, the next change made "
-        "here takes the lease and runs startup recovery first."
-    )
+    return words.WINDOW_WRITER(holder=holder) if holder else words.WINDOW_OTHER()
 
 
 def read_only_notice(holder: str | None, record: LeaseHolder | None = None) -> tuple[str, str]:

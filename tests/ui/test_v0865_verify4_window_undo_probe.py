@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from tests.ui import test_verify_0865_plex_apply_probes as probes
+from tests.ui.undo_support import undo_ended
 
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.ui import review_apply_controller
@@ -49,8 +50,8 @@ def test_undo_before_the_waiting_cover_is_written_restores_the_song_and_writes_n
         window._library_processing_thread = None
         window.library_processing_controller._library_processing_current_path = None
         controller.undo_last_file_changes()
+        qtbot.waitUntil(lambda: undo_ended(controller), timeout=_WAIT_MS)
         said = window.review_page.review_action_status.text()
-        qtbot.waitUntil(lambda: job.thread is None, timeout=_WAIT_MS)
         # The waiting cover gets its turn (or turns) now.
         qtbot.wait(4_000)
         qtbot.waitUntil(lambda: window._artwork_mutation_thread is None, timeout=_WAIT_MS)
@@ -82,7 +83,7 @@ def test_undo_before_the_waiting_cover_is_written_restores_the_song_and_writes_n
 
             qtbot.waitUntil(free, timeout=_WAIT_MS)
             controller.undo_last_file_changes()
-            qtbot.waitUntil(lambda: job.thread is None, timeout=_WAIT_MS)
+            qtbot.waitUntil(lambda: undo_ended(controller), timeout=_WAIT_MS)
             assert receipt.source_path.read_bytes() == original, (
                 window.review_page.review_action_status.text(),
                 problems,

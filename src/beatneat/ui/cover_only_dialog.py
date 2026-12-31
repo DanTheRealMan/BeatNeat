@@ -43,7 +43,12 @@ from beatneat.domain.representative_cover import (
     representative_kind_of,
 )
 from beatneat.messages import Message, display_number, viewing_draft
-from beatneat.providers.reviewer_artwork import ReviewerArtworkError, read_reviewer_image_file
+from beatneat.providers.reviewer_artwork import (
+    ReviewerArtworkError,
+    read_reviewer_image_file,
+    reviewer_image_url,
+    reviewer_url_provider,
+)
 from beatneat.ui import review_messages as words
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit, credit_links, preview_source
@@ -369,8 +374,8 @@ def _lay_out_covers(covers: QListWidget) -> None:
     covers.setWordWrap(True)
     covers.setSpacing(4)
     line = covers.fontMetrics().height()
-    height = COMPACT_COVER + 3 * line + 14
-    covers.setGridSize(QSize(COMPACT_COVER + 56, height))
+    height = COMPACT_COVER + 6 * line + 14
+    covers.setGridSize(QSize(COMPACT_COVER + 84, height))
     covers.setMinimumHeight(height + 8)
     covers.setMaximumHeight(2 * height + 8)
     covers.setSizeAdjustPolicy(QListWidget.SizeAdjustPolicy.AdjustToContents)
@@ -389,7 +394,16 @@ def candidate_caption(candidate: ArtworkCandidate, *, recommended: bool = False)
         if image.types
         else (words.COVERS_PICKER_FRONT() if image.front else words.COVERS_PICKER_IMAGE())
     )
-    parts.append(words.COVERS_PICKER_POSTER() if kind == SHOW_POSTER_KIND else kinds)
+    if kind in {"artist_album", "artist_photo"}:
+        parts = [words.COVER_OTHER_ARTIST_IMAGE()]
+    elif kind == "generated_text_cover":
+        parts = [words.COVER_TITLE_IMAGE()]
+    elif kind:
+        parts.append(representative_label(kind))
+    else:
+        parts.append(kinds)
+    if candidate.thumbnail is not None:
+        parts.append(f"{_size(candidate.thumbnail.width, candidate.thumbnail.height)} px")
     if recommended:
         parts.append(words.COVERS_PICKER_RECOMMENDED())
     if candidate.another_act:
@@ -398,9 +412,6 @@ def candidate_caption(candidate: ArtworkCandidate, *, recommended: bool = False)
         parts.append(words.COVERS_PICKER_STORE())
     if kind == SHOW_POSTER_KIND and image.comment:
         parts.append(image.comment)
-    elif kind is not None:
-        # 0.7.86: a stand-in, never the release's original front.
-        parts.append(words.COVERS_PICKER_REPRESENTATIVE(kind=representative_label(kind)))
     return " · ".join(parts)
 
 
@@ -547,6 +558,8 @@ class CoverSourcePicker(QWidget):
             self.url_sha_edit.setClearButtonEnabled(True)
             self.url_sha_edit.textChanged.connect(self.changed)
             form.addRow(words.COVERS_PICKER_CODE(), self.url_sha_edit)
+            if self._compact and not self._require_url_sha256:
+                form.setRowVisible(self.url_sha_edit, False)
         elif key == "store":
             self.saved_list = QListWidget()
             self.saved_list.setAccessibleName(words.COVERS_PICKER_PICTURES())
@@ -893,7 +906,11 @@ class CoverSourcePicker(QWidget):
                 if candidate_representative_kind(candidate) == SHOW_POSTER_KIND
                 else candidate.image.image_url
             )
-            item.setToolTip(f"{caption}\n{source or candidate.image.image_url}")
+            item.setToolTip(
+                caption
+                if candidate_representative_kind(candidate)
+                else f"{caption}\n{source or candidate.image.image_url}"
+            )
             item.setData(Qt.ItemDataRole.AccessibleTextRole, caption)
             if pictures is not None:
                 if (image := pictures.get(place)) is not None:
@@ -952,6 +969,11 @@ class CoverSourcePicker(QWidget):
         elif key == "url":
             if not self.url_edit.text().strip().startswith("https://"):
                 return words.COVERS_PICKER_REQUEST_URL()
+            if self._compact:
+                try:
+                    reviewer_url_provider(reviewer_image_url(self.url_edit.text().strip()))
+                except (ReviewerArtworkError, ValueError):
+                    return words.COVER_SITE()
             sha = self.url_sha_edit.text().strip()
             if sha and not _SHA256.fullmatch(sha):
                 return words.COVERS_PICKER_INVALID_CODE()
@@ -1029,6 +1051,8 @@ class CoverSourcePicker(QWidget):
         candidate = self.selected_candidate()
         if candidate is None:
             return words.COVERS_PICKER_CHOSEN_FOUND()
+        if self._compact:
+            return candidate_caption(candidate)
         return words.COVERS_PICKER_CHOSEN(
             label=candidate_caption(candidate), url=candidate.image.image_url
         )

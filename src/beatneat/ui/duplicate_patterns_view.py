@@ -114,6 +114,7 @@ class DuplicatePatternsView(QFrame):
         self.step.clicked.connect(self.step_requested)
         self.subset_buttons: dict[str, QPushButton] = {}
         for key, label, name, priority in (
+            ("kept", msg.DUP_KEPT_FILTER(), "Kept", 45),
             ("plex", msg.DUP_FILTER_PLEX(), "Plex", 34),
             ("lossless", msg.DUP_FILTER_LOSSLESS(), "Lossless", 32),
             ("many_copies", msg.DUP_FILTER_MANY(), "ManyCopies", 30),
@@ -259,19 +260,30 @@ class DuplicatePatternsView(QFrame):
         self._pilot_count = pilot_count
         self._stale = stale
         self.pilot.setText(msg.DUP_FILTER_PILOT_SIZE(n=pilot_count))
-        total = sum(int(entry.get("groups") or 0) for entry in counts)
+        held = self.subset_buttons["kept"].isChecked()
+
+        def visible(entry: Mapping[str, Any]) -> int:
+            groups = int(entry.get("groups") or 0)
+            actionable = int(entry.get("removable_groups", groups))
+            return groups - actionable if held else actionable
+
+        total = sum(map(visible, counts))
         with QSignalBlocker(self.rail):
             self.rail.clear()
             self._add(msg.DUP_FILTER_ALL(), total, "", "")
             target = 0
             for entry in counts:
-                count = int(entry.get("groups") or 0)
+                count = visible(entry)
                 identity = str(entry["id"])
                 if count == 0 and identity != selected:
                     continue
                 label, rule = pattern_text(identity, str(entry["label"]), str(entry["rule"]))
                 self._add(
-                    label, count, identity, rule, removable=int(entry.get("removable_groups") or 0)
+                    label,
+                    count,
+                    identity,
+                    rule,
+                    removable=0 if held else int(entry.get("removable_groups") or 0),
                 )
                 if identity == selected:
                     target = self.rail.count() - 1
@@ -322,11 +334,16 @@ class DuplicatePatternsView(QFrame):
         self._busy = busy
         self._update_removal()
 
+    def selected_group_count(self) -> int:
+        """Groups on the selected line before search and subset filters."""
+        item = self.rail.currentItem()
+        return int(item.data(_PATTERN_COUNT) or 0) if item is not None else 0
+
     def _update_removal(self, _checked: bool = False) -> None:
         item = self.rail.currentItem()
         count = int(item.data(_PATTERN_REMOVABLE) or 0) if item is not None else 0
-        groups = int(item.data(_PATTERN_COUNT) or 0) if item is not None else 0
         # The actions: while the pattern has groups (and not while a job runs).
+        groups = self.selected_group_count()
         acting = groups > 0
         ready = acting and not self._busy
         self.samples.setVisible(acting)

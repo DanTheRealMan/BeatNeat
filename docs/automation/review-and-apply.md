@@ -141,7 +141,7 @@ edit requires fresh approval, including when a cover already updated the Library
 
 ## Approve a selection
 
-Use `review.approvals.batch.preview` with up to 256 ordered `selections`. Each contains a
+Use `review.approvals.batch.preview` with the ordered `selections`. Each contains a
 `path`, `candidate_id` and `needs_approval`. Set `needs_approval` for a pending proposal.
 For an already approved selection, the preview checks its existing approval. Pending entries
 can carry the Keep choices accepted by `review.approve`. If the proposal supplies no album, the approval keeps the file's current album.
@@ -263,16 +263,16 @@ reverse the synced lyrics file creation. The
 
 ## Mood review
 
-Mood review records a person's choice of Energy and Valence bands for a track. Rule-based
+Mood review records a person's choice of Energy and Feel (`valence`) bands for a track. Rule-based
 playlists match these confirmed bands (see
 [Rule-based Plex playlists](plex.md#rule-based-plex-playlists)). The measured values come from
 the local mood measurement: `library.mood.batch.measure` for a scope, or `library.mood.preview`
 for one track.
 
 A confirmation is stored in the database only. It never writes a tag or a music file; to write a
-mood tag, use `library.mood.preview` and `library.mood.execute`. The desktop shows the same list
-in Review under **Mood measurements** (see
-[Measure and review mood](../user-guide/tools.md#measure-and-review-mood)).
+mood tag, use `library.mood.preview` and `library.mood.execute`, or `library.mood.batch.preview`
+for many tracks. `library.mood.readings` reads the readings of many tracks in larger pages. The
+desktop shows them in the [Mood tool](../user-guide/tools.md#measure-and-review-mood).
 
 | Operation | Effect | Arguments | Result |
 |---|---|---|---|
@@ -282,7 +282,7 @@ in Review under **Mood measurements** (see
 
 Each observation keeps what was measured apart from what a person confirmed:
 
-- `reading`: Energy and Valence, each with its `raw` value, `band` and `confidence`, and the
+- `reading`: `energy` and `valence` (Feel), each with its `raw` value, `band` and `confidence`, and the
   `mood` with its `mood_confidence`;
 - `confirmed_energy` (Low or High) and `confirmed_valence` (Negative or Positive), or null;
 - the track's `path`, `title` and `artist`, the `source_sha256` of the measured file, the
@@ -292,8 +292,8 @@ Each observation keeps what was measured apart from what a person confirmed:
 means there is no further page.
 
 **The low-confidence queue.** With `low_confidence` true, the list holds the tracks with an axis
-below the 0.8 confidence bar that nobody has confirmed yet. It needs **Show the low-confidence
-mood queue** (`mood_review_low_confidence`) in Settings > Audio and formats > Formats and
+below the 0.8 confidence bar that nobody has confirmed yet. It needs **List unsure tracks
+under To confirm** (`mood_review_low_confidence`) in Settings > Audio and formats > Formats and
 conversion; without it the call refuses.
 
 **Confirming.** Read the track with `review.mood.get` and pass its `review_id` with your choice:
@@ -377,7 +377,7 @@ If Apply then marked the candidate `applied`, the album would never reach Review
 |---|---|
 | `review.approve` (Full Auto) | An automatic approval with the album locked whose candidate names another album (the identity-only route, a deferred album change, the credit-model route) is a decision of provider `kept-release`: it names the candidate (its title and artist were written) and records the file's kept release; the result adds `kept_release` true. A renewal without new values keeps it. A manual Keep current stays the reviewer's own approval |
 | Apply | A `kept-release` decision marks its candidate `proposed`, never `applied` (the write is still an identification) |
-| `review.approval_divergence.audit` (read-only) | `paths` (1-5,000, default the Library), `classes`, `limit` (1-5,000, default 200), `offset`. Each current file's newest approval of a research candidate (transaction-only decisions excluded) whose written title, artist, album, album artist (the file's, while it carries the written album) or date (by year) differs from the candidate's, while the file still carries the written album. `counts`: `genuine`, `legitimate`, `punctuation_only`, `unclear`, `owner_values` (manual approvals: counted, never listed), `total`, `resolved_since`, `changed_since`, `kept_release`, `by_origin`, `by_provider`, `by_month`, `by_reason`, `owner_values_by_provider`. `items`: `path`, `record_id`, `class`, `reason`, `reason_text`, `fields` (each `punctuation` or `different`), `written`, `candidate`, `written_role`, `candidate_role` (`compilation`, `va_original`, `single`, `artist_album`), the decision (`decision_id`, `decided_at`, `origin`, `decision_provider`, `kept_release`, `keep_current_filename`) and the candidate (`candidate_id`, `candidate_provider`, `candidate_status`); `listed_total`, `next_offset`. As an operation run it reports one step |
+| `review.approval_divergence.audit` (read-only) | `paths` (default the Library), `classes`, `limit` (1-5,000, default 200), `offset`. Each current file's newest approval of a research candidate (transaction-only decisions excluded) whose written title, artist, album, album artist (the file's, while it carries the written album) or date (by year) differs from the candidate's, while the file still carries the written album. `counts`: `genuine`, `legitimate`, `punctuation_only`, `unclear`, `owner_values` (manual approvals: counted, never listed), `total`, `resolved_since`, `changed_since`, `kept_release`, `by_origin`, `by_provider`, `by_month`, `by_reason`, `owner_values_by_provider`. `items`: `path`, `record_id`, `class`, `reason`, `reason_text`, `fields` (each `punctuation` or `different`), `written`, `candidate`, `written_role`, `candidate_role` (`compilation`, `va_original`, `single`, `artist_album`), the decision (`decision_id`, `decided_at`, `origin`, `decision_provider`, `kept_release`, `keep_current_filename`) and the candidate (`candidate_id`, `candidate_provider`, `candidate_status`); `listed_total`, `next_offset`. As an operation run it reports one step |
 | `review.approval_divergence.reopen.preview` / `.execute` / `.undo` | Preview (`paths` 1-500 or every genuine file up to 500, `include_unclear`): `files` (the audit items with `reopen_reason`), `refused` (`in_review`, `unavailable`, `research_running`, `candidate_missing`, `below_review_floor`, `class_<class>` for a named file of another class) and `confirmation_id`. Execute: per file a new completed identification run (`resolver_version` `approval-divergence-v1`, disposition `reopened_for_review`) on its current bytes and fingerprint (the file is fingerprinted first when Chromaprint can, else a source-bound anchor), a copy of the candidate (values, scores, research sentence ending with the reason marker, evidence) proposed, the record `required` with the reason as `unresolved_reason`; the record's former state is journaled as the copy's `approval_divergence_reopen` evidence; result `run_id`, `results`, `undo`. Undo (`run_id`): each file still waiting with that proposal gets its record back; the copy becomes rejected; a decided or researched file is `left`. Nothing writes a file; research history is never deleted |
 | `library.full_auto.execute` | Result `kept_release_follow_up`: under `kept_release_follow_up` = `review` (default) the genuine ones of the batch's identity-only writes (and album changes deferred for a cover) are reopened at once (`kept_release_count`, `classes`, `reopened_count`, `reopened_paths`, `refused`, `failed`, `undo`); null under `audit_only` or when no write kept its album |
 | `review.why.get` | A reopened proposal's `why.review.reasons` holds "An earlier automatic approval wrote the file's old compilation album instead of this proposal." (rule `album.reopened_kept_compilation`; `album.reopened_kept_album` for another kept album) |
@@ -560,7 +560,7 @@ A group has no Bulk Apply journal and its `settlement` is null. A missing song h
 
 | Operation | Behavior |
 |---|---|
-| `review.stopped_batch_undo.preview` (read-only) | `operation_id`: the batch's. `files`: each file the batch wrote that is still written, newest first, with `member_position`, `member_operation_id`, `name`, `source` (where its Undo puts it back), `target` (where it is now), `refused_reason` and `refused_kind` when it cannot be put back as it stands (`changed`: it changed since the batch wrote it, read the way its own Undo will read it; `no_backup`: its backup is no longer kept; `backup_unreachable`: its backup folder does not answer, so its backup could not be reached) and `repair_count` (the repairs Apply ran before the batch wrote its tags). `left_out`: a file whose write or Undo still needs recovery, with its `reason`. `put_back_count` (already put back, by the batch, by its own Undo or by an earlier run), `not_started_count`, `repair_count` in all and `repairs_note` (what stays unless the repairs are undone too), `offered`, `reason` (why nothing is offered: a batch fully written, whose own Undo applies; fully put back; that wrote nothing; that did not keep its files; whose every file left changed since, has no backup to go back to or whose backup could not be reached; or whose Undo is running), `no_backup_count`, `backup_unreachable_count` and `confirmation_id` (null when the batch offers nothing). |
+| `review.stopped_batch_undo.preview` (read-only) | `operation_id`: the batch's. `files`: each file the batch wrote that is still written, newest first, with `member_position`, `member_operation_id`, `name`, `source` (where its Undo puts it back), `target` (where it is now), `refused_reason` and `refused_kind` when it cannot be put back as it stands (`changed`: it changed since the batch wrote it, read the way its own Undo will read it; `no_backup`: its backup is no longer kept; `backup_unreachable`: its recovery folder does not answer, so its backup could not be reached) and `repair_count` (the repairs Apply ran before the batch wrote its tags). `left_out`: a file whose write or Undo still needs recovery, with its `reason`. `put_back_count` (already put back, by the batch, by its own Undo or by an earlier run), `not_started_count`, `repair_count` in all and `repairs_note` (what stays unless the repairs are undone too), `offered`, `reason` (why nothing is offered: a batch fully written, whose own Undo applies; fully put back; that wrote nothing; that did not keep its files; whose every file left changed since, has no backup to go back to or whose backup could not be reached; or whose Undo is running), `no_backup_count`, `backup_unreachable_count` and `confirmation_id` (null when the batch offers nothing). |
 | `review.stopped_batch_undo.execute` | `operation_id`, the preview's `confirmation_id` (128 hexadecimal digits for a batch, up to 314 for a Review group, binding the group and the files offered) and `with_repairs` (default false, as `review.undo`; true also undoes, after each file's tags, the repairs Apply ran before them). Each file the preview offered that is still written goes through its own Undo, newest first. A file the preview did not offer (it was waiting for recovery, or had changed) is never put back under that confirmation: it is listed in `not_offered`, or in `refused` when it still cannot be. Per file, never all or nothing: a file changed since, or without a backup, is `refused` with its reason and `kind` before anything is recorded for it, a file whose Undo fails part-way is `failed` with its reason (its own journal keeps the evidence), and the next file is tried. A file another Undo put back meanwhile is counted in `put_back_meanwhile_count`, never as changed or failed. A second run of the same batch is refused with the reason while one runs. Result: `undone`, `refused`, `failed`, `left_out`, `not_attempted` (after a Cancel), `not_offered`, `already_put_back_count`, `put_back_meanwhile_count`, `with_repairs`, `repairs_undone_count`, `repair_problems`, `cancelled`, the batch's new `settlement` ("0 written, 3 put back, 1 not started") and a plain `message`. |
 
 Running it again puts back only what is left: a file put back has a committed Undo and is
@@ -952,12 +952,26 @@ desktop.
 The evidence routes and the refresh of an automatic approval use one gate.
 
 **Apply without confirmation windows.** `apply_changes_immediately` defaults to false and suppresses
-only desktop Review Apply confirmation windows; clicking the count-aware Apply control becomes
+ordinary desktop Review Apply confirmation windows. Approved covers still require confirmation.
+For an ordinary write, clicking the count-aware Apply control becomes
 authorization for the exact approved selection. Neither preference weakens MCP, HTTP API, or CLI
 preview/confirmation identifiers.
 
+**Space for Undo.** For any selection size, check `kept_files`, `kept_bytes`, `temporary_bytes`
+and `songs_fit`. If `raise_limits` is present, confirming accepts those limits for this run
+only. Alternatively pass `use_history: true` at both preview and execution. Both settings
+include approved covers. The count and size include the original and the tagged copy made
+before each cover write. Omit `saved_cover_decisions` to write all listed covers.
+The preview includes
+`total`, `planned`, `refused`, `path_changes`, `folders`, `saved_covers`, `warnings` and the
+number of `parts`. Check them before confirming. Supply the original ordered `selections` and
+the returned confirmation IDs together. Repeat the same confirmed request after startup
+recovery to continue an interrupted run. The result gives `written`, `total`, `cancelled`
+and a single `operation_id` for `review.bulk_undo`. A cancelled run ends. Preview the remaining
+approvals separately.
+
 **One row or a selection.** Desktop **Apply** delegates one row to `review.apply.preview/execute`;
-with 2-256 selected approvals the same button delegates to `review.apply.bulk_preview/bulk_execute`.
+with two or more selected approvals the same button delegates to `review.apply.bulk_preview/bulk_execute`.
 MCP, HTTP, and CLI expose those same durable plan identifiers directly, so the UI routing change
 does not create a separate write implementation or safety boundary.
 
@@ -1004,6 +1018,10 @@ records a new immutable decision (the response sets `renewed: true`). Desktop **
 fresh execution-time authority before it builds the exact preview. The exception is an approval just
 made that is unused (no execution snapshot was bound to it), is the track's newest decision and has
 exactly the same values: that approval is the authority.
+
+An approval whose artist is a preferred spelling (`artist_name_preferred_spellings`), although your
+own pick in Artist names is another one, is refused with the `write_refusal` reason
+`artist_pick_reapproval`; a bulk preview lists it in `refused`. Call `review.approve` again.
 
 CLI, HTTP API, and MCP callers:
 
@@ -1129,11 +1147,18 @@ the approvals already recorded and reports how many. Preview again for the rest.
 expires the preview. The writer retains up to four previews. Both operations are available
 through HTTP, MCP and the shared CLI.
 
+The artist is recorded as Review shows it (`proposed_artist`): your own pick, then a preferred
+spelling. `respelled_artist` and `respelled_artist_count` of the preview name one such artist and
+its tracks. When the spelling changes between showing and approving, the track isn't approved:
+`left_out` lists its `path`, the `reason` `artist_pick_reapproval` and a `message`.
+
 For a single Apply, Bulk Apply or saved covers, use the preview's `confirmation_id` exactly
 as returned. It binds the scope and `backup_retained` choice. A change to the backup setting
 after the preview leaves that choice in force, including for delayed pictures. With database
 history only, a verified temporary backup is released after projection. Required backups,
-including the originals for an album Apply, stay available for Undo.
+including the originals for an album Apply and both copies for each approved cover, stay
+available for Undo. In a mixed batch, `kept_sources` identifies songs that require originals
+even when `backup_retained` is false. Undo rebuilds the other songs from verified history.
 
 A desktop using the automation server as writer submits Review Apply and Undo with a request
 ID. The server saves the ID before dispatch. After a lost reply or HTTP 5xx the desktop checks
@@ -1145,7 +1170,8 @@ back together.
 
 `review.approve_all` records eligible metadata-changing decisions and returns
 `media_changed: false`. Proposals from unrecognized sources stay in Review for individual
-approval and count toward `skipped_unrecognized_providers`. Full Auto also holds these
+approval and count toward `skipped_unrecognized_providers`. `left_out` lists tracks whose artist
+changed since the queue was read, as above. Full Auto also holds these
 proposals with reason `unrecognized_proposal_provider`.
 
 ## Field write policies
@@ -1206,8 +1232,9 @@ from Settings. No call accepts a selection, a replacement path or a new pattern.
    with the same label. Filters change only the display. A playlist that names
    songs of several albums shows each album's own lines on the `playlists` page.
    Each album changes only those lines when it moves, and its Undo puts back only
-   those lines. The Undo refuses if anything else in the playlist changed, other
-   than the lines of the other albums of the same Rename. Each album backs up the
+   those lines, whatever else changed in the playlist since. A playlist that has
+   none of them any more stays as it is
+   (`playlists_left`) and the album goes back. Each album backs up the
    whole playlist; the recovery forecast counts that. An album that more than 64
    playlists name is held.
    Read `copy_reason` for each album that needs
@@ -1683,10 +1710,14 @@ interrupted. A trim of two or more songs (`audio.trim.execute`) is one row, with
 
 Each row has a stable `key`, `kind`, the `filters` it belongs to, `title`, `detail`, `at` and
 `first_at` (UTC), `outcome` (`done`, `undone`, `failed`, `stopped`, `interrupted` or `running`),
-`journal`, `operation_ids`, `count`, `writes_files`, `source`, `undo_operation` and
+`journal`, `operation_ids`, `count`, `at_least` (true when the group has more files than were read:
+`count` and the row's Undo cover only those), `undo_count` (how many files its Undo still takes back: 0 when all
+are back, and for a row without an Undo),
+`writes_files`, `source`, `undo_operation` and
 `undo_operation_id` (the operation that reverses it and the id it takes: the journal's latest Undo,
-or a tool's own Undo; `audio.lossless_repairs.undo` takes it in `repair_ids`, and `audio.trim.undo` as
-the `run_id` of the whole trim), `revoke_paths` (approvals not applied yet, which `review.unapprove`
+or a tool's own Undo; `audio.lossless_repairs.undo` takes it in `repair_ids`; `audio.trim.undo`,
+`library.mood.batch.undo` and `library.tempo_key.batch.undo` take it as the `run_id` of the whole
+trim or Apply), `revoke_paths` (approvals not applied yet, which `review.unapprove`
 withdraws), `scan_job_id` of a resumable scan, `batch_undo_operation_id` (the identifier for a group
 of Review writes or a stopped Bulk Apply, used by `review.stopped_batch_undo.preview`),
 `batch_undo_blocked` (why that is not offered now: nothing left, no backup to go back to, or its
@@ -1696,7 +1727,8 @@ rows, default 200), `filter` (`everything`, `file_changes`, `decisions`, `duplic
 `tools`, `scans`) and `query` (words every row must contain: titles, artists, albums, folders).
 `history.activity.detail` takes a row's `key` and returns the row, its `tracks` (each with
 `changes`: `field`, `label`, `before` and `after` of every tag its write changed, read from the
-write's journal; empty for a write whose journal did not keep the tags before), `recycled_files`
+write's journal; empty for a write whose journal did not keep the tags before), `track_count` (all of
+them; `tracks` holds the newest 1,000), `recycled_files`
 (each local duplicate removal's original `path`, UTC `removed_at` and `batch`), the
 `verified_steps` and `steps` of its journal and `undo_items`: each file of an Audio leveling or
 Format conversion run (since 0.9.9 also one that stopped in the middle; its entry in `tracks` says

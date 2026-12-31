@@ -203,7 +203,10 @@ def test_an_undo_says_that_the_start_is_still_settling_before_it_asks(monkeypatc
     window.database_writer_state = state
     window.shell.undo_route.return_value = None
     said = "startup recovery is running; try again in a moment."
-    window.writer_lease_controller.unrouted_tool_reason.return_value = said
+    # Only a window that can write has no reason to give.
+    window.writer_lease_controller.unrouted_tool_reason.return_value = (
+        said if state == "recovering" else None
+    )
     asked = Mock(return_value=False)
     monkeypatch.setattr(activity_wiring, "confirm_write", asked)
     monkeypatch.setattr(activity_wiring, "tool_undo_spec", Mock())

@@ -17,14 +17,26 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 
-# The files that declare the tool pages' texts (0.9.9), beside ``review_messages.py``.
+# The files that declare the tool pages' texts (0.9.9) and those of Duplicates' "Why this copy is
+# kept" (0.9.10) and the reworded ones of the other pages, beside ``review_messages.py``.
 TOOL_FILES = (
+    "messages_duplicates",
+    "messages_pages",
+    "messages_review",
     "messages_tools_shared",
     "messages_tools_plex",
     "messages_tools_tags",
     "messages_tools_audio",
 )
-_MESSAGE_FILES = ("review_messages", *TOOL_FILES)
+_ROOT = Path(__file__).resolve().parents[1]
+# The other ``messages_*.py`` belong to one page, which reads their names from the file itself.
+# Every one is taken: a file that nobody named here was never translated.
+PAGE_FILES = tuple(
+    path.stem
+    for path in sorted((_ROOT / "src" / "beatneat" / "ui").glob("messages_*.py"))
+    if path.stem not in TOOL_FILES
+)
+_MESSAGE_FILES = ("review_messages", *TOOL_FILES, *PAGE_FILES)
 _DISPLAY = frozenset(
     [
         "QLabel",
@@ -213,10 +225,18 @@ class _PythonChecks(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         name = _name(node.func)
+        args = node.args
+        # The shared notice dispatcher preserves the original display calls. Its first
+        # argument selects a channel, so only check the arguments after it for captions.
+        if name == "show_notice" and args and isinstance(args[0], ast.Constant):
+            channel = args[0].value
+            if channel in {"question", "warning", "critical", "information", "tray"}:
+                name = "showMessage" if channel == "tray" else channel
+                args = args[1:]
         if node.args and name in {"get", "findText", "index", "setCurrentText"}:
             self._decision(node.args[0])
         if name in _DISPLAY:
-            for value in [*node.args, *(arg.value for arg in node.keywords)]:
+            for value in [*args, *(arg.value for arg in node.keywords)]:
                 if _contains_words(value):
                     self.found.append(Finding("literal", node.lineno, name, ast.unparse(value)))
         self.generic_visit(node)

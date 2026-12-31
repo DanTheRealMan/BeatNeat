@@ -30,7 +30,11 @@ from beatneat.automation.desktop_server import (
 )
 from beatneat.automation.plex_album_duplicate_operations import invalidate_album_catalog_cache
 from beatneat.automation.plex_sync_coverage import not_compared
-from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, normalize_path
+from beatneat.db.inventory_scope import (
+    MISSING_FROM_SCAN_REASON,
+    UNREACHABLE_AT_SCAN_REASON,
+    normalize_path,
+)
 from beatneat.db.library_coverage_repository import LIBRARY_SCAN_COVERAGE_KEY
 from beatneat.db.models import AppSettingModel, InventoryRecordModel, ScanJobModel
 from beatneat.db.repositories import InventoryRepository
@@ -40,9 +44,11 @@ from beatneat.messages import display_date
 from beatneat.ui import review_messages as msg
 from beatneat.ui.journal_time import journal_time_text
 from beatneat.ui.plex_sync_controller import _SyncService
+from beatneat.ui.plex_sync_form import FOLDERS
 from beatneat.ui.plex_sync_rows import KEPT, NEW, UNREAD, found_text, sync_review
 from beatneat.ui.plex_sync_table import AFTER, TRACK
 from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW
+from beatneat.ui.tools_open_plex import _count_left_out, _count_tracks
 
 # The stand-in's own fixture: no waiting between the checks of a sync.
 _fast = splits._fast
@@ -165,6 +171,15 @@ def _gone(library: Library) -> None:
         )
 
 
+def _away(library: Library) -> None:
+    """0.9.10: the last scan could not look into the file's folder, so nothing is known of it."""
+
+    with library.service.session_factory() as session, session.begin():
+        InventoryRepository(session).mark_source_unavailable(
+            path=library.second, reason=UNREACHABLE_AT_SCAN_REASON
+        )
+
+
 def _no_poster(library: Library) -> None:
     library.plex.posters = 1
 
@@ -220,7 +235,7 @@ _WAYS: list[Any] = [
     # what is missing, what the headline says of tracks and of folders, the row that names it
     pytest.param(_unreadable, UNREAD, "File not readable", id="a file that can't be read"),
     pytest.param(_unscanned, UNREAD, "Not scanned yet", id="a file not scanned yet"),
-    pytest.param(_gone, UNREAD, "File not found", id="a file that is gone"),
+    pytest.param(_away, UNREAD, "File out of reach", id="a file out of reach"),
     pytest.param(_no_poster, UNREAD, "Cover not compared", id="a poster Plex won't give"),
     pytest.param(_no_cover_read, UNREAD, "Cover not compared", id="a cover not readable"),
     pytest.param(_no_artists, UNREAD, "No answer from Plex", id="no answer about any artist"),
@@ -260,7 +275,7 @@ def test_no_all_clear_while_something_was_not_compared(
     assert [review.tracks[row.tracks[0]].path for row in rows] == list(map(str, missing)), "named"
     assert said in rows[0].left_out
     # What was compared and what was not make up the scope.
-    named = len(review.unread) + len(review.gone)
+    named = len(review.unread) + len(review.away)
     assert review.read + named == 2
 
     page, _controller = _page(qtbot)
@@ -288,6 +303,64 @@ def test_everything_compared_is_the_all_clear(
     review = sync_review(result)
     assert review.proven and not review.rows
     assert any(words in found_text(review) for words in _ALL_CLEAR)
+
+
+def test_a_file_that_is_no_longer_there_is_only_a_quiet_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qtbot: Any
+) -> None:
+    """0.9.10: a person deleted or moved it, so a comparison of its folder has nothing to ask. A
+    track that somebody chose is named as not compared all the same."""
+
+    library = Library(tmp_path, monkeypatch)
+    try:
+        _gone(library)
+        folders, tracks = library.compare("folders"), library.compare("tracks")
+    finally:
+        library.service.close()
+        invalidate_album_catalog_cache()
+
+    [gap] = folders["not_compared"]
+    assert (gap["reason"], gap["paths"]) == ("not_found", [str(library.second)])
+    review = sync_review(folders)
+    assert (review.proven, review.gone, review.rows) == (True, 1, ())
+    page, _controller = _page(qtbot)
+    page.show_comparison(review)
+    assert any(words in page.summary.headline_label.text() for words in _ALL_CLEAR)
+    assert page.summary.note_label.text().endswith(". 1 file is no longer there.")
+    assert not page.steps.partial
+    chosen = sync_review(tracks)
+    assert (chosen.unanswered, chosen.gone) == (1, 0)
+
+
+def test_the_page_counts_the_files_out_of_reach_before_it_compares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qtbot: Any
+) -> None:
+    library = Library(tmp_path, monkeypatch)
+    try:
+        _away(library)
+        factory = library.service.session_factory
+        page, _controller = _page(
+            qtbot,
+            count_tracks=lambda roots: _count_tracks(factory, roots),
+            count_left_out=lambda roots: _count_left_out(factory, roots),
+        )
+        page.set_scope(0, (library.root,), (library.root,))
+        page.scope_cards.set_value(FOLDERS)
+        said = f"1 track · {library.root}. 1 file could not be reached at the last scan."
+        qtbot.waitUntil(lambda: "last scan" in page.coverage.text(), timeout=10_000)
+        assert page.coverage.text() == said
+        with factory() as session, session.begin():
+            InventoryRepository(session).mark_source_unavailable(
+                path=library.paths[0], reason=UNREACHABLE_AT_SCAN_REASON
+            )
+        page.set_scope(0, (library.root,), (library.root,))
+        page.scope_cards.set_value(FOLDERS)
+        # Nothing to compare: the drive is away, so "Scan them first" would not tell the whole.
+        qtbot.waitUntil(lambda: "2 files" in page.coverage.text(), timeout=10_000)
+        assert page.coverage.text().startswith(msg.PLEX_SYNC_NO_TRACKS())
+    finally:
+        library.service.close()
+        invalidate_album_catalog_cache()
 
 
 def test_a_folder_that_no_scan_read_whole_takes_the_all_clear(
@@ -395,6 +468,7 @@ def _finished(qtbot: Any, **result: Any) -> Any:
     page.show_comparison(
         sync_review(_result(*(_item(name, {"title": (name, "Old")}) for name in names)))
     )
+    page.table.rows.tick_all(True)
     page.begin("execute")
     done = {"track_count": 3, "attention_count": 0, "failed_count": 0} | result
     page.show_result("Finished", verified=True, ending="done", result=done)
@@ -419,10 +493,11 @@ def test_done_counts_only_what_was_read_back(
     said = page.outcome.message_label.text()
     assert page.outcome.tone == "neutral"
     assert msg.PLEX_SYNC_DONE_UNREAD(n=3 - shown) in said
-    assert (msg.PLEX_SYNC_DONE(n=shown) in said) == bool(shown)
+    assert (msg.PLEX_SYNC_DONE_PART(confirmed=shown, n=3) in said) == bool(shown)
     assert msg.PLEX_SYNC_DONE_NONE() not in said, "nobody knows what Plex shows"
     assert ("Read back from Plex" in said) == bool(shown)
-    assert page.table.model().rowCount() == 3 - shown
+    assert page.table.model().rowCount() == 3
+    assert sum(row.label == "Updated" for row in page.review.rows) == shown
     assert msg.PLEX_SYNC_DONE_CLEAR() not in page.summary.headline_label.text()
 
 
@@ -431,9 +506,12 @@ def test_a_value_that_plex_keeps_is_not_as_the_file_says(qtbot: Any) -> None:
     page = _finished(qtbot, verification={"items": [*_READ[:2], kept]})
 
     said = page.outcome.message_label.text()
-    assert msg.PLEX_SYNC_DONE(n=2) in said and msg.PLEX_SYNC_KEEPS(n=1) in said
+    assert msg.PLEX_SYNC_DONE_PART(confirmed=2, n=3) in said and msg.PLEX_SYNC_KEEPS(n=1) in said
     assert page.outcome.tone == "neutral"
     assert page.summary.headline_label.text() == msg.PLEX_SYNC_KEEPS(n=1)
+    labels = {row.title: (row.kind, row.label) for row in page.review.rows}
+    assert labels["Pier"] == ("sent", msg.PLEX_SYNC_KEPT())
+    assert labels["Cinder"] == ("sent", msg.PLEX_SYNC_UPDATED())
 
 
 def test_an_update_read_back_in_full_is_the_all_clear(qtbot: Any) -> None:
@@ -544,8 +622,9 @@ def test_activity_and_tools_count_a_request_whose_answer_was_lost(
 ) -> None:
     has, kind, said, tools = _ended(tmp_path, monkeypatch, "one answer lost")
     assert (has, kind) == (2, "COMPLETED")
-    assert said.endswith(" 0 tracks still differ or are missing. 1 request to Plex failed.")
-    assert tools.tooltip == said, "the end of the words is what matters"
+    # 0.9.10: in plain words, without the counts that are 0.
+    assert said == "Plex accepted 1 change. 1 request to Plex failed."
+    assert tools.tooltip == said
 
 
 def test_a_cancelled_update_says_what_plex_has(

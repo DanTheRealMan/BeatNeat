@@ -102,13 +102,12 @@ from beatneat.db.analytics_expressions import (
 from beatneat.db.inventory_scope import scope_expressions
 from beatneat.db.library_statistics_repository import LibraryStatisticsRepository
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
-from beatneat.db.settings_repository import UserSettingsRepository
+from beatneat.db.settings_repository import junk_genres_in
 from beatneat.db.sqlite_mapping import MMAP_LIMIT_BYTES, local_database
 from beatneat.domain.analytics import (
     MISSING_FIELDS,
     NO_GENRE_LABEL,
     AnalyticsFilters,
-    junk_genres_of,
 )
 from beatneat.domain.library import InventoryFilter
 
@@ -165,8 +164,8 @@ _MONTHS: Final = (
     "Dec",
 )
 NO_HISTORY: Final = (
-    "Not enough history yet. BeatNeat keeps a statistics snapshot each day, so "
-    "this chart fills in as the days pass."
+    "Not enough history yet. BeatNeat saves statistics each day, so this "
+    "chart fills in as the days pass."
 )
 
 
@@ -368,10 +367,13 @@ CONFIDENCE_LABELS: Final[dict[str, str]] = {
     "unmatched": "Unmatched",
     "none": "No research yet",
 }
+_PICTURE_NOT_READABLE: Final = "Picture not readable"
 COVER_LABELS: Final[dict[str, str]] = {
     "embedded": "Embedded cover",
     "reviewed": "Cover chosen, not written yet",
     "none": "No cover",
+    # 0.9.10: the file's tags could not be read either.
+    "unreadable": _PICTURE_NOT_READABLE,
 }
 # 0.8.37 (part LE): the embedded cover's shorter side (``db/analytics_expressions``'s
 # ``cover_size_key``); "no_cover" is not charted (the Covers chart counts those tracks).
@@ -381,7 +383,7 @@ COVER_SIZE_LABELS: Final[dict[str, str]] = {
     "500_to_999": "500 to 999 px",
     "1000_to_1499": "1000 to 1499 px",
     "1500_and_over": "1500 px or more",
-    "unreadable": "Picture not readable",
+    "unreadable": _PICTURE_NOT_READABLE,
     "not_read": "Size not read yet",
 }
 COMPLETENESS_LABELS: Final[dict[str, str]] = {
@@ -502,16 +504,6 @@ def spelling_groups(
         group = groups.setdefault(key(spelling), {})
         group[spelling] = group.get(spelling, 0.0) + count
     return groups
-
-
-def junk_genres_in(session: Session) -> tuple[str, ...]:
-    """The junk genres the saved settings name (``junk_genres``), else the default list."""
-
-    try:
-        settings: object = UserSettingsRepository(session).load()
-    except ValueError:  # a settings document this version cannot read: the default list
-        settings = None
-    return junk_genres_of(settings)
 
 
 # ---- the catalogue -----------------------------------------------------------------------------
@@ -2146,7 +2138,7 @@ def _snapshot_result(
         series=tuple(series),
         rows=tuple(rows),
         note="" if len(rows) >= 2 else NO_HISTORY,
-        subtitle=subtitle or "One point a day, from the statistics snapshots.",
+        subtitle=subtitle or "One point a day, from the statistics BeatNeat saves each day.",
         drill_label=str((drill or {}).get("label", "")),
         drill=drill,
     )
@@ -2621,7 +2613,7 @@ def _change_kpis(ctx: _Context, spec: MetricSpec) -> MetricResult:
             (reclaimed,),
             history_drill("operations", "Operations"),
             unit="bytes",
-            detail="From the removals whose receipt recorded the file's size.",
+            detail="From the removals that recorded the file's size.",
         ),
     )
     return _single(
@@ -2762,12 +2754,14 @@ def _plex_repairs(ctx: _Context, spec: MetricSpec) -> MetricResult:
         ctx,
         spec,
         rows,
-        subtitle="Repairs BeatNeat made in Plex, from their journals.",
+        subtitle="Repairs BeatNeat made in Plex.",
         drill_label="",
         series_label="Repairs",
         drill=None,
-        note="The desktop has no list of these repairs yet; automation clients read them with "
-        "the plex journal operations.",
+        note=(
+            "BeatNeat's windows have no list of these repairs yet. A program that "
+            "uses the automation interface can read them."
+        ),
     )
 
 

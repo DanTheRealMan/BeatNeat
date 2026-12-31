@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QMouseEvent
@@ -124,6 +125,40 @@ class ScopeCards(QWidget):
         if card is not None and not card.button.isChecked():
             card.button.setChecked(True)
             self.changed.emit(value)
+
+
+class SongScope(ScopeCards):
+    """An immutable choice beside the usual Library scope, only when songs were named."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAccessibleName(labels.INTEGRITY_CHECK_SELECTED())
+        self._paths: tuple[Path, ...] = ()
+
+    def offer(self, paths: tuple[Path, ...]) -> None:
+        self._paths = paths
+        self.set_choices(
+            [
+                ScopeChoice("selected", labels.LIBRARY_SCOPE_NAMED(count=len(paths))),
+                ScopeChoice("all", labels.AUDIO_LEVEL_LIBRARY()),
+            ]
+            if paths
+            else []
+        )
+        if paths:
+            self.set_value("selected")
+        else:
+            self.changed.emit("")
+
+    @property
+    def paths(self) -> tuple[Path, ...]:
+        return self._paths if self.value() == "selected" else ()
+
+    def describe(self, library: str, selected: str | None = None) -> str:
+        """Use the selected card's own title unless the page has a more specific sentence."""
+        if not self.paths:
+            return library
+        return self.cards["selected"].choice.title if selected is None else selected
 
 
 class CoverageLine(QLabel):

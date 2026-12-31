@@ -101,8 +101,9 @@ def test_setup_translates_actions_and_summary_without_changing_the_plan(
         guide.add_folder_button.click()
         guide.go_next()
         guide.choose_fpcalc_button.click()
-        assert "fpcalc {item}.exe" in guide.fpcalc_status.text()
-        assert "Found:" not in guide.fpcalc_status.text()
+        # The status is a word. Where the program is stands in the tooltip.
+        assert guide.fpcalc_status.text() not in ("", "Ready")
+        assert "fpcalc {item}.exe" in guide.fpcalc_status.toolTip()
         guide.application_key_saved()
         guide.online_checkbox.setChecked(True)
         guide.connect_button.click()
@@ -114,7 +115,9 @@ def test_setup_translates_actions_and_summary_without_changing_the_plan(
         assert str(FOLDER) in guide.summary_text.text()
         assert "Music folders:" not in guide.summary_text.text()
         assert guide.plan().folders == (FOLDER,)
-        assert guide.plan().assistant is None and not guide.plan().scan_now
+        assert guide.plan().assistant is None and guide.plan().scan_now
+        guide.scan_checkbox.setChecked(False)
+        assert not guide.plan().scan_now
         guide.go_back()
         assert guide.page_index == 2
         guide.go_next()

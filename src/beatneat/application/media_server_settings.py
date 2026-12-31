@@ -488,10 +488,10 @@ def local_path_for_server(server_path: str, mappings: Sequence[NetworkPathMappin
             )
             depth = 0 if root is None else len(root.parts)
         else:
-            folded, prefix = server_path.casefold(), network.casefold() + "/"
-            suffix = (
-                tuple(server_path[len(prefix) :].split("/")) if folded.startswith(prefix) else None
-            )
+            # Compared piece by piece: folding "ß" makes a name longer.
+            prefix, rest = server_path[: len(network) + 1], server_path[len(network) + 1 :]
+            under = prefix.casefold() == (network + "/").casefold()
+            suffix = tuple(rest.split("/")) if under else None
             depth = network.count("/")
         if suffix is None or any(part in {"", ".", ".."} for part in suffix):
             continue

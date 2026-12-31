@@ -669,6 +669,12 @@ class _PanelFormLayout(QFormLayout):
     """A section's form; tells its widget each time the rows move (the panels follow)."""
 
     def setGeometry(self, rect: QRect) -> None:
+        # 0.9.10: a section gets its rows in turns, and its card grows a moment after each. Until
+        # then a form without the height for them all takes it from its tallest row, so the
+        # controls below jumped up and back under the pointer. The last rows wait below instead.
+        needed = self.minimumHeightForWidth(rect.width())
+        if needed > rect.height():
+            rect = QRect(rect.topLeft(), QSize(rect.width(), needed))
         super().setGeometry(rect)
         owner = self.parentWidget()
         if isinstance(owner, PanelForm):

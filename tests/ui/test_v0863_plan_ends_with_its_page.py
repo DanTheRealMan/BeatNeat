@@ -17,9 +17,9 @@ import pytest
 from PySide6.QtWidgets import QWidget
 
 from beatneat.automation.service import AutomationService
-from beatneat.ui.audio_leveling_page import AudioLevelingPage
+from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.service_task import CLOSE_WAIT_MS, TaskRunner
-from beatneat.ui.tempo_key_page import TempoKeyPage
+from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
 
 
 class _HeldCall:
@@ -43,11 +43,11 @@ def _start(runner: TaskRunner, call: _HeldCall) -> Any:
 
 
 def _tempo_key() -> QWidget:
-    return TempoKeyPage(lambda: cast(AutomationService, None))
+    return TempoKeyWorkbench(lambda: cast(AutomationService, None))
 
 
 def _leveling() -> QWidget:
-    return AudioLevelingPage(lambda: cast(AutomationService, None))
+    return LevelingWorkbench(lambda: cast(AutomationService, None))
 
 
 @pytest.mark.parametrize("build", [_tempo_key, _leveling], ids=["bpm_and_key", "leveling"])

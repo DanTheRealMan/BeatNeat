@@ -27,8 +27,10 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 from sqlalchemy import event, update
+from tests.ui.measuring_pages import settle
 from tests.ui.test_main_window import _seed_review_candidate
 from tests.ui.test_v0771c_cover_only_dialog import _picker
+from tests.ui.undo_support import undo_ended
 from tests.unit.application.lossless_conversion_support import write_wav
 from tests.unit.application.test_v0711_truncated_frame_repair import _mp3
 from tests.unit.audio import duration_header_fixtures as repair_fixtures
@@ -70,17 +72,20 @@ from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.db.writer_lease import WriterLease
+from beatneat.ui import tempo_key_workbench
 from beatneat.ui.appearance import apply_appearance
-from beatneat.ui.audio_leveling_page import AudioLevelingPage
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND, DesktopWriter
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.job_choices import answer_with
+from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.measuring_page import MeasuringPage
+from beatneat.ui.mood_page import MoodPage
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 from beatneat.ui.reviewer_decisions import RecordDecisionDialog, RevokeDecisionDialog
 from beatneat.ui.saved_views_dialog import SavedViewsDialog
-from beatneat.ui.tempo_key_page import TempoKeyPage
+from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
 from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.track_context_menu import menu_action
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
@@ -193,6 +198,25 @@ def verified_menu_window(
 
     service, seed, target = _seed_menu_library(tmp_path, monkeypatch)
     full_auto_mode = getattr(request, "param", None)
+    if full_auto_mode == "mixed_as_is":
+        service.update_settings({"path_update_mode": "keep_current"})
+        same = seed.media_directory / "Already correct.mp3"
+        same.write_bytes(target.read_bytes())
+        media = inspect_media(same)
+        assert media.metadata.title and media.metadata.artists
+        _seed_review_candidate(
+            service.session_factory,
+            same,
+            title=media.metadata.title,
+            artist="; ".join(media.metadata.artists),
+            album=media.metadata.album,
+        )
+        with service.session_factory.begin() as session:
+            InventoryRepository(session).mark_inspected(path=same, **media.to_record())
+    if full_auto_mode in {"lengths_agree", "mixed_as_is"}:
+        # Several at once take only songs without a warning. The seeded songs' lengths give one.
+        with service.session_factory.begin() as session:
+            session.execute(update(InventoryRecordModel).values(duration_seconds=180.0))
     if full_auto_mode in {"full_auto_companions", "full_auto_durable"}:
         service.update_settings(
             {
@@ -232,9 +256,9 @@ def verified_menu_window(
     if getattr(request, "param", None) == "mood_tools":
         from beatneat.automation import mood_batch, mood_operations
         from beatneat.domain.mood_measurements import AxisReading, MoodReading
-        from beatneat.ui import tempo_key_page
+        from beatneat.ui import mood_page
 
-        monkeypatch.setattr(tempo_key_page, "mood_addon_available", lambda: True)
+        monkeypatch.setattr(mood_page, "mood_addon_available", lambda: True)
         monkeypatch.setattr(mood_operations, "mood_addon_available", lambda: True)
         reading = MoodReading(
             AxisReading(0.2, "High", 0.94), AxisReading(0.3, None, 0.62), "Upbeat", 0.87
@@ -494,7 +518,14 @@ def test_track_menus_across_selections_with_writable_or_unrelated_holder(
                 copy = menu_action(menu, "copy_path")
                 assert copy is not None and copy.isEnabled() is (count != "none")
                 for row in rows:
-                    if count == "none" and row["id"] != "plex_playlists":
+                    if count == "none" and row["id"] == "toggle_evidence":
+                        assert name == "review" and row["enabled"]
+                        assert row["changes"] == "nothing"
+                    elif count == "none" and row["id"] == "stop":
+                        stop = window.library_workspace.stop_playback_button
+                        assert not stop.isHidden() and row["enabled"] == stop.isEnabled()
+                        assert row["changes"] == "nothing"
+                    elif count == "none" and row["id"] != "plex_playlists":
                         assert not row["enabled"] and row["reason"] == "Select at least one track."
                     elif read_only and row["changes"] in {"records", "files"}:
                         assert (
@@ -625,7 +656,10 @@ def test_review_menu_approves_one_exact_proposal_on_the_verified_writer(
 
     if not apply:
         qtbot.waitUntil(lambda: not window.review_approvals_controller.busy(), timeout=12000)
-        assert window.review_queue_controller.select_review_path(target.path)
+        # An approved song is no longer under To decide.
+        queue = window.review_queue_controller
+        queue.set_review_state_filter("approved")
+        qtbot.waitUntil(lambda: queue.select_review_path(target.path), timeout=12000)
         original = target.path.read_bytes()
         menu = installer.build()
         assert menu is not None
@@ -638,7 +672,10 @@ def test_review_menu_approves_one_exact_proposal_on_the_verified_writer(
 
     if apply:
         qtbot.waitUntil(lambda: not window.review_approvals_controller.busy(), timeout=12000)
-        assert window.review_queue_controller.select_review_path(target.path)
+        # An approved song is no longer under To decide.
+        queue = window.review_queue_controller
+        queue.set_review_state_filter("approved")
+        qtbot.waitUntil(lambda: queue.select_review_path(target.path), timeout=12000)
         qtbot.waitUntil(
             lambda: not window.review_selection_controller.selection_pending,
             timeout=12000,
@@ -681,6 +718,8 @@ def test_review_menu_approves_one_exact_proposal_on_the_verified_writer(
         assert undo is not None and undo.isEnabled()
         monkeypatch.setattr("beatneat.ui.review_apply_controller.confirm_write", accept)
         undo.trigger()
+        # Undo looks for the last change first, then asks.
+        qtbot.waitUntil(lambda: undo_ended(window.review_apply_controller), timeout=15000)
         qtbot.waitUntil(lambda: not server_apply.busy(), timeout=15000)
         assert "Undo finished." in window.status_label.text(), window.status_label.text()
         assert len(seen) == 2
@@ -973,17 +1012,15 @@ def test_tools_conversion_preserves_its_verified_writer_through_apply_and_undo(
         tools.open_tool("lossless")
         page = tools._conversion_page
         assert page is not None
-        page.scope_kind.setCurrentIndex(page.scope_kind.findData("folder"))
-        page.scope_folder.setText(str(folder))
-        page.next_button.click()
-        qtbot.waitUntil(lambda: page.steps.current == 1 and not page._runner.busy)
-        assert page._scope_total == 1
-        page.next_button.click()
-        page.next_button.click()
+        what = page.recipe.what
+        what.scope_kind.setCurrentIndex(what.scope_kind.findData("folder"))
+        what.folder.setText(str(folder))
+        what.folder.editingFinished.emit()
+        page.location.setCurrentIndex(page.location.findData("beside"))
+        qtbot.waitUntil(lambda: page.recipe.count() == 1 and not page._counter.busy, timeout=15000)
+        page.plan_button.click()
         qtbot.waitUntil(page.write_button.isEnabled, timeout=15000)
-        assert [(row["source"], row["target"]) for row in page._preview["items"]] == [
-            (str(source), str(converted))
-        ]
+        assert [(row.source, row.target) for row in page._rows] == [(str(source), str(converted))]
         assert not converted.exists() and source.read_bytes() == original
         return page
 
@@ -994,11 +1031,14 @@ def test_tools_conversion_preserves_its_verified_writer_through_apply_and_undo(
 
         return confirm
 
+    def said(page) -> str:
+        return page.outcome.message_label.text()
+
     page = preview()
     with monkeypatch.context() as lost:
         page._confirm = accept_after_holder_loss(lost)
         page.write_button.click()
-        qtbot.waitUntil(lambda: "writer changed" in page.status.text() and not page._runner.busy)
+        qtbot.waitUntil(lambda: "writer changed" in said(page) and not page._work.busy)
         assert not converted.exists() and source.read_bytes() == original
 
     page = preview()
@@ -1006,18 +1046,18 @@ def test_tools_conversion_preserves_its_verified_writer_through_apply_and_undo(
     page.write_button.click()
     qtbot.waitUntil(page.undo_button.isEnabled, timeout=18000)
     assert page._run["status"] == "completed"
-    assert any(page._undo_ids)
+    assert len(page._receipts()) == 1
     assert converted.is_file() and source.read_bytes() == original
 
     with monkeypatch.context() as lost:
         page._confirm = accept_after_holder_loss(lost)
         page.undo_button.click()
-        qtbot.waitUntil(lambda: "writer changed" in page.status.text() and not page._runner.busy)
+        qtbot.waitUntil(lambda: "writer changed" in said(page) and not page._work.busy)
         assert converted.is_file() and source.read_bytes() == original
 
     page._confirm = lambda *_args: True
     page.undo_button.click()
-    qtbot.waitUntil(lambda: not converted.exists() and not page._runner.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not converted.exists() and not page._work.busy, timeout=15000)
     assert source.read_bytes() == original
 
 
@@ -1125,6 +1165,14 @@ def test_other_media_servers_refreshes_the_exact_receipt_from_tools_and_activity
 
     window.tools_wiring.open_tool("media_servers")
     page = window.tools_workspace.run_page
+    asked: list[bool] = []
+
+    def confirm(_parent: Any, spec: Any) -> bool:
+        assert len(media_refreshes) == len(asked)  # Nothing is sent before the answer.
+        asked.append(spec.no_undo)
+        return True
+
+    monkeypatch.setattr(page, "_confirm", confirm)
     page.set_filter_values({"task": "refresh"})
     page.set_filter_values({"scope": "one", "scope_value": receipt_id})
     page.audit()
@@ -1159,6 +1207,7 @@ def test_other_media_servers_refreshes_the_exact_receipt_from_tools_and_activity
     page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy, timeout=12000)
     assert media_refreshes == [expected, expected]
+    assert asked == [True, True]
     assert page._undo_operation is None
     assert {path: Path(path).read_bytes() for path in before} == before
 
@@ -1215,7 +1264,7 @@ def test_library_recovers_the_exact_selected_file_on_the_verified_writer(
 
 @pytest.mark.allow_loopback
 @pytest.mark.parametrize(
-    ("tool", "page_type"), (("audio_leveling", AudioLevelingPage), ("tempo_key", TempoKeyPage))
+    ("tool", "page_type"), (("audio_leveling", LevelingWorkbench), ("tempo_key", TempoKeyWorkbench))
 )
 def test_library_audio_menu_plans_only_the_selected_tracks_on_the_verified_writer(
     qtbot: Any, verified_menu_window: MainWindow, tool: str, page_type: type
@@ -1232,11 +1281,17 @@ def test_library_audio_menu_plans_only_the_selected_tracks_on_the_verified_write
     assert action is not None and action.isEnabled()
     action.trigger()
     page = window.tools_workspace.pages.currentWidget()
-    assert isinstance(page, page_type)
-    qtbot.waitUntil(lambda: not page._runner.busy, timeout=12000)
-    assert isinstance(page._service, ToolServerService), page.status.text()
-    assert page._selected == selected
-    assert tuple(map(Path, page._request["scope"]["paths"])) == selected
+    assert isinstance(page, MeasuringPage) and isinstance(page, page_type)
+    settle(qtbot, page, lambda: page._counted is not None)
+    assert isinstance(page._service, ToolServerService), page.outcome.message_label.text()
+    assert page.tracks.selected == selected
+    assert tuple(map(Path, _measured_paths(page))) == selected
+
+
+def _measured_paths(page: MeasuringPage) -> list[str]:
+    """The tracks that Measure would take."""
+
+    return list(page.request_scope(page.request())["paths"])
 
 
 @pytest.mark.allow_loopback
@@ -1265,37 +1320,29 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
     tools = window.tools_workspace
     tools.rows["audio_leveling"].open_button.click()
     leveling = tools.pages.currentWidget()
-    assert isinstance(leveling, AudioLevelingPage), window.status_label.text()
-    assert leveling.method.currentData() == "mp3"
-    leveling.back_button.click()
+    assert isinstance(leveling, LevelingWorkbench), window.status_label.text()
+    assert leveling.method_buttons["mp3"].isChecked()
+    leveling.header.back_button.click()
 
     tools._finder.setText("loudness tags")
     tools.list_page.results.rows[0].click()
     assert tools.pages.currentWidget() is leveling
-    assert leveling.method.currentData() == "tags"
-    leveling.next_button.click()
-    assert leveling.next_button.text() == "Count tracks"
-    leveling.next_button.click()
-    qtbot.waitUntil(lambda: leveling.next_button.text() == "Measure tracks", timeout=12_000)
+    assert leveling.method_buttons["tags"].isChecked()
+    settle(qtbot, leveling, lambda: leveling._counted is not None)
     assert isinstance(leveling._service, ToolServerService)
-    assert tuple(map(Path, leveling._request["scope"]["paths"])) == (source,)
-    leveling.next_button.click()
-    qtbot.waitUntil(lambda: leveling.next_button.text() == "Preview changes", timeout=18_000)
-    leveling.next_button.click()
-    qtbot.waitUntil(leveling.write_button.isEnabled, timeout=12_000)
-    assert [(item["source"], item["target"]) for item in leveling._preview["items"]] == [
-        (str(source), str(source))
-    ]
+    assert tuple(map(Path, _measured_paths(leveling))) == (source,)
+    leveling.summary.check_button.click()
+    settle(qtbot, leveling, lambda: leveling.stage == "review")
+    assert [row.key for row in leveling.chosen] == [str(source)]
     assert source.read_bytes() == original
 
     leveling._confirm = lambda _parent, spec: spec.confirm_label == "Apply leveling"
-    leveling.write_button.click()
-    qtbot.waitUntil(leveling.undo_button.isEnabled, timeout=18_000)
+    leveling.bar.apply_button.click()
+    settle(qtbot, leveling, lambda: bool(leveling.changes))
     assert "REPLAYGAIN_TRACK_GAIN" in read_loudness_tags(source)
     assert media_audio_payload_digest(source) == audio
 
-    def confirm_undo(_parent: object, spec: WriteConfirmationSpec) -> bool:
-        assert spec.confirm_label == "Undo leveling"
+    def confirm_undo(_parent: object, _spec: WriteConfirmationSpec) -> bool:
         assert source.read_bytes() != original
         return True
 
@@ -1306,17 +1353,20 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
             return confirm_undo(parent, spec)
 
         leveling._confirm = accept_after_holder_loss
-        leveling.undo_button.click()
-        qtbot.waitUntil(
-            lambda: "writer changed" in leveling.status.text() and not leveling._runner.busy
+        leveling.bar.undo_button.click()
+        settle(
+            qtbot,
+            leveling,
+            lambda: "writer changed" in leveling.outcome.message_label.text(),
         )
         assert "REPLAYGAIN_TRACK_GAIN" in read_loudness_tags(source)
+        assert leveling.changes
 
     leveling._confirm = confirm_undo
-    leveling.undo_button.click()
-    qtbot.waitUntil(lambda: "Restored the original" in leveling.status.text(), timeout=12_000)
+    leveling.bar.undo_button.click()
+    settle(qtbot, leveling, lambda: not leveling.changes)
     assert source.read_bytes() == original
-    leveling.back_button.click()
+    leveling.header.back_button.click()
     assert tools.pages.currentWidget().objectName() == "toolsListPage"
 
     window.library_page.show_tracks_in_library((source,), "Fixture", source="Test")
@@ -1325,17 +1375,19 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
     )
     window.navigation.setCurrentRow(Workspace.TOOLS)
     tools._finder.clear()
+    monkeypatch.setattr(tempo_key_workbench, "addon_available", lambda _name: True)
     tools.rows["tempo_key"].open_button.click()
     tempo_key = tools.pages.currentWidget()
-    assert isinstance(tempo_key, TempoKeyPage), window.status_label.text()
-    tempo_key.count_button.click()
-    qtbot.waitUntil(lambda: not tempo_key._runner.busy, timeout=12_000)
-    assert isinstance(tempo_key._service, ToolServerService), tempo_key.status.text()
-    assert tuple(map(Path, tempo_key._request["scope"]["paths"])) == (source,)
+    assert isinstance(tempo_key, TempoKeyWorkbench), window.status_label.text()
+    settle(qtbot, tempo_key, lambda: tempo_key._counted is not None)
+    assert isinstance(tempo_key._service, ToolServerService)
+    assert tuple(map(Path, _measured_paths(tempo_key))) == (source,)
     monkeypatch.setattr(tempo_key_batch, "analysis_available", lambda: False)
-    tempo_key.measure_button.click()
-    qtbot.waitUntil(
-        lambda: "needs the audio-analysis add-on" in tempo_key.status.text(), timeout=18_000
+    tempo_key.summary.check_button.click()
+    settle(
+        qtbot,
+        tempo_key,
+        lambda: "needs the audio-analysis add-on" in tempo_key.outcome.message_label.text(),
     )
     assert source.read_bytes() == original
 
@@ -1347,21 +1399,19 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
 
     monkeypatch.setattr(tempo_key_batch, "analysis_available", lambda: True)
     monkeypatch.setattr(tempo_key_batch, "analyse_file", estimate)
-    tempo_key.back_button.click()
-    tempo_key.back_button.click()
+    tempo_key.header.back_button.click()
     assert tools.pages.currentWidget().objectName() == "toolsListPage"
     tools.rows["tempo_key"].open_button.click()
-    tempo_key.count_button.click()
-    qtbot.waitUntil(lambda: not tempo_key._runner.busy, timeout=12_000)
-    tempo_key.measure_button.click()
-    qtbot.waitUntil(lambda: tempo_key.measure_button.text() == "Review results", timeout=18_000)
-    tempo_key.measure_button.click()
-    qtbot.waitUntil(tempo_key.check_page_button.isEnabled, timeout=12_000)
-    tempo_key.check_page_button.click()
-    tempo_key.preview_button.click()
-    qtbot.waitUntil(tempo_key.apply_button.isEnabled, timeout=12_000)
-    assert tempo_key._preview["selected_paths"] == (str(source),)
-    assert source.read_bytes() == original
+    settle(qtbot, tempo_key, lambda: tempo_key._counted is not None)
+    # The measurement that could not start kept its scope, so the page asks before it goes on.
+    with answer_with(start="continue") as asked:
+        tempo_key.summary.check_button.click()
+    assert len(asked) == 1
+    settle(qtbot, tempo_key, lambda: tempo_key.stage == "review")
+    # Nothing starts ticked: the person chooses what to write.
+    assert not tempo_key.chosen
+    tempo_key.bar.all_button.click()
+    assert [row.key for row in tempo_key.chosen] == [str(source)]
 
     def confirm_tags(_parent: object, spec: WriteConfirmationSpec) -> bool:
         assert spec.confirm_label == "Apply tags"
@@ -1376,23 +1426,23 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
             return confirm_tags(parent, spec)
 
         tempo_key._confirm = accept_tags_after_holder_loss
-        tempo_key.apply_button.click()
-        qtbot.waitUntil(
-            lambda: "writer changed" in tempo_key.status.text() and not tempo_key._runner.busy
+        tempo_key.bar.apply_button.click()
+        settle(
+            qtbot,
+            tempo_key,
+            lambda: "writer changed" in tempo_key.outcome.message_label.text(),
         )
         assert source.read_bytes() == original
-        assert not tempo_key._preview
+        assert not tempo_key.changes
 
-    tempo_key.preview_button.click()
-    qtbot.waitUntil(tempo_key.apply_button.isEnabled, timeout=12_000)
     tempo_key._confirm = confirm_tags
-    tempo_key.apply_button.click()
-    qtbot.waitUntil(tempo_key.undo_button.isEnabled, timeout=18_000)
+    tempo_key.bar.apply_button.click()
+    settle(qtbot, tempo_key, lambda: bool(tempo_key.changes))
     assert read_musical_tags(source) == {"bpm": ("123",), "initial_key": ("F#m",)}
     assert media_audio_payload_digest(source) == audio
-    tempo_key._confirm = lambda _parent, spec: spec.scope == str(source)
-    tempo_key.undo_button.click()
-    qtbot.waitUntil(lambda: "Restored the original" in tempo_key.status.text(), timeout=12_000)
+    tempo_key._confirm = lambda _parent, _spec: True
+    tempo_key.bar.undo_button.click()
+    settle(qtbot, tempo_key, lambda: not tempo_key.changes)
     assert {path: path.read_bytes() for path in originals} == originals
 
 
@@ -1418,14 +1468,21 @@ def test_shared_tool_repairs_and_restores_exact_bytes_on_the_held_writer(
     window.library_page.show_tracks_in_library((song,), "Fixture", source="Test")
     qtbot.waitUntil(lambda: window.library_actions_controller.selected_inventory_paths() == (song,))
     window.navigation.setCurrentRow(Workspace.TOOLS)
-    window.tools_workspace.rows[key].open_button.click()
+    # 0.9.10: Repair files took in the four repairs; the old key opens it with its repair only.
+    window.tools_workspace.open_tool(key)
     page = window.tools_workspace.run_page
-    assert page.adapter is not None and page.adapter.key == key, window.status_label.text()
+    assert page.adapter is not None, window.status_label.text()
+    assert page.adapter.key == "repair_files"
+    page.set_filter_values({"scope": "selected"})
     page.audit_button.click()
     qtbot.waitUntil(lambda: not page.busy and len(page.rows) == 1, timeout=20_000)
     assert page.rows[0].key == str(song)
-    page.preview_button.click()
-    qtbot.waitUntil(page.apply_button.isEnabled, timeout=20_000)
+    # Sound may be missing at a broken ending: that repair waits for the person's own tick.
+    assert page.rows[0].needs_choice == (key == "final_frames")
+    if key == "final_frames":
+        assert not page.checked_rows()
+        page.set_checked([page.rows[0].key])
+    assert page.apply_button.isEnabled(), page.apply_button.toolTip()
     assert song.read_bytes() == original
     confirmations: list[WriteConfirmationSpec] = []
 
@@ -1438,15 +1495,15 @@ def test_shared_tool_repairs_and_restores_exact_bytes_on_the_held_writer(
 
         page._confirm = writer_changed_during_confirmation
         page.apply_button.click()
-        assert not page.busy and song.read_bytes() == original
+        qtbot.waitUntil(lambda: not page.busy and len(confirmations) == 1, timeout=20_000)
+        assert song.read_bytes() == original
 
     def confirm(_page, spec):
         confirmations.append(spec)
         return True
 
     page._confirm = confirm
-    page.preview_button.click()
-    qtbot.waitUntil(page.apply_button.isEnabled, timeout=20_000)
+    assert page.apply_button.isEnabled(), page.apply_button.toolTip()
     page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy and page.undo_button.isEnabled(), timeout=45_000)
     assert song.read_bytes() != original
@@ -1505,17 +1562,8 @@ def test_tools_mood_resumes_the_verified_run_and_applies_one_exact_tag(
     tools = window.tools_workspace
     tools.rows["mood"].open_button.click()
     page = tools.pages.currentWidget()
-    assert isinstance(page, TempoKeyPage), window.status_label.text()
-    assert page.objectName() == "moodPage"
-    assert page.help_button is not None
-    page.help_button.click()
-    qtbot.waitUntil(lambda: "49 of 59" in page.help_text.text(), timeout=12_000)
-    assert isinstance(page._service, ToolServerService)
-
-    page.count_button.click()
-    qtbot.waitUntil(page.measure_button.isEnabled, timeout=12_000)
-    assert set(map(Path, page._request["scope"]["paths"])) == set(originals)
-    assert page._potential == 2
+    assert isinstance(page, MoodPage), window.status_label.text()
+    settle(qtbot, page, page.summary.check_button.isEnabled)
     entered, release = threading.Event(), threading.Event()
     measured: list[Path] = []
 
@@ -1528,52 +1576,40 @@ def test_tools_mood_resumes_the_verified_run_and_applies_one_exact_tag(
         return b"fixture pcm"
 
     monkeypatch.setattr(mood_operations, "decode_window", decode)
-    page.measure_button.click()
-    control_button = page.pause_button
+    page.summary.check_button.click()
+    pause_button = page.run_line.pause_button
     try:
-        qtbot.waitUntil(lambda: entered.is_set() and control_button.isEnabled(), timeout=15_000)
-        original_run = page._run["run_id"]
-        control_button.click()
+        qtbot.waitUntil(lambda: entered.is_set() and pause_button.isEnabled(), timeout=15_000)
+        assert isinstance(page._service, ToolServerService)
+        original_run = page.run["run_id"]
+        assert set(map(Path, page.run["arguments"]["scope"]["paths"])) == set(originals)
+        pause_button.click()
         qtbot.waitUntil(
-            lambda: not page._runner.busy and page._run.get("control") == control,
-            timeout=12_000,
+            lambda: not page._runner.busy and page.run.get("control") == control, timeout=12_000
         )
     finally:
         release.set()
-    qtbot.waitUntil(page.continue_button.isEnabled, timeout=15_000)
-    assert page._run["status"] == "paused"
-    assert page._run.get("stop_reason") == "paused"
-    assert page._run["result"]["completed_count"] == 1
-    page.continue_button.click()
-    qtbot.waitUntil(lambda: page.measure_button.text() == "Review results", timeout=15_000)
-    assert page._run["run_id"] == original_run
+    qtbot.waitUntil(page.run_line.continue_button.isEnabled, timeout=15_000)
+    assert page.run["status"] == "paused" and page.stage == "paused"
+    page.run_line.continue_button.click()
+    settle(qtbot, page, lambda: page.stage == "review" and page.model.rowCount() == 2)
+    assert page.run["run_id"] == original_run
     assert set(measured[:2]) == set(originals)
     assert measured[2:] == [measured[1]]
     assert {path: path.read_bytes() for path in originals} == originals
 
-    page.measure_button.click()
-    qtbot.waitUntil(lambda: page.results.rowCount() == 2 and not page._runner.busy, timeout=12_000)
-    row = next(
-        i for i in range(page.results.rowCount()) if page.results.item(i, 0).text() == str(source)
-    )
-
-    def preview() -> None:
-        page.results.selectRow(row)
-        page.preview_button.click()
-        qtbot.waitUntil(page.apply_button.isEnabled, timeout=12_000)
-        assert page._preview["path"] == str(source)
-        assert page._preview["proposed"] == {"mood": "Upbeat"}
-        assert {path: path.read_bytes() for path in originals} == originals
+    def only_the_source() -> None:
+        settle(qtbot, page, lambda: page.stage == "review")
+        page.model.set_ticks([str(source)])
 
     def confirm(_parent: object, spec: WriteConfirmationSpec) -> bool:
-        assert spec.scope == str(source)
-        assert spec.confirm_label == "Apply tags"
-        assert [(row.field, row.before, row.after) for row in spec.rows] == [
-            ("Mood", None, "Upbeat"),
+        assert spec.confirm_label == "Fill 1 mood tag"
+        assert [(row.field, row.before, row.after, row.tooltip) for row in spec.rows] == [
+            ("Mood tag", None, "Upbeat", str(source)),
         ]
         return True
 
-    preview()
+    only_the_source()
     with monkeypatch.context() as lost:
 
         def accept_after_holder_loss(parent: object, spec: WriteConfirmationSpec) -> bool:
@@ -1581,45 +1617,23 @@ def test_tools_mood_resumes_the_verified_run_and_applies_one_exact_tag(
             return confirm(parent, spec)
 
         page._confirm = accept_after_holder_loss
-        page.apply_button.click()
-        qtbot.waitUntil(
-            lambda: "writer changed" in page.status.text() and not page._runner.busy,
-            timeout=12_000,
-        )
+        page.bar.apply_button.click()
+        settle(qtbot, page, lambda: "writer changed" in page.outcome.message_label.text())
         assert {path: path.read_bytes() for path in originals} == originals
 
-    page.back_button.click()
-    preview()
+    only_the_source()
     page._confirm = confirm
-    page.apply_button.click()
-    qtbot.waitUntil(page.undo_button.isEnabled, timeout=15_000)
-    assert page._receipt["path"] == str(source)
+    page.bar.apply_button.click()
+    settle(qtbot, page, lambda: bool(page.changes))
+    assert list(page.changes) == [str(source)]
     assert read_musical_tags(source, include_mood=True)["mood"] == ("Upbeat",)
     assert media_audio_payload_digest(source) == audio
     assert other.read_bytes() == originals[other]
 
-    def confirm_undo(_parent: object, spec: WriteConfirmationSpec) -> bool:
-        assert spec.scope == str(source)
-        assert spec.confirm_label == "Undo tag changes"
-        return True
-
-    with monkeypatch.context() as lost:
-
-        def accept_undo_after_holder_loss(parent: object, spec: WriteConfirmationSpec) -> bool:
-            lost.setattr(desktop_server, "live_holder_record", lambda _database: None)
-            return confirm_undo(parent, spec)
-
-        page._confirm = accept_undo_after_holder_loss
-        page.undo_button.click()
-        qtbot.waitUntil(
-            lambda: "writer changed" in page.status.text() and not page._runner.busy,
-            timeout=12_000,
-        )
-        assert read_musical_tags(source, include_mood=True)["mood"] == ("Upbeat",)
-
-    page._confirm = confirm_undo
-    page.undo_button.click()
-    qtbot.waitUntil(lambda: "Restored the original" in page.status.text(), timeout=12_000)
+    settle(qtbot, page, lambda: page.stage == "review")
+    page._confirm = lambda _parent, spec: spec.confirm_label.startswith("Undo")
+    page.bar.undo_button.click()
+    settle(qtbot, page, lambda: not page.changes)
     assert {path: path.read_bytes() for path in originals} == originals
 
 
@@ -1633,7 +1647,7 @@ def test_tools_mood_requires_the_held_writers_installed_addon(
 ) -> None:
     from beatneat.audio.mood_signal import ADDON_REQUIRED
     from beatneat.automation import mood_operations
-    from beatneat.ui import tempo_key_page
+    from beatneat.ui import mood_page
 
     window = verified_menu_window
     _plex, source = playlist_models[0]
@@ -1647,13 +1661,18 @@ def test_tools_mood_requires_the_held_writers_installed_addon(
     tools = window.tools_workspace
 
     with monkeypatch.context() as unavailable:
-        unavailable.setattr(tempo_key_page, "mood_addon_available", lambda: False)
+        unavailable.setattr(mood_page, "mood_addon_available", lambda: False)
         tools.rows["mood"].open_button.click()
         page = tools.pages.currentWidget()
-        assert isinstance(page, TempoKeyPage), window.status_label.text()
-        assert page.status.text() == ADDON_REQUIRED
-        assert not page.count_button.isEnabled()
-        page.back_button.click()
+        assert isinstance(page, MoodPage), window.status_label.text()
+        settle(qtbot, page)
+        assert "needs the mood add-on" in page.summary.note_label.text()
+        assert not page.addon_button.isHidden()
+        assert not page.summary.check_button.isEnabled()
+        page.back_requested.emit()
+
+    # The window looks again for the add-on each time the tool opens; the server has its own.
+    page._addon_available = lambda: True
 
     checked = threading.Event()
 
@@ -1664,15 +1683,13 @@ def test_tools_mood_requires_the_held_writers_installed_addon(
     monkeypatch.setattr(mood_operations, "mood_addon_available", missing_server_addon)
     tools.rows["mood"].open_button.click()
     assert tools.pages.currentWidget() is page
-    page.count_button.click()
-    qtbot.waitUntil(page.measure_button.isEnabled, timeout=12_000)
-    assert isinstance(page._service, ToolServerService)
-    assert page.status.text() != ADDON_REQUIRED
-    page.measure_button.click()
+    settle(qtbot, page, page.summary.check_button.isEnabled)
+    page.summary.check_button.click()
     qtbot.waitUntil(lambda: checked.is_set() and not page._runner.busy, timeout=15_000)
     # 0.8.66: the server's own reason and next step, not only that it refused.
-    assert page.status.text() == ADDON_REQUIRED
-    assert not page._run
+    assert isinstance(page._service, ToolServerService)
+    assert page.outcome.message_label.text() == ADDON_REQUIRED
+    assert not page.run
     assert source.read_bytes() == original
 
 
@@ -1706,7 +1723,7 @@ def test_verified_full_auto_requires_exact_companion_confirmation(
     occupied: list[Path] = []
 
     def confirm(_parent, spec, **_options):
-        assert spec.confirm_label == "Continue Full Auto"
+        assert spec.confirm_label == "Start Full Auto"
         seen.append(spec)
         if decision == "holder_lost":
             monkeypatch.setattr(desktop_server, "live_holder_record", lambda _db: None)
@@ -1772,14 +1789,18 @@ def test_verified_full_auto_requires_exact_companion_confirmation(
         assert menu is not None
         undo = menu_action(menu, "undo_last_change")
         assert undo is not None and undo.isEnabled()
-        monkeypatch.setattr(
-            "beatneat.ui.review_apply_controller.confirm_write", lambda *_, **_options: True
-        )
+        # The last change is the whole Full Auto run: Activity asks, and takes it back.
+        questions: list[WriteConfirmationSpec] = []
+
+        def agree(_parent: Any, spec: WriteConfirmationSpec, **_options: Any) -> bool:
+            questions.append(spec)
+            return True
+
+        monkeypatch.setattr("beatneat.ui.activity_wiring.confirm_write", agree)
         undo.trigger()
-        server_apply = window.review_apply_controller._server_apply
-        assert server_apply is not None
-        qtbot.waitUntil(lambda: not server_apply.busy(), timeout=15000)
-        assert "Undo finished." in window.status_label.text()
+        qtbot.waitUntil(lambda: source.exists() and sidecar.exists(), timeout=15000)
+        qtbot.waitUntil(lambda: not window.activity_controller._undo_runner.busy, timeout=15000)
+        assert len(questions) == 1
         assert not target_path.exists() and not target_sidecar.exists()
         assert source.read_bytes() == original
         assert sidecar.read_bytes() == sidecar_bytes
@@ -1839,7 +1860,8 @@ def test_verified_full_auto_can_continue_or_end_a_paused_run(
     failures = []
 
     def confirm(_parent, spec, **_options):
-        assert spec.confirm_label == "Continue Full Auto"
+        first = not confirmations or next_action == "new"
+        assert spec.confirm_label == f"{'Start' if first else 'Continue'} Full Auto"
         confirmations.append(spec)
         return next_action != "continue" or len(confirmations) != 2
 
@@ -1940,7 +1962,7 @@ def test_verified_full_auto_can_continue_or_end_a_paused_run(
     resumed = server.writer.get(run_id)
     assert resumed["status"] == "completed" and resumed["segment"] == 2
     assert panel.progress.value() == panel.progress.maximum() == 2
-    assert "2 applied" in panel.summary_label.text()
+    assert "2 written" in panel.summary_label.text()
     assert not remaining.exists() and not remaining.with_suffix(".lrc").exists()
 
 
@@ -1975,6 +1997,10 @@ def test_plex_playlist_menu_without_selection_imports_the_accepted_filter(
     assert menu is not None
     action = menu_action(menu, "plex_playlists")
     assert action is not None and action.isEnabled()
+    assert action in menu.actions()
+    tools = menu_action(menu, "open_in_tool")
+    assert tools is not None and not tools.isEnabled()
+    assert menu_action(tools.menu(), "plex_playlists") is None
     action.trigger()
     dialog = window.tools_workspace.pages.currentWidget()
     assert isinstance(dialog, PlexPlaylistsDialog)

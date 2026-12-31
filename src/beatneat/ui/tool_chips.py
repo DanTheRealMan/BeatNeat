@@ -26,6 +26,7 @@ from beatneat.messages import display_number
 from beatneat.ui import review_messages as labels
 from beatneat.ui.focus_order import one_tab_stop
 from beatneat.ui.tool_model import ToolFilter, ToolOption
+from beatneat.ui.wrapping_check_box import WrappingCheckBox
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 
@@ -158,7 +159,7 @@ class OptionRow(QWidget):
         _clear(self._row)
         self.boxes = {}
         for spec in options:
-            box = QCheckBox(text(spec.label))
+            box = WrappingCheckBox(text(spec.label))
             box.setObjectName(f"toolRunOption_{spec.key}")
             box.setAccessibleName(text(spec.label))
             box.setToolTip(text(spec.tooltip))
@@ -193,9 +194,14 @@ class CountChips(QWidget):
         self.chips: tuple[CountChip, ...] = ()
         self.buttons: dict[str, QPushButton] = {}
         self._counts: dict[str, int] = {}
+        # 0.9.10: the chips that are not offered, and the one that stays when it holds nothing
+        # ("": every chip does).
+        self._not_offered: set[str] = set()
+        self._keeps = ""
+        self._decides = False
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
-        self._group.buttonToggled.connect(lambda _button, _on: one_tab_stop(self.buttons.values()))
+        self._group.buttonToggled.connect(lambda _button, _on: self._show_offered())
         self._row = WrappingRowLayout(self)
         self._row.setContentsMargins(0, 0, 0, 0)
         self._row.setSpacing(6)
@@ -211,12 +217,14 @@ class CountChips(QWidget):
             button.setParent(None)
             button.deleteLater()
         self.chips = tuple(chips)
-        self.buttons, self._counts = {}, {}
+        self.buttons, self._counts, self._not_offered, self._keeps = {}, {}, set(), ""
+        self._decides = False
         for chip in self.chips:
             button = QPushButton()
             button.setObjectName("toolPageChip")
             button.setProperty("actionIcon", "none")
             button.setCheckable(True)
+            button.setAutoExclusive(True)  # to a screen reader: one of these, not a tick box
             button.setToolTip(chip.tooltip)
             button.clicked.connect(lambda _checked=False, value=chip.value: self._chosen(value))
             self._group.addButton(button)
@@ -224,9 +232,37 @@ class CountChips(QWidget):
             self.buttons[chip.value] = button
         if self.chips:
             self.buttons[self.chips[0].value].setChecked(True)
-        one_tab_stop(self.buttons.values())
         self._show_counts()
         self.setVisible(bool(self.chips))
+
+    def offer(self, value: str, offered: bool, *, choose: bool = False) -> None:
+        """Show or hide one chip (nothing is emitted). ``choose``: it is the chosen one now. The
+        first of the others takes the place of a chosen one that goes."""
+
+        button = self.buttons.get(value)
+        if button is None:
+            return
+        self._decides = True
+        self._not_offered = self._not_offered - {value} if offered else self._not_offered | {value}
+        others = (other for other in self.buttons.values() if other is not button)
+        if offered and choose:
+            button.setChecked(True)
+        elif not offered and button.isChecked() and (first := next(others, None)) is not None:
+            first.setChecked(True)
+        self._show_offered()
+
+    def hide_empty(self, but: str) -> None:
+        """Show only the chips that hold something, the chosen one and ``but``."""
+
+        self._keeps, self._decides = but, True
+        self._show_offered()
+
+    def _show_offered(self) -> None:
+        # A page that never says what is offered hides its chips itself (Research does).
+        for value, button in self.buttons.items() if self._decides else ():
+            empty = bool(self._keeps) and value != self._keeps and self._counts.get(value) == 0
+            button.setVisible(value not in self._not_offered and (not empty or button.isChecked()))
+        one_tab_stop(self.buttons.values())
 
     def set_counts(self, counts: Mapping[str, int]) -> None:
         """How many results each chip holds; a value left out shows no number."""
@@ -249,6 +285,7 @@ class CountChips(QWidget):
             else:
                 button.setText(f"{plain}  {display_number(count)}")
                 button.setAccessibleName(labels.TOOL_PAGE_CHIP_COUNT(name=chip.text, n=count))
+        self._show_offered()
 
     def value(self) -> str:
         return next((value for value, button in self.buttons.items() if button.isChecked()), "")

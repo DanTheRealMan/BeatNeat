@@ -11,8 +11,6 @@ from pathlib import Path
 
 from beatneat.audio.media import is_supported_media_path
 
-_MAX_TRACKS = 100_000
-_MAX_COHORT_SIZE = 10_000
 _MAX_TEXT = 500
 _WHITESPACE = re.compile(r"\s+")
 
@@ -86,10 +84,8 @@ def infer_album_cohorts(
 ) -> tuple[AlbumCohort, ...]:
     """Group inventory snapshots and return proposals without persistence or file mutation."""
 
-    if len(tracks) > _MAX_TRACKS:
-        raise ValueError("Album inference accepts at most 100000 tracks per run.")
-    if minimum_members < 2 or minimum_members > _MAX_COHORT_SIZE:
-        raise ValueError("Minimum cohort size must be between 2 and 10000.")
+    if minimum_members < 2:
+        raise ValueError("Choose at least two tracks.")
     if (
         isinstance(minimum_confidence, bool)
         or not isinstance(minimum_confidence, (int, float))
@@ -108,8 +104,6 @@ def infer_album_cohorts(
     for key, members in grouped.items():
         if len(members) < minimum_members:
             continue
-        if len(members) > _MAX_COHORT_SIZE:
-            raise ValueError("One album cohort exceeds the 10000-track safety bound.")
         ordered = tuple(sorted(members, key=lambda item: _path_key(item.path)))
         cohorts.append(
             AlbumCohort(

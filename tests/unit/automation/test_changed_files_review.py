@@ -7,14 +7,17 @@ from tests.unit.automation.test_changed_files import library as _fixture
 library = _fixture
 
 
+@pytest.mark.parametrize("slow_first", [pytest.param(False, id=pytest.HIDDEN_PARAM), True])
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("successor", [False, True])
 def test_acceptance_pages_survive_a_crash_before_the_run_flusher_catches_up(
-    library, monkeypatch, explicit, successor
+    library, monkeypatch, explicit, successor, slow_first
 ):
+    import time
     from types import SimpleNamespace
 
     from beatneat.application import comparison_reader
+    from beatneat.automation import changed_files
     from beatneat.db import file_comparisons as db
 
     monkeypatch.setattr(db, "PAGE", 2)
@@ -34,20 +37,38 @@ def test_acceptance_pages_survive_a_crash_before_the_run_flusher_catches_up(
     else:
         arguments = dict(accept=check.preview(use_filter="everything")["use_present"])
     saved = []
+    checkpoints = []
 
-    def crash_after_two_pages(document):
+    def crash_at_checkpoint(document):
+        checkpoints.append(document["done"])
         if document["done"] >= 4:
             raise RuntimeError("lost the flusher")
         if document["done"] == 0:
             saved.append(document)
 
     first = SimpleNamespace(run_id="1" * 32) if successor else None
-    with pytest.raises(RuntimeError, match="lost the flusher"):
-        check.run(**arguments, controls=first, save_checkpoint=crash_after_two_pages)
-    assert len(check.results(outcome="accepted")["items"]) == 4
+    # The first file may take a whole second. That flushes one row before
+    # the two-row pages, so the first checkpoint at or past four is five.
+    now = 0.0
+    original = comparison_reader.read_file
+
+    def first_read(path, *args):
+        nonlocal now
+        if slow_first:
+            now = 1.1
+        return original(path, *args)
+
+    with monkeypatch.context() as patch:
+        clock = SimpleNamespace(monotonic=lambda: now, time_ns=time.time_ns)
+        patch.setattr(changed_files, "time", clock)
+        patch.setattr(comparison_reader, "read_file", first_read)
+        with pytest.raises(RuntimeError, match="lost the flusher"):
+            check.run(**arguments, controls=first, save_checkpoint=crash_at_checkpoint)
+    committed = 5 if slow_first else 4
+    assert checkpoints == ([0, 1, 3, 5] if slow_first else [0, 2, 4])
+    assert len(check.results(outcome="accepted")["items"]) == committed
     with pytest.raises(ValueError):
         check.run(**arguments, controls=SimpleNamespace(run_id="2" * 32))
-    original = comparison_reader.read_file
     reads = []
 
     def read(path, *args):
@@ -63,7 +84,7 @@ def test_acceptance_pages_survive_a_crash_before_the_run_flusher_catches_up(
         result = check.run(**arguments, checkpoint=saved[-1])
     assert result["counts"] == {"accepted": 6}
     assert result["processed"] == 6 and result["changed_during"] == 0
-    assert reads == paths[4:]
+    assert reads == paths[committed:]
 
 
 def test_another_check_while_paused_does_not_report_songs_as_removed(library, monkeypatch):

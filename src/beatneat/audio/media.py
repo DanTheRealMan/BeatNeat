@@ -28,6 +28,7 @@ from beatneat.audio.formats import (
     OGG_VORBIS,
     SUPPORTED_MEDIA_EXTENSIONS,
     SUPPORTED_MEDIA_SUFFIXES,
+    WAV,
     WAVPACK,
     WMA,
     MediaFormat,
@@ -52,6 +53,7 @@ __all__ = [
     "is_hidden_or_staging_name",
     "is_library_media_path",
     "is_mp4_container",
+    "is_staging_media_name",
     "is_supported_media_path",
     "media_audio_payload_digest",
     "media_format_for_path",
@@ -86,6 +88,12 @@ def is_supported_media_path(path: str | PathLike[str]) -> bool:
     return Path(path).suffix.casefold() in SUPPORTED_MEDIA_SUFFIXES
 
 
+def is_staging_media_name(name: str) -> bool:
+    """Whether BeatNeat gave this name to its own work copy of a song."""
+
+    return _STAGING_MEDIA_NAME.search(name) is not None
+
+
 def is_hidden_or_staging_name(name: str) -> bool:
     """Whether a file or folder name is never a library track (0.7.29).
 
@@ -97,7 +105,7 @@ def is_hidden_or_staging_name(name: str) -> bool:
     leading dot.
     """
 
-    return name.startswith(".") or _STAGING_MEDIA_NAME.search(name) is not None
+    return name.startswith(".") or is_staging_media_name(name)
 
 
 def is_library_media_path(path: str | PathLike[str]) -> bool:
@@ -157,6 +165,7 @@ _CONTENT_FORMATS: Final[dict[str, MediaFormat]] = {
     "asf": WMA,
     "ape": APE,
     "aiff": AIFF,
+    "wav": WAV,
     "wavpack": WAVPACK,
     "musepack": MUSEPACK,
     "dsf": DSF,

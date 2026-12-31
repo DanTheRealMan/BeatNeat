@@ -26,6 +26,7 @@ from tests.unit.automation.mood_worker_fixture import (
 from beatneat.application import parallel_work
 from beatneat.application.parallel_work import WorkerPool, ordered_map
 from beatneat.automation import mood_batch, tempo_key_batch
+from beatneat.automation.measure_left_out import SongsLeftOut
 from beatneat.automation.mood_batch import (
     MOOD_FREE_BYTES,
     MOOD_MAX_WORKERS,
@@ -786,6 +787,7 @@ def test_tempo_keeps_its_read_lanes_until_its_last_read_ends(
     )
     monkeypatch.setattr(operations, "_roots", lambda _settings, *, continuing: (tmp_path,))
     monkeypatch.setattr(operations, "_query", lambda *_args, **_kwargs: select(1))
+    monkeypatch.setattr(operations, "_left_out", lambda *_args, **_kwargs: SongsLeftOut())
     monkeypatch.setattr(operations, "_other_running", lambda: False)
 
     def progress(done: int, _total: int, _path: str = "") -> None:

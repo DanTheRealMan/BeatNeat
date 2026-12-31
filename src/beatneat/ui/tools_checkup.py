@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.deep_check_facts import DeepCheckFacts
+from beatneat.application.job_progress import duration_text
 from beatneat.application.library_checkup import (
     CHECKUP_TOOLS,
     CheckupRunOverview,
@@ -68,6 +69,7 @@ from beatneat.ui.tools_list import (
     make_badge,
     moment_words,
 )
+from beatneat.ui.window_widgets import set_counted_progress
 from beatneat.ui.words_first_layout import WordsFirstLayout
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
@@ -146,9 +148,7 @@ def _label(text: str, name: str, *, wrap: bool = False) -> QLabel:
 def _took(elapsed_seconds: int) -> str:
     if elapsed_seconds < 60:
         return "<1 s" if elapsed_seconds == 0 else f"{elapsed_seconds} s"
-    if elapsed_seconds < 3600:
-        return f"{elapsed_seconds // 60} min"
-    return f"{elapsed_seconds // 3600} h {elapsed_seconds % 3600 // 60} min"
+    return duration_text(elapsed_seconds)
 
 
 def schedule_clock(schedule: str) -> str:
@@ -255,10 +255,13 @@ class _ToolRow(_FindingRow):
         count, partly = audit.found or left, not audit.found
         again = m.CHECKUP_AGAIN_ONE() if checks else m.TOOLS_HUB_OPEN()
         again_name = m.CHECKUP_AGAIN_NAME if checks else m.TOOLS_HUB_OPEN_TOOL
+        unsolved = (
+            m.BACKUPS_CHECKUP_GONE if self.key == "backup_compare" else m.CHECKUP_FINDS_UNSOLVED
+        )
         what = (
             _finds(self.key, count)
             if not partly
-            else (m.CHECKUP_FINDS_UNREAD if audit.unread else m.CHECKUP_FINDS_UNSOLVED)(n=count)
+            else (m.CHECKUP_FINDS_UNREAD if audit.unread else unsolved)(n=count)
         )
         checked = moment_words(audit.at, now)
         when = m.CHECKUP_OUT_OF_DATE(when=checked) if stale else ago(audit.at, now)
@@ -975,8 +978,9 @@ class LibraryCheckup(QWidget):
         self._job_line.setText(words)
         progress = job.job.progress
         total = progress.total or 0
-        self._job_progress.setRange(0, max(0, total))
-        self._job_progress.setValue(min(progress.done, total) if progress.started else 0)
+        set_counted_progress(
+            self._job_progress, progress.done if progress.started else 0, total, live=job.active
+        )
         running = job.active and progress.started and progress.done < total
         self._job_left.setText(eta_words(progress.eta_seconds(), None) or "" if running else "")
         # The deep check names the stage it is in and how far it is.

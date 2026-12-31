@@ -18,6 +18,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from beatneat.db.data_generations import next_generation
 from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import normalize_path, scope_expressions
+from beatneat.db.left_out_files import LeftOutFiles, left_out_files
 from beatneat.db.models import InventoryRecordModel as Track
 from beatneat.db.repositories import RootRepository
 from beatneat.domain.library import InventoryFilter
@@ -179,6 +180,13 @@ class Scope:
                 )
             ).one()
         return int(count), int(size or 0), int(last or 0)
+
+    def left_out(self, factory: SessionFactory) -> LeftOutFiles:
+        """The files of these folders that no check reads: the last scan did not find them."""
+
+        roots = InventoryFilter(scope_required=bool(self.roots), scope_roots=self.roots)
+        with factory() as session:
+            return left_out_files(session, where=scope_expressions(roots))
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,7 +406,40 @@ def retries(factory: SessionFactory, run: str, page: int) -> dict[int, str]:
     return result
 
 
-def stored(factory: SessionFactory, scope: Scope) -> tuple[int, int, Counter[str]]:
+@dataclass(frozen=True, slots=True)
+class Stored:
+    """The saved records of a scope: how many, their results, when the latest was made, and when
+    the first and the last of the files were checked."""
+
+    whole: int
+    audio: int
+    counts: Counter[str]
+    recorded_at: int
+    checked_at: int
+    checked_since: int = 0
+    # Files that an earlier version left at the result before the one that failed to read them.
+    not_read_again: int = 0
+
+
+def checks(factory: SessionFactory, operation: str) -> list[tuple[str | None, str]]:
+    """The folder and the state of each file check on record, the latest first. A run that used
+    the present files from now on is no check: it read its own files only."""
+
+    with factory() as session:
+        rows = session.execute(
+            text(
+                "SELECT json_extract(arguments_document,'$.folder'), status FROM operation_runs "
+                "WHERE operation=:operation "
+                "AND json_extract(arguments_document,'$.accept') IS NULL "
+                "AND json_extract(arguments_document,'$.selected') IS NULL "
+                "ORDER BY submitted_at DESC, rowid DESC"
+            ),
+            {"operation": operation},
+        )
+        return [(None if folder is None else str(folder), str(status)) for folder, status in rows]
+
+
+def stored(factory: SessionFactory, scope: Scope) -> Stored:
     """Count earlier records, matching the current normalized path even after a rename."""
     query = (
         select(
@@ -407,20 +448,35 @@ def stored(factory: SessionFactory, scope: Scope) -> tuple[int, int, Counter[str
             _SAVED.c.sha256.is_not(None),
             _SAVED.c.audio_sha256.is_not(None),
             _SAVED.c.outcome,
+            func.max(
+                func.coalesce(_SAVED.c.recorded_at_ns, 0), func.coalesce(_SAVED.c.audio_at_ns, 0)
+            ),
+            _SAVED.c.checked_at_ns,
+            _SAVED.c.last_problem.is_not(None),
         )
         .select_from(_SAVED)
         .join(Track, Track.id == _SAVED.c.inventory_record_id)
         .where(*scope.filters(count=True))
     )
-    whole = audio = 0
+    whole = audio = recorded = checked = since = unread = 0
     counts: Counter[str] = Counter()
     with factory() as session:
-        for name, key, hashed, sound, outcome in session.connection().execute(query):
+        rows = session.connection().execute(query)
+        for name, key, hashed, sound, outcome, made, seen, problem in rows:
             if key == path_key(name) or outcome in FINDINGS:
                 counts[outcome] += 1
                 whole += int(hashed)
                 audio += int(sound and not hashed)
-    return whole, audio, counts
+                # Plain comparisons: two calls of max() for each row cost more in a large Library.
+                if made > recorded:
+                    recorded = made
+                if seen > checked:
+                    checked = seen
+                if seen < since or not since:
+                    since = seen
+                if problem and outcome not in FINDINGS:
+                    unread += 1
+    return Stored(whole, audio, counts, recorded, checked, since, unread)
 
 
 def other_checks(factory: SessionFactory, scope: Scope) -> Iterator[File]:

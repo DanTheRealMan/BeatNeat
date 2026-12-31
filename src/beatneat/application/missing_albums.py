@@ -46,11 +46,12 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Protocol
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application.album_index import AlbumEntry, AlbumIndex, read_album_index
 from beatneat.db.engine import SessionFactory
+from beatneat.db.left_out_files import LeftOutFiles, left_out_scope, left_out_sql
 from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel
 from beatneat.domain.artist_names import artist_spelling_key
 from beatneat.domain.missing_albums import (
@@ -273,6 +274,28 @@ def read_artist_library(
                     UnmatchedAlbum(entry.title, keys, entry.tracks, entry.year_min)
                 )
     return library
+
+
+def artist_left_out(factory: SessionFactory, artist: str) -> LeftOutFiles:
+    """0.9.10: the artist's files that the last scan could not reach, or that are no longer there
+    (``db/left_out_files``). An album of the first can be here and still be listed as missing."""
+
+    record, key = InventoryRecordModel, artist_spelling_key(artist)
+    # Who a track's album belongs to, as the Albums view reads it.
+    owner = func.coalesce(func.nullif(record.album_artist, ""), record.artist, "")
+    found = LeftOutFiles()
+    if not key:
+        return found
+    with factory() as session:
+        rule = left_out_sql(session, in_scope=True)
+        for name, *counts in session.execute(
+            select(owner, *rule.counts())
+            .where(rule.every, *left_out_scope(session))
+            .group_by(owner)
+        ):
+            if name and artist_spelling_key(name) == key:
+                found = LeftOutFiles(*(a + int(b) for a, b in zip(found, counts, strict=True)))
+    return found
 
 
 def owned_release_groups(
@@ -617,6 +640,7 @@ def missing_albums_report(
             "albums": len(library.albums),
             "matched_files": library.matched_records,
             "unmatched_files": library.unmatched_records,
+            **artist_left_out(factory, artist).document(),
         },
     }
     if identity.musicbrainz_id is None:
@@ -659,7 +683,9 @@ def missing_albums_report(
             )
         except ProviderHttpError as exc:
             stopped = True
-            if exc.failure_kind != "cancelled" and not cancelled():
+            if exc.failure_kind == "not_sent":
+                reason = str(exc)  # 0.9.10: switched off on the way
+            elif exc.failure_kind != "cancelled" and not cancelled():
                 reason = "MusicBrainz did not answer; Continue tries again."
             break
         except ProviderResponseError:

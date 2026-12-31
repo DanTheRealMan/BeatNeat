@@ -583,9 +583,8 @@ def _mp4_descriptor(tag: int, payload: bytes) -> bytes:
     return bytes([tag, len(payload)]) + payload
 
 
-def _mp4_esds(*, avg_bitrate: int, max_bitrate: int) -> bytes:
-    # AudioSpecificConfig: AAC LC (2), 44.1 kHz (index 4), two channels.
-    specific = _mp4_descriptor(0x05, bytes([0x12, 0x10]))
+def _mp4_esds(*, avg_bitrate: int, max_bitrate: int, config: bytes) -> bytes:
+    specific = _mp4_descriptor(0x05, config)
     decoder = _mp4_descriptor(
         0x04,
         bytes([0x40, 0x15]) + bytes(3) + struct.pack(">II", max_bitrate, avg_bitrate) + specific,
@@ -594,14 +593,14 @@ def _mp4_esds(*, avg_bitrate: int, max_bitrate: int) -> bytes:
     return _mp4_full_box(b"esds", es)
 
 
-def _mp4_audio_entry(*, avg_bitrate: int, max_bitrate: int) -> bytes:
+def _mp4_audio_entry(*, avg_bitrate: int, max_bitrate: int, config: bytes) -> bytes:
     entry = (
         bytes(6)
         + struct.pack(">H", 1)
         + bytes(8)
         + struct.pack(">HHHH", 2, 16, 0, 0)
         + struct.pack(">I", 44_100 << 16)
-        + _mp4_esds(avg_bitrate=avg_bitrate, max_bitrate=max_bitrate)
+        + _mp4_esds(avg_bitrate=avg_bitrate, max_bitrate=max_bitrate, config=config)
     )
     return _mp4_box(b"mp4a", entry)
 
@@ -631,6 +630,7 @@ def mp4_aac_bytes(
     media_header_duration: int | None = None,
     padding: int = 0,
     title: str | None = None,
+    config: bytes = b"\x12\x10",
 ) -> bytes:
     """An M4A whose AAC track holds samples averaging ``kbps``.
 
@@ -638,7 +638,9 @@ def mp4_aac_bytes(
     downloaders write it). ``fragmented`` keeps the moov sample tables empty and stores the
     samples in ``fragments`` moof/mdat pairs. ``media_header_duration`` overrides the mdhd
     duration in 44.1 kHz ticks (0: unknown). ``padding`` adds a ``free`` box of that many
-    bytes inside moov, as embedded artwork would. ``title`` adds an ilst title.
+    bytes inside moov, as embedded artwork would. ``title`` adds an ilst title. ``config`` is the
+    AudioSpecificConfig (default: AAC LC, 44.1 kHz, two channels); the sample entry always says
+    two channels, as FFmpeg before 7 and iTunes write it.
     """
 
     sizes = mp4_aac_sample_sizes(seconds=seconds, kbps=kbps)
@@ -671,7 +673,9 @@ def mp4_aac_bytes(
     stsd = _mp4_full_box(
         b"stsd",
         struct.pack(">I", 1)
-        + _mp4_audio_entry(avg_bitrate=declared, max_bitrate=max(declared, kbps * 1000)),
+        + _mp4_audio_entry(
+            avg_bitrate=declared, max_bitrate=max(declared, kbps * 1000), config=config
+        ),
     )
     if fragmented:
         tables = (

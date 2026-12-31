@@ -34,8 +34,8 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -53,9 +53,11 @@ from beatneat.application.home_overview import plural
 from beatneat.application.metadata_mutation import MetadataMutationError, capture_source_identity
 from beatneat.application.mutation_plan import SourceIdentity
 from beatneat.application.review_rows import (
+    respelled_artist,
     review_item_can_approve_in_bulk,
     review_item_has_date_change,
 )
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.application.saved_cover_marks import (
     record_pending,
 )
@@ -72,21 +74,30 @@ from beatneat.db.review_repository import (
     ReviewDecisionTarget,
     ReviewDecisionValues,
 )
-from beatneat.domain.identification import CandidateRecord
+from beatneat.domain.identification import CandidateRecord, ReviewQueueItem
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.plugin_provider import is_plugin_provider
 from beatneat.domain.review_dates import default_review_date_choice, review_date_confirmation
 from beatneat.messages import viewing_draft
 from beatneat.providers.artwork import ArtworkImageBytes
+from beatneat.ui import messages_review as choices
+from beatneat.ui import messages_review as decisions
+from beatneat.ui import messages_review as run_words
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_availability import server_read_only_reason
 from beatneat.ui.approval_cover_saves import SAVING as COVER_SAVING
 from beatneat.ui.background_workers import FilePreflightWorker, ScanCancellationToken
 from beatneat.ui.desktop_writer import WriteRefused, lease_refusal, review_status_words
+from beatneat.ui.messages_pages import LIBRARY_EDIT_SELECTION
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.notices import show_notice
 from beatneat.ui.review_progress import STEP_APPROVING, STEP_COVER_ALBUM
-from beatneat.ui.review_records import ArtworkSelectionSnapshot, QueuedReviewApproval
+from beatneat.ui.review_records import (
+    ArtworkSelectionSnapshot,
+    QueuedReviewApproval,
+    ReviewQueueContinuation,
+)
 from beatneat.ui.review_removals import proposal_clears
 from beatneat.ui.table_widgets import selected_rows as selected_table_rows
 from beatneat.ui.window_jobs import (
@@ -101,9 +112,11 @@ from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
+    from beatneat.ui.review_selection_controller import ReviewClick
 
 
 _APPROVAL_UNNECESSARY = "No metadata or artwork changes · approval is unnecessary"
+_SERVER_APPROVE_AS_IS = "Choose Approve as is to mark this track up to date without writing."
 
 
 # Several tracks approved as they are go one track at a
@@ -127,6 +140,52 @@ def _tracks(count: int) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class _CombinedApply:
+    """The full click and the subset shown while its approval is being recorded."""
+
+    click: ReviewClick
+    pending: ReviewClick
+    continuation: ReviewQueueContinuation | None
+    selection_requests: int
+
+    @property
+    def mixed(self) -> bool:
+        return self.click.rows != self.pending.rows
+
+    def still_eligible(self, window: MainWindow) -> bool:
+        """Narrowing to one row must not grant a single-song exception to a group."""
+        selection = window.review_selection_controller
+        if selection.selection_click() != self.pending:
+            return False
+        if not self.mixed:
+            return True
+        if selection.selection_requests != self.selection_requests:
+            return False
+        paths = tuple(Path(path) for _, path, _ in self.click.rows)
+        rows = window.review_queue_controller.review_items_at(paths)
+        return len(rows) == len(self.click.rows) and all(map(self._eligible, rows.values()))
+
+    def _eligible(self, item: ReviewQueueItem) -> bool:
+        identity = (item.inventory_record_id, item.path, item.top_candidate_id)
+        expected = ReviewState.REQUIRED if identity in self.pending.rows else ReviewState.APPROVED
+        return (
+            identity in self.click.rows
+            and item.decision_state == expected.value
+            and not item.damaged_source
+            and not approval_warnings(item)
+        )
+
+    def require_current_group(self, decisions: IdentificationReviewRepository) -> None:
+        """On the worker, before a reduced group could receive individual consent."""
+        ids = tuple(row[0] for row in self.click.rows)
+        for start in range(0, len(ids), 256):
+            batch = ids[start : start + 256]
+            rows = decisions.list_queue_for_inventory(batch)
+            if len(rows) != len(batch) or not all(map(self._eligible, rows)):
+                raise ValueError("The proposals changed. Refresh Review and check the songs again.")
+
+
+@dataclass(frozen=True, slots=True)
 class _AsIsOutcome:
     """What approving several tracks as they are did: the tracks confirmed, the ones left out
     (each with why), and whether a Cancel ended it before the last track."""
@@ -144,6 +203,12 @@ class _ApproveAllPreview:
     damaged_count: int
     policy_count: int
     date_change_count: int
+    # 0.9.10: candidate id -> the artist as Review shows it, and one example of an artist in
+    # another spelling than research's, with its songs.
+    shown_artists: dict[str, str] = field(default_factory=dict)
+    respelled: tuple[str, int] | None = None
+    warnings: tuple[str, ...] = ()
+    own_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +239,28 @@ class _ApprovalRecorded:
     as_is: _AsIsOutcome | None = None
     letters: dict[str, Any] | None = None
     changed_song: str = ""
+    # 0.9.10: not approved because the artist changed since it was shown (each with why), and
+    # their rows as Review shows them now.
+    left_out: tuple[tuple[Path, str], ...] = ()
+    left_out_rows: tuple[ReviewQueueItem, ...] = ()
+
+
+def _left_out_status(left_out: Sequence[tuple[Path, str]]) -> tuple[str, str]:
+    """The status line's part for the tracks left out, and its tooltip (each one with why)."""
+
+    if not left_out:
+        return "", ""
+    names = [path.name for path, _reason in left_out[:2]]
+    more = len(left_out) - len(names)
+    details = "\n".join(f"{path.name}: {reason}" for path, reason in left_out[:50])
+    if len(left_out) > 50:
+        details += f"\n…and {len(left_out) - 50:,} more"
+    return (
+        f"left out {_tracks(len(left_out))} ({', '.join(names)}"
+        + (f" and {more:,} more" if more else "")
+        + f"): {left_out[0][1]}",
+        details,
+    )
 
 
 def _several_as_is_status(
@@ -190,14 +277,9 @@ def _several_as_is_status(
         )
     else:
         parts.append("None approved as they are")
-    if outcome.left_out:
-        names = [path.name for path, _reason in outcome.left_out[:2]]
-        more = len(outcome.left_out) - len(names)
-        parts.append(
-            f"left out {_tracks(len(outcome.left_out))} ({', '.join(names)}"
-            + (f" and {more:,} more" if more else "")
-            + f"): {outcome.left_out[0][1]}"
-        )
+    left_out, details = _left_out_status(outcome.left_out)
+    if left_out:
+        parts.append(left_out)
     if outcome.cancelled:
         left = total - len(outcome.confirmed) - len(outcome.left_out)
         parts.append(f"cancelled · {_tracks(left)} not approved")
@@ -205,9 +287,6 @@ def _several_as_is_status(
         parts.append(
             f"{_tracks(skipped_damaged)} skipped (damaged sources are approved one at a time)"
         )
-    details = "\n".join(f"{path.name}: {reason}" for path, reason in outcome.left_out[:50])
-    if len(outcome.left_out) > 50:
-        details += f"\n…and {len(outcome.left_out) - 50:,} more"
     return " · ".join(parts), details
 
 
@@ -232,6 +311,7 @@ class ReviewApprovalsController(JobController):
         )
         self._approval_paths: frozenset[Path] = frozenset()
         self._approval_finish: Callable[[_ApprovalRecorded], None] | None = None
+        self._approval_failed: Callable[[], None] | None = None
         # Several tracks approved as they are run one track
         # at a time with the shared count, Pause, Continue and Cancel; the approval job's own
         # words and controls come back when that run ends.
@@ -349,6 +429,20 @@ class ReviewApprovalsController(JobController):
         choices = []
         for target in targets:
             row = rows.get(target.path)
+            # The server's exact batch protocol can only record approvals for Apply.
+            # A confirmed keep closes the proposal instead and needs its own action.
+            if (
+                row is not None
+                and row.decision_state == ReviewState.REQUIRED.value
+                and (len(targets) > 1 or row.review_state == ReviewState.NOT_READY.value)
+                and not any(window.review_queue_controller.review_item_flags(row))
+            ):
+                raise ValueError(
+                    _SERVER_APPROVE_AS_IS
+                    if len(targets) == 1
+                    else "Select the unchanged tracks separately and choose Approve as is. "
+                    "Then apply the remaining tracks."
+                )
             if row is None or row.review_state not in {
                 ReviewState.REQUIRED.value,
                 ReviewState.APPROVED.value,
@@ -356,7 +450,7 @@ class ReviewApprovalsController(JobController):
                 raise ValueError("Select pending or approved proposals that are shown in Review.")
             pending = row.review_state == ReviewState.REQUIRED.value
             options: dict[str, Any] = {}
-            if len(targets) == 1 and pending:
+            if len(targets) == 1:
                 candidate = next(
                     (
                         item
@@ -368,12 +462,18 @@ class ReviewApprovalsController(JobController):
                 if candidate is None:
                     raise ValueError("Choose the current proposal before approving and applying.")
                 fields = window.review_fields_controller
-                keep_selection = fields.all_proposed_changes_are_explicitly_kept(row, candidate)
-                if not self._single_approval_needed(
-                    include_selected_artwork=False, keep_selection=keep_selection
+                if not pending and fields.effective_metadata_differs_from_latest_approval(
+                    row, candidate
                 ):
-                    raise ValueError(_APPROVAL_UNNECESSARY)
-                options = self._server_approval_options(candidate)
+                    raise ValueError("Approve the changed fields before applying on the server.")
+                if pending:
+                    if fields.all_proposed_changes_are_explicitly_kept(row, candidate):
+                        raise ValueError(_SERVER_APPROVE_AS_IS)
+                    if not self._single_approval_needed(
+                        include_selected_artwork=False, keep_selection=False
+                    ):
+                        raise ValueError(_APPROVAL_UNNECESSARY)
+                    options = self._server_approval_options(candidate)
             choices.append(
                 ApprovalBatchTrack(
                     path=target.path,
@@ -399,8 +499,8 @@ class ReviewApprovalsController(JobController):
     ) -> str | None:
         window = self._window
         page = window.review_page
-        if not 1 <= count <= 256:
-            return "Select between one and 256 proposals to approve and apply."
+        if count < 1:
+            return run_words.RUN_SELECT()
         if window._safe_mode:
             return "Media writes are disabled in Safe Mode."
         if not for_queue and (self.busy() or window.review_apply_controller.busy()):
@@ -502,7 +602,7 @@ class ReviewApprovalsController(JobController):
             ]
             unknown = len(proposals) - plugins - len(eligible)
             decode_held = held_keys(sessions, settings)
-            targets = []
+            approving = []
             damaged = policy_held = date_changes = 0
             for item in eligible:
                 path = Path(item.path)
@@ -514,11 +614,21 @@ class ReviewApprovalsController(JobController):
                 policy_held += int(holds_date)
                 if not holds_damage and not holds_date:
                     date_changes += int(review_item_has_date_change(item))
-                    targets.append(
-                        ReviewDecisionTarget(path=path, candidate_id=item.top_candidate_id)
-                    )
+                    approving.append(item)
             preview = _ApproveAllPreview(
-                tuple(targets), plugins, unknown, damaged, policy_held, date_changes
+                tuple(
+                    ReviewDecisionTarget(path=Path(item.path), candidate_id=item.top_candidate_id)
+                    for item in approving
+                ),
+                plugins,
+                unknown,
+                damaged,
+                policy_held,
+                date_changes,
+                {item.top_candidate_id: item.proposed_artist for item in approving},
+                respelled_artist(approving),
+                tuple(reasons[0] for item in queue if (reasons := approval_warnings(item))),
+                sum(bool(item.own_edits) for item in approving),
             )
             return _ApprovalRecorded(None, None, bulk_preview=preview)
 
@@ -534,6 +644,10 @@ class ReviewApprovalsController(JobController):
         preview = result.bulk_preview
         if preview is None:
             return
+        if preview.warnings:
+            self._window.review_queue_controller.report_warnings(
+                len(preview.warnings), preview.warnings[0]
+            )
         unrecognized_note = (
             words.QUEUE_ALL_UNKNOWN(n=preview.unknown_count) if preview.unknown_count else ""
         )
@@ -571,11 +685,14 @@ class ReviewApprovalsController(JobController):
             return
         if self._refused("Nothing approved", "approve", ask=True):
             return
-        answer = QMessageBox.question(
+        example = preview.respelled
+        answer = show_notice(
+            "question",
             self._window,
             words.QUEUE_ALL_TITLE(),
             words.QUEUE_ALL_QUESTION(n=len(preview.targets))
             + "\n\n"
+            + (words.QUEUE_ALL_ARTIST(artist=example[0], n=example[1]) + "\n\n" if example else "")
             + (f"{date_note}\n\n" if preview.date_change_count else "")
             + (f"{unrecognized_note}.\n\n" if preview.unknown_count else "")
             + (
@@ -583,6 +700,7 @@ class ReviewApprovalsController(JobController):
                 if preview.damaged_count
                 else ""
             )
+            + (choices.OWN_EDIT_COUNT(n=preview.own_count) + "\n\n" if preview.own_count else "")
             + words.QUEUE_ALL_NO_WRITE(),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -599,11 +717,14 @@ class ReviewApprovalsController(JobController):
 
         def record() -> _ApprovalRecorded | WriteRefused:
             approved = 0
+            left_out: list[tuple[Path, str]] = []
             try:
                 for start in range(0, len(preview.targets), 500):
                     with sessions.begin() as session:
                         approved += IdentificationReviewRepository(session).approve_candidates(
-                            preview.targets[start : start + 500]
+                            preview.targets[start : start + 500],
+                            shown_artists=preview.shown_artists,
+                            left_out=left_out,
                         )
             except ValueError as error:
                 return _ApprovalRecorded(
@@ -614,17 +735,20 @@ class ReviewApprovalsController(JobController):
                 if refusal is None:
                     raise
                 return WriteRefused(str(refusal), approved, len(preview.targets))
-            return _ApprovalRecorded(None, None, bulk_approved=approved)
+            return _ApprovalRecorded(None, None, bulk_approved=approved, left_out=tuple(left_out))
 
         def finish(recorded: _ApprovalRecorded) -> None:
             approved = recorded.bulk_approved
             if approved is None:
                 return
             if recorded.inline_error is None:
+                left_out, details = _left_out_status(recorded.left_out)
                 self._window.status_label.setText(
                     f"Approved {plural(approved, 'proposal')} · no MP3 files were changed"
                     + skipped_note
+                    + (f" · {left_out}" if left_out else "")
                 )
+                self._window.status_label.setToolTip(details)
             else:
                 self._window.status_label.setText(
                     f"Approved {approved:,}; remaining proposals changed and were left pending"
@@ -647,7 +771,7 @@ class ReviewApprovalsController(JobController):
     def approve_selected_candidate(self) -> None:
         """Record user confirmation without applying the proposed metadata."""
 
-        if self._window.review_queue_controller.review_refresh_holds():
+        if self._window.review_selection_controller.decision_held():
             return
         if self._window.review_page.review_inline_values.target is not None:
             self._approve_inline_values()
@@ -658,8 +782,13 @@ class ReviewApprovalsController(JobController):
         self,
         *,
         refresh_models: bool,
-        then: Callable[[], None] | None = None,
-        queued_recorded: Callable[[tuple[QueuedReviewApproval, ...]], None] | None = None,
+        then: _CombinedApply | None = None,
+        queued_failed: Callable[[], None] | None = None,
+        queued_recorded: Callable[
+            [tuple[QueuedReviewApproval, ...], tuple[tuple[Path, str], ...], tuple[Path, ...]],
+            None,
+        ]
+        | None = None,
     ) -> bool:
         """Persist the selected decision, optionally deferring the expensive queue rebuild.
 
@@ -670,8 +799,8 @@ class ReviewApprovalsController(JobController):
 
         0.8.20: the reads and writes run in ``approval_job`` in the desktop application; False
         when nothing was started (refused, or another Review job runs), True when the approval
-        was recorded (tests, embedders) or is being recorded. ``then`` runs once it has been
-        recorded and shown (Approve & Apply continues there).
+        was recorded (tests, embedders) or is being recorded. ``then`` keeps the exact scope
+        for Approve & Apply until the decision has been recorded and shown.
         """
 
         page = self._window.review_page
@@ -709,12 +838,24 @@ class ReviewApprovalsController(JobController):
         # a single track remains (each file's top proposal, never the inspector's values).
         single = len(targets) == 1
         skipped_damaged = 0
+        shown_artists: dict[str, str] = {}
+        as_is_targets: tuple[ReviewDecisionTarget, ...] = ()
         if not single:
             # 0.7.40: a multi-row approval never approves a damaged source.
             # 0.8.36: the targets' own rows (every row's Path was made: seconds at 200,000).
             rows = self._window.review_queue_controller.review_items_at(
                 tuple(target.path for target in targets)
             )
+            warnings = [reasons[0] for row in rows.values() if (reasons := approval_warnings(row))]
+            if warnings:
+                self._window.review_queue_controller.report_warnings(len(warnings), warnings[0])
+                targets = tuple(
+                    target
+                    for target in targets
+                    if target.path in rows and not approval_warnings(rows[target.path])
+                )
+                if not targets:
+                    return False
             kept = tuple(
                 target
                 for target in targets
@@ -728,19 +869,25 @@ class ReviewApprovalsController(JobController):
                 )
                 return False
             targets = kept
+            shown_artists = {row.top_candidate_id: row.proposed_artist for row in rows.values()}
             # Several waiting tracks whose proposals change
             # nothing are confirmed as they are in one go. Before, Approve recorded approvals
             # with nothing to write, and the rows stayed in Review.
             flags = self._window.review_queue_controller.review_item_flags
-            if all(
-                (item := rows.get(target.path)) is not None
-                and item.review_state == ReviewState.REQUIRED.value
-                and not any(flags(item))
+            matching = tuple(
+                target
                 for target in targets
-            ):
+                if (item := rows.get(target.path)) is not None
+                and item.decision_state == ReviewState.REQUIRED.value
+                and not any(flags(item))
+            )
+            if len(matching) == len(targets):
                 return self._approve_several_as_is(
-                    targets, via_server=via_server, skipped_damaged=skipped_damaged
+                    targets, via_server=via_server, skipped_damaged=skipped_damaged, then=then
                 )
+            if then is not None or queued_recorded is not None:
+                # A changed sibling is not permission to write to a matching file.
+                as_is_targets = matching
         include_selected_artwork = bool(
             single
             and self._window.review_selection.artwork_candidate is not None
@@ -778,7 +925,7 @@ class ReviewApprovalsController(JobController):
             # 0.8.65: nothing is proposed, or every change is kept back. Before, Approve was
             # disabled (or recorded an approval with nothing to write) and the row stayed in
             # Review; now the file is confirmed as it is and leaves Review.
-            return self._approve_as_is(targets[0], via_server=via_server)
+            return self._approve_as_is(targets[0], via_server=via_server, then=then)
         if single and not self._single_approval_needed(
             include_selected_artwork=include_selected_artwork, keep_selection=keep_selection
         ):
@@ -800,9 +947,11 @@ class ReviewApprovalsController(JobController):
         # 0.8.65: whether the chosen cover was saved with the approval (None: none chosen), and
         # an approval that keeps the current cover withdraws one an earlier approval saved.
         cover_saved: bool | None = None
+        not_approved: tuple[tuple[Path, str], ...] = ()
         keeps_current_cover = bool(single and page.keep_current_artwork_checkbox.isChecked())
         cover_store = self._window.artwork_apply_controller.saved_cover_store()
         values_by_candidate: dict[str, ReviewDecisionValues] | None = None
+        released = frozenset[str]()
         if single:
             if selected_item is None or selected_candidate is None:
                 self.refresh_stale_review_action()
@@ -854,10 +1003,16 @@ class ReviewApprovalsController(JobController):
                     ),
                 )
             }
+            chosen = values_by_candidate[selected_candidate.id]
+            released = (
+                frozenset(dict(selected_item.own_edits))
+                - chosen.keep_current_text_fields
+                - chosen.keep_current_release_fields
+            )
         # 0.8.36: the targets' rows from the queue index (the target set was rebuilt and a
         # Path made for every row of the queue: 6.2 s for one proposal at 200,000 rows).
         state_by_path = {
-            path: item.review_state
+            path: item.decision_state
             for path, item in self._window.review_queue_controller.review_items_at(
                 tuple(target.path for target in targets)
             ).items()
@@ -875,6 +1030,53 @@ class ReviewApprovalsController(JobController):
         if len(pending_targets) + len(approved_targets) != len(targets):
             self.refresh_stale_review_action()
             return False
+
+        # Queuing must not turn an existing approval into a fresh decision. Bind it
+        # before a prior approval or the source reads can delay this worker.
+        queued_ids: dict[str, str] = {}
+        queued_group = None
+        if queued_recorded is not None and approved_targets:
+            with self._window._session_factory() as session:
+                repository = IdentificationReviewRepository(session)
+                for start in range(0, len(approved_targets), 256):
+                    current = repository.get_approved_decisions(
+                        approved_targets[start : start + 256]
+                    )
+                    queued_ids.update((key, item.id) for key, item in current.items())
+            if len(queued_ids) != len(approved_targets):
+                self.refresh_stale_review_action()
+                return False
+        if queued_recorded is not None and not single:
+            selection = self._window.review_selection_controller
+            click = selection.selection_click()
+            if click is None or len(click.rows) != len(targets):
+                self.refresh_stale_review_action()
+                return False
+            waiting = {str(item.path) for item in pending_targets}
+            pending = replace(click, rows=frozenset(r for r in click.rows if r[1] in waiting))
+            queued_group = _CombinedApply(click, pending, None, selection.selection_requests)
+        as_is_paths = tuple(target.path for target in as_is_targets)
+        unchanged = set(as_is_paths)
+        if unchanged:
+            pending_targets = tuple(t for t in pending_targets if t.path not in unchanged)
+        settings = self._window._user_settings
+        roots = tuple(self._window._review_root_paths)
+
+        def require_queued_decisions(
+            repository: IdentificationReviewRepository, group: tuple[ReviewDecisionTarget, ...]
+        ) -> None:
+            if not queued_ids:
+                return
+            for start in range(0, len(group), 256):
+                chunk = group[start : start + 256]
+                current = repository.get_approved_decisions(chunk)
+                if len(current) != len(chunk) or any(
+                    item.id != queued_ids.get(key) for key, item in current.items()
+                ):
+                    raise ValueError(
+                        "The approval changed. Refresh Review and check the songs again."
+                    )
+
         lock_artist = page.lock_artist_field_checkbox.isChecked()
         lock_album = page.lock_album_field_checkbox.isChecked()
         converge = (
@@ -1033,15 +1235,47 @@ class ReviewApprovalsController(JobController):
                     candidate.id: replace(decision, artist=artist or decision.artist, album=album)
                 }
             saved = 0
+            left_out: list[tuple[Path, str]] = []
             captured_list: list[QueuedReviewApproval] = []
             try:
+                if as_is_targets:
+                    # A mixed group may have nothing to write for some pending songs.
+                    # Confirm those as-is only; a changed song stops the whole handoff.
+                    with self._window._session_factory.begin() as session:
+                        decisions = IdentificationReviewRepository(session)
+                        require_queued_decisions(decisions, approved_targets)
+                        if (group := queued_group or then) is not None:
+                            group.require_current_group(decisions)
+                        for target in as_is_targets:
+                            approve_as_is_if_nothing_changes(
+                                session,
+                                path=target.path,
+                                candidate_id=target.candidate_id,
+                                settings=settings,
+                                available_roots=roots,
+                            )
+                    saved += len(as_is_targets)
                 for start in range(0, len(pending_targets), 500):
                     batch = pending_targets[start : start + 500]
                     with self._window._session_factory.begin() as session:
                         decisions = IdentificationReviewRepository(session)
-                        if single:
+                        if not start and queued_group is not None and not as_is_targets:
+                            require_queued_decisions(decisions, approved_targets)
+                            queued_group.require_current_group(decisions)
+                        if single and then is not None and then.mixed:
+                            then.require_current_group(decisions)
+                        elif single:
                             decisions.accept_recording(batch[0].path)
-                        decisions.approve_candidates(batch, values_by_candidate=values)
+                        decisions.approve_candidates(
+                            batch,
+                            values_by_candidate=values,
+                            released=released,
+                            shown_artists=shown_artists,
+                            left_out=left_out,
+                        )
+                        if left_out:
+                            skipped = {path for path, _why in left_out}
+                            batch = tuple(target for target in batch if target.path not in skipped)
                         captured_list.extend(queued_witnesses(session, decisions, batch, sources))
                         save_cover(session)
                     saved += len(batch)
@@ -1049,14 +1283,33 @@ class ReviewApprovalsController(JobController):
                     renewed = approved_targets[start : start + 500]
                     with self._window._session_factory.begin() as session:
                         decisions = IdentificationReviewRepository(session)
-                        if single:
+                        require_queued_decisions(decisions, renewed)
+                        if (
+                            not start
+                            and queued_group is not None
+                            and not pending_targets
+                            and not as_is_targets
+                        ):
+                            queued_group.require_current_group(decisions)
+                        if single and then is not None and then.mixed:
+                            then.require_current_group(decisions)
+                        elif single:
                             decisions.accept_recording(renewed[0].path)
                         decisions.renew_approved_candidates(
-                            renewed, values_by_candidate=values, replace_choices=True
+                            renewed,
+                            values_by_candidate=values,
+                            replace_choices=queued_recorded is None or single,
+                            reuse_unused=queued_recorded is not None,
                         )
                         captured_list.extend(queued_witnesses(session, decisions, renewed, sources))
                         save_cover(session)
                     saved += len(renewed)
+                left_out_rows: list[ReviewQueueItem] = []
+                if left_out and not refresh_models:
+                    with self._window._session_factory() as session:
+                        rows = IdentificationReviewRepository(session)
+                        found = (rows.get_queue_item(path) for path, _why in left_out)
+                        left_out_rows.extend(row for row in found if row is not None)
             except Exception as exc:
                 refusal = lease_refusal(exc)
                 if refusal is None:
@@ -1074,11 +1327,24 @@ class ReviewApprovalsController(JobController):
                 picture=picture,
                 cover_saved=None if artwork_snapshot is None or pending else picture is not None,
                 cover_pending=pending,
+                left_out=tuple(left_out),
+                left_out_rows=tuple(left_out_rows),
             )
 
+        window = self._window
+        queue = window.review_queue_controller
+        selection = window.review_selection_controller
+        approving = selection.selection_click() if then is not None else None
+        continuation = (
+            queue.make_review_continuation()
+            if refresh_models and window._review_state_filter == "decide"
+            else None
+        )
+
         def finish(recorded: _ApprovalRecorded) -> None:
-            nonlocal shared_artwork_count, artwork_snapshot, cover_saved
+            nonlocal shared_artwork_count, artwork_snapshot, cover_saved, not_approved
             cover_saved = recorded.cover_saved
+            not_approved = recorded.left_out
             if recorded.cover_pending and artwork_snapshot is not None:
                 # 0.8.65 review: the picture is downloaded and saved from here on; the row is
                 # read again once it is saved.
@@ -1104,18 +1370,54 @@ class ReviewApprovalsController(JobController):
                         cohort=recorded.cohort,
                     )
                 )
+            shown = targets
+            if as_is_paths:
+                if then is not None:
+                    self._refresh_as_is(
+                        as_is_paths,
+                        then,
+                        other_pending=tuple(target.path for target in pending_targets),
+                        left_out=not_approved,
+                    )
+                    return
+                shown = tuple(target for target in targets if target.path not in unchanged)
+                window.inventory_model.reload()
+                queue.reload_review_queue(changed_paths=as_is_paths, follow_saved_covers=False)
+            if not_approved and not refresh_models:
+                # 0.9.10: a track that was left out stays as it is, with its new spelling.
+                skipped = {path for path, _why in not_approved}
+                shown = tuple(target for target in shown if target.path not in skipped)
+                fresh = {row.path: row for row in recorded.left_out_rows}
+                self._window.review_queue_controller.replace_loaded_rows(
+                    tuple(skipped), lambda item: fresh.get(item.path, item)
+                )
+            # An approval can finish after the reviewer has moved on. Update the rows,
+            # but never reselect the old song or clear another song's inspector.
+            moved = then is not None and (
+                approving is None
+                or approving != selection.selection_click()
+                or (then.mixed and selection.selection_requests != then.selection_requests)
+            )
             self._show_recorded_approval(
-                targets,
+                shown,
+                approving=approving,
                 refresh_models=refresh_models,
                 keep_selection=keep_selection,
-                show_decision=show_decision if queued_recorded is None else lambda: None,
+                show_decision=show_decision
+                if queued_recorded is None and not moved
+                else lambda: None,
                 decision_status=decision_status,
                 saved_cover=bool(cover_saved),
             )
             if queued_recorded is not None:
-                queued_recorded(recorded.queued)
+                queued_recorded(recorded.queued, not_approved, as_is_paths)
             if then is not None:
-                then()
+                if moved:
+                    self._stop_combined_apply()
+                    return
+                self._apply_approved_selection(
+                    then.click, then.continuation, not_approved, mixed=then.mixed
+                )
 
         def decision_status() -> str:
             if (
@@ -1150,18 +1452,30 @@ class ReviewApprovalsController(JobController):
                     else "Approved with selected artwork · cover saved; ready to Apply; "
                     "current file unchanged"
                     if include_selected_artwork
-                    else "Approved · ready to Apply; current tags unchanged"
+                    else decisions.APPROVED_PENDING()
                 )
                 if single
-                else f"Approved {plural(len(targets), 'proposal')} · current tags unchanged"
+                else (
+                    decisions.APPROVED_SEVERAL(n=len(targets) - len(not_approved))
+                    if len(targets) > len(not_approved)
+                    else "Approved 0 proposals · current tags unchanged"
+                )
                 + (
                     f" · {plural(skipped_damaged, 'damaged source')} skipped for manual review"
                     if skipped_damaged
                     else ""
                 )
+                + (f" · {_left_out_status(not_approved)[0]}" if not_approved else "")
             )
 
         def show_decision() -> None:
+            if continuation is not None and window._review_state_filter == "decide":
+                # A fresh proposal owns the inspector now. Do not mark its fields approved
+                # or restore the previous song's artwork on it.
+                if not page.review_table.selectionModel().hasSelection():
+                    queue.continue_after_decision(continuation)
+                page.review_action_status.setText(decision_status())
+                return
             if single:
                 self._window.review_queue_controller.select_review_path(targets[0].path)
                 # 0.8.33: once the selected row is shown (the desktop application reads it off
@@ -1195,12 +1509,15 @@ class ReviewApprovalsController(JobController):
                     ),
                 )
 
-        if queued_recorded is not None and self.busy():
-            self._queued_records.append(
-                lambda: self._run_approval(targets, record, finish, force_worker=via_server)
+        def start_recording() -> bool:
+            return self._run_approval(
+                targets, record, finish, force_worker=via_server, on_failure=queued_failed
             )
+
+        if queued_recorded is not None and self.busy():
+            self._queued_records.append(start_recording)
             return True
-        return self._run_approval(targets, record, finish, force_worker=via_server)
+        return start_recording()
 
     def _all_as_is(self, targets: tuple[ReviewDecisionTarget, ...]) -> bool:
         """Whether every selected track (damaged sources aside, which are skipped) waits in
@@ -1217,7 +1534,7 @@ class ReviewApprovalsController(JobController):
         ]
         return bool(kept) and all(
             (item := rows.get(target.path)) is not None
-            and item.review_state == ReviewState.REQUIRED.value
+            and item.decision_state == ReviewState.REQUIRED.value
             and not any(flags(item))
             for target in kept
         )
@@ -1226,16 +1543,65 @@ class ReviewApprovalsController(JobController):
         while self._queued_records and not self.busy():
             self._queued_records.popleft()()
 
-    def _approve_as_is(self, target: ReviewDecisionTarget, *, via_server: bool) -> bool:
+    def _refresh_as_is(
+        self,
+        confirmed: tuple[Path, ...],
+        then: _CombinedApply | None,
+        *,
+        complete: bool = True,
+        other_pending: tuple[Path, ...] = (),
+        left_out: tuple[tuple[Path, str], ...] = (),
+    ) -> None:
+        """An as-is decision leaves Review. It never gives Apply permission to write."""
+        window = self._window
+        queue = window.review_queue_controller
+        window.inventory_model.reload()
+        if then is None or (not then.mixed and not other_pending):
+            queue.reload_review_queue_and_continue(confirmed)
+            return
+        refreshed = confirmed + other_pending
+        if (
+            not complete
+            or {str(path) for path in refreshed} != {row[1] for row in then.pending.rows}
+            or window.review_selection_controller.selection_requests != then.selection_requests
+            or not then.still_eligible(window)
+        ):
+            queue.reload_review_queue(changed_paths=refreshed, follow_saved_covers=False)
+            return
+        # Only the original rows with changes to write remain. The queue drops
+        # this callback if the user moves on during its refresh.
+        unchanged = {str(path) for path in confirmed}
+        approved = replace(
+            then.click, rows=frozenset(r for r in then.click.rows if r[1] not in unchanged)
+        )
+
+        def resume() -> None:
+            if window.review_selection_controller.selection_requests != then.selection_requests:
+                window.review_selection_controller.clear_review_selection()
+                self._stop_combined_apply()
+                return
+            self._apply_approved_selection(approved, then.continuation, left_out, mixed=True)
+
+        queue.reload_review_queue(
+            changed_paths=refreshed,
+            follow_saved_covers=False,
+            defer_selection_render=True,
+            restore_selection=False,
+            then=resume,
+        )
+
+    def _approve_as_is(
+        self, target: ReviewDecisionTarget, *, via_server: bool, then: _CombinedApply | None
+    ) -> bool:
         """0.8.65: **Approve as is**. The proposal changes nothing, so the file is confirmed as
         it is (``application/approve_as_is``): History gets an approval equal to its tags, the
         row leaves Review as Up to date and research leaves the track alone until the file
-        changes. Nothing is written, so an Approve and apply now ends here too. 0.8.65
+        changes. Nothing is written for this row. 0.8.65
         verification: with the automation server holding writing, it records it
         (``review.approve_as_is``)."""
 
         queue = self._window.review_queue_controller
-        if self._window._pending_review_continuation is None:
+        if (then is None or not then.mixed) and self._window._pending_review_continuation is None:
             # The row leaves Review: the selection goes on to the next one, as after an Apply.
             queue.capture_review_continuation(replace_existing=True)
 
@@ -1252,6 +1618,8 @@ class ReviewApprovalsController(JobController):
                     )
                 else:
                     with self._window._session_factory.begin() as session:
+                        if then is not None and then.mixed:
+                            then.require_current_group(IdentificationReviewRepository(session))
                         approve_as_is(session, path=target.path, candidate_id=target.candidate_id)
             except ValueError as exc:
                 return _ApprovalRecorded(None, None, safe_status_error(str(exc)))
@@ -1267,8 +1635,7 @@ class ReviewApprovalsController(JobController):
                 queue.clear_review_continuation()
                 self._show_review_status(recorded.inline_error)
                 return
-            self._window.inventory_model.reload()
-            queue.reload_review_queue_and_continue((target.path,))
+            self._refresh_as_is((target.path,), then)
             self._show_review_status(
                 "Approved as is · up to date; nothing was written. Research leaves it alone "
                 "until the file changes."
@@ -1288,13 +1655,14 @@ class ReviewApprovalsController(JobController):
         *,
         via_server: bool,
         skipped_damaged: int,
+        then: _CombinedApply | None,
     ) -> bool:
         """**Approve** on several waiting tracks whose
         proposals change nothing confirms each one as it is (``approve_as_is``), one transaction
         per track, off the GUI thread with the shared count, Pause, Continue and Cancel (between
         two tracks). Each track's row is read again first: one whose proposal changes something
         by then, or whose file changed since its scan, is left out and named. Nothing is
-        written, so an Approve and apply now ends here too. 0.8.65 verification: with the
+        written for these rows. 0.8.65 verification: with the
         automation server holding writing, it runs them (``review.approve_as_is``, a run with
         the same count, Pause, Continue and Cancel)."""
 
@@ -1305,7 +1673,7 @@ class ReviewApprovalsController(JobController):
         relay = self._as_is_relay
         token = ScanCancellationToken()
         total = len(targets)
-        if self._window._pending_review_continuation is None:
+        if (then is None or not then.mixed) and self._window._pending_review_continuation is None:
             # The rows leave Review: the selection goes on to the next one, as after an Apply.
             queue.capture_review_continuation(replace_existing=True)
 
@@ -1397,8 +1765,11 @@ class ReviewApprovalsController(JobController):
                 return
             if not outcome.confirmed:
                 queue.clear_review_continuation()
-            self._window.inventory_model.reload()
-            queue.reload_review_queue_and_continue(outcome.confirmed)
+            self._refresh_as_is(
+                outcome.confirmed,
+                then,
+                complete=not (outcome.cancelled or token.is_cancelled() or outcome.left_out),
+            )
             text, details = _several_as_is_status(outcome, total, skipped_damaged)
             self._show_review_status(text)
             self._window.review_page.review_action_status.setToolTip(details)
@@ -1433,6 +1804,7 @@ class ReviewApprovalsController(JobController):
         progress_step: str = STEP_APPROVING,
         as_is_token: ScanCancellationToken | None = None,
         letter_job: bool = False,
+        on_failure: Callable[[], None] | None = None,
     ) -> bool:
         """Record an approval: in ``approval_job`` in the desktop application (the progress line
         names it and the row waits), here in tests and embedders. ``as_is_token``: several
@@ -1457,6 +1829,7 @@ class ReviewApprovalsController(JobController):
         job.total = len(targets)
         self._approval_paths = frozenset(target.path.absolute() for target in targets)
         self._approval_finish = finish
+        self._approval_failed = on_failure
         self._letter_job = letter_job
         if letter_job:
             job.label = words.LETTERS_TITLE()
@@ -1554,8 +1927,11 @@ class ReviewApprovalsController(JobController):
 
     @Slot(object)
     def _on_approval_recorded(self, result: object) -> None:
+        failed, self._approval_failed = self._approval_failed, None
         finish = self._release_approval_job()
         if isinstance(result, WriteRefused):
+            if failed:
+                failed()
             self._show_refused(result)
         elif (
             finish is not None
@@ -1567,7 +1943,10 @@ class ReviewApprovalsController(JobController):
 
     @Slot(str)
     def _on_approval_failed(self, message: str) -> None:
+        failed, self._approval_failed = self._approval_failed, None
         self._release_approval_job()
+        if failed:
+            failed()
         self._window.review_queue_controller.clear_review_continuation()
         self.refresh_stale_review_action()
         self._window.review_page.review_action_status.setToolTip(safe_status_error(message))
@@ -1587,6 +1966,7 @@ class ReviewApprovalsController(JobController):
         keep_selection: bool,
         show_decision: Callable[[], None],
         decision_status: Callable[[], str],
+        approving: ReviewClick | None = None,
         saved_cover: bool = False,
     ) -> None:
         """Show a recorded approval: refresh the rows, or update the shown rows in place
@@ -1605,19 +1985,29 @@ class ReviewApprovalsController(JobController):
                 then=show_decision, changed_paths=tuple(target.path for target in targets)
             )
             return
-        # 0.8.36: only the approved rows are replaced (with their index values).
-        self._window.review_queue_controller.replace_loaded_rows(
-            tuple(target.path for target in targets),
-            lambda item: replace(
+
+        def mark_approved(item: ReviewQueueItem) -> ReviewQueueItem:
+            identity = (item.inventory_record_id, item.path, item.top_candidate_id)
+            if approving is not None and identity not in approving.rows:
+                return item
+            return replace(
                 item,
                 review_state=ReviewState.APPROVED.value,
                 candidate_status="selected",
-                effective_change_state=(
-                    "no_changes" if keep_selection else item.effective_change_state
-                ),
+                effective_change_state="no_changes"
+                if keep_selection
+                else item.effective_change_state,
                 saved_cover=saved_cover,
-            ),
+                matching_proposal=False,
+            )
+
+        # 0.8.36: only the approved rows are replaced (with their index values).
+        self._window.review_queue_controller.replace_loaded_rows(
+            tuple(target.path for target in targets), mark_approved
         )
+        # This decision persists even if the following write is cancelled. Publish the
+        # patched index's totals without reloading or disturbing the clicked selection.
+        self._window.review_queue_controller.update_review_apply_bar()
         # 0.7.80: a background read already running predates this approval; it is ignored
         # and read again (its rows would show these proposals as still pending).
         if (
@@ -1632,12 +2022,19 @@ class ReviewApprovalsController(JobController):
         """Approve pending rows, preserve the exact selection, then route one Apply."""
 
         page = self._window.review_page
-        if self._window.review_queue_controller.review_refresh_holds():
+        if self._window.review_selection_controller.decision_held():
             return
         targets = self.selected_review_targets()
         if not targets:
             page.review_action_status.setText("Select one or more proposals to approve and apply")
             return
+        if len(targets) > 1:
+            queue = self._window.review_queue_controller
+            rows = queue.review_items_at(tuple(target.path for target in targets))
+            warnings = [reasons[0] for row in rows.values() if (reasons := approval_warnings(row))]
+            if warnings:
+                queue.report_warnings(len(warnings), warnings[0])
+                return
         if self._window.review_apply_controller.queue_review_action(targets, "approve_and_apply"):
             return
         if self._window._background_processing_conflicts(tuple(target.path for target in targets)):
@@ -1697,8 +2094,15 @@ class ReviewApprovalsController(JobController):
                 + " · no file changed"
             )
             return
-        self._window.review_queue_controller.capture_review_continuation(replace_existing=True)
-        state_by_path = {path: item.review_state for path, item in selected_rows.items()}
+        selection = self._window.review_selection_controller
+        click = selection.selection_click()
+        if click is None or len(click.rows) != len(selected_paths):
+            self._stop_combined_apply()
+            return
+        # A cancelled read drops its callbacks. Don't publish the next song until the
+        # write is dispatched, or an unrelated later Apply can inherit this selection.
+        continuation = self._window.review_queue_controller.make_review_continuation()
+        state_by_path = {path: item.decision_state for path, item in selected_rows.items()}
         pending_paths = tuple(
             path for path in selected_paths if state_by_path.get(path) == ReviewState.REQUIRED.value
         )
@@ -1732,68 +2136,126 @@ class ReviewApprovalsController(JobController):
         ):
             proposed_value.repaint()
         if pending_paths:
-            if (
-                pending_paths != selected_paths
-                and not self._window.review_queue_controller.select_review_paths(pending_paths)
-            ):
-                self._window.review_queue_controller.clear_review_continuation()
-                page.review_action_status.setText(
-                    "Pending approval selection changed · no file changed"
-                )
-                return
+            pending = click
+            if pending_paths != selected_paths:
+                wanted = {str(path) for path in pending_paths}
+                pending = replace(click, rows=frozenset(r for r in click.rows if r[1] in wanted))
+                if not self._window.review_queue_controller.select_review_paths(pending_paths):
+                    self._stop_combined_apply()
+                    return
 
             # 0.8.20: the approval is recorded in a job (desktop application); Apply follows
             # once it has been recorded and shown.
-            def approve_then_apply() -> None:
+            def approve_then_apply(combined: _CombinedApply) -> None:
+                if self._window._close_committed or self._window._close_after_scan:
+                    return
+                if not combined.still_eligible(self._window) or selection.decision_held():
+                    self._stop_combined_apply()
+                    return
                 if not self.approve_selected_candidates(
                     refresh_models=False,
-                    then=lambda: self._apply_approved_selection(selected_paths),
+                    then=combined,
                 ):
                     self._window.review_queue_controller.clear_review_continuation()
 
             # 0.8.33: the approval takes the shown candidate: once the selection is shown.
-            self._window.review_selection_controller.after_selection_shown(approve_then_apply)
+            # Reselecting one pending row can start a separate album-dependent folder read.
+            def proposal_shown() -> None:
+                # A group read requests all its rows after reading the first. Start
+                # watching navigation only once that internal reselection has finished.
+                combined = _CombinedApply(
+                    click, pending, continuation, selection.selection_requests
+                )
+                if len(pending_paths) == 1:
+                    self._window.review_fields_controller.after_folder_shown(
+                        lambda: approve_then_apply(combined)
+                    )
+                else:
+                    approve_then_apply(combined)
+
+            selection.after_selection_shown(proposal_shown)
             return
-        self._apply_approved_selection(selected_paths)
+        self._apply_approved_selection(click, continuation)
 
-    def _apply_approved_selection(self, selected_paths: tuple[Path, ...]) -> None:
-        """Approve & Apply's second half: the approved selection, exactly, goes to Apply."""
+    def _stop_combined_apply(self) -> None:
+        self._window.review_queue_controller.clear_review_continuation()
+        self._window.review_page.review_action_status.setText(LIBRARY_EDIT_SELECTION())
 
+    def _apply_approved_selection(
+        self,
+        click: ReviewClick,
+        continuation: ReviewQueueContinuation | None,
+        left_out: tuple[tuple[Path, str], ...] = (),
+        *,
+        mixed: bool = False,
+    ) -> None:
+        """Approve & Apply's second half: the approved selection, exactly, goes to Apply.
+
+        0.9.10: without the tracks the approval left out; Apply's question names them."""
+
+        if self._window._close_committed or self._window._close_after_scan:
+            return
         page = self._window.review_page
-        current_paths = tuple(
-            Path(self._window.review_queue_controller.review_item_at_row(index.row()).path)
-            for index in page.review_table.selectionModel().selectedRows()
-        )
-        if set(current_paths) != set(
-            selected_paths
-        ) and not self._window.review_queue_controller.select_review_paths(selected_paths):
-            self._window.review_queue_controller.clear_review_continuation()
-            page.review_action_status.setText(
-                "Approved, but the refreshed Apply selection is incomplete · no file changed"
-            )
+        queue = self._window.review_queue_controller
+        selection = self._window.review_selection_controller
+        if left_out:
+            skipped = {str(path) for path, _why in left_out}
+            click = replace(click, rows=frozenset(r for r in click.rows if r[1] not in skipped))
+            if not click.rows:
+                queue.clear_review_continuation()
+                return
+        said = page.review_action_status.text()
+        # Only an explicit exclusion or a mixed pending/approved group needs reselection.
+        # The approval callback already checked the pending selection before updating it.
+        if mixed or left_out:
+            paths = tuple(Path(path) for _, path, _ in click.rows)
+            if not queue.select_review_paths(paths):
+                self._stop_combined_apply()
+                return
+        if selection.selection_click() != click:
+            self._stop_combined_apply()
             return
-        selected = page.review_table.selectionModel().selectedRows()
-        if len(selected) != len(selected_paths) or any(
-            self._window.review_queue_controller.review_item_at_row(index.row()).review_state
-            != ReviewState.APPROVED.value
-            for index in selected
+
+        def start() -> None:
+            if (
+                self._window._close_committed
+                or self._window._close_after_scan
+                or getattr(self._window, "_components_shut_down", False)
+            ):
+                return
+            spans = selection.selection_spans()
+            if (
+                selection.selection_click() != click
+                or not selection.shows_selection(spans)
+                or any(
+                    (item := queue.review_item_at_row(row)).review_state
+                    != ReviewState.APPROVED.value
+                    or (mixed and (item.damaged_source or approval_warnings(item)))
+                    for row in spans.rows()
+                )
+            ):
+                self._stop_combined_apply()
+                return
+            self._window._pending_review_continuation = continuation
+            apply = self._window.review_apply_controller
+            if left_out:
+                page.review_action_status.setText(said)
+                apply.apply_review_selection(not_approved=left_out)
+            else:
+                apply.apply_review_selection()
+
+        # A normal group approval clears the inspector without changing the highlighted
+        # rows. Read them again for this continuation only; never bypass the shown check.
+        if not selection.selection_pending and not selection.shows_selection(
+            selection.selection_spans()
         ):
-            self._window.review_queue_controller.clear_review_continuation()
-            page.review_action_status.setText(
-                "Approval changed during refresh · review the current selection before Apply"
-            )
-            return
-        # 0.8.33: Apply writes the shown candidate: it starts once the selection is shown.
-        self._window.review_selection_controller.after_selection_shown(
-            lambda: QTimer.singleShot(
-                0, self._window.review_apply_controller.apply_review_selection
-            )
-        )
+            selection.on_review_selection_changed()
+        selection.after_selection_shown(lambda: QTimer.singleShot(0, start))
 
     @Slot()
     def keep_selected_unresolved(self) -> None:
         """Reject candidates while preserving current tags and a reason."""
-        if self._window.review_queue_controller.review_refresh_holds():
+        if self._window.review_selection_controller.decision_held():
             return
         targets = self.selected_review_targets()
         if not targets:
@@ -2005,7 +2467,7 @@ class ReviewApprovalsController(JobController):
         """Open the in-place editor on the current, single Review proposal."""
 
         page = self._window.review_page
-        if self._window.review_queue_controller.review_refresh_holds():
+        if self._window.review_selection_controller.decision_held():
             return
         if self.busy():
             # 0.8.65 (no silent refusals): before, the click did nothing.
@@ -2082,6 +2544,7 @@ class ReviewApprovalsController(JobController):
         page.review_inline_values.close()
         page.approve_button.setFocus()
         self._window.review_selection_controller.update_review_decision_actions()
+        self._window.review_selection_controller.update_review_operator_guidance()
 
     def _approve_inline_values(self) -> None:
         page = self._window.review_page

@@ -182,7 +182,7 @@ def test_apply_progress_shows_in_the_apply_bar_not_under_why(qtbot: Any, tmp_pat
     # At the bottom, with the amber bar: the count, the time left and the file.
     text = line.text()
     assert text.startswith("Applying 20 changes · 12 of 20 files done · 60% · ")
-    assert "left" in text or "Estimating" in text
+    assert "left" in text or "Working out the time" in text
     assert "Backing up and writing Song 12.mp3…" in text
     assert line.isVisibleTo(window)
     # The activity strip reads the same line.

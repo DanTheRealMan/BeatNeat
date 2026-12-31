@@ -42,6 +42,7 @@ from beatneat.ui.background_workers import FullAutoWorker, ScanCancellationToken
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.server_full_auto import EXECUTE, ServerFullAuto
+from beatneat.ui.track_context_menu import ACTION_PREFIX, menu_action
 from beatneat.ui.track_server_runs import SHELF_PREFIX, TrackServerRuns
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
@@ -530,11 +531,22 @@ def _start_and_pause(qtbot: Any, runs: TrackServerRuns, operation: str, tracks: 
 
 
 def _menu_items(window: MainWindow) -> dict[str, Any]:
-    return {
-        item.key: item
-        for item in window.track_menu_controller.library_menu().items
-        if item is not None and item.key.startswith(("continue_server_job", "cancel_server_job"))
+    installer = window.track_menu_controller.installers["library"]
+    menu = installer.build()
+    assert menu is not None and installer.spec is not None and installer.spec.count == 0
+    more = menu_action(menu, "more")
+    assert more is not None
+    items = {
+        key: action
+        for action in more.menu().actions()
+        if (key := action.objectName().removeprefix(ACTION_PREFIX)).startswith(
+            ("continue_server_job", "cancel_server_job")
+        )
     }
+    if items:
+        assert more.isEnabled() and more.menu().isEnabled()
+        assert all(action.isEnabled() for action in items.values())
+    return items
 
 
 def test_two_paused_track_menu_jobs_survive_a_restart_and_a_third_job(
@@ -560,7 +572,7 @@ def test_two_paused_track_menu_jobs_survive_a_restart_and_a_third_job(
         "run-1",
     ]
     items = _menu_items(again)
-    assert [item.text for item in items.values()] == [
+    assert [item.text() for item in items.values()] == [
         "Continue deep research (1 of 4 tracks)…",
         "Cancel deep research (1 of 4 tracks)…",
         "Continue identifying tracks (1 of 4 tracks)…",
@@ -578,14 +590,14 @@ def test_two_paused_track_menu_jobs_survive_a_restart_and_a_third_job(
 
     # Each continues and cancels its own run.
     items = _menu_items(again)
-    identify = next(item for item in items.values() if item.text.startswith("Continue identif"))
+    identify = items["continue_server_job_2"]
     with answer_with(start="continue"):
         identify.trigger()
     qtbot.waitUntil(lambda: not restored._runner.busy and server.runs["run-1"] == "completed")
     assert server.sent("/resume") == ["POST /v1/operations/runs/run-1/resume"]
     assert [saved.details["run_id"] for _job, saved in restored.paused_runs()] == ["run-2"]
 
-    cancel = next(item for item in _menu_items(again).values() if item.text.startswith("Cancel"))
+    cancel = _menu_items(again)["cancel_server_job"]
     with answer_with(cancel=True):
         cancel.trigger()
     qtbot.waitUntil(lambda: server.runs["run-2"] == "cancelled")

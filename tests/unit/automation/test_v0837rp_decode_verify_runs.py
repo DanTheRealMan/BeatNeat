@@ -248,6 +248,64 @@ def test_findings_list_the_damage_and_name_the_backup_replacement(library: Any) 
     assert service.decode_findings()["total"] == 1
 
 
+def test_named_findings_read_only_selected_current_results_and_share_one_summary(
+    library: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from beatneat.db import decode_verify_repository as repository
+
+    service, _, files, decoder = library
+    service.audit_decodes()
+    service.update_settings({"decode_verify_sensitivity": "lenient"})
+    summary = Mock(wraps=repository.summary_in)
+    monkeypatch.setattr(repository, "summary_in", summary)
+    operation = "library.decode_verify.findings"
+    options = {"statuses": ["verified", "damaged"], "paths": [str(files[-1])]}
+    page = service.invoke(operation, options)
+    assert [item["path"] for item in page["items"]] == options["paths"]
+    assert page["total"] == 1 and page["summary"]["in_scope"] == 3
+    following = service.invoke(
+        operation, {**options, "paths": [str(files[1])], "include_summary": False}
+    )
+    assert following["total"] == 1 and following["items"][0]["status"] == "damaged"
+    assert following["items"][0]["saved_sensitivity"] != following["sensitivity"]
+    assert not following.get("summary") and summary.call_count == 1
+    assert len(decoder.calls) == 3
+    with pytest.raises(ValueError):
+        service.invoke(operation, {"paths": []})
+    files[1].write_bytes(files[0].read_bytes() + b"changed")
+    service.scan(selected_files=[files[1]])
+    assert not service.invoke(operation, {"paths": [str(files[1])]})["items"]
+
+
+def test_named_page_looks_up_paths_even_when_every_file_has_the_same_verdict(library: Any) -> None:
+    from sqlalchemy import event
+
+    service, _, files, _ = library
+    service.audit_decodes()
+    plans = []
+
+    def capture(connection, cursor, sql, parameters, context, many):
+        if "FROM decode_verifications AS v" in sql and "v.status IN" in sql:
+            cursor.execute("EXPLAIN QUERY PLAN " + sql, parameters)
+            plans.append([row[3] for row in cursor.fetchall()])
+
+    with service.session_factory() as session:
+        engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        result = service.decode_findings(
+            paths=[files[-1]], statuses=["verified"], include_summary=False
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert result["total"] == 1
+    assert len(plans) == 2
+    for plan in plans:
+        assert any("SEARCH v " in step and "normalized_path=?" in step for step in plan), plan
+
+
 def test_check_named_files_reuses_a_current_result(library: Any) -> None:
     service, _music, files, decoder = library
     first = service.invoke("library.decode_verify.check", {"paths": [str(files[1])]})

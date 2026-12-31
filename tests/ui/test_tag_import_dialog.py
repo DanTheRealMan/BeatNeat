@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog, QWidget
 from pytestqt.qtbot import QtBot
 
@@ -88,7 +89,7 @@ def test_preview_shows_exact_values_and_refusals_before_apply(qtbot: QtBot, tmp_
     qtbot.waitUntil(lambda: bool(committed))
     assert calls[-1] == ("library.tags.apply", {"confirmation_id": "preview-a"})
     assert committed == [(track,)]
-    assert "History" in dialog.status.text()
+    assert "Undo is in Activity." in dialog.status.text()
 
 
 def test_remove_mapping_uses_the_original_csv_column(qtbot: QtBot, tmp_path: Path) -> None:
@@ -150,9 +151,8 @@ def test_library_more_menu_opens_the_csv_picker(
     monkeypatch.setattr(QFileDialog, "getOpenFileName", choose)
     menu = window.library_workspace.selection_actions.more_menu
     menu.aboutToShow.emit()
-    action = next(
-        item for item in menu.actions() if item.objectName() == "libraryImportTagsButtonMenuAction"
-    )
+    action = menu.findChild(QAction, "libraryImportTagsButtonMenuAction")
+    assert action is not None
     assert action.isEnabled()
     action.trigger()
     assert opened == ["Import tags from CSV"]

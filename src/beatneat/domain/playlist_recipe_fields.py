@@ -77,7 +77,7 @@ PLAYLIST_FIELD_LABELS: Final[dict[PlaylistField, str]] = {
     "musical_key": "Musical key",
     "mood": "Mood",
     "energy": "Energy",
-    "valence": "Valence",
+    "valence": "Feel",
     "recently_fixed": "Recently fixed",
 }
 _NUMERIC_FIELDS: Final[frozenset[PlaylistField]] = frozenset(

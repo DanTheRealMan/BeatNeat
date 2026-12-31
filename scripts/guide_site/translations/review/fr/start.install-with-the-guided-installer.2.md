@@ -24,7 +24,7 @@
      307,3 Mio sur 614,6 Mio, soit 50 %, environ 2 min restantes). Les fichiers prévus et leurs
      contrôles restent les mêmes. Le programme n’utilise rien tant que la taille exacte et
      l’empreinte SHA-256 de chaque fichier n’ont pas été vérifiées.
-   - **Suspendre le téléchargement** et
+   - **Mettre le téléchargement en pause** et
      **Arrêter et annuler les modifications** attendent le prochain point
      de contrôle du téléchargement. Ctrl+C met immédiatement fin au téléchargement. Un arrêt
      annule l’installation et retire la copie temporaire d’installation. Les données de
@@ -97,7 +97,7 @@ sélectionne l’archive prédéfinie. Dans le fichier de réponses, les options
 
 **Passer de la version Windows prête à installer à l’installation guidée.** Dans
 **Paramètres > Mises à jour et diagnostic > Diagnostic et maintenance**,
-choisissez **Ajouter ou supprimer des modules…** pour ouvrir ce guide.
+choisissez **Ajouter ou retirer des modules…** pour ouvrir ce guide.
 Fermez cette copie de BeatNeat et arrêtez son serveur en arrière-plan. Lancez ensuite le
 programme d’installation guidée présenté plus haut avec le même compte Windows. Il utilise les
 paramètres de ce compte, les dossiers de la bibliothèque et la base de données existants.

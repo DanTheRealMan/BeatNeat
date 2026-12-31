@@ -288,7 +288,7 @@ DETAILS: dict[str, SettingDetails] = {
             "sleeping share never makes every file look missing."
         ),
         when_to_change="Set it when the comparison should use other copies than the genre repair.",
-        safety="Mirror copies are only read; a restore goes through managed recovery's restore.",
+        safety="Mirror copies are only read; a restore uses the recovery folder.",
     ),
 }
 

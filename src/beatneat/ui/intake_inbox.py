@@ -20,17 +20,13 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.db.engine import SessionFactory
+from beatneat.ui import messages_pages as words
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior, attach_empty_state
 
 PAGE_SIZE: Final = 100
 # 0.8.59 (design decision 5A): what the empty inbox says once it was read, and its next step.
-EMPTY_TITLE = "No intake files yet"
-EMPTY_TEXT = (
-    "Choose intake folders in Settings; new files there are compared with your library and "
-    "listed here."
-)
 EMPTY_ACTION = "Choose intake folders"
 
 
@@ -98,8 +94,8 @@ class IntakeInboxView(QWidget):
         layout.addWidget(self.table, 1)
         self.empty_state = attach_empty_state(
             self.table,
-            lambda: EMPTY_TEXT if self._read_once and not self._total else "",
-            title=lambda: EMPTY_TITLE if self._read_once and not self._total else "",
+            lambda: words.INTAKE_SCHEDULE() if self._read_once and not self._total else "",
+            title=lambda: words.INTAKE_EMPTY() if self._read_once and not self._total else "",
             action_text=EMPTY_ACTION,
             action=open_settings,
         )

@@ -314,6 +314,8 @@ def test_row_274_a_placeholder_title_is_held(service: AutomationService) -> None
 def test_rows_234_and_817_another_acts_recording_stays_held(
     service: AutomationService, row: str
 ) -> None:
+    from beatneat.application.review_warnings import TITLE_WARNING
+
     proposal = {
         "234": {"artist": "Andrew Lloyd Webber", "title": "Don't Cry for Me Argentina"},
         "817": {"artist": "Danny Elfman", "title": "Main Titles", "album": "Dick Tracy"},
@@ -321,6 +323,9 @@ def test_rows_234_and_817_another_acts_recording_stays_held(
     path = _record(service)
     candidate_id = _set(service, query_summary=_summary(OTHER_ACT_RECORDING_MARKER), **proposal)
 
+    assert _refused(service, path, candidate_id) == {"approval_warnings": [TITLE_WARNING]}
+    # Even without the title warning, the other recording still blocks approval.
+    _record(service, title=proposal["title"])
     assert _refused(service, path, candidate_id) == {"reason": "proposal_names_another_act"}
 
 

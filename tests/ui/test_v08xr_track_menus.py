@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QAction, QContextMenuEvent, QGuiApplication
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 from tests.albums_fixtures import seed_tracks
 from tests.ui.lazy_pages import build_everything, build_page
+from tests.ui.look_alikes_pages import check_look_alikes, seed_look_alikes
 from tests.ui.test_main_window import _seed_review_candidate
 from tests.ui.test_v08x_tools_workspace import FakeTool
 from tests.ui.test_v08xl_duplicates_refresh import _drive, _group
@@ -299,6 +300,44 @@ def test_the_menu_key_shift_f10_and_a_right_click_open_it_on_the_selection(qtbot
     assert asked == [1, 1, 1]
 
 
+@pytest.mark.parametrize("via_viewport", [True, False])
+def test_native_keyboard_menu_ignores_the_row_under_its_position(
+    qtbot: Any, via_viewport: bool
+) -> None:
+    table = QTableWidget(3, 1)
+    qtbot.addWidget(table)
+    for row in range(3):
+        table.setItem(row, 0, QTableWidgetItem(f"Track {row}"))
+    table.setCurrentCell(0, 0)
+    table.item(2, 0).setSelected(True)
+    asked: list[list[int]] = []
+
+    def provider() -> TrackMenuSpec:
+        rows = sorted(index.row() for index in table.selectionModel().selectedRows())
+        asked.append(rows)
+        return TrackMenuSpec("test", len(rows), [_item("copy", TrackGroup.PLAY_SHOW)])
+
+    installer = install_track_menu(table, provider)
+    position = table.visualRect(table.model().index(1, 0)).center()
+    target = table.viewport() if via_viewport else table
+    event = QContextMenuEvent(
+        QContextMenuEvent.Reason.Keyboard, position, target.mapToGlobal(position)
+    )
+    QApplication.sendEvent(target, event)
+    assert installer.menu is not None
+    installer.menu.close()
+    assert asked == [[0, 2]]
+    assert sorted(index.row() for index in table.selectionModel().selectedRows()) == [0, 2]
+
+    table.clearSelection()
+    assert table.currentRow() == 0
+    QTest.keyClick(table, Qt.Key.Key_Menu)
+    # Windows can follow the key press with a native context request over another row.
+    QApplication.sendEvent(target, event)
+    installer.menu.close()
+    assert asked == [[0, 2], [0]]
+
+
 # -- Library and Review --------------------------------------------------------------------------
 
 
@@ -439,8 +478,8 @@ def _review_window(qtbot: Any, tmp_path: Path, count: int = 2) -> tuple[MainWind
 def test_audio_tools_from_the_track_menu_use_the_exact_selection(
     window: MainWindow, tool: str
 ) -> None:
-    from beatneat.ui.audio_leveling_page import AudioLevelingPage
-    from beatneat.ui.tempo_key_page import TempoKeyPage
+    from beatneat.ui.leveling_workbench import LevelingWorkbench
+    from beatneat.ui.tempo_key_workbench import TempoKeyWorkbench
 
     window.library_page.inventory_table.selectAll()
     selected = window.library_actions_controller.selected_inventory_paths()
@@ -453,10 +492,10 @@ def test_audio_tools_from_the_track_menu_use_the_exact_selection(
 
     assert window.current_workspace() == Workspace.TOOLS
     page = window.tools_workspace.pages.currentWidget()
-    expected = AudioLevelingPage if tool == "audio_leveling" else TempoKeyPage
-    assert isinstance(page, expected)
-    assert page.scope_kind.currentData() == "paths"
-    assert page._selected == selected
+    assert isinstance(page, LevelingWorkbench | TempoKeyWorkbench)
+    assert page.key == tool
+    assert page.tracks.value == "paths"
+    assert page.tracks.selected == selected
 
 
 @pytest.mark.parametrize("acoustid_enabled", [False, True])
@@ -562,6 +601,8 @@ def _assert_writes_ask(menu: QMenu) -> int:
     for action in menu.actions():
         if action.isSeparator():
             continue
+        if action.menu() is not None:
+            clickable += _assert_writes_ask(action.menu())
         changes = action.property("changes")
         if changes in {"records", "files"}:
             assert action.toolTip() == (
@@ -599,11 +640,18 @@ def test_no_selection_lists_library_and_review_actions_with_a_reason(
     qtbot: Any, window: MainWindow, tmp_path: Path
 ) -> None:
     window.library_page.inventory_table.clearSelection()
+    stop = window.library_workspace.stop_playback_button
+    stop.setVisible(True)
+    stop.setEnabled(True)
     library, _spec = _open(window, "library")
-    for key in ("play", "rename", "sync_plex"):
+    for key in ("play", "rename", "sync_plex", "open_in_tool", "decode_verify"):
         action = menu_action(library, key)
         assert action is not None and not action.isEnabled()
         assert action.toolTip() == "Select at least one track."
+    stop_action = menu_action(library, "stop")
+    assert stop_action is not None and stop_action.isEnabled()
+    with qtbot.waitSignal(stop.clicked):
+        stop_action.trigger()
 
     review, _songs = _review_window(qtbot, tmp_path / "review")
     try:
@@ -613,6 +661,10 @@ def test_no_selection_lists_library_and_review_actions_with_a_reason(
             action = menu_action(menu, key)
             assert action is not None and not action.isEnabled()
             assert action.toolTip() == "Select at least one track."
+        toggle = menu_action(menu, "toggle_evidence")
+        assert toggle is not None and toggle.isEnabled()
+        with qtbot.waitSignal(review.review_workspace.inspector_toggle_button.clicked):
+            toggle.trigger()
     finally:
         review.close()
 
@@ -681,14 +733,16 @@ def test_the_items_run_the_existing_handlers(
     menu_action(menu, "open_folder").trigger()
     assert [Path(value) for value in opened] == [path.parent]
 
-    # A mirror clicks its button (its own handler, here replaced by a spy).
-    research = window.library_workspace.research_button
-    research.clicked.disconnect()
-    clicked: list[bool] = []
-    research.clicked.connect(lambda: clicked.append(True))
+    # Research now opens on the chosen songs without starting the old one-click job.
+    calls = []
+    monkeypatch.setattr(
+        window.identification_controller,
+        "open_research_for_paths",
+        lambda paths, *, start: calls.append((paths, start)),
+    )
     menu, _spec = _open(window, "library")
     menu_action(menu, "research").trigger()
-    assert clicked == [True]
+    assert calls == [((path,), False)]
 
     window.navigation.setCurrentRow(Workspace.LIBRARY)
     menu, _spec = _open(window, "library")
@@ -908,10 +962,38 @@ def test_an_activity_row_plays_its_tracks_and_offers_its_undo(qtbot: Any, tmp_pa
                 "show_in_review",
                 "show_in_albums",
                 "copy_path",
+                "open_in_tool",
             ],
             ["undo"],
         ]
         assert id(row.action_button) in _sources(installer.spec)
+    finally:
+        window.close()
+
+
+def test_each_look_alike_copy_has_its_actions(qtbot: Any, tmp_path: Path) -> None:
+    factory = create_session_factory(create_database(tmp_path / "look.sqlite3"))
+    seed_look_alikes(factory, [[tmp_path / "Music" / "a.mp3", tmp_path / "Music" / "b.mp3"]])
+    window = MainWindow(factory)
+    qtbot.addWidget(window)
+    try:
+        page = check_look_alikes(window)
+        page.open_group(page.model.listed()[0])
+        card = page.group.cards[0]
+        installer = card.findChild(TrackMenuInstaller)
+        assert installer is not None
+        menu = installer.build()
+        assert menu is not None
+        assert id(card.play_button) in _sources(installer.spec)
+        assert id(page.bar.apply_button) in _sources(installer.spec)
+        assert menu_action(menu, "copy_path") is not None
+        _assert_group_order(menu)
+        mark = menu_action(menu, "mark_remove")
+        assert mark is not None
+        mark.trigger()
+        assert page.marked_copies() == (card.path,)
+        menu = installer.build()
+        assert menu is not None and menu_action(menu, "mark_remove").text() == "Keep this copy"
     finally:
         window.close()
 
@@ -930,7 +1012,6 @@ def test_every_list_has_its_menu_and_the_controller_is_a_window_controller(
         "albumsList",
         "albumDetails",
         "duplicateGroups",
-        "lookAlikes",
         "toolRun",
     } <= set(installers)
     assert installers["library"].widget is window.library_page.inventory_table
@@ -965,6 +1046,7 @@ def test_the_retired_tool_windows_rows_play_and_show_their_files_on_the_page(
         "show_in_review",
         "show_in_albums",
         "copy_path",
+        "open_in_tool",
     ]
     copied = {"path": str(song), "status": "copied", "repairable": True}
     menu = menu_for("comment_frames", ToolRow(str(song), ("song.mp3", ""), "why", payload=copied))
@@ -1063,3 +1145,224 @@ def test_paid_recognition_menu_offers_only_one_unidentified_track_in_writable_de
     )
     menu, _ = _open(window, "library")
     assert menu_action(menu, "recognition") is None
+
+
+def test_open_in_tool_covers_catalog_and_snapshots_library(window, qtbot):
+    from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+
+    table = window.library_page.inventory_table
+    table.selectAll()
+    paths = window.library_actions_controller.selected_inventory_paths()
+    menu, _ = _open(window, "library")
+    action = menu_action(menu, "open_in_tool")
+    assert action is not None and action.menu() is not None
+    assert action.text() == "Open in Tool"
+    tools = action.menu()
+    assert len([a for a in menu.actions() if not a.isSeparator()]) <= 16
+    from beatneat.ui.selection_tools import EXCEPTIONS, SONG_TOOLS
+
+    assert SONG_TOOLS.isdisjoint(EXCEPTIONS)
+    assert SONG_TOOLS | EXCEPTIONS.keys() == TOOLS_BY_KEY.keys()
+    assert all(EXCEPTIONS.values())
+    assert {a.data() for a in tools.actions() if a.data()} >= SONG_TOOLS
+    assert all(a.menu() is None for a in tools.actions())
+    menu.popup(QPoint(10, 10))
+    menu.setActiveAction(action)
+    qtbot.keyClick(menu, Qt.Key.Key_Right)
+    qtbot.waitUntil(tools.isVisible)
+    tools.close()
+    menu.close()
+    sidecar = next(a for a in tools.actions() if a.data() == "plex_sidecars")
+    assert not sidecar.isEnabled() and sidecar.toolTip()
+    table.selectRow(1)
+    next(a for a in tools.actions() if a.data() == "decode_verify").trigger()
+    page = window.shell._decode_page
+    assert page.mode.value() == "selected" and page._selection == paths
+    assert page.start_button.text() == "Check 3 files"
+    assert not page.running
+
+
+def test_checked_rows_and_library_view_survive_right_click_and_back(window, qtbot):
+    from PySide6.QtCore import QItemSelectionModel
+
+    library = window.library_page
+    table = library.inventory_table
+    library.inventory_search_box.setText("Music")
+    library.apply_inventory_filters()
+    qtbot.waitUntil(lambda: not window.inventory_model.reloading and table.model().rowCount() == 3)
+    table.setFixedHeight(table.horizontalHeader().height() + table.rowHeight(0) * 2)
+    table.selectRow(0)
+    flags = QItemSelectionModel.SelectionFlag
+    index = table.model().index(2, table.columnAt(10))
+    table.selectionModel().select(index, flags.Select | flags.Rows)
+    table.scrollToBottom()
+    position = table.visualRect(index).center()
+    assert table.indexAt(position) == index and table.selectionModel().isSelected(index)
+    paths = window.library_actions_controller.selected_inventory_paths()
+    assert len(paths) == 2
+    scroll = table.verticalScrollBar().value()
+    assert scroll > 0
+    qtbot.mouseClick(table.viewport(), Qt.MouseButton.RightButton, pos=position)
+    table.customContextMenuRequested.emit(position)
+    installer = window.track_menu_controller.installers["library"]
+    assert installer.spec.count == 2
+    menu = installer.menu
+    tools = menu_action(menu, "open_in_tool").menu()
+    menu.close()
+    next(a for a in tools.actions() if a.data() == "decode_verify").trigger()
+    page = window.shell._decode_page
+    assert page._selection == paths
+    page.header.back_button.click()
+    qtbot.waitUntil(lambda: window.navigation.currentRow() == Workspace.LIBRARY)
+    assert window.library_actions_controller.selected_inventory_paths() == paths
+    assert library.inventory_search_box.text() == "Music"
+    assert table.verticalScrollBar().value() == scroll
+    table.selectRow(1)
+    window.navigation.setCurrentRow(Workspace.TOOLS)
+    window.tools_workspace._open_from_list("decode_verify")
+    assert page._selection == window.library_actions_controller.selected_inventory_paths()
+    assert page.mode.value() == "selected" and page.start_button.text() == "Check 1 file"
+
+
+def test_song_tools_reach_other_menus_and_keep_album_paths(window, monkeypatch):
+    from types import SimpleNamespace
+
+    controller = window.track_menu_controller
+    paths = (Path("One/Track.mp3"), Path("Two/Track.flac"))
+    items = controller.path_items(paths, source="Tools")
+    tool = next(i for i in items if i and i.key == "open_in_tool")
+    calls = []
+    monkeypatch.setattr(window.tools_wiring, "open_for_files", lambda *args: calls.append(args))
+    next(i for i in tool.children if i.key == "decode_verify").trigger()
+    assert calls == [("decode_verify", paths)]
+    album = SimpleNamespace(owner="Artist", tracks=2, record_ids=(1, 2))
+    monkeypatch.setattr(window.albums_controller, "selected_entries", lambda: [album])
+    monkeypatch.setattr(
+        window.albums_controller, "read_paths", lambda entries, action, **kw: kw["opened"](paths)
+    )
+    spec = controller.albums_menu()
+    tool = next(i for i in spec.shown_items() if i.key == "open_in_tool")
+    next(i for i in tool.children if i.tool_key == "integrity").trigger()
+    assert calls[-1] == ("integrity", paths)
+
+
+@pytest.mark.parametrize("key", ["release_ids", "credits", "comment_frames", "content_mismatch"])
+def test_file_audits_request_only_named_paths_and_never_save_partial_as_whole(key):
+    from beatneat.ui import selection_tools
+    from beatneat.ui.tool_catalog import ADAPTERS
+
+    paths = (Path("One/Song.mp3"), Path("Two/Other.mp3"))
+    adapter = selection_tools.for_tracks(ADAPTERS[key], paths)
+
+    class Stop(Exception):
+        pass
+
+    class Service:
+        def __getattr__(self, name):
+            def audit(**options):
+                assert tuple(options["paths"]) == paths
+                assert not options.get("folder") and not options.get("roots")
+                raise Stop
+
+            return audit
+
+    assert not adapter.whole_scope({"target": "selected"})
+    assert adapter.whole_scope({"target": "all"})
+    assert not adapter.whole_scope({"folder": "One", "target": "all"})
+    with pytest.raises(Stop):
+        adapter.audit(Service(), lambda *_: None, lambda: False, query={"target": "selected"})
+
+
+def test_selected_pages_send_named_files_to_their_jobs(qtbot, monkeypatch):
+    from tests.ui import test_v099i_genres as genres
+    from tests.ui import test_v099k_cover_facts as covers
+    from tests.ui import test_v099l_musicbrainz_check as matches
+
+    paths = (Path("One/Song.mp3"), Path("Two/Other.mp3"))
+    names = [str(p) for p in paths]
+    calls = []
+    cover = covers._page(qtbot, monkeypatch)
+    match = matches._page(
+        qtbot,
+        matches._job(matches.FakeService()),
+        matches._Call(matches._LIBRARY),
+        matches._Call({}),
+    )
+    for page in (cover, match):
+        page.open_selection(paths)
+        monkeypatch.setattr(page._job, "start_or_continue", lambda owner, args: calls.append(args))
+    cover.start()
+    match._start()
+    assert calls == [{"paths": names, "reread": True}, {"scope": {"paths": names}}]
+    service = genres.Service()
+    genre = genres.make(qtbot, service)
+    genre.open_selection(paths)
+    assert genre.start_plan()
+    genres.idle(qtbot, genre)
+    assert tuple(service.plans[0]["paths"]) == paths
+    genre.open_selection(paths[:1])
+    assert genre._plan is None
+
+
+def test_lost_approvals_resolve_only_selected_inventory_ids(window):
+    from beatneat.ui.selection_tools import for_tracks
+    from beatneat.ui.tool_catalog import ADAPTERS
+
+    table = window.library_page.inventory_table
+    table.selectAll()
+    selected = window.library_actions_controller.selected_inventory_records()
+    adapter = for_tracks(ADAPTERS["rolled_back_approvals"], (selected[-1].path,))
+    calls = []
+
+    class Service:
+        session_factory = staticmethod(window._session_factory)
+
+        def preview_rolled_back_approvals(self, **kwargs):
+            calls.append(kwargs["record_ids"])
+            return {}
+
+    adapter.audit(Service(), lambda *_: None, lambda: False, query={"target": "selected"})
+    assert calls == [[selected[-1].id]]
+    assert not adapter.whole_scope({"target": "selected"})
+
+
+def test_explicit_single_song_trim_never_defaults_to_library(window):
+    named = window.library_actions_controller.selected_inventory_paths()[:1]
+    assert len(named) == 1
+    window.tools_wiring.open_for_files("audio_trim", named)
+    page = window.tools_workspace._audio_trim_page
+    assert page.scope_cards.value() == "paths"
+    assert page._selected == named
+
+
+def test_explicit_sync_ignores_a_remembered_folder_and_waits(window, monkeypatch):
+    from beatneat.ui.plex_sync_form import FOLDERS, TRACKS
+
+    window.library_page.inventory_table.selectAll()
+    named = window.library_actions_controller.selected_inventory_paths()[:2]
+    controller = window.plex_sync_controller
+    monkeypatch.setattr(controller, "selected_sync_roots", lambda: (named[0].parent,))
+    window.tools_wiring.open_for_files("plex_sync", named)
+    page = window.tools_wiring._plex_sync_form
+    page._chosen_scope = FOLDERS
+    window.tools_wiring.open_for_files("plex_sync", named[:1])
+    assert page.scope_cards.value() == TRACKS
+    assert controller.chosen_tracks == named[:1]
+    assert not page.busy
+
+
+def test_scoped_adapters_open_with_the_snapshot_both_from_tools_and_from_library(window):
+    from beatneat.ui.selection_tools import FILE_AUDITS
+
+    window.library_page.inventory_table.selectAll()
+    paths = window.library_actions_controller.selected_inventory_paths()
+    window.tools_wiring.open_for_files("release_ids", paths[:2])
+    tools = window.tools_workspace
+    page = tools.run_page
+    assert page.filter_value("target") == "selected"
+    assert page.adapter.selected_files == paths[:2]
+    for key in sorted(FILE_AUDITS):
+        tools._open_from_list(key)
+        assert page.adapter.selected_files == paths
+        assert page.filter_value("target") == "selected"
+        assert not page.busy

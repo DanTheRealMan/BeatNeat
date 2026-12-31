@@ -42,6 +42,7 @@ from beatneat.application.mutation_plan import CompanionMove
 from beatneat.config import UserSettings
 from beatneat.db.data_generations import Generations, read_session_generations
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.lyric_exports import active_export_targets
 from beatneat.db.models import InventoryRecordModel as Song
 from beatneat.db.repositories import RootRecord, RootRepository, normalize_path
@@ -182,7 +183,11 @@ class _Row:
 
 
 def _inventory(
-    factory: SessionFactory, scope: _Scope, paths: Sequence[Path] | None = None
+    factory: SessionFactory,
+    scope: _Scope,
+    paths: Sequence[Path] | None = None,
+    *,
+    selection: bool = False,
 ) -> dict[_AlbumKey, list[_Row]]:
     """One narrow ordered read. Exclude retired keys, hidden songs and old removed roots."""
     statement = select(
@@ -208,6 +213,8 @@ def _inventory(
     roots = sorted(scope.roots, key=lambda root: len(root.path.parts), reverse=True)
     groups: dict[_AlbumKey, list[_Row]] = defaultdict(list)
     with factory() as session:
+        if selection:
+            statement = statement.where(*library_files(session))
         exports = active_export_targets(session, paths)
         if paths is not None:
             # The saved-view album index covers this expression. Restrict the second read
@@ -318,6 +325,12 @@ class _PreviewPlanner(FilenameRenameService):
             raise FilenameRenameError(_CHANGED) from exc
 
 
+OVERSIZED_ALBUM = (
+    "This album stays together. To rename it in parts, select up to "
+    f"{RENAME_LIMIT} songs at a time in Library and choose Rename."
+)
+
+
 def _album(
     service: _PreviewPlanner, rows: list[_Row], scope: _Scope, template: str
 ) -> LibraryAlbum:
@@ -352,7 +365,7 @@ def _album(
     if unavailable:
         reason = next(iter(unavailable.values()))
     if len(rows) > RENAME_LIMIT:
-        reason = f"An album with more than {RENAME_LIMIT} songs cannot be renamed in one step."
+        reason = OVERSIZED_ALBUM
     preview = None
     targets: dict[Path, Path] = {}
     if not reason:
@@ -685,6 +698,36 @@ def _reviewed_id(plan: FilenameRenamePlan, shared: Sequence[SharedPlaylist]) -> 
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def _selected_groups(
+    groups: dict[_AlbumKey, list[_Row]], selected: Sequence[Path]
+) -> tuple[dict[_AlbumKey, list[_Row]], list[LibraryAlbum]]:
+    """A selected run may never add album siblings to a person's choice."""
+    wanted = {normalize_path(path): path for path in selected}
+    if not wanted or len(wanted) != len(selected):
+        raise FilenameRenameError("Select distinct Library files.")
+    kept = {}
+    held = []
+    for key, rows in groups.items():
+        picked = [row for row in rows if wanted.pop(normalize_path(row.path), None) is not None]
+        if not picked:
+            continue
+        if len(picked) == len(rows):
+            kept[key] = rows
+            continue
+        reason = "Only part of this album was selected."
+        songs = tuple(
+            LibrarySong(row.path, row.path, "held", reason, row.record_id) for row in picked
+        )
+        held.append(
+            LibraryAlbum(picked[0].album or picked[0].path.name, songs, "held", reason, None, "")
+        )
+    for path in wanted.values():
+        reason = "This song is outside the current Library."
+        song = LibrarySong(path, path, "unavailable", reason, 0)
+        held.append(LibraryAlbum(path.name, (song,), "unavailable", reason, None, ""))
+    return kept, held
+
+
 def _plan(
     factory: SessionFactory,
     scope: _Scope,
@@ -692,11 +735,15 @@ def _plan(
     paths: Sequence[Path] | None,
     progress: _Progress | None,
     shared: _Shared | None = None,
+    selected: Sequence[Path] | None = None,
 ) -> tuple[LibraryAlbum, ...]:
     albums: list[LibraryAlbum] = []
     service = _PreviewPlanner(factory)
     with shared_album_titles():
-        groups = _inventory(factory, scope, paths)
+        groups = _inventory(factory, scope, paths, selection=selected is not None)
+        held: list[LibraryAlbum] = []
+        if selected is not None:
+            groups, held = _selected_groups(groups, selected)
         for index, rows in enumerate(groups.values()):
             if progress:
                 progress(index, len(groups), rows[0].album or rows[0].path.name)
@@ -728,14 +775,18 @@ def _plan(
     ordered = _ordered(albums, service.picture_waits)
     if scope != _Scope.read(factory):
         raise FilenameRenameError(_CHANGED)
-    return tuple(ordered)
+    return (*ordered, *held)
 
 
 def preview_library(
-    factory: SessionFactory, *, naming_template: str, progress: _Progress | None = None
+    factory: SessionFactory,
+    *,
+    naming_template: str,
+    progress: _Progress | None = None,
+    selected: Sequence[Path] | None = None,
 ) -> tuple[LibraryAlbum, ...]:
     """Read all saved roots, then close the snapshot only if its inputs still agree."""
-    return _plan(factory, _Scope.read(factory), naming_template, None, progress)
+    return _plan(factory, _Scope.read(factory), naming_template, None, progress, selected=selected)
 
 
 def _changed_voter(path: Path) -> FilenameRenameError:

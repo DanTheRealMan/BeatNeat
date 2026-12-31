@@ -26,6 +26,8 @@ from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QFontMetricsF,
     QIcon,
+    QKeyEvent,
+    QMouseEvent,
     QPainter,
     QPaintEvent,
     QPixmap,
@@ -33,6 +35,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -276,6 +279,7 @@ class RelationTable(QTableWidget):
     """Every figure of a view as a sortable table; choosing a row selects its mark."""
 
     row_chosen = Signal(str)
+    clear_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None, *, list_id: str = "") -> None:
         super().__init__(parent)
@@ -375,12 +379,39 @@ class RelationTable(QTableWidget):
                     break
         self.blockSignals(False)
 
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        # Qt sends no selection change for a plain click on the highlighted
+        # row. It still replaces picks made with Ctrl, including in other views.
+        item = self.itemAt(event.position().toPoint())
+        reselect = (
+            event.button() == Qt.MouseButton.LeftButton
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+            and item is not None
+            and item.isSelected()
+        )
+        super().mousePressEvent(event)
+        if reselect:
+            self._chosen()
+
     def _chosen(self) -> None:
         rows = {index.row() for index in self.selectedIndexes()}
-        if rows:
-            key = self.key_of_row(min(rows))
-            if key:
-                self.row_chosen.emit(key)
+        # Qt deselects the current row on Ctrl+click. Forward its key so the
+        # shared selection toggles just that row, leaving the other picks alone.
+        if not rows and not QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.clear_requested.emit()
+            return
+        key = self.key_of_row(min(rows) if rows else self.currentRow())
+        if key:
+            self.row_chosen.emit(key)
+        else:
+            self.clear_requested.emit()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.clear_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class _HelpLabel(QLabel):
@@ -478,10 +509,14 @@ class RelationPanel(QFrame):
         layout.addWidget(self.help_label)
         # Deleting the card deletes the view without telling it: let its jobs go first.
         self._guard = DestructionGuard(self, view.release_threads)
+        # During a new figure's layout the table and drawing still have the old hit targets.
+        view.layout_pending.connect(lambda: self.stack.setEnabled(False))
         view.layout_ready.connect(self.refresh)
+        view.layout_ready.connect(lambda: self.stack.setEnabled(True))
         view.selection_changed.connect(self._view_selection)
         view.activated.connect(self.activated)
         self.table.row_chosen.connect(self._row_chosen)
+        self.table.clear_requested.connect(view.clear_selection)
         self._apply_style()
 
     def set_framed(self, framed: bool) -> None:
@@ -774,6 +809,7 @@ class NetworkPanel(RelationPanel):
         self.matches_label = QLabel("")
         self.matches_label.setObjectName("chartCardNote")
         self.toolbar.addWidget(self.matches_label)
+        self.network.layout_ready.connect(lambda: self._find(self.find_edit.text()))
         self.fit_button = QPushButton(words.GRELATIONS_FIT())
         self.fit_button.setProperty("kind", "quiet")
         self.fit_button.setToolTip(words.GRELATIONS_NETWORK_FIT())

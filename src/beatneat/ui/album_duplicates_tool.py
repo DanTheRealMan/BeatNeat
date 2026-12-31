@@ -24,14 +24,18 @@ import ntpath
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 from typing import Any, ClassVar, Final
 
 from beatneat.application.plex_album_duplicates import parse_group_id
 from beatneat.application.plex_check import is_generic
+from beatneat.domain.plex_album_duplicates import artist_identity_key
 from beatneat.messages import Message
+from beatneat.ui import messages_tools_plex as notes
 from beatneat.ui import review_messages as words
+from beatneat.ui.absent_names import absent_row, instead, why_absent
 from beatneat.ui.audit_controls import AuditInterrupted
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.plex_details import (
@@ -65,7 +69,13 @@ _WHY: Final = 3
 _MERGE: Final = "merge"
 _SEPARATE: Final = "separate"
 _SPLITS: Final = "splits"
+# 0.9.10: everything a check of typed names answers, and the artists of it that are right or that
+# Plex doesn't have.
+_NAMED_CHIP: Final = "named"
+_RIGHT: Final = "right"
+_ABSENT: Final = "absent"
 _CHIPS: Final[tuple[tuple[str, Message], ...]] = (
+    (_NAMED_CHIP, words.TOOL_ANSWERS_ALL),
     (_MERGE, words.ALBUM_DUPLICATES_MERGE),
     (_SEPARATE, words.ALBUM_DUPLICATES_SEPARATE),
     (_SPLITS, words.ALBUM_DUPLICATES_SPLITS),
@@ -102,14 +112,12 @@ ALBUM_PAGE: Final = 100
 SPLIT_PAGE: Final = 5_000
 # A Continue compares this many groups at a time with the ones it has, by their IDs only.
 LIST_PAGE: Final = 500
-MAX_ALBUM_GROUPS: Final = 256
 # The operation takes at most this many artist names.
 MAX_ARTISTS: Final = 100
 # The detail pane names at most this many folders, values and artists.
 _NAMED: Final = 5
-# Why the check has no answer: typed names that no artist has, albums without an artist, and
-# tracks whose files the look for splits could not compare.
-_NAMES: Final = "names"
+# Why the check has no answer: albums without an artist, and tracks whose files the look for splits
+# could not compare.
 _NO_ARTIST: Final = "no_artist"
 _TRACKS: Final = "tracks"
 
@@ -183,7 +191,7 @@ def _merges(item: Mapping[str, Any]) -> list[tuple[str, list[str]]]:
 
 
 # A copy as it is shown: how many tracks it has, and their folders.
-_Copy = tuple[int, frozenset[str]]
+_Copy = tuple[int, frozenset[str], tuple[Mapping[str, Any], ...]]
 # What the person saw, or what the plan holds now: each merge, every copy in it, and the copies
 # that stay.
 _Shown = tuple[frozenset[tuple[str, frozenset[str]]], dict[str, _Copy], frozenset[str]]
@@ -194,7 +202,7 @@ def _folders(copy: Mapping[str, Any]) -> frozenset[str]:
 
 
 def _copy(copy: Mapping[str, Any]) -> _Copy:
-    return _count(copy.get("track_count")), _folders(copy)
+    return _count(copy.get("track_count")), _folders(copy), tuple(entries(copy.get("songs")))
 
 
 def _shown(item: Mapping[str, Any]) -> _Shown:
@@ -239,6 +247,37 @@ def _year(copy: Mapping[str, Any]) -> str:
     return str(copy.get("year") or "") or words.ALBUM_DUPLICATES_NO_YEAR()
 
 
+def _right_row(about: Mapping[str, Any]) -> ToolRow:
+    """A typed artist whose albums Plex lists once each."""
+
+    title, albums = str(about.get("title") or about.get("name") or ""), _count(about.get("albums"))
+    return ToolRow(
+        key=f"artist:{str(about.get('name')).casefold()}",
+        cells=(
+            words.ALBUM_DUPLICATES_N_ALBUMS(n=albums),
+            title,
+            "",
+            words.ALBUM_DUPLICATES_ONCE(),
+            "",
+        ),
+        why="",
+        selectable=False,
+        payload={"kind": _RIGHT, "albums": albums},
+        answer="right",
+    )
+
+
+def _absent_row(about: Mapping[str, Any], names: Sequence[str]) -> ToolRow:
+    cells = (
+        words.ALBUM_DUPLICATES_N_ALBUMS(n=0),
+        str(about.get("name") or ""),
+        "",
+        words.PLEX_ARTISTS_ABSENT_SHORT(),
+        instead(about),
+    )
+    return absent_row(about, names, cells, kind=_ABSENT)
+
+
 def _short_list(values: Sequence[str]) -> str:
     named = list(values[:_NAMED])
     if (more := len(values) - len(named)) > 0:
@@ -252,9 +291,10 @@ class _Read:
 
     albums: int = 0
     total: int = 0
-    # What it could not look at, by reason, and the typed names among it.
+    # What it could not look at, by reason.
     unread: dict[str, int] = field(default_factory=dict)
-    missing: tuple[str, ...] = ()
+    # How many artists the person named.
+    names: int = 0
     # None: it did not look for splits.
     split_tracks: int | None = None
     # The folders with undecided tags that are not listed, because there are too many.
@@ -286,20 +326,20 @@ class AlbumDuplicatesTool:
     )
     column_widths = (140, 120, 80, 160, 200)
     change_column = words.ALBUM_DUPLICATES_COL_PROPOSAL.text
+    right_column = words.ALBUM_DUPLICATES_COL_WHY.text
     item_heading = words.ALBUM_DUPLICATES_COL_ALBUM.text
     why_column = ""  # the detail pane says why
     reason_words: ClassVar[Mapping[str, Message]] = {
-        _NAMES: words.PLEX_TOOLS_NAMES_NONE,
         _NO_ARTIST: words.ALBUM_DUPLICATES_NO_ARTIST,
         _TRACKS: words.ALBUM_DUPLICATES_UNCOMPARED,
     }
     noun = "album"
-    preview_limit = MAX_ALBUM_GROUPS
     cancellable = True
     resumable = True
     # A Continue returns the whole list: it starts over when Plex lists other albums by then.
     continue_replaces = True
     preview_cancellable = True
+    preview_progress = True
     has_full_tool = False
     takes_query = True
     rows_are_files = False
@@ -316,7 +356,8 @@ class AlbumDuplicatesTool:
             words.ALBUM_DUPLICATES_SHOW.text,
             kind="chips",
             choices=tuple((label.text, value) for value, label in _CHIPS),
-            notes=("", "", words.ALBUM_DUPLICATES_SPLITS_NOTE.text),
+            notes=("", "", "", words.ALBUM_DUPLICATES_SPLITS_NOTE.text),
+            named=_NAMED_CHIP,
             match=_in_chip,
         ),
         ToolFilter(
@@ -411,8 +452,6 @@ class AlbumDuplicatesTool:
                     rows.extend(self._group_row(item) for item in entries(result.get("items")))
                     read.albums = _count(result.get("albums_total"))
                     read.total = _count(result.get("total"))
-                    read.missing = tuple(map(str, result.get("artists_not_found") or ()))
-                    read.unread[_NAMES] = len(read.missing)
                     if named is None:
                         read.unread[_NO_ARTIST] = _count(result.get("albums_without_artist"))
                     done = following + len(entries(result.get("items")))
@@ -424,6 +463,9 @@ class AlbumDuplicatesTool:
                         progress(done, read.total, words.ALBUM_DUPLICATES_COMPARING())
                 if with_splits:
                     rows.extend(self._split_rows(service, read, progress, is_cancelled))
+                if named is not None:
+                    rows = self._answers(service, rows, named, is_cancelled)
+                    read.names = len(named)
         except AuditInterrupted:
             self._stopped = (tuple(rows), read)
             return self._outcome(rows, read, stopped_at=offset)
@@ -475,11 +517,11 @@ class AlbumDuplicatesTool:
             counts[_SPLITS] = sum(_in_chip(row, _SPLITS) for row in rows) + read.undecided
         elif stopped_at is None:
             read_note = " · ".join((read_note, words.ALBUM_DUPLICATES_NO_SPLITS()))
-        if read.missing:
-            missing = words.PLEX_TOOLS_NAMES_WHICH(names=_short_list(read.missing))
-            read_note = " · ".join((read_note, missing))
-        # Albums without an artist are albums already; names and tracks come on top.
-        extra = read.unread.get(_NAMES, 0) + read.unread.get(_TRACKS, 0)
+        if read.names:
+            counts |= {_NAMED_CHIP: len(rows), _SPLITS: 0}
+            read_note = " · ".join((words.TOOL_ANSWERS_NAMES(n=read.names), read_note))
+        # Albums without an artist are albums already; tracks come on top.
+        extra = read.unread.get(_TRACKS, 0)
         groups = sum(row.unread for row in rows)
         stopped = stopped_at is not None
         return AuditOutcome(
@@ -500,6 +542,66 @@ class AlbumDuplicatesTool:
             unsolved_reasons={
                 SETTING: sum(bool(mapping(row.payload).get("setting")) for row in rows)
             },
+            named=bool(read.names),
+            names=read.names,
+        )
+
+    @staticmethod
+    def _answers(
+        service: Any,
+        rows: Sequence[ToolRow],
+        names: Sequence[str],
+        is_cancelled: Callable[[], bool],
+    ) -> list[ToolRow]:
+        """The results in the order of the typed names, with a line for each name that has none:
+        its albums are all there once, or Plex doesn't have it."""
+
+        found = service._plex_album_duplicates().artists_named(names, is_cancelled=is_cancelled)
+        if is_cancelled() or len(found) < len(names):
+            raise AuditInterrupted
+        by_artist: dict[str, list[ToolRow]] = {}
+        for row in rows:
+            by_artist.setdefault(artist_identity_key(row.cells[1]), []).append(row)
+        listed: list[ToolRow] = []
+        for name, about in zip(names, found, strict=True):
+            own = by_artist.pop(key := artist_identity_key(name), None)
+            if own is not None:
+                listed += own
+                by_artist[key] = []  # another spelling of the same name has its answer
+            elif about.get("albums"):
+                listed.append(_right_row(about))
+            else:
+                listed.append(_absent_row(about, names))
+        return listed + [row for own in by_artist.values() for row in own]
+
+    @staticmethod
+    def answers_text(rows: Sequence[ToolRow], counts: Mapping[str, int]) -> str:
+        """How the typed names came out, in one sentence. One artist with albums to put right has
+        the heading that every check has."""
+
+        del counts
+        answers = [row for row in rows if row.answer]
+        if len(rows) == 1 and answers:
+            right = answers[0].answer == _RIGHT
+            message = words.TOOL_ANSWERS_ONE_RIGHT if right else words.PLEX_ARTISTS_ABSENT
+            return message(name=answers[0].cells[1])
+        artists = len({artist_identity_key(row.cells[1]) for row in rows})
+        if artists < 2:
+            return ""
+        parts = (
+            (sum(row.selectable for row in rows), words.ALBUM_DUPLICATES_FOUND),
+            (
+                sum(_kind(row) == _SEPARATE and not (row.unread or row.unsolved) for row in rows),
+                words.ALBUM_DUPLICATES_N_SEPARATE,
+            ),
+            (sum(row.answer == _RIGHT for row in rows), words.TOOL_ANSWERS_N_RIGHT),
+            (sum(row.unsolved for row in rows), words.TOOL_PAGE_UNSOLVED),
+            (sum(row.unread for row in rows), words.TOOL_PAGE_UNREAD_UNREADABLE),
+            (sum(row.answer == _ABSENT for row in rows), words.PLEX_ARTISTS_N_ABSENT),
+        )
+        return words.TOOL_ANSWERS_SUM(
+            checked=words.PLEX_ARTISTS_CHECKED(n=artists),
+            parts=", ".join(message(n=n) for n, message in parts if n),
         )
 
     def found_in(self, rows: Sequence[ToolRow]) -> int:
@@ -728,6 +830,11 @@ class AlbumDuplicatesTool:
         )
 
     def why(self, row: ToolRow) -> Why:
+        if row.answer == _ABSENT:
+            return why_absent(row)
+        if row.answer == _RIGHT:
+            albums = _count(mapping(row.payload).get("albums"))
+            return Why(title=row.cells[1], text=words.ALBUM_DUPLICATES_ONCE_EACH(n=albums))
         return self._why_split(row) if _kind(row) == _SPLITS else self._why_group(row)
 
     @staticmethod
@@ -742,12 +849,15 @@ class AlbumDuplicatesTool:
         other = words.ALBUM_DUPLICATES_APART if merges else words.ALBUM_DUPLICATES_COPY
         facts: list[tuple[str, str]] = []
         copies = entries(item.get("containers"))
+        comparison: list[tuple[str, tuple[str, ...]]] = []
         for copy in sorted(copies, key=lambda c: order.get(str(c.get("rating_key")), len(order))):
             role = roles.get(str(copy.get("rating_key")), other)
             formats = ", ".join(str(name).upper() for name in mapping(copy.get("formats")))
             about = (_year(copy), _tracks(copy.get("track_count")), formats, _match(copy))
             folders = [str(folder) for folder in copy.get("folders") or []]
             facts.append((role(), "\n".join((" · ".join(filter(None, about)), *folders[:_NAMED]))))
+            songs = tuple(_song(song) for song in entries(copy.get("songs")))
+            comparison.append((f"{len(comparison) + 1} · {role()} · {_year(copy)}", songs))
         differ = _differing(mapping(mapping(item.get("tag_disagreements")).get("fields")))
         notes: list[str] = []
         discs = item.get("cause") == "disc_suffix_differs"  # each disc has its own folder
@@ -759,7 +869,9 @@ class AlbumDuplicatesTool:
         if row.selectable and differ:
             notes.append(words.ALBUM_DUPLICATES_NOTE_TAGS())
         return Why(
-            title=row.cells[0],
+            title=" · ".join(row.cells[:2]),
+            comparison=tuple(comparison) if any(songs for _, songs in comparison) else (),
+            comparison_name=words.ALBUM_DUPLICATES_SONGS(),
             text=(
                 words.ALBUM_DUPLICATES_WHY_MERGE()
                 if row.selectable
@@ -811,32 +923,45 @@ class AlbumDuplicatesTool:
         rows: Sequence[ToolRow],
         query: Mapping[str, Any] | None = None,
         is_cancelled: Callable[[], bool] = lambda: False,
+        progress: Progress | None = None,
     ) -> PreviewOutcome:
         """Plex is read again for the plan. Neither change has an Undo, so what isn't as the
         check showed it is left out and named."""
 
         del query
-        chosen = [row for row in rows if row.selectable][:MAX_ALBUM_GROUPS]
+        chosen = [row for row in rows if row.selectable]
         self._again.expect(row.key for row in chosen)
         splits = [row for row in chosen if _kind(row) == _SPLITS]
         if splits:
-            return self._plan_splits(service, splits, is_cancelled)
+            return self._plan_splits(service, splits, is_cancelled, progress)
         if not chosen:
             return PreviewOutcome(None, 0, words.TOOL_PLEXPLAN_UNCHECKED())
+        options = {"progress": progress, "is_cancelled": is_cancelled} if progress else {}
         plan, changed = plan_as_shown(
             {row.key: _shown(mapping(mapping(row.payload).get("item"))) for row in chosen},
-            lambda left: mapping(service.preview_plex_album_consolidation(list(left))),
+            lambda left: mapping(service.preview_plex_album_consolidation(list(left), **options)),
             lambda found: _planned(entries(found.get("groups"))),
             is_cancelled,
         )
         self._again.changed(changed)
         if plan is not None:
-            return album_preview(plan, changed=len(changed))
+            preview = album_preview(plan, changed=len(changed))
+            if isinstance(preview.context, dict):
+                preview.context["tags"] = {
+                    row.key: row.cells[0]
+                    for row in chosen
+                    if mapping(mapping(row.payload).get("item")).get("tag_disagreements")
+                }
+            return preview
         message = words.ALBUM_DUPLICATES_CHANGED(n=len(changed)) if changed else ""
         return PreviewOutcome(None, 0, message)
 
     def _plan_splits(
-        self, service: Any, rows: Sequence[ToolRow], is_cancelled: Callable[[], bool]
+        self,
+        service: Any,
+        rows: Sequence[ToolRow],
+        is_cancelled: Callable[[], bool],
+        progress: Progress | None,
     ) -> PreviewOutcome:
         folders = {row.key: str(mapping(row.payload).get("folder")) for row in rows}
         seen = {
@@ -847,7 +972,8 @@ class AlbumDuplicatesTool:
         refresh = False
 
         def report(_done: int, _total: int | None, _phase: str) -> None:
-            pass  # the page shows that it plans; this makes a server's plan a run it can cancel
+            if progress:
+                progress(_done, _total or 0, _phase)
 
         while seen and not is_cancelled():
             plan = mapping(
@@ -906,6 +1032,17 @@ class AlbumDuplicatesTool:
                 if group.get("outcome") == "changed"
             )
             self._again.forget(by_folder.intersection(outcome.written or ()))
+            titles = [
+                str(value)
+                for key, value in mapping(context.get("tags")).items()
+                if key in (outcome.written or ())
+            ]
+            if titles:
+                outcome = replace(
+                    outcome,
+                    message=f"{outcome.message} {_short_list(titles)} — "
+                    + words.ALBUM_DUPLICATES_NOTE_TAGS(),
+                )
             return replace(outcome, left_out=self._again.reasons())
         finally:
             forget_plex_lists()
@@ -937,8 +1074,8 @@ class AlbumDuplicatesTool:
         for outcome in entries(result.get("groups")):
             state = str(outcome.get("outcome"))
             lines.append(
-                f"  {outcome.get('artist')} — {outcome.get('title')} (into "
-                f"{outcome.get('primary_rating_key')}): {ALBUM_OUTCOME_LABELS.get(state, state)}"
+                f"  {outcome.get('artist')} — {outcome.get('title')} · "
+                f"{ALBUM_OUTCOME_LABELS.get(state, state)}"
                 + (f" · {outcome.get('message')}" if outcome.get("message") else "")
             )
         apart = sum(key in by_folder for key in done)
@@ -985,20 +1122,34 @@ class AlbumDuplicatesTool:
     ) -> ActionOutcome:
         del key, rows, query
         items = entries(mapping(service.plex_album_merge_journal(limit=50)).get("items"))
-        return ActionOutcome(
-            words.ALBUM_DUPLICATES_JOURNAL_READ(n=len(items)),
-            (
-                f"Merge journal ({len(items):,} newest):",
-                *(
-                    f"  {item.get('updated_at')} · {item.get('artist')} — "
-                    f"{item.get('title')}: {item.get('state')} · "
-                    f"{len(item.get('duplicate_rating_keys') or [])} into "
-                    f"{item.get('primary_rating_key')}"
-                    + (" · interrupted" if item.get("interrupted") else "")
-                    for item in items
-                ),
-            ),
-        )
+        lines: list[str] = []
+        for item in items:
+            try:
+                when = (
+                    datetime.fromisoformat(str(item.get("updated_at")))
+                    .astimezone()
+                    .strftime("%x %H:%M")
+                )
+            except ValueError:
+                when = notes.ALBUM_NO_TIME()
+            answer = (
+                notes.ALBUM_MERGED_VERIFIED()
+                if item.get("state") == "VERIFIED" and not item.get("interrupted")
+                else notes.ALBUM_CHECK_HISTORY()
+            )
+            artist = item.get("artist")
+            if isinstance(artist, Mapping):
+                artist = artist.get("title")
+            lines.append(f"{when} · {item.get('title') or '—'} · {artist or '—'} · {answer}")
+        return ActionOutcome(words.ALBUM_DUPLICATES_JOURNAL_READ(n=len(items)), tuple(lines))
+
+
+def _song(song: Mapping[str, Any]) -> str:
+    number = _count(song.get("number"))
+    seconds = _count(song.get("duration_ms")) // 1000
+    title = str(song.get("title") or words.ALBUM_DUPLICATES_UNTITLED())
+    length = f"{seconds // 60}:{seconds % 60:02}" if seconds else "—"
+    return f"{number or '—'} · {title} · {length}"
 
 
 def _differing(fields: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -1094,10 +1245,11 @@ def album_preview(preview: Mapping[str, Any], *, changed: int = 0) -> PreviewOut
     albums = list(dict.fromkeys(str(group.get("group_id")) for group in groups))
     by_folder = {str(group.get("group_id")) for group in groups if group.get("part")}
     across = {id(group): _name(group) for group in groups if _across(group)}
+    planned_ids = set(albums)
     reasons = Counter(
         _reason([*(entry.get("keep_separate_reasons") or []), str(entry.get("reason"))])
         for entry in refused
-        if str(entry.get("group_id")) not in albums
+        if str(entry.get("group_id")) not in planned_ids
     )
     left_out = (
         *((words.ALBUM_DUPLICATES_CHANGED(n=changed),) if changed else ()),
@@ -1114,7 +1266,11 @@ def album_preview(preview: Mapping[str, Any], *, changed: int = 0) -> PreviewOut
         title=title,
         kind="change",
         eyebrow=words.TOOL_PLEXPLAN_CHANGES(),
-        summary=words.TOOL_PLEXPLAN_ALBUM_SUMMARY(
+        summary=notes.ALBUM_JOIN_ONE(
+            album=_name(groups[0]), copies=duplicates + 1, songs=_count(preview.get("track_count"))
+        )
+        if len(groups) == 1 and not by_folder
+        else words.TOOL_PLEXPLAN_ALBUM_SUMMARY(
             duplicates=words.TOOL_PLEXPLAN_DUPLICATES(n=duplicates),
             groups=words.TOOL_PLEXPLAN_GROUPS(n=len(albums)),
             tracks=_tracks(preview.get("track_count")),
@@ -1127,7 +1283,7 @@ def album_preview(preview: Mapping[str, Any], *, changed: int = 0) -> PreviewOut
                     if id(group) in across
                     else words.TOOL_PLEXPLAN_MERGED
                 )(),
-                words.TOOL_PLEXPLAN_ALBUMS(n=len(group.get("duplicates") or [])),
+                words.TOOL_PLEXPLAN_ALBUMS(n=1 + len(group.get("duplicates") or [])),
                 _kept(mapping(group.get("primary")), str(group.get("title") or "")),
                 tooltip="\n".join(
                     str(value)
@@ -1175,14 +1331,10 @@ def album_preview(preview: Mapping[str, Any], *, changed: int = 0) -> PreviewOut
             "by_folder": sorted(by_folder),
         },
         lines=(
-            f"Merge plan: {plural(len(albums), 'album')}, {plural(duplicates, 'copy', 'copies')}; "
-            f"confirmation {short_id(preview.get('confirmation_id'))}…",
-            # Every merge by name, before Plex gets the first one: there is no Undo.
             *(
-                f"  {_name(group)}: "
-                f"{', '.join(str(copy.get('rating_key')) for copy in _joining(group))} into "
-                f"{mapping(group.get('primary')).get('rating_key')}"
-                for group in groups
+                f"{_name(group)} · {row.before} → {row.after} · "
+                f"{_tracks(group.get('expected_track_count'))}"
+                for group, row in zip(groups, spec.rows, strict=True)
             ),
             *lines,
         ),
@@ -1245,7 +1397,7 @@ def split_preview(preview: Mapping[str, Any], *, changed: int = 0) -> PreviewOut
         ),
         problems=(
             *left_out,
-            # The service names the first thousand; the log below has every folder.
+            # Older servers may return a shorter folder list.
             *(
                 (words.TOOL_PLEXPLAN_LIMIT(limit=len(folders)),)
                 if _count(preview.get("folder_count")) > len(folders)
@@ -1272,4 +1424,4 @@ def split_preview(preview: Mapping[str, Any], *, changed: int = 0) -> PreviewOut
     )
 
 
-__all__ = ["MAX_ALBUM_GROUPS", "AlbumDuplicatesTool", "album_preview", "split_preview"]
+__all__ = ["AlbumDuplicatesTool", "album_preview", "split_preview"]

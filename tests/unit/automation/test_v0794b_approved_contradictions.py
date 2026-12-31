@@ -362,10 +362,9 @@ def test_a_preferred_spelling_names_the_act(factory: Any, tmp_path: Path) -> Non
 
 
 def test_the_artist_authority_order() -> None:
-    """The preferred spelling (ruling af), then a user override, then the recorded canonical
-    spelling, then ruling bn's plain name; the majority is no authority. 0.7.95: the preferred
-    spelling comes first, as in the artist-name authority (one precedence,
-    application/rule_conflicts); 0.7.94 asked the override first."""
+    """A user override, then the preferred spelling (ruling af), then the recorded canonical
+    spelling, then ruling bn's plain name; the majority is no authority. 0.9.10: the override
+    comes first in every place that spells an artist (``domain/artist_names.chosen_spelling``)."""
 
     authority = ArtistSpellingAuthority(
         overrides={"beatles": "The Beatles"},
@@ -382,8 +381,8 @@ def test_the_artist_authority_order() -> None:
         plain_name=True,
     )
 
-    # 0.7.95: ruling af's preferred spelling wins over the user override.
-    assert authority.spelling("beatles") == ("Beatles", "preferred_spelling")
+    # 0.9.10: the user override wins over ruling af's preferred spelling.
+    assert authority.spelling("beatles") == ("The Beatles", "name_authority")
     assert authority.spelling("98 Degrees") == ("98\N{DEGREE SIGN}", "preferred_spelling")
     assert authority.spelling("go-go's") == ("The Go-Go's", "name_authority")
     # bn names the act first, then the authority spells it.

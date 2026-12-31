@@ -53,6 +53,7 @@ from beatneat.ui.media_servers_page import (
     kodi_said,
     was_stopped,
 )
+from beatneat.ui.path_words import path_end
 from beatneat.ui.server_job_watch import JobEnd
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, mapping, plural
@@ -320,7 +321,11 @@ class KodiLibraryTool(KodiTask):
     def apply_blocker(self, rows: Sequence[ToolRow], total: int) -> str:
         if why := super().apply_blocker(rows, total):
             return why
-        ask = bool(rows) and self._unanswered(rows[0].payload.scope)
+        ask = (
+            bool(rows)
+            and isinstance(rows[0].payload, _GoneSong)
+            and self._unanswered(rows[0].payload.scope)
+        )
         return words.KODI_DELETED_FIRST() if ask else ""
 
     def audit(
@@ -352,6 +357,44 @@ class KodiLibraryTool(KodiTask):
             refused = status == "refused"
             self._why_empty = words.KODI_CLEAN_REFUSED() if refused else ""
             reasons = result.get("reasons") or [result.get("message") or ""]
+            if refused and (renamed := entries(result.get("renamed"))):
+                note = words.KODI_SCAN_FIRST(
+                    n=len(renamed), gone=int(result.get("gone_count") or 0)
+                )
+                if len(reasons) > 1:
+                    note += " " + " ".join(str(reason) for reason in reasons[1:])
+                rows = []
+                kept = _KeptWords()
+                for index, line in enumerate(renamed):
+                    old = str(line["file"])
+                    candidates = tuple(str(path) for path in line["candidates"])
+                    history = mapping(line.get("history"))
+                    rows.append(
+                        ToolRow(
+                            str(index),
+                            (
+                                file_and_folder(old)[0],
+                                " · ".join(candidates),
+                                kept[history.get("plays"), history.get("rating")],
+                            ),
+                            "",
+                            selectable=False,
+                            starts_unchecked=True,
+                            unsolved=True,
+                            tooltip="\n".join((old, *candidates)),
+                            payload=(old, candidates),
+                        )
+                    )
+                return self.ended(
+                    AuditOutcome(
+                        tuple(rows),
+                        "Clean is refused",
+                        note,
+                        0,
+                        read=int(result.get("listed") or 0),
+                    ),
+                    unsolved=len(rows),
+                )
             return self.ended(
                 AuditOutcome(
                     (),
@@ -388,7 +431,12 @@ class KodiLibraryTool(KodiTask):
         self._sent = None
         kept = _KeptWords()
         self._total = count
-        note = f"{words.KODI_CLEAN_READ(device=device)} {words.KODI_CLEAN_HOW()}"
+        from beatneat.ui.messages_tools_plex import SERVERS_KODI_MOVES
+
+        note = (
+            f"{words.KODI_CLEAN_READ(device=device)} {words.KODI_CLEAN_HOW()} "
+            + SERVERS_KODI_MOVES()
+        )
         return self.ended(
             AuditOutcome(
                 tuple(
@@ -407,7 +455,7 @@ class KodiLibraryTool(KodiTask):
         history = mapping(line.get("history"))
         return ToolRow(
             key,
-            (name, folder, kept[history.get("plays"), history.get("rating")]),
+            (name, path_end(folder), kept[history.get("plays"), history.get("rating")]),
             "",
             starts_unchecked=True,  # there is no Undo: the person ticks it
             tooltip=path,
@@ -421,6 +469,14 @@ class KodiLibraryTool(KodiTask):
         return self.found_text(found)  # "Clean can't run now": the reasons stand below
 
     def why(self, row: ToolRow) -> Why:
+        if not isinstance(row.payload, _GoneSong):
+            old, candidates = row.payload
+            return Why(
+                title=row.cells[0],
+                path=old,
+                text=words.KODI_POSSIBLE_MOVE(),
+                facts=tuple((words.KODI_NEW_PATH(), path) for path in candidates),
+            )
         song: _GoneSong = row.payload
         facts = [(words.KODI_JOURNAL(), row.cells[2])]
         if song.last_played:
@@ -548,6 +604,7 @@ class _CachedFile:
 
 
 class KodiCachedPicturesTool(KodiTask):
+    needs_folder = True
     """Cached pictures. It shares the key of Kodi library, whose second task it was."""
 
     key = "kodi_library"

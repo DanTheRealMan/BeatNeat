@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 from sqlalchemy import update
-from tests.unit.application.genre_history_support import TRACKS, build_library, library_count
+from tests.unit.application.genre_history_support import TRACKS, Track, build_library, library_count
 
-from beatneat.application.genre_history import reads
+from beatneat.application.genre_history import figures, reads
 from beatneat.application.genre_history.cube import CUBES, CubeRules
 from beatneat.application.genre_history.models import REST_KEY, GenreMark, GraphLimits
 from beatneat.application.genre_history.plays import SourcePlays
@@ -99,6 +99,47 @@ def test_albums_and_artists_count_once_under_their_main_family(library: Any) -> 
     marks = [(cell.mark, cell.tracks) for cell in artists.cells]
     assert_marks_open_their_tracks(factory, marks)
     assert cells(artists)[("1980", "pop")][0] == 2.0  # fleetwood mac and wham!
+
+
+def test_decade_reuses_disjoint_years_without_voting_again(
+    library: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, _ids = library
+    yearly = reads.read_series(
+        factory, basis="release", measure="albums", grain="year", rules=SPLIT
+    )
+
+    def recount(*args: Any) -> str:
+        pytest.fail("No album here spans multiple years of the same decade")
+
+    monkeypatch.setattr(figures, "main_key", recount)
+    decade = reads.read_series(factory, basis="release", measure="albums", rules=SPLIT)
+    assert cells(decade)[("1980", "pop")] == (2.0, 4)
+    assert sum(decade.period_totals.values()) == sum(yearly.period_totals.values())
+
+
+def test_spanning_album_combines_votes_without_altering_its_years(tmp_path: Path) -> None:
+    factory, _ids = build_library(
+        tmp_path,
+        [
+            Track("A", None, "Shared", "One", 1981, ("Rock",)),
+            Track("A", None, "Shared", "Two", 1982, ("Pop",)),
+            Track("A", None, "Shared", "Three", 1983, ("Pop",)),
+            Track("B", None, "Other", "Four", 1981, ("Rock",)),
+            Track("B", None, "Other", "Five", 1981, ("Rock",)),
+        ],
+    )
+    try:
+
+        def albums(grain: Any) -> Any:
+            return cells(reads.read_series(factory, basis="release", measure="albums", grain=grain))
+
+        yearly = albums("year")
+        assert yearly[("1981", "rock")] == (2.0, 3)
+        assert albums("decade") == {("1980", "pop"): (1.0, 3), ("1980", "rock"): (1.0, 2)}
+        assert albums("year") == yearly
+    finally:
+        CUBES.clear()
 
 
 def test_genres_of_one_family_fold_the_rest(library: Any) -> None:

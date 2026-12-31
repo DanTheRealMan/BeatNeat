@@ -348,9 +348,8 @@ DETAILS: dict[str, SettingDetails] = {
         options=(
             level("Empty", "Only the built-in list (the default)."),
             level(
-                "Names",
-                "Comma- or semicolon-separated names, 1-120 characters each, each named once, at "
-                "most 64.",
+                "One name per line",
+                "1-120 characters each, each named once, at most 64.",
             ),
         ),
         default="Empty: only the built-in list of charity ensembles.",

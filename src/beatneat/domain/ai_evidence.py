@@ -33,6 +33,7 @@ from typing import Any, Final, Literal
 from urllib.parse import unquote, urlsplit
 
 from beatneat.domain.ai_models import DEFAULT_MODELS
+from beatneat.domain.outgoing_text import song_fact
 
 type ResearchReportProvider = Literal[
     "off", "claude", "ollama", "openai", "xai", "lm_studio", "openai_compatible", "gemini"
@@ -338,6 +339,8 @@ class DossierTrack:
     # Only sent with ``ai_research_report_sends`` = ``tags_and_names``.
     file_name: str = ""
     folders: tuple[str, ...] = ()
+    # Of ``folders``, a home folder's own names ("Users", "Dana"): never sent (0.9.10).
+    withheld: tuple[str, ...] = ()
     proposals: tuple[DossierProposal, ...] = ()
     evidence: tuple[str, ...] = ()
 
@@ -347,6 +350,12 @@ def _duration_text(seconds: float | None) -> str:
         return ""
     whole = round(seconds)
     return f"{whole // 60}:{whole % 60:02d} ({whole} s)"
+
+
+def _shared(value: object, limit: int = MAX_FIELD) -> str:
+    """One fact as the report may send it (0.9.10: never a path or an e-mail address)."""
+
+    return song_fact(clean_text(value, limit)) or ""
 
 
 def dossier_text(track: DossierTrack, sends: ReportSends) -> str:
@@ -360,26 +369,29 @@ def dossier_text(track: DossierTrack, sends: ReportSends) -> str:
         ("Album artist tag", track.album_artist),
         ("Year tag", track.year),
     ):
-        text = clean_text(value)
+        text = _shared(value)
         lines.append(f"- {label}: {text or '(empty)'}")
     duration = _duration_text(track.duration_seconds)
     lines.append(f"- Length: {duration or '(unknown)'}")
     if track.track_number:
         lines.append(f"- Track number tag: {int(track.track_number)}")
     if sends == "tags_and_names":
-        name = clean_text(track.file_name)
+        name = _shared(track.file_name)
         if name:
             lines.append(f"- File name: {name}")
         for depth, folder in enumerate(track.folders[:2]):
-            text = clean_text(folder)
-            if text:
+            text = _shared(folder)
+            if text and folder not in track.withheld:
                 lines.append(f"- {'Folder' if depth == 0 else 'Parent folder'}: {text}")
     if track.proposals:
         lines.append("Research so far proposed (not confirmed):")
         for proposal in track.proposals[:3]:
-            parts = [f'"{clean_text(proposal.artist)} - {clean_text(proposal.title)}"']
-            if proposal.album:
-                parts.append(f'on "{clean_text(proposal.album)}"')
+            artist, title = _shared(proposal.artist), _shared(proposal.title)
+            if not (artist or title):
+                continue
+            parts = [f'"{artist} - {title}"']
+            if album := _shared(proposal.album):
+                parts.append(f'on "{album}"')
             if proposal.date:
                 parts.append(f"({clean_text(proposal.date, 10)})")
             if proposal.confidence is not None:
@@ -390,7 +402,7 @@ def dossier_text(track: DossierTrack, sends: ReportSends) -> str:
     evidence = [
         clean_text(item, 240)
         for item in track.evidence[:8]
-        if clean_text(item, 240) and not PATH_LIKE.search(str(item))
+        if _shared(item, 240) and not PATH_LIKE.search(str(item))
     ]
     if evidence:
         lines.append("Evidence so far:")

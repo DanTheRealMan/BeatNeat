@@ -72,7 +72,8 @@ def test_a_ready_repair_is_confirmed_and_submitted_as_a_run() -> None:
     service = Service(_preview("ready", "a" * 32))
     audit = tool.audit(service, _progress, lambda: False)
     (row,) = audit.rows
-    assert row.cells == ("Road trip", "2", "01.mp3 → 01.flac") and row.selectable
+    # Each copy with its folder: both often have the same file name (0.9.10).
+    assert row.cells == ("Road trip", "2", "A\\01.mp3 → A\\01.flac") and row.selectable
     assert "Smartlists are never changed: Top rated." in audit.read_note
     assert audit.recent_undo is not None and audit.recent_undo.undo_operation_id == "c" * 32
     preview = tool.preview(service, audit.rows)

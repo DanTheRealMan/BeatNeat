@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960.0 522.0" width="960.0" height="522.0" role="img">
 <title>Which copies leave, and how they come back</title>
-<desc>Compare copies reads the library and changes nothing. Files are grouped only with proof that they hold one recording: an identical file or audio, a matching fingerprint, or the same reviewed recording. Without proof, or for another version or two positions of one album, they are kept apart. Each group keeps the best copy of each format class (audio quality, then the location priority, folder fit, reviewed tags, standard name and shorter path), or the copy you choose. The preview shows which copy stays and why; if you confirm, the other copies go to the Recycle Bin or verified managed recovery, never deleted, and their playlist entries, ratings and plays move to the kept copy. Undo restores the copies and takes the carries back.</desc>
+<desc>Compare copies reads the library and changes nothing. Files are grouped only with proof that they hold one recording: an identical file or audio, a matching fingerprint, or the same reviewed recording. Without proof, or for another version or two positions of one album, they are kept apart. Each group keeps the best copy of each format class (audio quality, then the location priority, folder fit, reviewed tags, standard name and shorter path), or the copy you choose. The preview shows which copy stays and why; if you confirm, the other copies go to the Recycle Bin or the recovery folder, never deleted, and their playlist entries, ratings and plays move to the kept copy. Undo restores the copies and takes the carries back.</desc>
 <rect x="0.5" y="0.5" width="959.0" height="521.0" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
 <text x="24.0" y="34.0" font-family="Barlow" font-size="16" font-weight="600" fill="#E8ECF4">Which copies leave, and how they come back</text>
 <text x="24.0" y="56.0" font-family="IBM Plex Sans" font-size="12" fill="#A5AFC2">Comparing reads only; nothing leaves until you confirm, and nothing is deleted.</text>
@@ -56,8 +56,8 @@
 <rect x="750.0" y="376.0" width="186.0" height="122.0" rx="10" fill="#EE7B73" fill-opacity="0.12" stroke="#EE7B73" stroke-width="1.2" stroke-opacity="0.7"/>
 <text x="762.0" y="398.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Remove the other</text>
 <text x="762.0" y="415.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">copies</text>
-<text x="762.0" y="433.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Recycle Bin or managed</text>
-<text x="762.0" y="449.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">recovery, never deleted;</text>
+<text x="762.0" y="433.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Recycle Bin or the recovery</text>
+<text x="762.0" y="449.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">folder, never deleted;</text>
 <text x="762.0" y="464.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">playlists, ratings and plays</text>
 <text x="762.0" y="480.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">move to the kept copy</text>
 <rect x="508.0" y="376.0" width="186.0" height="122.0" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1.2" stroke-opacity="0.7"/>

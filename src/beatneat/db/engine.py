@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
+import weakref
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from importlib import resources
@@ -16,6 +18,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.engine import URL, Connection
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application import phase_timing
@@ -23,6 +26,7 @@ from beatneat.application.startup_progress import StartupSpan, StartupStep, star
 from beatneat.db import sqlite_library
 from beatneat.db.compressed_text import decode as decode_document
 from beatneat.db.compressed_text import register_sql_function as register_document_function
+from beatneat.db.interrupted_upgrade import InterruptedUpgradeError, Leftovers, already_there
 
 type SessionFactory = sessionmaker[Session]
 
@@ -45,6 +49,9 @@ SQLITE_FUNCTION_FALLBACKS: dict[str, tuple[int, int, int]] = {"octet_length": (3
 ANALYSIS_LIMIT = 1000
 _TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _LOG = logging.getLogger(__name__)
+# 0.9.10: the session factories of this process, while they are in use.
+_FACTORIES: weakref.WeakSet[SessionFactory] = weakref.WeakSet()
+_FACTORIES_LOCK = threading.Lock()
 
 
 def _octet_length(value: object) -> int | None:
@@ -235,6 +242,7 @@ def register_sqlite_validation_functions(dbapi_connection: Any) -> None:
         sql_owner_key,
     )
     from beatneat.application.genre_taxonomy import playlist_genre_is, playlist_genre_matches
+    from beatneat.db.folded_text import register_folding_functions
     from beatneat.db.review_release_projection import register_projection_functions
     from beatneat.db.review_spelling_index import register_spelling_index_functions
     from beatneat.domain.playlist_recipe_fields import playlist_text_key
@@ -248,6 +256,7 @@ def register_sqlite_validation_functions(dbapi_connection: Any) -> None:
     register_document_function(dbapi_connection)
     register_spelling_index_functions(dbapi_connection)
     register_projection_functions(dbapi_connection)
+    register_folding_functions(dbapi_connection)
     dbapi_connection.create_function(
         "mp3_cleaner_playlist_genre_match", 3, playlist_genre_matches, deterministic=True
     )
@@ -465,7 +474,17 @@ def create_session_factory(engine: Engine) -> SessionFactory:
     """
     from beatneat.db.rehearsal import RehearsalAwareSessionFactory
 
-    return RehearsalAwareSessionFactory(bind=engine, expire_on_commit=False, future=True)
+    factory = RehearsalAwareSessionFactory(bind=engine, expire_on_commit=False, future=True)
+    with _FACTORIES_LOCK:
+        _FACTORIES.add(factory)
+    return factory
+
+
+def session_factories() -> tuple[SessionFactory, ...]:
+    """0.9.10: the session factories this process has in use, one for each engine."""
+
+    with _FACTORIES_LOCK:
+        return tuple({id(factory.kw.get("bind")): factory for factory in _FACTORIES}.values())
 
 
 def database_path_of(session_factory: SessionFactory) -> Path | None:
@@ -546,7 +565,7 @@ def _apply_database_updates(
         raise RuntimeError("SQLite foreign-key enforcement could not be suspended for migration.")
     connection.commit()
     try:
-        command.upgrade(config, "head")
+        _upgrade_past_leftovers(connection, config, sqlite_library.file_of_database(url))
         connection.commit()
         _check_database_foreign_keys(connection, required=check_after, after_migration=True)
     except Exception:
@@ -560,6 +579,40 @@ def _apply_database_updates(
         connection.commit()
     if analyze_after:
         refresh_statistics(connection, analyze_after)
+
+
+def _upgrade_past_leftovers(connection: Any, config: Config, database: Path | None) -> None:
+    """Upgrade to the newest revision, also a library that an earlier version left in the middle
+    of one (0.9.10, ``db/interrupted_upgrade``). Costs nothing until a revision meets its own parts.
+
+    Two programs may upgrade the same library at once. Each revision is applied by one of them. The
+    other fails on it, changes nothing and goes on after it.
+    """
+
+    from alembic.runtime.migration import MigrationContext
+    from alembic.util import CommandError
+
+    met: set[str] = set()
+    while True:
+        try:
+            command.upgrade(config, "head")
+            return
+        except (OperationalError, CommandError) as error:
+            connection.rollback()
+            if isinstance(error, OperationalError) and not already_there(error):
+                raise
+            stamp = MigrationContext.configure(connection).get_current_revision()
+            connection.commit()
+            if stamp is None or (stamp in met and isinstance(error, CommandError)):
+                raise
+            if stamp in met:  # It is not something that this revision makes.
+                raise InterruptedUpgradeError(None) from error
+            met.add(stamp)
+            if isinstance(error, CommandError):
+                continue
+            scripts = config.get_main_option("script_location") or ""
+            leftovers = Leftovers(scripts, stamp, database, error)
+            config.attributes["take_away_leftovers"] = leftovers.take_away
 
 
 def _check_database_foreign_keys(

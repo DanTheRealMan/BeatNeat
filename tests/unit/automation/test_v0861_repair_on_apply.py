@@ -36,6 +36,7 @@ from beatneat.automation.service import AutomationService
 from beatneat.cli import main
 from beatneat.config import AppPaths
 from beatneat.db.identification_repository import IdentificationWorkRepository
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.apply_damage import stored_skip_reason
@@ -155,6 +156,10 @@ def _second_track(
 
 def _candidate(service: AutomationService, path: Path, title: str) -> str:
     with service.session_factory.begin() as session:
+        # This proposal belongs to no research run. A written song still has its last one.
+        song = InventoryRepository(session).get_by_path(path)
+        assert song is not None
+        session.get_one(InventoryRecordModel, song.id).current_identification_run_id = None
         candidate = IdentificationReviewRepository(session).replace_candidates(
             path,
             (
@@ -241,7 +246,8 @@ def test_a_truncated_final_frame_is_trimmed_audited_and_then_tagged(tmp_path: Pa
         assert repair["undo"]["operation"] == "audio.repair.undo"
         assert locate_truncated_final_frame(target.read_bytes()) is None
         assert inspect_media(target).metadata.title == "Synthetic Verified Title"
-        assert _state(service, target) == "not_checked"  # the write's projection, as always
+        # The audit after the trim: a write of tags alone keeps what is known of the sound.
+        assert _state(service, target) == "pass"
         # The trim's own receipt keeps the exact original for its Undo.
         assert repair["before_sha256"] != repair["after_sha256"]
 

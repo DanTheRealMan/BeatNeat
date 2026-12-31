@@ -37,6 +37,24 @@ def _mock_service() -> Mock:
     return service
 
 
+def test_plex_playlist_recovery_choice_reaches_both_shared_operations() -> None:
+    service = _mock_service()
+    app = create_api_app(service, api_token="test-token")
+    headers = {"Authorization": "Bearer test-token"}
+    with TestClient(app) as client:
+        for step, method in (
+            ("preview", service.preview_plex_playlist_carry),
+            ("execute", service.execute_plex_playlist_carry),
+        ):
+            for choice in ("leave", "restore", "undo"):
+                data = {"carry_ids": ["a" * 32], "settle": choice}
+                if step == "execute":
+                    data["confirmation_id"] = "checked"
+                answer = client.post("/v1/plex/playlists/carry/" + step, json=data, headers=headers)
+                assert answer.status_code == 200
+                method.assert_called_with(**data, successors=None, dismiss=None)
+
+
 def test_api_routes_delegate_to_the_shared_facade() -> None:
     service = _mock_service()
     app = create_api_app(service, api_token="test-token")
@@ -81,10 +99,10 @@ def test_api_routes_delegate_to_the_shared_facade() -> None:
     service.snapshot_plex_playlists.assert_called_once_with()
     service.plex_playlist_carries.assert_called_once_with(states=["FAILED"], limit=10)
     service.preview_plex_playlist_carry.assert_called_once_with(
-        carry_ids=None, successors=KEPT, dismiss=["d" * 32]
+        carry_ids=None, successors=KEPT, dismiss=["d" * 32], settle=None
     )
     service.execute_plex_playlist_carry.assert_called_once_with(
-        confirmation_id="c", carry_ids=None, successors=KEPT, dismiss=["d" * 32]
+        confirmation_id="c", carry_ids=None, successors=KEPT, dismiss=["d" * 32], settle=None
     )
     ((_paths,), kwargs) = service.execute_library_delete.call_args
     assert kwargs["successor_paths"] == {Path(k): Path(v) for k, v in KEPT.items()}
@@ -128,10 +146,10 @@ def test_mcp_tools_delegate_with_safety_annotations() -> None:
     asyncio.run(exercise())
     service.plex_playlist_carries.assert_called_once_with(states=["CARRIED"], limit=200)
     service.preview_plex_playlist_carry.assert_called_once_with(
-        carry_ids=None, successors=KEPT, dismiss=None
+        carry_ids=None, successors=KEPT, dismiss=None, settle=None
     )
     service.execute_plex_playlist_carry.assert_called_once_with(
-        confirmation_id="c", carry_ids=None, successors=None, dismiss=["d" * 32]
+        confirmation_id="c", carry_ids=None, successors=None, dismiss=["d" * 32], settle=None
     )
     assert service.execute_library_delete.call_args.kwargs["successor_paths"] == {
         Path(k): Path(v) for k, v in KEPT.items()

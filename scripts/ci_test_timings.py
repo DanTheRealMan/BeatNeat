@@ -44,7 +44,7 @@ def junit_durations(paths: Iterable[Path], root: Path) -> dict[str, float]:
             name = case.get("name", "").strip()
             if not classname or not name:
                 continue
-            nodeid = _nodeid(classname, name, root)
+            nodeid = junit_nodeid(classname, name, root)
             seconds = float(case.get("time", "0") or 0.0)
             durations[nodeid] = max(durations.get(nodeid, 0.0), seconds)
     return durations
@@ -80,7 +80,8 @@ def write_baseline(
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def _nodeid(classname: str, name: str, root: Path) -> str:
+def junit_nodeid(classname: str, name: str, root: Path) -> str:
+    """Reconstruct the original pytest ID from a JUnit case."""
     parts = classname.split(".")
     module_length = len(parts)
     while module_length:

@@ -97,7 +97,9 @@ from beatneat.audio.media import (
     read_container,
     sniff_container,
 )
-from beatneat.db.left_out_files import UNUSABLE_STATES, LeftOut
+from beatneat.automation.leveling_review import GONE
+from beatneat.db.inventory_selection import InventorySelection, SelectionCancelled
+from beatneat.db.left_out_files import UNUSABLE_STATES, LeftOut, left_out_scope
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.filesystem.path_identity import library_key
@@ -112,7 +114,6 @@ RENAME_EXECUTE_OPERATION: Final = "library.content_mismatch.rename.execute"
 RENAME_UNDO_OPERATION: Final = "library.content_mismatch.rename.undo"
 MAX_RENAME_PATHS: Final = 256
 MP2_OPERATION: Final = "library.mp2_in_mp3.preview"
-MAX_PATHS: Final = 200_000
 MAX_ROOTS: Final = 256
 MAX_LIMIT: Final = 5_000
 MAX_WORKERS: Final = 16
@@ -143,7 +144,11 @@ class ContentMismatchAudit:
         self._service = service
 
     def _files(
-        self, paths: Sequence[Path] | None, roots: Sequence[Path] | None, left_out: LeftOut
+        self,
+        paths: Sequence[Path] | None,
+        roots: Sequence[Path] | None,
+        left_out: LeftOut,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[list[str], int]:
         """The current Library files of the scope (supported extensions), and how many named
         paths are not current Library files. ``left_out`` counts those of the scope that the last
@@ -154,23 +159,18 @@ class ContentMismatchAudit:
         unknown = 0
         with self._service.session_factory() as session:
             if paths is not None:
-                wanted = {normalize_path(Path(path)): str(path) for path in paths}
-                keys = list(wanted)
-                seen: set[str] = set()
-                for start in range(0, len(keys), _QUERY_CHUNK):
-                    named = session.execute(
-                        select(
-                            record.path, record.normalized_path, record.status, record.error_message
-                        ).where(record.normalized_path.in_(keys[start : start + _QUERY_CHUNK]))
-                    ).all()
-                    for path, normalized, status, message in named:
-                        if status in UNUSABLE_STATES:
-                            if is_supported_media_path(path):
-                                left_out.add(path, status, message)
-                            continue
-                        seen.add(str(normalized))
-                        found.append(str(path))
-                unknown = len(set(keys) - seen)
+                scope = InventorySelection(paths, is_cancelled)
+                query = select(
+                    record.path, record.normalized_path, record.status, record.error_message
+                )
+                for path, _normalized, status, message in scope.rows(session, query):
+                    if status in UNUSABLE_STATES:
+                        unknown += 1
+                        if is_supported_media_path(path):
+                            left_out.add(path, status, message)
+                        continue
+                    found.append(str(path))
+                unknown += scope.unknown
             else:
                 prefixes = (
                     None
@@ -188,12 +188,16 @@ class ContentMismatchAudit:
                         for prefix in prefixes
                     )
 
+                # 0.9.10: without ``roots``, your library alone. A named folder can be any one.
+                mine = left_out_scope(session) if prefixes is None else ()
                 rows = session.execute(
                     select(record.path, record.normalized_path).where(
-                        record.status.not_in(UNUSABLE_STATES)
+                        record.status.not_in(UNUSABLE_STATES), *mine
                     )
-                ).all()
-                for path, normalized in rows:
+                ).yield_per(_QUERY_CHUNK)
+                for index, (path, normalized) in enumerate(rows):
+                    if index % _QUERY_CHUNK == 0 and is_cancelled and is_cancelled():
+                        raise SelectionCancelled
                     gui_yield.pause_for_gui()  # 0.8.35 (part QB): every library row
                     if in_scope(normalized):
                         found.append(str(path))
@@ -201,7 +205,7 @@ class ContentMismatchAudit:
                 for path, normalized, status, message in session.execute(
                     select(
                         record.path, record.normalized_path, record.status, record.error_message
-                    ).where(record.status.in_(UNUSABLE_STATES))
+                    ).where(record.status.in_(UNUSABLE_STATES), *mine)
                 ):
                     gui_yield.pause_for_gui()
                     if in_scope(normalized) and is_supported_media_path(path):
@@ -226,8 +230,8 @@ class ContentMismatchAudit:
     ) -> dict[str, Any]:
         if paths is not None and roots is not None:
             raise ValueError("Name paths or roots, not both.")
-        if paths is not None and not 1 <= len(paths) <= MAX_PATHS:
-            raise ValueError(f"paths names 1-{MAX_PATHS:,} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         if roots is not None and not 1 <= len(roots) <= MAX_ROOTS:
             raise ValueError(f"roots names 1-{MAX_ROOTS} folders.")
         if isinstance(limit, bool) or not 1 <= int(limit) <= MAX_LIMIT:
@@ -239,7 +243,17 @@ class ContentMismatchAudit:
         started = time.monotonic()
         with self._service.session_factory() as session:
             left_out = LeftOut.of(session)
-        files, unknown = self._files(paths, roots, left_out)
+        try:
+            files, unknown = self._files(paths, roots, left_out, is_cancelled)
+        except SelectionCancelled:
+            return {
+                "status": "stopped",
+                "cancelled": True,
+                "stop_reason": "cancelled",
+                "selected": 0,
+                "processed": 0,
+                "next_step": None,
+            }
         # 0.8.62: audio-only .webm and .mkv files are proposed the .mka name.
         mka = bool(self._service._settings().matroska_rename_to_mka)
         scope = _scope_key(paths, roots, mka)
@@ -322,11 +336,13 @@ class ContentMismatchAudit:
                     pairs[f"{mismatch.extension_format}->{mismatch.content}"] += 1
                     document = mismatch.document(path)
                     suggested = Path(str(document["suggested_path"]))
+                    exists = _target_exists(suggested)
                     entry = {
                         "path": path,
                         "kind": CONTENT_KIND,
                         **document,
-                        "suggested_path_exists": name_taken(suggested),
+                        "suggested_path_exists": exists is not False,
+                        "suggested_path_unchecked": exists is None,
                         "writable": False,
                     }
                     held = _track_hold(content, audio_only)
@@ -341,7 +357,9 @@ class ContentMismatchAudit:
                             "operation": MP2_OPERATION,
                             "arguments": {"paths": [path]},
                         }
-                    elif renamable(mismatch.content, mismatch.suggested_suffix):
+                    elif exists is not None and renamable(
+                        mismatch.content, mismatch.suggested_suffix
+                    ):
                         # 0.8.x (unreleased; part C): content_mismatch_files = rename.
                         entry["next_step"] = {
                             "operation": RENAME_PREVIEW_OPERATION,
@@ -602,6 +620,11 @@ def name_taken(target: Path) -> bool:
     share, may hold ``Song.MKA`` beside ``Song.mka``). A folder that cannot be listed counts
     as taken: nothing is proposed into it."""
 
+    return _target_exists(target) is not False
+
+
+def _target_exists(target: Path) -> bool | None:
+    """None means the destination cannot be checked and must stay blocked."""
     if os.path.lexists(target):
         return True
     if os.name != "nt":
@@ -611,7 +634,7 @@ def name_taken(target: Path) -> bool:
         with os.scandir(target.parent) as entries:
             return any(entry.name.casefold() == wanted for entry in entries)
     except OSError:
-        return True
+        return None
 
 
 def _mka_label(path: str | Path) -> str:
@@ -624,7 +647,8 @@ def _mka_entry(path: str) -> dict[str, Any]:
 
     target = mka_path(Path(path))
     media_format = media_format_for_path(path)
-    taken = name_taken(target)
+    exists = _target_exists(target)
+    taken = exists is not False
     entry: dict[str, Any] = {
         "path": path,
         "kind": MKA_KIND,
@@ -635,10 +659,13 @@ def _mka_entry(path: str) -> dict[str, Any]:
         "suggested_suffix": MKA_SUFFIX,
         "suggested_path": str(target),
         "suggested_path_exists": taken,
+        "suggested_path_unchecked": exists is None,
         "suggested_path_in_inventory": False,
         "writable": True,
         "message": (
-            f"The name {target.name} is already taken; nothing is renamed over it."
+            "The destination folder could not be checked."
+            if exists is None
+            else f"The name {target.name} is already taken; nothing is renamed over it."
             if taken
             else MKA_REASON
         ),
@@ -688,15 +715,17 @@ class ContentMismatchRename:
         if not 1 <= len(paths) <= MAX_RENAME_PATHS:
             raise ValueError(f"{RENAME_PREVIEW_OPERATION} takes 1-{MAX_RENAME_PATHS} paths.")
         service = self._service
-        records = service._inventory_records(
-            [Path(path) for path in paths], maximum=MAX_RENAME_PATHS
-        )
+        found = service._library_records([Path(path) for path in paths], maximum=MAX_RENAME_PATHS)
         settings = service._settings()
         mode = settings.content_mismatch_files
         mka = bool(settings.matroska_rename_to_mka)
         backup = self._backup()
         items = [
-            self._item(Path(record.path), mode=mode, mka=mka, backup=backup) for record in records
+            # 0.9.10: a file that was renamed or moved since the check; the others go on.
+            {"path": str(path), "status": "refused", "reason": "not_in_library", "message": GONE}
+            if record is None
+            else self._item(Path(record.path), mode=mode, mka=mka, backup=backup)
+            for path, record in found
         ]
         _refuse_claimed(items)
         self._refuse_sibling_claims(items, mka=mka)
@@ -1006,7 +1035,7 @@ class ContentMismatchRename:
         service = self._service
         outcome: dict[str, Any] = {}
         steps: tuple[tuple[str, Callable[[], object]], ...] = (
-            ("scan", lambda: service.scan(selected_files=list(paths))),
+            ("scan", lambda: service.scan(selected_files=list(paths), after_write=True)),
             ("integrity_audit", lambda: service.integrity_audit(list(paths))),
         )
         for name, step in steps:

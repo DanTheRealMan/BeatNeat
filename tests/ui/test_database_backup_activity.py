@@ -345,6 +345,40 @@ def test_read_only_backup_sends_both_activity_events_to_the_writer(
     assert not WorkflowActivityEventStore(window._session_factory).list_recent()
 
 
+@pytest.mark.parametrize("checking", [False, True])
+def test_backup_refusal_names_folder_reason_and_alternative(
+    window: MainWindow, qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checking: bool
+) -> None:
+    folder = tmp_path / "Elsewhere"
+    folder.mkdir()
+    home = tmp_path / "Home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    target = folder / "backup.sqlite3"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_kw: (str(target), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
+
+    def deny(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError(13, "Private diagnostic")
+
+    if checking:
+        monkeypatch.setattr(database_maintenance.shutil, "disk_usage", deny)
+    else:
+        monkeypatch.setattr(database_maintenance, "reserve_database_copy", deny)
+    window.maintenance_controller._create_database_backup()
+    status = window.settings_controls.database_maintenance_status
+    qtbot.waitUntil(
+        lambda: (
+            not window.maintenance_controller._backup_check.busy
+            and window.maintenance_controller._maintenance_action is None
+        ),
+        timeout=10000,
+    )
+    assert not target.exists()
+    assert str(folder) in status.text() and str(home) in status.text()
+    assert "permission" in status.text().lower() and "Private diagnostic" not in status.text()
+
+
 def test_backup_failure_without_an_activity_writer_points_to_settings(
     window: MainWindow, qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

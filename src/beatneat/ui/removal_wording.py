@@ -35,12 +35,6 @@ def removal_places(destination: str) -> str:
     return f"to {RECOVERY}"
 
 
-def duplicate_safety_text(destination: str) -> str:
-    """The note under the fingerprint look-alikes tool's actions."""
-
-    return words.LOOK_SAFETY_BIN() if uses_recycle_bin(destination) else words.LOOK_SAFETY()
-
-
 def albums_removal_tooltip(destination: str) -> str:
     """The Albums view's Remove files… tooltip."""
 
@@ -55,7 +49,6 @@ __all__ = [
     "RECOVERY",
     "RECYCLE_BIN",
     "albums_removal_tooltip",
-    "duplicate_safety_text",
     "local_removal_place",
     "removal_places",
     "uses_recycle_bin",

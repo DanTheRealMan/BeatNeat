@@ -19,7 +19,9 @@ def _damaged(tmp_path: Path, **settings: str) -> dict[str, object]:
     song = _production_file(music / "Scorpions", rf.synthetic_frames(40))
     pcm = music / "Zappa" / "03 A Whiter Shade of Pale.mp3"
     pcm.parent.mkdir(parents=True)
-    pcm.write_bytes(rf.pcm_wav())
+    # A readable PCM WAV is only a name mismatch. Damage the format chunk so
+    # the non-MP3 control still reaches the damaged-source repair decision.
+    pcm.write_bytes(rf.pcm_wav().replace(b"fmt ", b"JUNK", 1))
     service = _service(tmp_path, [song], **settings)
     try:
         service.integrity_audit([pcm])

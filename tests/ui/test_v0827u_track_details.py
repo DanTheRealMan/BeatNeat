@@ -23,6 +23,7 @@ from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
 from beatneat.db.repositories import InventoryRepository, RootRepository
 from beatneat.domain.scope import ScanRoot
+from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.library_workspace import TrackDetailsPanel, TrackDetailValue
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
@@ -177,6 +178,8 @@ def test_library_details_keep_labels_on_their_values(
     factory, path = _library(tmp_path)
     application = QApplication.instance()
     assert isinstance(application, QApplication)
+    # Start with the desktop's fonts. Wider fallback text can leave no room for Details.
+    assert register_bundled_fonts().complete
     application.setStyleSheet(stylesheet_for_theme(theme, font_size))
     window = MainWindow(factory, user_settings=UserSettings(theme=theme, font_size=font_size))
     qtbot.addWidget(window)
@@ -194,6 +197,7 @@ def test_library_details_keep_labels_on_their_values(
         QApplication.processEvents()
         qtbot.wait(40)
     panel = workspace.track_details
+    assert panel.isVisible()
     assert panel.fields[0] == ("Full path", str(path))
     assert _lines(panel.rows()[0][1]) >= 4
     assert_labels_on_their_values(panel)

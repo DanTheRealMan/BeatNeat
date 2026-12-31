@@ -18,7 +18,6 @@ _FORM_KEYS = {
     "Plex playlists": "plex_playlists",
     "Full decode check": "decode_verify",
     "Read cover facts": "cover_facts",
-    "Check files again": "integrity_recheck",
     words.CHANGED_TITLE.text: "changed_files",
 }
 
@@ -407,6 +406,10 @@ _METADATA_DECLARATIONS = {
         words.TOOL_META_CLASS_BEFORE,
         words.TOOL_META_MANIFEST,
         words.TOOL_META_MANIFEST_TIP,
+        words.TOOL_META_UNDO_RESTORE,
+        words.TOOL_META_UNDO_LATEST,
+        words.TOOL_META_UNDO_LATEST_TIP,
+        words.TOOL_META_UNDO_CHECKING,
     )
 }
 

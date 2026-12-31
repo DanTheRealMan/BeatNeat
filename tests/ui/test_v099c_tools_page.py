@@ -214,8 +214,8 @@ def test_names_in_a_sentence_follow_its_language_not_the_computers(
 def test_the_filters_show_their_tools_and_count_them(hub: _Hub) -> None:
     hub.show(credits=_audit(12), integrity=ToolState("blocked", "1 damaged"))
     chips = hub.page.chips
-    # Duplicates is one more; the approvals of a failed Apply show only while some wait.
-    assert chips.count("all") == len(TOOLS_BY_KEY)
+    # Duplicates is one more.
+    assert chips.count("all") == len(TOOLS_BY_KEY) + 1
     assert chips.count("attention") == 2
     chips.buttons["attention"].click()
     assert set(hub.shown()) == {"credits", "integrity"}
@@ -245,8 +245,7 @@ def test_one_button_folds_and_unfolds_every_group(hub: _Hub) -> None:
     assert button.text() == "Expand all groups" and not hub.shown()
     button.click()
     assert all(group.open for group in hub.tools.groups.values())
-    # No approval of a failed Apply waits, so that tool is not in the list.
-    assert set(hub.shown()) == {*TOOLS_BY_KEY, DUPLICATES} - {APPROVALS}
+    assert set(hub.shown()) == {*TOOLS_BY_KEY, DUPLICATES}
 
 
 def test_the_arrows_go_through_the_list_and_enter_opens(qtbot: Any, hub: _Hub) -> None:
@@ -490,7 +489,7 @@ def test_nothing_is_cut_at_any_width(hub: _Hub, width: int) -> None:
         assert what is not None and what.height() >= what.heightForWidth(what.width())
 
 
-def test_the_lost_approvals_tool_shows_only_while_some_wait(
+def test_the_lost_approvals_tool_stays_after_undo(
     hub: _Hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from beatneat.automation.rolled_back_approval_operations import RolledBackApprovalOperations
@@ -506,7 +505,7 @@ def test_the_lost_approvals_tool_shows_only_while_some_wait(
     hub.show(credits=_audit(12))
     note = hub.tools.groups["tags"].note
     listed = len(hub.shown())
-    assert "rolled_back_approvals" not in hub.shown() and f"{listed} tools" in note.text()
+    assert "rolled_back_approvals" in hub.shown() and f"{listed} tools" in note.text()
     # The search finds it all the same, and what the person used last stays in "Recently used".
     hub.page.finder.setText("Lost approvals")
     assert [match.key for match in hub.page.results.matches] == ["rolled_back_approvals"]
@@ -519,8 +518,11 @@ def test_the_lost_approvals_tool_shows_only_while_some_wait(
     waiting[0] = 3
     hub.tools.refresh_states()  # as after every Apply, and when Tools opens again
     row = hub.tools.rows["rolled_back_approvals"]
-    assert "rolled_back_approvals" in hub.shown() and f"{listed + 1} tools" in note.text()
+    assert "rolled_back_approvals" in hub.shown() and f"{listed} tools" in note.text()
     assert row.badge is not None and row.badge.text().endswith("3 to fix") and row.facts.attention
+    waiting[0] = 0
+    hub.tools.refresh_states()
+    assert APPROVALS in hub.shown() and not row.facts.attention
     # They can't be counted: the tool stays in the list, without a number.
     waiting[0] = RuntimeError("synthetic")
     hub.tools.show_list()

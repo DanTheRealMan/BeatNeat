@@ -61,7 +61,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         example=(
             "An artist with 9 albums, 3 EPs, 40 singles and 2 live albums on MusicBrainz, of "
-            "which your Library has 7 albums: Albums and EPs lists 2 albums and 3 EPs; Every "
+            "which your library has 7 albums: Albums and EPs lists 2 albums and 3 EPs; Every "
             "release type also lists the singles and the live albums you lack."
         ),
         interactions=(
@@ -95,7 +95,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         example=(
             "An artist with 12 official albums and 30 bootleg concert recordings: on, the report "
-            "compares the 12 albums with your Library; off, it lists the bootlegs as missing "
+            "compares the 12 albums with your library; off, it lists the bootlegs as missing "
             "too."
         ),
         interactions=(
@@ -122,7 +122,7 @@ DETAILS: dict[str, SettingDetails] = {
         options=(
             on(
                 "An unmatched album of the artist named like a release group puts one release "
-                "group of that title in your Library; the report says it matched by title."
+                "group of that title in your library; the report says it matched by title."
             ),
             off(
                 "Only matched files count, so an album you have that was never identified is "

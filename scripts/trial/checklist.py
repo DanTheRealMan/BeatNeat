@@ -122,6 +122,11 @@ TOOLS: Final = (
         "Plex shows some songs wrongly. It has not seen one song yet.",
         (
             (
+                "The first time, press Test & Discover on the page.",
+                "The made-up Plex answers. Then you can choose what to compare. After the next "
+                "start it doesn't ask again.",
+            ),
+            (
                 "Compare the whole library, or the folder Quiet Lighthouse.",
                 "The four songs of “Beam” differ: a title, an artist, a date, and no cover in "
                 "Plex. Each difference shows the file's value beside Plex's.",
@@ -280,8 +285,7 @@ TOOLS: Final = (
             ),
             (
                 "Kodi, clean library: check.",
-                "Eight songs whose files are gone. It is clear that this has no Undo, before "
-                "you can confirm.",
+                "Clean stops. Kodi lists 3 possible renames and 5 missing files. Scan first.",
             ),
             (
                 "JRiver, playlists: check, repair, undo.",
@@ -391,14 +395,14 @@ TOOLS: Final = (
         (
             (
                 "Check.",
-                "7 songs. For 5 of them a genre is proposed, with where it comes from.",
+                "BeatNeat suggests a genre for 4 of 7 songs and shows where it came from.",
             ),
             (
-                "Look at the two without a proposal.",
-                "The page says that nothing is known for them.",
+                "Look at the other three songs.",
+                "Check why each song was left out.",
             ),
             (
-                "Write the five, then undo.",
+                "Write the four, then undo.",
                 "Both ways work.",
             ),
         ),
@@ -567,11 +571,11 @@ TOOLS: Final = (
         "Full decode check",
         AUDIO,
         ("decode_verify",),
-        "Ten files are broken inside: two in “Mixed bag / Damaged” and eight in “Workshop”.",
+        "Eight files are broken inside: two in “Mixed bag / Damaged” and six in “Workshop”.",
         (
             (
                 "Check the whole library.",
-                "It takes less than a minute. Ten files are damaged, among them “Scratched "
+                "It takes less than a minute. Eight files are damaged, among them “Scratched "
                 "record” and “Broken tape”. The others are fine.",
             ),
             (
@@ -1007,8 +1011,9 @@ _INTRO: Final = """
 <p>This is a second BeatNeat with made-up music, made-up artists and made-up servers. It can't reach
 your own BeatNeat, your music, Plex or the internet, so try anything.</p>
 <ul>
-<li><b>Open it</b> with <code>Start trial.cmd</code>. The window's title says “Trial copy, made-up
-music”. It takes about 20 seconds, because it first checks that it is on its own.</li>
+<li><b>Open it</b> with <code>Start trial.cmd</code>. The window's title says “Trial copy: made-up
+music and a made-up Plex, not your own”. Search for its artists, for example Juniper Vale: yours
+aren't in it. It takes about 20 seconds, because it first checks that it is on its own.</li>
 <li><b>Start over</b> with <code>Reset trial.cmd</code> (close the window first). Everything you
 changed is as before. Your notes here stay.</li>
 <li><b>Undo</b> is in the tool after a change, and in Activity. Try it often.</li>

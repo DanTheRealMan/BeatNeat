@@ -85,6 +85,7 @@ from beatneat.application.review_rows import (
     review_item_has_date_change,
     review_item_requires_identity_recheck,
 )
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.application.run_names import run_kind
 from beatneat.automation.approval_batch import ApprovalBatchPreview, ApprovalBatchRecord
 from beatneat.automation.lanes import LaneUnavailableError
@@ -602,8 +603,12 @@ class BrowserReviewRuntime:
             query, cursor=cursor, limit=limit, skipped=self.skipped_ids(session)
         )
         rows = public_rows(result.rows)
-        for row in rows:
-            row["skipped"] = row["ref"] in session.skipped
+        for row, source in zip(rows, result.rows, strict=True):
+            row["skipped"] = bool(
+                row["ref"] in session.skipped
+                and row.get("decidable")
+                and not source.get("_apply_undone")
+            )
         return {
             "rows": rows,
             "cursor": result.cursor,
@@ -701,7 +706,7 @@ class BrowserReviewRuntime:
                     else "The file has no cover yet."
                 ),
             },
-            "skipped": ref in session.skipped,
+            "skipped": ref in session.skipped and not item.apply_undone,
             "desktop_only": (
                 "Apply, value editing, album decisions and covers are in BeatNeat's desktop Review."
             ),
@@ -843,12 +848,14 @@ class BrowserReviewRuntime:
                 raise Refusal(409, "review_changed", REVIEW_CHANGED_MESSAGE, "refresh")
             name = display.name(item.path)
             if (
-                item.review_state != ReviewState.REQUIRED.value
+                item.decision_state != ReviewState.REQUIRED.value
                 or item.candidate_status != "proposed"
             ):
                 excluded.append(
                     {"ref": ref, "file": name, "why": "No longer waits for a decision."}
                 )
+            elif action.startswith("approve") and (warnings := approval_warnings(item)):
+                excluded.append({"ref": ref, "file": name, "why": " ".join(warnings)})
             elif item.damaged_source:
                 excluded.append(
                     {"ref": ref, "file": name, "why": "Damaged source: decide it on its own."}

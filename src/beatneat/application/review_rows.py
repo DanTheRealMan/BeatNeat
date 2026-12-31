@@ -9,6 +9,8 @@ an older audit version).
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
@@ -19,12 +21,13 @@ from beatneat.application.proposal_quality import (
     proposal_has_filename_identity_conflict,
 )
 from beatneat.application.release_policy import proposal_requires_original_album_recheck
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.domain.curation_rules import is_charity_ensemble, name_list
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import MANUAL_VALUES_PROVIDER, ReviewQueueItem
 from beatneat.domain.library import metadata_inspection_current
 from beatneat.domain.metadata import normalize_position
-from beatneat.domain.pipeline import ReviewState
+from beatneat.domain.pipeline import LOOKING_UP, ReviewState
 from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, OUTDATED_LABEL
 
 REVIEW_FIELD_LABELS: Final = {
@@ -115,8 +118,10 @@ def review_field_pairs(item: ReviewQueueItem) -> tuple[tuple[str, str | None, st
 
 def review_item_has_metadata_changes(item: ReviewQueueItem) -> bool:
     """Return whether the queue summary contains at least one actual tag proposal."""
-    return bool(item.date_choices) or any(
-        review_values_differ(before, after) for _, before, after in review_field_pairs(item)
+    kept = dict(item.own_edits)
+    return (bool(item.date_choices) and "date" not in kept) or any(
+        name not in kept and review_values_differ(before, after)
+        for name, before, after in review_field_pairs(item)
     )
 
 
@@ -125,7 +130,7 @@ def review_item_requires_user_action(
 ) -> bool:
     """Return whether a current queue row still needs a human Review decision."""
 
-    return bool(
+    return item.apply_undone or bool(
         item.review_state == ReviewState.REQUIRED.value
         and (
             review_item_has_metadata_changes(item)
@@ -174,6 +179,7 @@ def review_item_waits_for_date_choice(item: ReviewQueueItem) -> bool:
     return (
         item.review_state == ReviewState.REQUIRED.value
         and item.automatic_date_conflict
+        and "date" not in dict(item.own_edits)
         and all(
             name == "date" or not review_values_differ(before, after)
             for name, before, after in review_field_pairs(item)
@@ -188,6 +194,8 @@ def review_item_can_approve_in_bulk(item: ReviewQueueItem) -> bool:
         and review_item_has_metadata_changes(item)
         and not review_item_requires_album_recheck(item)
         and not review_item_requires_identity_recheck(item)
+        and not approval_warnings(item)
+        and not item.apply_undone
     )
 
 
@@ -195,9 +203,22 @@ def review_item_has_date_change(item: ReviewQueueItem) -> bool:
     """Whether this pending proposal offers a different date for approval."""
     return (
         "date" not in item.field_policy_kept
+        and "date" not in dict(item.own_edits)
         and item.proposed_date is not None
         and review_values_differ(item.current_date, item.proposed_date)
     )
+
+
+def respelled_artist(items: Iterable[ReviewQueueItem]) -> tuple[str, int] | None:
+    """0.9.10: the artist most of these tracks get in another spelling than research's own (your
+    own pick, a preferred spelling, the Library's), and how many: the question's one example."""
+
+    found = Counter(
+        item.proposed_artist
+        for item in items
+        if item.researched_artist is not None and item.proposed_artist != item.current_artist
+    )
+    return max(found.items(), key=lambda one: one[1]) if found else None
 
 
 def filename_artist_alias_guidance(item: ReviewQueueItem) -> str | None:
@@ -211,7 +232,7 @@ def filename_artist_alias_guidance(item: ReviewQueueItem) -> str | None:
 
 def filename_disagreement_guidance(item: ReviewQueueItem, *, file_name: str | None = None) -> str:
     current = Path(item.path).name if file_name is None else file_name
-    researched = f"{item.proposed_artist} - {item.proposed_title}"
+    researched = f"{item.researched_artist or item.proposed_artist} - {item.proposed_title}"
     choice = "Approve the proposed choices or use Keep on the File name row."
     if RESEARCH_FOUND_SAME_SONG in item.reason:
         return (
@@ -244,10 +265,18 @@ def review_search_text(item: ReviewQueueItem) -> str:
             item.duration_integrity,
             item.duration_kind,
             item.reason,
+            undone_label(item) if item.apply_undone else None,
+            *approval_warnings(item),
             "damaged source" if item.damaged_source else None,
             item.damage_summary,
         )
     ).casefold()
+
+
+def undone_label(item: ReviewQueueItem) -> str:
+    at = "" if item.undone_at is None else f" at {item.undone_at.astimezone():%H:%M}"
+    # The cover the approval saved stays; nothing writes it until a new approval.
+    return f"Undone{at}{' · Cover kept' if item.undone_cover_kept else ''}"
 
 
 def review_state_word_pair(
@@ -267,6 +296,15 @@ def review_state_word_pair(
     row's ``(review_item_requires_identity_recheck, review_item_requires_album_recheck)``, when
     the caller has them already."""
 
+    if item.recording_check_pending and item.reason.startswith(LOOKING_UP):
+        return (LOOKING_UP,) * 2
+    if (
+        item.review_state == ReviewState.NOT_READY.value
+        and item.candidate_status == "proposed"
+        and item.effective_change_state == "no_changes"
+        and not has_metadata_changes
+    ):
+        return ("Already so", "Ready · Filename/Path Change")
     if rechecks is None:
         identity_recheck = review_item_requires_identity_recheck(item)
         album_recheck: bool | None = None
@@ -275,16 +313,14 @@ def review_state_word_pair(
     if identity_recheck:
         word = "File name disagrees"
     elif item.candidate_status == "applied":
+        if item.apply_undone:
+            word = undone_label(item)
+            return word, word
         if item.saved_cover:
-            # 0.8.65 review: the cover its approval saved is still owed (a job holds it, the
-            # window closed first, or the file changed): it read as any applied row before. Once
-            # its Apply is undone, the cover is only kept: nothing writes it.
-            word = "Undone · Cover kept" if item.apply_undone else "Applied · Cover waiting"
-            return (word, word)
+            return "Applied · Cover waiting", "Applied · Cover waiting"
         if album_recheck is None:
             album_recheck = review_item_requires_album_recheck(item)
-        # 0.8.65: an Apply that was undone can't be undone again.
-        applied = "Undone" if item.apply_undone else "Applied · Undo available"
+        applied = "Applied · Undo available"
         word = "Album Recheck Needed" if album_recheck else applied
     elif artwork_updated:
         word = "Artwork updated · Undo available"
@@ -348,7 +384,7 @@ def review_row_facts(item: ReviewQueueItem, rechecks: tuple[bool, bool] | None =
     facts = (FACT_IDENTITY_RECHECK if rechecks[0] else 0) | (
         FACT_ALBUM_RECHECK if rechecks[1] else 0
     )
-    if item.review_state == ReviewState.REQUIRED.value:
+    if item.decision_state == ReviewState.REQUIRED.value:
         facts |= FACT_REQUIRED
     elif item.review_state == ReviewState.APPROVED.value:
         facts |= FACT_APPROVED

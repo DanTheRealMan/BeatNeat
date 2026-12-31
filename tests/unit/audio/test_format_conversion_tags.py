@@ -43,6 +43,9 @@ def test_conversion_tags_round_trip_to_other_tag_systems(
     tags.add(TXXX(encoding=3, desc="MusicBrainz Album Id", text=[_ALBUM_ID]))
     tags.add(TXXX(encoding=3, desc="Unmapped field", text=["other text"]))
     tags.add(POPM(email="rating@example.invalid", rating=128, count=5))
+    # Leveled by 0.9.9 or before: the album mark still has its old name.
+    tags.add(TXXX(encoding=3, desc="REPLAYGAIN_ALBUM_GAIN", text=["-4.00 dB"]))
+    tags.add(TXXX(encoding=3, desc="MP3_CLEANER_REPLAYGAIN_ALBUM_MEMBERSHIP", text=["a" * 64]))
     picture = BytesIO()
     Image.new("RGB", (32, 20), (64, 96, 128)).save(picture, format="PNG")
     tags.add(APIC(encoding=3, mime="image/png", type=3, desc="", data=picture.getvalue()))
@@ -54,6 +57,7 @@ def test_conversion_tags_round_trip_to_other_tag_systems(
     stage_codec.encode(recipe, input_path=source)
     planned = read_conversion_tags(source, target)
     assert "Unmapped field" in planned.unmapped
+    assert not [name for name in planned.unmapped if "MEMBERSHIP" in name]
 
     write_conversion_tags(stage, planned, target, cover_max_dimension=16)
     result = read_conversion_tags(stage, target)
@@ -64,6 +68,10 @@ def test_conversion_tags_round_trip_to_other_tag_systems(
     assert result.fields["comment"] == ("Synthetic comment",)
     assert result.fields["rating"] == ("0.6",)
     assert result.fields["play count"] == ("5",)
+    assert result.loudness == {
+        "REPLAYGAIN_ALBUM_GAIN": ("-4.00 dB",),
+        "BEATNEAT_REPLAYGAIN_ALBUM_MEMBERSHIP": ("a" * 64,),
+    }
     assert result.cover is not None
     with Image.open(BytesIO(result.cover.data)) as image:
         assert image.size == (16, 10)

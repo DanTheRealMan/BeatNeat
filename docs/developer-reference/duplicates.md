@@ -24,6 +24,10 @@ which copy to keep:
   `kept_because` (names both folders when folder fit decides).
 - `group_id`: SHA-256 of the members' normalized paths, `dup-` + 20 hex characters.
 
+Every read of copies uses `db.inventory_scope.library_files`: `load_rows`, `fingerprint_group_ids`,
+the folder readers, the recycle check and the intake comparison. A kept copy outside the library
+would take the song out of it.
+
 Use `db.inventory_scope.normalize_path` for local file selections and per-file permissions.
 In the pure Windows path rules, `domain.duplicate_albums.path_key` uses `ntpath.normcase`
 for members, keepers and playlist successors. Text folding can make `Straße.mp3` and
@@ -447,16 +451,22 @@ refusals and reasons, of every item's whole document and of the summary). Tests:
   `expected_mp3_lowpass`, `implied_kbps`); `effective_bits` / `_sample_rate` / `_channels`;
   `encoder_tier`; `equivalent_kbps`. `error_score` counts decoder damage (`DAMAGE_CLASSES`) and
   non-conformant frames (`NONCONFORMANT_CLASSES`) in classes.
-- `CopyQuality` is a copy as the model sees it; `merged_header` lets the inventory's bit rate and
-  counted duration win over mutagen's guesses.
-- Elimination ranking: `Stage(name, value, band=, absolute=, describe=)`; `eliminate` (a stage is
-  skipped when any copy still compared lacks its value); `full_order`; `pairwise` (the first
-  stage separating two copies, as a `Loss` with both descriptions); `quality_stages(settings,
-  group_context(copies))` per factor in a fixed sub-order; `drm_stage`, `ordered_stages`,
-  `factor_of`, `stage_label`, `loss_sentence`.
+- `playback_rank` compares damage before class and optional factors in both models.
+  A full-length FLAC verified against its stored sample checksum keeps its exception.
+  Even one unexplained error ranks below a clean decode. A `repairable` verdict ties with
+  `pass` here; `repair_reasons` and the `repair` stage decide about it. `playback_hold` stops an
+  unmeasured replacement and a damaged keeper displacing a better copy. A header-only
+  result is provisional. Basic reads cached profiles with decoding turned off.
+- `CopyQuality` carries the profile and any recorded repair finding codes. `merged_header`
+  uses the inventory's bit rate and counted duration.
+- `eliminate` compares known values while leaving unknown copies in contention.
+  `full_order` repeats the comparison. `pairwise` reports the first
+  stage separating two copies as a `Loss` with both descriptions. The model uses
+  `quality_stages(settings, group_context(copies))` for each factor. `ordered_stages`
+  puts playback first even when the user leaves out the optional integrity factor.
 - `domain/duplicate_copies.py`: `CopyFacts` has `quality` (the profile), `duration` and
   `fingerprint_ber`. `rank_copies(..., quality=)` delegates to `rank_copies_detailed` when
-  `quality.detailed`: buckets by DRM and format class (`_class_stage`), the quality factors, then
+  `quality.detailed`: buckets by DRM, playback damage and format class, the quality factors, then
   the tie-breaks of `_tie_stages` (a remaster first when `remaster`, location, folder fit when
   fitting folders are preferred, tags, standard name, path; the path makes the order total).
   `RankedCopy.quality_summary` / `quality_reason`; `detailed_pairwise`, `detailed_best`,
@@ -563,6 +573,24 @@ refusals and reasons, of every item's whole document and of the summary). Tests:
   `library.duplicates.user_data.restore.undo` undo carries; `batched_operations._undo_user_data`
   does it for the bulk recovery restore. `playlist_repair_operations.Removal.batch_run_id` links a
   removal to its batch.
+- A `failed` entry of `library.recovery.restore.execute` has `recovery_required: true` when its
+  file is in place all the same (its record or its playlist files broke off). Never say "Nothing
+  was written" for it.
+- `automation/restore_undo.py` undoes a restore. Each restore event names its run
+  (`recovery_restore_run_id`), the Undo of a carry names it too, and the Undo of a tag write has an
+  id derived from the run (`carry_undo_id`). The new removal names the restore
+  (`duplicate_undo_of_restore`). These are details of existing journal events: no migration.
+  - `restore_undo_proof.py` proves the kept copy (`KeptCopyProof`): journaled bytes, then audio,
+    then fingerprints of the whole files when the removal recorded no audio (`match_to_the_end`:
+    every part of about five seconds must match). `audio_digests` also reads an MP3 without the
+    APEv2 and Lyrics3 tags behind its audio.
+  - `restore_undo_plex.py` holds the arithmetic of ratings, plays and tags: what the restore took,
+    and what a song got since.
+  - `restore_undo_run.py` carries out the plan (`UndoRun`). After any failure it reads the files
+    and the journal (`undo_moves`) before it takes a gift back. A song that is put back names the
+    restore (`restore_undo_put_back`), so the restore stays open for another Undo.
+  - `test_v0910_restore_undo_kill_points.py` cuts the power before every commit, file change and
+    Plex write.
 - Settings: `duplicate_copies_carry_user_data`, `duplicate_copies_user_data_target`,
   `duplicate_copies_user_data_rating`, `duplicate_copies_user_data_play_counts`,
   `duplicate_copies_user_data_tags`, `duplicate_copies_user_data_file_frames`.
@@ -628,6 +656,93 @@ refusals and reasons, of every item's whole document and of the summary). Tests:
   never copied automatically.
 - `replacement_copies.replacement_candidates(recovery_folders=...)` uses it through
   `AutomationService._replacement_search_folders`.
+
+</details>
+
+<details>
+<summary><strong>Fingerprint look-alikes</strong></summary>
+
+- `application/duplicate_service.DuplicateAnalysisService` reads the groups (records that share a
+  Chromaprint algorithm-2 fingerprint and duration). `group_key(digest, duration_ms)` names a group
+  everywhere, so one fingerprint with two lengths is two groups. A read never writes.
+- `list_look_alikes(LookAlikeScope(paths, folder))` begins a check: the fingerprint ids by their
+  first path, the `LookAlikeCoverage` of the scope (each track counted once, as compared or under
+  its `CoverageGap`) and the tracks elsewhere that were not compared.
+  `read_look_alikes(ids, keys=, member_limit=)` reads their copies. `fingerprint_coverage(scope)`
+  is the coverage alone.
+- The check runs in a worker, and so does what costs time per group: the name of a group and the
+  comparison with the groups already decided (`same_copies`). The page only takes the finished list.
+- `application/look_alikes.py` has no Qt. `LookAlikeCheck.read(progress, stopped)` reads in chunks
+  and goes on where it stopped. `look_alike(group, settings)` names the suggested copy, the doubts
+  that make a group "check by ear" and what differs.
+- `keep_order(members, settings)` is the ranking of the Duplicates workspace
+  (`domain/duplicate_copies`) over the facts of the records; `fingerprint_keeper` is its first
+  copy. A member's `integrity` counts only for the current `AUDIT_VERSION`.
+- `unproven_keeper(keeper, member, settings)` says why no copy goes without a person: its refusal
+  code, for the page and for `preview_auto_deduplicate`. It asks the Duplicates rule
+  (`domain/duplicate_copies.unproven_replacement`), so a new reason there holds here too. It adds a
+  damaged keeper, and a lossless keeper beside a lossy copy when its origin isn't known: one
+  fingerprint for both means that it can have been made from the lossy one.
+- An `.m4a`, `.wma`, `.wv` or `.mka` file doesn't say by its ending whether it is lossless.
+  `_read_codecs` asks `duplicate_copies.FileReader.codec_is_lossless`, the reader of Duplicates, for
+  each such member whose codec no analysis stored. `DuplicateCandidateMember.codec` is `unread` when
+  the header can't be read, and then the origin is unclear (`kept_copy_origin_unclear`).
+- `LookAlike.held` is the first such code, and then there is no suggestion.
+  `ui/look_alikes_cards.held_words` has the page's words for some codes; every other code shows the
+  text that Duplicates has for it (`duplicate_refusals.display_reasons`).
+- `LookAlikeCheck.covered(when)` is the `CheckedScope` the page keeps with the groups. Only when it
+  is `complete` may the page say "No identical fingerprints". `ui/look_alikes_answer.py` has the
+  headline, the note and the step facts; a new way to skip a track is a new `CoverageGap`.
+- The controller saves a finished check of every track for the Tools list (`_save_result`), dated to
+  its beginning, so a change during the check makes it old.
+- The gaps are worded by `ui/tool_left_open.LeftOpen`, as on the shared tool page. Without a
+  `complete` check (`LookAlikesPage.whole`) the steps Check and Review stay `partial`, and the
+  card after a removal is not green.
+- **One removal path.** The page hands its decision to the removal of the Duplicates workspace:
+  `AutomationService.preview_duplicate_copies_removal(chosen=...)` and
+  `execute_duplicate_copies_removal(chosen=...)`. `chosen` holds `ChosenGroup`s: the digest and
+  length, and the size and time of each copy that stays or goes **as the page showed it**. It is
+  internal to the desktop; the API and MCP don't take it.
+- `DuplicateCopyOperations._chosen_groups` checks `chosen` like any outside input
+  (`look_alikes.chosen_problem`): the group is read again, and a changed, missing or added copy, a
+  file in two groups or in both lists, or a group without a copy that stays refuses that group.
+  Before each move `_StayingCopies` checks that a copy that stays is still on disk.
+- A chosen group is removed on its own (`_one_by_one`). A group that fails is reported and the next
+  one goes on. `for_one_question` takes whole groups up to `REMOVE_COPIES` (256 copies that go) and
+  `REMOVE_FILES` (1,024 files with those that stay).
+- `ui/look_alikes_page.py` (`LookAlikesPage`, a `ToolShell`) shows and collects choices. It reads
+  and writes nothing itself: `LookAlikesController` answers `check_asked`, `remove_asked`,
+  `undo_asked`, `bytes_asked` and `play_asked`. `RunState` is the one running line.
+- `ui/look_alikes_model.py` holds the groups and the choices; `GroupRow.remove` is `None` until the
+  person decides, so nothing starts marked. `swap()` puts the tool's own groups aside while one
+  Library track is shown.
+- `ui/look_alikes_cards.py` draws the copies side by side (`GroupView`, `CopyPanel`),
+  `ui/look_alikes_keys.py` lists the keys for the page and for Help, `ui/look_alikes_question.py`
+  makes the confirmation.
+- When the cards open or refresh, `duplicate_plex_refresh.read_copy_facts` reads ratings and plays
+  for visible copies with Plex enabled outside Safe Mode. The worker verifies the server,
+  settings and file identity. Only the newest request can update the visible group.
+- The controller's `library_changed()` marks the check out of date. A paused check starts over
+  when something wrote meanwhile (`_CheckRun.writes`).
+- `ui/look_alikes_question.py` reads the preview: a damaged copy that stays comes first, then what
+  would be lost (`_LOST` maps the notes of the preview to texts), then the groups left out.
+- A removal that breaks off is rebuilt from the journal (`LookAlikesController._journaled`), so what
+  moved is shown with its Undo.
+- **Undo.** Every copy is journaled with `duplicate_batch_run_id`. Home and Activity show one row
+  per run, and its Undo is the page's: `LibraryDeleteController.undo_library_removal`. The page
+  hears the end of either through `restore_ended`, with a `NotRestored` for each copy that did not
+  come back and the playlists that stay as they are. A removal that was paused and continued is two runs, so two rows.
+- **The record comes back too.** Taking a file out of the Library resets its fingerprint,
+  identification, Review state and integrity result. `RemovalJournal.keep_evidence` writes them into
+  the receipt, and every restore gives them back
+  (`InventoryRepository.give_back_evidence`) when the file has the same size and time and nothing
+  newer was recorded.
+- Tests: `tests/unit/application/test_v0910w_look_alikes.py`,
+  `tests/integration/test_v0910w_look_alike_reads.py`, `tests/ui/test_v0910w_look_alikes_page.py`,
+  `tests/ui/test_v0910w_look_alikes_window.py`, `tests/ui/test_v0910w_look_alikes_undo.py`,
+  `tests/ui/test_v0910w_look_alikes_codecs.py`, `tests/unit/automation/test_v0910w_chosen_removal.py`,
+  `tests/unit/automation/test_v0910w_partial_undo.py`.
+  `tests/ui/test_v0910w_look_alikes_answers.py` has the table of the ways a track can go unchecked. `tests/ui/look_alikes_pages.py` drives the page.
 
 </details>
 

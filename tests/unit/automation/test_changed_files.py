@@ -58,6 +58,24 @@ def engine(service):
     return ChangedFiles(service)
 
 
+def test_the_preview_says_when_the_latest_record_and_check_were_made(library):
+    path = song(library)
+    song(library, "other.mp3", folder="Other")
+    check = engine(library)
+    folder = str(path.parent)
+    empty = check.preview(folder=folder)
+    assert empty["recorded_at"] is None and empty["checked_at"] is None
+    check.run(folder=folder, remember=True)
+    first = check.preview(folder=folder)
+    assert first["recorded_at"] and first["checked_at"] >= first["recorded_at"]
+    # A later comparison leaves the record as it is.
+    check.run(folder=folder, remember=True)
+    second = check.preview(folder=folder)
+    assert second["recorded_at"] == first["recorded_at"]
+    assert second["checked_at"] > first["checked_at"]
+    assert check.preview(folder=str(path.parents[1] / "Other"))["checked_at"] is None
+
+
 def test_a_fresh_read_finds_a_same_size_same_date_change_without_replacing_the_record(library):
     song(library, "other.mp3", folder="Other")
     path = song(library)
@@ -97,7 +115,8 @@ def test_a_normal_save_needs_a_new_record_and_the_exact_agreement(library):
     path.write_bytes(b"another size")
     assert check.run(remember=True)["counts"] == {"saved": 1}
     (prior,) = check.results()["items"]
-    assert prior["result"] == "Saved since then"
+    assert prior["result"] == "Saved since then. The sound was not compared."
+    assert (prior["recorded_size"], prior["size"]) == (5, 12)
     replace(path, b"another word")
     with pytest.raises(ValueError, match="changed"):
         check.run(accept=prior["accept"])
@@ -126,15 +145,19 @@ def test_explicit_folder_only_paging_and_missing_files(library):
     assert check.run()["counts"] == {"different": 1, "missing": 1, "same": 3}
     summary = check.preview()
     assert summary["groups"] == {
-        "needs_look": 1,
+        "needs_look": 2,
+        "sound_not_compared": 0,
         "saved_since": 0,
         "unchanged": 3,
-        "could_not_read": 1,
+        "could_not_read": 0,
         "everything": 5,
     }
     assert summary["counts"] == {"different": 1, "missing": 1, "same": 3}
-    assert len(check.results(outcome="needs_look")["items"]) == 1
-    assert len(check.results(outcome="could_not_read")["items"]) == 1
+    assert [item["outcome"] for item in check.results(outcome="needs_look")["items"]] == [
+        "different",
+        "missing",
+    ]
+    assert check.results(outcome="could_not_read")["items"] == []
     assert check.results(outcome="saved_since")["items"] == []
     assert len(check.results(outcome="unchanged")["items"]) == 3
     assert len(check.results(outcome="everything")["items"]) == 5
@@ -544,3 +567,27 @@ def test_tools_badge_counts_saved_records_and_completed_comparison_runs(library)
     _run(library.session_factory, 8, "completed", "library.changed_files.run")
     _run(library.session_factory, 3, "failed", "library.changed_files.run")
     assert badge().text == "Last run · 8 min ago"
+
+
+def test_a_check_of_one_folder_or_a_decision_is_no_run_of_the_tool(library):
+    from tests.unit.application.test_t1090_badges import _NOW, _run
+
+    from beatneat.application.tool_states import read_tool_states
+
+    operation = "library.changed_files.run"
+
+    def badge():
+        return read_tool_states(library.session_factory, now=_NOW)["changed_files"].text
+
+    def asked(minutes, **arguments):
+        _run(library.session_factory, minutes, "completed", operation, **arguments)
+
+    asked(50, folder="C:/Music", speed="fast")
+    assert badge() == "No saved result"
+    asked(40, folder=None, speed="fast")
+    assert badge() == "Last run · 40 min ago"
+    # What came later was about a part: the last check of everything stays.
+    asked(30, folder="C:/Music")
+    asked(20, accept="saved-1")
+    asked(10, selected=["1-1"], give_up=True)
+    assert badge() == "Last run · 40 min ago"

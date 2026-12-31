@@ -86,8 +86,11 @@ def test_projection_preserves_pipeline_state_for_verified_artwork_only_change(
     )
     with session_factory.begin() as session:
         model = session.query(InventoryRecordModel).filter_by(path=str(source)).one()
-        model.size_bytes = receipt.after.size_bytes
-        model.modified_time_ns = receipt.after.modified_time_ns
+        # Only evidence for the verified input can follow the artwork edit.
+        assert (model.size_bytes, model.modified_time_ns) == (
+            receipt.before.size_bytes,
+            receipt.before.modified_time_ns,
+        )
         model.fingerprint_state = "ready"
         model.fingerprint = "still-valid-audio-fingerprint"
         model.provider_lookup_state = "completed"
@@ -103,6 +106,10 @@ def test_projection_preserves_pipeline_state_for_verified_artwork_only_change(
     with session_factory() as session:
         record = InventoryRepository(session).get_by_path(source)
     assert record is not None
+    assert (record.size_bytes, record.modified_time_ns) == (
+        receipt.after.size_bytes,
+        receipt.after.modified_time_ns,
+    )
     assert record.fingerprint_state.value == "ready"
     assert record.fingerprint == "still-valid-audio-fingerprint"
     assert record.provider_lookup_state.value == "completed"

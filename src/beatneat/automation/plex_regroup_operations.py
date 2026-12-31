@@ -635,7 +635,7 @@ class PlexRegroupOperations:
             "scan_count": len(scannable),
             # 0.7.96 part B: tracks whose tags Plex did not take, and the moves planned.
             "ignored_tags_count": len(ignored_paths),
-            "ignored_tags_paths": ignored_paths[:500],
+            "ignored_tags_paths": ignored_paths,
             "move_count": sum(len(plan.get("moves") or ()) for plan in plans),
             # 0.8.1: the moves out of shared containers and the tracks kept in one.
             "shared_container_move_count": sum(
@@ -654,7 +654,7 @@ class PlexRegroupOperations:
                 str(item.get("path"))
                 for item in document.get("items") or ()
                 if item.get("status") == "not_in_plex"
-            ][:500],
+            ],
             "settings": {
                 "plex_regroup_after_write": settings.plex_regroup_after_write,
                 "plex_regroup_missing_album": settings.plex_regroup_missing_album,
@@ -1249,13 +1249,13 @@ def _summary(preview: Mapping[str, Any]) -> dict[str, Any]:
                 ],
             }
             for plan in preview.get("albums") or ()
-        ][:200],
+        ],
         "shared_container_move_count": preview.get("shared_container_move_count") or 0,
         "kept_in_shared_container_count": preview.get("kept_in_shared_container_count") or 0,
         "scanned_folders": preview.get("scanned_folders") or [],
         "not_in_plex_paths": preview.get("not_in_plex_paths") or [],
         "ignored_tags_count": preview.get("ignored_tags_count") or 0,
-        "ignored_tags_paths": (preview.get("ignored_tags_paths") or [])[:200],
+        "ignored_tags_paths": preview.get("ignored_tags_paths") or [],
     }
 
 

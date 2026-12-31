@@ -79,7 +79,7 @@ def test_the_scan_lists_unsupported_audio_and_records_lost_audio(tmp_path: Path)
         scan = service.scan(roots=[root])
         listed = service.invoke("library.unsupported_audio.list", {})
         empty_only = service.invoke("library.unsupported_audio.list", {"zero_length_only": True})
-        service.integrity_audit([files["riff_mp3"]])
+        audit = service.integrity_audit([files["riff_mp3"]])
         damaged = service.invoke("review.damaged_sources.list", {})
         with service.session_factory() as session:
             assert InventoryRepository(session).get_by_path(files["real_wav"]) is not None
@@ -112,10 +112,13 @@ def test_the_scan_lists_unsupported_audio_and_records_lost_audio(tmp_path: Path)
     assert flac["lost_audio"] is True and flac["container"] == "empty"
     assert "zero_length" in flac["damage_codes"]
     assert "Restore the file from a backup" in flac["guidance"]
-    riff = items["03 A Whiter Shade of Pale.mp3"]
-    assert riff["lost_audio"] is False
-    assert riff["container"] == "wav" and riff["container_matches_extension"] is False
-    assert "RIFF WAVE" in riff["container_label"]
+    # The WAV reader can now verify the audio despite the incorrect extension.
+    assert files["riff_mp3"].name not in items
+    (riff,) = audit["results"]
+    assert riff["state"] == "attention"
+    (mismatch,) = [f for f in riff["findings"] if f["code"] == "extension_content_mismatch"]
+    assert mismatch["severity"] == "attention"
+    assert "RIFF WAVE" in mismatch["summary"] and "rename it to .wav" in mismatch["summary"]
     assert damaged["unsupported_lost_audio"]["count"] == 2
     gone = {Path(item["path"]).name: item["status"] for item in after["items"]}
     assert gone["Fragile.iso"] == "gone"

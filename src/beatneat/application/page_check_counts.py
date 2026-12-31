@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Final
 
@@ -30,6 +30,9 @@ class PageCounts:
     headline: str
     unread: int = 0
     unsolved: int = 0
+    # What the unsolved ones are in the summary, and numbers that a tool names beside these three.
+    unsolved_words: str = ""
+    apart: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def summary(self) -> str:
@@ -41,7 +44,8 @@ class PageCounts:
             part
             for part in (
                 self.headline if self.found or not left_open else "",
-                f"{self.unsolved:,} can't be put right here" if self.unsolved else "",
+                self.unsolved_words
+                or (f"{self.unsolved:,} can't be put right here" if self.unsolved else ""),
                 f"{self.unread:,} not checked" if self.unread else "",
             )
             if part
@@ -209,6 +213,7 @@ def folder_art_counts(answers: Mapping[str, int], *, unread: int = 0) -> PageCou
 # The files that a check of the artists' names did not compare.
 _NAMES_LEFT_OUT: Final = (
     "files_unread",
+    "out_of_reach_count",
     "manual_lane_rows_excluded",
     "files_with_several_artists",
 )
@@ -256,19 +261,33 @@ def artist_names_counts(
     return PageCounts(found, headline, unread=unread, unsolved=answers["stays"])
 
 
-# What says that something about the Library is wrong or not known.
-_BACKUP_ATTENTION: Final = ("unexpected", "before_first_scan", "not_compared")
-
-
-def backup_compare_counts(result: Mapping[str, Any], restorable: int) -> PageCounts:
-    """``restorable``: how many rows of the report have a recovery copy to put back."""
+def backup_compare_counts(result: Mapping[str, Any]) -> PageCounts:
+    """What is missing, and beside it what the comparison leaves open. The songs that BeatNeat
+    removed count apart: with one of them the result is not "all clear"."""
 
     by_class = _mapping(result.get("by_class"))
-    listed = _count(result.get("listed"))
-    lost = sum(_count(by_class.get(name)) for name in _BACKUP_ATTENTION)
-    # A check that compared nothing is never clear.
-    found = max(restorable, lost, int(not listed))
-    return PageCounts(found, "Files that differ from their configured mirror.")
+    found, removed = _count(by_class.get("unexpected")), _count(result.get("removed_in_app"))
+    gone = _count(by_class.get("before_first_scan"))
+    unread = _count(by_class.get("not_compared"))
+    if not (result.get("clear") or found or removed or gone or unread):
+        unread = 1  # a whole folder has no backup copy, or probably the wrong one
+    return PageCounts(
+        found,
+        "Files that are missing or changed, compared with their backup copies"
+        if found
+        else "Nothing is missing from the Library",
+        unread,
+        removed + gone,
+        unsolved_words=" · ".join(
+            f"{count:,} {what}"
+            for count, what in (
+                (removed, "removed in BeatNeat"),
+                (gone, "gone before their first scan"),
+            )
+            if count
+        ),
+        apart={"removed_in_app": removed},
+    )
 
 
 # Plex --------------------------------------------------------------------------------------------

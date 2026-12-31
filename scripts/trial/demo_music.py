@@ -468,7 +468,7 @@ def _library() -> tuple[Song, ...]:
             0,
             0,
             known=("Juniper Vale/Weathervane", 2),
-            sound="Juniper Vale/Hay Loft",
+            sound="Juniper Vale/Weathervane/Hay Loft",
             ids=False,
             note="research",
         ),

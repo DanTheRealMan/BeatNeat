@@ -14,11 +14,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html import escape
 from typing import Final
 
 from PySide6.QtCore import QPointF, QSize, Qt, Signal
-from PySide6.QtGui import QKeyEvent, QPainter, QPaintEvent, QPolygonF
+from PySide6.QtGui import QFocusEvent, QKeyEvent, QPainter, QPaintEvent, QPolygonF
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -36,6 +37,7 @@ from beatneat.db.ui_state_repository import ToolAuditRecord
 from beatneat.messages import display_date, display_time, text_locale
 from beatneat.ui import review_messages as m
 from beatneat.ui.design_system import STATE_BY_KEY, StateBadge
+from beatneat.ui.focus_order import show_in_view
 from beatneat.ui.toast import announce
 from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY, ToolEntry
 from beatneat.ui.tool_header import Touch, touch_words
@@ -182,7 +184,9 @@ def check_now(state: ToolState) -> tuple[ToolAuditRecord, bool] | None:
     return audit, old or audit.attention is not trouble
 
 
-def row_facts(key: str, state: ToolState | None, now: datetime | None = None) -> RowFacts:
+def row_facts(
+    key: str, state: ToolState | None, now: datetime | None = None, *, selected: int = 0
+) -> RowFacts:
     """A tool's badge and what the filters go by: its live state or its saved check, whichever is
     newer."""
 
@@ -213,6 +217,8 @@ def row_facts(key: str, state: ToolState | None, now: datetime | None = None) ->
         # A result without its scope may come from one folder: it is no answer for the tool.
         # Files that wait for their first check are a fact, not a finding.
         left = open_words(audit.unread, audit.unsolved, audit.never) or m.TOOLS_CHECK_AGAIN()
+        if key == "backup_compare" and audit.unsolved and not audit.unread:
+            left = m.BACKUPS_LIST_GONE(n=audit.unsolved)
         style = "ready" if audit.attention else "not_started" if audit.never else "hint"
         return RowFacts(RowBadge(style, left, audit.summary or left), audit.attention, checked=True)
     kind = "" if state.badge is None else state.badge.kind
@@ -224,6 +230,8 @@ def row_facts(key: str, state: ToolState | None, now: datetime | None = None) ->
             RowBadge("applied", clear, audit.summary or clear), checked=True, clear=True
         )
     if key == "plex_sidecars":
+        if selected == 1:
+            return RowFacts()
         return RowFacts(RowBadge("hint", m.TOOLS_LIST_SELECT_ONE(), m.TOOLS_LIST_SELECT_ONE_TIP()))
     if key == "cover_only":
         return RowFacts(RowBadge("hint", m.TOOLS_LIST_SELECT(), m.TOOLS_BADGE_CHOOSE()))
@@ -328,6 +336,7 @@ class RowButton(QPushButton):
     go to the rows beside it."""
 
     stepped = Signal(int)
+    entered = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -343,6 +352,10 @@ class RowButton(QPushButton):
     def minimumSizeHint(self) -> QSize:
         layout = self.layout()
         return super().minimumSizeHint() if layout is None else layout.minimumSize()
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self.entered.emit()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.modifiers() in (
@@ -843,11 +856,18 @@ class ToolSearchResults(QWidget):
         announce(self, words)
 
     def move_by(self, step: int) -> None:
-        """Up or Down: go to the result before or after the chosen one, and say it."""
+        """Up or Down: go to the result before or after the chosen one, and say it. The keyboard
+        goes along when it is on a result, so that Enter opens the result that was said."""
 
         if not self.rows:
             return
+        on_result = any(row.hasFocus() for row in self.rows)
         self._choose((self.current + step) % len(self.rows))
+        if on_result:
+            row = self.rows[self.current]
+            row.setFocus(Qt.FocusReason.OtherFocusReason)
+            show_in_view(row)
+            return  # a control that gets the keyboard is said by itself
         match = self.matches[self.current]
         announce(
             self,
@@ -889,6 +909,7 @@ class ToolSearchResults(QWidget):
             row.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             row.clicked.connect(lambda _checked=False, chosen=match: self.opened.emit(chosen))
             row.stepped.connect(self.move_by)
+            row.entered.connect(partial(self._choose, len(self.rows)))
             self._rows.addWidget(row)
             self.rows.append(row)
         if self.rows:

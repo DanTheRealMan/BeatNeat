@@ -77,8 +77,8 @@ from beatneat.application.cover_facts import (
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.parallel_work import configured_worker_processes, ordered_map
 from beatneat.db.cover_facts_repository import CoverFactsStore, FactEntry
+from beatneat.db.inventory_selection import InventorySelection, SelectionCancelled
 from beatneat.db.models import InventoryRecordModel
-from beatneat.db.repositories import normalize_path
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.domain.cover_facts import FACTS_VERSION, CoverFacts
 
@@ -93,8 +93,6 @@ SUMMARY: Final = "library.cover_facts.summary"
 CHUNK: Final = 32
 MIN_WORKERS: Final = 1
 MAX_WORKERS: Final = 4
-MAX_NAMED_PATHS: Final = 200_000
-MAX_LISTED_FAILURES: Final = 100
 WRITE_WAIT_POLL_SECONDS: Final = 1.0
 DEFAULT_SMALL_COVER_PIXELS: Final = 300
 MAX_SUMMARY_LIMIT: Final = 500
@@ -158,6 +156,7 @@ def select_targets(
     paths: Sequence[Path] | None = None,
     reread: bool = False,
     include_unreadable: bool = False,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> Selection:
     """The Library files to read, in folder order (see the module)."""
 
@@ -165,7 +164,7 @@ def select_targets(
     facts = FACTS_TABLE.c
     with factory() as session:
         where = library_scope(session)
-        rows = session.execute(
+        query = (
             select(
                 record.id,
                 record.path,
@@ -180,34 +179,25 @@ def select_targets(
                 )
             )
             .where(and_(literal(True), *where))
-        ).all()
-    named: set[str] | None = None
-    if paths is not None:
-        named = {normalize_path(Path(path)) for path in paths}
-    selected: list[tuple[str, ReadTarget]] = []
-    in_scope = 0
-    current = 0
-    seen: set[str] = set()
-    for record_id, path, normalized, size, mtime, status in rows:
-        key = str(normalized)
-        if named is not None:
-            if key not in named:
-                continue
-            seen.add(key)
-        in_scope += 1
-        wanted = (
-            reread or status is None or (include_unreadable and str(status) in UNREADABLE_STATUSES)
         )
-        if status is not None:
-            current += 1
-        if wanted:
-            selected.append((key, ReadTarget(int(record_id), str(path), int(size), int(mtime))))
-    selected.sort(key=lambda item: item[0])
+        scope = InventorySelection(paths, is_cancelled)
+        selected: list[ReadTarget] = []
+        in_scope = current = 0
+        for record_id, path, _normalized, size, mtime, status in scope.rows(session, query):
+            in_scope += 1
+            if status is not None:
+                current += 1
+            if (
+                reread
+                or status is None
+                or (include_unreadable and str(status) in UNREADABLE_STATUSES)
+            ):
+                selected.append(ReadTarget(int(record_id), str(path), int(size), int(mtime)))
     return Selection(
-        targets=[target for _key, target in selected],
+        targets=selected,
         in_scope=in_scope,
         current=current,
-        named_not_in_library=0 if named is None else len(named - seen),
+        named_not_in_library=scope.unknown,
     )
 
 
@@ -418,8 +408,7 @@ def read_targets(
                         else "failed"
                     )
                     outcomes[kind] += 1
-                    if len(failures) < MAX_LISTED_FAILURES:
-                        failures.append({"path": target.path, "reason": reason})
+                    failures.append({"path": target.path, "reason": reason})
             try:
                 stored_now = store.put_many(entries)
             except Exception as error:
@@ -671,14 +660,28 @@ class CoverFactsRuns:
         """``library.cover_facts.read``. ``controls`` (the desktop's window: its pause, stop,
         running writes and refresh) replace ``is_cancelled`` and ``progress``."""
 
-        if paths is not None and not 1 <= len(paths) <= MAX_NAMED_PATHS:
-            raise ValueError(f"paths names 1-{MAX_NAMED_PATHS:,} files.")
-        if limit is not None and (isinstance(limit, bool) or not 1 <= int(limit) <= 1_000_000):
-            raise ValueError("limit is 1-1,000,000 files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
+        if limit is not None and (isinstance(limit, bool) or int(limit) < 1):
+            raise ValueError("Choose a limit of at least one file.")
         worker_count = self._workers(workers)
-        selection = select_targets(
-            self._factory, paths=paths, reread=reread, include_unreadable=include_unreadable
-        )
+        try:
+            selection = select_targets(
+                self._factory,
+                paths=paths,
+                is_cancelled=controls.is_cancelled if controls else is_cancelled,
+                reread=reread,
+                include_unreadable=include_unreadable,
+            )
+        except SelectionCancelled:
+            return {
+                "status": "stopped",
+                "cancelled": True,
+                "stop_reason": "cancelled",
+                "selected": 0,
+                "processed": 0,
+                "next_step": None,
+            }
         targets = selection.targets
         if limit is not None:
             targets = targets[: int(limit)]

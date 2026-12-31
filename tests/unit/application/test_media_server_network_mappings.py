@@ -54,6 +54,14 @@ def test_paths_map_to_network_addresses_and_back() -> None:
     assert local_path_for_server("smb://nas/Music/../x.mp3", mappings) is None
 
 
+def test_a_folder_whose_name_grows_when_it_is_folded_keeps_every_name_whole() -> None:
+    mappings = (NetworkPathMapping(local_root=r"M:\Straße", server_root="smb://nas/Straße"),)
+    for line in ("smb://nas/Straße/Jazz/x.mp3", "SMB://NAS/STRAßE/Jazz/x.mp3"):
+        assert local_path_for_server(line, mappings) == r"M:\Straße\Jazz\x.mp3"
+    # Another folder, also for Windows.
+    assert local_path_for_server("smb://nas/Strasse/Jazz/x.mp3", mappings) is None
+
+
 def test_drive_unc_and_posix_server_sides_still_map() -> None:
     windows = (NetworkPathMapping(local_root=r"M:\Music", server_root=r"\\NAS\Music"),)
     assert map_network_path(r"M:\Music\A\b.mp3", windows) == r"\\NAS\Music\A\b.mp3"

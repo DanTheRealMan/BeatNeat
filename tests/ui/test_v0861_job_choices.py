@@ -142,6 +142,8 @@ def test_each_control_per_job_state(
             return
         assert bar.pause_button.isEnabled() is pause, state
         assert bar.continue_button.isEnabled() is continue_, state
+        assert bar.continue_button.isHidden() is not continue_, state
+        assert bar.pause_button.isHidden() is continue_, state
         assert bar.cancel_button.isEnabled() is cancel, state
         _plain(
             bar.pause_button.toolTip(), bar.continue_button.toolTip(), bar.cancel_button.toolTip()
@@ -153,7 +155,7 @@ def test_each_control_per_job_state(
 def test_a_job_that_cant_hold_part_way_says_so() -> None:
     one_step = JobControls()
     assert not one_step.can_pause and not one_step.cancel
-    assert "can't pause or be cancelled part-way" in one_step.cancel_tooltip()
+    assert one_step.cancel_tooltip() == "This step has to finish before the job can stop."
     cancel_only = JobControls(stop=True)
     assert not cancel_only.can_pause and cancel_only.cancel
     assert "can't hold part-way" in cancel_only.pause_tooltip()

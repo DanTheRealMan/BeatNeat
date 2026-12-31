@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtWidgets import QComboBox, QLineEdit, QListWidget
+from PySide6.QtWidgets import QComboBox, QLineEdit, QListWidget, QPlainTextEdit
 from tests.ui.settings_layout_check import assert_placed
 from tests.ui.test_v0784_curation_rule_settings import _form_row, _window
 
@@ -29,15 +29,15 @@ def test_store_songs_offers_off_and_apple(qtbot: Any, tmp_path: Path) -> None:
 
 def test_the_container_row_sits_in_place_saves_and_reloads(qtbot: Any, tmp_path: Path) -> None:
     window, session_factory = _window(qtbot, tmp_path)
-    edit = window.findChild(QLineEdit, CONTAINER_ROW.object_name)
+    edit = window.findChild(QPlainTextEdit, CONTAINER_ROW.object_name)
     assert edit is not None
     assert SETTINGS_BY_FIELD[FIELD].control == CONTAINER_ROW.object_name
     placed = _form_row(edit)
     assert placed is not None and placed[1] == "Library container folders"
     assert_placed(window, "plex_poster_misidentified_check", FIELD)
-    assert edit.text() == UserSettings().library_container_folders
+    assert ", ".join(edit.toPlainText().split("\n")) == UserSettings().library_container_folders
 
-    edit.setText("Music;  Inbox")
+    edit.setPlainText("Music\n  Inbox")
     window.save_settings()
     with session_factory() as session:
         saved = UserSettingsRepository(session).load()

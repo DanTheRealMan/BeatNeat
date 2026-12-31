@@ -35,11 +35,13 @@ from PySide6.QtCore import QTimer, Signal, Slot
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QComboBox, QLabel, QWidget
 
+from beatneat.application.lookup_consent import UNREADABLE
 from beatneat.automation.musicbrainz_recheck_runs import RECHECK_STATUS
 from beatneat.messages import Message, display_number, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.review_handoff_card import ReviewHandoffCard, change_rows, set_kind, time_text
 from beatneat.ui.tool_left_open import LeftOpen
+from beatneat.ui.tool_scope import SongScope
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import OutcomeCard, Tone, ago
 from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
@@ -75,6 +77,7 @@ _STATES: Final[Mapping[str, Message]] = {
     "interrupted": msg.RECHECK_INTERRUPTED,
     "failed": msg.RECHECK_FAILED,
     "musicbrainz_unavailable": msg.RECHECK_MUSICBRAINZ_UNAVAILABLE,
+    "lookups_off": msg.RECHECK_ENABLE,
     "writer_unavailable": msg.RECHECK_WRITER_UNAVAILABLE,
 }
 # Why a checked track got no proposal, besides "unchanged" (said above) and a merged or removed
@@ -122,7 +125,7 @@ def age_text(value: str) -> str:
     return _capital(_AGE_TEXT.get(value, msg.RECHECK_MATCHES)())
 
 
-def overview_text(status: Mapping[str, Any]) -> str:
+def overview_text(status: Mapping[str, Any], *, selected: bool = False) -> str:
     """'1,234 tracks are matched to MusicBrainz; 456 are due (matches older than 90 days).
     Requests go to musicbrainz.org at 1 request per second: about 8 min.' And how many matched
     tracks are left out."""
@@ -134,14 +137,18 @@ def overview_text(status: Mapping[str, Any]) -> str:
     where = status.get("destination") or {}
     rate = where.get("requests_per_second")
     target = msg.RECHECK_DESTINATION() if where.get("service") == "mirror" else "musicbrainz.org"
-    text = msg.RECHECK_SUMMARY(n=matched, due=display_number(due), age=age(), target=target)
+    text = (
+        msg.MATCHES_SELECTED(target=target)
+        if selected
+        else msg.RECHECK_SUMMARY(n=matched, due=display_number(due), age=age(), target=target)
+    )
     if isinstance(rate, int | float) and not isinstance(rate, bool) and rate > 0:
         requests = msg.RECHECK_RATE_ONE if rate == 1 else msg.RECHECK_RATE_MANY
         text += requests(rate=display_number(rate) if viewing_draft() else f"{rate:g}")
-        if due:
+        if due and not selected:
             # One request a track (a recording with many releases takes a few more).
             text = msg.MATCHES_TAKES(requests=text, time=time_text(due / rate))
-    return " ".join((text + ".", *_left_out_lines(library)))
+    return text + "." if selected else " ".join((text + ".", *_left_out_lines(library)))
 
 
 def _left_out_lines(library: Mapping[str, Any]) -> list[str]:
@@ -165,6 +172,8 @@ def run_text(run: Mapping[str, Any]) -> str:
     reason = str(run.get("stop_reason") or "")
     caption = (None if state == "cancelled" else _STATES.get(reason)) or _STATES.get(state)
     text = caption() if caption else ""
+    if state != "cancelled" and reason == "settings_unreadable":
+        text = UNREADABLE
     result = run.get("result") or run.get("counts") or {}
     if isinstance(result, Mapping) and "checked_count" in result:
         checked = int(result.get("checked_count") or 0)
@@ -227,6 +236,7 @@ class MusicBrainzRecheckPage(ToolShell):
         # The followed run when the counts were read: a newer check than it may have ended.
         self._counted_run: object = None
         self._seen: dict[str, int] = {}
+        self._read_offsets: dict[str, int] = {}
         # The proposals to open in Review, and how many of the check's were read.
         self._opening: list[Path] = []
         self._opening_read = 0
@@ -250,7 +260,9 @@ class MusicBrainzRecheckPage(ToolShell):
         self._review_timer = QTimer(self, interval=REVIEW_REFRESH_MS)
         self._review_timer.timeout.connect(self._read_proposals)
 
-        self.add_scope(self._age_row())
+        self.songs = SongScope()
+        self.songs.changed.connect(self._show_job)
+        self.add_scope(self.songs, self._age_row())
         self.start_button = self.summary.check_button
         self.start_button.clicked.connect(self._start)
         self.pause_button = self.run_line.pause_button
@@ -348,7 +360,7 @@ class MusicBrainzRecheckPage(ToolShell):
             self._proposals_again = True
             return
         started = self._proposals.call(
-            RECHECK_STATUS, _proposed_page(run_id, self._seen.get(run_id, 0))
+            RECHECK_STATUS, _proposed_page(run_id, self._read_offsets.get(run_id, 0))
         )
         if not started:
             self._proposals_again = True
@@ -382,6 +394,7 @@ class MusicBrainzRecheckPage(ToolShell):
         ):
             # A check this window did not start (an earlier session's): follow it.
             self._seen.setdefault(run_id, _count(result, "proposed_count"))
+            self._read_offsets.setdefault(run_id, self._seen[run_id])
             self._job.attach(run_id)
         self._show_job()
 
@@ -391,13 +404,16 @@ class MusicBrainzRecheckPage(ToolShell):
         if self._closed or not isinstance(result, Mapping):
             return
         run_id = result.get("run_id")
-        paths = _paths_of(result)
-        if not isinstance(run_id, str) or not paths:
+        items = result.get("items") or []
+        if not isinstance(run_id, str) or not items:
             return
+        self._read_offsets[run_id] = self._read_offsets.get(run_id, 0) + len(items)
+        paths = _paths_of(result)
         self._seen[run_id] = self._seen.get(run_id, 0) + len(paths)
-        self.proposals_changed.emit(tuple(paths))
+        if paths:
+            self.proposals_changed.emit(tuple(paths))
         self._show_job()
-        if len(paths) == _PAGE:
+        if len(items) == _PAGE:
             QTimer.singleShot(0, self._read_proposals)
 
     @Slot(str, str)
@@ -423,6 +439,10 @@ class MusicBrainzRecheckPage(ToolShell):
 
     # -- the check ------------------------------------------------------------------------------
 
+    def open_selection(self, paths: tuple[Path, ...]) -> None:
+        if not self._job.active and not self._job.can_continue:
+            self.songs.offer(paths)
+
     def _start(self) -> None:
         """Start a check; while one is paused it asks Continue or Start over first."""
 
@@ -437,7 +457,9 @@ class MusicBrainzRecheckPage(ToolShell):
             return
         self._told = ("", "neutral")
         self.outcome.show_outcome("")
-        self._job.start_or_continue(self, {"scope": {"library": True}})
+        paths = self.songs.paths
+        scope = {"paths": [str(p) for p in paths]} if paths else {"library": True}
+        self._job.start_or_continue(self, {"scope": scope})
         self._show_job()
 
     def _continue(self) -> None:
@@ -450,7 +472,7 @@ class MusicBrainzRecheckPage(ToolShell):
     def _what(self) -> object:
         """What a click acts on: a repeated click after the switch must mean the same."""
 
-        return self._status.get("match_age"), self._job.run.get("run_id")
+        return self._status.get("match_age"), self._job.run.get("run_id"), self.songs.paths
 
     @Slot()
     def _cancel(self) -> None:
@@ -548,6 +570,7 @@ class MusicBrainzRecheckPage(ToolShell):
         summary.setVisible(not running and not self._unread)
         status = self._status
         library = status.get("library")
+        self.songs.setEnabled(not running and not paused)
         self.age.setEnabled(bool(status) and not running)
         due = int((library or {}).get("due_count") or 0)
         matched = int((library or {}).get("matched_count") or 0)
@@ -560,18 +583,27 @@ class MusicBrainzRecheckPage(ToolShell):
             note = " ".join((msg.MATCHES_NONE_MATCHED_NOTE(), *_left_out_lines(library)))
         else:
             headline = (
-                msg.MATCHES_DUE(n=due)
+                msg.MATCHES_AGAIN(n=due)
+                if due
+                and status.get("match_age") == "every_match"
+                and status.get("status") == "completed"
+                else msg.MATCHES_DUE(n=due)
                 if due
                 else msg.MATCHES_NONE_FOUND()
                 if library.get("unavailable_due_count") or not matched
                 else msg.MATCHES_NONE_DUE()
             )
             note = overview_text(status) if matched else " ".join(_left_out_lines(library))
+        if self.songs.paths:
+            headline = self.songs.describe(headline)
+            note = overview_text(status, selected=True) if library is not None else ""
         summary.headline_label.setText(headline)
         summary.note_label.setText(note)
         summary.note_label.setVisible(bool(note))
         # 0.9.9: Start over beside a paused check (it had to be cancelled first).
         text = msg.MATCHES_START_OVER() if paused else msg.MATCHES_CHECK(n=due)
+        if self.songs.paths and not paused:
+            text = msg.TOOL_PAGE_CHECK()
         button = summary.check_button
         button.setText(text)
         button.setAccessibleName(text)
@@ -580,20 +612,42 @@ class MusicBrainzRecheckPage(ToolShell):
         lookups = bool(status.get("lookups_enabled", False))
         button.setEnabled(not job.command_pending and not running and lookups and due > 0)
 
+    def _result_status(self) -> Mapping[str, Any]:
+        # The job counts are scoped. The separate Library totals and gaps never are.
+        return {**self._status, "library": {}} if self.songs.paths else self._status
+
     def _show_results(self, running: bool, paused: bool) -> None:
         """The card of the latest check: what waits in Review and what else it found."""
 
-        job, status = self._job, self._status
+        job, status = self._job, self._result_status()
         counts = status.get("counts") or {}
         run_id = job.run.get("run_id")
         # The latest check: the one followed, or a newer one that ended elsewhere.
         latest = run_id in {None, status.get("run_id")} or (
             not paused and run_id == self._counted_run
         )
-        shown = bool(not running and counts and _count(status, "checked_count") and latest)
+        if self.songs.paths:
+            latest = bool(
+                run_id
+                and run_id == status.get("run_id")
+                and (job.run.get("arguments") or {}).get("scope", {}).get("paths")
+                == [str(p) for p in self.songs.paths]
+            )
+        # Library totals can enable Check even when none of the chosen tracks is due.
+        none_due = bool(
+            self.songs.paths
+            and status.get("status") == "completed"
+            and counts.get("checked_count") == 0
+            and counts.get("due_count") == 0
+        )
+        shown = bool(not running and latest and (_count(status, "checked_count") or none_due))
         proposed = _count(status, "proposed_count")
         waiting = int(status.get("waiting_count") or 0) if shown else 0
-        self._whole = shown and _checked_all(status)
+        self._whole = (
+            shown
+            and _checked_all(status)
+            and (not self.songs.paths or _compared(status) == len(self.songs.paths))
+        )
         # Tracks matched since, or back from a drive that was away, are part of the total.
         matched = int((status.get("library") or {}).get("matched_count") or 0)
         self.card.setVisible(shown)
@@ -614,6 +668,14 @@ class MusicBrainzRecheckPage(ToolShell):
         set_kind(self.start_button, "" if paused or waiting else "primary")
         if not shown:
             return
+        if none_due:
+            title = (
+                msg.MATCHES_SELECTED_NONE()
+                if counts.get("matched_count") == 0
+                else msg.MATCHES_NONE_DUE()
+            )
+            self.card.show_result(title, msg.HANDOFF_NO_FILE())
+            return
         title = (
             msg.HANDOFF_WAIT(n=waiting)
             if waiting
@@ -625,7 +687,7 @@ class MusicBrainzRecheckPage(ToolShell):
         )
         note = (
             msg.MATCHES_CHECKED(
-                done=_count(status, "checked_count"),
+                done=_compared(status),
                 total=max(_count(status, "matched_count"), matched),
             ),
             ago(_moment(status.get("finished_at"))),
@@ -651,7 +713,7 @@ class MusicBrainzRecheckPage(ToolShell):
         )
 
     def _show_steps(self, running: bool, paused: bool) -> None:
-        status = self._status
+        status = self._result_status()
         checking = running or paused
         failed = not checking and bool(self._job.error)
         found = not checking and not failed and self.card.isVisibleTo(self)
@@ -662,12 +724,11 @@ class MusicBrainzRecheckPage(ToolShell):
             step, stopped=failed, partial=frozenset({PAGE_CHECK}) if partly else frozenset()
         )
         age = (self._started_with() if checking else "") or str(status.get("match_age") or "")
-        facts = {PAGE_SCOPE: age_text(age) if age else ""}
+        facts = {PAGE_SCOPE: self.songs.describe(age_text(age) if age else "")}
         if checking:
             facts[PAGE_CHECK] = msg.TOOL_PAGE_FACT_PAUSED() if paused else msg.MATCHES_RUNNING()
         elif found:
-            compared = _count(status, "checked_count") - _skipped(_outcomes(status))
-            fact = msg.MATCHES_FACT_TRACKS(n=max(0, compared))
+            fact = msg.MATCHES_FACT_TRACKS(n=_compared(status))
             left = _left_open(status).words()
             facts[PAGE_CHECK] = f"{fact} · {left}" if left else fact
             facts[PAGE_REVIEW] = msg.MATCHES_FACT_PROPOSALS(n=_count(status, "proposed_count"))
@@ -807,7 +868,11 @@ def _proposed_page(run_id: str, offset: int) -> dict[str, Any]:
 
 
 def _paths_of(result: Mapping[str, Any]) -> list[Path]:
-    return [Path(str(item["path"])) for item in result.get("items") or [] if item.get("path")]
+    return [
+        Path(str(item["path"]))
+        for item in result.get("items") or []
+        if item.get("path") and item.get("outcome") != "in_review"
+    ]
 
 
 def _left_due(status: Mapping[str, Any]) -> int:
@@ -844,6 +909,12 @@ def _skipped(outcomes: Mapping[str, int]) -> int:
     return sum(count for name, count in outcomes.items() if name not in known)
 
 
+def _compared(status: Mapping[str, Any]) -> int:
+    """The job counts skipped tracks as processed. Neither result label should count them."""
+
+    return max(0, _count(status, "checked_count") - _skipped(_outcomes(status)))
+
+
 def _nothing_new(status: Mapping[str, Any]) -> bool:
     """Every track the check compared is as MusicBrainz has it, and there was one."""
 
@@ -863,6 +934,10 @@ def _left_text(status: Mapping[str, Any]) -> str:
     """Why the other due tracks got no proposal, one sentence a reason."""
 
     outcomes = _outcomes(status, still_there=True)
+    # Earlier proposals in the Open button have already been accounted for.
+    outcomes["in_review"] = max(
+        0, outcomes.get("in_review", 0) - int(status.get("earlier_waiting_count") or 0)
+    )
     sentences = []
     if remaining := outcomes["remaining"]:
         sentences.append(msg.MATCHES_LEFT_REST(n=remaining))

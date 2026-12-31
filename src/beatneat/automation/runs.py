@@ -159,7 +159,7 @@ from sqlalchemy import Connection, Engine
 
 from beatneat.application import phase_timing
 from beatneat.application.backup_policy import backup_confirmation
-from beatneat.application.job_progress import ScopeProgress, run_line
+from beatneat.application.job_progress import ScopeProgress, plex_detail, run_line
 from beatneat.application.overnight_measure import SCHEDULE_NAME as OVERNIGHT_SCHEDULE
 from beatneat.application.overnight_measure import USER_PAUSE_NOTE as OVERNIGHT_PAUSE_NOTE
 from beatneat.application.run_names import RUN_KINDS, run_kind
@@ -168,6 +168,7 @@ from beatneat.application.volume_reachability import volume_answers
 from beatneat.automation import run_owners
 from beatneat.automation.acoustid_link_contract import ACOUSTID_LINK_OPERATIONS
 from beatneat.automation.ai_app_limits import AI_APP_CALL
+from beatneat.automation.desktop_versions import DESKTOP_TOOL_REQUESTS
 from beatneat.automation.writer_permit import WriterPermitRefused
 from beatneat.db.browser_apply_repository import BrowserApplyConsent, BrowserApplyScope
 from beatneat.db.file_comparisons import discard_progress as discard_comparison_progress
@@ -444,7 +445,25 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "library.musicbrainz_recheck.start": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
+    # 0.9.10: reads and hashes every chosen file, so for many tracks it runs with progress.
+    "library.tempo_key.batch.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
     "library.tempo_key.batch.execute": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    # 0.9.10: reads and hashes every chosen file, so for many songs it runs with progress.
+    "library.mood.batch.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
+    "library.mood.batch.execute": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    # Their Continue skips the songs already undone.
+    "library.tempo_key.batch.undo": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    "library.mood.batch.undo": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
     # 0.8.58: a large tag edit plans and writes chunks of 256 tracks; it stops between chunks
@@ -468,8 +487,14 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "library.leveling.measure": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
+    # 0.9.10: planning looks at every ticked file again, which can take minutes.
+    "library.leveling.preview": RunSpec(hooks="items", items=None, stop="between_items"),
     "library.leveling.execute": RunSpec(
         hooks="items", stop="between_items", resume="all", resume_after_stop=True
+    ),
+    # 0.9.10: a plan reads every file it lists. Continue plans again.
+    "library.convert_formats.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
     ),
     "library.convert_formats.execute": RunSpec(
         hooks="items", stop="between_items", resume="all", resume_after_stop=True
@@ -645,8 +670,13 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         preview="library.delete.preview",
     ),
     "plex.artists.various.consolidate.execute": RunSpec(hooks="progress", items=None),
-    # 0.9.9: up to 256 albums or items, each checked in Plex: longer than one request may take.
+    "plex.album_duplicates.consolidate.preview": RunSpec(
+        hooks="items", items="group_ids", stop="between_items", resume="all"
+    ),
     "plex.album_duplicates.consolidate.execute": RunSpec(hooks="progress", items="group_ids"),
+    "plex.artists.audit": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
     "plex.artists.repair.execute": RunSpec(hooks="progress", items="rating_keys"),
     # 0.9.9: up to 256 folders of images, and an album of up to 500 tracks, read file by file.
     # The window's tools start them here when this server writes: one request would time out.
@@ -932,6 +962,22 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume="all_new_confirmation",
         preview="audio.repair_mp4_container.preview",
     ),
+    # 0.9.10: the preview reads each song whole. A stopped one has no confirmation, so Continue
+    # looks at every song again.
+    "audio.repair_files.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
+    # The four repairs in one step: it stops between songs and between two repairs of one song.
+    "audio.repair_files.execute": RunSpec(
+        hooks="items",
+        stop="between_items",
+        resume="all_new_confirmation",
+        preview="audio.repair_files.preview",
+    ),
+    # Its Continue skips the repairs already undone.
+    "audio.repair_files.undo": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
     # 0.9.1: a trim stops between songs; a Continue previews the same cuts again, and a song
     # already trimmed is left as it is.
     "audio.trim.execute": RunSpec(
@@ -942,8 +988,10 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         preview="audio.trim.preview",
         resume_after_stop=True,
     ),
-    # 0.9.9: the Undo of a trim copies and checks every original too. A stop comes between two
-    # songs; Continue leaves the ones put back alone.
+    # 0.9.10: the check decodes every song whole, and an Undo copies and checks each original. A
+    # stop comes between two songs. Continue checks again; an Undo leaves the songs already put
+    # back alone.
+    "audio.trim.preview": RunSpec(hooks="items", items=None, stop="between_items", resume="all"),
     "audio.trim.undo": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
@@ -956,6 +1004,10 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         preview="library.unreadable.recycle.preview",
     ),
     "plex.posters.audit": RunSpec(hooks="items", items=None, stop="between_items", resume="all"),
+    # 0.9.10: on a large library a first check reads for minutes; it stops within any of its reads.
+    "library.artist_names.audit": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
     "plex.posters.misidentified.audit": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all"
     ),
@@ -1022,6 +1074,16 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     ),
     "library.changed_files.run": RunSpec(
         hooks="checkpoint",
+        items=None,
+        stop="between_items",
+        resume="all",
+        resume_after_stop=True,
+        lease_bound=True,
+    ),
+    # 0.9.10: its confirmation names the decisions, those already undone with it included, so
+    # Continue goes on with the ones left.
+    "library.changed_files.undo.execute": RunSpec(
+        hooks="items",
         items=None,
         stop="between_items",
         resume="all",
@@ -1099,6 +1161,14 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume="all_new_confirmation",
         preview="library.recovery.restore.preview",
     ),
+    # 0.9.10: a song already moved back is not listed again by the next preview.
+    "library.recovery.restore.undo.execute": RunSpec(
+        hooks="plex_sync",
+        items=None,
+        stop="between_items",
+        resume="all_new_confirmation",
+        preview="library.recovery.restore.undo.preview",
+    ),
     # A fresh count and consent cover only the remaining recording IDs after Stop.
     "library.conductor_research.run": RunSpec(hooks="items", items=None, stop="between_items"),
     # 0.9.8: likewise the artists whose name in your alphabet is not saved yet.
@@ -1155,6 +1225,13 @@ def _submit_problem(operation: str, arguments: Mapping[str, Any]) -> str | None:
             check_options(arguments)
         except ValueError as error:
             return str(error)
+    if operation == "library.changed_files.undo.execute":
+        from beatneat.automation.comparison_undo import check_selection
+
+        try:
+            check_selection(operation, arguments)
+        except ValueError as error:
+            return str(error)
     if operation == "history.recovery_attention":
         # No user-supplied path, or arbitrary text disguised as a page number, may
         # enter a run of the earlier-failure check.
@@ -1202,6 +1279,7 @@ _LOSSLESS_REPAIRS: Final = frozenset(
         "audio.replace_from_backup.execute",
         "audio.repair_mp4_container.execute",
         "audio.trim.execute",
+        "audio.repair_files.execute",
     }
 )
 _REPAIR_ITEM_STATES: Final = {
@@ -1209,6 +1287,14 @@ _REPAIR_ITEM_STATES: Final = {
     "not_needed": "completed",
     "not_started": "pending",
     "refused": "skipped",
+}
+# Repair files also says when a song waits for a choice or has no repair for its format, and when
+# it was stopped between two repairs: Continue does the rest.
+_REPAIR_FILES_STATES: Final = {
+    **_REPAIR_ITEM_STATES,
+    "needs_choice": "skipped",
+    "skipped": "skipped",
+    "stopped": "pending",
 }
 # Arguments whose items are objects that name their file in ``path``.
 _OBJECT_ITEMS: Final = frozenset({"selections", "requests"})
@@ -1577,6 +1663,10 @@ SELF_PAUSE_REASONS = frozenset(
         "fill_storage",
         "lyrics_provider_unavailable",
         "musicbrainz_unavailable",
+        # 0.9.10: the person switched the lookups off, or nobody can tell: the saved settings
+        # can't be read (``application/lookup_consent``).
+        "lookups_off",
+        "settings_unreadable",
         "writer_unavailable",
         # 0.8.64: the glitch check alone met files in a row a share that answers could not give
         # (decode_verify_runs.SHARE_UNAVAILABLE): Continue only, never resumed by itself.
@@ -1748,6 +1838,7 @@ class _RunState:
     # Single writes stop only before this boundary. For identified Review, the
     # boundary also closes the durable "no write yet" evidence before any mutation.
     write_started: bool = False
+    playlist_parts: bool = False
     record_review_boundary: Callable[[_RunState], None] | None = None
     # 0.8.61: how the segment ends, once its operation has returned and that was decided (a
     # Pause or Cancel asked for after that comes too late and is answered so).
@@ -1829,8 +1920,24 @@ class _RunState:
 
         with self.lock:
             self.waiting_for = None if note is None else dict(note)
+            self._track_wait()
             self.progress_dirty = True
             self.changed.notify_all()
+
+    def _track_wait(self) -> None:
+        """A repeated admission check must not reset the wait's clock."""
+        if not self.scope.started:
+            self.scope.start(None)
+        note = self.waiting_for or {}
+        reason = ""
+        if self.status == "queued" or note:
+            reason = str(note.get("message") or "Waiting to start")
+            for conflict in note.get("conflicts") or ():
+                if isinstance(conflict, dict) and conflict.get("operation"):
+                    name = run_kind(str(conflict["operation"])).name
+                    reason = f"Waiting for {name}"
+                    break
+        self.scope.wait(reason)
 
     def write_under(self, permit: Any) -> None:
         """0.8.64 review (T1013f): the writer permit (``automation/writer_permit``) the operation
@@ -1852,6 +1959,11 @@ class _RunState:
     def review_should_stop(self) -> bool:
         self.require_desktop_writer()
         return self.should_stop()
+
+    def allow_playlist_stop(self) -> None:
+        with self.lock:
+            self.playlist_parts = True
+            self.progress_dirty = True
 
     def begin_playlist_write(self, message: str) -> bool:
         """Verify the writer, then settle Cancel and entry into the write under the same lock."""
@@ -2010,6 +2122,17 @@ class _RunState:
                 "is_cancelled": self.should_stop,
                 "position": self.position_progress,
             }
+        if kind == "playlist_recipe" and self.operation in {
+            "plex.playlists.recipes.execute",
+            "plex.playlists.recipes.undo",
+        }:
+            return {
+                "progress": self.playlist_progress,
+                "begin_write": self.begin_playlist_write,
+                "is_cancelled": self.review_should_stop,
+                "position": self.position_progress,
+                "allow_stop": self.allow_playlist_stop,
+            }
         if kind == "playlist_recipe":
             return {"progress": self.playlist_progress, "begin_write": self.begin_playlist_write}
         if kind == "items" and self.operation == "library.tags.undo":
@@ -2100,6 +2223,7 @@ class _RunState:
             self.stage = stage[:64]
         if isinstance(message, str) and message:
             self.message = message[:500]
+        self.scope.report(self.message or "")
         self.progress_dirty = True
         self.changed.notify_all()
 
@@ -2115,8 +2239,8 @@ class _RunState:
         """Report the whole position and optionally count only this segment's new work for ETA."""
 
         with self.lock:
-            if isinstance(done, int) and isinstance(total, int):
-                self.position = {"done": done, "total": total}
+            if isinstance(done, int) and (total is None or isinstance(total, int)):
+                self.position = {"done": done, "total": total or 0}
                 self.position_pace_done = pace_done
             self._touch(None, current if isinstance(current, str) else None)
 
@@ -2193,7 +2317,12 @@ class _RunState:
             }
             self._set_item(
                 self._locate(path),
-                "failed" if disposition == "failed" else "completed",
+                # 0.9.10: a track whose lookups were switched off is left for the next run.
+                "skipped"
+                if document.get("lookups_off")
+                else "failed"
+                if disposition == "failed"
+                else "completed",
                 stage="researched",
                 outcome=disposition,
                 detail=detail,
@@ -2255,7 +2384,7 @@ class _RunState:
         elapsed = (
             None
             if self.started_monotonic is None
-            else round(max(0.0, time.monotonic() - self.started_monotonic), 1)
+            else round(max(0.0, self.clock() - self.started_monotonic), 1)
         )
         # 0.8.22: the whole scope: the operation's own position when it reports one
         # (finer than items, and the only measure of a run without items), else the items.
@@ -2270,6 +2399,9 @@ class _RunState:
         elif total:
             scope_done, scope_total = finished, total
             unit = "items"
+        elif position and "done" in position:
+            scope_done = max(0, position["done"])
+            unit = "position"
         carried = self.carried_done if unit is not None and unit == self.carried_unit else None
         # Deep check-up's checkpoint owns its absolute scope, even when a new mirror listing
         # changes the count after Continue.
@@ -2294,10 +2426,9 @@ class _RunState:
             else:
                 scope_done = max(scope_done, carried)
         eta_seconds: int | None = None
-        if self.status == "running" and not self.scope.started:
-            # The clock starts with the segment; what it builds on is set at its first count.
-            self.scope.start(None)
-            self.scope_based = False
+        live = self.status in {"running", "queued"}
+        if live:
+            self._track_wait()
         if self.status == "running" and scope_total is not None and scope_done is not None:
             pace_done = self.position_pace_done
             if not self.scope_based:
@@ -2339,9 +2470,65 @@ class _RunState:
             and position
         ):
             eta_seconds = position.get("eta_seconds")
-        unit_name = run_kind(
-            self.operation, release_fill=self.arguments.get("_release_fill") is True
-        ).unit
+        kind = run_kind(self.operation, release_fill=self.arguments.get("_release_fill") is True)
+        unit_name = kind.unit
+        snapshot = self.scope.snapshot()
+        blocking = phase_timing.blocking_phase_of_run(self.run_id) if running else None
+        if snapshot.waiting or snapshot.silent or self.control:
+            eta_seconds = None
+        estimating = bool(
+            running
+            and not self.control
+            and snapshot.estimating
+            and scope_total
+            and eta_seconds is None
+            and (scope_done or 0) < scope_total
+        )
+        count_line = run_line(
+            scope_done,
+            scope_total,
+            unit=unit_name,
+            eta_seconds=eta_seconds,
+            live=live,
+            running=running and (estimating or eta_seconds is not None or scope_total is None),
+            clock=False,
+        )
+        parts = [kind.name]
+        if self.control and live:
+            parts.append(
+                "Cancelling at the next safe point"
+                if self.control == "cancel"
+                else "Pausing at the next safe point"
+            )
+        if count_line:
+            parts.append(count_line)
+        if live:
+            detail = self.message or (current[0] if current else "")
+            if self.spec.hooks == "plex_sync" and self.position:
+                detail = plex_detail(detail, self.position["done"], self.position["total"])
+            if self.operation == "plex.artists.audit" and detail == "track_membership_page":
+                detail = "Reading the tracks for each artist"
+            if blocking and blocking.get("label"):
+                detail = str(blocking["label"])
+            if detail:
+                parts.append(detail)
+            parts.append(snapshot.detail())
+        elif self.status in {
+            "paused",
+            "interrupted",
+            "cancelled",
+            "failed",
+            "completed",
+            "refused",
+        }:
+            parts.append(self.status.capitalize())
+            if (
+                self.status != "completed"
+                and scope_done is not None
+                and scope_total
+                and scope_done < scope_total
+            ):
+                parts.append(f"{scope_total - scope_done:,} {unit_name} left")
         self.local_counts = (scope_done, scope_total, eta_seconds)
         return {
             **(
@@ -2357,7 +2544,11 @@ class _RunState:
             "percent": (
                 None
                 if not scope_total or scope_done is None
-                else round(100.0 * min(scope_done, scope_total) / scope_total, 1)
+                else 99.0
+                if live and scope_done * 100 >= scope_total * 99
+                else 100.0
+                if scope_done >= scope_total
+                else min(99.9, round(100.0 * scope_done / scope_total, 1))
             ),
             "eta_seconds": eta_seconds,
             "position": self.position,
@@ -2367,33 +2558,24 @@ class _RunState:
             "events": self.events,
             "last_event_at": self.last_event_at,
             "elapsed_seconds": elapsed,
+            "quiet_seconds": snapshot.quiet if live and not snapshot.waiting else None,
+            "waiting_seconds": snapshot.waited if live and snapshot.waiting else None,
+            "waiting_reason": snapshot.waiting if live and snapshot.waiting else None,
+            "retry_in_seconds": snapshot.retry_in if live else None,
             "stop_requested": self.control,
             "waiting_for": self.waiting_for,
             # T1013e: the writer lease the segment runs under (``automation/run_owners``).
             "writer": self.writer,
             # 0.7.94 (part A, F9): the phase the run's batch has been blocked in for a while
             # ("recovery_wait" 74 s: a recovery walk; "plex_tail": the regroup settle ...).
-            "blocking_phase": (
-                phase_timing.blocking_phase_of_run(self.run_id)
-                if self.status == "running"
-                else None
-            ),
+            "blocking_phase": blocking,
             "foreground": self.foreground or None,
             "resumed_from": self.resumed_from,
             # 0.8.61: the plain unit and the line every surface shows ("524 of 845 files done ·
             # 62% · about 8 min left"; "Estimating…" until about 3% or 20 items are done).
             "unit_name": unit_name,
-            "line": run_line(
-                scope_done,
-                scope_total,
-                unit=unit_name,
-                eta_seconds=eta_seconds,
-                running=running,
-                clock=False,
-            ),
-            "estimating": bool(
-                running and scope_total and eta_seconds is None and (scope_done or 0) < scope_total
-            ),
+            "line": " · ".join(parts),
+            "estimating": estimating,
         }
 
     def item_rows(self, offset: int, limit: int) -> list[dict[str, Any]]:
@@ -2555,12 +2737,18 @@ class OperationRunManager:
         start_problem: Callable[[str, str, Mapping[str, Any]], str | None] = (
             lambda _operation, _transport, _arguments: None
         ),
+        continue_problem: Callable[[str, Mapping[str, Any]], str | None] = (
+            lambda _operation, _arguments: None
+        ),
     ) -> None:
         self._engine = engine
         # 0.8.67: why a run of this operation, started through this transport with these
         # arguments, may not start or go on now: a connected AI app's run after the person took
         # back the permission to apply.
         self._start_problem = start_problem
+        # 0.9.10: why a run of this operation can't go on now: a drive that is away, a setting
+        # that changed. Asked before the run that goes on is stored, so that it stays possible.
+        self._continue_problem = continue_problem
         self._activity = activity
         self._invoke = invoke
         self._catalog = catalog
@@ -3233,7 +3421,11 @@ class OperationRunManager:
                     state.status == "running"
                     and state.control is None
                     and state.ending is None
-                    and (between or (state.spec.stop == "before_write" and not state.write_started))
+                    and (
+                        between
+                        or state.playlist_parts
+                        or (state.spec.stop == "before_write" and not state.write_started)
+                    )
                 )
             )
         ):
@@ -3473,9 +3665,12 @@ class OperationRunManager:
                 else desktop_writer_permit.holder
             ),
             permit=desktop_writer_permit,
+            # A tool's own journal says what it wrote; its run makes no claim about that.
             record_review_boundary=(
                 self._record_review_boundary
-                if desktop_request_id is not None and transport == "desktop_review"
+                if desktop_request_id is not None
+                and transport == "desktop_review"
+                and operation not in DESKTOP_TOOL_REQUESTS
                 else None
             ),
         )
@@ -3655,6 +3850,7 @@ class OperationRunManager:
                 state.activity_id = activity_id
                 state.status = "running"
                 state.waiting_for = None
+                state.scope.wait(None)
                 state.started_at = state.started_at or utc_now()
                 state.started_monotonic = self._clock()
                 state.progress_dirty = True
@@ -3723,7 +3919,7 @@ class OperationRunManager:
                     )
                 dispatched = True
                 # 0.7.94 (part A, F9): a batch's timing is found from its run (progress).
-                with phase_timing.run_scope(state.run_id):
+                with phase_timing.run_scope(state.run_id), state.scope.waits.observe():
                     result = self._invoke(state.operation, state.arguments, controls=state)
             except BaseException as error:
                 with state.lock:
@@ -3863,15 +4059,38 @@ class OperationRunManager:
                     outcome="failed",
                     detail={"reason": str(entry.get("reason") or "")[:500] or None},
                 )
+        elif state.operation == "library.delete.execute":
+            # 0.9.10: a paused removal counted every file as left, and its Continue asked again
+            # for the ones that were moved.
+            remaining = {_key(str(path)) for path in document.get("remaining") or []}
+            failures = {
+                _key(str(entry.get("path"))): entry
+                for entry in document.get("failed") or []
+                if isinstance(entry, Mapping)
+            }
+            for position, item in enumerate(state.item_states if "completed" in document else ()):
+                key = _key(str(state.items[position]))
+                if key not in remaining and item.state in {"pending", "running"}:
+                    failure = failures.get(key)
+                    state._set_item(
+                        position,
+                        "completed" if failure is None else "failed",
+                        detail=failure and {"message": failure.get("message")},
+                    )
         elif state.operation in _LOSSLESS_REPAIRS:
             # 0.9.1: a song that was refused, or failed and stayed as it was, is not "completed".
+            known = (
+                _REPAIR_FILES_STATES
+                if state.operation == "audio.repair_files.execute"
+                else _REPAIR_ITEM_STATES
+            )
             for item in [*(document.get("results") or []), *(document.get("not_ready") or [])]:
                 if not isinstance(item, Mapping):
                     continue
                 ended = str(item.get("state") or item.get("status") or "").lower()
                 state._set_item(
                     state._locate(item.get("path")),
-                    _REPAIR_ITEM_STATES.get(ended, "failed"),
+                    known.get(ended, "failed"),
                     outcome=ended,
                     detail={
                         "reason": item.get("reason") or item.get("code"),
@@ -4422,7 +4641,7 @@ class OperationRunManager:
                 else:
                     running = state.activity_id is not None
                     if running and state.spec.stop == "before_write":
-                        if state.write_started:
+                        if state.write_started and not state.playlist_parts:
                             raise ValueError("Writing has already begun. The write will finish.")
                         if control == "pause":
                             raise ValueError("This run offers Cancel before writing.")
@@ -4997,6 +5216,8 @@ class OperationRunManager:
             raise ValueError("Continue uses the original Library check-up options.")
         if row.operation == "library.changed_files.run" and extra:
             raise ValueError("Continue uses the original folder and file check options.")
+        if row.operation == "library.changed_files.undo.execute" and extra:
+            raise ValueError("Continue uses the original decision of this Undo.")
         if row.operation == "history.recovery_attention" and extra:
             raise ValueError("Continue uses the original recovery check and page.")
         if row.operation == "library.saved_views.export" and extra:
@@ -5010,6 +5231,12 @@ class OperationRunManager:
             raise ValueError("Continue uses the original Rename scope and copy choice.")
         if row.operation == "library.tempo_key.batch.execute" and extra:
             raise ValueError("Continue uses the original BPM and key confirmation and tracks.")
+        if row.operation == "library.mood.batch.execute" and extra:
+            raise ValueError("Continue uses the original mood confirmation and songs.")
+        if row.operation in {"library.mood.batch.undo", "library.tempo_key.batch.undo"} and extra:
+            raise ValueError("Continue undoes the songs originally chosen.")
+        if row.operation == "audio.repair_files.undo" and extra:
+            raise ValueError("Continue undoes the repairs originally chosen.")
         if (
             row.operation
             in {
@@ -5047,6 +5274,8 @@ class OperationRunManager:
                     "preview to continue."
                 )
         arguments.update(extra)
+        if problem := self._continue_problem(row.operation, arguments):
+            raise ValueError(problem)
         if status == "interrupted" or failed_measurement:
             # A desktop can discover a dead run without performing server startup recovery.
             # Record the observed interruption before the successor reads its checkpoints.
@@ -5455,7 +5684,8 @@ class OperationRunManager:
                 shown_status(state.status, state.stop_reason),
                 state.transport,
                 error=state.error,
-                before_write=state.spec.stop == "before_write" and not state.write_started,
+                before_write=state.spec.stop == "before_write"
+                and (not state.write_started or state.playlist_parts),
             ),
             "owner": {"this_process": True, "process_id": os.getpid(), "alive": True},
             "persisted": state.persisted,

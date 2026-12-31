@@ -27,14 +27,14 @@ las retira. En una biblioteca grande, la vista previa de una página (hasta 10 0
 transacciones) tarda más de un minuto. En un disco local, la limpieza de 30 000 archivos
 tarda unos 15 s. En un recurso compartido de red lleva más tiempo.
 
-- **Pausar** detiene la vista previa antes de la siguiente carpeta de copias o la
+- **Pausar** detiene la vista previa antes de la siguiente grupo de copias o la
   limpieza entre las copias de una transacción y las de la siguiente. Las copias que
   ya se retiraron no vuelven a su sitio. La lista de tareas pendientes se guarda en
   disco incluso si cierras BeatNeat. La barra de actividad muestra la tarea en pausa,
   por ejemplo, con el mensaje «N de M archivos procesados».
 - **Reanudar** vuelve a comprobar lo que queda. También puedes elegir
   **Borrar todas las copias de seguridad…**, que te da a elegir
-  entre **Reanudar desde N de M** y **Empezar de nuevo**. Si pausaste la limpieza,
+  entre **Reanudar desde N de M** y **Volver a empezar**. Si pausaste la limpieza,
   se te volverá a pedir confirmación para retirar exactamente esas copias. Una
   confirmación nunca se reutiliza. Si no aceptas, la tarea sigue en pausa.
 - **Cancelar…** pide confirmación antes de descartar la lista de pendientes. Las copias
@@ -45,7 +45,7 @@ tarda unos 15 s. En un recurso compartido de red lleva más tiempo.
 la fila Copias interrumpidas, retira las copias incompletas que la
 recuperación de arranque apartó cuando se interrumpió una operación de aplicar cambios,
 escribir una carátula o deshacer un cambio antes de colocar ningún archivo en su destino.
-Estas copias están en la subcarpeta `interrupted-stage` de la carpeta de copias de seguridad.
+Estas copias están en la subcarpeta `interrupted-stage` de la carpeta de recuperación.
 Ni la limpieza de todas las copias ni la política de conservación seleccionan esa subcarpeta.
 
 - **Vista previa** indica cuántas carpetas, archivos y bytes se retirarán y

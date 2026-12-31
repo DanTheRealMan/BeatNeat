@@ -19,9 +19,10 @@ from tests.unit.automation.test_v092_review_recording import (
     _touch,
 )
 from tests.unit.automation.test_v092_review_recording import approved as approved
-from tests.unit.automation.test_v092_writer_recording import _cover, _outside_edit
+from tests.unit.automation.test_v092_writer_recording import _cover, _legacy_cover, _outside_edit
 
 from beatneat.application.review_recording import recheck_confirmed_recordings
+from beatneat.application.write_readiness import WriteRefusedError
 from beatneat.automation.mcp_server import create_mcp_server
 from beatneat.automation.service import AutomationService
 from beatneat.db.models import InventoryRecordModel
@@ -40,7 +41,12 @@ def _pending(album, tmp_path):
         row.fingerprint_state = FingerprintState.READY.value
         row.fingerprint, row.fingerprint_duration_seconds = _PRINT, 52.0
     _outside_edit(first)
-    _cover(service, first, tmp_path, "blue")
+    before = first.read_bytes()
+    with pytest.raises(ValueError, match="changed since the last scan"):
+        _cover(service, first, tmp_path, "blue")
+    assert first.read_bytes() == before
+    # A reader can still encounter an outstanding check saved before that guard.
+    _legacy_cover(service, first, tmp_path, "blue")
     assert _row(service, first).recording_check_pending
     arguments["review.album.apply.preview"]["review_id"] = service.invoke(
         "review.album.inspect", {"path": str(first)}
@@ -134,15 +140,19 @@ def test_unleased_preview_uses_fresh_tags_without_committing_them(approved, monk
     _touch(path)
     reads = _sound(monkeypatch, _PRINT)
     options = {"path": path, "candidate_id": seed.candidate_id, "lock_title": True}
-    preview = service.preview_review_apply(**options)
+    # The approval was given for the tags as they were. A reader only says so.
+    with pytest.raises(WriteRefusedError, match="values under Now changed"):
+        service.preview_review_apply(**options)
     assert _row(service, path) == before and reads == [path]
-    assert "External song" in str(preview)
     writer = WriterLease(service.engine, kind="desktop")
     assert writer.start()
     try:
-        saved = service.preview_review_apply(**options)
-        assert saved["confirmation_id"] == preview["confirmation_id"]
-        assert reads == [path, path] and _row(service, path).title == "External song"
+        with pytest.raises(WriteRefusedError, match="values under Now changed"):
+            service.preview_review_apply(**options)
+        after = _row(service, path)
+        assert after.title == "External song" and after.review_state == "required"
+        service.approve(path, seed.candidate_id)
+        assert "External song" in str(service.preview_review_apply(**options))
     finally:
         writer.stop()
 

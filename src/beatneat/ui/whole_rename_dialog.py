@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 from math import isfinite
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt, Signal, Slot
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.job_progress import ScopeProgress
 from beatneat.ui import review_messages as words
+from beatneat.ui import run_capacity
 from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.home_decisions import duration_text
 from beatneat.ui.job_controls import JobControlBar
@@ -111,6 +113,7 @@ class WholeRenameDialog(QDialog):
         self.setWindowTitle(words.WHOLE_RUN())
         self.resize(980, 680)
         self._blocker = blocker
+        self._selected_paths: tuple[Path, ...] | None = None
         self._plan: dict[str, Any] = {}
         self._offset = self._total = 0
         self._ready = self._submitted = False
@@ -263,6 +266,13 @@ class WholeRenameDialog(QDialog):
         run = self.execute if self._submitted else self.preview
         return run.continue_run(card.run_id)
 
+    def begin_selection(self, selected: tuple[Path, ...] | None) -> None:
+        if self.following or self.pages.busy:
+            self.status.setText(words.WHOLE_WAIT())
+            return
+        self._selected_paths = selected
+        self.begin()
+
     @Slot()
     def begin(self) -> None:
         if self.following or self.pages.busy:
@@ -273,7 +283,11 @@ class WholeRenameDialog(QDialog):
             self.status.setText(reason)
         else:
             self.status.setText(words.WHOLE_CHECK())
-            self.preview.start()
+            if self._selected_paths is None:
+                self.preview.start()
+            else:
+                self.copies.setChecked(True)
+                self.preview.start({"selected_paths": list(map(str, self._selected_paths))})
         self._refresh()
 
     @Slot()
@@ -314,7 +328,7 @@ class WholeRenameDialog(QDialog):
         copies = self.copies.isChecked()
         key = "copy_confirmation_id" if copies else "confirmation_id"
         forecast = self._plan.get("copy_recovery" if copies else "recovery") or {}
-        token = self._plan.get(key)
+        token = self._plan.get("raise_" + key if forecast.get("raise_limits") else key)
         if (
             forecast.get("allowed") is True
             and isinstance(token, str)
@@ -345,7 +359,14 @@ class WholeRenameDialog(QDialog):
             notes.append(
                 words.WHOLE_FILES(files=forecast["files"], size=format_bytes(forecast["bytes"]))
             )
-        notes.append(str(forecast.get("headline") or ""))
+        from beatneat.ui import messages_review
+
+        if room := forecast.get("raise_limits"):
+            notes.append(run_capacity.backup_words(room))
+            self.confirm.setText(messages_review.RUN_RAISE())
+        else:
+            notes.append(str(forecast.get("headline") or ""))
+            self.confirm.setText(words.LIBRARY_RENAME())
         if reopened := self._plan.get("approvals_reopened", 0):
             notes.append(words.WHOLE_REOPEN(n=reopened))
         if warning := self._plan.get("media_server_warning"):
@@ -367,7 +388,9 @@ class WholeRenameDialog(QDialog):
         self.filter.setEnabled(available and bool(self._plan))
         self.previous.setEnabled(available and self._ready and self._offset > 0)
         self.next_page.setEnabled(available and self._ready and self._offset + _PAGE < self._total)
-        self.copies.setEnabled(available and bool(self._plan) and not self._submitted)
+        self.copies.setEnabled(
+            self._selected_paths is None and available and bool(self._plan) and not self._submitted
+        )
         self.confirm.setEnabled(
             available and self._ready and not self._submitted and bool(self._approval())
         )
@@ -427,7 +450,13 @@ class WholeRenameDialog(QDialog):
             key = row.get("album_key", album)
             status = row.get("status", "")
             label = _FILTERS.get(status)
-            reason = " · ".join(str(row[k]) for k in ("reason", "copy_reason") if row.get(k))
+            reason = " · ".join(
+                words.WHOLE_OVERSIZED_ALBUM()
+                if row[k] == words.WHOLE_OVERSIZED_ALBUM.text
+                else str(row[k])
+                for k in ("reason", "copy_reason")
+                if row.get(k)
+            )
             if parent is None or group != key:
                 group = key
                 parent = QTreeWidgetItem(self.rows, [album])

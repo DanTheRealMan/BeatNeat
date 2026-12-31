@@ -30,6 +30,8 @@ from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
 
 if TYPE_CHECKING:
     from beatneat.db.engine import SessionFactory
+    from beatneat.db.left_out_files import LeftOutFiles
+    from beatneat.db.sync_tracks import ListedTracks
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
     from beatneat.ui.plex_sync_rows import SyncRow
@@ -54,17 +56,27 @@ def open_plex_sync_scope(
             controller,
             session_factory=window._session_factory,
             count_tracks=lambda roots: _count_tracks(window._session_factory, roots),
+            count_left_out=lambda roots: _count_left_out(window._session_factory, roots),
+            read_songs=lambda folders, tracks, tell: _read_songs(
+                window._session_factory, folders, tracks, tell
+            ),
             row_actions=lambda path, row: _plex_sync_actions(window, path, row),
         )
+        form.library_requested.connect(lambda: window.navigation.setCurrentRow(Workspace.LIBRARY))
         form.settings_requested.connect(
             lambda: window.navigation_controller.setup_open_settings("plex_enabled")
         )
         wiring._plex_sync_form = form
+    if form.busy or controller.owns_tool_job(form):
+        wiring.show_tool_form(form)
+        return
     controller.chosen_tracks = paths
     form.set_scope(
         controller.selected_track_count(),
         controller.selected_sync_roots(),
         tuple(root.path.absolute() for root in window.scan_controller.roots_from_model()),
+        filtered=window.library_page._inventory_filtered(),
+        explicit_tracks=bool(paths),
     )
     wiring.show_tool_form(form)
     if scope:
@@ -95,6 +107,32 @@ def _count_tracks(session_factory: SessionFactory, folders: tuple[Path, ...]) ->
         )
 
 
+def _count_left_out(session_factory: SessionFactory, folders: tuple[Path, ...]) -> LeftOutFiles:
+    """The files of these saved folders that no comparison sees (``db/left_out_files``)."""
+
+    from beatneat.db.left_out_files import in_folders, left_out_files
+
+    with session_factory() as session:
+        return left_out_files(session, where=(in_folders(folders),))
+
+
+def _read_songs(
+    session_factory: SessionFactory,
+    folders: tuple[Path, ...],
+    tracks: tuple[Path, ...],
+    tell: Callable[[int], object],
+) -> tuple[ListedTracks, list[dict[str, Any]]]:
+    """The tracks of these saved folders, or the chosen ones, and what the scan left out."""
+
+    from beatneat.automation.plex_sync_coverage import folder_gaps
+    from beatneat.db.sync_tracks import folder_tracks, named_tracks
+
+    with session_factory() as session:
+        if not folders:
+            return named_tracks(session, tracks, progress=tell), []
+        return folder_tracks(session, folders, progress=tell), folder_gaps(session, folders)
+
+
 def _plex_sync_actions(window: MainWindow, path: Path, row: SyncRow) -> list[InspectorAction]:
     """What the detail pane offers for a file; for one that still needs you, its next step."""
 
@@ -102,6 +140,24 @@ def _plex_sync_actions(window: MainWindow, path: Path, row: SyncRow) -> list[Ins
 
     controller = window.plex_sync_controller
     actions = []
+    if row.kind == "artist":
+        # 0.9.10: what a sync can't change, with the way to the tool that can.
+        return [
+            InspectorAction(
+                msg.PLEX_SYNC_OPEN_ARTISTS(), lambda: _open_plex_artist(window, row.plex_value)
+            )
+        ]
+    if row.kind == "cover":
+        actions += [
+            InspectorAction(
+                msg.PLEX_SYNC_WRITE_COVER(),
+                lambda: window.reviewer_decisions_controller.open_cover_tool(paths=(path,)),
+            ),
+            InspectorAction(
+                msg.PLEX_SYNC_OPEN_FOLDER_ART(),
+                lambda: window.tools_wiring.open_folder_art_for(path.parent, origin="Tools"),
+            ),
+        ]
     if row.kind == "needs":
         actions += [
             InspectorAction(
@@ -121,6 +177,14 @@ def _plex_sync_actions(window: MainWindow, path: Path, row: SyncRow) -> list[Ins
     ]
 
 
+def _open_plex_artist(window: MainWindow, name: str) -> None:
+    """Plex artist items, with this artist of Plex looked up."""
+
+    window.navigation.setCurrentRow(Workspace.TOOLS)
+    window.lazy_pages.ensure(Workspace.TOOLS)
+    window.tools_workspace.open_tool("plex_artists", filters={"artists": name}, audit_on_open=True)
+
+
 def open_plex_playlists(
     wiring: ToolsWiring, *, paths: tuple[Path, ...] | None = None, origin: Workspace | None = None
 ) -> None:
@@ -131,7 +195,7 @@ def open_plex_playlists(
         PlaylistLibraryScope,
         PlaylistSourceFilter,
     )
-    from beatneat.ui.plex_playlists_dialog import MAX_SELECTED, PlexPlaylistsDialog
+    from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 
     window = wiring._window
     from_selection = bool(paths)
@@ -147,16 +211,8 @@ def open_plex_playlists(
             window.status_label.setText(str(error))
             return
     selection = window.library_actions_controller
-    too_many = 0
     if paths is None:
-        count = selection.inventory_selection_count()
-        if count > MAX_SELECTED:
-            # 0.9.8: more tracks than a playlist of selected tracks takes: the page opens on
-            # rules and says why (the tracks silently became none).
-            too_many = count
-            paths = ()
-        else:
-            paths = selection.selected_inventory_paths()
+        paths = selection.selected_inventory_paths()
 
     page = wiring._playlists_dialog
     if page is None:
@@ -168,11 +224,18 @@ def open_plex_playlists(
             session_factory=window._session_factory,
         )
         page.settings_requested.connect(window.navigation_controller.setup_open_settings)
+        page.library_requested.connect(lambda: window.navigation.setCurrentRow(Workspace.LIBRARY))
+        page.repeats_requested.connect(
+            lambda key: window.tools_workspace.open_tool(
+                "plex_playlist_repeats",
+                adapter=PlexPlaylistRepeatsTool(focus_key=key),
+                audit_on_open=True,
+                origin=(msg.RECIPE_EDITOR_TITLE(), lambda: wiring.show_tool_form(page)),
+            )
+        )
     else:
         page.reload_scope(paths, from_selection=from_selection, source_filter=source_filter)
     wiring.show_tool_form(page)
-    if too_many:
-        page.show_notice(msg.TOOL_PLAYLISTS_TOO_MANY(n=too_many))
 
 
 def open_plex_sidecars(wiring: ToolsWiring) -> None:
@@ -182,11 +245,15 @@ def open_plex_sidecars(wiring: ToolsWiring) -> None:
     selection = wiring._window.library_actions_controller
     count = selection.inventory_selection_count()
     paths = selection.selected_inventory_paths() if count else ()
-    if len(paths) == 1:
-        wiring.open_plex_sidecars_for_track(paths[0])
-        return
     page = _sidecars_page(wiring)
-    page.open_for(None, selected=len(paths), first=paths[0] if paths else None)
+    page.library_selection = lambda: (
+        tuple(selection.selected_inventory_paths()) if selection.inventory_selection_count() else ()
+    )
+    page.open_for(
+        paths[0] if len(paths) == 1 else None,
+        selected=len(paths),
+        first=paths[0] if len(paths) > 1 else None,
+    )
     wiring.show_tool_form(page)
 
 
@@ -197,6 +264,7 @@ def open_plex_sidecars_for_track(
 
     window = wiring._window
     page = _sidecars_page(wiring)
+    page.library_selection = None
     page.open_for(path)
     if origin is not None:
         window.navigation.setCurrentRow(origin)

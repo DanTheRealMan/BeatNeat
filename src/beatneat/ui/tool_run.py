@@ -80,11 +80,13 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
+from itertools import batched
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
@@ -112,7 +114,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.job_progress import ScopeProgress, job_line
+from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.job_progress import ScopeProgress
 from beatneat.db.engine import SessionFactory
 from beatneat.db.ui_state_repository import LIST_PAGE_SIZES
 from beatneat.messages import Catalog, Message, current_catalog, using_catalog, viewing_draft
@@ -120,9 +123,11 @@ from beatneat.ui import review_messages as labels
 from beatneat.ui import tool_run_labels as display
 from beatneat.ui.action_availability import ask_at_click, report_blocker, set_action_blocker
 from beatneat.ui.action_icons import mark_write_action
-from beatneat.ui.audit_controls import AuditRun
+from beatneat.ui.audit_controls import AuditInterrupted, AuditRun
 from beatneat.ui.background_workers import ScanCancellationToken
+from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.job_choices import ask_cancel, cancel_question, start_choice
+from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_fit import fit_table, fitter_for
@@ -136,7 +141,9 @@ from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.tool_action_bar import ToolRunFooter
 from beatneat.ui.tool_changes import (
     ROW_KEY_ROLE,
+    CellNote,
     change_cell,
+    change_item,
     mark_left_out,
     result_widths,
     results_fit,
@@ -149,10 +156,12 @@ from beatneat.ui.tool_inspector import (
     tool_results_with_detail,
 )
 from beatneat.ui.tool_left_open import LeftOpen
+from beatneat.ui.tool_list_facts import Listed, ListFacts, Ticks, facts_of, starts_ticked
 from beatneat.ui.tool_model import (
     ActionOutcome,
     ApplyOutcome,
     AuditOutcome,
+    NextStep,
     PreviewOutcome,
     RowText,
     ToolAction,
@@ -160,7 +169,6 @@ from beatneat.ui.tool_model import (
     ToolFilter,
     ToolOption,
     ToolRow,
-    starts_checked,
     tool_writes,
 )
 from beatneat.ui.tool_page_view import (
@@ -171,6 +179,7 @@ from beatneat.ui.tool_page_view import (
 )
 from beatneat.ui.tool_recheck import (
     CheckedAgain,
+    ListedAgain,
     Written,
     after_a_write,
     changed_by,
@@ -178,6 +187,7 @@ from beatneat.ui.tool_recheck import (
     finished,
     left_after,
     merged,
+    not_as_seen,
     same_proposal,
     undo_rows,
     unsure,
@@ -202,6 +212,7 @@ from beatneat.ui.tool_steps import (
     step_names,
 )
 from beatneat.ui.window_jobs import ITEM_LOOP, JobControls
+from beatneat.ui.window_widgets import set_counted_progress
 from beatneat.ui.write_access_question import SameClick
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
@@ -240,9 +251,9 @@ def _worker_presentation(adapter: object) -> AbstractContextManager[None]:
 _ROW_KEY_ROLE: Final = ROW_KEY_ROLE
 # The Results tab keeps this many lines (the windows' logs kept 3,000-5,000).
 LOG_LINES: Final = 5_000
-# 0.8.61: an adapter with ``fill_in_batches`` fills its results this many rows per event-loop
-# turn (about 55 ms per 1,000 rows, so a turn stays well under 50 ms).
+# Bound a turn by both time and row count. Decorated rows can cost much more than plain ones.
 FILL_BATCH: Final = 250
+FILL_TURN: Final = 0.02
 # 0.9.9: up to this many changed rows are written into the list as it stands.
 FEW_ROWS: Final = 100
 # 0.9.9: a longer list is sorted in turns of the event loop, each about this many seconds.
@@ -256,6 +267,20 @@ READ_ONLY_FOOTNOTE: Final = labels.TOOL_RUN_READ_FOOTNOTE.text
 class _BoundToolPreview:
     result: PreviewOutcome
     service: Any = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class _CheckedList:
+    """What a check found, and the list with it, counted beside the window's thread."""
+
+    outcome: AuditOutcome
+    # The list this check goes on from (None: it lists everything anew).
+    before: tuple[ToolRow, ...] | None
+    facts: ListFacts
+    # The list that the person saw, when its ticks are kept, and which of the found results are
+    # not what they saw there (and whether each is new).
+    seen: tuple[ToolRow, ...] = ()
+    other: tuple[tuple[str, bool], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,8 +302,36 @@ class _Again:
     applied: ApplyOutcome | None = None
 
 
+def _as_now(
+    again: _Again, rows: Sequence[ToolRow] | None, adapter: object
+) -> dict[str, ToolRow | None]:
+    """The rows of a write by their keys as they are now (None: that one is done)."""
+
+    if rows is None:
+        return dict(again.otherwise)
+    # A row that does not come back is done: the tool looked, and it needs nothing more.
+    # A tool that answers for every row it can read did not see a missing one.
+    now: dict[str, ToolRow | None] = dict.fromkeys(again.written.keys)
+    if getattr(adapter, "recheck_names_all", False):
+        refused = {} if again.applied is None else again.applied.left_out
+        now = {
+            row.key: unsure(row, str(refused.get(row.key) or labels.TOOL_PAGE_UNSURE()))
+            for row in again.written.rows
+        }
+    now.update((row.key, row) for row in rows)
+    return now
+
+
+def _changed_by(again: _Again, now: Mapping[str, ToolRow | None]) -> tuple[str, ...]:
+    """The rows whose change (or whose Undo) this was."""
+
+    if again.undone or again.applied is None:
+        return again.written.keys
+    return changed_by(again.written, again.applied, now)
+
+
 def _ask(parent: QWidget, title: str, text: str) -> bool:
-    return QMessageBox.question(parent, title, text) == QMessageBox.StandardButton.Yes
+    return show_notice("question", parent, title, text) == QMessageBox.StandardButton.Yes
 
 
 def _ask_text(parent: QWidget, title: str, label: str, current: str) -> str | None:
@@ -329,6 +382,9 @@ class ToolRunPage(QWidget):
     busy_changed = Signal(bool)
     # 0.9.9: a result leads on to another tool (its key).
     open_requested = Signal(str)
+    open_filtered_requested = Signal(str, object)
+    # 0.9.10: (tool key, paths): open another tool for these files.
+    files_requested = Signal(str, object)
     # Show a view of the window (a ``Place``: Review's Approved).
     place_requested = Signal(object)
     # 0.9.9: a confirmation was answered (another tool may have waited for it).
@@ -371,7 +427,7 @@ class ToolRunPage(QWidget):
         self._ask_text = ask_text
         # 0.8.36 (6A): each row's check (kept while a live filter hides it), where Load more
         # goes on, and what the last audit summed up (the empty table's sentence).
-        self._checks: dict[str, bool] = {}
+        self._checks = Ticks()
         self._next_page: int | None = None
         self._audit_summary: tuple[str, str] | None = None
         self._audit_found = 0
@@ -392,6 +448,9 @@ class ToolRunPage(QWidget):
         self._filling = False
         # 0.9.9: the selected result while a tool's own content hides the table.
         self._selected_key = ""
+        # What was counted of ``_rows``, and of those that the live filters let through.
+        self._facts = ListFacts(())
+        self._visible_kept: tuple[object, Listed] = (None, Listed(()))
         # 0.9.9: a long list in the order of a column (the rows, the column and direction, the
         # rows in that order), and the order that is being made.
         self._order: tuple[Any, ...] = ((), None, ())
@@ -411,6 +470,11 @@ class ToolRunPage(QWidget):
         self._cancel = threading.Event()
         self._resuming = False
         self._waiting_for: str | None = None
+        self._waiting_since = 0.0
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(200)
+        self._pending_progress: deque[tuple[int, int, str]] = deque(maxlen=1)
+        self._progress_timer.timeout.connect(self._refresh_progress)
         # 0.9.9: the redesigned look, built for the first tool that has it. Apply there plans the
         # ticked changes first (``_apply_when_planned``); Cancel drops that plan.
         self._view: ToolPageView | None = None
@@ -423,8 +487,9 @@ class ToolRunPage(QWidget):
         # Whether the check that listed the results reached its end, and what it left open.
         self.check_complete = True
         self.left_open = LeftOpen()
-        # The list that was looked through for results that are left open, and those.
-        self._open_in: tuple[tuple[ToolRow, ...], tuple[ToolRow, ...]] = ((), ())
+        # 0.9.10: whether the person named what the last check looked at (then the list has an
+        # answer for each), and how many names they typed.
+        self.named, self.names = False, 0
         # Whether the last check covered all that the tool can check: only then is it saved.
         self.checked_whole = False
         # 0.9.9: the scope the listed results were checked with, and that of the running check;
@@ -450,6 +515,7 @@ class ToolRunPage(QWidget):
         # Why the rows that came back from an Apply have no tick any more: {row key: reason}.
         self._unticked: dict[str, str] = {}
         self._read_note = ""
+        self.has_last_check = False  # an earlier visit's, shown when the tool opens
         # Of a check that did not end: how much it had read, of how much, and why it stopped.
         self._stopped: tuple[int, int, str] | None = None
         self._rest_note = ""
@@ -462,7 +528,7 @@ class ToolRunPage(QWidget):
         # of the More action that runs.
         self._origin: str | None = None
         self._runner_action = ""
-        self._runner = TaskRunner(self)
+        self._runner = TaskRunner(self, alert_failure=self._alert_failure)
         self._runner.succeeded.connect(self._on_done)
         self._runner.failed.connect(self._on_failed)
         self._runner.progress.connect(self._on_progress)
@@ -739,6 +805,8 @@ class ToolRunPage(QWidget):
         self._result_cap = False
         self.adapter = adapter
         self._rows = ()
+        self._facts = facts_of((), adapter)
+        self._visible_kept = (None, Listed(()))
         self._order, self._sorting = ((), None, ()), None
         self._preview = None
         self._preview_service = None
@@ -750,7 +818,7 @@ class ToolRunPage(QWidget):
         self._apply_scope = None
         self._apply_cancelled = False
         self._audited_at = None
-        self._checks = {}
+        self._checks = Ticks()
         self._next_page = None
         self._audit_summary = None
         self._audit_found = 0
@@ -762,6 +830,7 @@ class ToolRunPage(QWidget):
         self._audit_counts = {}
         self.check_complete = True
         self.left_open = LeftOpen()
+        self.named, self.names = False, 0
         self.checked_whole = False
         self._checked_scope = None
         self._checked_query = {}
@@ -817,8 +886,11 @@ class ToolRunPage(QWidget):
         self.headline_label.setText(
             self._say(labels.TOOL_RUN_NOT_AUDITED if self._writes else labels.TOOL_RUN_NOT_RUN)()
         )
+        self.has_last_check = last_audit is not None
         if last_audit is not None:
             when, summary = last_audit
+            if adapter.key == "media_servers":
+                self.headline_label.setText(summary)
             last = labels.TOOL_RUN_LAST_AUDIT if self._writes else labels.TOOL_RUN_LAST_RUN
             self.note_label.setText(self._say(last)(when=ago(when), summary=summary))
         elif self._writes or self._scoped:
@@ -1068,6 +1140,19 @@ class ToolRunPage(QWidget):
             elif widget is not None:
                 widget.set_value("" if value is None else str(value))
 
+    def go_on(self, step: NextStep) -> None:
+        """Where a button of a tool's own detail pane leads (``Why.steps``)."""
+
+        if self._view is not None:
+            self._view.go_on(step)
+
+    def check_for(self, values: Mapping[str, Any]) -> None:
+        """0.9.10: fill the filters and check again, as a person who types them and presses
+        Enter (a detail pane's "Check Juniper Vale")."""
+
+        self.set_filter_values(values)
+        self.restart_or_audit()
+
     def option(self, key: str) -> bool:
         box = self._option_boxes.get(key)
         return bool(box is not None and box.isChecked())
@@ -1112,20 +1197,24 @@ class ToolRunPage(QWidget):
             if not row.selectable:
                 return False
             kept = chosen.get(row.key)
-            if kept is not None:
-                return kept
-            return starts_checked(row) and (in_part is None or in_part(row) != "some_undo")
+            return starts_ticked(row, in_part) if kept is None else kept
 
         return ticked
+
+    @property
+    def facts(self) -> ListFacts:
+        """What the page counts of the results. A worker counted a check's before they came; any
+        other list is counted when it is asked for."""
+
+        if self._facts.rows is not self._rows:
+            self._facts = facts_of(self._rows, self.adapter)
+        return self._facts
 
     @property
     def open_rows(self) -> tuple[ToolRow, ...]:
         """The listed results that are left open, looked for once in each list."""
 
-        if self._open_in[0] is not self._rows:
-            left = tuple(row for row in self._rows if row.unread or row.unsolved)
-            self._open_in = (self._rows, left)
-        return self._open_in[1]
+        return self.facts.left_open.rows
 
     def _covers_all(self, query: Mapping[str, Any], result: AuditOutcome) -> bool:
         """0.9.9: whether a check with ``query`` read all that the tool can check. Only then may
@@ -1192,8 +1281,10 @@ class ToolRunPage(QWidget):
         """0.8.34 (part SB): say that the tool ``name`` opens once this tool's step has ended
         (None: hide the line)."""
 
+        if name != self._waiting_for:
+            self._waiting_since = time.monotonic()
         self._waiting_for = name or None
-        if name:
+        if name and not self.waiting:
             self._leave_plan()
         if not name or self.adapter is None:
             self.waiting_label.hide()
@@ -1209,6 +1300,7 @@ class ToolRunPage(QWidget):
         else:
             ending = labels.TOOL_RUN_WORKING(name=current)
         text = labels.TOOL_RUN_WAIT(name=name, current=current, ending=ending)
+        text = labels.WORK_WAIT(reason=text, n=int(time.monotonic() - self._waiting_since))
         self.waiting_label.setText(text)
         self.waiting_label.setAccessibleName(text)
         self.waiting_label.show()
@@ -1352,7 +1444,7 @@ class ToolRunPage(QWidget):
             return
         if self._view is not None and self._scoped and self._view.scope_missing():
             # 0.9.9: no scope is chosen for the person, so nothing is checked before they do.
-            self._set_message(labels.TOOL_PAGE_SCOPE_NONE(), "neutral")
+            self._set_message(self._view.scope_reason(), "neutral")
             return
         if keep and self._tool_command_blocked(not (stale := self.out_of_date()), stale):
             return  # going on would mix two scopes in one list
@@ -1370,11 +1462,11 @@ class ToolRunPage(QWidget):
         if not keep:
             self.audit_run.reset()
             if not self._scoped:
-                self._checks = {}  # a redesigned page forgets them when the new list is there
+                self._checks = Ticks()  # a redesigned page forgets them when the new list is there
             self._result_page = 0
             self._result_count_known = False
             self._result_cap = False
-            if not self._protected_apply():
+            if refresh and not self._protected_apply():
                 # 0.9.8: forget the change and its Undo together, so the audit's own
                 # ``recent_undo`` fills them again (else Undo stayed in view with nothing to undo).
                 self._applied = None
@@ -1400,11 +1492,40 @@ class ToolRunPage(QWidget):
             return cancelled() or stopped()
 
         presentation = _worker_presentation(adapter)
+        scoped = self._scoped
+        replaces = bool(getattr(adapter, "continue_replaces", False))
+        before = self._rows if keep and not replaces else None
+        # A check that runs by itself, and one that goes on, leave the ticks (``_keep_ticks``).
+        seen = self._rows if keep or not refresh else None
+        proposal = self._proposal()
 
         def work(progress: Progress) -> object:
+            if stopped():
+                raise AuditInterrupted
             service = factory()
             with presentation:
-                return cast(Any, adapter).audit(service, progress, check, **options)
+                if stopped():
+                    raise AuditInterrupted
+                found = cast(Any, adapter).audit(service, progress, check, **options)
+                if not scoped or not isinstance(found, AuditOutcome):
+                    return found
+                with long_lived_build():
+                    rows = found.rows if before is None else (*before, *found.rows)
+                    facts = facts_of(rows, adapter)
+                    for _step in facts.steps():
+                        if stopped() and not found.cancelled:
+                            raise AuditInterrupted
+                        pause_for_gui()
+                    if not seen:
+                        return _CheckedList(found, before, facts)
+                    known = {row.key: row for row in seen}
+                    other: list[tuple[str, bool]] = []
+                    for part in batched(found.rows, 1_000):
+                        if stopped() and not found.cancelled:
+                            raise AuditInterrupted
+                        other += not_as_seen(part, known, proposal)
+                        pause_for_gui()
+                    return _CheckedList(found, before, facts, seen, tuple(other))
 
         self._start(
             "audit",
@@ -1533,7 +1654,7 @@ class ToolRunPage(QWidget):
 
         if not self.job.can_cancel() and not (self.audit_run.paused or self._apply_paused()):
             return
-        if self._runner.phase in {"preview", "recheck"}:
+        if self.job.controls.discard_read:
             # 0.9.9: nothing is written while the change is planned, or while its files are
             # checked again: Cancel needs no question.
             self._cancel_now()
@@ -1559,6 +1680,11 @@ class ToolRunPage(QWidget):
     def _cancel_now(self) -> None:
         """Cancel without asking (the shared bar and Home asked already)."""
 
+        if self.busy and self.job.controls.discard_read:
+            # Give a cooperative read a turn to return any partial results. Only this
+            # exact read may be detached. Never abandon a job with write authority.
+            scope = self._scope
+            QTimer.singleShot(350, self, lambda: self._leave_cancelled_read(scope))
         if self.busy and self.job.cancellation is not None:
             self.job.request_cancel()
             self.job.state = "cancelling"
@@ -1614,6 +1740,22 @@ class ToolRunPage(QWidget):
             )
             self._audit_scope = None
             self._update()
+
+    def _leave_cancelled_read(self, scope: ScopeProgress) -> None:
+        phase = self._runner.phase
+        if (
+            self._closed
+            or scope is not self._scope
+            or not self._cancel.is_set()
+            or not self.job.controls.discard_read
+            or phase not in {"audit", "preview", "recheck"}
+        ):
+            return
+        self._runner.leave_read()
+        self._on_failed(phase, "")
+        if self._scope is scope:
+            self._set_message(f"{self.message_label.text()} {labels.WORK_LEFT_READ()}", "neutral")
+        self.busy_changed.emit(False)
 
     def _control_apply(self, action: Literal["pause", "cancel"]) -> None:
         control = getattr(self.adapter, "apply_control", None)
@@ -1673,12 +1815,11 @@ class ToolRunPage(QWidget):
             return []
         if self.picture_panel is not None:
             # A photo-review filter changes what is visible, while earlier approvals stay valid.
-            return list(filter(self._ticks(), self._rows))
+            return self.facts.whole.ticked(self._checks)
         if self._paged_results():
             # The redesigned page lists these rows since its last fill: what a filter hides is
             # never changed, and its ticks wait.
-            listed = self._view.listed if self._scoped and self._view else self.visible_rows()
-            return list(filter(self._ticks(), listed))
+            return self._listed.ticked(self._checks)
         rows: list[ToolRow] = []
         for index in range(self.table.rowCount()):
             item = self.table.item(index, 0)
@@ -1725,13 +1866,21 @@ class ToolRunPage(QWidget):
             # 0.9.9: a plan that takes long stops at its next safe point (nothing is written).
             options["is_cancelled"] = stopped
 
+        guard = self.audit_run.guard
+
         def work(progress: Progress) -> _BoundToolPreview:
+            if stopped():
+                raise AuditInterrupted
             service = factory()
             # The adapter prepares the write confirmation on the worker, before the UI shows it.
             with using_catalog(catalog):
+                if stopped():
+                    raise AuditInterrupted
                 if getattr(adapter, "preview_progress", False) is True:
-                    options["progress"] = progress
+                    options["progress"] = guard(progress, stopped)
                 result = cast(Any, adapter).preview(service, rows, **options)
+                if stopped():
+                    raise AuditInterrupted
             return _BoundToolPreview(result, service)
 
         planning = labels.TOOL_PAGE_PLANNING if self._scoped else labels.TOOL_RUN_PLAN
@@ -1923,6 +2072,12 @@ class ToolRunPage(QWidget):
         if self._scoped:
             limit = getattr(adapter, "preview_limit", None)
             taken = self._planned(self.checked_rows())[: limit if isinstance(limit, int) else None]
+            if adapter.key == "backup_compare" and preview.planned:
+                # A confirmed album restore can include unticked companions. Recheck every
+                # named row, without adding anything to the request that was confirmed. A ticked
+                # row that the plan left out is one of them: it loses its tick and says why.
+                named = {*preview.planned, *(row.key for row in taken)}
+                taken = [row for row in self._rows if row.key in named]
             self._written = Written(tuple(taken), self._rows, self._check_number)
         self._confirmed_plan = preview
         self._writing = protected
@@ -1992,9 +2147,12 @@ class ToolRunPage(QWidget):
         factory = self._writer_for(adapter)
         presentation = _worker_presentation(adapter)
 
-        def work(_progress: Progress) -> object:
+        def work(report: Progress) -> object:
             service = factory()
             with presentation:
+                detailed = getattr(adapter, "undo_with_progress", None)
+                if callable(detailed):
+                    return detailed(service, operation, report)
                 return adapter.undo(service, operation)
 
         self._writing = True
@@ -2214,7 +2372,12 @@ class ToolRunPage(QWidget):
 
         self._runner_action = key
         self._action_taken = rows
-        self._start("action", display.adapter_text(adapter, spec.progress_text), work)
+        self._start(
+            "action",
+            display.adapter_text(adapter, spec.progress_text),
+            work,
+            unit=spec.progress_unit,
+        )
 
     def _write_action(self, key: str, preview: PreviewOutcome, service: Any = None) -> None:
         """0.8.37: a write action's plan is ready: the one structured confirmation, then the
@@ -2257,7 +2420,9 @@ class ToolRunPage(QWidget):
         self._confirmed_plan = preview
         self._writing = True
         status = (
-            labels.EFFECT_KODI()
+            preview.spec.title
+            if adapter.key == "artist_names" and key == "alphabet_lookup"
+            else labels.KODI_SCAN_WAIT(n=preview.count)
             if preview.spec.kind == "change" and adapter.key == "kodi_album_covers"
             else labels.EFFECT_PLEX()
             if preview.spec.kind == "change"
@@ -2265,7 +2430,7 @@ class ToolRunPage(QWidget):
             if spec
             else labels.TOOL_SERVER_WRITING()
         )
-        self._start("action_apply", status, work)
+        self._start("action_apply", status, work, unit=spec.progress_unit if spec else "")
 
     # Running ---------------------------------------------------------------------------------
 
@@ -2277,11 +2442,12 @@ class ToolRunPage(QWidget):
         *,
         previous: ScopeProgress | None = None,
         boundary: ScanCancellationToken | None = None,
+        unit: str = "",
     ) -> None:
         if self._closed:
             return
         self.job.cancellation = boundary
-        self._scope = self.job.progress = ScopeProgress()
+        self._scope = self.job.progress = ScopeProgress(require_steady_pace=phase == "audit")
         self._plan_left = False
         if previous is None:
             self._scope.start(None)
@@ -2298,10 +2464,12 @@ class ToolRunPage(QWidget):
             self._apply_cancelled = False
         self.job.label = self.adapter.name if self.adapter is not None else "Tools"
         # 0.8.62: the unit of "X of Y <items> done" (``progress_unit``, by default items).
-        self.job.unit = str(getattr(self.adapter, "progress_unit", "") or "items")
+        self.job.unit = unit or str(getattr(self.adapter, "progress_unit", "") or "items")
         self.job.state = "running"
         # The redesigned page names the step in the running line's title.
-        self._set_progress("" if self._scoped else text)
+        self.job.step = ""
+        self._scope.report("" if self._scoped else text)
+        self._set_progress()
         controlled_apply = phase == "apply" and callable(
             getattr(self.adapter, "apply_control", None)
         )
@@ -2315,13 +2483,18 @@ class ToolRunPage(QWidget):
             boundary is not None or controlled_apply or (phase == "audit" and self._resumable())
         )
         stop_after_step = stop_after_step or boundary is not None
-        planning = phase in {"preview", "recheck"} and self._scoped
+        planning = phase in {"preview", "recheck"}
         writes = phase in {"apply", "undo"} and self._apply_changes_files()
         self.job.controls = JobControls(
             pause=resumable,
             stop=controlled_apply or stop_after_step or cancellable_audit or planning,
             continue_after_stop=resumable and boundary is None,
             pause_note=("" if resumable else labels.TOOL_RUN_NO_PAUSE()),
+            discard_read=planning or (cancellable_audit and not self._keeps()),
+            stop_note=labels.WORK_FINISH_REQUEST()
+            if not writes
+            and not (controlled_apply or stop_after_step or cancellable_audit or planning)
+            else "",
             writes_files=writes,
         )
         self.cancel_button.setVisible(
@@ -2359,26 +2532,95 @@ class ToolRunPage(QWidget):
         self.progress_box.show()
         if self._scoped and self._view is not None:
             self._view.started(phase, text)
-        if not self._runner.start(phase, work):
+
+        waits = self._scope.waits
+        # A separate mailbox per step keeps an abandoned worker from reporting
+        # into its successor. Only the GUI timer and the worker's final flush pop.
+        pending: deque[tuple[int, int, str]] = deque(maxlen=1)
+        self._pending_progress = pending
+
+        def paced(report: Progress) -> object:
+            # A large library can otherwise fill Qt's queue with hundreds of
+            # thousands of stale repaints before it handles a Cancel click.
+            finished_total = 0
+
+            def update(done: int, total: int, current: str) -> None:
+                nonlocal finished_total
+                if total > 0 and done == total and total != finished_total:
+                    finished_total = total
+                    pending.clear()
+                    report(done, total, current)
+                else:
+                    pending.append((done, total, current))
+
+            try:
+                with waits.observe():
+                    return work(update)
+            finally:
+                try:
+                    final = pending.pop()
+                except IndexError:
+                    pass
+                else:
+                    report(*final)
+
+        if not self._runner.start(phase, paced):
             self._writing = False
         self._update()
+        if self._runner.busy:
+            steps = self.steps
+            self.job.step = labels.WORK_STEP(stage=steps.current + 1, total=len(steps.names))
+            self._refresh_progress()
+            self._progress_timer.start()
+
+    def _refresh_progress(self) -> None:
+        if self._closed or not self._runner.busy:
+            self._progress_timer.stop()
+            return
+        if self._waiting_for:
+            self.show_waiting(self._waiting_for)
+        try:
+            update = self._pending_progress.pop()
+        except IndexError:
+            update = None
+        if update is not None:
+            self._on_progress(self._runner.phase, *update)
+        elif self.job.state != "paused":
+            self._set_progress()
 
     def _on_progress(self, _phase: str, done: int, total: int, text: str) -> None:
-        if total > 0:
-            self._scope.advance(done, total)
-        self._set_progress(text)
+        if self._closed or self._runner.phase != _phase:
+            return
+        self._scope.report(text)
+        if total <= 0:
+            self._scope.set_total(None)
+        self._scope.advance(done, total if total > 0 else None)
+        self._set_progress()
 
-    def _set_progress(self, text: str = "") -> None:
+    def _set_progress(self) -> None:
         scope = self.job.progress
-        self.progress_bar.setRange(0, scope.total or 0)
-        if scope.total:
-            self.progress_bar.setValue(min(scope.done, scope.total))
-        line = job_line(scope, unit=self.job.unit, state=self.job.state)
-        if self._scoped and not scope.total and not scope.done:
-            line = ""  # nothing is counted yet: the title says what runs
-        self.progress_label.setText(" · ".join(part for part in (line, text) if part)[:240])
+        set_counted_progress(
+            self.progress_bar,
+            scope.done,
+            None if scope.snapshot().waiting else scope.total,
+            live=self.job.state != "finished",
+        )
+        line = self.job.line()
+        if self.progress_label.text() != line:
+            self.progress_label.setText(line)
+            self.progress_label.setAccessibleName(line)
 
     def _on_done(self, phase: str, result: object) -> None:
+        self._progress_timer.stop()
+        if (phase == "preview" and self._plan_cancelled) or (
+            phase == "audit"
+            and self._cancel.is_set()
+            and not getattr(
+                result.outcome if isinstance(result, _CheckedList) else result, "cancelled", False
+            )
+        ):
+            self._on_failed(phase, "")
+            return
         self._writing = False
         self.job.cancellation = None
         self._scope.pause()
@@ -2388,22 +2630,35 @@ class ToolRunPage(QWidget):
         preview_service = None
         if isinstance(result, _BoundToolPreview):
             preview_service, result = result.service, result.result
+        counted = None
+        if isinstance(result, _CheckedList):
+            counted, result = result, result.outcome
         if phase == "audit" and isinstance(result, AuditOutcome):
             self._audited_at = datetime.now(UTC)
             self.restore_recent_undo(result.recent_undo)
-            appended = self._resuming
+            appended, before_scope = self._resuming, self._checked_scope
             # 0.8.61: an adapter whose Continue returns the whole list so far
             # (``continue_replaces``) has its rows replaced instead of added to.
             replaces = bool(getattr(self.adapter, "continue_replaces", False))
             if self._scoped and not appended:
                 self._new_list(result.rows)
             elif self._scoped and replaces:
-                self._keep_ticks(result.rows)
-            self._rows = (*self._rows, *result.rows) if appended and not replaces else result.rows
+                self._keep_ticks(result.rows, counted=counted)
+            listed = self._rows if appended and not replaces else None
+            if counted is not None and counted.before is listed:
+                self._facts, self._rows = counted.facts, counted.facts.rows
+            else:
+                self._rows = result.rows if listed is None else (*listed, *result.rows)
             self._resuming = False
             self._preview = None
             self._preview_service = None
             self._count_open(result, appended=appended, replaces=replaces)
+            # A person who asked for other names than before sees every answer first.
+            same = self.named and before_scope == self._checked_scope
+            self.named, self.names = result.named and not result.cancelled, result.names
+            if self._scoped and self._view is not None:
+                self._view.offer_answers(choose=not same)
+                self._view.skip_empty(result.counts)
             headline, found_now = result.headline, result.found
             shown_headline, read_note = (
                 result.display_summary()
@@ -2500,6 +2755,12 @@ class ToolRunPage(QWidget):
                 self._audit_summary = (shown_headline, read_note)
                 with using_catalog(Catalog("en")):  # the saved record of this check
                     headline = self._with_open(headline)
+            if answers := self._answers_words():
+                shown_headline = answers
+                self.headline_label.setText(shown_headline)
+                self._audit_summary = (shown_headline, read_note)
+                with using_catalog(Catalog("en")):
+                    headline = self._answers_words()
             self._log_lines(result.lines)
             if result.cancelled:
                 if result.total > 0:
@@ -2527,8 +2788,9 @@ class ToolRunPage(QWidget):
                 heading = (
                     labels.TOOL_RUN_FOUND(found=found) if self._rows else labels.TOOL_RUN_NONE_YET()
                 )
-                if self._scoped:
+                if self._scoped or not (result.read or result.total):
                     note = self._stopped_note(state, *stopped)
+                if self._scoped:
                     found = self._audit_total_found
                     heading = (
                         labels.TOOL_RUN_FOUND(found=found)
@@ -2550,6 +2812,8 @@ class ToolRunPage(QWidget):
             finally:
                 self._hold_update = False
             if not result.cancelled:
+                if result.focus_key:
+                    self.select_key(result.focus_key)
                 self.audited.emit(audit_key(self.adapter), found_now, headline)
             if (
                 self._refresh
@@ -2582,8 +2846,9 @@ class ToolRunPage(QWidget):
                     )
                 result = replace(
                     result,
-                    message=labels.TOOL_RUN_CANCELLED_APPLY(message=result.message) + kept,
+                    message=labels.WORK_CANCELLED_CHANGE() + kept,
                     next_step=None,
+                    cancelled=True,
                 )
                 self._apply_cancelled = False
             self._applied = result
@@ -2603,6 +2868,8 @@ class ToolRunPage(QWidget):
                     self._check_applied(result)
                 else:
                     self.audit(refresh=False)
+            elif self.whole_list and result.count and not result.paused:
+                self.refresh_after_change()
         elif phase == "undo_review" and isinstance(result, _UndoReview):
             self._update()
             if not self._plan_was_left():
@@ -2610,6 +2877,7 @@ class ToolRunPage(QWidget):
             return
         elif phase == "undo":
             operation = self._undo_operation
+            moves = self._applied.destinations if self._applied else {}
             partly = isinstance(result, ActionOutcome) and result.keep_undo
             self._undo_lists = (None, ())
             if not partly:
@@ -2617,9 +2885,15 @@ class ToolRunPage(QWidget):
                 self._applied = None
             message, lines = self._words(result)
             self._set_message(message, "neutral")
+            if isinstance(result, ActionOutcome) and self._view is not None and result.result_files:
+                self._view.shell.outcome.show_files(
+                    result.result_files, destinations=moves, restored=True
+                )
             self._log_lines((message, *lines))
             self.wrote.emit(self.adapter.key)
-            if self._scoped:
+            if isinstance(result, ActionOutcome) and result.reaudit:
+                self.refresh_after_change()
+            elif self._scoped:
                 self._check_undone(operation, partly=partly)
             else:
                 self.audit(refresh=False)
@@ -2634,7 +2908,7 @@ class ToolRunPage(QWidget):
         elif phase == "recheck" and isinstance(result, CheckedAgain):
             again, self._again = self._again, None
             if again is not None:
-                self._list_again(again, result.rows)
+                self._list_again(again, result.rows, result.again)
         elif phase == "action" and isinstance(result, PreviewOutcome):
             # 0.8.37: a write action planned its change; it is written after its confirmation.
             key = self._runner_action
@@ -2646,6 +2920,12 @@ class ToolRunPage(QWidget):
             message, lines = self._words(result)
             self._set_message(message, "neutral")
             self._log_lines(lines, show=bool(lines))
+            if lines and self._view is not None and self.adapter.key == "album_duplicates":
+                self._view.shell.outcome.log_button.setChecked(True)
+                self.lower_tabs.show()
+                self.lower_tabs.setCurrentWidget(self.log)
+                self.log.ensureCursorVisible()
+                self._view.shell.page_scroll.ensureWidgetVisible(self.log)
             saved = result if isinstance(result, ActionOutcome) else ActionOutcome(message)
             if saved.recheck and not saved.reaudit and self._can_recheck():
                 self._check_written(Written(self._action_taken, self._rows, self._check_number))
@@ -2659,7 +2939,12 @@ class ToolRunPage(QWidget):
             self._show_applied(result)
             self._log_lines((result.message, *result.lines), show=True)
             self.wrote.emit(self.adapter.key)
-            if self._scoped:
+            on_action_applied = getattr(self.adapter, "on_action_applied", None)
+            if callable(on_action_applied):
+                on_action_applied(self, result)
+            elif result.reaudit:
+                self.audit()
+            elif self._scoped:
                 self._check_applied(result)
             elif self._audited_at is not None:
                 # The listed rows may have changed (merged items): audit them again.
@@ -2709,7 +2994,14 @@ class ToolRunPage(QWidget):
         than it found, or nothing yet."""
 
         listed = len(self._rows)
-        if state == "paused":
+        if not total and not done:
+            if state == "paused":
+                note = labels.TOOL_PAGE_PAUSED_COUNTING()
+            elif state == "idle":
+                note = labels.TOOL_PAGE_CANCELLED_RESULTS_EMPTY()
+            else:
+                note = labels.TOOL_PAGE_ENDED_COUNTING()
+        elif state == "paused":
             note = (
                 labels.TOOL_PAGE_PAUSED(done=done, total=total, n=listed, next=done + 1)
                 if listed
@@ -2731,16 +3023,16 @@ class ToolRunPage(QWidget):
 
     # After a write: only its own rows are checked again (0.9.9) --------------------------------
 
-    def _new_list(self, rows: Sequence[ToolRow]) -> None:
+    def _new_list(self, rows: Sequence[ToolRow], counted: _CheckedList | None = None) -> None:
         """A check listed everything anew. When it ran by itself (a saved choice), a tick stays
         only on the change it was given for, and a new result starts without one. A check that
         the person asked for starts with the tool's own ticks. One that fails lists nothing, so
         the older results keep theirs."""
 
         if self._refresh:
-            self._checks = {}
+            self._checks = Ticks()
         elif self._audit_summary is not None:
-            self._keep_ticks(rows, new_too=True)
+            self._keep_ticks(rows, new_too=True, counted=counted)
         self._chosen_key = ""
         self._checked_scope, self._checked_query = self._checking
         self._check_number += 1
@@ -2755,19 +3047,20 @@ class ToolRunPage(QWidget):
         seen: Mapping[str, ToolRow] | None = None,
         *,
         new_too: bool = False,
+        counted: _CheckedList | None = None,
     ) -> None:
         """A result that is not what the person saw (``seen``: the listed ones) is not ticked for
         them, except the one whose value they just chose. ``new_too``: nor is a new one."""
 
-        before = {row.key: row for row in self._rows} if seen is None else seen
-        proposal, chosen = self._proposal(), self._chosen_key
-        for now in rows:
-            if now.selectable and (key := now.key) != chosen:
-                old = before.get(key)
-                if old is None and not new_too:
-                    continue
-                if not same_proposal(old, now, proposal):
-                    self._checks[key] = False
+        if counted is not None and counted.other is not None and counted.seen is self._rows:
+            other: Iterable[tuple[str, bool]] = counted.other
+        else:
+            before = {row.key: row for row in self._rows} if seen is None else seen
+            other = not_as_seen(rows, before, self._proposal())
+        chosen = self._chosen_key
+        self._checks.update(
+            [(key, False) for key, new in other if key != chosen and (new_too or not new)]
+        )
 
     def _proposal(self) -> Callable[[ToolRow], object] | None:
         proposal = getattr(self.adapter, "proposal", None)
@@ -2787,7 +3080,9 @@ class ToolRunPage(QWidget):
         same = self._same(before, now)
         if same and now.key in outcome.not_reached:
             return
-        if not (now.selectable or now.left_out or now.key in outcome.left_out):
+        if now.answer == "right" or not (
+            now.selectable or now.left_out or now.key in outcome.left_out
+        ):
             return  # nothing is left to change here: the tool lists it as right now
         done = now.key in finished(again.written, outcome)
         self._checks[now.key] = False
@@ -2795,6 +3090,15 @@ class ToolRunPage(QWidget):
         self._unticked[now.key] = check_again_words(
             why_unticked(now, outcome, read=read, done=done, same=same)
         )
+
+    def refresh_after_change(self) -> None:
+        """Retire the used proposal even if the following check fails or is cancelled."""
+        if self._closed or self._audit_summary is None:
+            return
+        self._list_outdated = True
+        self.set_checked([])
+        if not self.another_scope() and not self.waiting:
+            self.audit(refresh=False)
 
     def _can_recheck(self) -> bool:
         # A check that needs the writer keeps what it finds: it never runs without a click.
@@ -2892,51 +3196,62 @@ class ToolRunPage(QWidget):
             "refresh": False,
         }
         presentation = _worker_presentation(adapter)
+        listed, same_check = self._rows, written.check == self._check_number
 
         def work(progress: Progress) -> object:
             service = factory()
             with presentation:
-                rows = cast(Any, adapter).recheck(
+                found = cast(Any, adapter).recheck(
                     service, written.keys, progress, stopped, query=query
                 )
-            return CheckedAgain(None if stopped() else tuple(rows))
+                if stopped():
+                    return CheckedAgain(None)
+                with long_lived_build():
+                    rows = tuple(found)
+                    now = _as_now(again, rows, adapter)
+                    after = merged(listed, now, written, same_check=same_check)
+                    facts = facts_of(after, adapter).prepare()
+                    changed = _changed_by(again, now)
+            return CheckedAgain(rows, ListedAgain(listed, now, facts, changed))
 
         self._start("recheck", labels.TOOL_PAGE_RECHECK(n=len(written.rows)), work)
 
-    def _list_again(self, again: _Again, rows: Sequence[ToolRow] | None) -> None:
-        """Put the re-read rows into the list, and count what that changes."""
+    def _list_again(
+        self,
+        again: _Again,
+        rows: Sequence[ToolRow] | None,
+        ready: ListedAgain | None = None,
+    ) -> None:
+        """Put the re-read rows into the list, and count what that changes. ``ready``: that list,
+        made beside the window's thread from the one that it found."""
 
         written = again.written
-        now: dict[str, ToolRow | None]
-        if rows is None:
-            now = dict(again.otherwise)
-        else:
-            # A row that does not come back is done: the tool looked, and it needs nothing more.
-            # A tool that answers for every row it can read did not see a missing one.
-            now = dict.fromkeys(written.keys)
-            if getattr(self.adapter, "recheck_names_all", False):
-                refused = {} if again.applied is None else again.applied.left_out
-                now = {
-                    row.key: unsure(row, str(refused.get(row.key) or labels.TOOL_PAGE_UNSURE()))
-                    for row in written.rows
-                }
-            now.update((row.key, row) for row in rows)
+        if ready is not None and ready.before is not self._rows:
+            ready = None
+        now = _as_now(again, rows, self.adapter) if ready is None else ready.now
         before = [row for row in self._rows if row.key in now]
         after = [row for row in now.values() if row is not None]
-        seen = {row.key: row for row in (*before, *written.rows)}
-        for key in now:
-            self._unticked.pop(key, None)
+        back = {row.key for row in after}
+        seen = {row.key: row for row in (*before, *written.rows) if row.key in back}
+        for key in [key for key in self._unticked if key in now]:
+            del self._unticked[key]
         if again.applied is None:
             self._keep_ticks(after, seen, new_too=True)
+            if self.adapter is not None and self.adapter.key == "repair_files":
+                self._checks.update([(row.key, False) for row in after])
         else:
             for row in after:
                 self._untick(seen.get(row.key), row, again, read=rows is not None)
         self._chosen_key = ""
-        self._rows = merged(
-            self._rows, now, written, same_check=written.check == self._check_number
-        )
         filters: Sequence[ToolFilter] = getattr(self.adapter, "filters", ())
-        changes = chip_changes(filters, before, after)
+        if ready is None:
+            self._rows = merged(
+                self._rows, now, written, same_check=written.check == self._check_number
+            )
+            changes = chip_changes(filters, before, after)
+        else:
+            were, self._facts, self._rows = self.facts, ready.facts, ready.facts.rows
+            changes = {chip: n - were.chips[chip] for chip, n in ready.facts.chips.items()}
         counts = dict(self._audit_counts)
         for (_filter, value), change in changes.items():
             if value in counts:
@@ -2949,12 +3264,11 @@ class ToolRunPage(QWidget):
             sum(row.unread for row in after) - sum(row.unread for row in before),
             sum(row.unsolved for row in after) - sum(row.unsolved for row in before),
         )
+        changed = _changed_by(again, now) if ready is None else ready.changed
         if again.undone:
-            self._changed_since.difference_update(written.keys)
-        elif again.applied is not None:
-            self._changed_since.update(changed_by(written, again.applied, now))
+            self._changed_since.difference_update(changed)
         else:
-            self._changed_since.update(written.keys)
+            self._changed_since.update(changed)
         if self._view is not None:
             self._view.recounted(changes, counts, complete=self._result_count_known)
         self._show_checked()
@@ -2969,7 +3283,16 @@ class ToolRunPage(QWidget):
 
         return self._unticked.get(key, "")
 
+    def _answers_words(self) -> str:
+        """0.9.10: how the things came out that the person named, in one sentence of the tool's
+        own (``answers_text(rows, counts)``; "": it has none, or nobody named anything)."""
+
+        own = getattr(self.adapter, "answers_text", None)
+        return str(own(self._rows, self._audit_counts)) if self.named and callable(own) else ""
+
     def _found_words(self) -> str:
+        if answers := self._answers_words():
+            return answers
         found = self._audit_total_found
         named = getattr(self.adapter, "found_text", None)
         speaks = callable(named) and getattr(self.adapter, "stopped_early", False)
@@ -3014,6 +3337,12 @@ class ToolRunPage(QWidget):
         text = " ".join(part for part in (result.message, *result.problems) if part)
         if self._scoped and self._view is not None:
             self._view.applied(result, text)
+            if result.result_files:
+                self._view.shell.outcome.show_files(
+                    result.result_files,
+                    undo=bool(result.undo_operation_id),
+                    destinations=result.destinations,
+                )
         else:
             self._set_message(text, "neutral")
 
@@ -3036,6 +3365,8 @@ class ToolRunPage(QWidget):
         if not self._writes:
             # 0.8.60: a read-only audit counts what its pages found.
             return self._audit_found
+        if rows is self._rows:
+            return len(self.facts.whole.able)
         return sum(row.selectable for row in rows)
 
     @staticmethod
@@ -3052,12 +3383,20 @@ class ToolRunPage(QWidget):
         for line in lines:
             self.log.appendPlainText(check_again_words(line) if self._scoped else line)
         if self._scoped:
-            return  # "Show each step" on the result card opens it
+            return  # "Show every step" on the result card opens it
         self.lower_tabs.show()
         if show:
             self.lower_tabs.setCurrentWidget(self.log)
 
+    def _alert_failure(self, phase: str) -> bool:
+        if self._closed or self._cancel.is_set():
+            return False
+        if phase == "audit":
+            return not self._wrote and self.audit_run.state not in {"stopping", "cancelling"}
+        return phase in {"apply", "action_apply", "undo"} and not self._apply_cancelled
+
     def _on_failed(self, phase: str, message: str) -> None:
+        self._progress_timer.stop()
         self._writing = False
         self.job.cancellation = None
         self._scope.pause()
@@ -3097,13 +3436,19 @@ class ToolRunPage(QWidget):
             self._resuming = False
             if cancelled:
                 self.audit_run.failed()
-                self._set_message(self._say(labels.TOOL_RUN_AUDIT_CANCELLED)(), "neutral")
+                summary = self._say(labels.TOOL_RUN_AUDIT_CANCELLED)()
+                if self._scope.done:
+                    summary += " " + labels.WORK_PARTIAL(count=self._scope.text(self.job.unit))
+                self._set_message(summary, "neutral")
                 self._update()
                 return
             self.audit_run.reset()
-        if phase in {"preview", "apply"} and self._scoped:
+        if phase in {"preview", "apply"} and (self._scoped or self._plan_cancelled):
             # The next click plans anew: a plan is used once, also when its write broke off.
             self._drop_plan()
+            if phase == "preview" and self._plan_was_left():
+                self._ended(phase)
+                return
             if phase == "preview" and self._plan_cancelled:
                 self._set_message(labels.TOOL_PAGE_PLAN_CANCELLED(), "neutral")
                 self._ended(phase)
@@ -3144,21 +3489,33 @@ class ToolRunPage(QWidget):
 
     # The table -------------------------------------------------------------------------------
 
-    def visible_rows(self, rows: tuple[ToolRow, ...] | None = None) -> tuple[ToolRow, ...]:
+    def visible_rows(self) -> tuple[ToolRow, ...]:
         """The rows the live filters let through (all of them without one), or only those that
-        are left open. ``rows``: the same rows in another order."""
+        are left open."""
 
+        return self._visible().rows
+
+    def _visible(self, facts: ListFacts | None = None) -> Listed:
+        """The same with what was counted of them. ``facts``: the same rows in another order."""
+
+        facts = self.facts if facts is None else facts
         if self._view is not None and self._view.only_open:
-            if rows is None:
-                return self.open_rows
-            return tuple(row for row in rows if row.unread or row.unsolved)
-        rows = self._rows if rows is None else rows
+            return facts.left_open
         filters: Sequence[ToolFilter] = getattr(self.adapter, "filters", ())
-        for spec in filters:
-            if spec.live and (match := spec.match) and (value := self.filter_value(spec.key)):
-                words = str(value)
-                rows = tuple([row for row in rows if match(row, words)])
-        return rows
+        asked = tuple(
+            (spec, str(value))
+            for spec in filters
+            if spec.live and spec.match and (value := self.filter_value(spec.key))
+        )
+        if self._visible_kept[0] != (facts, asked):
+            listed = facts.through(asked)
+            if any(value == spec.waiting for spec, value in asked):
+                # Take the outstanding choices on entry. A tick made here must stay visible
+                # so that it can be reviewed, unticked or included in the preview.
+                ticked = self._ticks()
+                listed = Listed(row for row in listed.rows if not ticked(row))
+            self._visible_kept = ((facts, asked), listed)
+        return self._visible_kept[1]
 
     def _paged_results(self) -> bool:
         """A redesigned page shows long lists in pages (0.9.9); a picture tool keeps its list."""
@@ -3167,20 +3524,24 @@ class ToolRunPage(QWidget):
             return not callable(getattr(self.adapter, "build_picture_panel", None))
         return bool(getattr(self.adapter, "pages", False))
 
-    def _ordered_result_rows(self) -> tuple[ToolRow, ...]:
+    def _ordered_result_rows(self) -> Listed:
         header = self.table.horizontalHeader()
         column = header.sortIndicatorSection()
         by = (column, header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder)
         known, known_by, ordered = self._order
         if column > 0 and known is self._rows and known_by == by:
-            return self.visible_rows(ordered)
-        rows = self.visible_rows()
-        if column > 0 and self._scoped and len(rows) > SORT_AT_ONCE:
+            return self._visible(ordered)
+        listed = self._visible()
+        if column > 0 and self._scoped and len(listed.rows) > SORT_AT_ONCE:
             self._sort_in_turns(self._rows, by)
-            return rows  # as they are, until the order is made
+            return listed  # as they are, until the order is made
         self._sorting = None
-        # The check boxes have no order of their own.
-        return sorted_at_once(rows, column, reverse=by[1]) if column > 0 else rows
+        if column <= 0:
+            return listed  # the check boxes have no order of their own
+        kind = getattr(self.adapter, "undo_kind", None)
+        return Listed(
+            sorted_at_once(listed.rows, column, reverse=by[1]), kind if callable(kind) else None
+        )
 
     def _sort_in_turns(self, rows: tuple[ToolRow, ...], by: tuple[int, bool]) -> None:
         """0.9.9: sort a long list a little in each turn of the event loop, then show it. The
@@ -3189,7 +3550,19 @@ class ToolRunPage(QWidget):
         if self._sorting is not None and self._sorting[0] is rows and self._sorting[1] == by:
             return
         self._sorting = wanted = (rows, by)
-        steps = sorted_in_steps(rows, by[0], reverse=by[1])
+        adapter, sorting = self.adapter, sorted_in_steps(rows, by[0], reverse=by[1])
+
+        def ordering() -> Iterator[ListFacts | None]:
+            ordered = None
+            for ordered in sorting:
+                if ordered is None:
+                    yield None
+            facts = facts_of(ordered or (), adapter)
+            for _step in facts.steps():
+                yield None
+            yield facts
+
+        steps = ordering()
 
         def turn() -> None:
             if self._sorting is not wanted or self._closed:
@@ -3219,17 +3592,17 @@ class ToolRunPage(QWidget):
         """Show the list in its order, at the page that holds the selected result."""
 
         selected = self._selected_row()
-        rows = self._ordered_result_rows()
+        listed = self._ordered_result_rows()
         if selected is not None:
-            for index, row in enumerate(rows):
+            for index, row in enumerate(listed.rows):
                 if row.key == selected.key:
                     self._result_page = index // self._result_page_size
                     break
-        self._fill_table(rows)
+        self._fill_table(listed)
 
     def _show_result_page(self, page: int) -> None:
         self._result_page = page
-        self._fill_table(self._view.listed if self._scoped and self._view else None)
+        self._fill_table(self._view.list if self._scoped and self._view else None)
 
     def _change_result_page_size(self, size: int) -> None:
         self._result_page_size = size
@@ -3247,20 +3620,21 @@ class ToolRunPage(QWidget):
         columns = ("", *adapter.columns)
         return ((*columns, why_heading) if why_heading else columns), why_heading
 
-    def _fill_table(self, rows: tuple[ToolRow, ...] | None = None) -> None:
-        """Show the list anew. With ``rows`` (the listed ones, perhaps in another order) only
+    def _fill_table(self, listed: Listed | None = None) -> None:
+        """Show the list anew. With ``listed`` (the same rows, perhaps in another order) only
         the page or the order is new: there is nothing to count again."""
 
         adapter = self.adapter
         columns, why_heading = self._result_columns()
         paged = self._paged_results()
         view = self._view if self._scoped else None
-        if rows is not None and view is not None:
-            view.reordered(rows)
-        elif rows is None:
-            rows = self._ordered_result_rows() if paged else self.visible_rows()
+        if listed is not None and view is not None:
+            view.reordered(listed)
+        elif listed is None:
+            listed = self._ordered_result_rows() if paged else self._visible()
             if view is not None:
-                view.filled(rows, self._audit_counts, complete=self._result_count_known)
+                view.filled(listed, self._audit_counts, complete=self._result_count_known)
+        rows = listed.rows
         self._result_rows_available = len(rows)
         if paged:
             self._result_page = max(
@@ -3291,29 +3665,25 @@ class ToolRunPage(QWidget):
                 [display.adapter_text(adapter, text) for text in columns]
             )
         self.table.setRowCount(len(rows))
-        self.table.setColumnHidden(0, not self._writes)
+        self.table.setColumnHidden(0, not self._writes or self.whole_list)
         self._fill_generation += 1
         fill = (rows, columns, why_heading, panel, selected)
-        if not getattr(adapter, "fill_in_batches", False) or len(rows) <= FILL_BATCH:
+        if not getattr(adapter, "fill_in_batches", False):
             self._fill_rows(fill, 0, len(rows))
             self._finish_fill(fill)
             return
-        # 0.8.61: a long list fills a batch per event-loop turn, so the window stays
-        # responsive; a newer fill ends the older one's batches.
-        self._fill_rows(fill, 0, FILL_BATCH)
         generation = self._fill_generation
 
         def step(first: int) -> None:
             if generation != self._fill_generation or self._closed:
                 return
-            last = min(first + FILL_BATCH, len(rows))
-            self._fill_rows(fill, first, last)
+            last = self._fill_rows(fill, first, min(first + FILL_BATCH, len(rows)), timed=True)
             if last < len(rows):
                 QTimer.singleShot(0, self, lambda: step(last))
             else:
                 self._finish_fill(fill)
 
-        QTimer.singleShot(0, self, lambda: step(FILL_BATCH))
+        step(0)
 
     @property
     def _table_unseen(self) -> bool:
@@ -3328,10 +3698,22 @@ class ToolRunPage(QWidget):
 
         return self._filling
 
-    def _fill_rows(self, fill: tuple[Any, ...], first: int, last: int) -> None:
+    def _fill_rows(
+        self, fill: tuple[Any, ...], first: int, last: int, *, timed: bool = False
+    ) -> int:
         rows = fill[0]
-        self._filling = last < len(rows)
-        self._write_rows(fill, ((index, rows[index]) for index in range(first, last)))
+        if not timed:
+            self._write_rows(fill, ((i, rows[i]) for i in range(first, last)))
+            return last
+        self._filling = True
+        until = time.perf_counter() + FILL_TURN
+        while first < last:
+            end = min(first + 16, last)
+            self._write_rows(fill, ((i, rows[i]) for i in range(first, end)))
+            first = end
+            if time.perf_counter() >= until:
+                break
+        return first
 
     def _write_rows(self, fill: tuple[Any, ...], at: Iterable[tuple[int, ToolRow]]) -> None:
         """Write each of these rows into its line of the table."""
@@ -3339,6 +3721,10 @@ class ToolRunPage(QWidget):
         _rows, columns, why_heading, panel, _selected = fill
         heading = str(getattr(self.adapter, "change_column", "") or "") if self._scoped else ""
         change_at = columns.index(heading) if heading in columns else -1
+        # 0.9.10: the green check mark of a row that is right stands in the tool's
+        # ``right_column``, by default in the change column.
+        heading = str(getattr(self.adapter, "right_column", "") or heading)
+        right_at = columns.index(heading) if heading in columns else -1
         ticked = self._ticks()
         for index, row in at:
             words, explanation, tip = row.text_for_display()
@@ -3348,11 +3734,15 @@ class ToolRunPage(QWidget):
                 flags |= Qt.ItemFlag.ItemIsUserCheckable
             check.setFlags(flags)
             checked = self._writes and ticked(row)
-            check.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            # An answer or a row without a choice has nothing to tick, so it has no box.
+            if row.selectable and self._writes and not row.answer:
+                check.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
             check.setData(_ROW_KEY_ROLE, row.key)
             check.setData(
                 Qt.ItemDataRole.AccessibleTextRole,
-                labels.TOOL_RUN_CHANGE(item=words[0] if words else row.key),
+                words[0]
+                if row.answer
+                else labels.TOOL_RUN_CHANGE(item=words[0] if words else row.key),
             )
             if reason := self._unticked.get(row.key):
                 check.setToolTip(reason)
@@ -3360,7 +3750,9 @@ class ToolRunPage(QWidget):
             self.table.setItem(index, 0, check)
             cells = [check] if panel is not None else None
             for column, value in enumerate(words, start=1):
-                if column == change_at:
+                if column == right_at and row.answer == "right":
+                    cell = change_item(CellNote("right", value))
+                elif column == change_at:
                     cell = change_cell(row, value, explanation)
                 else:
                     cell = QTableWidgetItem(value)
@@ -3401,19 +3793,27 @@ class ToolRunPage(QWidget):
                 self._fill_table()
                 return
         # A read-only tool has no check boxes (nothing to choose to change).
-        self.table.setColumnHidden(0, not self._writes)
+        self.table.setColumnHidden(0, not self._writes or self.whole_list)
         with QSignalBlocker(header):
             self.table.setSortingEnabled(not self._paged_results())
             if self._result_layout is None and not self._paged_results():
                 header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
+        if getattr(self.adapter, "single_choice", False):
+            checked = self.checked_rows()
+            if len(checked) == 1:
+                selected = checked[0]
+            elif selected is not None and selected.key in self._unticked:
+                # Selecting a radio row ticks it. Do not choose a changed proposal again.
+                selected = None
         restored = selected is not None and self.select_key(selected.key, navigate=False)
         if panel is not None and rows and not restored:
             self.table.selectRow(0)
         self.table.blockSignals(False)
         self.empty_state.refresh()
-        self._selection_changed()
+        # Restoring the highlighted row must not choose a partially written playlist again.
+        self._selection_changed(choose=False)
 
     def _install_result_layout(
         self, columns: tuple[str, ...], panel: ToolPicturePanel | None
@@ -3465,14 +3865,25 @@ class ToolRunPage(QWidget):
         if item.column() == 0:
             key = item.data(_ROW_KEY_ROLE)
             if isinstance(key, str):
+                if getattr(self.adapter, "single_choice", False):
+                    self.set_checked([key])
+                    return
                 self._checks[key] = item.checkState() == Qt.CheckState.Checked
             self._update()
 
-    def _selection_changed(self) -> None:
+    def _selection_changed(self, *, choose: bool = True) -> None:
         """Present the complete result beside the table."""
 
         adapter = self.adapter
         row = self._selected_row()
+        if (
+            choose
+            and row is not None
+            and row.selectable
+            and getattr(adapter, "single_choice", False)
+            and not self._checks.get(row.key, False)
+        ):
+            self.set_checked([row.key])
         if self.picture_panel is not None:
             self.picture_panel.show_row(row)
         elif self._scoped and self._view is not None:
@@ -3527,7 +3938,8 @@ class ToolRunPage(QWidget):
             changed[row.key] = row
         if not changed:
             return False
-        rows = self.visible_rows()
+        visible = self._visible()
+        rows = visible.rows
         listed = {row.key for row in rows if row.key in changed}
         lines = {key: self._line_of(key) for key in changed}
         if any(lines[key] < 0 for key in listed):
@@ -3536,7 +3948,7 @@ class ToolRunPage(QWidget):
         fill = (rows, columns, why_heading, self.picture_panel, self._selected_row())
         self._result_rows_available = len(rows)
         if self._scoped and self._view is not None:
-            self._view.filled(rows, self._audit_counts, complete=self._result_count_known)
+            self._view.filled(visible, self._audit_counts, complete=self._result_count_known)
         self._rows_by_key.update(changed)
         self.table.blockSignals(True)
         # Sorted again by ``_finish_fill``: a line would move away while it is written.
@@ -3670,33 +4082,49 @@ class ToolRunPage(QWidget):
             self.table.selectRow(line)
             return True
         if navigate and self._paged_results():
-            for index, row in enumerate(self._ordered_result_rows()):
+            for index, row in enumerate(self._ordered_result_rows().rows):
                 if row.key == key:
                     self._show_result_page(index // self._result_page_size)
                     return self.select_key(key, navigate=False)
         return False
 
+    @property
+    def _listed(self) -> Listed:
+        """What the page lists: on every page of the table, under its chips and live filters."""
+
+        return self._view.list if self._scoped and self._view else self._visible()
+
+    @property
+    def whole_list(self) -> bool:
+        """The server takes the entire proposal in one confirmation."""
+        return self._scoped and getattr(self.adapter, "takes_all", None) is not None
+
     def set_checked(self, keys: Sequence[str]) -> None:
         """Check exactly these listed rows (the ones that can be checked)."""
 
-        wanted = set(keys)
-        if self._paged_results() or self._table_unseen:
-            self._checks.update(
-                (row.key, row.key in wanted) for row in self.visible_rows() if row.selectable
-            )
+        if whole := self._paged_results() or self._table_unseen:
+            # A radio choice also replaces a choice hidden by a search.
+            if getattr(self.adapter, "single_choice", False):
+                self.facts.whole.tick(self._checks, keys)
+            else:
+                self._listed.tick(self._checks, keys)
+        wanted: Collection[str] = () if whole else set(keys)
         blocked = self.table.blockSignals(True)
         try:
             for index in range(self.table.rowCount()):
                 item = self.table.item(index, 0)
                 if item is not None and item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                     key = item.data(_ROW_KEY_ROLE)
-                    checked = key in wanted
-                    self._checks[key] = checked
+                    checked = self._checks.get(key, False) if whole else key in wanted
+                    if not whole:
+                        self._checks[key] = checked
                     item.setCheckState(
                         Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
                     )
         finally:
             self.table.blockSignals(blocked)
+        if len(keys) == 1 and getattr(self.adapter, "single_choice", False):
+            self.select_key(keys[0])
         self._update()
 
     def _selected_row(self) -> ToolRow | None:
@@ -4028,6 +4456,7 @@ class ToolRunPage(QWidget):
         self.back_requested.emit()
 
     def shutdown(self) -> None:
+        self._progress_timer.stop()
         self._closed = True
         self.job.request_cancel()
         self._cancel.set()

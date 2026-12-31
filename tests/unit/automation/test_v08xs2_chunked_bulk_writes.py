@@ -237,7 +237,7 @@ def test_a_credits_repair_with_stop_hooks_records_its_run_and_its_undo_reverses_
 def test_activity_shows_a_chunked_run_as_one_row_with_each_chunks_undo() -> None:
     from datetime import UTC, datetime, timedelta
 
-    from beatneat.application.activity_feed import ActivityEntry, _fold_chunk_runs
+    from beatneat.application.activity_feed import ActivityEntry, _ChunkRuns, _fold_chunk_runs
 
     start = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
     first, second, other = "a" * 32, "b" * 32, "c" * 32
@@ -260,7 +260,7 @@ def test_activity_shows_a_chunked_run_as_one_row_with_each_chunks_undo() -> None
         )
 
     entries = [entry(second, 2, 2), entry(first, 64, 1), entry(other, 5, 3)]
-    folded = _fold_chunk_runs(entries, {first: "r" * 32, second: "r" * 32})
+    folded = _fold_chunk_runs(entries, _ChunkRuns(of={first: "r" * 32, second: "r" * 32}))
     assert len(folded) == 2
     run = next(item for item in folded if item.key == f"chunkrun:{'r' * 32}")
     assert run.count == 66 and run.title == "Repaired credits in 66 files"

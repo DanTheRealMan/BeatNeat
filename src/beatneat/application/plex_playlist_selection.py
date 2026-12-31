@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,7 +24,7 @@ from beatneat.application.playlist_review_scope import playlist_review_track_ids
 from beatneat.application.static_plex_playlist import MAX_STATIC_PLAYLIST_ITEMS
 from beatneat.audio.mood_profile import MOOD_PROFILE
 from beatneat.db.genre_history_expressions import measured_facts, musical_key, tempo_bpm
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import library_files, normalize_path
 from beatneat.db.models import (
     InventoryRecordModel,
     TrackMoodObservationModel,
@@ -30,8 +32,10 @@ from beatneat.db.models import (
 from beatneat.db.recent_file_changes import recent_verified_paths
 from beatneat.db.repositories import InventoryRepository, pin_plex_read
 from beatneat.db.review_repository import review_candidate_keys
+from beatneat.domain.genre_values import genres_from_document
 from beatneat.domain.playlist_order import PlaylistOrderFacts, order_playlist
 from beatneat.domain.playlist_source_filters import PlaylistLibraryScope, PlaylistReviewScope
+from beatneat.domain.plex_playlist_recipe import RECIPE_LIMIT
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import InstrumentedAttribute, Session
@@ -72,13 +76,90 @@ class PlaylistSelection:
     measured_order_facts: int = 0
 
 
+def rule_counts(session: Session, root: Path | None) -> dict[str, dict[str, int]]:
+    """Count songs once per choice, including each parent of all their genres."""
+    track, observed = InventoryRecordModel, TrackMoodObservationModel
+    scope = [
+        track.status.in_(("ok", "no_id3")),
+        ~track.filename.startswith(".", autoescape=True),
+        *library_files(session),
+    ]
+    if root is not None:
+        prefix = normalize_path(root).rstrip("\\/") + os.sep
+        scope.extend(
+            (
+                track.normalized_path >= prefix,
+                track.normalized_path < prefix[:-1] + chr(ord(os.sep) + 1),
+            )
+        )
+    counts: dict[str, Counter[str]] = {
+        name: Counter()
+        for name in ("genre_branch", "decade", "musical_key", "mood", "energy", "valence")
+    }
+    genres = bundled_genre_taxonomy().hierarchy
+    for document, first, count in session.execute(
+        select(track.genres, track.genre, func.count())
+        .where(*scope)
+        .group_by(track.genres, track.genre)
+    ):
+        for branch in {
+            parent
+            for name in genres_from_document(document, first)
+            for parent in genres.branches(name)
+        }:
+            counts["genre_branch"][branch] += count
+    for year, count in session.execute(
+        select(track.year, func.count())
+        .where(*scope, track.year.between(1000, 9999))
+        .group_by(track.year)
+    ):
+        if year is not None:
+            counts["decade"][str(year // 10 * 10)] += count
+    columns = (
+        track.playlist_audio_ready,
+        musical_key(track),
+        track.playlist_moods,
+        case(
+            (
+                and_(
+                    observed.profile == MOOD_PROFILE,
+                    observed.size_bytes == track.size_bytes,
+                    observed.modified_time_ns == track.modified_time_ns,
+                ),
+                observed.mood,
+            )
+        ),
+        observed.confirmed_energy,
+        observed.confirmed_valence,
+    )
+    statement = (
+        select(*columns, func.count())
+        .select_from(track)
+        .outerjoin(observed, track.id == observed.track_id)
+        .where(*scope)
+        .group_by(*columns)
+    )
+    for ready, key, tags, mood, energy, valence, count in session.execute(statement):
+        counts["energy"][energy or "Unknown"] += count
+        counts["valence"][valence or "Unknown"] += count
+        if ready:
+            if key:
+                counts["musical_key"][key] += count
+            values = {name for name in json.loads(tags or "[]") if name.strip()}
+            if not values and mood:
+                values.add(tag_key(mood))
+            for name in values:
+                counts["mood"][name] += count
+    return {key: dict(sorted(values.items())) for key, values in counts.items()}
+
+
 def select_playlist_tracks(
     session: Session,
     recipe: PlaylistRecipeInput,
     root: Path,
     *,
     include_low_confidence: bool = True,
-    ordered_limit: int = MAX_STATIC_PLAYLIST_ITEMS,
+    ordered_limit: int | None = None,
     plex_source: LibraryPlexSource | None = None,
 ) -> PlaylistSelection:
     selected = _select_playlist_tracks(
@@ -86,7 +167,8 @@ def select_playlist_tracks(
         recipe,
         root,
         include_low_confidence=include_low_confidence,
-        ordered_limit=ordered_limit,
+        ordered_limit=ordered_limit
+        or (MAX_STATIC_PLAYLIST_ITEMS if recipe.file_path else RECIPE_LIMIT),
         plex_source=plex_source,
     )
     if recipe.sort is None or selected.unindexed or selected.too_many or not selected.tracks:
@@ -113,6 +195,17 @@ def selected_review_playlist_basis(
     rule = recipe.rule
     if rule is None or not isinstance(rule.source_filter, PlaylistReviewScope):
         raise ValueError("Choose a Review filter to check the selected tracks.")
+    if len(selection.tracks) > 900:
+        return tuple(
+            row
+            for start in range(0, len(selection.tracks), 900)
+            for row in selected_review_playlist_basis(
+                session,
+                recipe,
+                replace(selection, tracks=selection.tracks[start : start + 900]),
+                include_low_confidence=include_low_confidence,
+            )
+        )
     ids = tuple(track.id for track in selection.tracks)
     if not ids:
         return ()
@@ -204,7 +297,10 @@ def _select_playlist_tracks(
             row.id: PlaylistTrack(
                 row.id, row.path, row.title or Path(row.path).stem, row.artist, row.album
             )
-            for row in session.execute(base.where(model.id.in_(recipe.track_ids)))
+            for start in range(0, len(recipe.track_ids), 900)
+            for row in session.execute(
+                base.where(model.id.in_(recipe.track_ids[start : start + 900]))
+            )
         }
         if len(selected) != len(recipe.track_ids):
             raise ValueError(
@@ -215,6 +311,8 @@ def _select_playlist_tracks(
         )
 
     rule = recipe.rule
+    # 0.9.10: the songs that were picked may be anywhere in the mapping; a rule takes yours.
+    base = base.where(*library_files(session))
     source = rule.source_filter
     review_ids: set[int] | None = None
     if isinstance(source, PlaylistLibraryScope):
@@ -274,7 +372,7 @@ def _select_playlist_tracks(
         )
     matching = branches[0] if len(branches) == 1 else branches[0].union_all(*branches[1:])
     if not by_key_and_energy and recent is None and review_ids is None:
-        return _count_unordered_matches(session, matching.subquery(), rule, branch)
+        return _count_unordered_matches(session, matching.subquery(), rule, branch, ordered_limit)
     tracks: list[PlaylistTrack] = []
     facts: list[PlaylistOrderFacts] = []
     unindexed = unknown_energy = unknown_valence = 0
@@ -294,7 +392,7 @@ def _select_playlist_tracks(
             unindexed += 1
             continue
         match_count += 1
-        if not by_key_and_energy and len(tracks) == MAX_STATIC_PLAYLIST_ITEMS:
+        if not by_key_and_energy and len(tracks) == ordered_limit:
             continue
         tracks.append(
             PlaylistTrack(row.id, row.path, row.title or Path(row.path).stem, row.artist, row.album)
@@ -330,7 +428,7 @@ def _select_playlist_tracks(
 
 
 def _count_unordered_matches(
-    session: Session, candidates: Subquery, rule: PlaylistRule, branch: str | None
+    session: Session, candidates: Subquery, rule: PlaylistRule, branch: str | None, limit: int
 ) -> PlaylistSelection:
     """Count the complete scope and load only its kept tracks in the same SQL statement."""
     rows = candidates.c
@@ -363,7 +461,7 @@ def _count_unordered_matches(
         select(rows.id, rows.path, rows.title, rows.artist, rows.album)
         .where(*genre_filter, eligible)
         .order_by(rows.id)
-        .limit(MAX_STATIC_PLAYLIST_ITEMS)
+        .limit(limit)
         .subquery()
     )
     picked = session.execute(

@@ -21,6 +21,7 @@ _GROUPS = {
 }
 
 _SECTIONS = {
+    ("appearance", "notifications"): words.SOUNDS_SECTION,
     ("identification", "sources"): words.SETTINGS_SECTION_SOURCES,
     ("names", "policies"): words.SETTINGS_SECTION_POLICIES,
     ("audio", "damaged"): words.SETTINGS_SECTION_DAMAGED,
@@ -38,6 +39,7 @@ _SECTIONS = {
 }
 
 _FIELDS = {
+    "notification_sounds": words.SOUNDS_FIELD,
     "fill_missing_conductor": words.FILL_CONDUCTOR_FIELD,
     "fill_missing_orchestra": words.FILL_ORCHESTRA_FIELD,
     "fill_missing_soloists": words.FILL_SOLOISTS_FIELD,
@@ -76,6 +78,7 @@ _FIELDS = {
     "recovery_usage_headroom_percent": words.SETTINGS_FIELD_RECOVERY_USAGE_HEADROOM_PERCENT,
     "online_lookup_enabled": words.SETTINGS_FIELD_ONLINE_LOOKUP_ENABLED,
     "wikidata_release_corroboration_enabled": words.SETTINGS_FIELD_WIKIDATA_EVIDENCE,
+    "deezer_enabled": words.ASK_DEEZER_FIELD,
     "recovery_limit_mode": words.SETTINGS_FIELD_RECOVERY_LIMIT_MODE,
     "recovery_max_file_count": words.SETTINGS_FIELD_RECOVERY_MAX_FILE_COUNT,
     "recovery_max_bytes": words.SETTINGS_FIELD_RECOVERY_MAX_BYTES,
@@ -84,6 +87,9 @@ _FIELDS = {
 }
 
 _CHOICES = {
+    ("notification_sounds", "attention"): words.SOUNDS_ATTENTION,
+    ("notification_sounds", "never"): words.SOUNDS_NEVER,
+    ("notification_sounds", "accessible"): words.SOUNDS_FIELD,
     ("apply_changes_immediately", "switch"): words.SETTINGS_SWITCH_APPLY_AT_ONCE,
     (
         "duplicate_copies_carry_user_data",
@@ -121,6 +127,8 @@ _CHOICES = {
         "write_display_only_spelling",
         "when_decided",
     ): words.SETTINGS_CHOICE_WRITE_DISPLAY_ONLY_SPELLING_WHEN_DECIDED,
+    ("backup_compare_depth", "sizes"): words.SETTINGS_CHOICE_BACKUP_COMPARE_DEPTH_SIZES,
+    ("backup_compare_depth", "hashes"): words.SETTINGS_CHOICE_BACKUP_COMPARE_DEPTH_HASHES,
     ("review_why_pane_start", "collapsed"): words.SETTINGS_CHOICE_REVIEW_WHY_PANE_START_COLLAPSED,
     ("review_why_pane_start", "expanded"): words.SETTINGS_CHOICE_REVIEW_WHY_PANE_START_EXPANDED,
     ("review_why_pane_start", "last"): words.SETTINGS_CHOICE_REVIEW_WHY_PANE_START_LAST,

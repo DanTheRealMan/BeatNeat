@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -48,6 +48,8 @@ from beatneat.application.assistant_setup import (
     build_provider,
     chat_identity,
     configured_model,
+    consent_for,
+    destination_address,
     effective_privacy,
     privacy_line,
     readiness,
@@ -68,6 +70,7 @@ from beatneat.application.assistant_tools import (
 )
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
+from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.db.ui_state_repository import AssistantPrivacyConsent, AssistantPrivacyRepository
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.assistant import (
@@ -77,6 +80,7 @@ from beatneat.domain.assistant import (
     provider_label,
 )
 from beatneat.providers.assistant_clients import AssistantProvider
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.assistant_panel import AssistantPanel, ProposalCard
 from beatneat.ui.service_task import TaskRunner
@@ -150,21 +154,35 @@ class DatabaseConsentStore:
         try:
             with self._session_factory() as session:
                 stored = AssistantPrivacyRepository(session).load()
-        except SQLAlchemyError:
+                if stored is not None and not stored.address:
+                    # Kept before 0.9.10, without its address: it holds for the one of now.
+                    settings = UserSettingsRepository(session).load()
+                    stored = replace(stored, address=destination_address(settings))
+                    unbound = True
+                else:
+                    unbound = False
+        except (SQLAlchemyError, ValueError):
             return None
-        return None if stored is None else Consent(stored.provider, stored.privacy)
+        if stored is None:
+            return None
+        if unbound:
+            self._keep(stored)
+        return Consent(stored.provider, stored.privacy, stored.address)
 
     def save(self, consent: Consent) -> bool:
         """False means the confirmation is usable only in this session."""
 
+        return self._keep(
+            AssistantPrivacyConsent(consent.provider, consent.privacy, address=consent.address)
+        )
+
+    def _keep(self, consent: AssistantPrivacyConsent) -> bool:
         try:
             with self._session_factory() as session:
-                AssistantPrivacyRepository(session).save(
-                    AssistantPrivacyConsent(consent.provider, consent.privacy)
-                )
+                AssistantPrivacyRepository(session).save(consent)
                 session.commit()
         except (WriterLeaseUnavailableError, SQLAlchemyError):
-            self._unsaved = consent
+            self._unsaved = Consent(consent.provider, consent.privacy, consent.address)
             return False
         self._unsaved = None
         return True
@@ -285,6 +303,8 @@ class AssistantController(QObject):
         self.runner.succeeded.connect(self._on_answered)
         self.runner.failed.connect(self._on_failed)
         self.runner.progress.connect(self._on_progress)
+        self._question_step = ""
+        self.runner.show_elapsed(self._waiting)
         self.cancellation = AssistantCancellation()
         self._bridge = _ProposalBridge(self._check_on_gui_thread, self)
         self._chat: AssistantChat | None = None
@@ -436,7 +456,7 @@ class AssistantController(QObject):
         settings = self.host.settings()
         if settings.assistant_provider == "none":
             return
-        self.consent_store.save(Consent(settings.assistant_provider, effective_privacy(settings)))
+        self.consent_store.save(consent_for(settings))
         if self.refresh().ready:
             self.panel.input.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -498,8 +518,9 @@ class AssistantController(QObject):
         self.panel.begin_answer()
         self.panel.set_busy(True)
         event = self.cancellation.renew()
+        self._question_step = words.ASSISTANT_WAITING()
+        self._building = {}
         building = self._building
-        building.clear()
         labels = dict(self.host.setting_labels)
 
         def work(progress: Callable[[int, int, str], None]) -> object:
@@ -543,14 +564,20 @@ class AssistantController(QObject):
     def stop(self) -> None:
         if self.runner.busy:
             self.cancellation.request_cancel()
-            self.panel.set_progress("Stopping…")
+            # A chat accumulates provider replies. Never hand a still-running
+            # conversation or its result mailbox to the next question.
+            self.runner.leave_read()
+            self._chat = None
+            self._building = {}
+            self.panel.set_busy(False)
+            self.panel.answer_stopped(words.ASSISTANT_LEFT())
 
     def new_chat(self) -> None:
         """Forget the conversation (and a running answer's result)."""
 
         if self.runner.busy:
             self.cancellation.request_cancel()
-            self.runner.discard()
+            self.runner.leave_read()
             self.panel.set_busy(False)
         self._chat = None
         self._chat_key = None
@@ -565,7 +592,11 @@ class AssistantController(QObject):
 
     @Slot(str, int, int, str)
     def _on_progress(self, _phase: str, _done: int, _total: int, text: str) -> None:
+        self._question_step = text or words.ASSISTANT_WAITING()
         self.panel.set_progress(text)
+
+    def _waiting(self, seconds: int) -> None:
+        self.panel.set_progress(f"{self._question_step} · {words.WORK_ELAPSED(n=seconds)}")
 
     @Slot(str, object)
     def _on_answered(self, _phase: str, value: object) -> None:

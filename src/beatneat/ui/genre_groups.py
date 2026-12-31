@@ -208,6 +208,8 @@ class GroupCard(QFrame):
             self.tick.setChecked(ticked and not group.done)
             self.set_blocked("")
             self.tick.setAccessibleName(words.GENRES_TICK_NAME(group=group.name, n=group.files))
+            if group.done:
+                self.tick.setToolTip(words.GENRES_GROUP_DONE())
             self.tick.toggled.connect(lambda _on: self.ticked.emit())
             head.addWidget(self.tick, 0, Qt.AlignmentFlag.AlignTop)
         self.name_label = _label("toolPageHeadline", group.name)

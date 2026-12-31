@@ -29,10 +29,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
-from PySide6.QtCore import QObject, QSignalBlocker, Signal, Slot
+from PySide6.QtCore import QObject, QSignalBlocker, QTimer, Signal, Slot
 from PySide6.QtGui import QHideEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -45,11 +45,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.job_progress import ScopeProgress
+from beatneat.application.write_history_progress import watching_history
 from beatneat.db.engine import SessionFactory
+from beatneat.db.left_out_files import LeftOutFiles
 from beatneat.domain.genre_hierarchy import HIERARCHY_SOURCE
 from beatneat.domain.genre_restore import SOURCE_LABELS
-from beatneat.messages import display_number
 from beatneat.ui import review_messages as words
+from beatneat.ui import run_capacity
 from beatneat.ui.action_availability import ask_at_click, report_blocker, set_action_blocker
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.genre_group_view import GenrePane, GroupTracks
@@ -57,6 +60,7 @@ from beatneat.ui.genre_groups import GenreGroup, GroupCards, Part, read_groups
 from beatneat.ui.genre_repair_text import (
     GENRE_JOINER,
     all_clear,
+    backup_size,
     counts_of,
     duration_text,
     evidence_text,
@@ -70,12 +74,17 @@ from beatneat.ui.genre_repair_text import (
     unchecked_lines,
 )
 from beatneat.ui.job_choices import confirm_cancel
+from beatneat.ui.messages_tools_tags import TAGS_HISTORY
+from beatneat.ui.playlists_left_words import playlists_left_words
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_action_bar import set_kind
+from beatneat.ui.tool_scope import SongScope
 from beatneat.ui.tool_shell import ToolShell
 from beatneat.ui.tool_status_line import ago
 from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
+from beatneat.ui.whole_check_tool import away_text
 from beatneat.ui.window_jobs import JobControls, WindowJob
+from beatneat.ui.window_widgets import set_counted_progress
 from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -88,6 +97,8 @@ SAMPLE_ROWS: Final = 6
 # What the check looks for: the genre rules, or the order of several genres.
 FIX_RULES: Final = "rules"
 FIX_ORDER: Final = "order"
+# A new line for every so many earlier writes read (a multiple of the 128 of each checkpoint).
+_HISTORY_STEP: Final = 5_120
 
 
 class PauseToken:
@@ -200,12 +211,17 @@ class GenresPage(ToolShell):
         # Settings say whether a repair's backups stay for Undo; each check reads them.
         self._keeps_undo = True
         self._undo_ids: list[str] = []
+        self._undo_counts: dict[str, int] = {}
+        self._undo_details: dict[str, str] = {}
+        self._current_genres: dict[str, Sequence[str]] = {}
+        self._batch_records: dict[str, tuple[str, ...]] = {}
+        self._omitted: dict[str, tuple[Part, int]] = {}
         self._continuation: tuple[str, int, bool] | None = None
         self._result: Mapping[str, Any] = {}  # of the last repair
         self._execution: tuple[str, int, bool] | None = None
         self._write_blocker: Callable[[], str | None] = lambda: None
         self._token: PauseToken | None = None
-        self._started_at = 0.0
+        self._counting = ScopeProgress()  # the step of a check that counts its tracks
         self._stopped_at: int | None = None
         # The page was left while its repair was being prepared: no question opens over another
         # tool.
@@ -218,6 +234,8 @@ class GenresPage(ToolShell):
         self._group = ""
         self._group_page = 0
         self._unread = 0
+        # The tracks that no check compares, counted before one (``LeftOutFiles.document``).
+        self._left_out: dict[str, int] = {}
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._on_succeeded)
         self._runner.failed.connect(self._on_failed)
@@ -232,6 +250,8 @@ class GenresPage(ToolShell):
         self._journal = TaskRunner(self, asked=False)
         self._journal.succeeded.connect(self._on_journal)
         self.job = self._make_job()
+        self._clock = QTimer(self, interval=500)
+        self._clock.timeout.connect(self._refresh_execution)
         register = register_job or getattr(parent, "register_tool_job", None)
         if callable(register):
             register(self.job)
@@ -274,6 +294,7 @@ class GenresPage(ToolShell):
         tracks.back_requested.connect(self.show_groups)
         tracks.page_requested.connect(self._read_page)
         tracks.row_selected.connect(self._show_track)
+        tracks.included.connect(self._include_song)
         self.views.addWidget(tracks)
         return tracks
 
@@ -321,7 +342,7 @@ class GenresPage(ToolShell):
         self.fix_choice.setToolTip(words.GENRES_LOOK_FOR_TIP())
         self.fix_choice.addItem(words.GENRES_RULES(), FIX_RULES)
         self.fix_choice.addItem(words.GENRES_ORDER(), FIX_ORDER)
-        self.fix_choice.currentIndexChanged.connect(lambda _index: self._update())
+        self.fix_choice.currentIndexChanged.connect(self._change_fix)
         caption.setBuddy(self.fix_choice)
         line.addWidget(caption)
         line.addWidget(self.fix_choice)
@@ -357,7 +378,9 @@ class GenresPage(ToolShell):
         self.read_button.clicked.connect(self.start_read)
         strip.addWidget(self.read_button)
         self.unread_card.hide()
-        self.add_scope(row, self.unread_card)
+        self.songs = SongScope()
+        self.songs.changed.connect(self._songs_changed)
+        self.add_scope(self.songs, row, self.unread_card)
 
     # -- the window ----------------------------------------------------------------------------
 
@@ -459,7 +482,7 @@ class GenresPage(ToolShell):
         phase = self._runner.phase if self.running else ""
         found = sum(group.files for group in self._found())
         facts = {
-            PAGE_SCOPE: words.GENRES_SCOPE(),
+            PAGE_SCOPE: self.songs.describe(words.GENRES_SCOPE()),
             PAGE_CHECK: words.TOOL_PAGE_FACT_READS(),
             PAGE_APPLY: words.TOOL_PAGE_FILES(),
             PAGE_DONE: (
@@ -483,7 +506,7 @@ class GenresPage(ToolShell):
     def _review_fact(self, plan: Mapping[str, Any], found: int) -> str:
         """What the check found and left open, as on the shared tool page."""
 
-        if self._out_of_date():
+        if self._out_of_date() or (self._written and not found):
             return words.TOOL_PAGE_FACT_STALE()
         if not found and plan.get("status") == "stopped":
             return words.TOOL_PAGE_FACT_UNFINISHED()
@@ -510,9 +533,13 @@ class GenresPage(ToolShell):
         self._update_check(self._start_blocker(), step)
         self.fix_choice.setEnabled(ready and self._continuation is None)
         set_action_blocker(self.read_button, self._start_blocker(), enabled=not self._closed)
-        self.unread_card.setVisible(bool(self._unread) and self._runner.phase != "read")
+        self.songs.setEnabled(ready and self._continuation is None)
+        self.unread_card.setVisible(
+            not self.songs.paths and bool(self._unread) and self._runner.phase != "read"
+        )
         self.cards.set_ticks_enabled(ready and self._continuation is None, self._start_blocker())
         if self._group:
+            self._offer_tracks()
             card = self.cards.cards.get(self._group)
             self.pane.order.setEnabled(
                 ready and self._continuation is None and card is not None and card.group.ready
@@ -537,9 +564,12 @@ class GenresPage(ToolShell):
         set_kind(self.check_button, "primary" if step in {PAGE_SCOPE, PAGE_DONE} else "plain")
         if self._plan is None:
             summary.headline_label.setText(words.TOOL_PAGE_NOT_CHECKED())
-            summary.note_label.setText(
-                off or (words.GENRES_START_ORDER() if order else words.GENRES_START())
+            start = words.GENRES_START_ORDER() if order else words.GENRES_START()
+            note = self.songs.describe(
+                f"{start} {away_text(self._left_out)}".strip(),
+                start if order else words.GENRES_SELECTED(),
             )
+            summary.note_label.setText(off or note)
         else:
             summary.headline_label.setText(self._headline())
             summary.note_label.setText(self._check_note())
@@ -558,14 +588,15 @@ class GenresPage(ToolShell):
         return shown and order != self._hierarchy_plan
 
     def _found(self) -> list[GenreGroup]:
-        """The groups that a repair can take; once it took them all, what the check found."""
+        """Only the groups still available from this check."""
 
-        groups = [group for group in self._groups if group.writable]
-        return [group for group in groups if group.ready] or groups
+        return [group for group in self._groups if group.writable and group.ready]
 
     def _headline(self) -> str:
         groups = self._found()
         found = sum(group.files for group in groups)
+        if self._written and not found:
+            return words.GENRES_WHY_AGAIN()
         if not found:
             return nothing_found(self._plan or {})
         text = words.GENRES_FOUND_ORDER if self._hierarchy_plan else words.GENRES_FOUND
@@ -589,6 +620,8 @@ class GenresPage(ToolShell):
         elif (examined := int(stats.get("examined") or 0)) and plan.get("status") != "stopped":
             parts.append(words.GENRES_CHECKED(n=examined))
         parts += unchecked_lines(plan)
+        if gone := int(stats.get("gone_count") or 0):
+            parts.append(words.TAGS_GONE(n=gone))
         parts.append(
             words.GENRES_MAY_CHANGED()
             if self._in_doubt
@@ -631,7 +664,8 @@ class GenresPage(ToolShell):
         bar = self.bar
         ticked = self.cards.ticked()
         groups = [group for group in self.cards.groups if group.ready]
-        count = sum(group.files for group in ticked)
+        omitted = self._excluded(ticked)
+        count = sum(group.files for group in ticked) - len(omitted)
         chosen = ""
         if self._plan is not None:
             chosen = (
@@ -664,7 +698,7 @@ class GenresPage(ToolShell):
             why = " ".join(
                 part
                 for part in (
-                    self._space(sum(g.size_bytes for g in ticked)),
+                    self._space(sum(g.size_bytes for g in ticked) - sum(omitted.values())),
                     words.GENRES_WHY_READY(),
                 )
                 if part
@@ -683,21 +717,49 @@ class GenresPage(ToolShell):
         self.undo_button.setText(words.GENRE_UNDO_LAST())
         set_action_blocker(self.undo_button, wait, enabled=bool(self._undo_ids))
 
+    def open_selection(self, paths: tuple[Path, ...]) -> None:
+        if not self._start_blocker() and not self._pages.busy:
+            self.songs.offer(paths)
+
+    def _songs_changed(self) -> None:
+        self._change_fix(reset=True)
+
+    def _change_fix(self, *, reset: bool = False) -> None:
+        if reset or self._out_of_date():
+            self._plan = None
+            self._checked_at = None
+            self._omitted.clear()
+            self._groups = ()
+            self._picks.clear()
+            self._pick_groups.clear()
+            self._taken.clear()
+            self._undo_runs.clear()
+            self.cards.show_groups(())
+            self._written = False
+            self._result = {}
+            self.outcome.show_outcome("")
+            self.show_groups()
+        self._update()
+
     def _space(self, needed: int) -> str:
         """What the backups of the ticked groups need, and what is free for them."""
 
         recovery = (self._plan or {}).get("recovery") or {}
         if not needed or not recovery.get("folder"):
             return ""
-        size = display_number(needed / 1e9, decimals=1)
+
+        size = backup_size(needed)
         free = recovery.get("volume_free_bytes")
         limit = recovery.get("limit_bytes")
-        if free is None:
+        if free is None and not limit:
             return words.GENRES_SPACE(size=size)
-        room = int(free)
-        if limit:
-            room = min(room, max(0, int(limit) - int(recovery.get("folder_bytes_now") or 0)))
-        text = words.GENRES_SPACE_FREE(size=size, free=display_number(room / 1e9, decimals=1))
+        available = max(0, int(limit or 0) - int(recovery.get("folder_bytes_now") or 0))
+        if limit and (free is None or available < int(free)):
+            room = available
+            text = words.GENRES_SPACE_LIMIT(size=size, free=backup_size(room))
+        else:
+            room = int(free or 0)
+            text = words.GENRES_SPACE_FREE(size=size, free=backup_size(room))
         return f"{text} {words.GENRE_FULL()}" if needed > room else text
 
     def _tick_all(self) -> None:
@@ -715,6 +777,7 @@ class GenresPage(ToolShell):
             self.fix_choice.currentData(),
             self.cards.source,
             tuple(group.key for group in self.cards.ticked()),
+            tuple(sorted(self._omitted)),
             tuple((record, tuple(genres)) for record, genres in self._picks.items()),
             tuple(self._undo_ids),
         )
@@ -747,6 +810,7 @@ class GenresPage(ToolShell):
         if compare_hierarchy is None:
             compare_hierarchy = self.fix_choice.currentData() == FIX_ORDER
         order = compare_hierarchy
+        paths = self.songs.paths
         if self._closed or report_blocker(self._start_blocker(), self.outcome.show_outcome):
             return False
         if self.write_refused(
@@ -763,13 +827,19 @@ class GenresPage(ToolShell):
         token = PauseToken()
 
         def work(progress: Callable[[int, int, str], None]) -> object:
-            return factory().plan_genre_repair(
-                compare_hierarchy=order,
-                limit=1,  # the cards say what it found; a group's rows are read when opened
-                is_cancelled=token.stopped,
-                progress=progress,
-                groups=True,
-            )
+            def history(records: int) -> None:
+                if records % _HISTORY_STEP == 0:
+                    progress(0, 0, TAGS_HISTORY(n=records))
+
+            with watching_history(history):
+                return factory().plan_genre_repair(
+                    paths=paths or None,
+                    compare_hierarchy=order,
+                    limit=1,  # the cards say what it found; a group's rows are read when opened
+                    is_cancelled=token.stopped,
+                    progress=progress,
+                    groups=True,
+                )
 
         return self._start(
             "plan", work, token, words.GENRE_COMPARING() if order else words.GENRE_READING()
@@ -805,8 +875,12 @@ class GenresPage(ToolShell):
         self._stopped_at = None
         self.outcome.show_outcome("")
         if phase != "undo":
+            self.job.label = {"plan": words.GENRES_CHECKING(), "read": words.GENRE_READ()}.get(
+                phase, words.GENRE_CHECKING()
+            )
             self.job.begin(None)
-        self._started_at = time.monotonic()
+            self.job.unit = "tracks"
+        self._counting.reset()
         titles = {
             "plan": words.GENRES_CHECKING,
             "read": words.GENRE_READ,
@@ -839,6 +913,7 @@ class GenresPage(ToolShell):
         if self._closed or not isinstance(result, Mapping):
             return
         self._unread = int(result.get("remaining") or 0)
+        self._left_out = {name: int(result.get(name) or 0) for name in LeftOutFiles().document()}
         self.unread_label.setText(words.GENRES_UNREAD(n=self._unread))
         kept = result.get("backups_kept")
         if kept is not None and not self.running:
@@ -854,6 +929,9 @@ class GenresPage(ToolShell):
         """Show what a check found: its groups, nothing chosen by hand yet."""
 
         self._plan = plan
+        self._current_genres.clear()
+        self._batch_records.clear()
+        self._omitted.clear()
         self._picks, self._pick_groups = {}, {}
         self._written, self._taken, self._undo_runs = False, set(), {}
         self._in_doubt = False
@@ -960,8 +1038,35 @@ class GenresPage(ToolShell):
         if (plan_id, group, page, size) != wanted:
             self._read_page(self._group_page, self.tracks.page_size)
             return
-        rows = answer.get("rows") or ()
+        rows = []
+        for row in answer.get("rows") or ():
+            if genres := self._current_genres.get(str(row.get("record_id"))):
+                row = {**row, "current_genres": genres, "written": True, "proposed": None}
+            rows.append(row)
         self.tracks.show_page(rows, page, int(answer.get("rows_total") or 0), self._picks)
+        self._offer_tracks()
+
+    def _offer_tracks(self) -> None:
+        if self._group:
+            chosen = any(group.key == self._group for group in self.cards.ticked())
+            self.tracks.offer_ticks(
+                chosen and not self.running and self._continuation is None, set(self._omitted)
+            )
+
+    def _include_song(self, row: Mapping[str, Any], included: bool) -> None:
+        record = str(row["record_id"])
+        if included:
+            self._omitted.pop(record, None)
+        else:
+            self._omitted[record] = (
+                (self._group, str(row["source"])),
+                int(row.get("size_bytes") or 0),
+            )
+        self._update()
+
+    def _excluded(self, groups: Sequence[GenreGroup]) -> dict[str, int]:
+        parts = {part for group in groups for part in group.parts}
+        return {record: size for record, (part, size) in self._omitted.items() if part in parts}
 
     def _show_page_failure(self, message: str) -> None:
         if not self._closed:
@@ -996,7 +1101,7 @@ class GenresPage(ToolShell):
 
         groups = self.cards.ticked()
         ticked = [group.key for group in groups]
-        if self._closed or self.running or self._plan is None or not ticked:
+        if self._closed or self.running or self._plan is None or not ticked or self._out_of_date():
             return False
         if self._continuation is not None:
             return False  # the paused repair goes on, or is cancelled, first
@@ -1005,18 +1110,52 @@ class GenresPage(ToolShell):
         factory, plan_id = self._service_factory, str(self._plan["plan_id"])
         token = PauseToken()
         options = self._only(self._sources_of(groups))
+        omitted = self._excluded(groups)
+        if len(omitted) >= sum(group.files for group in groups):
+            return False
         if self._hierarchy_plan:
             options["is_cancelled"] = token.stopped
         elif picks := {
             record: list(genres)
             for record, genres in self._picks.items()
-            if self._pick_groups.get(record) in ticked
+            if self._pick_groups.get(record) in ticked and record not in omitted
         }:
             options["genre_choices"] = picks
         self._run = _Run(frozenset(part for group in groups for part in group.parts))
 
         def work(progress: Callable[[int, int, str], None]) -> object:
-            return factory().preview_genre_repair(
+            service = factory()
+            if omitted:
+                # Resolve only from the frozen plan. The existing paths preview binds the
+                # remaining songs and checks their identity again before writing.
+                paths: list[Path] = []
+                total = sum(group.files for group in groups)
+                for group in groups:
+                    offset = 0
+                    while offset < group.files:
+                        if token.is_cancelled():
+                            return {}
+                        answer = service.plan_genre_repair(
+                            plan_id=plan_id,
+                            group=group.key,
+                            limit=1000,
+                            offset=offset,
+                            sources=list(group.sources),
+                        )
+                        rows = answer.get("rows") or []
+                        if not rows or answer.get("rows_total") != group.files:
+                            raise ValueError(words.GENRES_CHANGED_LIST())
+                        paths.extend(
+                            Path(row["path"])
+                            for row in rows
+                            if str(row["record_id"]) not in omitted
+                        )
+                        offset += len(rows)
+                        progress(len(paths), total, words.GENRES_CHECKING())
+                if not paths or len(paths) != total - len(omitted):
+                    raise ValueError(words.GENRES_CHANGED_LIST())
+                options["paths"] = paths
+            return service.preview_genre_repair(
                 plan_id=plan_id, reasons=ticked, progress=progress, every_row=True, **options
             )
 
@@ -1121,7 +1260,7 @@ class GenresPage(ToolShell):
 
         if self._closed or self.running:
             return False
-        confirmation = preview.get("confirmation_id")
+        confirmation = run_capacity.token(preview)
         if not confirmation:
             # What was left out and why; else there was nothing to repair.
             left_out = _left_out(preview)
@@ -1145,8 +1284,11 @@ class GenresPage(ToolShell):
         shown = self._targets()
         if not confirm_write(
             self,
-            self.confirmation_spec(
-                preview, exact_paths=exact_paths, synchronize_plex=synchronize_plex
+            run_capacity.recovery_question(
+                self.confirmation_spec(
+                    preview, exact_paths=exact_paths, synchronize_plex=synchronize_plex
+                ),
+                preview,
             ),
         ):
             self.outcome.show_outcome(words.TOOL_PAGE_PLAN_CANCELLED())
@@ -1209,8 +1351,10 @@ class GenresPage(ToolShell):
         self._continuation = None
         self._stopped_at = None
         already_done = min(total, self.job.progress.done) if continuing else 0
+        self.job.label = words.GENRE_JOB()
+        self.job.unit = "files"
         self.job.begin(total, done=already_done)
-        self._started_at = time.monotonic()
+        self._clock.start()
         self.outcome.show_outcome("")
         self.run_line.set_step(words.GENRE_JOB(), words.GENRES_RUN_NOTE(), writes=True)
         self.run_line.progress_bar.setRange(0, max(1, total))
@@ -1237,14 +1381,16 @@ class GenresPage(ToolShell):
             "undo the genre repair", self.undo_last_batch, self.undo_button.text().rstrip("…")
         ):
             return
+        operation_id = self._undo_ids[-1]
+        count = self._undo_counts.get(operation_id)
+        summary = words.GENRES_UNDO_FILES(n=count) if count else words.GENRE_UNDO_SUMMARY()
         spec = WriteConfirmationSpec(
             title=words.GENRE_UNDO_TITLE(),
-            summary=words.GENRE_UNDO_SUMMARY(),
+            summary=f"{summary} {self._undo_details.get(operation_id, '')}".strip(),
             rows=(),
             steps=(words.GENRE_UNDO_VERIFY(),),
             confirm_label=words.GENRE_UNDO_BATCH(),
         )
-        operation_id = self._undo_ids[-1]
         if confirm_write(self, spec) and not self.running and self._undo_ids[-1:] == [operation_id]:
             factory = self._service_factory
             self._start(
@@ -1344,29 +1490,60 @@ class GenresPage(ToolShell):
 
     # -- results -------------------------------------------------------------------------------
 
-    def _active_seconds(self) -> float:
-        paused = self._token.paused_seconds if self._token is not None else 0.0
-        return max(0.0, time.monotonic() - self._started_at - paused)
+    def _step_seconds(self, done: int, total: int) -> float:
+        """What the work so far takes at the pace of this step alone, 0 until that is known.
+        The tracks counted before, or the earlier writes read in between, are no pace of it."""
+
+        step = self._counting
+        if not step.started or step.total != total or done < step.done:
+            step.reset()
+            step.start(total, done=done)
+        step.advance(done, total)
+        left = step.eta_seconds()
+        return 0.0 if left is None or done >= total else left * done / (total - done)
+
+    @Slot()
+    def _refresh_execution(self) -> None:
+        """Keep time from the job Activity reads, including long gaps between callbacks."""
+        if self._closed or self.job.state != "running":
+            self._clock.stop()
+            return
+        self.run_line.progress_label.setText(self.job.line())
 
     @Slot(str, int, int, str)
     def _on_progress(self, phase: str, done: int, total: int, text: str) -> None:
         if self._closed:
             return
-        if total > 0:
-            if phase == "execute":
-                # Also while it ends: the batch being written then counts too.
-                done = max(self.job.progress.done, done)
-                self.job.advance(done, total)
-            self.run_line.progress_bar.setRange(0, total)
-            self.run_line.progress_bar.setValue(done)
+        waiting = phase == "execute" and text == "updating Plex"
+        if phase == "execute":
+            self.job.progress.wait(words.WORK_PLEX.text if waiting else None)
+            if not self._clock.isActive():
+                self._clock.start()
+        elif phase in {"plan", "read", "preview"}:
+            self.job.progress.report(text if total <= 0 else "")
+            if total <= 0:
+                self.job.progress.set_total(None)
+        if phase == "execute":
+            # Also while it ends: the batch being written then counts too.
+            done = max(self.job.progress.done, done)
+        self.job.advance(done, total if total > 0 else None)
+        set_counted_progress(
+            self.run_line.progress_bar,
+            done,
+            total if total > 0 and not waiting else None,
+            live=True,
+        )
         if self.job.state in {"stopping", "cancelling"}:
             return
         label = self.run_line.progress_label
         if phase == "execute":
             # The shared line: the share of the whole repair and the smoothed time left.
+            title = words.GENRES_UPDATING_PLEX if waiting else words.GENRE_JOB
+            self.run_line.set_step(title(), words.GENRES_RUN_NOTE(), writes=True)
             label.setText(self.job.line())
         elif phase in {"plan", "preview"} and total > 0:
-            label.setText(progress_text(done, total, self._active_seconds(), noun="tracks"))
+            seconds = self._step_seconds(done, total)
+            label.setText(progress_text(done, total, seconds, noun="tracks", live=True))
         else:
             label.setText(text)
 
@@ -1388,6 +1565,8 @@ class GenresPage(ToolShell):
         document: Mapping[str, Any] = result if isinstance(result, Mapping) else {}
         cancelled = self._end_reading_job(phase)
         if phase == "execute":
+            self._clock.stop()
+            self.job.progress.wait(None)
             stopped = document.get("status") == "stopped"
             forget = self.job.cancel_requested
             self._continuation = (
@@ -1412,9 +1591,18 @@ class GenresPage(ToolShell):
             self.outcome.show_outcome(read_text(document), "neutral" if left else "ok")
             self.count_unread()
         elif phase == "undo":
-            undone = self._undo_runs.pop(self._undo_ids.pop(), None)
+            operation_id = self._undo_ids.pop()
+            self._undo_counts.pop(operation_id, None)
+            self._undo_details.pop(operation_id, None)
+            for record in self._batch_records.pop(operation_id, ()):
+                self._current_genres.pop(record, None)
+            undone = self._undo_runs.pop(operation_id, None)
             count = int(document.get("restored_count") or 0)
-            self.outcome.show_outcome(words.GENRE_RESTORED(n=count), "ok")
+            playlists = playlists_left_words([document])
+            self.outcome.show_outcome(
+                f"{words.GENRE_RESTORED(n=count)} {playlists}".strip(),
+                "neutral" if playlists else "ok",
+            )
             # The check on the page is from before these files changed.
             self._written = self._plan is not None
             if undone is not None and undone not in self._undo_runs.values():
@@ -1423,6 +1611,8 @@ class GenresPage(ToolShell):
                 self._taken -= parts
                 self.cards.untick([key for key, _source in parts])
                 self._show_cards()
+            if self._group:
+                self._read_page(self._group_page, self.tracks.page_size)
             self.wrote.emit()
         self._update()
 
@@ -1453,10 +1643,24 @@ class GenresPage(ToolShell):
 
         paused = self._continuation is not None
         self._result = document
+        for batch in document.get("batches") or ():
+            updates = batch.get("written_genres") or {}
+            self._current_genres.update(updates)
+            if key := batch.get("undo_operation_id"):
+                self._batch_records[str(key)] = tuple(updates)
         undo = document.get("undo") or {}
         if undo.get("available"):
             batches = [str(key) for key in undo.get("operation_ids") or ()]
             self._undo_ids.extend(batches)
+            for batch in document.get("batches") or ():
+                if key := batch.get("undo_operation_id"):
+                    self._undo_counts[str(key)] = int(batch.get("files") or 0)
+                    if batch.get("songs") and batch.get("written_at"):
+                        when = datetime.fromisoformat(batch["written_at"]).astimezone()
+                        self._undo_details[str(key)] = words.GENRES_UNDO_WHEN(
+                            when=when.strftime("%Y-%m-%d %H:%M:%S"),
+                            songs=", ".join(batch["songs"][:3]),
+                        )
             if self._plan is not None:
                 self._undo_runs.update(dict.fromkeys(batches, self._run))
         outcomes = document.get("outcomes") or {}
@@ -1469,6 +1673,8 @@ class GenresPage(ToolShell):
             self._show_undo(bool(undo.get("available", self._keeps_undo)))
         if not paused:
             self._take()
+        if self._group:
+            self._read_page(self._group_page, self.tracks.page_size)
         # Green only when all is well: every chosen track is written, and the check left none open.
         well = bool(written) and not paused and not left_out
         well = well and (self._plan is None or all_clear(self._plan))
@@ -1481,6 +1687,8 @@ class GenresPage(ToolShell):
     def _on_failed(self, phase: str, message: str) -> None:
         self._end_reading_job(phase)
         if phase == "execute":
+            self._clock.stop()
+            self.job.progress.wait(None)
             self._execution = None
             self.job.state = "stopped"
             self.job.progress.pause()
@@ -1555,6 +1763,7 @@ class GenresPage(ToolShell):
         """The main window is closing: stop the repair; later results go nowhere."""
 
         self._closed = True
+        self._clock.stop()
         if self._token is not None:
             self._token.stop()
         for runner in (self._runner, self._pages, self._counter, self._journal):

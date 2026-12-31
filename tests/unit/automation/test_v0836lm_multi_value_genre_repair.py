@@ -392,10 +392,16 @@ def test_discogs_style_offer_is_explicit_and_only_writes_the_canonical_genre(
 
     monkeypatch.setattr(
         "beatneat.automation.genre_repair_operations.create_discogs_release_gateway",
-        lambda *_args: Gateway(),
+        lambda *_args, **_options: Gateway(),
         raising=False,
     )
-    service.update_settings({"discogs_search_enabled": True, "genre_discogs_styles": False})
+    service.update_settings(
+        {
+            "online_lookup_enabled": True,
+            "discogs_search_enabled": True,
+            "genre_discogs_styles": False,
+        }
+    )
     with pytest.raises(ValueError, match="Offer genres from Discogs styles"):
         service.invoke("library.genres.styles.review", {"path": str(track)})
     assert calls == []

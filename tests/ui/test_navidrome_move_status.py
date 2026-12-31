@@ -46,6 +46,7 @@ def test_undo_withdraws_its_waiting_move_and_ignores_a_late_result(
                 moves._start_next()
                 qtbot.waitUntil(entered.is_set, timeout=_WAIT_MS)
             controller.undo_last_file_changes()
+            qtbot.waitUntil(lambda: not controller._last_change.busy, timeout=_WAIT_MS)
             qtbot.waitUntil(lambda: controller.mutation_job.thread is None, timeout=_WAIT_MS)
             assert seeded.source_path.read_bytes() == original
             status = window.review_page.review_action_status
@@ -78,6 +79,7 @@ def test_another_apply_counts_all_waiting_files_and_undo_keeps_the_earlier_one(
         _apply_review(qtbot, window)
         assert "2 files waiting for Navidrome" in status.text()
         controller.undo_last_file_changes()
+        qtbot.waitUntil(lambda: not controller._last_change.busy, timeout=_WAIT_MS)
         qtbot.waitUntil(lambda: controller.mutation_job.thread is None, timeout=_WAIT_MS)
         assert "1 file waiting for Navidrome" in status.text()
         assert [item.operation_id for item in moves._waiting] == ["earlier-operation"]

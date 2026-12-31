@@ -4,7 +4,7 @@
 writer lease, the Plex setup and every running job (``update_library_actions``,
 ``update_filename_rename_action``, ``update_scope_actions``, the integrity status line), and
 answers what is selected (``selected_inventory_paths``, ``selected_review_paths``,
-``all_inventory_paths``, the rename selection). It runs the header checkboxes of the scope and
+``processing_filter``, the rename selection). It runs the header checkboxes of the scope and
 track tables, including Select all across the Library's pages. It changes no file.
 """
 
@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QModelIndex, Qt, Slot
 from PySide6.QtWidgets import QApplication
 
-from beatneat.db.repositories import InventoryRecord, InventoryRepository
+from beatneat.db.repositories import InventoryRecord
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.pipeline import FingerprintState, ReviewState
 from beatneat.messages import display_number, viewing_draft
@@ -31,7 +31,7 @@ from beatneat.ui.inventory_table_model import audio_integrity_tooltip
 from beatneat.ui.library_labels import pipeline_label
 from beatneat.ui.library_selection import FilterSelection, read_filter_selection
 from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE, REVIEW_REFRESH_HOLD_TEXT
-from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import (
     first_selected_row,
     selected_row_count,
@@ -53,6 +53,29 @@ def _selection_number(count: int) -> str:
 SELECT_ALL_STOPPED_TEXT = words.LIBRARY_ALL_STOPPED.text
 
 
+@dataclass(frozen=True, slots=True)
+class _ToolSelection:
+    """The choice before a tool write. Only matching pairs may remain checked."""
+
+    ids: tuple[int, ...]
+    paths: tuple[str | Path, ...]
+    excluded: set[int]
+
+    def exclusions_after(self, selection: FilterSelection, total: int) -> set[int]:
+        paths = dict(zip(self.ids, self.paths, strict=True))
+        if (
+            len(paths) != len(self.ids)
+            or selection.count != total
+            or len(set(selection.ids)) != total
+        ):
+            raise ValueError("Incomplete Library selection")
+        return {
+            key
+            for key, path in zip(selection.ids, selection.paths, strict=True)
+            if key in self.excluded or paths.get(key) != path
+        }
+
+
 @dataclass(slots=True)
 class _SelectionSummary:
     """What the Library's actions ask about the selection, worked out once per change."""
@@ -65,6 +88,14 @@ class _SelectionSummary:
     single: InventoryRecord | None
     absolute_paths: Callable[[], frozenset[Path]]
     _paths: frozenset[Path] | None = field(default=None)
+    indexed_overlap: Callable[[frozenset[Path]], bool] | None = None
+
+    def overlaps(self, active: frozenset[Path]) -> bool:
+        if not active:
+            return False
+        if self.indexed_overlap is not None:
+            return self.indexed_overlap(active)
+        return not self.paths().isdisjoint(active)
 
     def paths(self) -> frozenset[Path]:
         if self._paths is None:
@@ -85,58 +116,45 @@ class LibraryActionsController(WindowController):
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         # Every row of the filter is selected: the rows read for it, and the rows deselected
-        # since with Ctrl (Ctrl+click or Ctrl+Space) by their record id.
+        # since with a checkbox or Ctrl by their record id.
         self._select_all: FilterSelection | None = None
+        self._all_loaded = False
         self._select_all_excluded: set[int] = set()
+        self._restore_all: _ToolSelection | None = None
         self._select_all_waiting: set[int] = set()
         self._select_all_not_ready: set[int] = set()
         self._select_all_runner: TaskRunner | None = None
         # Each Select all request (and each stop) is a new generation; an older read is dropped.
         self._select_all_request = 0
+        self._selection_notice: int | None = None
         self._select_all_restart = False
         self._select_all_queued = 0
         # >0 while this controller changes the table's selection itself.
         self._selecting = 0
         self._summary: _SelectionSummary | None = None
 
-    def all_inventory_paths(self) -> tuple[Path, ...]:
-        paths: list[Path] = []
-        offset = 0
+    def processing_filter(self) -> InventoryFilter:
+        """Freeze the clicked scope before the worker reads any inventory rows."""
         scope_roots = tuple(self._window.scan_controller.roots_from_model())
         scope_files = tuple(self._window.scan_controller._selected_scope_files)
-        inventory_filter = InventoryFilter(
+        return InventoryFilter(
             scope_roots=scope_roots,
             scope_files=scope_files,
             scope_required=bool(scope_roots or scope_files),
             include_unavailable=False,
         )
-        with self._window._session_factory() as session:
-            repository = InventoryRepository(session)
-            while True:
-                page = repository.list_page(
-                    limit=500,
-                    offset=offset,
-                    inventory_filter=inventory_filter,
-                )
-                paths.extend(record.path for record in page)
-                if len(page) < 500:
-                    break
-                offset += len(page)
-        return tuple(paths)
 
     def selected_inventory_paths(self) -> tuple[Path, ...]:
         """Return the exact currently selected Inventory path snapshot in visible row order.
 
         0.8.34: with every row of the filter selected (Select all over a paged table) these are
-        all of the filter's rows in the table's order, less the ones deselected with Ctrl."""
+        all of the filter's rows in the table's order, less the ones deselected since."""
 
         selection = self._select_all
         if selection is not None:
             excluded = self._select_all_excluded
-            if not excluded:
-                return selection.paths
             return tuple(
-                path
+                Path(path)
                 for record_id, path in zip(selection.ids, selection.paths, strict=True)
                 if record_id not in excluded
             )
@@ -176,7 +194,7 @@ class LibraryActionsController(WindowController):
 
             def every_filtered_row() -> tuple[tuple[int, Path], ...]:
                 rows = (
-                    (record_id, path)
+                    (record_id, Path(path))
                     for record_id, path in zip(ids, paths, strict=True)
                     if record_id not in excluded
                 )
@@ -239,6 +257,11 @@ class LibraryActionsController(WindowController):
                 fingerprinted=count > 0 and not_ready == 0,
                 single=None,
                 absolute_paths=filter_paths,
+                indexed_overlap=(
+                    (lambda active: selection.overlaps(active, excluded))
+                    if selection.by_hash is not None
+                    else None
+                ),
             )
         records = self.selected_inventory_records()
         return _SelectionSummary(
@@ -320,10 +343,8 @@ class LibraryActionsController(WindowController):
         owned_processing = (
             self._window.library_processing_controller.owned_library_processing_paths()
         )
-        process_overlap = bool(owned_batch) and bool(owned_batch.intersection(summary.paths()))
-        full_auto_overlap = bool(owned_processing) and bool(
-            owned_processing.intersection(summary.paths())
-        )
+        process_overlap = summary.overlaps(owned_batch)
+        full_auto_overlap = summary.overlaps(owned_processing)
         process_lane_available = self._window._library_processing_thread is None or (
             selected and len(self._window._pending_library_processing_batches) < 8
         )
@@ -363,7 +384,6 @@ class LibraryActionsController(WindowController):
         full_auto_enabled = self._window._user_settings.full_auto_processing_enabled
         full_auto_ready = (
             selected
-            and selection_count <= 256
             and self._window.full_auto_controller.job.thread is None
             and not parallel_blocker
             and not full_auto_overlap
@@ -371,6 +391,7 @@ class LibraryActionsController(WindowController):
         page.full_auto_process_button.setText(words.LIBRARY_AUTO_COUNT(n=selection_count))
         page.full_auto_process_button.setEnabled(full_auto_ready)
         setup_blocker = self._window.full_auto_controller.full_auto_setup_blocker()
+        page.full_auto_decision_panel.refresh_setup(setup_blocker)
         page.full_auto_process_button.setProperty("writeAction", setup_blocker is None)
         page.full_auto_process_button.setProperty("setupAction", setup_blocker is not None)
         full_auto_style = page.full_auto_process_button.style()
@@ -380,8 +401,6 @@ class LibraryActionsController(WindowController):
             page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_OFF())
         elif not selected:
             page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_SELECT())
-        elif selection_count > 256:
-            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_LIMIT())
         elif not self._window._user_settings.online_lookup_enabled:
             page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_ONLINE())
         elif not self._window._user_settings.embed_artwork:
@@ -440,10 +459,13 @@ class LibraryActionsController(WindowController):
         set_action_blocker(page.fingerprint_button, busy_reason, enabled=selected)
         page.delete_library_files_button.setEnabled(
             selected
-            and selection_count <= 256
             and not self._window._safe_mode
             and self._window._library_delete_thread is None
-            and not self._window._background_processing_conflicts(tuple(summary.paths()))
+            and not (
+                summary.overlaps(self._window._active_background_processing_paths())
+                if summary.indexed_overlap is not None
+                else self._window._background_processing_conflicts(tuple(summary.paths()))
+            )
         )
         # 0.8.10: plain words with the count; the confirmation follows ("…").
         page.delete_library_files_button.setText(
@@ -452,13 +474,12 @@ class LibraryActionsController(WindowController):
             else words.LIBRARY_REMOVE_LIBRARY()
         )
         set_action_blocker(page.research_selected_button, busy_reason, enabled=selected)
-        bounded_selection = selected and selection_count <= 256
-        set_action_blocker(page.audio_integrity_button, busy_reason, enabled=bounded_selection)
+        set_action_blocker(page.audio_integrity_button, busy_reason, enabled=selected)
         tools = self._window.audio_tools_controller
         frames_wait = busy_reason or (
             waits_for("frame_repair") if tools.frame_repair_job.thread is not None else ""
         )
-        set_action_blocker(page.repair_frames_button, frames_wait, enabled=bounded_selection)
+        set_action_blocker(page.repair_frames_button, frames_wait, enabled=selected)
         # 0.8.x (part D): the lossless repairs, one confirmed batch at a time.
         repair_wait = busy_reason or (
             waits_for("lossless_repair") if tools.lossless_repair_job.thread is not None else ""
@@ -470,7 +491,7 @@ class LibraryActionsController(WindowController):
             page.repair_mp4_container_button,
             page.replace_from_backup_button,
         ):
-            set_action_blocker(button, repair_wait, enabled=bounded_selection)
+            set_action_blocker(button, repair_wait, enabled=selected)
         # 0.8.36 (U-21): Rename's own check (the selected proposal's cover search does not hold
         # it); this method's ``busy`` counts the search, and disabled Rename while it ran, so a
         # click as a row was selected did nothing.
@@ -479,7 +500,7 @@ class LibraryActionsController(WindowController):
         fingerprints_ready = summary.fingerprinted
         deep_ready = self._window._deep_research_settings_ready()
         page.deep_research_selected_button.setEnabled(
-            selected and selection_count <= 256 and not busy and fingerprints_ready and deep_ready
+            selected and not busy and fingerprints_ready and deep_ready
         )
         if not selected:
             page.deep_research_selected_button.setToolTip(words.LIBRARY_DEEP_SELECT())
@@ -540,7 +561,7 @@ class LibraryActionsController(WindowController):
         # 0.7.80: Apply rows older than the last change wait for Review's refresh.
         held = source == "Apply" and self._window.review_queue_controller._review_rows_predate_write
         ready = bool(
-            1 <= count <= 256
+            count > 0
             and not busy
             and not held
             and not self._window._safe_mode
@@ -559,8 +580,6 @@ class LibraryActionsController(WindowController):
             return ready, (words.LIBRARY_RENAME_FORMAT())
         if not self._window._user_settings.backup_directory:
             return ready, (words.LIBRARY_RENAME_BACKUP())
-        if count > 256:
-            return ready, words.LIBRARY_RENAME_LIMIT()
         precedence = (
             words.LIBRARY_RENAME_APPLY() if source == "Apply" else words.LIBRARY_RENAME_SCOPE()
         )
@@ -659,6 +678,7 @@ class LibraryActionsController(WindowController):
         shows its loaded rows selected, and rows loaded later join it."""
 
         if checked:
+            self._restore_all = None
             self._leave_select_all()
             self._select_all_request += 1
             self._set_select_all_pending(True)
@@ -677,6 +697,38 @@ class LibraryActionsController(WindowController):
         self._window._inventory_select_all_pending = pending
         # While it is read, a reload does not select the first row (that would stop it).
         self._window.library_page.inventory_table.suspend_initial_row_selection(pending)
+
+    def prepare_tool_reload(self) -> None:
+        """Keep the whole choice across a tool write, including any still being restored."""
+        table = self._window.library_page.inventory_table
+        if self._select_all is not None:
+            # _leave_select_all replaces the set. The worker owns the old one from here.
+            self._restore_all = _ToolSelection(
+                self._select_all.ids, self._select_all.paths, self._select_all_excluded
+            )
+        elif self._all_loaded:
+            # Select all uses the table directly if the last page was already loaded.
+            rows = self.selected_inventory_records()
+            self._restore_all = _ToolSelection(
+                tuple(row.id for row in rows), tuple(str(row.path) for row in rows), set()
+            )
+        if self._restore_all is None:
+            return
+        self._select_all_request += 1
+        self._set_select_all_pending(True)
+        self._leave_select_all()
+        with self._selecting_rows():
+            table.clearSelection()
+        self.update_library_actions()
+
+    def check_tool_reload(self) -> None:
+        """A failed page read leaves the old table visible without emitting modelReset."""
+        model = self._window.inventory_model
+        if (
+            self._restore_all is not None
+            and model.total_for_shown_filter(model.inventory_filter) is None
+        ):
+            self._on_select_all_failed("", "")
 
     def _queue_select_all(self, request: int) -> None:
         """Start ``request`` once the table shows the rows of its newest read."""
@@ -698,19 +750,25 @@ class LibraryActionsController(WindowController):
         if request != self._select_all_request or not self._window._inventory_select_all_pending:
             return
         model = self._window.inventory_model
-        if not model.canFetchMore():
+        restoring = self._restore_all
+        if restoring is not None and model.read_problem:
+            self._on_select_all_failed("", "")
+            return
+        if not model.canFetchMore() and restoring is None:
             # Every row of the filter is in the table: select them now.
             self._set_select_all_pending(False)
             with self._selecting_rows():
                 self._window.library_page.inventory_table.selectAll()
+            self._all_loaded = True
             self._summary = None
-            self._window.status_label.setText(words.LIBRARY_ALL_SELECTED(n=model.rowCount()))
+            self._show_selected_count(model.rowCount())
             self.sync_inventory_header_checkbox()
             self.update_library_actions()
             return
         runner = self._select_all_runner
         if runner is None:
             runner = TaskRunner(self)
+            runner.progress.connect(self._on_select_all_progress)
             runner.succeeded.connect(self._on_select_all_read)
             runner.failed.connect(self._on_select_all_failed)
             runner.busy_changed.connect(self._on_select_all_runner_busy)
@@ -721,21 +779,45 @@ class LibraryActionsController(WindowController):
             self._select_all_restart = True
             return
         factory = self._window._session_factory
-        inventory_filter = model.inventory_filter
+        inventory_filter = model.shown_filter
         sort_column, descending = model.sql_sort
         generation = model.generation
 
-        def work(_progress: object) -> tuple[int, FilterSelection]:
-            return request, read_filter_selection(
+        total = model.total_rows
+
+        def work(progress: Progress) -> tuple[int, FilterSelection, set[int]]:
+            selection = read_filter_selection(
                 factory,
                 inventory_filter=inventory_filter,
                 sort_column=sort_column,
                 descending=descending,
                 model_generation=generation,
                 stopped=lambda: request != self._select_all_request,
+                progress=lambda count: progress(count, total, ""),
             )
+            excluded = restoring.exclusions_after(selection, total) if restoring else set()
+            return request, selection, excluded
 
+        # Small synchronous Library views finish their reload before returning to the tool.
+        # The desktop and all large selections keep the full read on the worker.
+        if (
+            restoring is not None
+            and not self._window._defer_startup_work
+            and max(total, len(restoring.ids)) <= 500
+        ):
+            try:
+                result = work(lambda *_: None)
+            except Exception:
+                self._on_select_all_failed("", "")
+            else:
+                self._on_select_all_read("", result)
+            return
         runner.start("library_select_all", work)
+
+    @Slot(str, int, int, str)
+    def _on_select_all_progress(self, _phase: str, done: int, total: int, _text: str) -> None:
+        if self._window._inventory_select_all_pending:
+            self._window.status_label.setText(words.LIBRARY_SELECTING(done=done, total=total))
 
     @Slot(bool)
     def _on_select_all_runner_busy(self, busy: bool) -> None:
@@ -746,9 +828,9 @@ class LibraryActionsController(WindowController):
 
     @Slot(str, object)
     def _on_select_all_read(self, _phase: str, result: object) -> None:
-        if not isinstance(result, tuple) or len(result) != 2:
+        if not isinstance(result, tuple) or len(result) != 3:
             return
-        request, selection = result
+        request, selection, excluded = result
         model = self._window.inventory_model
         if (
             request != self._select_all_request
@@ -760,15 +842,35 @@ class LibraryActionsController(WindowController):
             # The table was read again meanwhile: select the rows of what it shows now.
             self._queue_select_all(request)
             return
+        restoring = self._restore_all is not None
+        if restoring and (
+            selection.count != model.total_rows
+            or model.rowCount() > selection.count
+            or any(
+                record.id != selection.ids[row] or str(record.path) != str(selection.paths[row])
+                for row in range(model.rowCount())
+                for record in (model.record_at(row),)
+            )
+        ):
+            self._on_select_all_failed("", "")
+            return
+        self._restore_all = None
         self._set_select_all_pending(False)
         self._select_all = selection
-        self._select_all_excluded = set()
+        self._select_all_excluded = excluded
         self._select_all_waiting = set(selection.waiting_in_review)
         self._select_all_not_ready = set(selection.not_fingerprinted)
         self._summary = None
-        with self._selecting_rows():
-            self._window.library_page.inventory_table.selectAll()
-        self._window.status_label.setText(words.LIBRARY_ALL_SELECTED(n=selection.count))
+        if restoring:
+            if selection.count != len(excluded):
+                self.on_inventory_rows_inserted(QModelIndex(), 0, model.rowCount() - 1)
+            if not model.canFetchMore() or selection.count == len(excluded):
+                self._leave_select_all()
+                self._all_loaded = selection.count != len(excluded)
+        else:
+            with self._selecting_rows():
+                self._window.library_page.inventory_table.selectAll()
+        self._show_selected_count(selection.count - len(excluded))
         self.sync_inventory_header_checkbox()
         self.update_library_actions()
         self.update_audio_integrity_selection_status()
@@ -776,6 +878,10 @@ class LibraryActionsController(WindowController):
     @Slot(str, str)
     def _on_select_all_failed(self, _phase: str, message: str) -> None:
         if not self._window._inventory_select_all_pending:
+            return
+        if self._restore_all is not None:
+            self.stop_select_all(clear=True)
+            self._window.status_label.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
             return
         self._set_select_all_pending(False)
         self._window.status_label.setText(words.LIBRARY_ALL_FAILED())
@@ -789,6 +895,7 @@ class LibraryActionsController(WindowController):
         ``clear`` also clears the table's selection (the header unticked, Clear)."""
 
         was_pending = self._window._inventory_select_all_pending
+        self._restore_all = None
         self._set_select_all_pending(False)
         self._select_all_request += 1
         self._select_all_queued = 0
@@ -805,7 +912,21 @@ class LibraryActionsController(WindowController):
         self.sync_inventory_header_checkbox()
         self.update_library_actions()
 
+    def _show_selected_count(self, count: int) -> None:
+        label = self._window.status_label
+        label.setText(words.LIBRARY_ALL_SELECTED(n=count))
+        self._selection_notice = label.revision
+
+    def _clear_selection_notice(self) -> None:
+        if self._selection_notice is not None:
+            label = self._window.status_label
+            if label.revision == self._selection_notice:
+                label.clear()
+            self._selection_notice = None
+
     def _leave_select_all(self) -> None:
+        self._clear_selection_notice()
+        self._all_loaded = False
         self._select_all = None
         self._select_all_excluded = set()
         self._select_all_waiting = set()
@@ -827,27 +948,31 @@ class LibraryActionsController(WindowController):
         """Runs first on every Library selection change (0.8.34).
 
         A change the user makes while Select all is read stops it (the selection made meanwhile
-        stays). While every row of the filter is selected, rows deselected with Ctrl leave it
-        and rows selected again with Ctrl rejoin it; any other change makes the table's own
-        selection the selection again."""
+        stays). Checkboxes and Ctrl edit the selection across pages. A new row selection
+        replaces it with the table's own selection."""
 
         self._summary = None
         if self._selecting:
             return
+        self._clear_selection_notice()
         if self._window._inventory_select_all_pending:
             self.stop_select_all()
             return
+        editing = self._window.library_page.inventory_table.row_checks.changing or bool(
+            QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier
+        )
         if self._select_all is None:
+            if not editing:
+                self._all_loaded = False
             return
         model = self._window.inventory_model
         rows = model.rowCount()
-        control = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
         added = [row for row in selection_rows(selected) if row < rows]
         removed = [row for row in selection_rows(deselected) if row < rows]
-        if control and removed and not added:
+        if editing and removed and not added:
             self._select_all_excluded.update(model.record_at(row).id for row in removed)
             return
-        if control and added and not removed:
+        if editing and added and not removed:
             ids = {model.record_at(row).id for row in added}
             if ids <= self._select_all_excluded:
                 self._select_all_excluded.difference_update(ids)
@@ -924,7 +1049,7 @@ class LibraryActionsController(WindowController):
         """Reflect whether all loaded rows are selected back onto the header checkbox.
 
         0.8.34: while every row of the filter is selected the header is ticked (partly, when
-        rows were deselected with Ctrl)."""
+        rows were deselected)."""
         page = self._window.library_page
         if self._window._inventory_select_all_pending:
             page.inventory_header.set_check_state(Qt.CheckState.PartiallyChecked)

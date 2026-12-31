@@ -17,6 +17,7 @@ from mutagen import MutagenError
 from PIL import Image, UnidentifiedImageError
 
 from beatneat.application import phase_timing
+from beatneat.application.lookup_consent import UNREADABLE, LookupsOff
 from beatneat.application.proposal_quality import (
     credits_name_same_act,
     tag_artist_names_no_act,
@@ -42,6 +43,7 @@ from beatneat.domain.artwork_edition import (
     sticker_comment,
 )
 from beatneat.domain.curation_rules_0791 import is_two_title_lp
+from beatneat.domain.outgoing_text import song_fact
 from beatneat.providers.artwork import (
     ArtworkImageBytes,
     ArtworkImageClient,
@@ -60,6 +62,8 @@ from beatneat.providers.http import (
     tagged_cancellation,
 )
 from beatneat.providers.itunes import itunes_collection_number
+from beatneat.providers.outgoing import LOOKUPS_OFF
+from beatneat.providers.presence import ProviderAwayError
 
 _MAX_CANDIDATES = 12
 _MAX_THUMBNAIL_BYTES = 3_000_000
@@ -355,8 +359,20 @@ class ArtworkSourceOutcome:
     """Sanitized terminal state for one explicitly configured source."""
 
     source: str
-    state: Literal["succeeded", "no_match", "failed"]
+    # 0.9.10: "away" is a source that has refused everything for days (providers.presence). It
+    # wasn't asked, and the search isn't incomplete because of it.
+    state: Literal["succeeded", "no_match", "failed", "away"]
     summary: str
+
+    @classmethod
+    def of_failure(
+        cls, source: str, error: BaseException | None, summary: str
+    ) -> ArtworkSourceOutcome:
+        """A source that gave no answer: away when ``error`` says so, otherwise failed."""
+
+        if isinstance(error, ProviderAwayError):
+            return cls(source, "away", str(error))
+        return cls(source, "failed", summary)
 
 
 @dataclass(frozen=True, slots=True)
@@ -449,6 +465,7 @@ class ArtworkDiscoveryService:
         discogs_proof_images: Callable[[str, Callable[[], bool] | None], tuple[CoverArtImage, ...]]
         | None = None,
         various_artists_masters: bool = True,
+        lookups_off: LookupsOff | None = None,
     ) -> None:
         """``artist_aliases_match(album_artist, artist)`` (0.7.24) tells whether a provider's
         album artist is a known alias of the candidate's act (the MusicBrainz alias graph);
@@ -520,6 +537,13 @@ class ArtworkDiscoveryService:
         # 0.7.94 (part B, setting artwork_discogs_various_artists_master): a Various Artists
         # album master of the album's own year is the album's.
         self._various_artists_masters = various_artists_masters
+        self._lookups_off = lookups_off
+
+    def lookups_off(self, *, fresh: bool = False) -> str | None:
+        """Why no cover is looked up now (0.9.10), or None."""
+
+        off = getattr(self, "_lookups_off", None)
+        return None if off is None else off(fresh=fresh)
 
     def _release_countries(self, release_group_id: str, release_id: str | None) -> dict[str, Any]:
         """0.7.90 (ruling an): the countries of the album's official editions and its original
@@ -654,6 +678,11 @@ class ArtworkDiscoveryService:
         identity = context_id or release_id
         if not identity:
             raise ValueError("Artwork discovery requires an immutable Review context.")
+        if (off := self.lookups_off(fresh=True)) is not None:
+            raise ValueError(off if off == UNREADABLE else LOOKUPS_OFF)
+        # 0.9.10: no path and no e-mail address is an artist, an album or a title.
+        artist, album = song_fact(artist), song_fact(album)
+        title, album_artist = song_fact(title), song_fact(album_artist)
         if release_id is not None and release_id.startswith(_DISCOGS_PROOF_RELEASE_PREFIXES):
             # 0.7.79: a Discogs proof proposal's release (the desktop and the processing lane
             # pass the candidate's release ID as it is) is no MusicBrainz release: it is never
@@ -1059,7 +1088,9 @@ class ArtworkDiscoveryService:
             _raise_if_cancelled(is_cancelled)
             return result
 
-        catalog_results: list[tuple[ArtworkCatalogGateway, tuple[CoverArtImage, ...] | None]] = []
+        catalog_results: list[
+            tuple[ArtworkCatalogGateway, tuple[CoverArtImage, ...] | Exception | None]
+        ] = []
         group_cover_results: list[
             tuple[ArtworkReleaseGroupCoverGateway, tuple[CoverArtImage, ...] | None]
         ] = []
@@ -1189,8 +1220,8 @@ class ArtworkDiscoveryService:
                         continue
                     try:
                         catalog_results.append((catalog_gateway, future.result()))
-                    except (OSError, RuntimeError, ValueError):
-                        catalog_results.append((catalog_gateway, None))
+                    except (OSError, RuntimeError, ValueError) as error:
+                        catalog_results.append((catalog_gateway, error))
                 for group_cover_gateway, future in group_cover_futures:
                     if not future.done() or future.cancelled():
                         group_cover_results.append((group_cover_gateway, None))
@@ -1358,17 +1389,17 @@ class ArtworkDiscoveryService:
         if sibling_ids and not has_catalog_cues:
             discover_known_siblings()
         if run_parallel_source_wave:
-            for catalog_gateway, result in catalog_results:
-                if result is None:
+            for catalog_gateway, answer in catalog_results:
+                if not isinstance(answer, tuple):
                     record_outcome(
-                        ArtworkSourceOutcome(
+                        ArtworkSourceOutcome.of_failure(
                             catalog_gateway.provider_name,
-                            "failed",
+                            answer,
                             "Catalog source was unavailable.",
                         )
                     )
                     continue
-                images = result[: self._maximum_candidates_per_source]
+                images = answer[: self._maximum_candidates_per_source]
                 groups.append((catalog_gateway.provider_name, images))
                 record_outcome(
                     ArtworkSourceOutcome(
@@ -1384,11 +1415,11 @@ class ArtworkDiscoveryService:
                     break
                 try:
                     images = search_catalog(catalog_gateway)
-                except (OSError, RuntimeError, ValueError):
+                except (OSError, RuntimeError, ValueError) as error:
                     record_outcome(
-                        ArtworkSourceOutcome(
+                        ArtworkSourceOutcome.of_failure(
                             catalog_gateway.provider_name,
-                            "failed",
+                            error,
                             "Catalog source was unavailable.",
                         )
                     )
@@ -2642,6 +2673,8 @@ def _rendition_failure(error: ProviderHttpError | ProviderResponseError) -> str:
     if isinstance(error, ProviderHttpError):
         if error.status is not None:
             return f"HTTP {error.status}"
+        if error.failure_kind == "not_sent":
+            return str(error).rstrip(".")
         return "transport failure" if error.failure_kind == "network" else str(error.failure_kind)
     if isinstance(error, ProviderResponseSizeError):
         return TOO_LARGE_RENDITION

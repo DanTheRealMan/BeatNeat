@@ -7,7 +7,7 @@ containers' tracks and the album tags of their files, names the cause, proposes 
 reason to keep the group separate, and lists the tag disagreements a later tag write would fix.
 It never writes Plex, the database or a media file.
 
-``plex.album_duplicates.consolidate.preview`` binds 1-256 groups (their containers, every
+``plex.album_duplicates.consolidate.preview`` binds the selected groups (their containers, every
 container's exact track rating keys and the chosen primary) into a confirmation id;
 0.7.97 part B: a **mixed group** (its containers sit in several folders and at least
 one folder holds two or more of them; example: Blade Runner, two containers in the folder
@@ -36,17 +36,22 @@ import hashlib
 import json
 import os
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from threading import Lock
 from typing import Any, ClassVar, Final, Protocol, cast
 from uuid import uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application.artist_names import read_library_spellings
+from beatneat.application.home_overview import plural
+from beatneat.application.library_artist_tracks import ArtistTracks
 from beatneat.application.plex_album_duplicates import (
     CONTAINER_UNREADABLE,
     REASON_MESSAGES,
@@ -72,6 +77,7 @@ from beatneat.config import AppPaths, UserSettings
 from beatneat.db.plex_album_merge_repository import PlexAlbumMergeEventStore
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.domain.artist_names import artist_spelling_key
+from beatneat.domain.near_names import NearNames
 from beatneat.domain.plex_album_duplicates import (
     GroupDecision,
     album_title_identity,
@@ -85,7 +91,7 @@ MAX_AUDIT_LIMIT: Final = 500
 MAX_TAG_READS: Final = 100_000
 DEFAULT_TAG_READS: Final = 2_000
 PREVIEW_TAG_READS: Final = 20_000
-MAX_CONSOLIDATION_GROUPS: Final = 256
+_GROUPS_PER_READ: Final = 256
 MAX_FILTER_ARTISTS: Final = 100
 # 0.7.58: the album listings of an artist subset are read this many at a time.
 ARTIST_LISTING_WORKERS: Final = 8
@@ -316,6 +322,57 @@ class PlexAlbumDuplicateOperations:
             _LISTING_CACHE.clear()
             _LISTING_CACHE[scope] = listing
         return listing
+
+    def artists_named(
+        self, names: Sequence[str], *, is_cancelled: Callable[[], bool] | None = None
+    ) -> list[dict[str, Any]]:
+        """0.9.10: what Plex has for each typed artist name: its ``title`` there and how many
+        ``albums``. For a name without an album also what else is known: the artists of Plex whose
+        names look most like it (``near``), your own tracks by that name (``paths``), and how many
+        more name it on albums of other artists (``elsewhere``).
+
+        For the check that was just made: it reads the albums of Plex no second time."""
+
+        settings, _client, auditor = self._context()
+        albums, _cached, _seconds = self._catalog(
+            settings, auditor, refresh=False, progress=None, is_cancelled=is_cancelled
+        )
+        count: Counter[str] = Counter()
+        titles: dict[str, str] = {}
+        for title, own in Counter(album.artist_title for album in albums).items():
+            key = artist_identity_key(title)
+            count[key] += own
+            titles.setdefault(key, str(title or ""))
+        near: NearNames | None = None
+        library: ArtistTracks | None = None
+        found: list[dict[str, Any]] = []
+        for name in names:
+            if is_cancelled is not None and is_cancelled():
+                break
+            key = artist_identity_key(name)
+            if key in titles:
+                found.append({"name": name, "title": titles[key], "albums": count[key]})
+                continue
+            near = near or NearNames(titles.values())
+            library = library or ArtistTracks(
+                read_library_spellings(
+                    self._service.session_factory,
+                    intake_folders=settings.intake_folders,
+                    is_cancelled=is_cancelled,
+                )
+            )
+            own_tracks, elsewhere = library.of(name)
+            found.append(
+                {
+                    "name": name,
+                    "title": None,
+                    "albums": 0,
+                    "near": near.of(name),
+                    "paths": own_tracks,
+                    "elsewhere": elsewhere,
+                }
+            )
+        return found
 
     # -- audit ---------------------------------------------------------------------------------
 
@@ -675,29 +732,51 @@ class PlexAlbumDuplicateOperations:
 
     # -- consolidation -------------------------------------------------------------------------
 
-    def preview(self, group_ids: Sequence[str], *, scope: str = "group") -> dict[str, Any]:
-        """Bind 1-256 groups' containers, track keys, folders and primary into a confirmation id
-        (a mixed group's same-folder parts each as their own entry; see the module)."""
-
-        return self._planned(group_ids, scope=scope)[0]
+    def preview(
+        self,
+        group_ids: Sequence[str],
+        *,
+        scope: str = "group",
+        progress: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Only a complete recheck supplies the confirmation for the requested groups."""
+        return self._planned(group_ids, scope=scope, progress=progress, is_cancelled=is_cancelled)[
+            0
+        ]
 
     def _planned(
-        self, group_ids: Sequence[str], *, scope: str
+        self,
+        group_ids: Sequence[str],
+        *,
+        scope: str,
+        progress: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """The preview, and its entries with what the confirmation id binds of each."""
 
         if scope not in CONSOLIDATION_SCOPES:
             raise ValueError("scope is group or same_folder.")
         ordered = list(dict.fromkeys(str(value).strip() for value in group_ids))
-        if not 1 <= len(ordered) <= MAX_CONSOLIDATION_GROUPS or len(ordered) != len(group_ids):
-            raise ValueError(
-                f"A consolidation names 1-{MAX_CONSOLIDATION_GROUPS} distinct group ids."
-            )
-        parsed = {group_id: parse_group_id(group_id) for group_id in ordered}
+        if not ordered or len(ordered) != len(group_ids):
+            raise ValueError("Choose one or more distinct group ids.")
+        by_artist: dict[str, list[str]] = {}
+        for group_id in ordered:
+            artist, _title = parse_group_id(group_id)
+            by_artist.setdefault(artist, []).append(group_id)
+        total = len(by_artist) + len(ordered)
+
+        def stopped(done: int) -> bool:
+            if progress is not None:
+                progress(done, total, "")
+            return is_cancelled is not None and is_cancelled()
+
         settings, _client, auditor = self._context()
         found: dict[str, CandidateGroup] = {}
         refused: list[dict[str, Any]] = []
-        for artist in dict.fromkeys(artist for artist, _title in parsed.values()):
+        for index, (artist, selected) in enumerate(by_artist.items()):
+            if stopped(index):
+                return {"cancelled": True}, []
             try:
                 groups = {group.group_id: group for group in auditor.artist_groups(artist)}
             except PlexIntegrationError as exc:
@@ -707,13 +786,10 @@ class PlexAlbumDuplicateOperations:
                         "reason": "artist_unreadable",
                         "message": f"Plex did not list the albums of artist {artist}: {exc}",
                     }
-                    for group_id, (group_artist, _title) in parsed.items()
-                    if group_artist == artist
+                    for group_id in selected
                 )
                 continue
-            for group_id, (group_artist, _title) in parsed.items():
-                if group_artist != artist:
-                    continue
+            for group_id in selected:
                 if group_id in groups:
                     found[group_id] = groups[group_id]
                 else:
@@ -725,14 +801,22 @@ class PlexAlbumDuplicateOperations:
                             "artist and title.",
                         }
                     )
-        analyses, performance = auditor.analyze(
-            [found[group_id] for group_id in ordered if group_id in found],
-            budget=TagReadBudget(PREVIEW_TAG_READS),
-        )
+        analyses: list[GroupAnalysis] = []
+        performance: Counter[str] = Counter()
+        for batch in batched((found[key] for key in ordered if key in found), _GROUPS_PER_READ):
+            if stopped(len(by_artist) + len(refused) + len(analyses)):
+                return {"cancelled": True}, []
+            part, measured = auditor.analyze(
+                batch, budget=TagReadBudget(PREVIEW_TAG_READS), is_cancelled=is_cancelled
+            )
+            analyses.extend(part)
+            performance.update(measured)
         plan: list[dict[str, Any]] = []
         held: list[dict[str, Any]] = []
         mixed_groups = _mixed_groups(settings)
         for analysis in analyses:
+            if is_cancelled is not None and is_cancelled():
+                return {"cancelled": True}, []
             parts = self._parts(analysis, scope=scope, mixed_groups=mixed_groups)
             if parts is not None:
                 part_plan, part_refused, part_held = self._plan_parts(auditor, analysis, parts)
@@ -755,6 +839,8 @@ class PlexAlbumDuplicateOperations:
                 )
                 continue
             plan.append(self._plan_entry(analysis))
+        if stopped(total):
+            return {"cancelled": True}, []
         authority = {
             "operation": "plex.album_duplicates.consolidate",
             "server": settings.plex_server_url,
@@ -786,7 +872,7 @@ class PlexAlbumDuplicateOperations:
             "undo": {"available": False, "note": UNDO_NOTE},
             "media_files_changed": False,
             "library_preferences_changed": False,
-            "performance": performance,
+            "performance": dict(performance),
         }
         return document, plan
 
@@ -1004,8 +1090,8 @@ class PlexAlbumDuplicateOperations:
             event_type="COMPLETED",
             source_path=scope,
             message=(
-                f"Duplicate-album consolidation: {counts.get('verified', 0)} group(s) merged and "
-                f"verified, {counts.get('unverified', 0)} merged but not verified, "
+                f"Duplicate albums: {plural(counts.get('verified', 0), 'album')} merged and "
+                f"checked, {counts.get('unverified', 0)} merged but not verified, "
                 f"{counts.get('failed', 0)} refused by Plex"
                 + (
                     f", {counts['changed']} left out (changed since the confirmation)."
@@ -1153,7 +1239,7 @@ class PlexAlbumDuplicateOperations:
             event_type="VERIFIED" if verified else "UNVERIFIED",
             group_id=group_id,
             message=(
-                f"{label}: one album holds all {len(expected)} track(s)."
+                f"{label}: one album holds all {plural(len(expected), 'track')}."
                 if verified
                 else f"{label}: Plex accepted the merge but the result was not verified."
             ),
@@ -1370,6 +1456,7 @@ def _bound(detail: ContainerDetail) -> dict[str, Any]:
         "guid": album.guid,
         "year": album.year,
         "tracks": sorted((track.rating_key for track in detail.tracks), key=rating_key_order),
+        "songs": detail.songs(),
         "folders": sorted(detail.folders),
     }
 

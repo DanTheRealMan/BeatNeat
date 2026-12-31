@@ -116,8 +116,9 @@ def test_a_reader_with_actions_shows_only_its_more_menu(qtbot: Any) -> None:
 # The shared page fills a frame too; its steps are read by
 # ``test_every_page_step_that_reaches_the_writer_asks_first``.
 _SHARED_PAGE = "tool_page_view.py"
-# What asks whether this window may write: the frame's own two, and the hook some pages are given.
-_GATES = frozenset({"on_write", "write_refused", "write_blocked", "_write_blocked"})
+# What asks whether this window may write: the frame's own two, the hook some pages are given, and
+# the route of a write that the server can do for this window (``ToolWriteRoute``).
+_GATES = frozenset({"on_write", "write_refused", "write_blocked", "_write_blocked", "allows_apply"})
 _WRITE_BUTTONS = frozenset({"apply_button", "undo_button"})
 
 

@@ -150,6 +150,7 @@ def test_activity_names_songs_skipped_by_undo():
     controller._undo_entry.source = "tag-editor"
     controller._undo_entry.title = "Fill empty fields"
     controller._undo_entry.detail = ""
+    controller._plex_after.return_value = ("", None)
     result = {
         "left_out": [{"path": "a.mp3"}, {"path": "b.mp3"}],
         "restored_count": 1,

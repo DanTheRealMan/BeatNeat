@@ -176,10 +176,10 @@ class AudioIntegrityAuditService:
         started: Callable[[int, int, Path], None] | None = None,
         progress: Callable[[int, int, Path], None] | None = None,
     ) -> AudioIntegrityBatchResult:
-        """Audit at most 256 distinct snapshots and persist only still-current results."""
+        """Audit distinct snapshots and persist only still-current results."""
 
-        if not 1 <= len(records) <= 256:
-            raise ValueError("Audio-integrity audits require 1-256 selected files.")
+        if not records:
+            raise ValueError("Choose at least one file.")
         if len({record.id for record in records}) != len(records):
             raise ValueError("Audio-integrity audit selections must be distinct.")
         results: list[AudioIntegrityResult] = []

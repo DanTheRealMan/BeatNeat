@@ -16,8 +16,8 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QLineEdit
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtWidgets import QCheckBox, QLineEdit, QStyle, QStyleOptionViewItem
 from tests.ui.tool_pages import apply, cell, headers, idle, log, open_page, run_menu_action
 from tests.unit.automation.test_v0744_plex_album_duplicates import _library, write_track
 
@@ -28,6 +28,7 @@ from beatneat.automation.plex_album_duplicate_operations import (
     invalidate_album_catalog_cache,
 )
 from beatneat.ui.album_duplicates_tool import AlbumDuplicatesTool, album_preview
+from beatneat.ui.theme import stylesheet_for_theme
 from beatneat.ui.tool_model import ToolRow
 from beatneat.ui.tool_page_view import on_new_page
 from beatneat.ui.tool_run import ToolRunPage
@@ -125,6 +126,7 @@ class Service:
         self.undecided: list[dict[str, Any]] = []  # splits whose tags nobody decided yet
         self.uncompared: dict[str, int] = {}  # tracks the look for splits could not compare
         self.nobody: list[str] = []  # typed names that Plex does not have
+        self.near: list[str] = []  # names in Plex that look like them
         self.no_artist = 0  # albums without an artist
         self.outcome = "verified"  # of every merge
         self.still_split: set[str] = set()  # the files the check of a folder finds unfiled
@@ -186,9 +188,11 @@ class Service:
             **({"attention": "A sentence."} if self.attention else {}),
         }
 
-    def preview_plex_album_consolidation(self, group_ids: Sequence[str]) -> dict[str, Any]:
+    def preview_plex_album_consolidation(
+        self, group_ids: Sequence[str], **_hooks: Any
+    ) -> dict[str, Any]:
         if len(set(group_ids)) != len(group_ids):
-            raise ValueError("A consolidation names 1-256 distinct group ids.")
+            raise ValueError("Choose one or more distinct group ids.")
         self.calls.append(("preview", {"group_ids": list(group_ids)}))
         listed = {item["group_id"]: item for item in self.groups}
         plan = [planned(listed[key]) for key in group_ids if key in listed]
@@ -245,6 +249,13 @@ class Service:
 
     def _plex_album_duplicates(self) -> Service:
         return self
+
+    def artists_named(self, names: Sequence[str], **_more: Any) -> list[dict[str, Any]]:
+        gone = {"albums": 0, "near": self.near, "paths": [], "elsewhere": 0}
+        return [
+            {"name": name, **(gone if name in self.nobody else {"title": name, "albums": 12})}
+            for name in names
+        ]
 
     def artist_groups(self, _client: Any, _mapper: Any, _settings: Any, artists: Any, **more: Any):
         self.calls.append(("artist_groups", {"artists": list(artists), **more}))
@@ -341,6 +352,79 @@ def test_the_detail_shows_the_copies_and_the_tags_that_differ(qtbot: Any) -> Non
     assert why.technical[0][0] == "Everything BeatNeat read" and "Album 10" in why.technical[0][1]
 
 
+def test_open_each_album_and_compare_songs_side_by_side(qtbot: Any) -> None:
+    album = group(1)
+    for i, entry in enumerate(album["containers"]):
+        entry["songs"] = [{"number": i + 1, "title": ("Rain", "Sun")[i], "duration_ms": 62000}]
+    page, _ = checked(qtbot, Service([album, group(2)]))
+    page.table.selectRow(0)
+    inspector = page._view.why
+    inspector.more_button.click()
+    table = inspector.comparison
+    assert table.isVisible() and table.accessibleName()
+    assert table.columnCount() == 2
+    assert table.item(0, 0).text() == "1 · Rain · 1:02"
+    assert table.item(0, 1).text() == "2 · Sun · 1:02"
+    assert "Ferry Lights" in inspector.title.text()
+    page.table.selectRow(1)
+    assert not table.isVisible() and table.rowCount() == 0
+
+
+def test_comparison_keeps_lengths_when_the_inspector_narrows(qtbot: Any) -> None:
+    album = group(1)
+    for i, entry in enumerate(album["containers"]):
+        entry["songs"] = [{"number": i + 1, "title": "A Walk Along the Water", "duration_ms": 8000}]
+    page, _ = checked(qtbot, Service([group(2), album]))
+    table = page._view.why.comparison
+    table.setFixedWidth(600)
+    page.table.selectRow(1)
+    assert table.isVisible()
+    for width, height, available in ((1483, 891, 316), (1080, 680, 300)):
+        page.resize(width, height)
+        table.setFixedWidth(available)
+        qtbot.waitUntil(lambda: table.columnWidth(0) <= table.width() // 2)
+        for column in range(2):
+            assert table.item(0, column).text().endswith("0:08")
+            assert table.rowHeight(0) >= table.sizeHintForRow(0)
+            assert table.rowHeight(0) >= 2 * table.fontMetrics().lineSpacing()
+
+
+def test_both_copies_have_room_to_paint_wrapped_lengths_from_row_one(qtbot: Any) -> None:
+    album = group(2)
+    for entry in album["containers"]:
+        entry["songs"] = [
+            {"number": 1, "title": "Paper Lanterns", "duration_ms": 187000},
+            {"number": 2, "title": "A Walk Along the Water", "duration_ms": 8000},
+        ]
+    page, _ = open_page(qtbot, Service([group(1), album]), AlbumDuplicatesTool())
+    page.setStyleSheet(stylesheet_for_theme("midnight", "medium"))
+    page.resize(1483, 891)
+    table = page._view.why.comparison
+    table.setFixedWidth(316)
+    qtbot.mouseClick(page.audit_button, Qt.MouseButton.LeftButton)
+    idle(qtbot, page, lambda: page._audit_summary is not None)
+    cell = page.table.visualRect(page.table.model().index(1, 1))
+    qtbot.mouseClick(page.table.viewport(), Qt.MouseButton.LeftButton, pos=cell.center())
+    qtbot.waitUntil(lambda: table.isVisible() and table.columnWidth(0) <= 158)
+    assert table.rowCount() == table.columnCount() == 2
+    style = table.style()
+    metrics = table.fontMetrics()
+    for row in range(2):
+        for column in range(2):
+            option = QStyleOptionViewItem()
+            option.initFrom(table)
+            option.widget = table
+            option.rect = table.visualRect(table.model().index(row, column))
+            option.features |= QStyleOptionViewItem.ViewItemFeature.WrapText
+            box = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, table)
+            margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, option, table) + 1
+            room = QRect(0, 0, box.width() - 2 * margin, 10_000)
+            text = table.item(row, column).text()
+            needed = metrics.boundingRect(room, int(Qt.TextFlag.TextWordWrap), text).height()
+            assert needed > metrics.height()
+            assert box.height() >= needed, (row, column, text, box, needed)
+
+
 def test_apply_merges_only_the_ticked_albums_in_plex(qtbot: Any, tmp_path: Path) -> None:
     service, plex, _root = _library(tmp_path)
     page, specs = checked(qtbot, service)
@@ -350,14 +434,15 @@ def test_apply_merges_only_the_ticked_albums_in_plex(qtbot: Any, tmp_path: Path)
     [spec] = specs
     assert spec.eyebrow == "Changes Plex" and spec.no_undo and spec.required_acknowledgement
     assert "no automatic Undo" in spec.reversibility
+    assert spec.rows[0].before == "3 albums"
     assert plex.merges == [("201", ["202", "203"])]
     assert page.current_step() == PAGE_DONE
     assert "Merged 1 album. Plex shows it once." in page.message_label.text()
     assert "merged and verified" in log(page)
     assert not page.undo_button.isVisible()
     run_menu_action(qtbot, page, "journal")
-    idle(qtbot, page, lambda: "1 merge is in the journal." in page.message_label.text())
-    assert "VERIFIED" in log(page)
+    idle(qtbot, page, lambda: "1 earlier merge." in page.message_label.text())
+    assert "Merged and checked" in log(page)
 
 
 def test_a_declined_question_changes_nothing_and_keeps_the_ticks(qtbot: Any) -> None:
@@ -420,7 +505,8 @@ def test_named_artists_are_read_alone_and_without_the_splits(qtbot: Any) -> None
     assert box is not None
     box.setChecked(True)
     page.audit_button.click()
-    idle(qtbot, page, lambda: len(page.rows) == 1)
+    # The album, and a line for each name whose albums are there once (0.9.10).
+    idle(qtbot, page, lambda: len(page.rows) == 3)
     assert service.called("audit")[0]["artists"] == ["Lights, The", "Copper Kite"]
     assert not service.called("splits")
 
@@ -478,15 +564,17 @@ def test_what_a_plan_leaves_out_is_said_in_plain_words() -> None:
     assert outcome.message == "1 album left out. Different years, no proof it is one album."
 
 
-def test_the_page_says_how_many_one_apply_takes(qtbot: Any) -> None:
+def test_the_page_sends_the_whole_choice_after_one_question(qtbot: Any) -> None:
     service = Service([group(index) for index in range(260)])
-    page, _specs = checked(qtbot, service)
-    page.set_checked([row.key for row in page.rows])
-    assert page.apply_button.text() == "Merge 256 albums…"
-    assert "One Apply takes 256 at most" in page._view.shell.bar.why_label.text()
+    page, specs = checked(qtbot, service)
+    keys = [row.key for row in page.rows]
+    page.set_checked(keys)
+    assert page.apply_button.text() == "Merge 260 albums…"
+    assert "One Apply takes 256 at most" not in page._view.shell.bar.why_label.text()
     page.apply_button.click()
     idle(qtbot, page, lambda: bool(service.called("merge")))
-    assert len(service.called("merge")[0]["group_ids"]) == 256
+    assert service.called("merge")[0]["group_ids"] == keys
+    assert len(specs) == 1 and len(specs[0].rows) == len(keys)
 
 
 def test_the_keyboard_alone_checks_ticks_and_applies(qtbot: Any) -> None:
@@ -657,7 +745,7 @@ def test_every_merge_is_named_before_the_first_one(qtbot: Any) -> None:
     [spec] = specs
     assert len(spec.rows) == 256 and not any("lists the first" in text for text in spec.problems)
     said = log(page)
-    assert said.count("Harbor 255: 2551 into 2550") == 1
+    assert "Harbor 255" in said and "2551 into 2550" not in said
 
 
 def test_every_folder_of_compilations_is_named(qtbot: Any) -> None:
@@ -954,3 +1042,32 @@ def test_a_folder_stays_until_plex_lists_its_files_under_various_artists(qtbot: 
     left = row_of(page, "split:m:\\music\\hits")
     assert left.cells[0] == "Summer Hits, Winter Hits" and left.cells[3] == UNCONFIRMED
     assert left.selectable and not page.checked_rows()
+
+
+def test_named_check_answers_each_name_and_explains_splits(qtbot: Any) -> None:
+    page, _ = open_page(qtbot, Service([group(1)]), AlbumDuplicatesTool())
+    page.findChild(QLineEdit, "toolRunFilter_artists").setText("Ferry Lights; Copper Kite")
+    assert not page.findChild(QCheckBox, "toolRunOption_splits").isEnabled()
+    page.audit_button.click()
+    idle(qtbot, page, lambda: len(page.rows) == 2)
+    assert [row.cells[1] for row in page.rows] == ["Ferry Lights", "Copper Kite"]
+
+
+def test_history_and_question_are_about_albums() -> None:
+    from unittest.mock import Mock
+
+    service = Mock()
+    service.plex_album_merge_journal.return_value = {
+        "items": [
+            {
+                "artist": "Rain",
+                "title": "Garden",
+                "updated_at": "2026-03-02T04:00:00+00:00",
+                "state": "VERIFIED",
+                "primary_rating_key": "7315",
+            }
+        ]
+    }
+    outcome = AlbumDuplicatesTool().run_action(service, "journal", (), {})
+    assert "Garden" in str(outcome.lines) and "7315" not in str(outcome.lines)
+    assert "VERIFIED" not in str(outcome.lines)

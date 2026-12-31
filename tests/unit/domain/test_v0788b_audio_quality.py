@@ -250,10 +250,10 @@ def test_decoder_errors_and_integrity_lose_before_the_bit_rate() -> None:
     damaged = _facts(r"M:\Music\Main Library\a\320.mp3", kbps=320, integrity="damaged")
     plain = _facts(r"M:\Music\Unfiled\a\128.mp3", kbps=128)
     assert _kept(_rank([damaged, plain])) == [plain.path]
-    # Two stray headers (a junk tail) are minor: they never outweigh the bit rate.
+    # A high bit rate cannot prove that two errors were only junk after the song.
     junk = _facts(r"M:\Music\Main Library\a\x.mp3", kbps=320, decoded=_decoded(decode_errors=2))
     lower = _facts(r"M:\Music\Unfiled\a\y.mp3", kbps=192, decoded=_decoded())
-    assert _kept(_rank([lower, junk])) == [junk.path]
+    assert _kept(_rank([lower, junk])) == [lower.path]
     # An old encoder's thousands of overreads lose to a clean copy of the same rate.
     sloppy = _facts(
         r"M:\Music\Main Library\a\s.mp3", kbps=192, decoded=_decoded(decode_warnings=2600)
@@ -368,10 +368,14 @@ def test_the_factor_order_and_subset_are_settings() -> None:
     low = _facts(r"M:\Music\Unfiled\a\l.mp3", kbps=128, decoded=_decoded())
     assert _kept(_rank([errors, low])) == [low.path]
     bitrate_first = replace(DETAILED, factors=("bitrate", "integrity"))
-    assert _kept(_rank([errors, low], bitrate_first)) == [errors.path]
+    assert _kept(_rank([errors, low], bitrate_first)) == [low.path]
     nothing = replace(DETAILED, factors=())
     ranked = _rank([low, errors], nothing)
-    assert _kept(ranked) == [errors.path] and ranked[1].decided_by == "location"
+    assert _kept(ranked) == [low.path] and ranked[1].decided_by == "integrity"
+    # Without playback damage the selected factors still decide.
+    clean = replace(errors, quality=replace(errors.quality, decoded=_decoded()))
+    assert _kept(_rank([clean, low], bitrate_first)) == [clean.path]
+    assert _rank([clean, low], nothing)[1].decided_by == "location"
 
 
 def test_fingerprint_agreement_breaks_a_quality_tie() -> None:

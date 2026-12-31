@@ -67,6 +67,7 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "library.lyrics.batch.preview",
         "library.lyrics.local.preview",
         "library.mood.batch.measure",
+        "library.mood.batch.preview",
         "library.mood.preview",
         "library.musicbrainz_recheck.start",
         "library.playlists.check.start",

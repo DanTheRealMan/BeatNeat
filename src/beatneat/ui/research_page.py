@@ -66,7 +66,8 @@ from beatneat.application.research_outcomes import (
 from beatneat.db.engine import SessionFactory
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
-from beatneat.ui.job_choices import confirm_job_cancel
+from beatneat.ui.job_choices import cancel_after_asking
+from beatneat.ui.path_words import path_end
 from beatneat.ui.review_handoff_card import ReviewHandoffCard, change_rows, set_kind, time_text
 from beatneat.ui.table_fit import TableFit, fit_table
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
@@ -80,7 +81,6 @@ from beatneat.ui.window_jobs import WindowJob
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # Deep research and a run on the background server take this many tracks at a time.
-MAX_TRACKS: Final = 256
 # Which tracks to research (the drop-down's values).
 CHOSEN, SELECTED, NEW, FOLDER = "chosen", "selected", "new", "folder"
 NEED = "need"
@@ -177,7 +177,7 @@ def happened_text(track: ResearchTrack) -> str:
 def _cell(track: ResearchTrack, column: int) -> str:
     if column == 0:
         return track.path.name
-    return str(track.path.parent) if column == 1 else happened_text(track)
+    return path_end(track.path.parent) if column == 1 else happened_text(track)
 
 
 class ResearchResultsModel(TextTableModel):
@@ -276,6 +276,7 @@ class ResearchPage(ToolShell):
     """The Research page (see the module)."""
 
     # Which tracks: one of the drop-down's values and the folder chosen (a path or None).
+    count_cancelled = Signal()
     scope_requested = Signal(str, object)
     research_requested = Signal()
     # The paths to do it with.
@@ -314,9 +315,14 @@ class ResearchPage(ToolShell):
         self._folder: Path | None = None
         self._scope: ResearchScope | None = None
         self._seconds_each: float | None = None
+        self._print_seconds: float | None = None
         self._limit: int | None = None
         self._chosen = 0  # how many exact tracks the page was opened with
         self._report = ResearchReport()
+        self._earlier = ResearchReport()
+        self._previous: dict[Path, ResearchTrack] = {}
+        self._run: frozenset[Path] | None = None
+        self.current_song = ""
         # The listed tracks by state, when the list was filled, and whether it is behind.
         self._listed_counts: Counter[ResearchState] = Counter()
         self._listed_at = 0.0
@@ -340,6 +346,18 @@ class ResearchPage(ToolShell):
         self.back_button = self.header.back_button
         self.add_scope(self._scope_row())
         self.research_button = self.summary.check_button
+        self.scope_fingerprint = self.summary.open_button
+        self.on_write(
+            self.scope_fingerprint,
+            words.RESEARCH_ACTION(),
+            lambda: self.fingerprint_requested.emit(self._bare),
+            lambda: self._bare,
+        )
+        self.cancel_count = self.summary.load_more_button
+        self.cancel_count.setText(words.TOOL_RUN_CANCEL())
+        self.cancel_count.setAccessibleName(self.cancel_count.text())
+        self.cancel_count.setToolTip("")
+        self.cancel_count.clicked.connect(self.count_cancelled.emit)
         self.on_write(
             self.research_button,
             words.RESEARCH_ACTION(),
@@ -370,7 +388,13 @@ class ResearchPage(ToolShell):
             ]
         )
         self.chips.chosen.connect(lambda _value: self._show_tracks())
+        self.earlier_heading = QLabel(words.RESEARCH_EARLIER())
+        self.earlier_card = ReviewHandoffCard()
+        self.earlier_card.open_requested.connect(
+            lambda: self.review_requested.emit(self._earlier.paths(ResearchState.READY))
+        )
         self.add_filters(self.card, self.chips)
+        self.add_below(self.earlier_heading, self.earlier_card)
         self.results_panel = self._results(session_factory)
         self.set_body(self.results_panel)
         QWidget.setTabOrder(self.header.help_button, self.tracks_box)
@@ -401,7 +425,7 @@ class ResearchPage(ToolShell):
         layout.addWidget(self.tracks_box)
         self.deep_box = QCheckBox(words.RESEARCH_DEEP_BOX())
         self.deep_box.setObjectName("researchDeepCheckBox")
-        self.deep_box.setToolTip(words.RESEARCH_DEEP_BOX_TIP(max=MAX_TRACKS))
+        self.deep_box.setToolTip(words.RESEARCH_DEEP_BOX_TIP())
         layout.addWidget(self.deep_box)
         return row
 
@@ -504,13 +528,16 @@ class ResearchPage(ToolShell):
         *,
         folder: Path | None = None,
         seconds_each: float | None = None,
+        print_seconds: float | None = None,
         limit: int | None = None,
     ) -> None:
         """The tracks to research (None: still being counted). ``seconds_each`` is what a track
         took before, ``limit`` how many one run takes."""
 
+        self.cancel_count.setVisible(scope is None)
         self._kind, self._folder, self._scope = kind, folder, scope
         self._seconds_each, self._limit = seconds_each, limit
+        self._print_seconds = print_seconds
         without = () if scope is None else scope.without
         self._bare = tuple(path for path in without if path not in self.print_tried)[:limit]
         if kind == CHOSEN:
@@ -518,6 +545,14 @@ class ResearchPage(ToolShell):
         self._show_kind()
         self._show_summary()
         self._show_steps()
+
+    def count_progress(self, done: int) -> None:
+        if self._scope is None:
+            self.summary.headline_label.setText(words.RESEARCH_COUNTING(n=done))
+
+    def count_stopped(self) -> None:
+        self.cancel_count.hide()
+        self.summary.headline_label.setText(words.RESEARCH_COUNT_STOPPED())
 
     def _show_kind(self) -> None:
         box = self.tracks_box
@@ -556,11 +591,40 @@ class ResearchPage(ToolShell):
     def set_pending_tracks(self, paths: tuple[Path, ...]) -> None:
         """These tracks are about to be researched (a long list shows once it is read)."""
 
-        self._finished = None
+        self.begin_run(paths, subset=False)
         shown = paths if len(paths) <= LONG_LIST else ()
         self.set_report(ResearchReport(ResearchTrack(p, ResearchState.WAITING) for p in shown))
 
+    def begin_run(self, paths: tuple[Path, ...], *, subset: bool = True) -> None:
+        """Keep the current run separate when retrying a subset of a previous list."""
+        self.current_song = ""
+        self._run = frozenset(paths) if subset else None
+        # Keep only the previous proposals, not old waiting or progress rows.
+        for previous in (self._earlier, self._report):
+            if previous.count(ResearchState.READY):
+                self._previous.update(
+                    (t.path, t) for t in previous.tracks if t.state == ResearchState.READY
+                )
+        if self._previous:
+            for path in paths:
+                self._previous.pop(path, None)
+        self._earlier = ResearchReport(self._previous.values())
+        self._finished = None
+        self._report = ResearchReport()
+        self._show_report(at_once=True)
+
     def set_report(self, report: ResearchReport) -> None:
+        run = self._run
+        if self._previous:
+            for track in report.tracks:
+                self._previous.pop(track.path, None)
+        if run is not None:
+            older = dict(self._previous)
+            older.update((t.path, t) for t in report.tracks if t.path not in run)
+            self._earlier = ResearchReport(older.values())
+            report = ResearchReport(t for t in report.tracks if t.path in run)
+        elif self._earlier.tracks:
+            self._earlier = ResearchReport(self._previous.values())
         self._report = report
         self._show_report(at_once=True)
         self.refresh_job()
@@ -679,12 +743,24 @@ class ResearchPage(ToolShell):
         """The tracks a button takes. Selected rows are taken as they are; of the whole list,
         the ones it tried before are left out (they would have come first again)."""
 
-        if self.results_table.selectionModel().hasSelection():
+        selected = self.results_table.selectionModel().hasSelection()
+        if selected:
             tried = frozenset()
-        return tuple(t.path for t in self._listed() if t.state in states and t.path not in tried)
+        paths = tuple(t.path for t in self._listed() if t.state in states and t.path not in tried)
+        if (
+            not selected
+            and self._run is not None
+            and states == _DEEP
+            and self.chips.value() in (NEED, "unplaced")
+        ):
+            # A limited deep run still leaves the rest of the same list to try.
+            paths += tuple(
+                t.path for t in self._earlier.tracks if t.state in states and t.path not in tried
+            )
+        return paths
 
     def _unplaced(self) -> tuple[Path, ...]:
-        return self._targets(_DEEP, self.deep_tried)[:MAX_TRACKS]
+        return self._targets(_DEEP, self.deep_tried)
 
     def _without_fingerprint(self) -> tuple[Path, ...]:
         return self._targets((ResearchState.FINGERPRINT,), self.print_tried)[: self._limit]
@@ -702,7 +778,7 @@ class ResearchPage(ToolShell):
         elif self._bare:
             self.fingerprint_requested.emit(self._bare)
         else:
-            self.deep_research_requested.emit(scope.tags_only[:MAX_TRACKS])
+            self.deep_research_requested.emit(scope.tags_only)
 
     def _show_actions(self) -> None:
         """The buttons above the table, for the selected or all the listed tracks."""
@@ -717,7 +793,7 @@ class ResearchPage(ToolShell):
             words.RESEARCH_DEEP,
             (_DEEP, self.deep_tried),
             counts,
-            MAX_TRACKS,
+            None,
             words.RESEARCH_DEEP_TIP(),
         )
         self._show_action(
@@ -744,6 +820,13 @@ class ResearchPage(ToolShell):
     ) -> None:
         states, tried = takes
         there = sum(counts[state] for state in states)
+        if (
+            self._run is not None
+            and states == _DEEP
+            and not self.results_table.selectionModel().hasSelection()
+            and self.chips.value() in (NEED, "unplaced")
+        ):
+            there += self._earlier.count(*states)
         left = len(self._targets(states, tried)) if there and tried else there
         # Every one was tried: the button stays, off, and its tip says how to try one again.
         count = left or there
@@ -801,10 +884,9 @@ class ResearchPage(ToolShell):
 
     def _cancel(self) -> None:
         job = self._job()
-        if job is not None and job.can_cancel() and confirm_job_cancel(self, job):
+        if job is not None and job.can_cancel():
             running = job.active()
-            job.cancel()
-            if not running:
+            if cancel_after_asking(self, job) and not running:
                 self.came_back.emit()  # a paused run is gone at once: nothing waits any more
         self.refresh_job()
 
@@ -864,6 +946,8 @@ class ResearchPage(ToolShell):
         line.progress_bar.setValue(min(done, total) if total else 0)
         so_far = self._report.count(ResearchState.READY)
         parts = [job.line()]
+        if self.current_song and job.active():
+            parts.append(self.current_song)
         held = job.state in {"paused", "stopped"} or not job.active()
         if so_far and not held:
             parts.append(words.HANDOFF_SO_FAR(n=so_far))
@@ -911,13 +995,18 @@ class ResearchPage(ToolShell):
         summary.headline_label.setText(headline)
         summary.note_label.setText(note)
         summary.note_label.setVisible(bool(note))
+        extra = self.scope_fingerprint
+        extra.setVisible(bool(size and self._bare and not paused))
+        extra.setText(words.RESEARCH_PRINT_RUN(n=len(self._bare)))
+        extra.setAccessibleName(extra.text())
+        extra.setToolTip(extra.text())
         button = self.research_button
         if tried:
             text = words.RESEARCH_PRINT_RUN(n=tried)
         elif without:
             text = words.RESEARCH_PRINT_RUN(n=without)
         elif deep:
-            text = words.RESEARCH_DEEP(n=min(deep, MAX_TRACKS))
+            text = words.RESEARCH_DEEP(n=deep)
         else:
             text = words.MATCHES_START_OVER() if paused else words.RESEARCH_START(n=size)
         button.setText(text)
@@ -940,6 +1029,11 @@ class ResearchPage(ToolShell):
         if scope is None:
             return words.RESEARCH_READING(), ""
         title, note = self._scope_open(scope)
+        if self._bare and self._print_seconds:
+            estimate = words.RESEARCH_PRINT_TIME(
+                time=time_text(len(self._bare) * self._print_seconds)
+            )
+            note = " ".join(part for part in (note, estimate) if part)
         # Files somebody deleted are only named: they leave nothing to research.
         gone = words.TAGS_GONE(n=scope.deleted) if scope.deleted else ""
         return title, " ".join(part for part in (note, gone) if part)
@@ -973,6 +1067,17 @@ class ResearchPage(ToolShell):
 
     def _show_card(self) -> None:
         report, finished = self._report, self._finished
+        earlier = self._earlier
+        show_earlier = bool(earlier.tracks) and not self._active()
+        self.earlier_heading.setVisible(show_earlier)
+        self.earlier_card.setVisible(show_earlier)
+        if show_earlier:
+            count = earlier.count(ResearchState.READY)
+            self.earlier_card.show_result(
+                words.HANDOFF_WAIT(n=count) if count else words.MATCHES_NO_NEW(),
+                words.RESEARCH_FACT_TRACKS(n=len(earlier.tracks)),
+                waiting=count,
+            )
         has = self._has_results()
         self.card.setVisible(has and not self._active())
         if not has:
@@ -985,9 +1090,9 @@ class ResearchPage(ToolShell):
                 if finished.seconds < 60
                 else time_text(finished.seconds)
             )
-            silent = report.count(*_UNANSWERED)
-            nothing = silent + report.count(*LEFT_OUT)
-            researched = not silent and finished.tracks <= len(report.tracks) - nothing
+            # A retry keeps earlier proposals in the list. Their number says nothing about
+            # whether the tracks just retried got an answer.
+            researched = not self._left_open() and finished.tracks == len(report.tracks)
             went = words.RESEARCH_DONE if researched else words.RESEARCH_THROUGH
             done = went(n=finished.tracks)
             note = [f"{done} {words.RESEARCH_TOOK(time=took)}", ago(finished.at)]
@@ -1053,6 +1158,10 @@ class ResearchPage(ToolShell):
         )
         facts = {}
         tracks = len(self._report.tracks) or (0 if self._scope is None else self._scope.total)
+        if (job := self._job()) is not None and job.unit == "tracks":
+            tracks = job.progress.total or tracks
+        elif self._finished is not None and not self._left_open():
+            tracks = self._finished.tracks
         if tracks:
             facts[PAGE_SCOPE] = words.RESEARCH_FACT_TRACKS(n=tracks)
         if checking:
@@ -1076,7 +1185,6 @@ class ResearchPage(ToolShell):
 __all__ = [
     "CHOSEN",
     "FOLDER",
-    "MAX_TRACKS",
     "NEED",
     "NEW",
     "SELECTED",

@@ -14,11 +14,15 @@ _MAX_FILTER_TEXT_LENGTH = 200
 # (audio/mpeg_duration); a row of another format read at 3 is current (nothing changed for it).
 # 0.8.61: 5 reads a WAV's RIFF INFO list for the fields its ID3 chunk lacks (audio/wav_media);
 # a WAV row read before it is read again, every other format's row read at 3 or 4 is current.
-CURRENT_METADATA_INSPECTION_VERSION = 5
+# 0.9.10: 6 reads a mono AAC song in an MP4 file as mono (audio/mp4_reader.mp4_channels). Only
+# the next scan asks for that (``channel_count_current``): the tags of such a row are current.
+CURRENT_METADATA_INSPECTION_VERSION = 6
+_RIFF_INFO_INSPECTION_VERSION = 5
 _MPEG_DURATION_INSPECTION_VERSION = 4
 _PREVIOUS_METADATA_INSPECTION_VERSION = 3
 _MPEG_SUFFIXES = frozenset({".mp3", ".mp2"})
 _RIFF_INFO_SUFFIXES = frozenset({".wav", ".wave"})
+_MP4_SUFFIXES = frozenset({".m4a", ".m4b", ".m4p", ".m4r", ".mp4"})
 
 
 def metadata_inspection_current(version: int | None, path: str | Path) -> bool:
@@ -30,7 +34,7 @@ def metadata_inspection_current(version: int | None, path: str | Path) -> bool:
     again, every other format's version-3 or version-4 row stays current.
     """
 
-    if version == CURRENT_METADATA_INSPECTION_VERSION:
+    if version in (CURRENT_METADATA_INSPECTION_VERSION, _RIFF_INFO_INSPECTION_VERSION):
         return True
     suffix = Path(path).suffix.casefold()
     if suffix in _RIFF_INFO_SUFFIXES:
@@ -38,6 +42,20 @@ def metadata_inspection_current(version: int | None, path: str | Path) -> bool:
     if version == _MPEG_DURATION_INSPECTION_VERSION:
         return True
     return version == _PREVIOUS_METADATA_INSPECTION_VERSION and suffix not in _MPEG_SUFFIXES
+
+
+def channel_count_current(version: int | None, path: str | Path, channels: int | None) -> bool:
+    """Whether a row read at inspection ``version`` says the right number of channels (0.9.10).
+
+    A mono song in an MP4 file was read as two channels before version 6, so Duplicates did not
+    find its MP3. The next scan reads such a file once more; no other row needs it.
+    """
+
+    return (
+        channels != 2
+        or version == CURRENT_METADATA_INSPECTION_VERSION
+        or Path(path).suffix.casefold() not in _MP4_SUFFIXES
+    )
 
 
 type PipelineFilter = Literal[

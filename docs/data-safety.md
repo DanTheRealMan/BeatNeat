@@ -210,8 +210,8 @@ The largest records of the database are stored compressed, losslessly, and each 
 A media file (MP3, M4A, FLAC, Ogg Vorbis, APE, MP2 or WMA) changes only through the transaction
 services:
 
-- a confirmed Apply of one approved proposal, or a confirmed Bulk Apply of a bounded set of 2-256
-  separately approved proposals;
+- a confirmed Apply of one approved proposal, or one confirmed set of separately approved
+  proposals written in transactions of up to 256 files;
 - the opt-in Full Auto workflow (`full_auto_processing_enabled`, off by default), which applies only
   evidence-tier-approved changes;
 - a confirmed or Full Auto truncated-final-frame repair;
@@ -267,7 +267,7 @@ quarantined folder images. **Settings > Backups and recovery > Backups and Undo 
 send local files to the Windows Recycle Bin. Mapped drives and UNC shares always use managed
 recovery. Permanent deletion is never a fallback.
 
-Choose a recovery folder outside your Library before the first managed removal. Setup can offer a
+Choose a recovery folder outside your library before the first managed removal. Setup can offer a
 folder at the root of the affected library volume and show its free space and the capacity rule.
 The app saves that location only after you choose it. Recovery capacity is checked for the files
 and verified backups in the plan. Existing retention and backup cleanup rules still apply.
@@ -282,10 +282,11 @@ program changes the name during that call, Windows could take a different file. 
 cannot confirm removal, check the named file in both the folder and the Recycle Bin before
 trying again.
 
-A confirmed duplicate-member removal in the Duplicates workspace's fingerprint look-alikes view
-(Duplicates › More) revalidates the current
-regular-file size, nanosecond mtime, algorithm-2 fingerprint-group membership and the presence of
-another group member before the move. A managed removal records the verified copy's path and
+Fingerprint look-alikes (Tools, or Duplicates › More) marks no copy by itself, and one copy of a
+group always stays. **Remove** plans from the copies the page showed: a group that changed since is
+left out as a whole, with the reason. After the confirmation, each removal revalidates the current
+regular-file size, nanosecond mtime and algorithm-2 fingerprint-group membership, and that the copy
+that stays for it (`kept_path`) is still in the group, before the move. A managed removal records the verified copy's path and
 SHA-256 before retiring the exact source file. A restart can finish an interrupted receipt when
 the original path is vacant and the recovery copy still matches. The app updates only the removed
 file's inventory record.
@@ -300,6 +301,79 @@ the settings). The removal goes through `library.delete` (Recycle Bin or verifie
 never permanent); its Plex rating, plays, collections and labels are carried to the copy first and
 journaled (`duplicate_user_data_events`), a carry that fails under `carry_or_refuse` keeps the file,
 and `library.recovery.restore` brings the file back and undoes the carry.
+
+**The Undo of a restore** (`library.recovery.restore.undo.preview` / `.execute`) sends restored
+songs back to managed recovery through the same Library removal: durable intent, verified copy,
+then the move. It proves from the journals which songs and carries the restore changed, and
+compares every restored file whole (size and SHA-256) with the copy that was restored. It refuses
+a song when:
+
+- it changed, or was removed or restored again since;
+- its kept copy is missing or the same file on disk, so the song could be the only copy;
+- the kept copy isn't proven to be the recording the removal kept;
+- its playlist lines, ratings, tags or Plex data can't be given back exactly;
+- Plex holds a rating, plays or tags of the song that are newer than the restore and can't go to
+  the kept copy.
+
+**The kept copy is read, not assumed.** Its name, size and date prove nothing. One of these must
+hold:
+
+1. The whole file is one the journals know, or came from it only through BeatNeat's own writes.
+2. Its audio (without tags) is the audio the removal recorded, or the audio of the song itself.
+3. The removal recorded no audio, and both files are the same recording from start to end:
+   - every part of about five seconds of their acoustic fingerprints matches;
+   - their lengths and channels agree, and their titles name the same version (such as Live, Clean
+     or a remix);
+   - the kept copy isn't damaged.
+
+If the removal recorded an audio identity and the file has another one, no fingerprint overrules
+it. An APEv2 or Lyrics3 tag that another program put behind an MP3's audio isn't audio and doesn't
+count. The reason says *another recording* only when the fingerprints show one. Otherwise it says
+that the copy can't be proven.
+
+**When a step fails**, the files and the journal decide what happens next:
+
+- Every song that shares the ratings or tags is at its path: the kept copy gives back what it got.
+  Songs that share them leave together: one that already left is restored first.
+- A song left, but its record isn't finished: the kept copy keeps everything, the Undo stops, and
+  the next start finishes the move.
+- A song can't be put back: the kept copy keeps everything, and the result names the song.
+
+**A playlist that another program saved in the meantime** never blocks the next start, after any
+interrupted removal or restore of a song:
+
+- BeatNeat proves the song's file and the recovery copy, then finishes the record.
+- The playlist stays as the other program saved it. The other playlists of the change are finished.
+- The record names the playlist (`playlists_left`), and so does the Undo's review.
+- Restoring such a removal leaves that playlist alone. The others get their lines back.
+
+**Undo checks each playlist before changing it.**
+
+- After a switch to a kept copy, Undo changes a playlist only if it is exactly as BeatNeat
+  left it or BeatNeat can account for every later change. Otherwise the whole file stays as it
+  is. Open the named playlist in your playlist editor to choose which copy to play.
+- When Undo moves a file back, every entry for the path that goes away follows the file.
+- A line taken out of a playlist goes between the same two songs again. When they are apart, it goes
+  beside the nearest one, and the result asks you to check its place.
+- When another program saved the playlist since, the result says so. That version goes to the recovery
+  folder before the Undo changes the playlist, and Activity lists it with its own Undo. If it can't
+  be kept there, the playlist stays as it is.
+- A playlist without any such line or neighbor stays as it is and is named. So does one that was
+  renamed or deleted. The song and the other playlists go back.
+
+**A song that another program saves while BeatNeat converts or levels it** stays as that program
+saved it. The conversion of that song ends without it, its hidden files go, and the rest of the run
+goes on. Only what no start can settle, such as a file that can't be read, is listed as interrupted,
+with where its files are and what you can do.
+
+Anything else that can't be proven stays open, for example a changed recovery copy. The result and
+the next review then say where the song's recovery copy is.
+
+So a rating, a play or a tag is never taken from the only copy that can still hold it. After a
+power cut, each song is either in the Library or in recovery, and its journal says which. A new
+preview continues with the songs left and never gives a rating or play twice. If the power went
+while Plex was taking a rating or plays, BeatNeat can't tell which of them arrived, and the song
+stays.
 
 ### Plex changes
 
@@ -464,12 +538,13 @@ BeatNeat looks at the name once more after it has read the file, right before it
 replaces anything. If another program has saved there by then, its file stays. The message says so,
 and says where the version from before is.
 
-With **Full file backup**, the backup folder has the version from before a tag or cover change.
-With **Database history only**, BeatNeat keeps no copy after such a change. There is one exception:
-right before it removes the copy, it looks once whether the song it wrote is still there. If
-another program has saved over it by then, the original stays, and the result says where.
-When that save comes even before BeatNeat has updated the Library, the original stays too, but
-the message only says that the file changed. Look in your backup folder.
+**Full file backup** keeps the original in the recovery folder. With **Database history**, Apply
+can release a temporary copy only after proving it can restore the original from saved tags
+and unchanged audio. Apply keeps copies for approved covers and files it cannot rebuild.
+
+Before releasing a copy, BeatNeat checks the file it wrote. If another program saved over it,
+the original stays. If the save came before the Library update, the message may only say the
+file changed. Look in the recovery folder.
 
 If a tag or cover change has to wait for a file, BeatNeat checks both the song and the prepared
 copy again before replacing anything. When a song moves or a folder picture goes to managed
@@ -629,7 +704,15 @@ is not modified.
 - A file whose manifest refuses its path (an unsafe kept name, or a path too long to keep that no
   planner renamed) is left out on its own (`unsafe_path`); the batch is written without it, so
   such a `ValueError` never stops a whole run (a genre repair, for example).
-- Bulk Apply writes 2-256 approved files. If it stops during a write, completed files stay written
+- With database history, Review can release a temporary copy at any selection size
+  for a song without a cover change after recording the
+  old tag bytes and proving that they reproduce the original with the unchanged song bytes.
+  Undo checks the current file and recreates the exact backup in a free slot. The journal
+  supplies both hashes, sizes and paths. A change history cannot authorize a write.
+  An original stays if reconstruction cannot be proved. A song getting an approved cover
+  keeps both its original and the tagged copy made before embedding the picture. Undo
+  checks both transactions. Raising a limit for one confirmed run never removes older backups.
+- Bulk Apply writes up to 256 approved files per transaction. Completed files stay written
   when their individual changes can be undone. A batch that needs a shared Undo puts its writes
   back. A selection whose path cannot be kept is left out of the plan (`refused`).
 - Before the confirmation, Review leaves out a file whose exact change no longer matches its
@@ -942,7 +1025,7 @@ flowchart LR
   J["Journal<br/>Every step recorded; Activity lists the change"]
   S{"Keep the backup?<br/>Settings > Backups and recovery"}
   F["Backup kept<br/>Full file backup (default) or required by the write"]
-  H["Backup released<br/>Ordinary write with Database history only. Activity keeps the record."]
+  H["Backup released<br/>Database history only. Activity keeps the record, and an Apply its old tags for Undo."]
   U["Undo in Activity<br/>Checks the file is still the one written"]
   R["Restored<br/>A verified, journaled write; marked Undone"]
   C["Interrupted by a crash<br/>Completed at the next start only if its bytes prove it; else Recovery attention"]
@@ -969,7 +1052,8 @@ flowchart LR
   and inventory update both succeed. If another program
   [has saved over the song](#when-another-program-saves-the-file) by then, the original stays.
   Activity keeps the record and its hashes. **Tag history**
-  can also keep a limited record of old values. File Undo needs the retained backup.
+  can also keep a limited record of old values. Apply can undo a write from verified tag history.
+  Other writes need a retained backup for file Undo.
 - Neither value skips the backup, and both count it against the recovery limit, because the
   temporary copy needs the room during the write. A confirmed plan can already require a kept
   backup. Changing this setting never deletes a backup already kept or brings back one already
@@ -1050,6 +1134,14 @@ It never deletes recovery evidence to make room.
   still checks the folder itself, and a batch reported `capacity_not_attempted` wrote nothing. The
   duplicates batches' previews do not reserve capacity they never use.
 
+### Raising a limit for one run
+
+When a plan needs more than your saved limit, check the number of backups and their size.
+Choosing **Raise limits for this run and apply** leaves your settings and older backups alone.
+This applies to large Review selections, Write a cover, conversion, leveling, BPM and key,
+Genres, batch tag edits, tag repairs, Repair files and whole-library Rename. The recovery
+folder must still have enough free space. Review also offers a new check with database history.
+
 ### The proposed recovery limit
 
 - The limit proposed from the recovery volume never permits growth into the low-disk reserve or into
@@ -1104,7 +1196,7 @@ never published a byte. Recovery closes such an Apply only from exact evidence:
   not larger than the source or not a complete verified result (its audio payload is not the
   source's, or the managed values do not read back).
   - Such a copy is moved, not deleted: copied into
-    `<backup folder>/interrupted-stage/<operation id>/` (named without its leading dot), verified by
+    `<recovery folder>/interrupted-stage/<operation id>/` (named without its leading dot), verified by
     size and SHA-256, described by a `receipt.json` naming the operation, the manifest and the
     source, and only then removed from the library folder through its opened handle after the
     handle's bytes are verified again.

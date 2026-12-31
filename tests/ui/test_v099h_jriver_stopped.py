@@ -170,6 +170,8 @@ def test_continue_goes_on_with_what_was_confirmed(qtbot: Any, runs: _Runs, pause
         {"status": "completed", "result": {"status": "completed", "counts": {"repaired": 2}}}
     ]
     qtbot.waitUntil(lambda: _message(page) == "Repaired 2 playlists.")
+    idle(qtbot, page)  # the page checks the playlists again; Undo waits for that
+    assert _message(page) == "Repaired 2 playlists."
     assert not _panel(page).isVisibleTo(page) and page.undo_button.isEnabled()
 
 

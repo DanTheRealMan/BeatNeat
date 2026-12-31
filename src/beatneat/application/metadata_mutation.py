@@ -64,6 +64,7 @@ from beatneat.application.path_readiness import (
     path_violation_message,
     settings_max_path,
 )
+from beatneat.application.playlist_turns import playlist_turn
 from beatneat.application.removal_settling import (
     DELETE_PENDING,
     SOURCE_REMOVAL_KEY,
@@ -100,6 +101,7 @@ if TYPE_CHECKING:
     from beatneat.application.folder_rest_plan import FolderRest, StayingFiles
     from beatneat.application.media_server_settings import NavidromeConnection
     from beatneat.application.playlist_file_updates import PlaylistEdit, PlaylistProblem
+    from beatneat.application.playlists_left import PlaylistLeft
     from beatneat.domain.playlist_files import PlaylistEntryChange
 
 # 0.9.9: the lines a run's other transactions have in a playlist (``shared_playlist_lines``).
@@ -211,6 +213,8 @@ class CollisionSafeMutationManifest:
     # 0.8.64: the playlist review's plain notes (no confirmation), such as Kodi's.
     playlist_notes: tuple[PlaylistProblem, ...] = ()
     review_date_reapproval: bool = False
+    # 0.9.10: why the approved artist is approved again first (your own pick is another one).
+    artist_reapproval: str | None = None
     # 0.8.67: where the file moves once Navidrome has read its new tags (``tags_before_move``).
     moves_after_navidrome: Path | None = None
     # 0.9.2: its new folder holds a year that not all songs of the album carry.
@@ -507,6 +511,8 @@ class MetadataUndoReceipt:
     operation_id: str
     parent_receipt: MetadataMutationReceipt
     filesystem_committed_at: datetime
+    # 0.9.10: the playlists that something else changed since. They stay as they are.
+    playlists_left: tuple[PlaylistLeft, ...] = field(default=(), metadata={"serialize": False})
 
 
 # The decisions whose Apply is being written in this process. Writing is held by one process,
@@ -566,6 +572,7 @@ class MetadataMutationExecutor:
         operation_id = operation_id or (uuid4().hex if manifest.folder_rest else None)
         with (
             _writing_decision(manifest.decision_id),
+            playlist_turn(manifest.playlist_edits, error=MetadataMutationError),
             FolderRestService(self._event_store.session_factory).along_with(
                 operation_id or "",
                 manifest.folder_rest,
@@ -1298,7 +1305,7 @@ class MetadataMutationExecutor:
                 f'Nothing was undone. "{receipt.target_path.name}" already has an Undo.'
             )
         if cover is None:
-            _require_undo_target(receipt)
+            require_undo_target(receipt)
         elif (
             cover.source_path != receipt.target_path
             or cover.before.size_bytes != receipt.after.size_bytes
@@ -1308,7 +1315,7 @@ class MetadataMutationExecutor:
                 f'Nothing was undone. The cover backup for "{receipt.target_path.name}" '
                 "does not match the file after Apply."
             )
-        _require_undo_backup(receipt)
+        require_undo_backup(receipt)
         self._require_restore_paths(
             receipt, {}, shared_lines=self._event_store.shared_playlist_lines
         )
@@ -1333,8 +1340,11 @@ class MetadataMutationExecutor:
             self._require_single_undo(receipt)
         from beatneat.application.folder_rest import FolderRestService
 
-        with FolderRestService(self._event_store.session_factory).back_with(
-            receipt.operation_id, receipt.manifest.folder_rest
+        with (
+            playlist_turn(receipt.manifest.playlist_edits, error=MetadataMutationError),
+            FolderRestService(self._event_store.session_factory).back_with(
+                receipt.operation_id, receipt.manifest.folder_rest
+            ),
         ):
             return self._undo_with_lyrics(receipt, operation_id=operation_id)
 
@@ -1387,11 +1397,12 @@ class MetadataMutationExecutor:
     @staticmethod
     def require_undo_layout(
         receipt: MetadataMutationReceipt, *, shared_lines: SharedLines | None = None
-    ) -> None:
+    ) -> tuple[PlaylistLeft, ...]:
         """Check the current files, destinations and backups without recording intent.
         ``shared_lines`` (0.9.9): the journal's lines of a run's other transactions in a playlist
-        this one shares with them (``FileTransactionEventStore.shared_playlist_lines``)."""
-        MetadataMutationExecutor.check_undo_preview(receipt, {}, shared_lines=shared_lines)
+        this one shares with them (``FileTransactionEventStore.shared_playlist_lines``).
+        Returns the playlists that would stay as they are (0.9.10)."""
+        return MetadataMutationExecutor.check_undo_preview(receipt, {}, shared_lines=shared_lines)
 
     @staticmethod
     def check_undo_preview(
@@ -1399,11 +1410,13 @@ class MetadataMutationExecutor:
         restored: Mapping[Path, tuple[int, str] | None],
         *,
         shared_lines: SharedLines | None = None,
-    ) -> None:
+        from_history: bool = False,
+    ) -> tuple[PlaylistLeft, ...]:
         """Compare a row's older songs to the bytes its newer offered Undos will restore.
 
-        A missing key means read the actual file. None means a newer Undo vacates
-        this path. Execution checks the files again using the durable receipt
+        ``from_history``: the backup was released, and the Undo makes it again from the saved
+        tags, which it proves then. A missing key means read the actual file. None means a newer
+        Undo vacates this path. Execution checks the files again using the durable receipt
         and the restore paths, including all playlist files.
         """
         target = receipt.target_path
@@ -1419,9 +1432,11 @@ class MetadataMutationExecutor:
         if not matches:
             raise ChangedUndoTarget("The song was changed after Review wrote it.")
         backup = platform_paths.managed_path(receipt.backup_path)
-        if not backup.is_file() or not _same_content(_identity(backup), receipt.before):
+        if not from_history and (
+            not backup.is_file() or not _same_content(_identity(backup), receipt.before)
+        ):
             raise MetadataMutationError("The backup of this song has changed.")
-        MetadataMutationExecutor._require_restore_paths(
+        return MetadataMutationExecutor._require_restore_paths(
             receipt, restored, shared_lines=shared_lines
         )
 
@@ -1431,18 +1446,21 @@ class MetadataMutationExecutor:
         restored: Mapping[Path, tuple[int, str] | None],
         *,
         shared_lines: SharedLines | None = None,
-    ) -> None:
+    ) -> tuple[PlaylistLeft, ...]:
+        """0.9.10: a playlist that something else changed since stops no Undo. It is returned."""
+
         from beatneat.application.apply_companions import (
             require_companion_layout,
             require_planned_companions,
         )
         from beatneat.application.companion_files import CompanionFileError
         from beatneat.application.playlist_file_transactions import (
+            manifest_songs,
             playlist_backup,
             require_playlist_backup,
-            require_written_playlist,
-            undo_shared_playlist,
+            undo_leaves_playlist,
         )
+        from beatneat.application.playlists_left import PlaylistLeft, worth_naming
 
         source, target = receipt.source_path, receipt.target_path
         if source != target and (
@@ -1459,25 +1477,29 @@ class MetadataMutationExecutor:
                 receipt.manifest, at_target=True, allow_restored_predecessors=True
             )
         backups = platform_paths.managed_path(receipt.backup_path).parent
+        left: list[PlaylistLeft] = []
         try:
             for edit in receipt.manifest.playlist_edits:
                 backup = playlist_backup(backups, edit)
-                if edit.path in restored:
-                    if restored[edit.path] != (edit.updated_size, edit.updated_sha256):
-                        raise CompanionFileError("An updated playlist has changed.")
-                elif edit.shared:
+                if edit.path not in restored:
                     # 0.9.9: or only its own lines can be put back.
                     others = (
                         tuple
                         if shared_lines is None
                         else partial(shared_lines, receipt.operation_id, edit)
                     )
-                    undo_shared_playlist(edit, backup, others)
+                    stays = undo_leaves_playlist(
+                        edit, backup, others, manifest_songs(receipt.manifest)
+                    )
+                    if stays is not None:
+                        left.append(stays)
+                elif restored[edit.path] == (edit.updated_size, edit.updated_sha256):
+                    require_playlist_backup(edit, backup)
                 else:
-                    require_written_playlist(edit)
-                require_playlist_backup(edit, backup)
+                    left.append(PlaylistLeft(edit.path, "playlist_changed"))
         except CompanionFileError as exc:
             raise MetadataMutationError(str(exc)) from exc
+        return worth_naming(left)
 
     def _undo(
         self,
@@ -1494,15 +1516,17 @@ class MetadataMutationExecutor:
         from beatneat.application.filename_rename import CompletedMove
         from beatneat.application.playlist_file_transactions import (
             PLAYLIST_SWAP_EVIDENCE,
-            PlaylistSwap,
+            PlaylistSwaps,
+            confirm_undo_playlists,
             discard_prepared_playlist_swaps,
+            leave_changed_playlists,
             playlist_swaps_document,
             prepare_review_playlist_swaps,
-            publish_playlist_swap,
-            require_playlist_publication,
+            publish_undo_playlists,
             settle_review_playlist_swaps,
         )
         from beatneat.application.playlist_file_updates import require_playlist_roots
+        from beatneat.application.playlists_left import PLAYLISTS_LEFT
 
         require_playlist_roots(
             receipt.manifest.playlist_edits,
@@ -1560,7 +1584,8 @@ class MetadataMutationExecutor:
         payload: dict[str, object] = intent_payload
         terminal = False
         companions_moved: list[CompletedMove] = []
-        playlist_swaps: tuple[PlaylistSwap, ...] = ()
+        playlist_swaps = PlaylistSwaps()
+        settled = playlist_swaps
         playlists_started = False
         # 0.8.65: the step that is running, for the failure detail the journal records.
         step = "create_safety_copy"
@@ -1614,7 +1639,7 @@ class MetadataMutationExecutor:
                 after=receipt.before,
             )
             payload["undo_safety"] = str(recorded_safety)
-            if playlist_swaps:
+            if receipt.manifest.playlist_edits:
                 payload["before"] = intent_payload["before"]
                 payload["after"] = {
                     **_identity_payload(receipt.before),
@@ -1709,13 +1734,13 @@ class MetadataMutationExecutor:
                     parent_operation_id=receipt.operation_id,
                 )
                 step = "remove_written_copy"
+                settled = playlist_swaps
                 if playlist_swaps:
                     require_playlist_roots(
                         receipt.manifest.playlist_edits, self._event_store.session_factory
                     )
                     playlists_started = True
-                    for swap in playlist_swaps:
-                        publish_playlist_swap(swap, operation_id)
+                    settled = publish_undo_playlists(playlist_swaps, operation_id)
                 if receipt.manifest.companions:
                     move_apply_companions(
                         receipt.manifest,
@@ -1728,9 +1753,10 @@ class MetadataMutationExecutor:
                     require_companion_layout(
                         receipt.manifest, at_target=False, allow_restored_predecessors=True
                     )
-                for swap in playlist_swaps:
-                    require_playlist_publication(swap)
+                settled = confirm_undo_playlists(settled)
             step = "record_completion"
+            if settled.named:
+                payload = {**payload, PLAYLISTS_LEFT: [each.record() for each in settled.named]}
             self._record(
                 operation_id,
                 "file_undo",
@@ -1744,6 +1770,7 @@ class MetadataMutationExecutor:
                 operation_id=operation_id,
                 parent_receipt=receipt,
                 filesystem_committed_at=datetime.now(UTC),
+                playlists_left=settled.named,
             )
         except Exception as exc:
             if refused:
@@ -1804,7 +1831,7 @@ class MetadataMutationExecutor:
                 companions_moved, operation_id=operation_id, failure=exc
             )
             playlists_restored = not playlists_started or settle_review_playlist_swaps(
-                playlist_swaps, operation_id, commit=False
+                leave_changed_playlists(playlist_swaps, commit=False), operation_id, commit=False
             )
             rollback_notes: list[str] = []
             if (
@@ -1934,6 +1961,12 @@ class MetadataMutationExecutor:
                 if can_restore_moved_apply(
                     self._event_store.session_factory, event.operation_id, [receipt]
                 ):
+                    return receipt
+            if exc.kind == "undo_backup_unavailable":
+                from beatneat.application.review_tag_history import can_go_back
+
+                receipt = receipt_from_event(event, verify_current_files=False)
+                if can_go_back(self._event_store.session_factory, [receipt]):
                     return receipt
             if exc.kind in {"undo_target_unavailable", "undo_backup_unavailable"}:
                 return None
@@ -2200,12 +2233,12 @@ def receipt_from_event(
         # SMB servers and Windows filters may normalize timestamps after an
         # atomic publish. Exact bytes, not mtime metadata, are the transaction
         # and Undo safety boundary.
-        _require_undo_target(receipt)
-        _require_undo_backup(receipt)
+        require_undo_target(receipt)
+        require_undo_backup(receipt)
     return receipt
 
 
-def _require_undo_target(receipt: MetadataMutationReceipt) -> None:
+def require_undo_target(receipt: MetadataMutationReceipt) -> None:
     target_exists = receipt.target_path.is_file()
     if not target_exists or not _same_content(_identity(receipt.target_path), receipt.after):
         reason = "it changed since Apply" if target_exists else "the file is gone"
@@ -2215,7 +2248,7 @@ def _require_undo_target(receipt: MetadataMutationReceipt) -> None:
         )
 
 
-def _require_undo_backup(receipt: MetadataMutationReceipt) -> None:
+def require_undo_backup(receipt: MetadataMutationReceipt) -> None:
     backup = platform_paths.managed_path(receipt.backup_path)
     backup_exists = backup.is_file()
     if not backup_exists or not _same_content(_identity(backup), receipt.before):

@@ -38,6 +38,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+from beatneat.ui import messages_review
+from beatneat.ui import messages_tools_plex as plex_words
+
 if TYPE_CHECKING:
     from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
@@ -208,6 +211,7 @@ def build_summary(spec: WriteConfirmationSpec, *, plex_after_write: bool = False
     playlist_names: dict[str, str] = {}
     playlist_files: set[str] = set()
     cover_files: set[str] = set()
+    first_covers: set[str] = set()
     removal_files: set[str] = set()
     recycle = False
     details: list[ChangeDetail] = []
@@ -235,6 +239,8 @@ def build_summary(spec: WriteConfirmationSpec, *, plex_after_write: bool = False
                 playlist_files.add(file)
         elif kind == "covers" and file:
             cover_files.add(file)
+            if row.before is None:
+                first_covers.add(file)
         elif kind == "removals" and file:
             removal_files.add(file)
             recycle = recycle or "recycle bin" in f"{row.after} {row.tooltip}".casefold()
@@ -294,7 +300,8 @@ def build_summary(spec: WriteConfirmationSpec, *, plex_after_write: bool = False
     care = _care(
         playlist_files=len(playlist_files),
         playlist_names=_playlist_words(playlist_names),
-        covers=len(cover_files),
+        covers=len(cover_files - first_covers),
+        added=len(first_covers),
         removals=len(removal_files),
         recycle=recycle,
         plex=file_count if plex_after_write and spec.kind == "write" else 0,
@@ -366,6 +373,7 @@ def _care(
     playlist_files: int,
     playlist_names: tuple[str, ...],
     covers: int,
+    added: int,
     removals: int,
     recycle: bool,
     plex: int,
@@ -389,7 +397,7 @@ def _care(
             CareLine(
                 "plex",
                 f"Plex is asked to update {_plural(plex, 'item')} after writing",
-                "In the background; the write does not wait for Plex.",
+                plex_words.PLEX_APPLY_LOCKS(),
             )
         )
     if removals:
@@ -402,6 +410,10 @@ def _care(
                 if recycle
                 else "Each is kept in recovery first, and Activity can restore it.",
             )
+        )
+    if added:
+        lines.append(
+            CareLine("covers", messages_review.COVER_ADDED(n=added), messages_review.COVER_EMPTY())
         )
     if covers:
         lines.append(

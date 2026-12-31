@@ -9,17 +9,23 @@ the Review queue made six of them in a row. In the desktop application only
 * the start-up's objects are frozen (``gc.freeze``): later collections never walk them;
 * a worker building a large result, such as the Review queue, pauses automatic full collections
   during the build (:func:`full_collections_paused`). Young collections still free short-lived
-  reference cycles. The worker collects the young generations once more before leaving the
-  protected scope (:func:`long_lived_build`).
+  reference cycles. The worker asks for another young collection when it finishes
+  (:func:`long_lived_build`).
 
-The application defers automatic full collections for the lifetime of its event loop. It
-collects the oldest generation after a quiet interval, when no long-lived build is active.
-Objects allocated after start-up stay eligible for collection, including obsolete reference
-cycles. Young generations still have their ordinary automatic thresholds.
+From its start to its end the application collects from one place only, a timer of the event loop
+(:func:`collections_in_the_event_loop`, :class:`_IdleCollection`). The oldest generation is
+collected after a quiet interval, when no long-lived build is active. Objects allocated after
+start-up stay eligible for collection, including obsolete reference cycles.
+
+0.9.10: the young generations wait for that timer too. An automatic collection starts wherever
+Python code runs: in an event filter while Qt delivers an event, or on a worker thread. If it
+found a window or table there that nobody held any more, it deleted the widget in the middle of its
+own event, or off the GUI thread, and the program ended. In the timer's own event no other widget
+has its turn.
 ``gc.get_freeze_count`` is never asked: it walks every frozen object while holding the GIL
-(3.5-7 s stalls when it was). Tests and embedders build windows over and over and are never
-tuned. The GIL's hand-over itself is ``launch_app``'s (a 1 ms switch interval with a 1 ms timer
-resolution).
+(3.5-7 s stalls when it was). Desktop windows opened directly share a temporary collector
+without freezing anything. The GIL's hand-over itself is ``launch_app``'s (a 1 ms switch
+interval with a 1 ms timer resolution).
 """
 
 from __future__ import annotations
@@ -31,12 +37,19 @@ from contextlib import ExitStack, contextmanager, suppress
 from time import monotonic
 from typing import Final, cast
 
-from PySide6.QtCore import QAbstractEventDispatcher, QCoreApplication, QEvent, QObject, QTimer
+from PySide6.QtCore import (
+    QAbstractEventDispatcher,
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QThread,
+    QTimer,
+)
+from PySide6.QtWidgets import QApplication
 
 from beatneat.application import gui_yield, interpreter_lock
 
-# Whether this process is the desktop application (``freeze_start_up_objects`` was called): the
-# collector is tuned only there, never in tests or embedders that build windows over and over.
+# Whether the desktop launcher has enabled collection scheduling.
 _TUNED = [False]
 
 
@@ -65,7 +78,7 @@ _LAST_BUILD_END = 0.0
 
 
 @contextmanager
-def full_collections_paused() -> Iterator[None]:
+def full_collections_paused(*, large_selection: bool = False) -> Iterator[None]:
     """No automatic full collection while a worker builds a large set of long-lived objects;
     young collections still run and free short-lived reference cycles as usual.
 
@@ -75,7 +88,7 @@ def full_collections_paused() -> Iterator[None]:
 
     global _LAST_BUILD_END
 
-    if not _TUNED[0]:
+    if not _TUNED[0] and not _COLLECTOR and not large_selection:
         yield
         return
     with _PAUSE_LOCK:
@@ -107,12 +120,26 @@ def long_lived_build() -> Iterator[None]:
         try:
             yield
         finally:
-            if _TUNED[0]:
+            if _COLLECTOR:
+                _COLLECTOR[-1].collect_young_soon()
+            elif _TUNED[0]:
                 gc.collect(1)
 
 
 _IDLE_SECONDS: Final = 5.0
 _MIN_FULL_COLLECTION_INTERVAL: Final = 30.0
+# How often the timer looks (ms), and how many new objects make a young collection worth it.
+_LOOK_EVERY: Final = 200
+_YOUNG_OBJECTS: Final = 5_000
+# During a large read, ten timer turns can leave hundreds of thousands of surviving
+# rows for one middle collection. Include them on the third busy turn at the latest.
+_BUILD_YOUNG_COLLECTIONS: Final = 2
+# The event loop has not turned for so many new objects that memory matters more: Python collects by
+# itself again, wherever it is.
+_WITHOUT_A_TURN: Final = 3_000_000
+# No quiet interval came for this long (s) and this many middle collections: collect everything now.
+_OVERDUE_SECONDS: Final = 300.0
+_OVERDUE_COLLECTIONS: Final = 100
 _ACTIVITY_EVENTS: Final = frozenset(
     {
         QEvent.Type.ActivationChange,
@@ -133,19 +160,24 @@ _ACTIVITY_EVENTS: Final = frozenset(
 
 
 class _IdleCollection(QObject):
-    """Own the desktop's full-collection pause and reclaim old cycles while it is quiet."""
+    """The desktop's garbage collections, all of them in this object's own timer event: the young
+    generations when enough new objects are there, everything while the desktop is quiet."""
 
     def __init__(self, application: QCoreApplication) -> None:
         super().__init__(application)
         self._application = application
         self._last_activity = monotonic()
         self._last_collection = self._last_activity - _MIN_FULL_COLLECTION_INTERVAL
-        self._threshold = gc.get_threshold()[2]
+        _young, self._middle, self._threshold = gc.get_threshold()
+        self._young_wanted = False
+        self.windows = 0
         self._lifetime = ExitStack()
+        _COLLECTOR.append(self)
         self._lifetime.enter_context(full_collections_paused())
+        gc.set_threshold(_WITHOUT_A_TURN, self._middle, _FULL_COLLECTIONS_PAUSED)
         self._timer = QTimer(self)
-        self._timer.setInterval(1000)
-        self._timer.timeout.connect(self.collect_if_idle)
+        self._timer.setInterval(_LOOK_EVERY)
+        self._timer.timeout.connect(self.look)
         application.installEventFilter(self)
         self._timer.start()
 
@@ -155,26 +187,121 @@ class _IdleCollection(QObject):
             gui_yield.note_desktop_activity()
         return False
 
+    def look(self) -> None:
+        """The timer's turn: the young generations if there is enough, and everything if quiet."""
+
+        self.collect_young()
+        self.collect_if_idle()
+
+    def collect_young_soon(self) -> None:
+        """At the timer's next turn (any thread): a large build has just ended."""
+
+        self._young_wanted = True
+
+    def collect_young(self) -> None:
+        """Collect the youngest generation and include the middle one more often during builds."""
+
+        new, middle, _old = gc.get_count()
+        wanted, self._young_wanted = self._young_wanted, False
+        if gc.isenabled() and (wanted or new > _YOUNG_OBJECTS):
+            building = _FULL_PAUSES[0] != 1  # one pause belongs to this collector
+            large_batch = building and middle >= _BUILD_YOUNG_COLLECTIONS
+            _collect(1 if wanted or large_batch or middle > self._middle else 0)
+
     def collect_if_idle(self) -> None:
+        # Reading a confirmation can look like idle time. Its nested event loop
+        # must be ready to accept Cancel or the one confirmed action immediately.
+        if QApplication.activeModalWidget() is not None:
+            self._last_activity = monotonic()
+            return
         now = monotonic()
-        if now - self._last_collection < _MIN_FULL_COLLECTION_INTERVAL:
+        since = now - self._last_collection
+        if since < _MIN_FULL_COLLECTION_INTERVAL:
             return
         with _PAUSE_LOCK:
+            old = gc.get_count()[2]
+            overdue = since >= _OVERDUE_SECONDS and old > _OVERDUE_COLLECTIONS
+            quiet = now - max(self._last_activity, _LAST_BUILD_END) >= _IDLE_SECONDS
             # One pause belongs to this controller. A second means a build still owns one.
             if (
                 _FULL_PAUSES[0] == 1
-                and now - max(self._last_activity, _LAST_BUILD_END) >= _IDLE_SECONDS
+                and (quiet or overdue)
                 and gc.isenabled()
-                and gc.get_count()[2] > self._threshold
+                and old > self._threshold
             ):
-                gc.collect(2)
+                _collect(2)
                 self._last_collection = monotonic()
 
     def stop(self) -> None:
+        if self in _COLLECTOR:
+            _COLLECTOR.remove(self)
         self._timer.stop()
         self._application.removeEventFilter(self)
         self._lifetime.close()
         self.deleteLater()
+
+
+# The collector while the desktop's event loop runs.
+_COLLECTOR: list[_IdleCollection] = []
+
+
+def collect_for_window(window: QObject) -> Callable[[], None]:
+    """Cover a directly opened desktop window until close or deletion, in either order.
+
+    The launcher already owns a collector through shutdown. Otherwise the first desktop
+    window starts one and the last restores the host's thresholds.
+    """
+
+    application = QApplication.instance()
+    if application is None or (_COLLECTOR and not _COLLECTOR[-1].windows):
+        return lambda: None
+    collector = _COLLECTOR[-1] if _COLLECTOR else _IdleCollection(application)
+    collector.windows += 1
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        if released:
+            return
+        released = True
+        collector.windows -= 1
+        if not collector.windows:
+            collector.stop()
+
+    window.destroyed.connect(release)
+    return release
+
+
+def _collect(generation: int) -> None:
+    """Collect in the timer's event. A dialog's own event loop can run inside another widget's
+    event: every window is held meanwhile, so the one whose event waits is never deleted. In the
+    main event loop only the windows on the screen are held."""
+
+    nested = QThread.currentThread().loopLevel() > 1
+    held = [each for each in QApplication.topLevelWidgets() if nested or each.isVisible()]
+    gc.collect(generation)
+    del held
+
+
+@contextmanager
+def collections_in_the_event_loop(application: object) -> Iterator[None]:
+    """0.9.10: the desktop application's whole run, its start and its closing included: garbage is
+    collected in the collector's timer event only. The start-up window gets events while a worker
+    prepares the library, and the closing window waits for its workers: an automatic collection of
+    a worker's could delete a widget there too. The servers and the command line never call this and
+    keep Python's own collection. Nothing changes for an embedder's stand-in application."""
+
+    if not isinstance(application, QCoreApplication):
+        yield
+        return
+    tuned = _TUNED[0]
+    _TUNED[0] = True
+    collector = _IdleCollection(application)
+    try:
+        yield
+    finally:
+        collector.stop()
+        _TUNED[0] = tuned
 
 
 def track_gui_activity(application: QCoreApplication) -> Callable[[], None]:
@@ -210,7 +337,7 @@ def track_gui_activity(application: QCoreApplication) -> Callable[[], None]:
     gui_yield.track(threading.get_ident())
     collector = (
         _IdleCollection(application)
-        if _TUNED[0] and isinstance(application, QCoreApplication)
+        if _TUNED[0] and not _COLLECTOR and isinstance(application, QCoreApplication)
         else None
     )
 
@@ -226,6 +353,8 @@ def track_gui_activity(application: QCoreApplication) -> Callable[[], None]:
 
 
 __all__ = [
+    "collect_for_window",
+    "collections_in_the_event_loop",
     "freeze_start_up_objects",
     "full_collections_paused",
     "long_lived_build",

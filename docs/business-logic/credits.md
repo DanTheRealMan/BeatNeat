@@ -43,7 +43,7 @@ credits](../album-choice-rules/credits.md#credits-album-artist-featured-artists-
 
 | Situation | Default | Setting |
 |---|---|---|
-| The band's spelling of its name | The preferred spelling wins the artist-name authority, unified library-wide ("98°", not "98 Degrees") | [`artist_name_preferred_spellings`](settings/names.md#setting-artist-name-preferred-spellings) |
+| The band's spelling of its name | The preferred spelling wins the artist-name authority, unified library-wide ("98°", not "98 Degrees"), unless you picked another one in Artist names | [`artist_name_preferred_spellings`](settings/names.md#setting-artist-name-preferred-spellings) |
 | A release credits the act by a shorter billing name than its Plex artist ("Nilsson" on *Nilsson Schmilsson*; Plex: "Harry Nilsson") | The act's own billing on the release, as with the preferred spelling 98°; the Plex name only where the credit names no other billing form. The spelling audits, the Plex check and Plex sync keep the billing and flag no spelling split | [`artist_name_release_billing`](settings/names.md#setting-artist-name-release-billing) |
 | Album title and album-artist spellings | The spelling most of the Library's copies of the same album use | [`approved_album_spelling`](settings/albums-compilations.md#setting-approved-album-spelling) |
 

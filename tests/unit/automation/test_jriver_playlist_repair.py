@@ -285,6 +285,17 @@ def test_a_stopped_repair_continues_at_its_first_unfinished_playlist(repair: Rep
 
 
 @pytest.mark.usefixtures("verified")
+def test_a_repair_that_stopped_before_its_first_line_changed_nothing(repair: Repair) -> None:
+    old, _kept, _other = _songs(repair)
+    playlist = repair.world.fake.add_playlist("First", [old])
+    preview = repair.engine.preview()
+    with pytest.raises(ValueError) as refused:
+        repair.engine.execute(confirmation_id=preview["confirmation_id"], continuing=True)
+    assert str(refused.value) == "Nothing was changed in JRiver yet. Check the playlists again."
+    assert repair.world.fake.playlists[playlist].keys == [old]
+
+
+@pytest.mark.usefixtures("verified")
 def test_the_preview_checks_only_removals_since_the_last_repair_unless_asked(
     repair: Repair,
 ) -> None:

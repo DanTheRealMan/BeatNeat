@@ -308,7 +308,7 @@ def test_an_approval_of_an_earlier_version_is_named_before_it_goes(library: Libr
     assert "approval" in item["library_note"] and "Approve it again" in item["library_note"]
     result = support.execute(service, support.request(song))
     assert result["results"][0]["library_note"] == item["library_note"]
-    assert _facts(service, song)["review_state"] == "not_ready"
+    assert _facts(service, song)["review_state"] == "required"  # it waits under To decide
     service.invoke("audio.trim.undo", {"run_id": result["run_id"]})
     assert _facts(service, song) == before
 

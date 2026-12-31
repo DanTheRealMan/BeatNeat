@@ -226,6 +226,7 @@ class ServerFullAuto:
             if self.restored:
                 self.gone_reason = GONE
             raise
+        remaining: list[Path] = []
         status = run.get("status")
         if self.restored and run.get("run_id") == run_id and status != "paused":
             # 0.8.62 (round 3): a run an earlier session paused moved on meanwhile.
@@ -239,15 +240,32 @@ class ServerFullAuto:
             or run.get("status") != "paused"
             or type(run.get("segment")) is not int
             or not isinstance(run.get("items"), list)
-            or run.get("item_count") != len(run["items"])
+            or type(run.get("item_count")) is not int
         ):
             raise DesktopServerUnavailable("The confirmed Full Auto run changed. See Activity.")
-        remain = tuple(
-            Path(row["item"])
-            for row in run["items"]
-            if row["state"] in {"pending", "running", "skipped"}
-        )
-        return remain, run["segment"]
+        offset, page = 0, run
+        while True:
+            items = page.get("items")
+            if (
+                any(
+                    page.get(key) != run[key]
+                    for key in ("run_id", "operation", "segment", "status", "item_count")
+                )
+                or page.get("items_offset", 0) != offset
+                or not isinstance(items, list)
+                or offset + len(items) > run["item_count"]
+                or (not items and offset < run["item_count"])
+            ):
+                raise DesktopServerUnavailable("The confirmed Full Auto run changed. See Activity.")
+            remaining.extend(
+                Path(row["item"])
+                for row in items
+                if row["state"] in {"pending", "running", "skipped"}
+            )
+            offset += len(items)
+            if offset == run["item_count"]:
+                return tuple(remaining), run["segment"]
+            page = self.writer.get(run_id, items_limit=256, items_offset=offset)
 
 
 def _preview_paths(authority: dict[str, Any]) -> set[str]:

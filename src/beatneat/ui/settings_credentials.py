@@ -23,6 +23,7 @@ from beatneat.providers.media_server_http import (
     navidrome_password_reference,
 )
 from beatneat.providers.media_server_jriver import decode_jriver_credential
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import _theme_tokens
 from beatneat.ui.motion import reduced_motion_active
 from beatneat.ui.service_task import TaskRunner
@@ -77,7 +78,7 @@ class CredentialStatusLabel(QLabel):
         self.setObjectName(object_name)
         self.setAccessibleName(f"{label} credential status")
         self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setContentsMargins(13, 0, 0, 0)
+        self.setProperty("dotBefore", True)  # the style sheet leaves the dot its room
         self.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.test_available = False
         self._test_message = ""
@@ -221,7 +222,8 @@ class CredentialTestButton(QPushButton):
         if self._cancel is not None:
             self._cancel.set()
         if self._runner is not None and self._runner.busy:
-            self._runner.discard()
+            self._runner.leave_read()
+            self._cancel = None
         self._stop_spinner()
 
     def _refresh_button(self) -> None:
@@ -265,6 +267,7 @@ class CredentialTestButton(QPushButton):
             self._runner.succeeded.connect(self._finished)
             self._runner.failed.connect(self._failed)
             self._runner.busy_changed.connect(self._busy_changed)
+            self._runner.show_elapsed(self._waiting)
         cancel = Event()
         self._cancel = cancel
 
@@ -275,6 +278,10 @@ class CredentialTestButton(QPushButton):
 
         self._status.show_test("Checking connection…" if self._check_connection else "Testing…")
         self._runner.start("credential_test", verify)
+
+    def _waiting(self, seconds: int) -> None:
+        testing = "Checking connection…" if self._check_connection else "Testing…"
+        self._status.show_test(f"{testing} · {words.WORK_ELAPSED(n=seconds)}")
 
     @Slot(bool)
     def _busy_changed(self, busy: bool) -> None:

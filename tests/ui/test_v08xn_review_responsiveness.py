@@ -38,6 +38,7 @@ from beatneat.db.engine import SessionFactory, create_database, create_session_f
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
+from beatneat.ui import messages_review
 from beatneat.ui.activity_strip import ActivityStripJobs, running_line
 from beatneat.ui.home_workspace import RunningJob
 from beatneat.ui.job_choices import answer_with
@@ -358,7 +359,7 @@ def test_the_activity_strip_names_the_running_jobs_and_what_finished(qtbot: Any)
     strip.refresh()
     jobs[:] = []
     strip.refresh()
-    assert strip.text() == "Finished 04:51 · Moving files to the Recycle Bin"
+    assert strip.text() == "Last activity 04:51 · Moving files to the Recycle Bin"
 
     strip.shutdown()
     assert not strip.timer.isActive()
@@ -391,7 +392,7 @@ def test_the_strip_follows_the_windows_jobs_and_stops_when_it_closes(
         "artwork_mutation",
         "filename_mutation",
         "library_delete",
-        "duplicate_recycle",
+        "auto_deduplicate",
         "plex_sync",
     } <= keys
     # The writes that run outside the window's job threads are listed too.
@@ -477,10 +478,20 @@ def test_apply_completion_undo_remembers_its_own_transaction(
         controller._on_file_mutation_finished(receipt)
 
     undo_actions[0]()
+    if not bulk:
+        # One song: another change followed, so the older message undoes nothing and says where
+        # to look. The newest one undoes its own change.
+        changes.undo.assert_not_called()
+        status = window.review_page.review_action_status.text()
+        assert status == messages_review.UNDO_UNAVAILABLE()
+        monkeypatch.setattr("beatneat.db.full_auto_runs.latest", lambda *_a, **_o: ("newer", None))
+        undo_actions[1]()
+        qtbot.waitUntil(lambda: changes.undo.called, timeout=10_000)
+    undone = "older" if bulk else "newer"
     changes.undo.assert_called_once_with(
         "review.bulk_undo" if bulk else "review.undo",
-        "older",
-        (seeded.source_path.with_name("older.mp3"),),
+        undone,
+        (seeded.source_path.with_name(f"{undone}.mp3"),),
         holder,
         navidrome_write_now=False,
     )

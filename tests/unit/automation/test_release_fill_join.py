@@ -88,7 +88,10 @@ def test_combined_full_auto_preview_keeps_one_backup_note_for_eligible_songs(
             service.update_settings({"backup_strategy": strategy})
             document = service.preview_full_auto([seeded.source_path])
             note = document["backup_note"]
-            assert ("Undo is possible" if strategy == "full_file" else "cannot be undone") in note
+            # Either setting has an Undo since 0.9.10, and the note says which.
+            assert (
+                "Undo is possible" if strategy == "full_file" else "uses history for the other"
+            ) in note
             assert document["warning"].count(note) == 1
             assert bool(document.get("disc_titles_note")) == disc
             assert bool(document.get("sort_names_note")) == sorts

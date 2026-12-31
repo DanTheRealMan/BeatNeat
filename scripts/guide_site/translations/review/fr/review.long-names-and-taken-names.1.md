@@ -30,9 +30,9 @@ copiés, réécriture de l’identifiant d’artiste Plex et Noms des artistes.
   et le nombre de fichiers concernés. La sauvegarde de l’écriture couvre aussi le renommage.
   Vous pouvez annuler la modification si vous conservez la sauvegarde. Si la synchronisation
   automatique est activée, Plex indexe le nouveau chemin. Si vous activez les options de transfert
-  correspondantes, les entrées des listes de lecture, les notes, les nombres de lectures, les
+  correspondantes, les entrées des listes de lecture, les notes, les nombres d’écoutes, les
   collections et les étiquettes peuvent suivre le morceau. Voir
-  [Notes et lectures lors du déplacement de fichiers](plex.md#ratings-and-plays-when-files-move).
+  [Notes et écoutes lors du déplacement de fichiers](plex.md#ratings-and-plays-when-files-move).
   Le tag de notation du fichier reste inchangé.
   Par exemple, `05 Lonnie Donegan & His Skiffle Group & Lonnie Donegan - Does Your Chewing Gum Lose Its
   Flavour (on the Bedpost Overnight).mp3` (242 caractères avec les dossiers) devient `Lonnie Donegan
@@ -55,7 +55,7 @@ copiés, réécriture de l’identifiant d’artiste Plex et Noms des artistes.
 
 **Renommer sans modifier les tags.** Enregistrez un modèle de nommage autre que
 **Conserver le chemin et le nom du fichier (tags et illustrations uniquement)** et choisissez un
-dossier de sauvegarde. Renommer ne nécessite aucune approbation et ne modifie ni les tags ni l’audio.
+dossier de récupération. Renommer ne nécessite aucune approbation et ne modifie ni les tags ni l’audio.
 
 1. Dans Vérification, sélectionnez jusqu’à 256 lignes et choisissez **Plus > Rename only… (Renommer uniquement…)**.
    Vous pouvez aussi sélectionner les fichiers dans Bibliothèque, faire un clic droit et choisir

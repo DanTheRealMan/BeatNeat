@@ -107,6 +107,8 @@ type WriteRefusalReason = Literal[
     # 0.8.37 (part RP): the write would change a field the field write policies keep.
     "field_policy",
     "review_date_reapproval",
+    # 0.9.10: the approval holds another spelling than your own pick for the artist.
+    "artist_pick_reapproval",
     "source_changed",
 ]
 
@@ -121,6 +123,7 @@ WRITE_REFUSAL_REASONS: Final[tuple[str, ...]] = (
     "unavailable",
     "field_policy",
     "review_date_reapproval",
+    "artist_pick_reapproval",
     "source_changed",
 )
 # The ID3 writer scans this much audio for an MPEG frame (``id3_writer._MPEG_HEADER_SCAN_LIMIT``);
@@ -152,6 +155,14 @@ _DETECTED: Final[dict[str, str]] = {
     "zero_filled": "all zero bytes, as are the middle and the end (the audio data is lost)",
     "empty": "missing: the file holds no audio bytes",
 }
+
+
+def approvals_left_out(rows: Iterable[tuple[Path, str]]) -> list[dict[str, str]]:
+    """0.9.10: the tracks an approval of several left out because the artist changed since it was
+    shown (``domain/artist_names.approval_artist_changed``), for an operation's result."""
+
+    reason: WriteRefusalReason = "artist_pick_reapproval"
+    return [{"path": str(path), "reason": reason, "message": message} for path, message in rows]
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,10 +284,10 @@ def damaged_source_refusal(
         return WriteRefusal(
             reason="integrity_outdated",
             message=(
-                f"{OUTDATED_LABEL}. An older version of the integrity audit called this file "
-                "damaged, and today's audit judges some such files differently, so it is left "
+                f"{OUTDATED_LABEL}. An older version of the integrity check called this file "
+                "damaged, and today's check judges some such files differently, so it is left "
                 "out until it is checked again. Check it again (Home > Check again, or Tools > "
-                "Audio files > Check files again; it only reads the file), then plan again."
+                "Audio files > Integrity check; it only reads the file), then plan again."
             ),
             next_step={
                 "operation": RECHECK_OPERATION,
@@ -840,7 +851,7 @@ def outdated_cover_refusal(path: Path) -> str:
         f"{path.name}: {OUTDATED_LABEL[0].lower()}{OUTDATED_LABEL[1:]}. An older version of the "
         "integrity audit found its last MP3 frame cut short, and the file could not be checked "
         "again just now, so no cover is written to it. Check it again with Tools > Audio files > "
-        "Check files again, then prepare the cover again."
+        "Integrity check, then prepare the cover again."
     )
 
 

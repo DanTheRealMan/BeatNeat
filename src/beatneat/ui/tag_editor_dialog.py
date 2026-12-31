@@ -14,7 +14,9 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from pydantic import TypeAdapter, ValidationError
@@ -28,6 +30,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -36,9 +39,11 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QListWidget,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -55,6 +60,7 @@ from beatneat.automation.tag_editor import (
     TAG_PREVIEW,
 )
 from beatneat.automation.tag_editor_batches import (
+    MAX_PAGE,
     TAG_BATCH_APPLY,
     TAG_BATCH_ITEMS,
     TAG_BATCH_PREVIEW,
@@ -68,17 +74,22 @@ from beatneat.domain.tag_editor import (
     TagAction,
     custom_tag_name,
 )
+from beatneat.ui import messages_pages as msg
 from beatneat.ui import review_messages as words
+from beatneat.ui import run_capacity
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.audit_controls import CANCEL_TEXT, CONTINUE_TEXT, PAUSE_TEXT
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.list_layout_store import layout_store
+from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
+from beatneat.ui.recovery_refusal import recovery_refusal
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_fit import TableFit
 from beatneat.ui.table_paint import TextTableModel
 from beatneat.ui.table_widgets import PersistentTableBehavior
+from beatneat.ui.tag_form import LABELS, Common, Reader, TagForm
 from beatneat.ui.tag_name_pattern_panel import TagNamePatternPanel
 from beatneat.ui.tag_preview_choice import TagPreviewChoice
 from beatneat.ui.tool_server_service import ToolServerService
@@ -190,11 +201,22 @@ class TagEditorDialog(QDialog):
         custom_fields: Sequence[str] = (),
         sample_source: TrackSource | None = None,
         session_factory: SessionFactory | None = None,
+        read_form: Reader | None = None,
+        rescan: Callable[[], None] | None = None,
+        setup: tuple[str, str, Callable[[], None]] | None = None,
+        open_recovery: Callable[[str], None] | None = None,
+        completed: Callable[[_Document], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("tagEditorDialog")
         self.setWindowTitle("Edit tags")
-        self.resize(590, 470)
+        self.resize(650, min(690, self.screen().availableGeometry().height() - 60))
+        self._completed = completed
+        self._cancel_read = Event()
+        self._rescan = rescan
+        self._open_recovery = open_recovery
+        self._blocked = setup is not None
+        self._cure: Callable[[], None] | None = None
         self._tracks = tuple(tracks)
         # 0.8.58: a large selection is listed by a worker (``track_source``), never here.
         self._source: TrackSource = track_source or (lambda: self._tracks)
@@ -237,9 +259,25 @@ class TagEditorDialog(QDialog):
         self._name_timer.setInterval(225)
         self._name_timer.timeout.connect(self._read_name_matches)
 
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        self.form_scroll = QScrollArea(self)
+        self.form_scroll.setWidgetResizable(True)
+        self.form_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        outer.addWidget(self.form_scroll, 1)
+        body = QWidget()
+        self.form_scroll.setWidget(body)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 6, 0)
+        selection_label = QLabel(f"Selected tracks: {self._count:,}", self)
+        layout.addWidget(selection_label)
+        self.form = TagForm(self._count, self)
+        layout.addWidget(self.form)
+        self.more = QPushButton(msg.LIBRARY_EDIT_MORE(), self)
+        self.more.setCheckable(True)
+        self.more.setMinimumHeight(26)
+        self.more.setAutoDefault(False)
+        layout.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
         selection = QHBoxLayout()
-        selection.addWidget(QLabel(f"Selected tracks: {self._count:,}", self), 1)
         self.names_button = QPushButton("Tags from names", self)
         self.names_button.setObjectName("tagEditorNamesButton")
         self.names_button.setMinimumHeight(24)
@@ -290,7 +328,7 @@ class TagEditorDialog(QDialog):
         form.addRow(self.replace_label, self.replacement)
         form.addRow(self.case_label, self.case)
 
-        self.action_hint = QLabel("Choose Add action, then Preview changes.", self.manual)
+        self.action_hint = QLabel(msg.LIBRARY_EDIT_MORE_HINT(), self.manual)
         self.action_hint.setWordWrap(True)
         manual_layout.addWidget(self.action_hint)
         commands = QHBoxLayout()
@@ -300,23 +338,46 @@ class TagEditorDialog(QDialog):
         self.remove_action = self._button(commands, "Remove action", self._remove)
         commands.addStretch()
         self.action_list = QListWidget(self)
+        self.action_list.setMinimumHeight(78)
         self.action_list.setAccessibleName("Queued tag actions in execution order")
         manual_layout.addWidget(self.action_list, 1)
         self.name_patterns = TagNamePatternPanel(self)
+        self.name_patterns.suggest([path for _, path in self._tracks[:NAME_MATCH_SAMPLE]])
         self.name_patterns.setVisible(False)
         self.name_patterns.changed.connect(self._name_pattern_changed)
         layout.addWidget(self.name_patterns)
         self._build_references(layout, workflows or {})
-        self._build_large(layout)
+        layout.addStretch()
+        self._build_large(outer)
+        self.busy_bar = QProgressBar(self)
+        self.busy_bar.setAccessibleName(msg.LIBRARY_EDIT_READ_PROGRESS())
+        self.busy_bar.setRange(0, 0)
+        self.busy_bar.hide()
+        outer.addWidget(self.busy_bar)
         self.status = QLabel("", self)
         self.status.setAccessibleName("Tag editor status")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        outer.addWidget(self.status)
+        links = QHBoxLayout()
+        outer.addLayout(links)
+        self.limit_link = self._button(links, msg.RECOVERY_LIMIT_LINK(), self._visit_limit)
+        self.usage_link = self._button(links, msg.RECOVERY_USAGE_LINK(), self._visit_usage)
+        self.usage_link.setObjectName("open_backupUsageStatus")
+        self._limit_control = ""
+        links.addStretch()
+        self._hide_recovery_links()
         footer = QHBoxLayout()
-        layout.addLayout(footer)
+        outer.addLayout(footer)
+        self.cure = self._button(footer, msg.LIBRARY_EDIT_SCAN(), self._fix)
+        self.cure.hide()
         footer.addStretch()
-        self.preview = self._button(footer, "Preview changes", self._preview)
+        self.preview = self._button(footer, self._write_label(), self._preview)
+        self.preview.setProperty("kind", "write")
+        self.preview.setProperty("writeAction", True)
+        for sequence in ("Ctrl+Return", "Ctrl+Enter"):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(self.preview.click)
         self.apply_button = self._button(footer, "Apply changes…", self._apply_reviewed)
         self.apply_button.setObjectName("tagEditorApplyLargeButton")
         self.apply_button.setProperty("kind", "write")
@@ -326,13 +387,106 @@ class TagEditorDialog(QDialog):
         self.action.currentIndexChanged.connect(self._refresh_controls)
         self.field.currentIndexChanged.connect(self._refresh_controls)
         self.action_list.currentRowChanged.connect(self._refresh_controls)
-        self._runner.busy_changed.connect(self._refresh_controls)
+        self._runner.busy_changed.connect(self._busy_changed)
+        self._runner.progress.connect(self._reading)
+        self.form.changed.connect(self._draft_changed)
+        self.more.toggled.connect(self._advanced)
+        self._advanced(False)
         if self._large:
             self.status.setText(
                 f"This edit of {self._count:,} tracks is previewed and written in chunks of "
                 f"{MAX_TAG_BATCH}. You can pause, continue or cancel it; one Undo restores all."
             )
+        if setup:
+            self._block(*setup)
+        elif read_form is not None:
+            self._started = time.monotonic()
+            self.status.setText(msg.LIBRARY_EDIT_LOADING())
+            cancel = self._cancel_read
+            self._runner.start("read", lambda progress: read_form(progress, cancel))
         self._refresh_controls()
+
+    def _write_label(self) -> str:
+        return (
+            msg.LIBRARY_EDIT_WRITE_ONE()
+            if self._count == 1
+            else msg.LIBRARY_EDIT_WRITE_MANY(n=self._count)
+        )
+
+    def _reading(self, phase: str, done: int, total: int, name: str) -> None:
+        elapsed = time.monotonic() - self._started
+        eta = elapsed * (total - done) / done if done else None
+        self.busy_bar.setRange(0, total)
+        self.busy_bar.setValue(done)
+        self.status.setText(
+            msg.LIBRARY_EDIT_PROGRESS(
+                name=name[:80], progress=run_line(done, total, unit="songs", eta_seconds=eta)
+            )
+        )
+
+    def _block(self, reason: str, label: str, action: Callable[[], None]) -> None:
+        self._blocked = True
+        self.status.setText(reason)
+        self.cure.setText(label)
+        self.cure.show()
+        self._cure = action
+        self._refresh_controls()
+
+    def _fix(self) -> None:
+        if self._cure:
+            self.reject()
+            if not self.isVisible():
+                QTimer.singleShot(0, self._cure)
+
+    def _hide_recovery_links(self) -> None:
+        self.limit_link.hide()
+        self.usage_link.hide()
+        self.status.setToolTip("")
+
+    def _visit_limit(self) -> None:
+        self._visit_recovery(self._limit_control)
+
+    def _visit_usage(self) -> None:
+        self._visit_recovery("backupUsageStatus")
+
+    def _visit_recovery(self, control: str) -> None:
+        open_page = self._open_recovery
+        if open_page and not self._runner.busy and not self._run_active():
+            self.reject()
+            if not self.isVisible():
+                QTimer.singleShot(0, lambda: open_page(control))
+
+    def _draft_changed(self) -> None:
+        self._hide_recovery_links()
+        self._forget_batch()
+        self._refresh_controls()
+
+    def _busy_changed(self, busy: bool) -> None:
+        # A result can immediately start another job. Keep the form disabled between
+        # the two instead of restyling every editor twice in the same event.
+        if busy:
+            self._hide_recovery_links()
+            self._refresh_controls()
+        else:
+            QTimer.singleShot(0, self, self._refresh_controls)
+
+    def _advanced(self, active: bool) -> None:
+        if not active:
+            self.names_button.setChecked(False)
+            self.references_button.setChecked(False)
+            self.reference_box.hide()
+        self.manual.setVisible(active)
+        self.names_button.setVisible(active)
+        self.references_button.setVisible(active)
+        if active:
+            self.field.setFocus()
+            # The scroll range changes after the newly visible widgets are laid out.
+            QTimer.singleShot(0, self, self._reveal_actions)
+        self._refresh_controls()
+
+    def _reveal_actions(self) -> None:
+        if self.manual.isVisible():
+            self.form_scroll.ensureWidgetVisible(self.add_action, 0, 130)
 
     def _button(self, layout: QHBoxLayout, text: str, call: Callable[[], None]) -> QPushButton:
         button = QPushButton(text, self)
@@ -441,8 +595,20 @@ class TagEditorDialog(QDialog):
         self.case_label.setVisible(action == "case")
         running = self._run_active()
         paused = self._run_paused()
-        ready = not self._runner.busy and not running and not paused
+        ready = not self._blocked and not self._runner.busy and not running and not paused
         name_mode = self.names_button.isChecked()
+        self.form.setEnabled(ready and not name_mode)
+        self.more.setEnabled(ready)
+        self.manual.setEnabled(ready)
+        measuring = self._runner.phase in {"read", "count"}
+        self.busy_bar.setVisible((self._runner.busy and not self._large) or measuring)
+        if not measuring:
+            self.busy_bar.setRange(0, 0)
+        self.more.setText(
+            msg.LIBRARY_EDIT_ACTION_COUNT(n=len(self._actions))
+            if self._actions
+            else msg.LIBRARY_EDIT_MORE()
+        )
         self.names_button.setEnabled(ready)
         self.name_patterns.setEnabled(ready)
         multi = field in MULTI_VALUE_FIELDS
@@ -452,13 +618,26 @@ class TagEditorDialog(QDialog):
             and (multi or action not in {"split", "join"})
         )
         self.remove_action.setEnabled(ready and self.action_list.currentRow() >= 0)
-        has_edit = bool(self.name_patterns.file.text()) if name_mode else bool(self._actions)
+        has_edit = (
+            bool(self.name_patterns.file.text())
+            if name_mode
+            else bool(self._actions) or self.form.dirty()
+        )
+        self.preview.setText(
+            "Preview changes"
+            if name_mode or (self._large and self._actions)
+            else self._write_label()
+        )
         # 0.8.61: Preview changes on a paused large edit asks Continue or Start over.
         self.preview.setEnabled(
-            (ready and has_edit) or (not self._runner.busy and paused and self._large and has_edit)
+            has_edit
+            and (name_mode or self.form.valid())
+            and (ready or (not self._runner.busy and paused and self._large))
         )
-        self.close_button.setEnabled(not self._runner.busy and not running)
-        self.references_button.setEnabled(not self._runner.busy)
+        self.close_button.setEnabled(
+            (not self._runner.busy or self._runner.phase == "read") and not running
+        )
+        self.references_button.setEnabled(ready)
         self.reference_box.setEnabled(not self._runner.busy)
         status = str(self._run.get("status") or "")
         self.pause_button.setEnabled(running and status == "running")
@@ -468,8 +647,10 @@ class TagEditorDialog(QDialog):
             and bool((self._run.get("controls") or {}).get("cancel", True))
         )
         self.continue_button.setEnabled(paused)
-        confirmable = bool(self._batch.get("confirmation_id")) and not running
-        self.apply_button.setVisible((self._large or name_mode) and confirmable)
+        confirmable = bool(run_capacity.token(self._batch)) and not running
+        self.apply_button.setVisible(
+            ((self._large and bool(self._actions)) or name_mode) and confirmable
+        )
         self.apply_button.setEnabled(confirmable and not self._runner.busy)
         total = int(self._page.get("total") or 0)
         offset = int(self._page.get("offset") or 0)
@@ -598,7 +779,12 @@ class TagEditorDialog(QDialog):
         self._start_preview(TagPreviewChoice())
 
     def _start_preview(self, scope: TagPreviewChoice) -> None:
-        actions = [action.model_dump(mode="json") for action in self._actions]
+        if not self.names_button.isChecked() and not self.form.valid():
+            return
+        actions = self.form.tag_actions() + [
+            action.model_dump(mode="json") for action in self._actions
+        ]
+        numbering = self.form.number.isChecked()
         name_mode = self.names_button.isChecked()
         pattern = self.name_patterns.arguments() if name_mode else None
         if name_mode:
@@ -645,8 +831,19 @@ class TagEditorDialog(QDialog):
             TAG_PREVIEW,
             lambda: {
                 "tracks": [
-                    {"inventory_id": inventory_id, "path": str(path), "actions": actions}
-                    for inventory_id, path in scope.selected(tracks)
+                    {
+                        "inventory_id": inventory_id,
+                        "path": str(path),
+                        "actions": (
+                            [
+                                *actions,
+                                {"field": "track_number", "action": "set", "value": str(index)},
+                            ]
+                            if numbering
+                            else actions
+                        ),
+                    }
+                    for index, (inventory_id, path) in enumerate(scope.selected(tracks), 1)
                 ],
                 **scope.arguments(),
             },
@@ -676,10 +873,13 @@ class TagEditorDialog(QDialog):
     @Slot(bool)
     def _name_mode_changed(self, active: bool) -> None:
         self.names_button.setText("Manual actions" if active else "Tags from names")
-        self.manual.setVisible(not active)
+        self.manual.setVisible(not active and self.more.isChecked())
+        self.form.setVisible(not active)
         self.name_patterns.setVisible(active)
         self._name_pattern_changed()
         if active:
+            if self.form.dirty() or self._actions:
+                self.status.setText(msg.LIBRARY_EDIT_NAME_ONLY())
             self.name_patterns.preset.setFocus()
 
     @Slot()
@@ -903,6 +1103,14 @@ class TagEditorDialog(QDialog):
             unchanged = len(result.get("unchanged", ()))
         self._batch = result
         ready = result.get("status") == "ready"
+        if ready and self._large and not name_mode and not self._actions:
+            fields = {a["field"] for a in self.form.tag_actions() if a["value"] is None}
+            if fields:
+                self._count_removals(fields, result)
+            else:
+                self._apply_reviewed()
+                self._batch = {}
+            return
         if not ready and not (name_mode and (not self._large or result.get("preview_id"))):
             reasons = [
                 f"{Path(str(row['path'])).name}: {row['reason']}"
@@ -936,6 +1144,46 @@ class TagEditorDialog(QDialog):
         self._load_page(0)
         self._refresh_controls()
 
+    def _count_removals(self, fields: set[str], preview: _Document) -> None:
+        """The sample is not a removal count. Read the same immutable preview page by page."""
+        saved = self._saved_service
+        factory = self._factory
+        total = int(preview["write_count"])
+        confirmation = preview["confirmation_id"]
+        self._started = time.monotonic()
+        self.status.setText(msg.LIBRARY_EDIT_COUNT())
+
+        def count(progress: Progress) -> _Document:
+            service = saved or factory()
+            counts = dict.fromkeys(fields, 0)
+            for start in range(0, total, MAX_PAGE):
+                page = service.invoke(
+                    TAG_BATCH_ITEMS,
+                    {
+                        "confirmation_id": confirmation,
+                        "kind": "changes",
+                        "offset": start,
+                        "limit": MAX_PAGE,
+                    },
+                )
+                items = page["items"]
+                if (
+                    page.get("confirmation_id") != confirmation
+                    or page.get("total") != total
+                    or page.get("offset") != start
+                    or len(items) != min(total - start, MAX_PAGE)
+                ):
+                    raise ValueError(msg.LIBRARY_EDIT_SELECTION())
+                for item in items:
+                    for change in item["changes"]:
+                        key = change["field"]
+                        if key in counts and change["before"] and not change["after"]:
+                            counts[key] += 1
+                progress(start + len(items), total, Path(items[-1]["path"]).name)
+            return counts
+
+        self._runner.start("count", count)
+
     def _load_page(self, offset: int) -> None:
         kind = str(self.page_kind.currentData())
         self._switch_page_layout(kind, self.names_button.isChecked())
@@ -954,7 +1202,7 @@ class TagEditorDialog(QDialog):
                 }
             )
             return
-        confirmation = self._batch.get("confirmation_id") or self._batch.get("preview_id")
+        confirmation = run_capacity.token(self._batch) or self._batch.get("preview_id")
         if not confirmation:
             return
         arguments = {
@@ -1082,12 +1330,39 @@ class TagEditorDialog(QDialog):
         if scope is not self._choice:
             self._start_preview(scope)
             return False
-        return self._confirm(self, scope.confirmation(result, spec))
+        if not self.names_button.isChecked():
+            notes = [msg.LIBRARY_EDIT_KEEP()]
+            for action in self.form.tag_actions():
+                if action["value"] is not None:
+                    continue
+                key = action["field"]
+                count = (
+                    result["removals"][key]
+                    if self._large and "removals" in result
+                    else sum(
+                        1
+                        for row in result.get("items", ())
+                        for change in row.get("changes", ())
+                        if change["field"] == key and change["before"] and not change["after"]
+                    )
+                )
+                if count:
+                    label = LABELS[key]()
+                    notes.append(
+                        msg.LIBRARY_EDIT_REMOVE_ONE(field=label)
+                        if count == 1
+                        else msg.LIBRARY_EDIT_REMOVE_MANY(field=label, n=count)
+                    )
+            spec = replace(spec, summary=" ".join([spec.summary, *notes]))
+        confirmed = self._confirm(self, scope.confirmation(result, spec))
+        if not confirmed:
+            self.status.setText(msg.LIBRARY_EDIT_CANCELLED())
+        return confirmed
 
     @Slot()
     def _apply_reviewed(self) -> None:
         batch = self._batch
-        if not batch.get("confirmation_id") or self._runner.busy or self._run_active():
+        if not run_capacity.token(batch) or self._runner.busy or self._run_active():
             return
         if not self._large:
             self._confirm_small(batch)
@@ -1097,12 +1372,14 @@ class TagEditorDialog(QDialog):
         if (problem := self._write_blocker(paths)) is not None:
             self.status.setText(problem)
             return
-        if not self._confirm_preview(batch, _large_confirmation(batch)):
+        if not self._confirm_preview(
+            batch, run_capacity.recovery_question(_large_confirmation(batch), batch)
+        ):
             return
         if (problem := self._write_blocker(paths)) is not None:
             self.status.setText(problem)
             return
-        arguments = {"confirmation_id": str(batch["confirmation_id"]), **self._choice.arguments()}
+        arguments = {"confirmation_id": str(run_capacity.token(batch)), **self._choice.arguments()}
         self._run_kind = "apply"
         self.status.setText("Writing the confirmed tag edit in chunks.")
         self._start_run("run", TAG_BATCH_APPLY, lambda: arguments)
@@ -1122,6 +1399,9 @@ class TagEditorDialog(QDialog):
         self.name_patterns.matches.setVisible(self.names_button.isChecked())
         if written:
             self.changed.emit(())
+            if self._completed:
+                self._completed(result)
+                self._name_reader.replace_when_idle(self.accept)
 
     def _forget_batch(self) -> None:
         if self._run_active() or self._run_paused():
@@ -1135,6 +1415,18 @@ class TagEditorDialog(QDialog):
 
     @Slot(str, object)
     def _finished(self, phase: str, outcome: object) -> None:
+        if phase == "count":
+            self._batch["removals"] = outcome
+            self._apply_reviewed()
+            self._batch = {}
+            self._refresh_controls()
+            return
+        if phase == "read":
+            self.form.load(cast(Common, outcome))
+            self.status.clear()
+            self.form.inputs["title"].setFocus()
+            self._refresh_controls()
+            return
         self._saved_service, result = cast("tuple[ToolService, dict[str, Any]]", outcome)
         if phase == "inspect":
             self.reference_data.setPlainText(_reference_text(result))
@@ -1150,9 +1442,11 @@ class TagEditorDialog(QDialog):
             return
         if phase == "apply":
             self.status.setText(
-                f"Updated {plural(int(result['written']), 'track')}. Undo is in History."
+                f"Updated {plural(int(result['written']), 'track')}. Undo is in Activity."
             )
             self.changed.emit(self._apply_paths)
+            if self._completed:
+                self._completed(result)
             self._name_reader.replace_when_idle(self.accept)
             return
         if result.get("status") != "ready":
@@ -1184,17 +1478,51 @@ class TagEditorDialog(QDialog):
 
     @Slot(str, str)
     def _failed(self, phase: str, message: str) -> None:
-        if phase == "inspect":
+        if self._open_recovery and (refusal := recovery_refusal(message)):
+            self._limit_control, summary = refusal
+            self.status.setText(msg.RECOVERY_FULL() + " " + summary)
+            self.status.setToolTip(message)
+            self.limit_link.setObjectName("open_" + self._limit_control)
+            self.limit_link.show()
+            self.usage_link.show()
+        elif phase == "read":
+            self._block(message, msg.LIBRARY_EDIT_SCAN(), self._rescan or self.reject)
+        elif phase == "count":
+            self._forget_batch()
+            self._refresh_controls()
+            self.status.setText(message)
+        elif phase == "inspect":
             self.reference_data.setPlainText(message)
         else:
             self.status.setText(message)
 
     def reject(self) -> None:
+        if self._runner.phase == "read":
+            self._cancel_read.set()
+            self._runner.leave_read()
         if self._runner.busy:
             self.status.setText(waits_for("the current tag edit request"))
             return
         if self._run_active():
             self.status.setText("Pause or cancel the tag edit before closing.")
+            return
+        draft = self.form.dirty() or (
+            self.isModal()
+            and (self._actions or self.argument.toPlainText() or self.replacement.toPlainText())
+        )
+        if (
+            not self._run_paused()
+            and draft
+            and show_notice(
+                "question",
+                self,
+                msg.LIBRARY_EDIT_QUESTION(),
+                msg.LIBRARY_EDIT_DISCARD(),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         self._timer.stop()
         self._name_timer.stop()
@@ -1278,7 +1606,7 @@ def _confirmation(result: dict[str, Any]) -> WriteConfirmationSpec:
             for change in item["changes"]
         ),
         steps=("Verify the reviewed source bytes.", "Back up, stage and verify each tag edit."),
-        reversibility="Undo this entire tag edit in History.",
+        reversibility="Undo this entire tag edit in Activity.",
     )
 
 

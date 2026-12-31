@@ -14,14 +14,14 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Whether BeatNeat normally keeps a verified backup after the write and the library "
             "update succeed. Full file backup keeps the original for Undo. Database history only "
-            "saves space but usually leaves no file Undo. This applies to tag and cover writes "
-            "from the desktop, CLI, HTTP API and MCP."
+            "can save space by rebuilding songs from saved tags during Undo in Full Auto "
+            "and Review runs. Some individual changes still need full copies for Undo."
         ),
         options=(
             choice(
                 "full_file",
                 "Full file backup · Recommended",
-                "The verified backup stays in its operation folder under the Backup directory "
+                "The verified backup stays in its operation folder under the Recovery folder "
                 "after the commit. File Undo stays available and restart-safe (Undo, Bulk "
                 "Undo, Undo cover write, each repair's Undo), a truncated-frame repair can be "
                 "reverted with audio repair undo, and Library > Credits and Library > Comment "
@@ -31,11 +31,12 @@ DETAILS: dict[str, SettingDetails] = {
             ),
             choice(
                 "database_history",
-                "Database history only (no file Undo after commit)",
+                "Database history only",
                 "BeatNeat still makes and verifies the backup for crash recovery. It normally "
                 "releases the copy after the write and the library update succeed. The copy stays "
                 "if another program has saved over the song by then. Activity "
-                "keeps the record. File Undo needs a kept backup. An explicit field removal "
+                "keeps the record. Full Auto keeps the original when a cover changes or saved "
+                "tags cannot restore the exact file. An explicit field removal "
                 "always keeps one. A truncated final frame repair keeps the bytes it removed, so "
                 "you can undo it with either setting.",
             ),
@@ -50,7 +51,7 @@ DETAILS: dict[str, SettingDetails] = {
             "original for Undo."
         ),
         interactions=(
-            "Backups go to Backup directory and are counted by Recovery capacity limit under "
+            "Backups go to Recovery folder and are counted by Recovery capacity limit under "
             "both values, because the temporary copy needs the room during the write. "
             "Tag history can keep a limited record of earlier values. Retention and Clear all "
             "backups apply to kept backups. Changing this setting never deletes a backup already "
@@ -59,15 +60,16 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change=(
             "Keep Full file backup while you are still checking what the tool writes and while "
             "the backup disk has room. Choose Database history only for large unattended runs "
-            "on a disk that cannot hold a copy of every written file, if you can do without "
-            "file Undo."
+            "on a disk that cannot hold a copy of every song. Check the space estimate "
+            "and any changes that need their own Undo before you start."
         ),
         safety=(
             "Neither value skips the backup: every write copies and verifies the original before "
             "it stages, verifies the staged copy and promotes it without replacing another "
             "file, and a backup is released only after the media commit and the inventory "
-            "projection both succeeded. Filename-only renames (`filename-renames`) and managed "
-            "recovery copies (Library Delete, duplicate removals, converted originals) are kept "
+            "projection both succeeded. Filename-only renames (`filename-renames`) and the "
+            "recovery "
+            "folder copies (Library Delete, duplicate removals, converted originals) are kept "
             "either way."
         ),
     ),
@@ -501,7 +503,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Under Repair, then write, the partial frame, at most 8,192 bytes, is trimmed in its "
             "own verified transaction just before the file's first Full Auto write, so a track "
-            "left alone keeps its exact bytes. The setting covers an MP3 whose integrity audit "
+            "left alone keeps its exact bytes. The setting covers an MP3 whose integrity check "
             "fails only because its last frame header declares more bytes than the file holds, at "
             "most about 26 ms that no decoder can play. Only Full Auto reads it. Manual Apply, "
             "Bulk Apply and Approve with my values never trim and write tags around the untouched "
@@ -514,7 +516,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "repair",
                 "Repair, then write · Recommended",
                 "The source-health gate only checks, read-only, that the partial frame can be "
-                "trimmed and that a backup directory is set. The trim runs only once Full Auto "
+                "trimmed and that a Recovery folder is set. The trim runs only once Full Auto "
                 "has decided to write that file and the write's preview and recovery capacity "
                 "check passed, immediately before its first write (single rewrite, cover "
                 "embed, metadata Apply or filename-only rename): its own verified transaction "
@@ -553,7 +555,7 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Read only while Full Auto Process is on. The value is bound into the Full Auto "
             "preview, so changing it invalidates a pending confirmation ID. Repair needs "
-            "Backup directory and is checked against Recovery capacity limit before the trim, "
+            "Recovery folder and is checked against Recovery capacity limit before the trim, "
             "so a track stopped there is unchanged. Whether a trim can be undone (audio "
             "repair undo) follows Backup strategy: with Database history only its backup is "
             "released and it cannot."
@@ -576,7 +578,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Under Repair, then write, a correct header with the counted frames is added just "
             "before Full Auto's first write of the file, the decoded audio proven identical and "
-            "the original kept in managed recovery. The setting covers an MP3 whose integrity "
+            "the original kept in the recovery folder. The setting covers an MP3 whose integrity "
             "audit fails only because its header gives players a wrong playing time, bit rate or "
             "sample rate while every audio frame is there (`duration_header_wrong`): a variable "
             "bit rate stream without a "
@@ -593,14 +595,14 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "repair",
                 "Repair, then write · Recommended",
-                "The source-health gate only checks that a backup directory is set and ffmpeg "
+                "The source-health gate only checks that a Recovery folder is set and ffmpeg "
                 "is available. The repair runs only once Full Auto has decided to write that "
                 "file, immediately before its first write and after any truncated-frame trim: "
                 "a correct Xing/Info or VBRI header with the counted frames (every audio frame "
                 "kept byte for byte, a TLEN frame set to the decoded length, every other tag "
                 "kept), both "
                 "files decoded and the audio required to be identical, the original moved to "
-                "managed recovery and journaled; the write is then bound to the repaired bytes. "
+                "the recovery folder and journaled; the write is then bound to the repaired bytes. "
                 "A track that is held, settled, unresolved or unchanged keeps its exact bytes. "
                 "A repair that is refused (for example a header that describes a longer stream, "
                 "so the file may be cut short) stops the track as Source Recovery Required with "
@@ -636,9 +638,9 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Read only while Full Auto Process is on. The value is bound into the Full Auto "
             "preview, so changing it invalidates a pending confirmation ID. Repair needs "
-            "Backup directory, ffmpeg (ffmpeg executable) and room under Recovery capacity "
+            "Recovery folder, ffmpeg (ffmpeg executable) and room under Recovery capacity "
             "limit. A repaired file is undone with audio lossless repairs undo (the original "
-            "is kept in managed recovery whatever Backup strategy says). Truncated final MP3 "
+            "is kept in the recovery folder whatever Backup strategy says). Truncated final MP3 "
             "frame decides the other repairable finding; a file with both is written only "
             "when both allow it."
         ),
@@ -650,16 +652,17 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "The repair keeps every audio frame byte for byte, checks that the decoded PCM is "
             "identical (SHA-256) and that the file decodes with no more errors, keeps every tag "
-            "but TLEN, and moves the original to managed recovery before the repaired file takes "
+            "but TLEN, and moves the original to the recovery folder before the repaired file "
+            "takes "
             "its name. No value lets Full Auto write a file with any other Fail finding, and a "
             "header that claims a longer or shorter stream than the file holds is never "
             "rewritten."
         ),
     ),
-    # 0.8.61: what Review's Apply does with an approved file whose integrity audit found damage.
+    # 0.8.61: what Review's Apply does with an approved file whose integrity check found damage.
     "approved_damage_handling": SettingDetails(
         decides=(
-            "What Apply does with an approved change to a file whose integrity audit found "
+            "What Apply does with an approved change to a file whose integrity check found "
             "damage. It covers every way Review writes: Apply of one track, Bulk Apply and the "
             "Apply bar's batch, Album mode, Apply sent to the background server while this "
             "window is read-only, and the same Apply through the HTTP API, MCP and the command "
@@ -706,8 +709,7 @@ DETAILS: dict[str, SettingDetails] = {
             "tags are written. Activity shows the trim and the tag change, each with its Undo."
         ),
         interactions=(
-            "A repair needs a backup folder (Backups and recovery > Backups and Undo > Backup "
-            "directory) and room "
+            "A repair needs a Recovery folder and room "
             "under the recovery limits; the duration header and FLAC repairs also need ffmpeg. "
             "Without them the file is skipped with that reason. In a batch the repairs run one "
             "file at a time inside the same Apply, with progress, Pause, Continue and Cancel. "
@@ -730,7 +732,7 @@ DETAILS: dict[str, SettingDetails] = {
             "A repair never runs without its step in a preview you confirmed, and never on a "
             "file that changed since that preview. Every repair keeps its original: the trim "
             "keeps the trimmed bytes and a verified backup, and the other repairs move the "
-            "original to managed recovery. The tags are never written to a file that still "
+            "original to the recovery folder. The tags are never written to a file that still "
             "fails its audit, and a repair whose file is then skipped is put back."
         ),
     ),
@@ -759,7 +761,7 @@ DETAILS: dict[str, SettingDetails] = {
                 'for example "MPEG Layer II 160 kbps to MP3 320 kbps CBR", and one confirmation '
                 "covers both. Apply converts the file through the MPEG Layer II conversion's own "
                 "verified transaction: the tags and cover are copied, the length and a clean "
-                "decode are checked, and the original goes to managed recovery. The file is "
+                "decode are checked, and the original goes to the recovery folder. The file is "
                 "audited again, then its tags are written. If the conversion fails, the file "
                 "stays as it was and is left out with the reason.",
             ),
@@ -777,7 +779,7 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Convert it first converts only while Formats and conversion > MPEG Layer II under "
             ".mp3 is set to Convert to a real MP3, ffmpeg has the MP3 encoder (libmp3lame) and a "
-            "backup folder is set; otherwise Apply leaves the file out and says which one is "
+            "Recovery folder is set; otherwise Apply leaves the file out and says which one is "
             "missing. The MP3's bit rate follows MP2 conversion bitrate. Undo in Activity can "
             "undo the tag change alone, or the change and its conversion together, tags first. "
             "The conversion's own Undo puts the original MPEG Layer II file back."
@@ -788,7 +790,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "A conversion never runs without its step in a preview you confirmed, and never on a "
-            "file that changed since that preview. The original is kept in managed recovery, "
+            "file that changed since that preview. The original is kept in the recovery folder, "
             "never deleted. Apply never renames the file to .mp2 on its own: a conversion that "
             "cannot be made leaves the file as it was."
         ),
@@ -798,22 +800,19 @@ DETAILS: dict[str, SettingDetails] = {
             "Before staging any change, each write copies the original into its own operation "
             "folder here and checks its size and SHA-256; while the field is empty, no file write "
             "can run. The folder also receives the copies of other operations and everything "
-            "BeatNeat moves into managed recovery, in folders such as `filename-renames`, "
+            "BeatNeat moves into the recovery folder, in folders such as `filename-renames`, "
             "`duplicate-recovery`, `lossless-conversion-recovery` and `interrupted-stage`. The "
             "transaction journal itself is kept in the application database. Every interface reads "
             "the same saved value: Apply, Bulk Apply, Full Auto, cover embeds, Rename, the batch "
             "repairs and the unification, truncated-frame repairs, conversions that replace "
-            "originals, deletions and folder-image moves into managed recovery, the backup usage "
-            "status, Retention and Clear all backups; the settings update saves it."
+            "originals, deletions and folder-image moves into the recovery folder, the backup "
+            "usage status, Retention and Clear all backups; the settings update saves it."
         ),
         options=(
             level(
                 "Empty",
-                "No file write can run: Apply, Bulk Apply, Rename, cover embeds and the repairs "
-                'refuse with "Choose a backup directory in Settings > Backups and recovery first", '
-                "Full Auto Process is unavailable (the Auto Processing Studio names the missing "
-                "setting) and there is nothing to measure or clean up. Scanning, research and "
-                "Review still work.",
+                "Choose a Recovery folder before writing files or starting Full Auto. "
+                "Scanning, research and Review still work.",
             ),
             level(
                 "A folder path",
@@ -842,7 +841,7 @@ DETAILS: dict[str, SettingDetails] = {
             "it. Full Auto needs it as it needs Full Auto Process, Network privacy and "
             "Embedding. It is bound into every Apply manifest (the backup path is part of its "
             "ID), the Full Auto preview, the cover-retry preview (the cover retry preview) "
-            "and the deletion and folder-image previews that use managed recovery, so "
+            "and the deletion and folder-image previews that use the recovery folder, so "
             "changing it invalidates those pending confirmation IDs."
         ),
         when_to_change=(
@@ -867,7 +866,7 @@ DETAILS: dict[str, SettingDetails] = {
             choice(
                 "managed_recovery",
                 "Recovery folder",
-                "Keep a verified copy in the recovery folder. Undo a batch in History, "
+                "Keep a verified copy in the recovery folder. Undo a batch in Activity, "
                 "including after reopening BeatNeat.",
             ),
             choice(
@@ -883,8 +882,8 @@ DETAILS: dict[str, SettingDetails] = {
             "duplicate on your local drive from the Recycle Bin."
         ),
         interactions=(
-            "Choose a backup directory outside the Library. Recovery capacity and retention "
-            "also apply to these copies. Network files always use managed recovery."
+            "Choose a Recovery folder outside the Library. Recovery capacity and retention "
+            "also apply to these copies. Network files always use the recovery folder."
         ),
         when_to_change=(
             "Use the Recycle Bin for local files if you prefer Windows to handle their restore."
@@ -903,7 +902,7 @@ DETAILS: dict[str, SettingDetails] = {
             "create (one per file, its size) and compares the projection with the limits. Read by "
             "every action that creates a backup or a managed-recovery copy: Apply and Bulk Apply, "
             "Full Auto, cover embeds, Rename, the batch repairs and the unification, deletions and "
-            "duplicate removals into managed recovery, conversions that replace originals and "
+            "duplicate removals into the recovery folder, conversions that replace originals and "
             "truncated-frame repairs, in the desktop, CLI, HTTP API and MCP; the settings update "
             "saves it. A blocked action changes nothing: the desktop shows the limit reached, "
             "automation refuses with the projected and allowed values, the action's own need and, "
@@ -948,7 +947,7 @@ DETAILS: dict[str, SettingDetails] = {
             "files and 4 GiB passes a 5 GiB capacity limit."
         ),
         interactions=(
-            "Measures Backup directory against Maximum recovery files and Maximum recovery "
+            "Measures Recovery folder against Maximum recovery files and Maximum recovery "
             "space; the desktop enables only the controls the mode uses. Under Database "
             "history only (Backup strategy) the temporary backup is counted too. Retention "
             "(Retention (days)) and Clear all backups free room. Not bound into a preview: "
@@ -961,7 +960,7 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change=(
             "Raise a limit rather than disabling the guard when the backup disk has room; clean "
             "up with Retention or Clear all backups when it has not. Disable it only when the "
-            "backup folder has a disk of its own and you watch its usage yourself."
+            "Recovery folder has a disk of its own and you watch its usage yourself."
         ),
         safety=(
             "The guard only blocks; it never deletes recovery evidence to make room. Whatever "
@@ -972,7 +971,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "recovery_max_file_count": SettingDetails(
         decides=(
-            "The most regular files the recovery location (Backup directory) may hold after a "
+            "The most regular files the recovery location (Recovery folder) may hold after a "
             "write. Every file under it counts: kept backups, managed-recovery copies "
             "(removed duplicates, converted originals, folder images), rename copies and "
             "interrupted-stage copies. Enforced, by every interface, when Recovery capacity "
@@ -1003,7 +1002,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Only enforced with Recovery capacity limit set to Limit by file count or Limit "
-            "by files and disk space; it counts the files under Backup directory, which "
+            "by files and disk space; it counts the files under Recovery folder, which "
             "Settings > Backups and recovery > Backups and Undo > Current backup usage shows. "
             "Retention (Retention (days)) and Clear all backups lower the count."
         ),
@@ -1019,7 +1018,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "recovery_max_bytes": SettingDetails(
         decides=(
-            "The most bytes the regular files in the recovery location (Backup directory) may "
+            "The most bytes the regular files in the recovery location (Recovery folder) may "
             "hold after a write. It is stored in bytes (1-1,125,899,906,842,624, that is up "
             "to 1 PiB), while the desktop shows and edits it in whole GiB (1-1,048,576 GiB). "
             "Enforced, by every interface, when Recovery capacity limit is Limit by disk "
@@ -1128,8 +1127,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Applies whatever Recovery capacity limit says, including Disabled. Unlike "
-            "Maximum recovery space, which limits the backup folder, it looks at the whole "
-            "disk of Backup directory. Not bound into a preview."
+            "Maximum recovery space, which limits the Recovery folder, it looks at the whole "
+            "disk of Recovery folder. Not bound into a preview."
         ),
         when_to_change=(
             "Raise it when the backup disk also holds data that must not run out of room; set "
@@ -1184,7 +1183,7 @@ DETAILS: dict[str, SettingDetails] = {
             "is the 255.9 GiB already there."
         ),
         interactions=(
-            "Uses Low disk warning as the reserve and Backup directory for the volume. "
+            "Uses Low disk warning as the reserve and Recovery folder for the volume. "
             "Compared with Maximum recovery space and Maximum recovery files for the "
             "warnings; with Recovery limit sizing Follow the proposal it sizes the enforced "
             "limit. A network volume (a mapped drive or a UNC share) is proposed from the "
@@ -1294,8 +1293,7 @@ DETAILS: dict[str, SettingDetails] = {
             "cleanup preview."
         ),
         interactions=(
-            "Works on the backups in Backup directory; under Database history only (Backup "
-            "strategy) committed writes keep no backup, so there is little to find. Clear all "
+            "Checks full copies kept in the Recovery folder with either setting. Clear all "
             "backups is separate and ignores this age: it retires the backup of every "
             "terminal transaction (and with it their Undo), to the Recycle Bin or "
             "permanently. Neither touches interrupted-stage copies, truncated-frame repair "

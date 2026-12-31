@@ -23,8 +23,8 @@ from .test_rv1_probe_browser_dates import _FILE_DATE, _date_the_file
 pytestmark = pytest.mark.allow_loopback
 
 
-def _row(review: Review, cookie: str, proof: str) -> dict[str, Any]:
-    rows = review.get("/review/api/queue?state=decide", cookie, proof).json()["rows"]
+def _row(review: Review, cookie: str, proof: str, state: str = "decide") -> dict[str, Any]:
+    rows = review.get(f"/review/api/queue?state={state}", cookie, proof).json()["rows"]
     assert rows
     return rows[0]
 
@@ -79,7 +79,9 @@ def test_bulk_approve_of_rows_that_change_nothing_approves_them_as_they_are(
         candidate.release_date = inventory.date
         candidate.original_release_date = None
     cookie, proof = review.sign_in()
-    row = _row(review, cookie, proof)
+    # Such a proposal asks for nothing, so it's under All and not under Needs review.
+    assert not review.get("/review/api/queue?state=decide", cookie, proof).json()["rows"]
+    row = _row(review, cookie, proof, "all")
 
     preview = review.post(
         "/review/api/bulk/preview", {"action": "approve", "refs": [row["ref"]]}, cookie, proof

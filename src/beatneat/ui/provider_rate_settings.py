@@ -10,16 +10,31 @@ research's share of each provider's turns is ``provider_rate_research_share``.
 An optional self-hosted MusicBrainz mirror (``musicbrainz_mirror_url``, empty by default) has its
 own rate (``musicbrainz_mirror_requests_per_second``); both are machine-local. The rows follow the
 MusicBrainz rate.
+
+Ask Deezer (``deezer_enabled``) is above Deezer's rate. While Deezer has refused everything for a
+week (``providers.presence``), a line below the switch says since when.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Final
 
-from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QLineEdit, QSpinBox
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLineEdit,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from beatneat.config import UserSettings
-from beatneat.ui.settings_workspace import set_search_terms
+from beatneat.ui import review_messages as words
+from beatneat.ui.exact_values import show_number
+from beatneat.ui.settings_workspace import read_only_status, set_search_terms
+from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
 # (field, object name, row label, accessible name, maximum, provider note)
 RATE_ROWS: Final[tuple[tuple[str, str, str, str, float, str], ...]] = (
@@ -69,6 +84,7 @@ class ProviderRateSettingsGroup:
     """Build, load and read the per-provider rate rows of the Providers form."""
 
     search_terms: Final[dict[str, tuple[str, ...]]] = {
+        "deezer_enabled": ("deezer", "cover source", "provider switch"),
         "provider_requests_per_second": ("rate limit", "requests per second", "provider rate"),
         **{
             field: ("rate limit", "requests per second", "provider rate") for field, *_ in RATE_ROWS
@@ -87,7 +103,21 @@ class ProviderRateSettingsGroup:
         ),
     }
 
-    def __init__(self, settings: UserSettings) -> None:
+    def __init__(self, settings: UserSettings, deezer_silent_since: datetime | None = None) -> None:
+        self.ask_deezer: QCheckBox = WrappingCheckBox(words.ASK_DEEZER_SWITCH())
+        self.ask_deezer.setObjectName("askDeezerCheckBox")
+        self.ask_deezer.setAccessibleName(words.ASK_DEEZER_SWITCH())
+        set_search_terms(self.ask_deezer, *self.search_terms["deezer_enabled"])
+        self.deezer_silent = read_only_status("", "deezerSilentStatus")
+        self.deezer_row = QWidget()
+        self.deezer_row.setObjectName("askDeezerRow")
+        row = QVBoxLayout(self.deezer_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addWidget(self.ask_deezer)
+        row.addWidget(self.deezer_silent)
+        self._deezer_silent_since = deezer_silent_since
+        self.ask_deezer.toggled.connect(self._show_deezer_silence)
         self.default_rate: QDoubleSpinBox = QDoubleSpinBox()
         self.default_rate.setObjectName("providerRateSpinBox")
         self.default_rate.setRange(0.1, 3.0)
@@ -181,32 +211,50 @@ class ProviderRateSettingsGroup:
     def add_rate_rows(self, form: QFormLayout) -> None:
         form.addRow("Requests per second", self.default_rate)
         for field, _object_name, label, *_rest in RATE_ROWS:
+            if field == "deezer_requests_per_second":
+                form.addRow(words.ASK_DEEZER_FIELD(), self.deezer_row)
             form.addRow(label, self.rates[field])
             if field == "musicbrainz_requests_per_second":
                 form.addRow(MIRROR_URL_ROW, self.mirror_url)
                 form.addRow(MIRROR_RATE_ROW, self.mirror_rate)
         form.addRow(RESEARCH_SHARE_ROW, self.research_share)
 
+    def show_deezer_silence(self, since: datetime | None) -> None:
+        """Say since when Deezer hasn't answered, or nothing (None) while it does."""
+
+        self._deezer_silent_since = since
+        self._show_deezer_silence()
+
+    def _show_deezer_silence(self) -> None:
+        since = self._deezer_silent_since
+        asked = self.ask_deezer.isChecked()
+        if since is not None:
+            self.deezer_silent.setText(words.ASK_DEEZER_SILENT(date=since.astimezone().date()))
+        self.deezer_silent.setVisible(asked and since is not None)
+
     def add_cache_rows(self, form: QFormLayout) -> None:
         form.addRow(FIXED_ID_ROW, self.fixed_id_days)
 
     def set_values(self, settings: UserSettings) -> None:
-        self.default_rate.setValue(settings.provider_requests_per_second)
+        show_number(self.default_rate, settings.provider_requests_per_second)
+        self.ask_deezer.setChecked(settings.deezer_enabled)
+        self._show_deezer_silence()
         for field, spin in self.rates.items():
-            spin.setValue(float(getattr(settings, field)))
+            show_number(spin, getattr(settings, field))
         self.fixed_id_days.setValue(settings.musicbrainz_fixed_id_cache_days)
         self.mirror_url.setText(settings.musicbrainz_mirror_url or "")
-        self.mirror_rate.setValue(float(settings.musicbrainz_mirror_requests_per_second))
+        show_number(self.mirror_rate, settings.musicbrainz_mirror_requests_per_second)
         self.research_share.setValue(settings.provider_rate_research_share)
 
     def values(self) -> dict[str, Any]:
         """The UserSettings fields these controls own."""
 
         return {
-            **{field: round(spin.value(), 1) for field, spin in self.rates.items()},
+            **{field: spin.value() for field, spin in self.rates.items()},
             "provider_requests_per_second": self.default_rate.value(),
+            "deezer_enabled": self.ask_deezer.isChecked(),
             "musicbrainz_fixed_id_cache_days": self.fixed_id_days.value(),
             "musicbrainz_mirror_url": self.mirror_url.text().strip() or None,
-            "musicbrainz_mirror_requests_per_second": round(self.mirror_rate.value(), 1),
+            "musicbrainz_mirror_requests_per_second": self.mirror_rate.value(),
             "provider_rate_research_share": self.research_share.value(),
         }

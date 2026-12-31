@@ -23,6 +23,12 @@
   raises). Activity folds a run's chunk rows into one (`activity_feed._fold_chunk_runs`), whose
   Undo is the tool's run Undo, and lists each chunk (`ActivityEntry.chunks`, `ActivityChunk`)
   with its own `review.bulk_undo`.
+- **Mood, BPM and key (0.9.10).** One Apply is one run here too, with one row per file
+  (`FILE_RUNS`). Activity and Home take the count, the times and what is undone from the whole run
+  (`fill_groups`), not from the newest journal heads that they read.
+- **Remembered counts.** `BulkWriteRuns.fill_groups` counts a run again only after its journal got
+  another entry for it. `format_conversion_repository.larger_runs` does the same for Audio leveling
+  and Format conversion. So opening Home counts nothing twice.
 - **Downgrade** drops the table; an older server undoes one chunk at a time.
 
 </details>

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from tests.unit.automation.test_v08x_activity_interfaces import HEADERS, TOKEN, _mcp, _text
 from tests.unit.automation.test_v0863_rolled_back_approvals import _library
 
@@ -26,6 +27,12 @@ def apply_one(service: AutomationService, item: dict[str, str]) -> str:
         source_removal_confirmation_id=preview["source_removal_confirmation_id"],
     )
     return str(result["operation_id"])
+
+
+def without_old_tags(service: AutomationService) -> None:
+    """As an Apply of a version before 0.9.10 with database history only: nothing to go back to."""
+    with service.session_factory.begin() as session:
+        session.execute(text("DELETE FROM app_settings WHERE key LIKE 'review.tags.%'"))
 
 
 def group_id(service: AutomationService, ids: list[str]) -> str:

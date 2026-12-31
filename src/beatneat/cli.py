@@ -6,11 +6,11 @@ import argparse
 import gc
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, suppress
 from functools import partial
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock, Thread
 from typing import Any
 
 from beatneat import __version__
@@ -1091,7 +1091,7 @@ def _run_automation(args: argparse.Namespace) -> int:
 
     import os
 
-    _configure_automation_output()
+    _configure_automation_output(server=args.automation_command == "api")
     if args.automation_command == "acoustid-link" and args.safe_mode:
         print("AcoustID linking is off in Safe Mode.", file=sys.stderr)
         return 2
@@ -1140,6 +1140,7 @@ def _run_automation(args: argparse.Namespace) -> int:
     # the desktop's lease rule (postponed while another live process holds the writer lease).
     label = f"automation {args.automation_command}"
     report_startup = partial(_print_startup_step, label)
+    from beatneat.db.interrupted_upgrade import InterruptedUpgradeError
     from beatneat.db.writer_lease import MigrationRefusedError, WriterLease
 
     if args.automation_command == "api":
@@ -1152,7 +1153,7 @@ def _run_automation(args: argparse.Namespace) -> int:
             service = AutomationService.open(
                 foreign_key_check=bool(getattr(args, "foreign_key_check", False))
             )
-    except (MigrationRefusedError, NewerLibraryError) as refused:
+    except (MigrationRefusedError, NewerLibraryError, InterruptedUpgradeError) as refused:
         if args.automation_command == "api" and isinstance(refused, NewerLibraryError):
             record_refusal(args.port, refused)
         print(f"automation {args.automation_command}: {refused}", file=sys.stderr)
@@ -1179,17 +1180,7 @@ def _run_automation(args: argparse.Namespace) -> int:
             return 0
         if args.automation_command == "call":
             try:
-                if args.input_json is not None and args.input_file is not None:
-                    raise ValueError("Use either --input or --input-file, not both.")
-                if args.input_file is not None:
-                    if args.input_file.stat().st_size > 1_048_576:
-                        raise ValueError("--input-file must not exceed 1 MiB.")
-                    input_document = args.input_file.read_text(encoding="utf-8")
-                else:
-                    input_document = args.input_json or "{}"
-                arguments = json.loads(input_document)
-                if not isinstance(arguments, dict):
-                    raise ValueError("--input must contain a JSON object.")
+                arguments = _runs_input(args) or {}
                 if args.csv_file is not None:
                     from base64 import b64encode
 
@@ -1801,8 +1792,10 @@ def _runs_input(args: argparse.Namespace) -> dict[str, Any] | None:
     if input_json is not None and input_file is not None:
         raise ValueError("Use either --input or --input-file, not both.")
     if input_file is not None:
-        if input_file.stat().st_size > 1_048_576:
-            raise ValueError("--input-file must not exceed 1 MiB.")
+        # A locally supplied path list can exceed a MiB even when every name is short.
+        # Do not read a pipe or device until EOF.
+        if not input_file.is_file():
+            raise ValueError("Choose a JSON file for --input-file.")
         input_json = input_file.read_text(encoding="utf-8")
     if input_json is None:
         return None
@@ -2128,6 +2121,45 @@ def _start_saved_cover_catch_up(service: Any, label: str) -> None:
 
 
 def _run_startup_recovery(service: Any, label: str) -> dict[str, Any]:
+    """Show the current check even before the server can answer a health request."""
+    from beatneat.application.job_progress import ScopeProgress
+
+    count = 6 if getattr(service, "operation_runs", None) is not None else 5
+    progress = ScopeProgress()
+    progress.start(count)
+    finished = Event()
+    lock = Lock()
+
+    def show() -> None:
+        live = progress.snapshot()
+        print(
+            f"{label}: Step {progress.done + 1} of {count} · {live.current} · {live.detail()}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    def step(done: int, name: str) -> None:
+        with lock:
+            progress.advance(done)
+            progress.report(name)
+            show()
+
+    def follow() -> None:
+        while not finished.wait(3):
+            with lock:
+                if not finished.is_set():
+                    show()
+
+    thread = Thread(target=follow, daemon=True, name="recovery-progress")
+    thread.start()
+    try:
+        return _recover_server(service, label, step)
+    finally:
+        finished.set()
+        thread.join()
+
+
+def _recover_server(service: Any, label: str, step: Callable[[int, str], None]) -> dict[str, Any]:
     """The writer's startup recovery (0.7.14/0.7.29), reported on stderr; never raises.
 
     Returns what it did for ``system.activity``'s ``writer.recovery.summary``.
@@ -2143,6 +2175,7 @@ def _run_startup_recovery(service: Any, label: str) -> dict[str, Any]:
     )
 
     report: dict[str, Any] = {}
+    step(0, "Checking interrupted file changes")
     try:
         summary = recover_media_transactions(
             service.session_factory, memo_path=_recovery_memo_path(service), collect_failures=True
@@ -2160,6 +2193,7 @@ def _run_startup_recovery(service: Any, label: str) -> dict[str, Any]:
         _print_recovery_summary(label, summary)
     # 0.7.29: and releases scan jobs and research runs a previous process left running, as the
     # desktop app does (Prince of Egypt "Humanity" stayed "querying" on the server).
+    step(1, "Checking interrupted scans and research")
     try:
         recovered = recover_interrupted_jobs(service.session_factory)
     except Exception as error:  # recovery must never keep the server from starting
@@ -2178,6 +2212,7 @@ def _run_startup_recovery(service: Any, label: str) -> dict[str, Any]:
     # something to bring back; when it does not answer, the next start looks again.
     # Through ``repair_once``, so the first Plex synchronization of this start does not run it
     # again inside a batch started over the API.
+    step(2, "Checking Plex history")
     try:
         from beatneat.automation.plex_history_repair import repair_once
 
@@ -2193,6 +2228,7 @@ def _run_startup_recovery(service: Any, label: str) -> dict[str, Any]:
         report["plex_history_repair"] = repaired
         if repaired.get("status") in {"repaired", "plex_unreachable", "failed"}:
             print(f"{label}: Plex history repair: {repaired}", file=sys.stderr)
+    step(3, "Checking maintenance results")
     try:
         from beatneat.application.maintenance_activity import recover_reported_maintenance_events
 
@@ -2207,6 +2243,7 @@ def _run_startup_recovery(service: Any, label: str) -> dict[str, Any]:
             report["maintenance_activity_interrupted"] = maintenance
     # 0.8.59: a saved choice a release retired is saved as its replacement once, with an
     # Activity row (application/settings_conversions.py); every reader already sees it so.
+    step(4, "Checking saved settings")
     try:
         from beatneat.application.settings_conversions import convert_retired_settings
 
@@ -2228,6 +2265,7 @@ def _run_startup_recovery(service: Any, label: str) -> dict[str, Any]:
     # 0.7.78: operation runs another process left queued or running are interrupted.
     runs = getattr(service, "operation_runs", None)
     if runs is not None:
+        step(5, "Checking interrupted server jobs")
         try:
             interrupted = runs.recover_interrupted()
         except Exception as error:  # recovery must never keep the server from starting
@@ -2415,12 +2453,17 @@ def _print_setting_warnings(operation: str, payload: object) -> None:
             print(f"automation call: warning: {text}", file=sys.stderr)
 
 
-def _configure_automation_output() -> None:
+def _configure_automation_output(*, server: bool) -> None:
     """Emit metadata JSON safely even when Windows inherited a legacy code page."""
 
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if callable(reconfigure):
         reconfigure(encoding="utf-8", errors="replace")
+    # The installed API server sends both streams to a single log file.
+    if server and sys.stderr is not None and not sys.stderr.isatty():
+        reconfigure = getattr(sys.stderr, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 def _print_mapping(payload: dict[str, object]) -> None:

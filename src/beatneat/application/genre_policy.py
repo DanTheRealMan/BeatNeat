@@ -28,6 +28,7 @@ from weakref import WeakKeyDictionary
 from sqlalchemy import Engine, func, select, true
 from sqlalchemy.orm import Session
 
+from beatneat.db.inventory_scope import library_files, library_filter
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.genre_policy import (
     GenrePolicy,
@@ -35,17 +36,18 @@ from beatneat.domain.genre_policy import (
     is_junk_genre,
     junk_keys,
 )
+from beatneat.domain.library import InventoryFilter
 
 CACHE_SECONDS: Final = 120.0
 # 0.8.33: counts older than this are read again in the background when they are asked for.
 REFRESH_AHEAD_SECONDS: Final = 60.0
 _LOCK = threading.Lock()
-# Per database engine (a weak key: a closed engine's counts go with it), per junk list.
-_CACHE: WeakKeyDictionary[Any, dict[frozenset[str], tuple[float, dict[str, int]]]] = (
-    WeakKeyDictionary()
-)
-# The background reads running (engine id, junk list), and when the counts were last forgotten.
-_REFRESHING: set[tuple[int, frozenset[str]]] = set()
+# The junk list and your library's folders (0.9.10: a folder taken off loses its votes at once).
+type _Counted = tuple[frozenset[str], InventoryFilter]
+# Per database engine (a weak key: a closed engine's counts go with it).
+_CACHE: WeakKeyDictionary[Any, dict[_Counted, tuple[float, dict[str, int]]]] = WeakKeyDictionary()
+# The background reads running (by engine id), and when the counts were last forgotten.
+_REFRESHING: set[tuple[int, _Counted]] = set()
 _FORGOTTEN_AT: list[float] = [0.0]
 # The policies last made, each with the counts and the genre settings it was made from (0.8.65):
 # every Review page asked for one and worked out each genre's canonical spelling again.
@@ -81,7 +83,7 @@ def library_genre_counts(session: Session, junk: frozenset[str]) -> dict[str, in
         select(genre, func.count())
         .select_from(record)
         .outerjoin(each, true())
-        .where(record.status == "ok", genre.is_not(None))
+        .where(record.status == "ok", genre.is_not(None), *library_files(session))
         .group_by(genre)
     ).all()
     return {
@@ -94,37 +96,38 @@ def library_genre_counts(session: Session, junk: frozenset[str]) -> dict[str, in
 def cached_genre_counts(session: Session, junk: frozenset[str]) -> dict[str, int]:
     engine = _engine_of(session)
     now = time.monotonic()
+    counted = (junk, library_filter(session))
     if engine is not None:
         with _LOCK:
-            cached = _CACHE.get(engine, {}).get(junk)
+            cached = _CACHE.get(engine, {}).get(counted)
             if cached is not None and now - cached[0] < CACHE_SECONDS:
                 if now - cached[0] >= REFRESH_AHEAD_SECONDS:
-                    _refresh_in_background(engine, junk)
+                    _refresh_in_background(engine, counted)
                 return cached[1]
     counts = library_genre_counts(session, junk)
     if engine is not None:
-        _remember(engine, junk, now, counts)
+        _remember(engine, counted, now, counts)
     return counts
 
 
-def _remember(engine: Any, junk: frozenset[str], read_at: float, counts: dict[str, int]) -> None:
+def _remember(engine: Any, counted: _Counted, read_at: float, counts: dict[str, int]) -> None:
     # An engine that cannot be weakly referenced is simply not cached. A read that began before
     # the counts were forgotten (``forget_spellings``) or before a newer read is not kept.
     with _LOCK, suppress(TypeError):
-        current = _CACHE.get(engine, {}).get(junk)
+        current = _CACHE.get(engine, {}).get(counted)
         if read_at < _FORGOTTEN_AT[0] or (current is not None and current[0] > read_at):
             return
-        _CACHE.setdefault(engine, {})[junk] = (read_at, counts)
+        _CACHE.setdefault(engine, {})[counted] = (read_at, counts)
 
 
-def _refresh_in_background(engine: Any, junk: frozenset[str]) -> None:
+def _refresh_in_background(engine: Any, counted: _Counted) -> None:
     """0.8.33 (part RA): read the counts again on a daemon thread before they expire, so the
     next caller (Review's reads, an approval) never waits for the full-library read (28 s on
     production when it expired under a Review click). Called with ``_LOCK`` held; one read per
-    database and junk list at a time. Every caller still gets counts at most
+    database and what is counted at a time. Every caller still gets counts at most
     :data:`CACHE_SECONDS` old, as before."""
 
-    key = (id(engine), junk)
+    key = (id(engine), counted)
     if key in _REFRESHING or not isinstance(engine, Engine):
         return
     _REFRESHING.add(key)
@@ -136,8 +139,9 @@ def _refresh_in_background(engine: Any, junk: frozenset[str]) -> None:
             with suppress(Exception):
                 started = time.monotonic()
                 with Session(engine) as session:
-                    counts = library_genre_counts(session, junk)
-                _remember(engine, junk, started, counts)
+                    found = (counted[0], library_filter(session))
+                    counts = library_genre_counts(session, counted[0])
+                _remember(engine, found, started, counts)
         finally:
             with _LOCK:
                 _REFRESHING.discard(key)
@@ -261,7 +265,9 @@ def classify_document(
         if values is None:
             rows = session.execute(
                 select(InventoryRecordModel.genre, func.count())
-                .where(InventoryRecordModel.status == "ok")
+                # 0.9.10: your library's files whose tags were read, as Library and Statistics
+                # count them.
+                .where(InventoryRecordModel.metadata_state == "read", *library_files(session))
                 .group_by(InventoryRecordModel.genre)
                 .order_by(func.count().desc())
             ).all()

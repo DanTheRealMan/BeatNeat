@@ -67,6 +67,7 @@ from beatneat.ui.approve_values_dialog import ApproveValuesDialog
 from beatneat.ui.cover_only_dialog import CoverOnlyTrack, CoverPrefill, CoverSourcePicker
 from beatneat.ui.job_controls import tool_job, track_progress
 from beatneat.ui.join_status import display_status
+from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior, attach_empty_state
@@ -353,7 +354,7 @@ def decision_details_text(view: Mapping[str, Any]) -> str:
 
 
 def _ask(parent: QWidget, title: str, text: str) -> bool:
-    answer = QMessageBox.question(parent, title, text)
+    answer = show_notice("question", parent, title, text)
     return answer == QMessageBox.StandardButton.Yes
 
 

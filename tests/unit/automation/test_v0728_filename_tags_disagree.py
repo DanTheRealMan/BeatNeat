@@ -296,11 +296,13 @@ _EXTENDED = (
 
 @pytest.mark.parametrize("tag_artist", ["USA For Africa", "Michael Jackson"])
 def test_a_title_sharing_words_with_the_proposal_is_another_song(
-    tmp_path: Path, tag_artist: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag_artist: str
 ) -> None:
     """ "We Are The World" / "Heal the World" scored 0.80 lenient similarity; the song rule is
     reported before the act rule."""
 
+    # The length's own warning in Review waits for the person first; this is the guard behind it.
+    monkeypatch.setattr(automation_module, "_hold_warning", lambda _item: None)
     path, service = _seed(
         tmp_path,
         "heal-the-world",
@@ -333,7 +335,7 @@ def test_a_title_sharing_words_with_the_proposal_is_another_song(
     ids=["extended-held", "same-length-0733-held", "no-evidence-0733-held"],
 )
 def test_the_length_breaks_a_tie_between_titles(
-    tmp_path: Path, duration_summary: str | None, held: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duration_summary: str | None, held: bool
 ) -> None:
     """ "Blacksnake Blues" / "Black Snake Slide" is not plainly another song (spacing), nor
     plainly the same; a local length that fits the proposal badly decides.
@@ -342,6 +344,8 @@ def test_the_length_breaks_a_tie_between_titles(
     fitting length, or none known, the fingerprint decides too (test_v0733_title_words.py).
     """
 
+    # The length's own warning in Review waits for the person first; this is the guard behind it.
+    monkeypatch.setattr(automation_module, "_hold_warning", lambda _item: None)
     path, service = _seed(
         tmp_path,
         "tie",

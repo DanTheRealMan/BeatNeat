@@ -255,6 +255,15 @@ def test_complete_library_processing_runs_each_needed_stage(
     }
     completed_audits = [item for item in progress if item.stage == "Audit" and not item.active]
     assert [item.path for item in completed_audits] == [first, second]
+    assert [(item.stage_completed, item.stage_total) for item in completed_audits] == [
+        (1, 2),
+        (2, 2),
+    ]
+    assert [
+        (item.stage_completed, item.stage_total)
+        for item in progress
+        if item.stage == "Fingerprint" and item.stage_completed is not None
+    ] == [(1, 1)]
     assert any(item.active and item.path == first for item in progress)
     assert progress[-1].completed == progress[-1].total
     assert all(call["load_previews"] is False for call in artwork.calls)
@@ -992,8 +1001,45 @@ def test_library_processing_cancellation_and_bounds_are_fail_closed(
     assert result.audited == 0
     with pytest.raises(ValueError, match="requires"):
         service.process((), Cancellation())
-    with pytest.raises(ValueError, match="requires"):
-        service.process(tuple(Path(str(index)) for index in range(100_001)), Cancellation())
+    # A large cancelled selection must stop without loading the entire inventory.
+    result = service.process(
+        tuple(tmp_path / f"{index}.mp3" for index in range(100_001)), Cancellation(allowed=False)
+    )
+    assert result.cancelled and result.audited == 0
+
+
+def test_processing_pages_keep_one_progress_and_checkpoint_order(tmp_path, monkeypatch):
+    paths = tuple(tmp_path / f"{i}.mp3" for i in range(1003))
+    records = {path: _record(path, ready=True, identified=True) for path in paths}
+    service = LibraryProcessingService(
+        session_factory=object(),
+        fingerprint=FingerprintProcessor(records),
+        identification_factory=lambda: IdentificationProcessor(records),
+        deep_research_factory=lambda: IdentificationProcessor(records),
+    )
+
+    def part(chunk):
+        assert len(chunk) <= 500
+        return tuple(records[path] for path in chunk)
+
+    monkeypatch.setattr(service, "_records", part)
+    monkeypatch.setattr(service, "_record", records.__getitem__)
+    monkeypatch.setattr(service, "_needs_deep_research", lambda _: False)
+    progress = []
+    result = service.process(
+        paths,
+        Cancellation(),
+        progress=progress.append,
+        resume_completed_units=len(paths),
+        research_artwork=False,
+    )
+    assert result.requested == len(paths)
+    assert result.audited == 0
+    assert not result.cancelled
+    completed = [p.completed for p in progress]
+    assert completed == sorted(completed)
+    assert completed[-1] == len(paths) * 5
+    assert {p.total for p in progress} == {len(paths) * 5}
 
 
 def test_library_result_totals_deep_research_limiter_waits_and_timeouts(

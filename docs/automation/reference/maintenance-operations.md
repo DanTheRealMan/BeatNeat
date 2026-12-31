@@ -13,10 +13,10 @@ The 20 operations of this area, generated from the code like the rest of the [op
 | [`maintenance.cache.prune`](#op-maintenance-cache-prune) | writes database |  | `preview_id` | Prune the provider cache to an explicit retention window, as previewed. |
 | [`maintenance.backups.preview`](#op-maintenance-backups-preview) | preview |  | — | Preview one page of old transaction backups to remove, oldest first. |
 | [`maintenance.backups.prune`](#op-maintenance-backups-prune) | writes database |  | `preview_id` | Remove the previewed page of old transaction backups, exactly as previewed. |
-| [`maintenance.backups.status`](#op-maintenance-backups-status) | read-only |  | — | Measure the configured backup folder: files, bytes and the disk's free space. |
+| [`maintenance.backups.status`](#op-maintenance-backups-status) | read-only |  | — | Measure the recovery folder: files, bytes and the disk's free space. |
 | [`maintenance.backups.preview_clear`](#op-maintenance-backups-preview_clear) | preview |  | — | Preview clearing every safe terminal transaction backup, including transaction-referenced legacy manifest-digest directories, one page at a time, oldest first. |
 | [`maintenance.backups.clear`](#op-maintenance-backups-clear) | writes database |  | `preview_id` | Clear the previewed transaction backups to the Recycle Bin or permanently, and return the operation ID that Activity records. |
-| [`maintenance.interrupted_stage.preview`](#op-maintenance-interrupted_stage-preview) | preview |  | — | Preview clearing the interrupted-stage copies: the incomplete copies startup recovery set aside in the backup folder's `interrupted-stage` folder (a half-written staged copy, a partial backup, an Undo's partial safety copy), one folder per operation. |
+| [`maintenance.interrupted_stage.preview`](#op-maintenance-interrupted_stage-preview) | preview |  | — | Preview clearing the interrupted-stage copies: the incomplete copies startup recovery set aside in the recovery folder's `interrupted-stage` folder (a half-written staged copy, a partial backup, an Undo's partial safety copy), one folder per operation. |
 | [`maintenance.interrupted_stage.clear`](#op-maintenance-interrupted_stage-clear) | writes database |  | `preview_id` | Clear the previewed interrupted-stage copies, exactly as previewed. |
 | [`maintenance.activity.record`](#op-maintenance-activity-record) | writes database |  | — | Record an authenticated client's desktop maintenance outcome in Activity. |
 | [`maintenance.database.backup`](#op-maintenance-database-backup) | read-only |  | — | Create a verified backup copy of the database. |
@@ -127,13 +127,13 @@ The 20 operations of this area, generated from the code like the rest of the [op
 
 <a id="op-maintenance-backups-status"></a>
 <details>
-<summary><code>maintenance.backups.status</code>: Measure the configured backup folder: files, bytes and the disk's free space.</summary>
+<summary><code>maintenance.backups.status</code>: Measure the recovery folder: files, bytes and the disk's free space.</summary>
 
 - **Arguments:** none.
 - **Result:** the counts and bytes, the free space, the capacity assessment's `proposal` (the
   recovery limit proposed from the volume) and `warnings` for the saved limits; every capacity
   assessment reports `planned_file_count`, `planned_bytes`, `maximum_file_count`, `maximum_bytes`
-  and `limit_source`; `configured: false` when no backup folder is set.
+  and `limit_source`; `configured: false` when no recovery folder is set.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `maintenance_backups_status` · HTTP `POST
@@ -178,7 +178,7 @@ The 20 operations of this area, generated from the code like the rest of the [op
 
 <a id="op-maintenance-interrupted_stage-preview"></a>
 <details>
-<summary><code>maintenance.interrupted_stage.preview</code>: Preview clearing the interrupted-stage copies: the incomplete copies startup recovery set aside in the backup folder's <code>interrupted-stage</code> folder (a half-written staged copy, a partial backup, an Undo's partial safety copy), one folder per operation.</summary>
+<summary><code>maintenance.interrupted_stage.preview</code>: Preview clearing the interrupted-stage copies: the incomplete copies startup recovery set aside in the recovery folder's <code>interrupted-stage</code> folder (a half-written staged copy, a partial backup, an Undo's partial safety copy), one folder per operation.</summary>
 
 - **Arguments:** *`destination`*, *`operation_ids`*. optional `operation_ids` to preview a run's
   remaining folders. The destination is the Recycle Bin.

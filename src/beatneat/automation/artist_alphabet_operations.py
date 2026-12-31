@@ -38,6 +38,7 @@ from beatneat.application.artist_names import (
     read_library_spellings,
     read_research_evidence,
 )
+from beatneat.application.lookup_consent import SettingsUnreadableError
 from beatneat.config import UserSettings
 from beatneat.db import artist_alphabet as saved
 from beatneat.db.engine import SessionFactory
@@ -191,6 +192,10 @@ def lookup(
             if exc.failure_kind == "cancelled" or stopped():
                 result["cancelled"] = True
                 break
+            if exc.failure_kind == "not_sent":
+                unreadable = isinstance(exc, SettingsUnreadableError)
+                result["stop_reason"] = "settings_unreadable" if unreadable else "settings_changed"
+                break
             if exc.failure_kind == "http" and exc.status in (404, 410) and not exc.retryable:
                 # A merged or removed artist says nothing about the next one.
                 result["retired"] += 1
@@ -227,11 +232,7 @@ def lookup(
     looked, left = result["looked_up"], result["remaining"]
     done = "Looked up 1 artist." if looked == 1 else f"Looked up {looked:,} artists."
     rest = "1 still needs a lookup." if left == 1 else f"{left:,} still need a lookup."
-    result["message"] = (
-        f"{done} {rest} Open Library > Artist names to see and write the names."
-        if left
-        else f"{done} Open Library > Artist names to see and write the names."
-    )
+    result["message"] = f"{done} {rest}" if left else done
     return result
 
 

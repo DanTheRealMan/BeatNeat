@@ -6,6 +6,7 @@ import hashlib
 import os
 import struct
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -330,6 +331,7 @@ def test_leveling_uses_a_verified_recovery_copy_and_exact_undo(tmp_path: Path) -
     result = transaction.publish(transaction.stage_prepared(work, prepare))
     assert result.state == "COMMITTED"
     assert result.started["write_kind"] == "audio_leveling"
+    assert transaction._now(result).finished()[0] == "Recovered the verified leveling."
     assert item.source.read_bytes() == _STAGE_BYTES
     assert transaction.undo(result.entry_id).state == "UNDONE"
     assert item.source.read_bytes() == codec.original
@@ -423,6 +425,43 @@ def test_recovery_restores_the_vacated_original_after_interrupted_promotion(
     assert transaction.journal.entry("e" * 32).state == "FAILED"
 
 
+@pytest.mark.parametrize("moment", ["before", "after"])
+def test_a_stop_around_the_end_leaves_no_working_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    from beatneat.application.transaction_recovery import recover_media_transactions
+
+    class Interrupted(BaseException):
+        pass
+
+    codec = FakeCodec()
+    factory, root, item, transaction = _setup(tmp_path, "Track.flac", codec)
+    add = transaction._add
+
+    def stop(operation_id: str, state: str, *arguments: Any, **options: Any) -> None:
+        if state == "COMMITTED" and moment == "before":
+            raise Interrupted
+        add(operation_id, state, *arguments, **options)
+        if state == "COMMITTED":
+            raise Interrupted
+
+    monkeypatch.setattr(transaction, "_add", stop)
+    with pytest.raises(Interrupted):
+        transaction.execute(
+            item,
+            options=_OPTIONS,
+            recovery_root=root,
+            run_id="d" * 32,
+            codec=codec,
+            apply_tags=lambda _source, _stage, _plan: None,
+            operation_id="e" * 32,
+        )
+    recover_media_transactions(factory)
+    assert transaction.journal.entry("e" * 32).state == "COMMITTED"
+    assert item.source.read_bytes() == _STAGE_BYTES
+    assert not list(tmp_path.glob(".convert-*"))
+
+
 def test_undo_refuses_an_existing_file_at_the_original_location(tmp_path: Path) -> None:
     codec = FakeCodec()
     _, root, item, transaction = _setup(tmp_path, "Track.wav", codec)
@@ -507,3 +546,42 @@ def test_restart_finishes_an_interrupted_conversion_playlist_swap(
     assert not item.target.exists()
     assert item.source.read_bytes() == _NAS_FIXTURE_BYTES
     assert playlist.read_bytes() == original
+
+
+@pytest.mark.parametrize("change", ["existing", "replaced", "occupied", "none"])
+def test_undo_only_cleans_its_own_empty_folders(tmp_path: Path, change: str) -> None:
+    from dataclasses import replace
+
+    from beatneat.application.format_conversion_transactions import FormatConversionTransactions
+
+    codec = FakeCodec()
+    factory, root, item, transaction = _setup(
+        tmp_path, "River.wav", codec, location=ConversionLocation.BESIDE
+    )
+    parent = tmp_path / "Player"
+    parent.mkdir()
+    folder = parent / "Light" / "Dawn"
+    if change == "existing":
+        folder.mkdir(parents=True)
+    target = folder / "River.flac"
+    result = transaction.execute(
+        replace(item, target=target, enter_library=False),
+        options=_OPTIONS,
+        recovery_root=root,
+        run_id="b" * 32,
+        codec=codec,
+        apply_tags=lambda *_: None,
+    )
+    assert result.state == "COMMITTED"
+    if change == "occupied":
+        (folder / "note").write_bytes(b"keep")
+    elif change == "replaced":
+        folder.rename(parent / "Moved")
+        folder.mkdir()
+        (parent / "Moved" / target.name).rename(target)
+    restored = FormatConversionTransactions(factory).undo(result.entry_id)
+    assert restored.state == "UNDONE"
+    assert parent.exists() and not target.exists()
+    assert folder.exists() == (change != "none")
+    if change == "none":
+        assert not folder.parent.exists()

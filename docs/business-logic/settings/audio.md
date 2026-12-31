@@ -12,9 +12,9 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
 | `lossless_conversion_enabled` | [Audio and formats → Formats and conversion → Lossless conversion](#setting-lossless-conversion-enabled) | On | On · Off | Allow verified lossless conversion from WAV and SHN to FLAC. | yes |
-| `lossless_conversion_replace_originals` | [Audio and formats → Formats and conversion → Converted originals](#setting-lossless-conversion-replace-originals) | On (move to the recovery folder) | On · Off | Move verified conversion originals to managed recovery or keep them beside the FLAC. | yes |
+| `lossless_conversion_replace_originals` | [Audio and formats → Formats and conversion → Converted originals](#setting-lossless-conversion-replace-originals) | On (move to the recovery folder) | On · Off | Move verified conversion originals to the recovery folder or keep them beside the FLAC. | yes |
 | `ffmpeg_executable` | [Audio and formats → Formats and conversion → ffmpeg executable](#setting-ffmpeg-executable) | ffmpeg | ffmpeg (default) · An absolute path · Not found · Empty | Select the FFmpeg program for audio conversion and playback of APE files. | machine-local |
-| `mood_review_low_confidence` | [Audio and formats → Formats and conversion → Mood Review](#setting-mood-review-low-confidence) | Off | On · Off | Show tracks with an unresolved Energy or Valence below the confidence bar. | machine-local |
+| `mood_review_low_confidence` | [Audio and formats → Formats and conversion → Mood Review](#setting-mood-review-low-confidence) | Off | On · Off | List tracks with an unsure Energy or Feel under To confirm in the Mood tool. | machine-local |
 | `mood_playlist_include_low_confidence` | [Audio and formats → Formats and conversion → Use low-confidence Mood scores in playlists](#setting-mood-playlist-include-low-confidence) | On | On · Off | Allow uncertain scores in playlist ranges and key-and-energy ordering. | yes |
 | `mood_model_directory` | [Audio and formats → Formats and conversion → CLAP model folder override](#setting-mood-model-directory) | Empty | `empty` · `path` | Use a different local copy of the pinned CLAP checkpoint. | machine-local |
 | `overnight_measure` | [Audio and formats → Formats and conversion → Measure mood, tempo and key overnight](#setting-overnight-measure) | Off | `off` · `nightly` | Read every track a few hours each night until the whole Library is done. | yes |
@@ -105,18 +105,18 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 
 **Choices and their effect**
 
-- **On**: The original moves to verified managed recovery in the backup folder (`lossless-conversion-recovery/<id>/<name>` there): a byte-verified copy first, then the source is removed, and its Plex playlist entries follow it to the FLAC. Undo (convert lossless undo) restores the original and moves the FLAC to recovery. A move that is refused keeps the original next to the FLAC. The preview is refused without a backup folder, and the batch is checked against the recovery limits before any file changes.
+- **On**: The original moves to the Recovery folder (`lossless-conversion-recovery/<id>/<name>` there): a byte-verified copy first, then the source is removed, and its Plex playlist entries follow it to the FLAC. Undo (convert lossless undo) restores the original and moves the FLAC to recovery. A move that is refused keeps the original next to the FLAC. The preview is refused without a Recovery folder, and the batch is checked against the recovery limits before any file changes.
 - **Off**: The FLAC is written next to the original and the original stays where it is; a later preview of that file reports its FLAC name as taken (`collision`), so it is not converted twice.
 
-**Default.** On (move to the recovery folder): the FLAC takes the original's place in the folder, while managed recovery keeps the original restorable.
+**Default.** On (move to the recovery folder): the FLAC takes the original's place in the folder, while the recovery folder keeps the original restorable.
 
-**Example.** Once a new FLAC is verified, this option moves the WAV to managed recovery. Undo can restore its exact bytes.
+**Example.** Once a new FLAC is verified, this option moves the WAV to the recovery folder. Undo can restore its exact bytes.
 
-**Works with other settings.** Read only while Lossless conversion is on. Needs a Backup directory and room under the recovery limits (Recovery capacity limit, Recovery capacity limit). The conversion preview binds the value, as does a Full Auto preview with WAV or SHN files, so changing it invalidates those pending confirmation IDs.
+**Works with other settings.** Read only while Lossless conversion is on. Needs a Recovery folder and room under the recovery limits (Recovery capacity limit, Recovery capacity limit). The conversion preview binds the value, as does a Full Auto preview with WAV or SHN files, so changing it invalidates those pending confirmation IDs.
 
 **When to change it.** Keep it on so each folder ends with one copy of each recording. Turn it off to keep the WAV or SHN beside its FLAC, for example while another program still reads the originals.
 
-**What never changes.** An original is never deleted: it moves only after its FLAC is verified, as a verified copy in managed recovery that Undo brings back. Sidecar files (.txt, .md5, .ffp, .cue ...) are never touched.
+**What never changes.** An original is never deleted: it moves only after its FLAC is verified, as a verified copy in the recovery folder that Undo brings back. Sidecar files (.txt, .md5, .ffp, .cue ...) are never touched.
 
 *Settings → Audio and formats → Formats and conversion → Converted originals · exported and imported with settings profiles.*
 
@@ -153,22 +153,22 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 <details>
 <summary><b>Mood Review</b> · <code>mood_review_low_confidence</code> · default: Off</summary>
 
-**What it decides.** Whether Review shows tracks with unresolved low-confidence axes.
+**What it decides.** Whether you are asked about songs the model could not place with 80% confidence.
 
 **Choices and their effect**
 
-- **On**: Show the Mood to confirm filter in the Review list's Mood measurements.
-- **Off**: Hide the Mood to confirm filter.
+- **On**: List them under To confirm, beside the tracks with a sure reading.
+- **Off**: List them under Unknown.
 
-**Default.** Off. Mood suggestions and manual confirmations are available in the normal queue.
+**Default.** Off. To confirm holds only the tracks with a sure energy or feel.
 
-**Example.** Listen to a track with Unknown Valence and confirm Positive or Negative.
+**Example.** Listen to a track with an unknown feel and confirm Positive or Negative.
 
-**Works with other settings.** The filter includes an axis below 80% until you confirm its band.
+**Works with other settings.** A track stays under To confirm until you confirm the band below 80%.
 
 **When to change it.** Turn it on when you want to listen to tracks the model found uncertain.
 
-**What never changes.** Review updates playlist facts. Mood tags use a separate exact preview.
+**What never changes.** Confirming saves facts for playlists. Mood tags have their own question.
 
 *Settings → Audio and formats → Formats and conversion → Mood Review · machine-local: settings profiles do not export it.*
 
@@ -178,20 +178,20 @@ Conversion, playback loudness, song starts and ends, and damaged or unsupported 
 <details>
 <summary><b>Use low-confidence Mood scores in playlists</b> · <code>mood_playlist_include_low_confidence</code> · default: On</summary>
 
-**What it decides.** When on, current model scores below 80% confidence still qualify, so a mid-energy track can stay in the measured part of an ordered playlist; off waits until you confirm the band in Review.
+**What it decides.** When on, current model scores below 80% confidence still qualify, so a mid-energy track can stay in the measured part of an ordered playlist; off waits until you confirm the band in the Mood tool.
 
 **Choices and their effect**
 
 - **On**: Use current model scores, including scores below 80% confidence.
-- **Off**: Use a score only after you confirm its band in Review.
+- **Off**: Use a score only after you confirm its band in the Mood tool.
 
 **Default.** On. A current score can qualify for ranges or ordering without a confirmed band.
 
 **Example.** A mid-energy track can stay in the measured part of an ordered playlist.
 
-**Works with other settings.** Ranges and ordering use current model scores. Named rules use bands from Review.
+**Works with other settings.** Ranges and ordering use current model scores. Named rules use the bands you confirmed.
 
-**When to change it.** Turn this off to use only scores for Energy or Valence bands you confirmed in Review.
+**When to change it.** Turn this off to use only scores for Energy or Feel bands you confirmed.
 
 **What never changes.** The preview binds this policy and shows the exact playlist order before you confirm.
 
@@ -643,7 +643,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 - **Beside the original** (`beside`): Keep the original and use its folder for the new extension.
 - **Mirror tree** (`mirror_tree`): Keep the Library folder layout under a folder you choose.
-- **Replace the original** (`replace`): Keep exact original bytes in managed recovery.
+- **Replace the original** (`replace`): Keep exact original bytes in the recovery folder.
 - **Export only** (`export_only`): Write outside the Library for a device or another application.
 
 **Default.** Beside the original keeps the source and puts a new extension in the same folder.
@@ -654,7 +654,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **When to change it.** Set the location you use most often. You can change it for each run.
 
-**What never changes.** The preview names every destination. Existing destinations are kept. An in-place replacement stores the exact original in managed recovery first.
+**What never changes.** The preview names every destination. Existing destinations are kept. An in-place replacement stores the exact original in the recovery folder first.
 
 *Settings → Audio and formats → Formats and conversion → Advanced → Default conversion location · exported and imported with settings profiles.*
 
@@ -729,7 +729,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **When to change it.** Choose Tag in place to keep WAV files as WAV, for example for a player or editor that needs uncompressed files.
 
-**What never changes.** Neither choice writes without a preview and its confirmation, every write keeps a verified backup with Undo, a conversion keeps the original in managed recovery, and the audio data of a WAV that is tagged in place never changes.
+**What never changes.** Neither choice writes without a preview and its confirmation, every write keeps a verified backup with Undo, a conversion keeps the original in the recovery folder, and the audio data of a WAV that is tagged in place never changes.
 
 *Settings → Audio and formats → Formats and conversion → Advanced → WAV files in Full Auto and processing · exported and imported with settings profiles.*
 
@@ -839,7 +839,7 @@ WebM is Matroska, so the new name is enough: no byte of the file changes. Tools 
 
 Local M3U and M3U8 playlists follow the new name while Update playlist files when BeatNeat moves or removes files is on. A renamed WebM file is still WebM inside, so it still takes no cover.
 
-A file with a video track stays out of Duplicates either way. Backups go to the Backup directory.
+A file with a video track stays out of Duplicates either way. Backups go to the Recovery folder.
 
 **When to change it.** Turn it on when Plex, Jellyfin, Emby or Navidrome serves the music and leaves these files out. Keep it off when a web browser or a web player plays your files directly from the folder, because browsers play .webm files and not .mka files.
 
@@ -857,7 +857,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **Choices and their effect**
 
-- **Convert to a real MP3 · Recommended** (`convert_to_mp3`): Decoded with ffmpeg and encoded as MPEG Layer III with libmp3lame (MP2 conversion bitrate), the ID3 tag and cover copied frame for frame, the length (within 50 ms) and a clean decode verified; the original goes to managed recovery and the conversion can be undone. Without libmp3lame, or when the audio does not decode, the file is renamed to .mp2 instead.
+- **Convert to a real MP3 · Recommended** (`convert_to_mp3`): Decoded with ffmpeg and encoded as MPEG Layer III with libmp3lame (MP2 conversion bitrate), the ID3 tag and cover copied frame for frame, the length (within 50 ms) and a clean decode verified; the original goes to the recovery folder and the conversion can be undone. Without libmp3lame, or when the audio does not decode, the file is renamed to .mp2 instead.
 - **Rename to .mp2** (`rename_to_mp2`): Only the extension changes (filename-only transaction with a verified backup, playlist carry and Undo); the audio stays Layer II.
 - **Report only** (`report`): The preview lists the files; nothing changes.
 
@@ -869,7 +869,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **When to change it.** Choose Rename to .mp2 to never re-encode lossy audio; Report only to decide file by file.
 
-**What never changes.** Nothing is ever deleted: the original MP2 stays in managed recovery, an Undo puts it back byte for byte (the MP3 then goes to recovery); a file is never overwritten.
+**What never changes.** Nothing is ever deleted: the original MP2 stays in the recovery folder, an Undo puts it back byte for byte (the MP3 then goes to recovery); a file is never overwritten.
 
 *Settings → Audio and formats → Formats and conversion → Advanced → MPEG Layer II under .mp3 · exported and imported with settings profiles.*
 
@@ -1112,15 +1112,15 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 **Choices and their effect**
 
 - **When a scan sees it · Recommended** (`at_scan`): The scan records the finding at once, also for a file it could not read (an inventory error), so Review \> Damaged sources shows it as `lost_audio`.
-- **When the integrity audit runs** (`on_audit`): Only the audio-integrity check records it.
+- **When the integrity check runs** (`on_audit`): Only the audio-integrity check records it.
 
-**Default.** When a scan sees it: an empty file the integrity audit never reaches would otherwise stay unseen.
+**Default.** When a scan sees it: an empty file the integrity check never reaches would otherwise stay unseen.
 
 **Example.** Empty FLAC files a scan could not read sit as inventory errors; with When a scan sees it, the next scan lists each as lost audio with the guidance to restore it.
 
 **Works with other settings.** Read by every library scan; Damaged sources: real container names the bytes.
 
-**When to change it.** Choose When the integrity audit runs to keep scans free of audits.
+**When to change it.** Choose When the integrity check runs to keep scans short.
 
 **What never changes.** Only the stored audit changes; an empty file is never deleted or written.
 
@@ -1161,7 +1161,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **Choices and their effect**
 
-- **Offer the lossless remux · Recommended** (`offer`): The MPEG frames are copied byte for byte into a plain MP3 (no re-encode) with the file's tags, checked (the same frames and duration, a clean ffmpeg decode), the original moved to managed recovery, every step journaled; RIFF wrapped MP3 undo puts the original back. A preview, a confirmation and an execute, never automatic.
+- **Offer the lossless remux · Recommended** (`offer`): The MPEG frames are copied byte for byte into a plain MP3 (no re-encode) with the file's tags, checked (the same frames and duration, a clean ffmpeg decode), the original moved to the recovery folder, every step journaled; RIFF wrapped MP3 undo puts the original back. A preview, a confirmation and an execute, never automatic.
 - **Off** (`off`): The files are listed with their layout and no offer; a preview marks them `report`.
 
 **Default.** Offer the lossless remux: the audio is an intact MP3 stream that only its container hides from ffmpeg and Full Auto.
@@ -1172,7 +1172,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **When to change it.** Choose Off to keep such files as they are or to repair them with another tool.
 
-**What never changes.** Nothing is deleted: the original stays in managed recovery (byte-verified) after the repair and the MP3 after an Undo; a failed check changes nothing.
+**What never changes.** Nothing is deleted: the original stays in the recovery folder (byte-verified) after the repair and the MP3 after an Undo; a failed check changes nothing.
 
 *Settings → Audio and formats → Damaged and unsupported files → Advanced → Damaged sources: RIFF-wrapped MP3s · exported and imported with settings profiles.*
 
@@ -1186,11 +1186,11 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **Choices and their effect**
 
-- **Library, recovery and recycle bins · Recommended** (`library_recovery_and_recycle`): Also the managed recovery folder (the backup folder) and the recycle bins at every folder level above it and the Library roots (QNAP @Recycle, Synology #recycle, a Samba share's .recycle and a drive's Windows Recycle Bin, whose renamed files are found by the names they had); each folder walked once (bounded) into a cached name index.
-- **Library and recovery** (`library_and_recovery`): The managed recovery folder too, no recycle bin.
+- **Library, recovery and recycle bins · Recommended** (`library_recovery_and_recycle`): Also the recovery folder and the recycle bins at every folder level above it and the Library roots (QNAP @Recycle, Synology #recycle, a Samba share's .recycle and a drive's Windows Recycle Bin, whose renamed files are found by the names they had); each folder walked once (bounded) into a cached name index.
+- **Library and recovery** (`library_and_recovery`): The recovery folder too, no recycle bin.
 - **Library only** (`library_only`): Library files only.
 
-**Default.** Library, recovery and recycle bins: the only clean copy of a damaged file can be in managed recovery or a share's recycle bin.
+**Default.** Library, recovery and recycle bins: the only clean copy of a damaged file can be in the recovery folder or a share's recycle bin.
 
 **Example.** Johnnie Taylor 'Disco Lady' has a truncated final frame in every backup; a clean 320 kbps copy sits in M:\\@Recycle\\BeatNeat Recovery, and it is listed first among the `recovery_candidates`.
 
@@ -1208,11 +1208,13 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 <details>
 <summary><b>Full decode check: sensitivity</b> · <code>decode_verify_sensitivity</code> · default: Standard</summary>
 
-**What it decides.** Standard marks a 4-minute MP3 with 40 decoder errors Damaged and one with 2 Worth a look, Strict counts a single corrupt frame as damage, and a FLAC MD5 mismatch is damage under every choice. The check, under Tools \> Full decode check, also judges errors a minute, runs of digital silence inside the music, dropouts and audio that decodes shorter than its header says. A file is Verified, Worth a look, Damaged or Can't be decoded. A changed choice judges the stored measurements again without decoding anything.
+**What it decides.** Standard marks a 4-minute MP3 with 40 decoder errors Damaged and one with 2 Worth a look, Strict counts a single corrupt frame as damage, and a FLAC MD5 mismatch is damage under every choice. The check, under Tools \> Full decode check, also judges errors a minute, runs of digital silence inside the music, dropouts and audio that decodes shorter than its header says. A FLAC whose own checksum and full length prove that every sample is whole is never Damaged.
+
+A file is Verified, Worth a look, Damaged or Can't be decoded. A changed choice judges the stored measurements again without decoding anything.
 
 **Choices and their effect**
 
-- **Strict** (`strict`): Any decoder error, any run of digital silence or a decode one second short is damage. Example: an MP3 with a single corrupt frame (1 error) is Damaged.
+- **Strict** (`strict`): Any decoder error, any run of digital silence or a decode one second short is damage, except in a FLAC whose own checksum and length are right. Example: an MP3 with a single corrupt frame (1 error) is Damaged.
 - **Standard · Recommended** (`standard`): Damage is 3 or more decoder errors at 1 or more a minute, 3 or more runs of digital silence, or a decode more than 5 s (and 2 %) short; less is Worth a look. Example: a 4-minute MP3 with 40 errors is Damaged, one with 2 errors is Worth a look.
 - **Lenient** (`lenient`): Only heavy damage counts: 21 or more errors at 5 or more a minute, 10 or more runs of silence, or a decode more than 30 s (and 5 %) short. Example: a live set of an hour with 30 errors is Worth a look.
 
@@ -1220,7 +1222,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **Example.** A FLAC copied over a failing disk decodes without an error, but its samples no longer match the MD5 signature in its header: Damaged, with Replace from backup offered.
 
-**Works with other settings.** Full decode check: damaged files decides whether a damaged file is held from automatic writes. A decode shorter than the header is only Worth a look when the integrity audit found the header's length wrong (Repair duration header fixes it).
+**Works with other settings.** Full decode check: damaged files decides whether a damaged file is held from automatic writes. A decode shorter than the header is only Worth a look when the integrity check found the header's length wrong (Repair duration header fixes it).
 
 **When to change it.** Choose Strict to find every flaw before archiving a library; Lenient for a library of old rips where small flaws are expected.
 
@@ -1509,7 +1511,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **When to change it.** Set it when the comparison should use other copies than the genre repair.
 
-**What never changes.** Mirror copies are only read; a restore goes through managed recovery's restore.
+**What never changes.** Mirror copies are only read; a restore uses the recovery folder.
 
 *Settings → Audio and formats → Damaged and unsupported files → Advanced → Compare with backup copies: mirror folders · machine-local: settings profiles do not export it.*
 

@@ -81,7 +81,12 @@ from beatneat.application.review_facets import (
     row_facet_mask,
     sources_of,
 )
-from beatneat.application.review_lists import read_kept_tracks, read_review_list_facts
+from beatneat.application.review_lists import (
+    count_kept_tracks,
+    kept_track_ids,
+    read_kept_tracks,
+    read_review_list_facts,
+)
 from beatneat.application.review_preconditions import preconditions_of
 from beatneat.application.review_queue_paths import (
     path_change_kinds,
@@ -95,6 +100,7 @@ from beatneat.application.review_rows import (
     review_search_text,
     review_state_word_pair,
 )
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.application.worker_reads import read_in_worker
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.field_policies import FieldPolicies
@@ -473,7 +479,7 @@ def row_facts(
         threshold=confidence_threshold,
         evidence_json=item.evidence_confidence_json,
     )
-    attention = rechecks[0] or rechecks[1]
+    attention = rechecks[0] or rechecks[1] or bool(approval_warnings(item))
     mask = row_facet_mask(
         item,
         path_kind=path_kind,
@@ -486,11 +492,15 @@ def row_facts(
     awaits = bool(
         item.review_state == ReviewState.APPROVED.value
         and not applied
-        and (has_changes or (path_kind != "none" and item.effective_change_state != "no_changes"))
+        and (
+            item.saved_cover
+            or has_changes
+            or (path_kind != "none" and item.effective_change_state != "no_changes")
+        )
     )
     tone = (
         "success"
-        if applied
+        if applied and not item.apply_undone
         else "failure"
         if item.damaged_source
         else "attention"
@@ -504,9 +514,10 @@ def row_facts(
         shown=shown,
         attention=attention,
         state_word=pair[path_kind != "none"],
-        decide=item.review_state == ReviewState.REQUIRED.value and not applied,
+        decide=item.apply_undone
+        or (item.review_state == ReviewState.REQUIRED.value and not applied),
         awaits_apply=awaits,
-        applied=applied,
+        applied=applied and not item.apply_undone,
         tone=tone,
     )
 
@@ -800,10 +811,11 @@ class ReviewReadModel:
         self._failed: str | None = None
         self._last_build = float("-inf")
         self._roots: tuple[Path, ...] | None = None
-        self._kept: tuple[str, list[Any]] | None = None
+        # The newest kept list: the revision, the search and every track's id.
+        self._kept: tuple[str, tuple[str, ...], tuple[int, ...]] | None = None
         self._walks: dict[str, tuple[str, int, float, tuple[array[float], array[int]]]] = {}
         self._walking: set[str] = set()
-        self._kept_count: tuple[str, int] | None = None
+        self._kept_count: tuple[str, tuple[str, ...], int] | None = None
         self._database = None if database is None else str(database)
         # None: not decided yet; False: reads run here; True: in the reads' worker processes.
         self._offload: bool | None = None if offload else False
@@ -981,7 +993,7 @@ class ReviewReadModel:
                 # Kept tracks left the proposals queue and cannot have this proof.
                 return PageResult([], None, revision, "kept", changed)
             return self._kept_page(query, after, int(limit), revision, changed)
-        if query.plain:
+        if query.plain and not (skipped and query.state == "decide"):
             return self._database_page(query, after, int(limit), revision, changed)
         if query.state == "skipped" and not query.facets and not query.terms:
             return self._skipped_page(query, after, int(limit), revision, changed, skipped)
@@ -1207,14 +1219,25 @@ class ReviewReadModel:
         more = False
         with self.reads() as session:
             repository = IdentificationReviewRepository(session)
-            # The Approved state also leaves out approvals with nothing to write (as the
-            # desktop's): it reads on until the page is full.
+            # Bound the second read to the newest undone proposals. Scanning every
+            # applied track to find one Undo can otherwise stall a large queue.
+            from beatneat.db.undone_applies import all_undone_candidates
+
+            undone = tuple(all_undone_candidates(session)) if query.state == "decide" else ()
             while True:
                 batch = (
                     repository.list_queue_page(limit=limit + 1, after=key, state="approved")
                     if query.state == "approved"
                     else self._keyset_items(repository, query.state, key, limit + 1)
                 )
+                if undone:
+                    restored = repository.list_queue_page(
+                        limit=limit + 1, after=key, state="applied", candidate_ids=undone
+                    )
+                    batch = sorted(
+                        [*batch, *restored],
+                        key=lambda row: (-row.confidence_score, row.inventory_record_id),
+                    )[: limit + 1]
                 for item in batch:
                     if len(rows) == limit:
                         more = True
@@ -1225,7 +1248,9 @@ class ReviewReadModel:
                     )
                     rendered = self._row(item, kind)
                     last = item
-                    if query.state == "approved" and not rendered["_awaits_apply"]:
+                    if query.state == "decide" and not rendered["decidable"]:
+                        continue
+                    if query.state == "applied" and item.apply_undone:
                         continue
                     rows.append(rendered)
                     shown.append(item)
@@ -1269,7 +1294,7 @@ class ReviewReadModel:
         rows = [
             row
             for row in self.rendered(chosen[:limit])
-            if row.get("_review_state") == ReviewState.REQUIRED.value
+            if row.get("decidable") and not row.get("_apply_undone")
         ]
         cursor = None
         if len(chosen) > limit:
@@ -1366,31 +1391,18 @@ class ReviewReadModel:
         revision: str,
         changed: bool,
     ) -> PageResult:
-        cached = self._kept
-        if cached is None or cached[0] != revision:
-            with self.reads() as session:
-                tracks = read_kept_tracks(session)
-            cached = (revision, tracks)
-            self._kept = cached
-        tracks = cached[1]
-        if query.terms:
-            tracks = [
-                track
-                for track in tracks
-                if all(
-                    term
-                    in " ".join(
-                        str(value or "")
-                        for value in (track.path, track.artist, track.title, track.album)
-                    ).casefold()
-                    for term in query.terms
-                )
-            ]
-        start = 0
-        if after is not None:
-            ids = [track.inventory_record_id for track in tracks]
-            start = ids.index(after.record_id) + 1 if after.record_id in ids else 0
-        chosen = tracks[start : start + limit + 1]
+        with self.reads() as session:
+            cached = self._kept
+            if cached is None or cached[:2] != (revision, query.terms):
+                # 0.9.10: the database searches, so every kept track is found and none is lost
+                # beyond a limit. Each page reads its own rows.
+                cached = (revision, query.terms, kept_track_ids(session, query.terms))
+                self._kept = cached
+            ids = cached[2]
+            start = 0
+            if after is not None and after.record_id in ids:
+                start = ids.index(after.record_id) + 1
+            tracks = read_kept_tracks(session, ids=ids[start : start + limit])
         display = self.display()
         rows = [
             {
@@ -1412,14 +1424,23 @@ class ReviewReadModel:
                 "_candidate_id": None,
                 "_record_id": track.inventory_record_id,
             }
-            for track in chosen[:limit]
+            for track in tracks
         ]
         cursor = None
-        if len(chosen) > limit:
-            cursor = Cursor(
-                query.digest(), revision, 0, chosen[limit - 1].inventory_record_id
-            ).encode()
+        if len(ids) > start + limit:
+            cursor = Cursor(query.digest(), revision, 0, ids[start + limit - 1]).encode()
         return PageResult(rows, cursor, revision, "kept", changed)
+
+    def _kept_total(self, revision: str, terms: tuple[str, ...]) -> int:
+        listed = self._kept
+        if listed is not None and listed[:2] == (revision, terms):
+            return len(listed[2])
+        cached = self._kept_count
+        if cached is None or cached[:2] != (revision, terms):
+            with self.reads() as session:
+                cached = (revision, terms, count_kept_tracks(session, terms))
+            self._kept_count = cached
+        return cached[2]
 
     # -- counts ---------------------------------------------------------------------------------
 
@@ -1441,12 +1462,11 @@ class ReviewReadModel:
         )
         if not ready:
             counts.pop("issue:letters", None)
-        cached = self._kept_count
-        if cached is None or cached[0] != revision:
-            with self.reads() as session:
-                cached = (revision, read_review_list_facts(session).kept)
-            self._kept_count = cached
-        counts["state:kept"] = 0 if "issue:letters" in query.facets else cached[1]
+        # 0.9.10: the ones the search leaves, as in every other state.
+        kept = 0 if "issue:letters" in query.facets else self._kept_total(revision, query.terms)
+        counts["state:kept"] = kept
+        if query.state == "kept":
+            counts["shown"] = kept
         return {
             "loading": False,
             "counts": counts,
@@ -1482,6 +1502,8 @@ class ReviewReadModel:
             "changes": changes_text(facts.mask, kind),
             "evidence": evidence_text(facts.mask),
             "damaged": bool(item.damaged_source),
+            "approval_warnings": list(approval_warnings(item)),
+            "undone_at": item.undone_at.isoformat() if item.undone_at else None,
             "recording_check_pending": item.recording_check_pending,
             # 0.8.64: the desktop's Integrity badge (a damaged source, or a saved audio check
             # from an older version: "Checked by an older version: check again"), else None.
@@ -1489,7 +1511,9 @@ class ReviewReadModel:
             "integrity": review_damage_badge(item),
             "needs_you": bool(item.damaged_source or facts.attention),
             "decidable": facts.decide,
-            "approved": item.review_state == ReviewState.APPROVED.value and not facts.applied,
+            "_apply_undone": item.apply_undone,
+            "approved": item.review_state == ReviewState.APPROVED.value
+            and item.candidate_status != "applied",
             "_awaits_apply": facts.awaits_apply,
             "_low": percent is None or percent < threshold,
             "_path": item.path,

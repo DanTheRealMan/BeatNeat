@@ -25,6 +25,7 @@ from beatneat.automation.tempo_key_batch import (
     TempoKeyBatchOperations,
     TempoKeyScope,
 )
+from beatneat.automation.tempo_key_batch_write import TempoKeyBatchWrite
 from beatneat.automation.tempo_key_operations import TempoKeyOperations
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.operation_run_repository import OperationRunRepository, utc_now
@@ -155,6 +156,66 @@ class _Controls:
         self.positions.append((done, total))
 
 
+@pytest.mark.usefixtures("temporary_worker_limit")
+def test_an_interrupted_batch_hands_its_confirmation_to_the_run_that_continues_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-tempo-interrupted")
+    paths = [
+        _candidate(seeded.source_path, name) for name in ("01 Synthetic.mp3", "02 Synthetic.mp3")
+    ]
+    _estimate_patches(monkeypatch)
+
+    with closing(AutomationService.open(seeded.app_paths)) as service:
+        service.scan(roots=[paths[0].parent])
+        service.update_settings({"worker_processes": 1})
+        chosen = [str(path) for path in paths]
+        measured = service.invoke("library.tempo_key.batch.measure", {"scope": {"paths": chosen}})
+        confirmation = service.invoke(
+            "library.tempo_key.batch.preview", {"run_id": measured["run_id"], "paths": chosen}
+        )["confirmation_id"]
+        batch = TempoKeyBatchWrite(service)
+        first, second = "1" * 32, "2" * 32
+        stopped = batch.execute(confirmation, _Controls(first, {}, stop_after=1))
+        assert stopped["written_count"] == 1
+        with pytest.raises(ValueError, match="already used"):
+            batch.execute(confirmation, _Controls("3" * 32, {}))
+        finished = batch.execute(confirmation, _Controls(second, {}, resumed_from=first))
+        assert finished["written_count"] == 2
+        assert finished["items"][0] == stopped["items"][0]  # not written a second time
+        assert all(ID3(path)["TBPM"].text == ["123"] for path in paths)
+
+
+@pytest.mark.usefixtures("temporary_worker_limit")
+def test_a_song_undone_while_the_write_waited_is_not_reported_as_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-tempo-undone")
+    paths = [
+        _candidate(seeded.source_path, name) for name in ("01 Synthetic.mp3", "02 Synthetic.mp3")
+    ]
+    original = paths[0].read_bytes()
+    _estimate_patches(monkeypatch)
+
+    with closing(AutomationService.open(seeded.app_paths)) as service:
+        service.scan(roots=[paths[0].parent])
+        service.update_settings({"worker_processes": 1})
+        chosen = [str(path) for path in paths]
+        measured = service.invoke("library.tempo_key.batch.measure", {"scope": {"paths": chosen}})
+        confirmation = service.invoke(
+            "library.tempo_key.batch.preview", {"run_id": measured["run_id"], "paths": chosen}
+        )["confirmation_id"]
+        batch = TempoKeyBatchWrite(service)
+        stopped = batch.execute(confirmation, _Controls("1" * 32, {}, stop_after=1))
+        service.invoke("review.undo", {"operation_id": stopped["items"][0]["operation_id"]})
+        finished = batch.execute(confirmation, _Controls("1" * 32, {}, segment=2))
+        assert (finished["written_count"], finished["left_out_count"]) == (1, 1)
+        assert finished["items"][0]["status"] == "blocked"
+        assert "was undone" in finished["items"][0]["message"]
+        assert paths[0].read_bytes() == original
+        assert ID3(paths[1])["TBPM"].text == ["123"]
+
+
 def _record_run(
     service: AutomationService,
     controls: _Controls,
@@ -216,12 +277,19 @@ def test_batch_measures_protected_tags_and_skips_unsupported_formats(tmp_path, m
         service.update_settings({"worker_processes": 1})
         batch = TempoKeyBatchOperations(service)
         scope = TempoKeyScope(paths=[first, second, third])
-        assert batch.plan(scope) == {"total": 3, "potential_count": 2}
+        assert batch.plan(scope) == {
+            "total": 3,
+            "potential_count": 2,
+            "out_of_reach_count": 0,
+            "gone_count": 0,
+        }
         controls = _Controls("1" * 32, batch.arguments_for_measurement(scope))
         _record_run(service, controls)
         assert batch.measure(scope, controls) == {
             "total": 3,
             "potential_count": 2,
+            "out_of_reach_count": 0,
+            "gone_count": 0,
             "completed_count": 2,
             "measured": 2,
             "suggestion_count": 1,
@@ -304,7 +372,12 @@ def test_excluded_policies_need_no_media_probes(tmp_path, monkeypatch) -> None:
         )
         batch = TempoKeyBatchOperations(service)
         scope = TempoKeyScope(library=True)
-        assert batch.plan(scope) == {"total": 1, "potential_count": 0}
+        assert batch.plan(scope) == {
+            "total": 1,
+            "potential_count": 0,
+            "out_of_reach_count": 0,
+            "gone_count": 0,
+        }
         controls = _Controls("2" * 32, batch.arguments_for_measurement(scope))
         _record_run(service, controls)
         assert batch.measure(scope, controls)["suggestion_count"] == 0

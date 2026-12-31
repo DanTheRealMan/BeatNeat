@@ -9,6 +9,8 @@ import pytest
 
 from beatneat.automation import desktop_server
 from beatneat.automation.desktop_server import (
+    DesktopRequestNeverArrived,
+    DesktopRunUnconfirmed,
     DesktopServer,
     DesktopServerDisconnected,
     DesktopServerRefused,
@@ -156,3 +158,67 @@ def test_review_request_lookup_reattaches_read_only_to_the_replacement_writer(
     monkeypatch.setattr(client, "connect", restart)
     monkeypatch.setattr(desktop_server, "live_holder_record", lambda found_db: current)
     assert client._review_request_status(identified)["status"] == "interrupted"
+
+
+@pytest.mark.parametrize("server", ["without the route", "without a bound writer"])
+def test_a_tool_never_falls_back_to_a_request_without_a_name(
+    monkeypatch: pytest.MonkeyPatch, server: str
+) -> None:
+    """0.9.10: a server that can't keep the name is refused, and the request is not sent as a
+    plain run, whose lost answer could be mistaken for another window's."""
+
+    client = object.__new__(DesktopServer)
+    client._review_acquisition = 3 if server == "without the route" else None
+    sent: list[str] = []
+
+    def refuse(method: str, path: str, *_args: Any) -> None:
+        sent.append(f"{method} {path}")
+        raise DesktopServerRefused("Not found", status=404)
+
+    monkeypatch.setattr(client, "_request", refuse)
+    name = "ab" * 16
+    with pytest.raises(ValueError, match="Update the background server to use this tool"):
+        client.run_operation(
+            "audio.repair_files.execute",
+            {},
+            progress=lambda *_args: None,
+            control=lambda: None,
+            reconnect_while=lambda: True,
+            identified_review=True,
+            request_id=name,
+        )
+    route = f"POST /v1/desktop/review/requests/{name}"
+    assert sent == ([route] if server == "without the route" else [])
+
+
+@pytest.mark.parametrize("state", ["never_arrived", "started", "something else"])
+def test_a_lost_tool_request_is_looked_for_by_its_own_name(
+    monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    client = object.__new__(DesktopServer)
+    client._review_acquisition = 3
+    monkeypatch.setattr(client, "_clock", lambda: 0, raising=False)
+    monkeypatch.setattr(client, "_sleep", lambda _seconds: None, raising=False)
+    name, asked = "cd" * 16, []
+
+    def request(method: str, path: str, *_body: Any) -> dict[str, str]:
+        asked.append(path)
+        if method == "POST":
+            raise DesktopServerDisconnected("Synthetic reply loss")
+        return {"request_state": state, "run_id": name}
+
+    monkeypatch.setattr(client, "_request", request)
+
+    def submit() -> dict[str, Any]:
+        return client._submit_review_request(
+            "audio.repair_files.execute", {}, lambda *_args: None, lambda: True, name
+        )
+
+    if state == "started":
+        assert submit()["run_id"] == name
+    else:
+        # Only the server's own word that it never came is a refusal; anything else is unknown.
+        known = state == "never_arrived"
+        with pytest.raises(DesktopRequestNeverArrived if known else DesktopRunUnconfirmed):
+            submit()
+    assert asked == [f"/v1/desktop/review/requests/{name}"] * 2

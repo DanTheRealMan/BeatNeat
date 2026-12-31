@@ -60,6 +60,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from beatneat.application.library_boundaries import available_mutation_roots
+from beatneat.application.lookup_consent import pause_reason
 from beatneat.application.musicbrainz_recheck import (
     MatchedTrack,
     due_in,
@@ -78,10 +79,12 @@ from beatneat.application.provider_runtime import (
 )
 from beatneat.automation.format_conversion_operations import ConversionScope
 from beatneat.automation.tempo_key_batch import BatchControls, _inside, _scope_query
-from beatneat.db.left_out_files import left_out_sql
+from beatneat.db.inventory_scope import library_files
+from beatneat.db.left_out_files import left_out_scope, left_out_sql
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.operation_run_repository import retry_when_busy
 from beatneat.db.repositories import RootRepository
+from beatneat.db.review_repository import review_candidate_keys
 from beatneat.db.tempo_key_batch_repository import BatchTrack, TempoKeyBatchRepository
 from beatneat.domain.musicbrainz_recheck import (
     Comparison,
@@ -121,10 +124,19 @@ _RECORD: Final = (
     "inventory_records AS record "
     "ON record.id = json_extract(track.measurement_document, '$.track_id')"
 )
+_PROPOSALS: Final = (
+    "(track.outcome = 'proposed' OR (track.outcome = 'in_review' AND "
+    "json_extract(track.measurement_document, '$.candidate_id') IS NOT NULL))"
+)
 _WAITING: Final = (
-    "(track.outcome = 'proposed' AND record.review_state = 'required' "
-    "AND record.status != 'unavailable' AND record.current_identification_run_id = "
-    "json_extract(track.measurement_document, '$.identification_run_id'))"
+    # Only the constant proposal predicate above is interpolated, never a run or track value.
+    f"({_PROPOSALS} AND record.review_state = 'required' "  # nosec B608
+    "AND record.status != 'unavailable' AND record.current_identification_run_id IS "
+    "json_extract(track.measurement_document, '$.identification_run_id') "
+    "AND EXISTS (SELECT 1 FROM identification_candidates c WHERE "
+    "c.id = json_extract(track.measurement_document, '$.candidate_id') AND "
+    "c.inventory_record_id = record.id AND c.identification_run_id IS "
+    "record.current_identification_run_id AND c.status = 'proposed'))"
 )
 
 
@@ -204,7 +216,7 @@ class MusicBrainzRecheckRuns:
 
         settings = self.service._settings()
         require_lookups(settings)
-        _scope_query(scope, self._roots(settings))
+        self._query(scope, settings)
         return {
             "scope": scope.model_dump(mode="json"),
             "_match_age": settings.musicbrainz_recheck_age,
@@ -221,7 +233,7 @@ class MusicBrainzRecheckRuns:
         minimum = minimum_age(age)
         cutoff = None if minimum is None else self._now() - minimum
         # Only the first segment selects; Continue keeps the frozen tracks.
-        query = _scope_query(scope, self._roots(settings), check_selection=False)
+        query = self._query(scope, settings, check_selection=False)
         run_id = controls.run_id
         self.store.prepare(run_id, controls.resumed_from, matched_in(query), due_in(query, cutoff))
         counts = self.store.counts(run_id)
@@ -229,10 +241,10 @@ class MusicBrainzRecheckRuns:
         completed = counts.completed_count
         controls.position_progress(completed, due)
         stopped = controls.should_stop()
-        unavailable = False
+        unavailable: str | None = None
         writer_gone = False
         source: Any = None
-        while not stopped and not unavailable and completed < due:
+        while not stopped and unavailable is None and completed < due:
             tracks = self.store.pending(run_id, after=completed, limit=CHUNK_TRACKS)
             if not tracks:
                 raise ValueError("The check's list of tracks is incomplete. Start a new check.")
@@ -250,11 +262,13 @@ class MusicBrainzRecheckRuns:
                     checked.append(
                         self._check(track, source, cutoff, controls.should_stop, settings)
                     )
-                except ProviderHttpError:
+                except ProviderHttpError as error:
                     if controls.should_stop():
                         stopped = True
+                    elif error.failure_kind == "not_sent":
+                        unavailable = pause_reason(error)
                     else:
-                        unavailable = True
+                        unavailable = MUSICBRAINZ_UNAVAILABLE
                     break
                 controls.position_progress(completed + len(checked), due, str(track.path))
             if not self._save(run_id, checked):
@@ -270,8 +284,8 @@ class MusicBrainzRecheckRuns:
             "stopped": stopped,
             "media_changed": False,
         }
-        if unavailable:
-            result.update(paused=True, stop_reason=MUSICBRAINZ_UNAVAILABLE)
+        if unavailable is not None:
+            result.update(paused=True, stop_reason=unavailable)
         elif writer_gone and not controls.should_stop():
             # No Pause or Stop was asked: the run pauses itself, so it ends paused, not
             # completed, and Continue goes on (``runs.SELF_PAUSE_REASONS``).
@@ -341,6 +355,24 @@ class MusicBrainzRecheckRuns:
             if not self.service.derived_writes_allowed():
                 return False
             with self.sessions.begin() as session:
+                # Review can withhold a low-scoring or previously rejected edition.
+                # Bind the proposal it actually shows, including for a legacy match.
+                pending = tuple(
+                    item.match.inventory_id
+                    for item in checked
+                    if item.outcome == "in_review"
+                    and item.match
+                    and item.match.review_state == "required"
+                )
+                visible = (
+                    {
+                        row.record_id: row.candidate_id
+                        for row in session.execute(review_candidate_keys(pending))
+                        if row.candidate_status == "proposed"
+                    }
+                    if pending
+                    else {}
+                )
                 for item in checked:
                     outcome = item.outcome
                     document: dict[str, Any] = {
@@ -350,6 +382,9 @@ class MusicBrainzRecheckRuns:
                         **item.details,
                     }
                     match, comparison = item.match, item.comparison
+                    if outcome == "in_review" and match and match.inventory_id in visible:
+                        document["identification_run_id"] = match.pending_run_id
+                        document["candidate_id"] = visible[match.inventory_id]
                     if match is not None:
                         document.update(
                             matched_on=match.matched_at.date().isoformat(),
@@ -469,6 +504,7 @@ class MusicBrainzRecheckRuns:
         except ValueError:
             summary = None  # queued: nothing frozen yet
         items, total = self._page(run_id, int(offset), int(limit), proposed_only)
+        waiting, earlier = self._waiting_counts(run_id) if include_library else (None, None)
         return {
             **document,
             "run_id": run_id,
@@ -479,7 +515,8 @@ class MusicBrainzRecheckRuns:
             "controls": run.get("controls"),
             "counts": summary,
             "gone_since": self._gone_since(run_id) if include_library else None,
-            "waiting_count": self._waiting_count(run_id) if include_library else None,
+            "waiting_count": waiting,
+            "earlier_waiting_count": earlier,
             "changed_fields": self._changed_fields(run_id) if include_library else None,
             "replaced_recordings": (
                 self._replaced_recordings(run_id, run.get("submitted_at"))
@@ -500,7 +537,7 @@ class MusicBrainzRecheckRuns:
         whether a proposal still waits in Review (0.9.9)."""
 
         where = "track.run_id = :run AND track.outcome IS NOT NULL" + (
-            " AND track.outcome = 'proposed'" if proposed_only else ""
+            f" AND {_PROPOSALS}" if proposed_only else ""
         )
         with self.sessions() as session:
             total = int(
@@ -523,7 +560,7 @@ class MusicBrainzRecheckRuns:
         for row in rows:
             item = json.loads(row.document)
             item["path"] = row.path or item["path"]
-            if item.get("outcome") == "proposed":
+            if item.get("outcome") in {"proposed", "in_review"}:
                 item["waiting"] = bool(row.waiting)
             items.append(item)
         return items, total
@@ -552,19 +589,20 @@ class MusicBrainzRecheckRuns:
             ).all()
         return {str(name): int(count) for name, count in rows}
 
-    def _waiting_count(self, run_id: str) -> int:
+    def _waiting_counts(self, run_id: str) -> tuple[int, int]:
         """How many of the run's proposals Review still offers: nobody decided them, no later
         research replaced them and their file is there (0.9.9)."""
 
         with self.sessions() as session:
-            waiting = session.scalar(
+            waiting, earlier = session.execute(
                 text(
-                    "SELECT count(*) FROM tempo_key_batch_tracks AS track "  # nosec B608
+                    "SELECT count(*), count(CASE WHEN track.outcome = 'in_review' THEN 1 END) "
+                    "FROM tempo_key_batch_tracks AS track "  # nosec B608
                     f"JOIN {_RECORD} WHERE track.run_id = :run AND {_WAITING}"
                 ),
                 {"run": run_id},
-            )
-        return int(waiting or 0)
+            ).one()
+        return int(waiting), int(earlier)
 
     def _changed_fields(self, run_id: str) -> list[dict[str, Any]]:
         """What the proposals that still wait change: tracks per field and the first one as an
@@ -650,9 +688,11 @@ class MusicBrainzRecheckRuns:
         roots = available_mutation_roots(listed, settings)
         every = tuple(dict.fromkeys((*roots, *(root.path.absolute() for root in listed))))
         library = RecheckScope.model_validate({"library": True})
-        query = _scope_query(library, every, not_found_too=True)
+        with self.sessions() as session:
+            query = _scope_query(library, every, left_out_scope(session), not_found_too=True)
         # The tracks of ``_scope_query(library, roots)``: the ones a check starts with.
-        reached = and_(InventoryRecordModel.status != "unavailable", _inside(roots))
+        there = InventoryRecordModel.status.not_in(("unavailable", "missing"))
+        reached = and_(there, _inside(roots))
         with self.sessions() as session:
             gone = left_out_sql(session).gone
             matched, deleted, unavailable = _reached(session, matched_in(query), reached, gone)
@@ -664,6 +704,13 @@ class MusicBrainzRecheckRuns:
             "unavailable_due_count": unavailable_due,
             "gone_count": deleted,
         }
+
+    def _query(
+        self, scope: RecheckScope, settings: UserSettings, *, check_selection: bool = True
+    ) -> Select[int]:
+        with self.sessions() as session:
+            library = library_files(session)
+        return _scope_query(scope, self._roots(settings), library, check_selection=check_selection)
 
     def _roots(self, settings: UserSettings) -> tuple[Path, ...]:
         with self.sessions() as session:

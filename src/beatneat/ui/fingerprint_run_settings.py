@@ -4,7 +4,7 @@
 file never fingerprinted, in chunks admitted one at a time to the research lane. The rows:
 
 * Skip folders (``fingerprint_skip_folders``): folder names ("Audio Books", anywhere in a path)
-  or folder paths, separated by semicolons, whose files the run leaves out;
+  or folder paths, one per line, whose files the run leaves out;
 * Files per chunk (``fingerprint_run_chunk_size``);
 * fpcalc processes at once (``fingerprint_run_workers``).
 
@@ -16,44 +16,42 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from PySide6.QtWidgets import QFormLayout, QLineEdit, QSpinBox
+from PySide6.QtWidgets import QFormLayout, QPlainTextEdit, QSpinBox
 
 from beatneat.config import UserSettings
+from beatneat.ui.exact_values import entered_lines, show_lines
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 from beatneat.ui.settings_workspace import set_search_terms
 
 SKIP_ROW: Final = "Missing fingerprints: skip folders"
 CHUNK_ROW: Final = "Missing fingerprints: files per chunk"
 WORKERS_ROW: Final = "Missing fingerprints: fpcalc processes"
-SEPARATOR: Final = ";"
+SKIP_FOLDERS_EXAMPLE: Final = "Audio Books\nPodcasts"
 
 
-def skip_folders_text(values: list[str]) -> str:
-    return f"{SEPARATOR} ".join(values)
+def unique_folders(entries: list[str]) -> list[str]:
+    """The folders in the order given, each once (case ignored)."""
 
-
-def skip_folders_values(text: str) -> list[str]:
-    found: list[str] = []
-    for part in text.split(SEPARATOR):
-        value = part.strip()
-        if value and value.casefold() not in {item.casefold() for item in found}:
-            found.append(value)
-    return found
+    found: dict[str, str] = {}
+    for entry in entries:
+        found.setdefault(entry.casefold(), entry)
+    return list(found.values())
 
 
 class FingerprintRunSettingsGroup:
     """Build, load and read the missing-fingerprints rows of the Fingerprinting settings form."""
 
     def __init__(self, settings: UserSettings) -> None:
-        self.skip = QLineEdit()
+        self.skip = QPlainTextEdit()
+        self.skip.setMaximumHeight(96)
         self.skip.setObjectName("fingerprintSkipFoldersEdit")
         self.skip.setAccessibleName(
-            "Folders that Fingerprint missing files leaves out, separated by semicolons"
+            "Folders that Fingerprint missing files leaves out, one per line"
         )
-        self.skip.setPlaceholderText("Audio Books; Podcasts")
+        self.skip.setPlaceholderText(SKIP_FOLDERS_EXAMPLE)
         self.skip.setToolTip(
             "Fingerprint missing files leaves out the files below these folders. Enter "
-            "folder names or paths, separated by semicolons. Folder names match at any "
+            "folder names or paths, one per line. Folder names match at any "
             "level and ignore case. An explicit selection of folders to skip overrides "
             "this list."
         )
@@ -87,7 +85,7 @@ class FingerprintRunSettingsGroup:
         form.addRow(WORKERS_ROW, self.workers)
 
     def set_values(self, settings: UserSettings) -> None:
-        self.skip.setText(skip_folders_text(list(settings.fingerprint_skip_folders)))
+        show_lines(self.skip, settings.fingerprint_skip_folders)
         self.chunk.setValue(settings.fingerprint_run_chunk_size)
         self.workers.setValue(settings.fingerprint_run_workers)
 
@@ -95,7 +93,7 @@ class FingerprintRunSettingsGroup:
         """The UserSettings fields these controls own."""
 
         return {
-            "fingerprint_skip_folders": skip_folders_values(self.skip.text()),
+            "fingerprint_skip_folders": unique_folders(entered_lines(self.skip)),
             "fingerprint_run_chunk_size": self.chunk.value(),
             "fingerprint_run_workers": self.workers.value(),
         }

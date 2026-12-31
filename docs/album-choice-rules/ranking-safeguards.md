@@ -58,9 +58,11 @@ The album-artist safeguard for featured guests (`album_artist_featured_credit`) 
 - **Other acts' recordings** (`album_choice_other_act_recording`). A Deep Research proposal that the
   fingerprint does not name, whose act is not the file's (by the tags, then the file name; generic
   names are skipped) or whose title is not the file's song, is dropped when the fingerprint names
-  the file's recording. Otherwise it is marked `another act's recording of the song, not named by
-  the file or its fingerprint v1` (moderate), loses 0.35 of its overall confidence and ranks below
-  every proposal of the file's own act and song.
+  the file's recording. The comparison uses the lead credit and its MusicBrainz names and
+  aliases. A featured guest alone does not identify the lead. A different song by the same
+  artist gets a separate title warning. Either conflict without fingerprint leads costs 0.35
+  of the overall confidence and ranks below every proposal of the file's own act and song.
+  Both warnings require individual Review. Re-run research to reassess an older proposal.
 - **Identity mismatches** (`full_auto_identity_mismatch`). Full Auto leaves for Review a proposal
   that its file name contradicts (`proposal_names_another_act`, with `identity_conflict`), or whose
   title names another performance than the file's title and name (an instrumental, karaoke, live,

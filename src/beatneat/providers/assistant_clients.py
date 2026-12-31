@@ -2,7 +2,7 @@
 
 ``AssistantProvider.send(request)`` sends the conversation and the tools to a model and returns
 one ``ProviderReply``. Three clients implement it, each a thin HTTP client over the project's
-bounded transport (``providers/http.UrllibTransport``: proxies ignored, addresses resolved and
+bounded transport (``providers/outgoing``: proxies ignored, addresses resolved and
 pinned, redirects refused, responses bounded); no provider SDK is used:
 
 * ``ClaudeProvider``: the Anthropic Messages API (``POST https://api.anthropic.com/v1/messages``,
@@ -58,8 +58,8 @@ from beatneat.providers.http import (
     LocalMirrorOrigin,
     ProviderHttpError,
     ProviderResponseError,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import NOT_CONNECTED, Connect
 
 CLAUDE_MESSAGES_URL: Final = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION: Final = "2026-10-21"
@@ -230,6 +230,8 @@ def _post(
                     "Nothing was retried; ask a shorter question or send again.",
                 ) from error
             raise AssistantError("cancelled", "Stopped. Nothing more was sent.") from error
+        if error.failure_kind == "not_sent":
+            raise AssistantError("switched_off", str(error)) from error
         if error.failure_kind == "policy":
             raise AssistantError(
                 "endpoint",
@@ -324,13 +326,14 @@ class ClaudeProvider:
         api_key: str,
         model: str,
         transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not api_key.strip():
             raise AssistantError("no_key", "No Claude API key is stored. Use Store key… first.")
         self.model = model
         self._key = api_key.strip()
-        self._transport = transport or UrllibTransport(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
+        self._transport = transport or connect(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
         self._clock = clock
 
     def wire_messages(self, messages: Sequence[ChatMessage]) -> list[dict[str, Any]]:
@@ -640,6 +643,7 @@ class OpenAICompatibleProvider:
         model: str,
         api_key: str | None = None,
         transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
         clock: Callable[[], float] = time.monotonic,
         provider: str = "openai_compatible",
     ) -> None:
@@ -665,7 +669,7 @@ class OpenAICompatibleProvider:
         self.model = model.strip()
         self._url = f"{base}/chat/completions"
         self._key = (api_key.strip() or None) if api_key and provider != "lm_studio" else None
-        self._transport = transport or UrllibTransport(
+        self._transport = transport or connect(
             maximum_body_bytes=MAXIMUM_RESPONSE_BYTES, mirror=origin
         )
         self._clock = clock
@@ -835,6 +839,7 @@ class OllamaProvider:
         model: str,
         endpoint: str = "",
         transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         base = (endpoint.strip() or DEFAULT_OLLAMA_URL).rstrip("/")
@@ -845,7 +850,7 @@ class OllamaProvider:
         origin = _endpoint_origin(base, "Ollama")
         self.model = model.strip()
         self._url = f"{base}/api/chat"
-        self._transport = transport or UrllibTransport(
+        self._transport = transport or connect(
             maximum_body_bytes=MAXIMUM_RESPONSE_BYTES, mirror=origin
         )
         self._clock = clock

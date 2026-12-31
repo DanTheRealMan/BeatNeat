@@ -37,6 +37,7 @@ from beatneat.application.library_checkup_sources import read_decode_audit
 from beatneat.application.plex_activity import last_update
 from beatneat.application.unchecked_files import count_formats, unchecked_columns
 from beatneat.db.audit_currency_sql import current_audit_expression
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.library_checkup_repository import CheckupRepository
 from beatneat.db.lossless_conversion_repository import (
     LosslessConversionEventStore,
@@ -58,6 +59,8 @@ AUDITED_TOOLS: Final = frozenset(
         "content_mismatch",
         # 0.8.37 part QX.
         "backup_compare",
+        # 0.9.10: the four audio repairs in one tool.
+        "repair_files",
     }
 )
 
@@ -115,8 +118,10 @@ def ago(moment: datetime, now: datetime) -> str:
     return "1 week ago" if weeks == 1 else f"{weeks} weeks ago"
 
 
-def audit_state(record: ToolAuditRecord | None, now: datetime) -> ToolState:
-    """A converted tool's badge from its last audit."""
+def audit_state(
+    record: ToolAuditRecord | None, now: datetime, *, left: str = "can't be put right here"
+) -> ToolState:
+    """A converted tool's badge from its last audit (``left``: what its unsolved items are)."""
 
     if record is None:
         return ToolState("not_started", "Never run", "No audit from Tools yet.")
@@ -133,7 +138,7 @@ def audit_state(record: ToolAuditRecord | None, now: datetime) -> ToolState:
             "ready",
             f"{record.not_checked:,} not checked"
             if record.unread
-            else f"{record.unsolved:,} can't be put right here",
+            else f"{record.unsolved:,} {left}",
             f"{record.summary} · audited {when}",
             badge=BadgeFacts(
                 "audit",
@@ -166,6 +171,7 @@ _MEASUREMENT_RUNS: Final = {
     "audio_leveling": "library.leveling.measure",
     "audio_trim": "audio.trim.find",
     "tempo_key": "library.tempo_key.batch.measure",
+    "mood": "library.mood.batch.measure",
     "lossless": "library.convert_formats.execute",
     "decode_verify": "library.decode_verify.audit",
     "changed_files": "library.changed_files.run",
@@ -174,6 +180,13 @@ _MEASUREMENT_RUNS: Final = {
 _LAST_SAVED_RUN = text(
     "SELECT max(finished_at) FROM operation_runs "
     "WHERE operation = :operation AND status = 'completed'"
+)
+# 0.9.10: one folder, or files that a person decided about, never stand for the whole Library.
+_LAST_WHOLE_CHECK = text(
+    f"{_LAST_SAVED_RUN.text} "
+    "AND json_extract(arguments_document, '$.folder') IS NULL "
+    "AND json_extract(arguments_document, '$.accept') IS NULL "
+    "AND json_extract(arguments_document, '$.selected') IS NULL"
 )
 
 
@@ -223,7 +236,12 @@ def read_tool_states(
         clock = CheckupRepository(session).file_clock()
         changed_at = clock.changed_at
         latest_runs = {
-            key: _newest(session.scalar(_LAST_SAVED_RUN, {"operation": operation}))
+            key: _newest(
+                session.scalar(
+                    _LAST_WHOLE_CHECK if key == "changed_files" else _LAST_SAVED_RUN,
+                    {"operation": operation},
+                )
+            )
             for key, operation in _MEASUREMENT_RUNS.items()
         }
         decoded, checked_up = latest_runs["decode_verify"], clock.checked_at
@@ -237,7 +255,7 @@ def read_tool_states(
             if newest is not None:
                 saved_audits.audits["decode_verify"] = newest
         stale = stale_checkup_audits(session, saved_audits.audits)
-        unchecked, integrity, recheck, coverage, covers = _inventory_states(session, current)
+        unchecked, integrity, coverage, covers = _inventory_states(session, current)
         # A synchronous API check can have saved evidence without an operation run.
         if latest_runs["changed_files"] is None:
             saved = session.scalar(text("SELECT 1 FROM file_comparisons LIMIT 1"))
@@ -257,14 +275,12 @@ def read_tool_states(
                 )
             )
         )
-        repairs = _newest(
-            session.execute(
-                text("SELECT max(created_at) FROM audio_repair_receipts WHERE state = 'done'")
-            ).scalar_one_or_none()
-        )
     audits = saved_audits.checked(unchecked)
     for key in AUDITED_TOOLS:
         states[key] = audit_state(audits.get(key), current)
+    states["backup_compare"] = audit_state(
+        audits.get("backup_compare"), current, left="removed or gone"
+    )
     sync = _plex_sync_state(session_factory, current)
     if sync.badge is not None:
         sync = replace(sync, badge=replace(sync.badge, changed_at=changed_at))
@@ -278,7 +294,7 @@ def read_tool_states(
             badge=BadgeFacts("activity", _aware(artist_repairs[0].updated_at), current),
         )
         if artist_repairs
-        else ToolState("not_started", "No repairs yet", "No Plex artist item was repaired yet.")
+        else ToolState("not_started", "No repairs yet", "No Plex artist was repaired yet.")
     )
     merges = PlexAlbumMergeEventStore(session_factory).list_recent(limit=1)
     states["album_duplicates"] = (
@@ -301,17 +317,6 @@ def read_tool_states(
     )
     states["cover_only"] = covers
     states["integrity"] = integrity
-    # 0.8.63: the files an older version of the integrity audit checked.
-    states["integrity_recheck"] = recheck
-    states["final_frames"] = (
-        ToolState(
-            "applied",
-            f"Last repair · {ago(repairs, current)}",
-            badge=BadgeFacts("activity", repairs, current),
-        )
-        if repairs is not None
-        else ToolState("not_started", "No repairs yet", "No final frame was repaired yet.")
-    )
     states["cover_facts"] = replace(
         _cover_facts_state(coverage, current), scope_tracks=coverage.tracks_in_scope
     )
@@ -336,7 +341,7 @@ def read_tool_states(
 
 def _inventory_states(
     session: Session, now: datetime
-) -> tuple[dict[str, int], ToolState, ToolState, CoverFactsCoverage, ToolState]:
+) -> tuple[dict[str, int], ToolState, CoverFactsCoverage, ToolState]:
     """The states that come from the inventory. First the counts of the files that no check
     looked at (0.9.9, ``application/unchecked_files``)."""
 
@@ -344,16 +349,20 @@ def _inventory_states(
     facts = FACTS_TABLE.c
     scope_filters = library_scope(session)
     scope = and_(*scope_filters)
+    # 0.9.10: the damage too is counted among the Library's files alone.
+    files = and_(*library_files(session))
     inspected = record.metadata_state == MetadataState.READ.value
     open_files = unchecked_columns(session)
     inventory: list[ColumnElement[Any]] = [
-        func.count(record.id).filter(record.audio_integrity_state != "not_checked"),
+        func.count(record.id).filter(record.audio_integrity_state != "not_checked", files),
         # 0.8.63: damage only from verdicts today's audit stands behind; the outdated ones are
         # counted apart (domain/audit_currency).
         func.count(record.id).filter(
-            record.audio_integrity_state.in_(("attention", "fail")), current_audit_expression()
+            record.audio_integrity_state.in_(("attention", "fail")),
+            current_audit_expression(),
+            files,
         ),
-        func.max(record.audio_integrity_checked_at),
+        func.max(record.audio_integrity_checked_at).filter(files),
         # Library > No cover counts only tracks whose tags have actually been read. SQLite
         # tests the conditions of a FILTER in their order: the row's own state first.
         func.count(record.id).filter(record.artwork_count == 0, inspected, scope),
@@ -404,10 +413,10 @@ def _inventory_states(
             int(damaged),
             _newest(checked_at),
             now,
-            counts["left"] + counts["audio_old"],
-            counts["audio_never"],
+            outdated=counts["audio_old"],
+            away=counts["away"],
+            never=counts["audio_never"],
         ),
-        _recheck_state(counts["audio_old"], counts["left_old"], int(checked)),
         coverage,
         ToolState(
             "not_started",
@@ -423,31 +432,14 @@ def _named_counts(names: Iterable[str], values: Iterable[object]) -> dict[str, i
     return {name: int(str(value or 0)) for name, value in zip(names, values, strict=True)}
 
 
-def _recheck_state(outdated: int, left_out: int = 0, checked: int = 1) -> ToolState:
-    """0.8.63: how many Library tracks an older version of the integrity audit checked.
-    ``left_out`` (0.9.9): the ones it can't check again, because the last scan did not find or
-    could not read the file. ``checked``: the tracks that have a verdict at all."""
+def _recheck_state(outdated: int) -> ToolState:
+    """0.8.63: how many Library tracks an older version of the integrity audit checked."""
 
-    if not checked:
-        return ToolState("not_started", "Never run", "No track's audio was checked yet.")
-
-    if left_out and not outdated:
-        noun = "track was" if left_out == 1 else "tracks were"
-        return ToolState(
-            "ready",
-            f"{left_out:,} not checked",
-            f"{left_out:,} {noun} checked by an older version of the integrity audit.",
-            badge=BadgeFacts("outdated", unread=left_out),
-        )
-    if not outdated:
-        return ToolState(
-            "applied", "Up to date", "Every checked track was checked by today's integrity audit."
-        )
     noun = "track was" if outdated == 1 else "tracks were"
     return ToolState(
         "ready",
         f"{outdated:,} to check again",
-        f"{outdated:,} {noun} checked by an older version of the integrity audit.",
+        f"{outdated:,} {noun} checked by an older version of the integrity check.",
         badge=BadgeFacts("outdated", count=outdated),
     )
 
@@ -457,15 +449,20 @@ def _integrity_state(
     damaged: int,
     checked_at: datetime | None,
     now: datetime,
-    unread: int = 0,
+    *,
+    outdated: int = 0,
+    away: int = 0,
     never: int = 0,
 ) -> ToolState:
-    """``unread`` (0.9.9): the files the last scan did not find or could not read, and those only
-    an older version of the audit checked. ``never``: the ones no audit has looked at."""
+    """Integrity check's one row (0.9.10). ``outdated``: only an older version of the audit
+    checked these (0.8.63); ``away``: the files the last scan could not reach (0.9.9);
+    ``never``: the ones no audit has looked at. "OK" speaks for the whole Library, so only when
+    today's audit checked every file of it."""
 
     if not checked:
         return ToolState("not_started", "Never run", "No track's audio was checked yet.")
     when = f" · {ago(checked_at, now)}" if checked_at is not None else ""
+    unread = outdated + away
     if damaged:
         return ToolState(
             "blocked",
@@ -475,6 +472,8 @@ def _integrity_state(
                 "integrity", checked_at, now, damaged, checked, unread=unread, never=never
             ),
         )
+    if outdated and not (away or never):
+        return _recheck_state(outdated)
     if unread or never:
         # Files that wait for their first check need nothing from the person but that check.
         return ToolState(

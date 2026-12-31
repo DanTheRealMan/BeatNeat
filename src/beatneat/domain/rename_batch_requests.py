@@ -18,6 +18,9 @@ class RenameBatchPreviewRequest(BaseModel):
     """Preview every saved root with the saved naming settings."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    selected_paths: list[Annotated[str, Field(min_length=1)]] | None = Field(
+        default=None, min_length=1
+    )
 
 
 class RenameBatchItemsRequest(BaseModel):

@@ -26,6 +26,7 @@ from beatneat.providers.credentials import (
     delete_keyring_secret,
     store_keyring_secret,
 )
+from beatneat.ui.notices import show_notice
 from beatneat.ui.settings_credentials import CredentialStatusLabel, mark_key_control
 
 INVOICE_FIELD = "commercial_recognition_invoice_microunits"
@@ -78,7 +79,8 @@ def confirm_recognition_settings(
     lookups = available // pricing.quote_microunits
     lookup_word = "lookup" if lookups == 1 else "lookups"
     mode = "Offer in the Library menu" if settings.commercial_recognition == "on" else "Off"
-    answer = QMessageBox.question(
+    answer = show_notice(
+        "question",
         parent,
         "Confirm AudD recognition settings",
         f"AudD prepaid recognition · {mode}\n"
@@ -145,7 +147,8 @@ class AudDKeyControls(QWidget):
 
     def _remove(self) -> None:
         yes = QMessageBox.StandardButton.Yes
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self,
             "Remove the AudD prepaid key?",
             "Remove the key from the system credential store?",

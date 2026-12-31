@@ -93,6 +93,7 @@ def _store(
     *,
     version: str,
     state: str = "fail",
+    checked_at: datetime = datetime(2026, 11, 1, tzinfo=UTC),
 ) -> None:
     with service.session_factory.begin() as session:
         repository = InventoryRepository(session)
@@ -106,7 +107,7 @@ def _store(
             summary=f"{state.title()} · {len(findings)} audit finding(s)",
             findings_document=json.dumps(findings, separators=(",", ":"), sort_keys=True),
             audit_version=version,
-            checked_at=datetime(2026, 11, 1, tzinfo=UTC),
+            checked_at=checked_at,
         )
 
 
@@ -182,13 +183,16 @@ def test_the_library_filters_count_outdated_verdicts_apart_from_current_damage(
 
 
 def test_tools_and_home_count_outdated_verdicts_apart(library: Any) -> None:
-    service, _music, _files = library
+    service, _music, files = library
     assert count_outdated(service.session_factory) == 3
     states = tool_states.read_tool_states(service.session_factory)
+    # 0.9.10: one tool, Integrity check. Damage comes first, then the outdated verdicts.
     assert states["integrity"].text == "1 damaged"
-    recheck = states["integrity_recheck"]
+    assert "integrity_recheck" not in states
+    _store(service, files["Damaged"], [], version=AUDIT_VERSION, state="pass")
+    recheck = tool_states.read_tool_states(service.session_factory)["integrity"]
     assert recheck.state == "ready" and recheck.text == "3 to check again"
-    assert "older version of the integrity audit" in recheck.tooltip
+    assert "older version of the integrity check" in recheck.tooltip
 
 
 # ---- decisions treat an outdated verdict as unknown ---------------------------------------------

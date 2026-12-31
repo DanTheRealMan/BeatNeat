@@ -2333,9 +2333,23 @@ class GenresTimeSection(QWidget):
         changed = getattr(body, "selection_changed", None)
         if changed is not None:
             changed.connect(lambda found, view=view: self._external_selection(view, found))
+        invalidated = getattr(body, "picks_invalidated", None)
+        if invalidated is not None:
+            invalidated.connect(lambda keys, view=view: self._drop_external_picks(view, keys))
         activated = getattr(body, "activated", None)
         if activated is not None:
             activated.connect(lambda found, view=view: self._external_open(view, found))
+
+    def _drop_external_picks(self, view: str, keys: frozenset[str] | None) -> None:
+        """A changed figure or filter invalidates only the affected picks in its own view."""
+        self.selection.set_picks(
+            [
+                pick
+                for pick in self.selection.picks()
+                if pick.key[:2] != ("external", view)
+                or (keys is not None and pick.key[2] not in keys)
+            ]
+        )
 
     def _external_pick(self, view: str, found: object) -> Pick | None:
         if found is None:
@@ -2353,9 +2367,14 @@ class GenresTimeSection(QWidget):
         )
 
     def _external_selection(self, view: str, found: object) -> None:
-        others = [pick for pick in self.selection.picks() if pick.key[:2] != ("external", view)]
         pick = self._external_pick(view, found)
-        self.selection.set_picks([*others, pick] if pick is not None else others)
+        if pick is None:
+            self._clear_picks()
+        elif QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.selection.toggle(pick)
+        else:
+            # Switching views keeps the selection. A plain click starts a new one.
+            self.selection.select_only(pick)
 
     def _external_open(self, view: str, found: object) -> None:
         """Activation (Enter, a double-click) in another part's view: select its mark and
@@ -3434,6 +3453,8 @@ class GenresTimeSection(QWidget):
             return
         self._filters = filters
         self._advance("filters")
+        # Different filters can produce the same mark key and count for different tracks.
+        self._exact = None
         self._cache.clear()
         self._artists = None
         self._clear_picks()
@@ -4733,8 +4754,8 @@ class GenresTimeSection(QWidget):
         if not isinstance(result, _Counted) or result.keys != self.selection.identity():
             return
         inputs = ("library", "plays") if result.plays else ("library",)
-        if not self._holds(result.generation, *inputs):
-            # Counted before the library (or the plays it counted) changed: counted again.
+        if not self._holds(result.generation, "filters", *inputs):
+            # A count started under older filters, library or plays cannot open these tracks.
             if not self._rebind_pending:
                 self._count_timer.start()
             return
@@ -4794,7 +4815,11 @@ class GenresTimeSection(QWidget):
         keys = self.selection.keys()
         for chart in self._charts():
             chart.set_selected_keys(keys)
+        ordered_keys = [pick.key for pick in self.selection.picks()]
         for card in self._cards.values():
+            sync = getattr(card.content, "sync_selection", None)
+            if sync is not None:
+                sync(ordered_keys)
             if card.showing_table():
                 card.table.show_selected(keys)
         self.panel.show_styles([])

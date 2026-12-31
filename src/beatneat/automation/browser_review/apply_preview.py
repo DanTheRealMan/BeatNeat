@@ -188,6 +188,10 @@ class BrowserApplyPreview:
         refusal = preview.get("write_refusal")
         if isinstance(refusal, dict) and refusal.get("reason") == "review_date_reapproval":
             raise ApplyRefused(LEGACY_YEAR_REAPPROVAL)
+        # 0.9.10: an approval that holds another spelling than your own pick says so.
+        for refused in (refusal, *(preview.get("refused") or ())):
+            if isinstance(refused, dict) and refused.get("reason") == "artist_pick_reapproval":
+                raise ApplyRefused(str(refused["message"]))
         if preview.get("writable") is False or preview.get("refused"):
             raise ApplyRefused(_CHANGED)
         problems = preview.get("playlist_problems") or ()
@@ -202,8 +206,6 @@ class BrowserApplyPreview:
         capacity = preview.get("recovery_capacity")
         if not isinstance(capacity, dict) or capacity.get("allowed") is not True:
             raise ApplyRefused("BeatNeat could not verify enough backup space for this Apply.")
-        if preview.get("backup_retained") is not True:
-            raise ApplyRefused(f"The current backup settings may prevent file Undo. {_DESKTOP}")
 
         serial = preview.get("confirmation_manifests")
         confirmation = preview.get("confirmation_id")

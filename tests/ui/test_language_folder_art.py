@@ -87,6 +87,13 @@ def test_a_clear_upgrade_does_not_depend_on_the_words(monkeypatch: pytest.Monkey
         assert clear.lane == "clear" and other.lane == "waiting"
 
 
+@pytest.mark.parametrize("language", ["de", "fr", "es"])
+def test_cover_hints_name_search_and_the_copyable_file_list(language: str) -> None:
+    with using_catalog(load_catalog(language)):
+        assert "Ctrl+K" in words.COVER_LIBRARY_HELP() or "Strg+K" in words.COVER_LIBRARY_HELP()
+        assert words.CHANGE_FILE_LIST() in words.FOLDER_ART_RECOVER_ONE_TIP()
+
+
 def test_folder_previews_keep_image_destinations_and_plex_actions_exact() -> None:
     folders = (Path("Recovery folder"),)
     image = folders[0] / "Cover.jpg"
@@ -114,8 +121,10 @@ def test_folder_previews_keep_image_destinations_and_plex_actions_exact() -> Non
         assert before.context.paths == (image,) and before.context.confirmation == "id"
         assert before.spec and before.spec.kind == "remove"
         row = before.spec.rows[0]
-        assert row.before == "Recovery folder" and row.track == image.name
+        assert row.before == str(image) and row.track == image.name
         assert row.after != "Windows Recycle Bin"
+        incomplete = {**data, "removal_destinations": {str(image): "managed_recovery"}}
+        assert _quarantine_preview(incomplete, folders, ()).spec is None
         posters = _plex_preview(plex, folders, ())
         assert posters.context.folders == folders and posters.spec
         assert posters.spec.rows[0].track == "Plex poster"

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QPlainTextEdit,
     QSpinBox,
 )
 
@@ -122,7 +123,7 @@ _ROWS: dict[str, tuple[type, str, str, object]] = {
         64,
     ),
     "duplicate_copies_analysis_skip_folders": (
-        QLineEdit,
+        QPlainTextEdit,
         "audioAnalysisSkipFoldersEdit",
         "Audio analysis: skip folders",
         ["Audio Books", "Podcasts"],
@@ -131,7 +132,7 @@ _ROWS: dict[str, tuple[type, str, str, object]] = {
 _TEXT = {
     "duplicate_copies_quality_factors": "Bitrate, integrity; level",
     "duplicate_copies_quality_codec_equivalence": "aac=150",
-    "duplicate_copies_analysis_skip_folders": "Audio Books; Podcasts ;podcasts",
+    "duplicate_copies_analysis_skip_folders": "Audio Books\n Podcasts \npodcasts",
 }
 
 
@@ -196,6 +197,8 @@ def test_the_rows_save_and_reload(qtbot: Any, tmp_path: Path) -> None:
             control.setChecked(bool(changed))
         elif isinstance(control, QLineEdit):
             control.setText(_TEXT[field])
+        elif isinstance(control, QPlainTextEdit):
+            control.setPlainText(_TEXT[field])
         elif isinstance(control, QDoubleSpinBox):
             assert control.value() == getattr(defaults, field)
             control.setValue(float(changed))  # type: ignore[arg-type]

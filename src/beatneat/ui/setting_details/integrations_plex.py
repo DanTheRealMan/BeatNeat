@@ -823,7 +823,7 @@ DETAILS: dict[str, SettingDetails] = {
             level("On", "Check what Plex added and retry unfinished automatic updates."),
             level("Off", "Wait for you to retry an unfinished automatic update."),
         ),
-        default="On. The desktop or server that holds the database writing role checks during "
+        default="On. The window or the server with write access checks during "
         "the saved overnight window when automatic Plex updates are enabled.",
         when_to_change="Turn it off if you prefer to start each retry from Activity or from the "
         "Plex notice.",

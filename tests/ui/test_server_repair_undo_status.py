@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
 
@@ -18,15 +17,11 @@ from beatneat.ui.activity_wiring import ActivityController
 def _activity() -> Mock:
     activity = Mock()
     activity._closed = False
+    activity._plex_after.return_value = ("", None)
     # "With its repair" runs the chunk's operation. Its parent entry need not have one.
-    activity._undo_entry = SimpleNamespace(
-        key="apply-1",
-        source="review",
-        title="Wrote 1 track · with its repair",
-        detail="",
-        description=None,
-        undo_operation=None,
-        undo_operation_id=None,
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    activity._undo_entry = ActivityEntry(
+        "apply-1", "write", (), "Wrote 1 track · with its repair", "", now, now, source="review"
     )
     return activity
 
@@ -77,10 +72,10 @@ def test_unknown_repair_undo_result_never_claims_nothing_changed(operation: str)
     reason = "The background server could not be reached to confirm this Review request."
     ActivityController._on_tool_undo_failed(cast(ActivityController, activity), operation, reason)
     activity._window._show_operation_warning.assert_called_once_with(
-        "Undo result unavailable", reason
+        "The result of the Undo is not known", reason
     )
     activity.workspace.show_notice.assert_called_once_with(
-        "Undo result unavailable · check Activity"
+        "BeatNeat can't tell whether the Undo worked. Look in Activity."
     )
     activity.workspace.forget_detail.assert_called_once_with("apply-1")
     activity.mark_stale.assert_called_once()

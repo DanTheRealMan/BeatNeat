@@ -84,7 +84,7 @@ def _repair(operation, service, files):
     }
     repair._plan = Mock(return_value=plan)
     options = {}
-    if operation in (ReleaseIdOperations, ArtistNameOperations):
+    if operation in (CreditsOperations, ReleaseIdOperations, ArtistNameOperations):
         repair._preview_document = Mock(return_value=plan)
     if operation is ArtistNameOperations:
         plan["playlists"] = None  # 0.9.9: no playlist names these songs
@@ -242,6 +242,7 @@ def test_tempo_batch_does_not_wait(group):
     service, files = group
     run = TempoKeyBatchWrite(service)
     plan = {
+        "run_id": "run",
         "backup": service._settings().backup_directory,
         "items": [
             {"decision_id": "completed"},
@@ -254,7 +255,11 @@ def test_tempo_batch_does_not_wait(group):
     run._load = Mock(return_value=plan)
     run._already_written = Mock(return_value={"completed": {"status": "written"}})
     controls = SimpleNamespace(
-        run_id="run", segment=2, should_stop=lambda: False, position_progress=Mock()
+        run_id="run",
+        segment=2,
+        resumed_from=None,
+        should_stop=lambda: False,
+        position_progress=Mock(),
     )
     with pytest.raises(ReachedWriteStage):
         run.execute("confirmation", controls)

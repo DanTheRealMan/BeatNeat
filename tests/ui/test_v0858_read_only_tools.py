@@ -45,15 +45,13 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 READ_ONLY_OPERATIONS = {
     "research": ("library.identify", "library.deep_research"),
     "cover_facts": ("library.cover_facts.read", "library.cover_facts.start"),
-    "integrity": ("library.integrity_audit",),
-    # 0.8.63: Check files again saves today's integrity verdicts; no file changes.
-    "integrity_recheck": ("library.integrity_recheck.run",),
+    # It saves today's verdicts; no file changes.
+    "integrity": ("library.integrity_recheck.run",),
     "changed_files": (
         "library.changed_files.preview",
         "library.changed_files.run",
         "library.changed_files.results",
     ),
-    "decode_verify": ("library.decode_verify.audit", "library.decode_verify.findings"),
     "missing_albums": ("library.missing_albums.report",),
     # 0.8.61: its differences become Review proposals; no file changes.
     "musicbrainz_recheck": (
@@ -233,12 +231,14 @@ def test_a_writing_tool_keeps_its_five_steps_after_a_read_only_one(qtbot: Any) -
 
 
 def test_the_declaration_chooses_the_steps_and_the_operations_match(qtbot: Any) -> None:
-    """The catalog's read-only tools are Research, Read cover facts, the Integrity audit and the
-    Full decode check; every tool on the shared page writes, as its adapter says."""
+    """A tool with a separate confirmed file action needs the file warning too."""
 
     read_only = {key for key, entry in TOOLS_BY_KEY.items() if not entry.writes}
     assert read_only == set(READ_ONLY_OPERATIONS)
     effects = capability_effects()
+    assert TOOLS_BY_KEY["decode_verify"].writes
+    for operation in ("library.decode_verify.audit", "library.decode_verify.findings"):
+        assert "media" not in effects[operation]
     for key, operations in READ_ONLY_OPERATIONS.items():
         assert tool_steps(key) == READ_ONLY_STEP_NAMES
         for operation in operations:

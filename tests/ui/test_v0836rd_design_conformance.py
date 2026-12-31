@@ -614,15 +614,13 @@ WRITE_CONTROLS = (
     "coverOnlyButton",
     # (Full Auto Process is a write while Full Auto is set up; disabled and plain until then.)
 )
-REMOVE_CONTROLS = (
-    "clearAllBackupsButton",
-    "lookAlikesApplyButton",
-)
+REMOVE_CONTROLS = ("clearAllBackupsButton",)
 
 
 def test_every_file_changing_control_is_a_write_or_a_removal(qtbot, tmp_path) -> None:  # type: ignore[no-untyped-def]
     from PySide6.QtWidgets import QPushButton
     from tests.ui.lazy_pages import build_everything
+    from tests.ui.look_alikes_pages import open_look_alikes
 
     from beatneat.db.engine import create_database, create_session_factory
     from beatneat.ui.main_window import MainWindow
@@ -639,6 +637,9 @@ def test_every_file_changing_control_is_a_write_or_a_removal(qtbot, tmp_path) ->
             button = window.findChild(QPushButton, name)
             assert button is not None, name
             assert button.property("kind") == "remove", name
+        # 0.9.10: Fingerprint look-alikes has the bar of the shared tool page.
+        look_alikes = open_look_alikes(window)
+        assert look_alikes.bar.apply_button.property("kind") == "remove"
         # The Approve menu's write is drawn in write-text.
         assert window.review_page.approve_and_apply_now_action.property("writeAction") is True
     finally:

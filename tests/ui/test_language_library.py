@@ -269,7 +269,7 @@ def test_single_item_selection_has_singular_labels(
         ) == (
             "Scan 1 selected scope item",
             "Rescan and process 1 current Library track to Review approval",
-            "Process 1 selected Inventory track to Review approval",
+            "Process 1 selected track up to approval in Review",
             "Rename 1 selected Library file with the saved naming format",
             "Preparing selection of 1 filtered track…",
             "Selected 1 filtered Library track",
@@ -278,8 +278,7 @@ def test_single_item_selection_has_singular_labels(
         actions._summary = replace(actions._selection_summary(), single=None)
         actions.update_audio_integrity_selection_status()
         assert view.integrity_status.text() == (
-            "1 file selected · Audit selected checks its current exact snapshot without "
-            "changing media."
+            "1 file selected · Check audio integrity only reads it."
         )
     finally:
         window.close()
@@ -307,7 +306,7 @@ def test_inventory_state_displays_a_label_but_still_returns_the_unchanged_key(
 
     state = library.inventory_model.index(0, INVENTORY_STATE_COLUMN)
     assert state.data(STATE_KEY_ROLE) == "read"
-    assert state.data() == "Gelesen"
+    assert state.data() == "Gescannt"
     assert "Tags" in state.data(Qt.ItemDataRole.ToolTipRole)
     assert "read" not in state.data(Qt.ItemDataRole.ToolTipRole)
 
@@ -588,7 +587,7 @@ def test_library_album_origin_and_live_stage_do_not_relabel_user_values(
     assert view.analytics_filter_label.text() == "Aus Alben: Albums"
     model = library.inventory_model
     path = model.record_at(0).path
-    assert model.set_live_stage(path, column=3, label="Auditing…")
+    assert model.set_live_stage(path, column=3, label="Checking…")
     assert model.index(0, 3).data() == "Prüfung…"
     assert model.record_at(0).path == path
     model.clear_live_stages()
@@ -806,9 +805,15 @@ def test_english_badges_and_pipeline_labels_match_the_underlying_states() -> Non
         ReviewState,
     ):
         for state in group:
-            assert pipeline_label(state) == friendly_pipeline_label(state)
+            # 0.9.10: "Read" alone did not say what was read.
+            read = state is MetadataState.READ
+            assert pipeline_label(state) == (
+                "Tags read" if read else friendly_pipeline_label(state)
+            )
+    # The album badge uses the short form. The filter spells out "Mixed covers".
+    badge_labels = {"read": "Scanned", "mixed_covers": "Mixed"}
     for key, presentation in ALL_STATES_BY_KEY.items():
-        assert badge_word(key) == presentation.word
+        assert badge_word(key) == badge_labels.get(key, presentation.word)
         assert badge_meaning(key) == presentation.meaning
     for key, label in SOURCE_INTEGRITY_LABELS.items():
         assert integrity_label(key) == label

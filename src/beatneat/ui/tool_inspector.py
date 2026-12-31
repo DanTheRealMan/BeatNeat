@@ -10,16 +10,21 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from html import escape
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
+    QHeaderView,
     QLabel,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableView,
+    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -28,7 +33,7 @@ from PySide6.QtWidgets import (
 from beatneat.ui import review_messages as labels
 from beatneat.ui.focus_order import stop_while_it_scrolls
 from beatneat.ui.home_running import ElidedLabel
-from beatneat.ui.table_fit import TableFit
+from beatneat.ui.table_fit import TableFit, explain_cut_titles
 from beatneat.ui.tool_model import Change, ToolRow, Why
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
@@ -137,6 +142,28 @@ class _Facts(QWidget):
         self.setVisible(bool(pairs))
 
 
+class _ComparisonDelegate(QStyledItemDelegate):
+    """Size song rows using the space left for text after the theme's padding."""
+
+    def sizeHint(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> QSize:
+        size = super().sizeHint(option, index)
+        widget = option.widget
+        if widget is None or option.rect.width() <= 0:
+            return size
+        shown = QStyleOptionViewItem(option)
+        self.initStyleOption(shown, index)
+        shown.rect.setHeight(size.height())
+        style = widget.style()
+        box = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, shown, widget)
+        margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, shown, widget) + 1
+        room = QRect(0, 0, max(1, box.width() - 2 * margin), size.height())
+        needed = shown.fontMetrics.boundingRect(room, int(Qt.TextFlag.TextWordWrap), shown.text)
+        size.setHeight(size.height() + max(0, needed.height() - box.height()))
+        return size
+
+
 class WhyInspector(QFrame):
     """The selected result: its name and file, the values now and after, why, and what is next."""
 
@@ -150,7 +177,7 @@ class WhyInspector(QFrame):
         scroll.setObjectName("toolPageWhyScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         # Its words take no focus: a long text needs a stop to be scrolled from.
         scroll.setAccessibleName(labels.TOOL_RUN_SELECTED_DETAIL())
         stop_while_it_scrolls(scroll)
@@ -171,6 +198,23 @@ class WhyInspector(QFrame):
         column.addWidget(self.changes)
         self.text = _text("toolPageWhyText")
         column.addWidget(self.text)
+        self.comparison = QTableWidget()
+        self.comparison.setObjectName("toolPageWhyComparison")
+        self.comparison.setAccessibleName(labels.TOOL_RUN_SELECTED_DETAIL())
+        self.comparison.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        self.comparison.setTabKeyNavigation(False)
+        self.comparison.verticalHeader().hide()
+        # As the inspector narrows a song's length can wrap below its title.
+        self.comparison.setItemDelegate(_ComparisonDelegate(self.comparison))
+        self.comparison.verticalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.comparison.horizontalHeader().setStretchLastSection(False)
+        self.comparison.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.comparison.horizontalHeader().setMinimumSectionSize(150)
+        explain_cut_titles(self.comparison.horizontalHeader())
+        self.comparison.setMinimumHeight(160)
+        column.addWidget(self.comparison)
         self.facts = _Facts("toolPageWhyFacts")
         column.addWidget(self.facts)
         self.note = _text("toolPageWhyNote")
@@ -212,8 +256,7 @@ class WhyInspector(QFrame):
         self.heading.setText(labels.TOOL_PAGE_WHY() if writes else labels.TOOL_PAGE_WHY_READ())
         self.title.setText(labels.TOOL_PAGE_WHY_EMPTY() if why is None else why.title)
         self.title.setProperty("empty", why is None)
-        self.path.set_full_text(why.path if why else "")
-        self.path.setAccessibleName(why.path if why else "")
+        self.path.set_path(why.path if why else "")
         self.path.setVisible(bool(why and why.path))
         for label, words in (
             (self.text, why.text if why else ""),
@@ -222,12 +265,34 @@ class WhyInspector(QFrame):
             label.setText(words)
             label.setVisible(bool(words))
         self.changes.show_pairs(why.changes if why else ())
+        self._compare(why)
         self.facts.show_pairs(why.facts if why else ())
         technical = why.technical if why else ()
         self.technical.show_pairs(technical)
         self.more_button.setVisible(bool(technical))
         self._fold(self.more_button.isChecked())
         self._show_actions(actions if why is not None else ())
+
+    def _compare(self, why: Why | None) -> None:
+        table = self.comparison
+        table.clear()
+        table.setRowCount(0)
+        if not why or not why.comparison:
+            table.hide()
+            return
+        table.setAccessibleName(why.comparison_name)
+        table.setColumnCount(len(why.comparison))
+        table.setRowCount(max(len(lines) for _, lines in why.comparison))
+        for column, (name, lines) in enumerate(why.comparison):
+            header = QTableWidgetItem(name)
+            header.setToolTip(name)
+            table.setHorizontalHeaderItem(column, header)
+            for index, line in enumerate(lines):
+                cell = QTableWidgetItem(line)
+                cell.setToolTip(line)
+                table.setItem(index, column, cell)
+        table.show()
+        table.scrollToTop()
 
     def _fold(self, shown: bool) -> None:
         self.technical.setVisible(shown and bool(self.why and self.why.technical))

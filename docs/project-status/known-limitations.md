@@ -12,7 +12,13 @@ Make a verified database backup **before updating**. [Going back](../beatneat-up
 to an older program version needs that backup and loses changes made since then.
 An ordinary database backup covers the main database alone.
 
+A settings profile larger than 64 KiB can't be imported by a version before 0.9.10. Only very long
+lists of folders or names make a profile that large.
+
 ## Library and file checks
+
+On very large libraries, cancelling Identify can still pause the window briefly.
+Wait for cancellation to finish before starting another check.
 
 If someone replaces a song and then adds a cover in BeatNeat, the recording
 check protects a waiting proposal as well as an approval. When the old song
@@ -36,10 +42,6 @@ two recordings with identical first 120 seconds and matching lengths.
 - **An extra copy after a stopped Apply.** If BeatNeat cannot verify the private
   folder or the identity of a file during cleanup, it leaves the copy in place.
   Activity tells you where to find it.
-- **Files out of reach in five tools.** Audio leveling, BPM and key, Mood, Genres and Artist names
-  don't say how many files the last scan could not reach. When they find nothing, that covers only
-  the files the scan could read. The other tools with the
-  [new page](../user-guide/tools.md#the-new-tool-page) say it.
 - **Full decode check on a coarse clock.** A decode result stays current while the file's size
   and modification time are the ones it measured. On a volume that keeps times to 2 seconds, a
   change that keeps the size within the same 2 seconds looks unchanged, so the earlier result is
@@ -141,8 +143,8 @@ two recordings with identical first 120 seconds and matching lengths.
 
 ## Deliberate scope limits
 
-1. **Writes stay bounded and Review-driven.** Single Apply, 2-256-file Bulk Apply, and larger scopes
-   only as planned batches of bounded size (tranche jobs, planned Full Auto and duplicates batches).
+1. **Review and Apply.** Apply takes a whole selection with one confirmation and one Undo.
+   Each transaction covers up to 256 files. Full Auto and planned batches keep their own previews.
    The Library tag editor offers bounded declarative actions and exact previews; an edit of more
    than 256 tracks, up to Unlimited, is planned and written in chunks of 256 with one confirmation
    and one Undo. Album-wide editable field grids and action scripting are outside scope.
@@ -1014,15 +1016,6 @@ move can lose plays.
       Review the list first. A changed file or missing backup can rule out a restore.
       Use **All journal entries** to find older records outside the recent activity feed.
       Restore duplicates in Duplicates and undo Plex repairs in their own tools.
-    - Eight tools run in five steps in Tools (Artist names, Release IDs, Credits, Comment frames,
-      Plex artist items, Duplicate albums, Files named as another
-      format, Compare with backup copies), and each audit can be stopped. Their retired windows'
-      options are on the page (filters, Load more, options, More actions, the selected row in full
-      and the Results tab; Artist names, Release IDs and Credits since 0.8.36, the others since
-      0.8.37). Folder posters, Genres, Read cover facts, Write a cover, the Full decode check and
-      the FLAC conversion open their window; Sync to Plex, Sync a folder to Plex, the integrity
-      audit and
-      the final-frame repair act on the Library selection or their own prompt.
 11. The mouse's back and forward buttons are taken over the window's own surfaces and its scrolled
     views; a control that keeps those buttons itself (none does today) would not pass them on.
 12. The Assistant keeps chat only while the window is open and accepts up to

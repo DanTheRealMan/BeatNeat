@@ -173,8 +173,10 @@ class ConfigurationPanel(QFrame):
     wide_width_changed = Signal()
 
     # The main checks compact Home lists beside every need (and the Database row).
+    # 0.9.10: each media server opens its own settings.
     _COMPACT_DESTINATIONS = frozenset(
         {"mirror", "acoustid", "plex", "media_servers", "writer", "recovery"}
+        | {"jellyfin", "emby", "navidrome", "jriver", "kodi", "lidarr"}
     )
 
     def __init__(self) -> None:

@@ -168,7 +168,7 @@ def reviewed_fingerprint(session: Session, path: Path) -> ReviewedFingerprint:
     if effective_integrity_state(inventory) == OUTDATED_STATE:
         # 0.8.63: a verdict from an older audit version is unknown; check the file again first.
         raise ValueError(
-            "Checked by an older version of the integrity audit: check the file again before "
+            "Checked by an older version of the integrity check: check the file again before "
             "contributing its fingerprint."
         )
     fingerprint = session.get(FingerprintModel, run.fingerprint_id)

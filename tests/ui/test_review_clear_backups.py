@@ -23,6 +23,7 @@ from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.audio.media import inspect_media
 from beatneat.automation.service import AutomationService
 from beatneat.ui import review_apply_controller
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
 from beatneat.ui.review_items import apply_change_rows
 from beatneat.ui.server_review_apply import _review_confirmation
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
@@ -75,8 +76,8 @@ def test_desktop_preserves_exact_originals_for_clears(
                 {},
                 keeping_current_cover=False,
             )
-            assert "1 of 2" in server.summary
-            assert "1 of 2" in server.reversibility
+            assert RUN_HISTORY_UNDO.text in server.summary
+            assert server.reversibility == RUN_HISTORY_UNDO.text
             assert "genre" in server.summary.lower()
             assert any(row.after == "Removed" for row in server.rows)
             # The translated action is display text. A matching tag is still removed.
@@ -146,10 +147,13 @@ def test_desktop_preserves_exact_originals_for_clears(
         assert len(kept) == len(expected), status
         assert all(data in kept for data in expected)
         if kind == "mixed":
-            assert "1 of 2" in questions[0].summary
-            assert "1 of 2" in questions[0].reversibility
-            assert "1 of 2" in status
-            assert window._last_bulk_file_receipt is None
+            # One original is kept, and the other song's old tags: one Undo for both.
+            assert RUN_HISTORY_UNDO.text in questions[0].summary
+            assert questions[0].reversibility == RUN_HISTORY_UNDO.text
+            assert "Undo is available for the whole batch" in status
+            assert window._last_bulk_file_receipt is not None
+            service.undo_bulk_review_apply(window._last_bulk_file_receipt.operation_id)
+            assert [song.read_bytes() for song in songs] == originals
         elif kind == "all":
             assert "Undo restores" in questions[0].reversibility
             assert window._last_bulk_file_receipt is not None

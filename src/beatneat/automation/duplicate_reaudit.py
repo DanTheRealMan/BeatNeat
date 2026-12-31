@@ -1171,7 +1171,7 @@ class DuplicateReaudit:
                         quality_reason=_text(details.get("duplicate_quality_reason")),
                         removed_integrity=_text(details.get("duplicate_removed_integrity")),
                         recovery_sha256=_text(details.get("recovery_sha256")),
-                        restores_playlists="playlist_edits" in details,
+                        restores_playlists=bool(details.get("playlist_edits")),
                     )
                 )
             for (payload,) in session.execute(
@@ -2637,7 +2637,8 @@ class DuplicateReaudit:
             confirmation_base = _carried_confirmation(plan, actionable)
         next_offset = offset + len(items)
         playlists = self._playlist_plan(actionable, playlist_removal_choice)
-        confirmation = _playlist_confirmation(confirmation_base, playlists)
+        leaving = self._proposals_leaving(actionable)
+        confirmation = _playlist_confirmation(confirmation_base, playlists, leaving)
         return {
             "read_only": True,
             "confirmation_id": confirmation,
@@ -2666,6 +2667,7 @@ class DuplicateReaudit:
             ),
             "backup_copies": plan["backup_copies"],
             "files_removed": sum(len(item.remove) for item in actionable),
+            "proposals_removed": len(leaving),
             "items": [item.document(settings.location_priority) for item in listed],
             "not_listed": {
                 verdict: count
@@ -3020,7 +3022,8 @@ class DuplicateReaudit:
         playlists = self._playlist_plan(actionable, playlist_removal_choice)
         if playlists.choice_required:
             raise ValueError("Choose how to handle the affected playlists and preview again.")
-        if _playlist_confirmation(confirmation_base, playlists) != confirmation_id:
+        leaving = self._proposals_leaving(actionable)
+        if _playlist_confirmation(confirmation_base, playlists, leaving) != confirmation_id:
             raise ValueError(
                 "The past removals, their copies, the profiles or the settings changed since the "
                 "preview; nothing was restored or removed. Preview again."
@@ -3086,7 +3089,7 @@ class DuplicateReaudit:
                     # The restored file has the recovery copy's bytes, size and time.
                     store.copy(removal.recovery_path, removal.path)
                 try:
-                    result = self._service.restore_duplicate(removal.operation_id)
+                    result = self._service.restore_duplicate(removal.operation_id, _plex_run=None)
                 except Exception as exc:
                     failed.append(
                         {
@@ -3134,7 +3137,7 @@ class DuplicateReaudit:
         # recorded) is read into the Library again (its tags are the backup copy's).
         if rescan:
             try:
-                self._service.scan(selected_files=[Path(path) for path in rescan])
+                self._service.scan(selected_files=[Path(path) for path in rescan], after_write=True)
             except Exception:  # the removal refuses a copy its record does not match yet
                 _LOGGER.warning("Rescanning %d copies restored from backups failed", len(rescan))
         # 0.8.36 part DQ: every restored copy is fingerprinted again (its removal reset the
@@ -3293,6 +3296,7 @@ class DuplicateReaudit:
             ),
             "files_fingerprinted": fingerprinted,
             "files_removed": removed_count,
+            "proposals_removed": int((removal_result or {}).get("proposals_removed") or 0),
             "restore_failed": failed_count,
             # 0.8.36 part DQ: the repairs, and the items left out (not approved, plan changed).
             "files_repaired": sum(1 for entry in repaired if entry.get("outcome") == "repaired"),
@@ -3444,6 +3448,12 @@ class DuplicateReaudit:
                         kept.append({**left.document(), "message": refused.get("message")})
         return {"moved_to_recovery": moved, "kept": kept, "count": len(moved)}
 
+    def _proposals_leaving(self, items: Sequence[Item]) -> dict[str, str]:
+        from beatneat.db.proposal_continuity import proposals_leaving
+
+        with self._service.session_factory() as session:
+            return proposals_leaving(session, [path for item in items for path in item.remove])
+
     def _known_as_it_is(self, path: str) -> bool:
         """0.8.59: whether a current Library record holds ``path`` with the file's size and
         modification time (the app's own writes keep it so; an outside change does not)."""
@@ -3572,6 +3582,7 @@ def _joined_removals(parts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     statuses = [str(part.get("status") or "") for part in parts]
     return {
         "status": statuses[0] if len(set(statuses)) == 1 else "partial",
+        "proposals_removed": sum(int(part.get("proposals_removed") or 0) for part in parts),
         "groups": [group for part in parts for group in part.get("groups") or []],
         "kept_repairs": [entry for part in parts for entry in part.get("kept_repairs") or []],
         "parts": [dict(part) for part in parts],
@@ -3611,6 +3622,8 @@ def _stand_in_lossless(auditor: DuplicateCopiesAuditor, row: CopyRow, source: st
         return bool(reader.is_wma_lossless(source))
     if row.family == "wavpack":
         return bool(reader.is_wavpack_lossless(source))
+    if row.family == "ogg":
+        return bool(reader.is_ogg_lossless(source))
     if row.family == "matroska":
         from beatneat.audio.matroska_media import matroska_lossless
 
@@ -3704,10 +3717,14 @@ def _carried_confirmation(plan: Mapping[str, Any], carried: Sequence[Item]) -> s
     return plan_digest(authority)
 
 
-def _playlist_confirmation(digest: str | None, plan: PlaylistRemovalPlan) -> str | None:
+def _playlist_confirmation(
+    digest: str | None, plan: PlaylistRemovalPlan, leaving: Mapping[str, str]
+) -> str | None:
     if digest is None or plan.choice_required:
         return None
     authority = plan.authority()
+    if leaving:
+        authority = {**authority, "proposals_removed": dict(leaving)}
     return plan_digest({"swap": digest, **authority}) if authority else digest
 
 
@@ -3995,7 +4012,7 @@ def _removal_state(removal: Removal, restored: set[str]) -> str | None:
 # 0.9.9: why a past removal stands although the removed copy ranks first now.
 _UNPROVEN_SWAPS: Final[Mapping[str, str]] = {
     "kept_copy_lossy": (
-        "The removed copy is lossy, and the copy in your Library is lossless. The removal stands."
+        "The removed copy is lossy, and the copy in your library is lossless. The removal stands."
     ),
     "kept_copy_origin_unclear": (
         "The removed copy ranks first now, but nothing shows for certain that it is better: it may "
@@ -4006,6 +4023,10 @@ _UNPROVEN_SWAPS: Final[Mapping[str, str]] = {
     "kept_copy_detail_unproven": (
         "The removed copy ranks first now only by its higher bit depth or sample rate, and "
         "nothing measured shows that the extra detail is real. The removal stands."
+    ),
+    "kept_copy_flawed": ("The removed copy has more damage. The removal stands."),
+    "kept_copy_unmeasured": (
+        "The sound of one or more copies has not been measured. The removal stands."
     ),
 }
 

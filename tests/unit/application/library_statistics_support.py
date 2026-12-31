@@ -188,10 +188,12 @@ def add_cover_decision(
 _JOURNAL_COLUMNS = {
     # 0.8.x (part Z, migration 0091): the journals' compressed payload column.
     "file_transaction_events": (
-        "parent_operation_id TEXT, transaction_kind TEXT NOT NULL, payload_compressed BLOB"
+        "parent_operation_id TEXT, transaction_kind TEXT NOT NULL, payload_compressed BLOB, "
+        "manifest_decision_id TEXT"
     ),
     "artwork_transaction_events": (
-        "parent_operation_id TEXT, transaction_kind TEXT NOT NULL, payload_compressed BLOB"
+        "parent_operation_id TEXT, transaction_kind TEXT NOT NULL, payload_compressed BLOB, "
+        "before_size_bytes INTEGER, before_sha256 TEXT"
     ),
     "filename_rename_events": "parent_operation_id TEXT, transaction_kind TEXT NOT NULL",
     "duplicate_recovery_events": "transaction_kind TEXT NOT NULL",
@@ -211,6 +213,18 @@ def unchecked_journals(engine: Engine) -> None:
             )
             connection.execute(
                 text(f"CREATE INDEX ix_{table}_operation ON {table} (operation_id, event_index)")
+            )
+        # The Undo reads name their indexes.
+        for name, keys, where in (
+            ("undo_parent", "parent_operation_id, sequence", "transaction_kind = 'file_undo'"),
+            ("apply_decision_id", "manifest_decision_id", "transaction_kind = 'file_apply'"),
+            ("operation_sequence", "operation_id, sequence", "manifest_decision_id IS NOT NULL"),
+        ):
+            connection.execute(
+                text(
+                    f"CREATE INDEX ix_file_event_{name} ON file_transaction_events ({keys}) "
+                    f"WHERE {where}"
+                )
             )
 
 

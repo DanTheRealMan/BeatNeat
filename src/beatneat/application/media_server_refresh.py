@@ -241,9 +241,17 @@ class MediaServerRefresh:
                 for change in changes
                 if ready and map_network_path(change[0], device.mappings) is not None
             )
-            add(device.label, ready, matched, 0)
-            targets[device.label]["update_mode"] = settings.kodi_update_mode
-            targets[device.label]["exact_preview"] = "media_servers.waiting.preview"
+            # A device may be named after another server or have the same name as a sibling.
+            name = device.label
+            if name in {"JRiver", "Jellyfin", "Emby", "Lidarr", "Navidrome"} or name in targets:
+                name = f"Kodi ({device.label})"
+                number = 2
+                while name in targets:
+                    name = f"Kodi ({device.label}) {number}"
+                    number += 1
+            add(name, ready, matched, 0)
+            targets[name]["update_mode"] = settings.kodi_update_mode
+            targets[name]["exact_preview"] = "media_servers.waiting.preview"
         return MediaServerPreview(targets, mapped)
 
     def refresh_changes(self, changes: Sequence[MediaChange]) -> dict[str, RefreshResult]:

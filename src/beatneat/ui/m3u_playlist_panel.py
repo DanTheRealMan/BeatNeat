@@ -300,17 +300,19 @@ class M3uPanel(QObject):
         self.only_matches = WrappingCheckBox()
         self.only_matches.setMinimumHeight(28)
         self.only_matches.clicked.connect(lambda: self.requested.emit(-1))
-        column.addWidget(self.only_matches)
+        self.last_folder = ""
+        self.only_matches.setParent(self.review)
         self.clear()
 
     def choose_file(self) -> None:
         name, _filter = QFileDialog.getOpenFileName(
-            self.editor, words.M3U_OPEN(), self.path.text(), words.M3U_FILTER()
+            self.editor, words.M3U_OPEN(), self.path.text() or self.last_folder, words.M3U_FILTER()
         )
         if name:
             self.choose(Path(name))
 
     def choose(self, source: Path) -> None:
+        self.last_folder = str(source.parent)
         self.source = source
         self.path.setText(str(source))
         self.path.setToolTip(str(source))
@@ -356,10 +358,19 @@ class M3uPanel(QObject):
         self.suggest.hide()
 
     @property
+    def requires_choice(self) -> bool:
+        report = self._report
+        return bool(
+            report.get("missing")
+            and 0 < report["tracks"] <= MAX_NEW_PLAYLIST_ITEMS
+            and not report.get("suggested_name")
+        )
+
+    @property
     def blocked(self) -> str:
         if self._report.get("suggested_name"):
             return words.M3U_FREE()
-        if not self.only_matches.isHidden() and not self.only_matches.isChecked():
+        if self.requires_choice and not self.only_matches.isChecked():
             count = self._report["missing"] + self._report["repeats"]
             return words.M3U_CHECK_ONE() if count == 1 else words.M3U_CHECK(lines=count)
         return ""
@@ -381,7 +392,7 @@ class M3uPanel(QObject):
         if suggestion:
             self.conflict.setText(words.M3U_TAKEN(name=suggestion))
         possible = 0 < result["tracks"] <= MAX_NEW_PLAYLIST_ITEMS and not suggestion
-        self.only_matches.setVisible(bool(result["missing"] and possible))
+        self.only_matches.setVisible(self.requires_choice)
         self.only_matches.setChecked(result["allow_missing"])
         self.only_matches.setText(
             words.M3U_USE_ONE() if result["tracks"] == 1 else words.M3U_USE(tracks=result["tracks"])

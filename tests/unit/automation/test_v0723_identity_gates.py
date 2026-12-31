@@ -202,8 +202,9 @@ def test_medley_and_bracketed_filenames_still_pass(tmp_path: Path, filename: str
 
 
 def test_an_artist_title_filename_keeps_the_0_7_9_rule(tmp_path: Path) -> None:
-    """The Gabrielle case: tags name another act and song, the filename names the proposal. It is
-    held by the "filename and tags name different songs" rule, as before (no new hold reason)."""
+    """The filename agrees with the proposal, but the tag names a different song."""
+
+    from beatneat.application.review_warnings import TITLE_WARNING
 
     path, service = _seed(
         tmp_path,
@@ -215,9 +216,11 @@ def test_an_artist_title_filename_keeps_the_0_7_9_rule(tmp_path: Path) -> None:
         candidate__artist="Gabrielle",
     )
 
-    item, _release_preserved = _select(path, service)
+    with pytest.raises(automation_module._FullAutoExpectedOutcome) as held:
+        _select(path, service)
 
-    assert item is None
+    assert held.value.outcome == "manual_release_review"
+    assert held.value.classification == {"approval_warnings": [TITLE_WARNING]}
 
 
 # ---- #702: the identity route re-credits another act the fingerprint does not confirm ----------

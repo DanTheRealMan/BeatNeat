@@ -719,7 +719,7 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change="Choose No evidence to rank remasters like any other copy.",
         safety=(
             "Duplicate removal stays a confirmed preview and execute that moves copies to "
-            "managed recovery (never a permanent delete), with playlist entries carried."
+            "the recovery folder (never a permanent delete), with playlist entries carried."
         ),
     ),
 }

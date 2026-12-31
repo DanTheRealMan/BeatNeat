@@ -67,6 +67,10 @@ class TableFit:
     # ``comfort`` characters each; shown again when they can.
     give_way: tuple[int, ...] = ()
     comfort: float = 0.0
+    # 0.9.10: a compact column's width once every give-way column is hidden, or the elastic ones
+    # shown can't have ``short_below`` characters each: the names need the room more.
+    short: Mapping[int, ContentWidth] = field(default_factory=dict)
+    short_below: float = 0.0
 
     def __post_init__(self) -> None:
         overlap = set(self.elastic) & set(self.compact)
@@ -175,6 +179,9 @@ class TableFitter(QObject):
         self._user: dict[int, int] = dict(user_widths or {})
         # 0.8.37 (V-04): the give-way columns this fitter hid (it shows only those again).
         self._given_way: set[int] = set()
+        # 0.9.10: the columns asked for in the Columns menu never give way.
+        self._asked_for: set[int] = set()
+        self._short = False  # the fit's ``short`` widths count
         self._applying = False
         self._pointer_down = False
         header.setStretchLastSection(False)
@@ -218,6 +225,10 @@ class TableFitter(QObject):
     def user_widths(self) -> dict[int, int]:
         return dict(self._user)
 
+    @property
+    def changed_by_hand(self) -> bool:
+        return bool(self._user or self._asked_for)
+
     @contextmanager
     def setting_widths(self) -> Iterator[None]:
         """Widths set by code inside this block are defaults, not the user's (a table that
@@ -240,8 +251,26 @@ class TableFitter(QObject):
         """Fit columns to the window: every user width goes back to the fit."""
 
         self._user.clear()
+        self._asked_for.clear()
         self.user_widths_cleared.emit()
         self.apply()
+
+    def show_column(self, column: int, shown: bool) -> None:
+        """What the Columns menu asked for stays, also when the table is too narrow for it."""
+
+        self._given_way.discard(column)
+        if shown:
+            # Adding one column is not permission to hide a different one. Keep the
+            # current set until Fit columns resets it. The table scrolls at its minima.
+            self._asked_for.update(
+                index
+                for index in self._fit.give_way
+                if index < self._header.count() and not self._header.isSectionHidden(index)
+            )
+            self._asked_for.add(column)
+        else:
+            self._asked_for.discard(column)
+        self._header.setSectionHidden(column, not shown)
 
     # Fitting ----------------------------------------------------------------------------------
 
@@ -289,6 +318,8 @@ class TableFitter(QObject):
                 columns.append(FitColumn(logical, "fixed", self._user[logical]))
             elif logical in self._fit.compact:
                 sample = self._fit.compact[logical]
+                if self._short:
+                    sample = self._fit.short.get(logical, sample)
                 content = (
                     sample(self._table.font())
                     if callable(sample)
@@ -353,9 +384,11 @@ class TableFitter(QObject):
             column
             for column in self._fit.give_way
             if column not in self._user
+            and column not in self._asked_for
             and column < header.count()
             and (column in self._given_way or not header.isSectionHidden(column))
         ]
+        self._short = False
         if not order or self._fit.comfort <= 0:
             return
         character = max(1, QFontMetrics(self._table.font()).averageCharWidth())
@@ -384,6 +417,12 @@ class TableFitter(QObject):
         finally:
             self._applying = applying
         self._given_way = hide
+        if self._fit.short:
+            least = int(self._fit.short_below * character) + CELL_PADDING
+            wish = sum(
+                least if column.role == "elastic" else column.width for column in self.plan()
+            )
+            self._short = len(hide) == len(order) or wish > available
 
     def _section_resized(self, logical: int, old_size: int, new_size: int) -> None:
         if self._applying:
@@ -506,6 +545,16 @@ def fitter_for(table: QTableView) -> TableFitter | None:
     return table.horizontalHeader().findChild(TableFitter, "tableFitter")
 
 
+def show_column(table: QTableView, column: int, shown: bool) -> None:
+    """Show or hide a column because the person chose so in a Columns menu."""
+
+    fitter = fitter_for(table)
+    if fitter is None:
+        table.horizontalHeader().setSectionHidden(column, not shown)
+    else:
+        fitter.show_column(column, shown)
+
+
 def add_fit_action(menu: QMenu, table: QTableView) -> QAction | None:
     """Add **Fit columns to the window** to a header menu (when the table is fitted)."""
 
@@ -515,7 +564,7 @@ def add_fit_action(menu: QMenu, table: QTableView) -> QAction | None:
     action = menu.addAction(words.LIBRARY_FIT_COLUMNS())
     action.setObjectName("fitColumnsAction")
     action.setToolTip(words.LIBRARY_FIT_COLUMNS_TIP())
-    action.setEnabled(bool(fitter.user_widths()))
+    action.setEnabled(fitter.changed_by_hand)
     action.triggered.connect(fitter.reset)
     return action
 
@@ -569,4 +618,5 @@ __all__ = [
     "fit_widths",
     "fitter_for",
     "install_fit_menu",
+    "show_column",
 ]

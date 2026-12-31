@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 from uuid import uuid4
 
+from beatneat.application import run_capacity
 from beatneat.db.inventory_scope import normalize_path
+from beatneat.ui import messages_review as run_words
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService, _ArtworkPlan
@@ -35,6 +37,7 @@ class _CoverBatch:
     plans: tuple[_ArtworkPlan, ...]
     synchronize_plex: bool | None
     size_bytes: int
+    room: run_capacity.Allowance | None = None
     run_id: str | None = None
     executing: bool = False
     next_album: int = 0
@@ -65,8 +68,14 @@ class CoverOnlyRuns:
         *,
         synchronize_plex: bool | None,
         transport: str,
+        raise_limits: bool = False,
+        selection_id: str | None = None,
     ) -> dict[str, Any]:
         requests = _requests(albums)
+        if selection_id is not None and (
+            len(selection_id) != 32 or any(c not in "0123456789abcdef" for c in selection_id)
+        ):
+            raise ValueError("Invalid cover selection identifier.")
         service = self._service
         cache = service._artwork_plan_cache
         bundle_id = uuid4().hex
@@ -84,7 +93,9 @@ class CoverOnlyRuns:
                         "An album confirmation does not match its current cover preview."
                     )
                 entries.append(entry)
-            plans = tuple(entry.plan for entry in entries)
+            plans = tuple(
+                replace(entry.plan, selection_id=selection_id or bundle_id) for entry in entries
+            )
             bytes_held = _check_plans(plans)
             if (
                 len(self._held) >= _MAX_HELD
@@ -92,7 +103,20 @@ class CoverOnlyRuns:
                 > _MAX_HELD_BYTES
             ):
                 raise ValueError("Continue the existing cover runs before starting another.")
-            self._held[bundle_id] = _CoverBatch(plans, synchronize_plex, bytes_held)
+            room = None
+            if raise_limits is True:
+                root = plans[0].backup_directory
+                if any(plan.backup_directory != root for plan in plans):
+                    raise ValueError(run_words.RUN_FOLDER_CHANGED.text)
+                sizes = [path.stat().st_size for plan in plans for path in plan.cohort.paths]
+                sizes.extend(
+                    len(item.image.data) for plan in plans for item in plan.companion_images
+                )
+                check = service._recovery_capacity(
+                    root, planned_file_count=len(sizes), planned_bytes=sum(sizes), reserve=False
+                )
+                room = run_capacity.proposal(root, check)
+            self._held[bundle_id] = _CoverBatch(plans, synchronize_plex, bytes_held, room)
             for _, confirmation in requests:
                 del cache[confirmation]
 
@@ -153,7 +177,8 @@ class CoverOnlyRuns:
 
     def _write_album(self, bundle: _CoverBatch, plan: _ArtworkPlan) -> None:
         try:
-            result = self._service._execute_confirmed_artwork_plan(plan, synchronize_plex=False)
+            with run_capacity.allowed_for_run(bundle.room):
+                result = self._service._execute_confirmed_artwork_plan(plan, synchronize_plex=False)
         except (OSError, ValueError) as exc:
             bundle.problems.extend(_in_doubt(getattr(exc, "recovery_paths", ())))
             bundle.problems.append(f"{plan.source.name}: {exc}")

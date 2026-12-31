@@ -23,13 +23,15 @@ from beatneat.application.activity_feed import (
 )
 from beatneat.application.restored_file import shown_notices
 from beatneat.automation.desktop_server import DesktopServerUnavailable
+from beatneat.automation.plex_artist_repair_operations import artist_difference
 from beatneat.ui import review_messages as words
 from beatneat.ui.plex_details import forget_plex_lists, unchanged
 from beatneat.ui.program_undo import UndoAnswer
 from beatneat.ui.repair_undo_words import undo_result
 from beatneat.ui.tool_common import entries
 from beatneat.ui.tool_server_service import NoAnswer
-from beatneat.ui.write_confirmation import WriteConfirmationSpec
+from beatneat.ui.window_text import folder_and_name
+from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 NAMES_UNDO: Final = TOOL_UNDO_OPERATIONS[FORMAT_RENAME]
 CHANGE_UNDOS: Final = frozenset({COVER_UNDO, NAMES_UNDO, FOLDER_IMAGE_UNDO, PLEX_ARTIST_UNDO})
@@ -41,7 +43,7 @@ CHANGE_UNDOS: Final = frozenset({COVER_UNDO, NAMES_UNDO, FOLDER_IMAGE_UNDO, PLEX
 def change_undo_question(entry: ActivityEntry, scope: str) -> WriteConfirmationSpec:
     """Activity's one confirmation: the question of the tool's page, and which change it is."""
 
-    count = entry.undo_count
+    count = entry.undo_asked
     if entry.undo_operation == COVER_UNDO:
         from beatneat.ui.cover_only_dialog import cover_undo_spec
 
@@ -51,9 +53,20 @@ def change_undo_question(entry: ActivityEntry, scope: str) -> WriteConfirmationS
     elif entry.undo_operation == NAMES_UNDO:
         spec = names_question(count)
     elif entry.undo_operation == FOLDER_IMAGE_UNDO:
-        spec = images_question()
+        spec = image_move_question(images_question(), entry.image_restores)
     else:
-        spec = artists_question(count)
+        from beatneat.ui import messages_tools_plex as text
+
+        spec = replace(
+            artists_question(count),
+            summary=text.ACTIVITY_ARTIST_BACK(),
+            rows=tuple(
+                ChangeRow(part.title, text.ACTIVITY_ARTIST_NAME(), None, part.title)
+                for part in entry.undo_parts
+            ),
+        )
+    if entry.at_least:  # the row is the newest part of a longer series: Undo takes back only it
+        spec = replace(spec, problems=(words.ACTIVITY_SERIES_STAY(), *spec.problems))
     return replace(spec, scope=scope)
 
 
@@ -74,6 +87,29 @@ def names_question(count: int) -> WriteConfirmationSpec:
             words.TOOL_ADAPTER_TAGS(),
             words.TOOL_ADAPTER_FOLDERS(),
         ),
+    )
+
+
+def image_move_question(
+    spec: WriteConfirmationSpec, moves: tuple[tuple[str, str], ...]
+) -> WriteConfirmationSpec:
+    """Use the wrapping filename comparison and a selectable plain-text copy."""
+    rows = tuple(
+        ChangeRow(
+            PureWindowsPath(before).name,
+            words.FOLDER_ART_LOCATION(),
+            before,
+            after,
+            tooltip=f"{before}\n→ {after}",
+        )
+        for before, after in moves
+    )
+    return replace(
+        spec,
+        rows=rows,
+        filename_notes=(),
+        other_files="\n".join(row.tooltip for row in rows),
+        other_files_name=words.CHANGE_FILE_LIST(),
     )
 
 
@@ -121,8 +157,9 @@ def undo_covers(
     for done, part in enumerate(parts):
         name = PureWindowsPath(part.title).name
         progress(done, len(parts), name)
+        waiting = [rest.title for rest in parts[done:]]
         if cancelled():
-            return {"results": results, "cancelled": True}
+            return {"results": results, "waiting": waiting, "cancelled": True}
         try:
             answer = undo(part.operation_id)
         except DesktopServerUnavailable as error:
@@ -136,13 +173,17 @@ def undo_covers(
         if isinstance(answer, NoAnswer):
             return answer
         if isinstance(answer, Mapping) and answer.get("cancelled"):
-            return {**answer, "results": results}
-        results.append({"state": "UNDONE", "operation_id": part.operation_id})
+            return {**answer, "results": results, "waiting": waiting}
+        results.append(_result(part, "UNDONE"))
     return {"results": results}
 
 
 def _refused(part: ActivityChunk, reason: str) -> dict[str, Any]:
-    return {"state": "REFUSED", "operation_id": part.operation_id, "error": reason}
+    return {**_result(part, "REFUSED"), "error": reason}
+
+
+def _result(part: ActivityChunk, state: str) -> dict[str, Any]:
+    return {"state": state, "operation_id": part.operation_id, "song": part.title}
 
 
 # The answer --------------------------------------------------------------------------------------
@@ -200,21 +241,41 @@ def _asked(entry: ActivityEntry, result: Mapping[str, Any]) -> list[Mapping[str,
     ]
 
 
-def images_back(result: Mapping[str, Any]) -> str:
-    """What a restore of folder images did."""
+# How many images a sentence names before it only counts them.
+_NAMED: Final = 3
 
-    kept = [
-        str(notice)
-        for restore in result.get("restores") or ()
-        for notice in restore.get("notices") or ()
-    ]
+
+def images_back(result: Mapping[str, Any]) -> str:
+    """What a restore of folder images did, and which images stay away, with the reason."""
+
+    restores = result.get("restores") or ()
+    kept = [str(notice) for restore in restores for notice in restore.get("notices") or ()]
+    back, stays = result["restored_count"], result["blocked_count"]
     said = (
-        words.FOLDER_ART_RESTORED(n=result["restored_count"]),
-        words.FOLDER_ART_BLOCKED(n=result["blocked_count"]),
+        words.FOLDER_ART_RESTORED(n=back) if back or not stays else "",
+        words.FOLDER_ART_BLOCKED(n=stays) if stays else "",
+        _images_named([each for restore in restores for each in restore.get("blocked") or ()]),
         str(result.get("recycle_bin_note") or ""),
         *shown_notices(kept),
     )
     return " ".join(filter(None, said))
+
+
+def _images_named(blocked: Sequence[Mapping[str, Any]]) -> str:
+    """0.9.10: the first images that could not be put back, each with its reason."""
+
+    if not blocked:
+        return ""
+    taken = words.FOLDER_ART_TAKEN
+    named = []
+    for each in blocked[:_NAMED]:
+        why = str(each.get("message") or "")
+        why = taken() if why == taken.text else why
+        name = folder_and_name(str(each.get("path") or ""))
+        named.append(words.LOOK_ALIKES_NOT_BACK(name=name, why=why.rstrip(". ")))
+    if len(blocked) > _NAMED:
+        named.append(words.LOOK_ALIKES_NOT_BACK_MORE(n=len(blocked) - _NAMED))
+    return f"{'; '.join(named)}."
 
 
 def artists_back(items: Sequence[Mapping[str, Any]]) -> tuple[list[str], int]:
@@ -226,7 +287,12 @@ def artists_back(items: Sequence[Mapping[str, Any]]) -> tuple[list[str], int]:
     said = [words.PLEX_ARTISTS_UNDONE(n=back)] if back else []
     if changed:
         said.append(words.PLEX_ARTISTS_UNDO_FAILED(n=changed))
-    if gone := len(items) - back - again - changed:
+    partial = 0
+    for item in items:
+        if detail := artist_difference(item):
+            said.append(detail)
+            partial += item.get("outcome") != "refused"
+    if gone := len(items) - back - again - changed - partial:
         said.append(words.PLEX_ARTISTS_UNDO_GONE(n=gone))
     return said, again
 
@@ -234,10 +300,12 @@ def artists_back(items: Sequence[Mapping[str, Any]]) -> tuple[list[str], int]:
 __all__ = [
     "CHANGE_UNDOS",
     "NAMES_UNDO",
+    "artist_difference",
     "artists_back",
     "artists_question",
     "change_undo_answer",
     "change_undo_question",
+    "image_move_question",
     "images_back",
     "images_question",
     "names_question",

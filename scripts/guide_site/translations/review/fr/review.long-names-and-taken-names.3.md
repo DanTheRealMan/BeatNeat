@@ -34,7 +34,8 @@ Sauf avec **Before each Apply (Avant chaque application)**, la commande Applique
 que les dossiers des morceaux à déplacer. Pour chaque morceau, elle vérifie son dossier et
 tous les dossiers parents jusqu’au dossier de la bibliothèque. Pour le reste, elle utilise
 la dernière vérification complète. L’aperçu indique de quand elle date (« Dernière vérification
-des listes de lecture il y a 2 h »).
+des listes de lecture il y a 2 h »). Une liste que BeatNeat a lui-même modifiée depuis est relue,
+où qu’elle se trouve.
 
 - Si la dernière vérification remonte à plus de 24 heures ou qu’il n’y en a jamais eu,
   la commande Appliquer vérifie d’abord tous les dossiers.

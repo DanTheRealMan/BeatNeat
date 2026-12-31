@@ -203,7 +203,7 @@ Auto leaves such proposals for Review unless `credit_model_full_auto` is `automa
 
 | Rule | What it does | Setting (default) | Alternatives |
 |---|---|---|---|
-| Band's preferred spellings | The band's preferred spelling wins, library-wide. | `artist_name_preferred_spellings` (`98 Degrees = 98°`) | Pairs: "variant = preferred" pairs separated by semicolons or new lines ("=>" also works), 1-200 characters each side, each variant once, at most 64 pairs. Empty: no preferred spelling; the name authority's own order decides. |
+| Band's preferred spellings | The band's preferred spelling wins, library-wide, unless you picked another one in Artist names. | `artist_name_preferred_spellings` (`98 Degrees = 98°`) | Pairs: "variant = preferred" pairs separated by semicolons or new lines ("=>" also works), 1-200 characters each side, each variant once, at most 64 pairs. Empty: no preferred spelling; the name authority's own order decides. |
 | Act billed shorter than Plex | An act that a release bills by a shorter name than its Plex artist keeps that billing. | `artist_name_release_billing` (`release_credit`) | `plex_name`: the Plex artist's name replaces the release's billing ("Harry Nilsson" for Nilsson Schmilsson). |
 | Reviewer values | A reviewer's own album artist is written as given. | `manual_value_convergence` (`write_as_given`) | `record_substitution`: the value converges like any other; the Full Auto item and the Apply preview record `value_substituted` (the given and the written value and the rule), and the item asks for attention (`reviewer_values_not_written`). |
 | — | An album artist converges only within one act. | `album_artist_convergence_scope` (`same_act`) | `album_title`: any album artist whose words contain the other's, on an album of the same title, counts. |
@@ -226,8 +226,8 @@ Auto leaves such proposals for Review unless `credit_model_full_auto` is `automa
 <summary>How the spelling rules apply</summary>
 
 - **Preferred spellings** (`artist_name_preferred_spellings`). A listed variant joins the preferred
-  spelling's identity, whose canonical spelling it is: ahead of Plex, MusicBrainz and the Library's
-  majority, while distinct MusicBrainz artists stay apart. The variant is planned as a spelling
+  spelling's identity, whose canonical spelling it is: ahead of your alphabet, Plex, MusicBrainz and
+  the Library's majority, but after your own pick for the artist, while distinct MusicBrainz artists stay apart. The variant is planned as a spelling
   unification (kind `preferred_spelling`, class auto), so `library.artist_names.unify.*` writes it
   library-wide after its preview and confirmation, and approvals, Apply and Full Auto converge onto
   it. Bound into the Full Auto preview when changed. The preferred spelling wins over the billing
@@ -252,8 +252,8 @@ Auto leaves such proposals for Review unless `credit_model_full_auto` is `automa
   related name tied by the same release group (the applied copies of the decided release group) or
   the same MusicBrainz artist (the provider alias graph, the name authority's MusicBrainz id). A
   related name on an album of the same title is no evidence. One act's spelling follows the
-  preferred-spelling order (`owner_order`): the preferred spelling, a user override, the release
-  billing, the Plex name. When none of them names one of the act's spellings, the album artist
+  preferred-spelling order (`owner_order`): your own pick, the preferred spelling, the name in your
+  alphabet, the release billing, the Plex name. When none of them names one of the act's spellings, the album artist
   stays as approved; the Library's majority decides nothing. The preview's `value_convergence`
   names the rule.
 - **Album spelling** (`approved_album_spelling`). When an approval is recorded, its album title

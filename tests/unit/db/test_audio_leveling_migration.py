@@ -56,3 +56,28 @@ def test_a_leveling_plan_can_only_be_claimed_by_one_run(tmp_path: Path) -> None:
             {"run": "b" * 32, "id": confirmation},
         )
     engine.dispose()
+
+
+def test_a_different_order_cannot_be_claimed_under_another_leveling_preview(tmp_path):
+    from beatneat.db.audio_leveling_repository import AudioLevelingStore
+
+    engine = create_database(tmp_path / "levels.sqlite")
+    store = AudioLevelingStore(create_session_factory(engine))
+    original = '{"items":[1,2]}'
+    token = store.retain_plan(original)
+    assert token != store.retain_plan(original)
+    with engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM audio_leveling_plans WHERE confirmation_id=:token"), {"token": token}
+        )
+        connection.execute(
+            text(
+                "INSERT INTO audio_leveling_plans (confirmation_id,plan_document,created_at) "
+                "VALUES (:token,:doc,2000000000)"
+            ),
+            {"token": token, "doc": '{"items":[2,1]}'},
+        )
+    with pytest.raises(ValueError):
+        store.load_plan(token, run_id="c" * 32)
+    assert store.claimed_by(token) is None
+    engine.dispose()

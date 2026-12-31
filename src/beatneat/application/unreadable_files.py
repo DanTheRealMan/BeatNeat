@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, false, func, select
 
 from beatneat.application.fingerprint_service import FINGERPRINT_ENGINE_VERSION
 from beatneat.db.engine import SessionFactory
@@ -37,8 +37,6 @@ from beatneat.db.models import InventoryRecordModel
 from beatneat.db.tempo_key_batch_repository import unreadable_measurement_ids
 from beatneat.domain.unreadable_audio import UNREADABLE_KINDS
 
-# The outdated failures Retry fingerprints at most in one job (the rest on the next Retry).
-MAX_RETRY_PATHS: Final = 5_000
 _UNAVAILABLE: Final = ("unavailable", "missing", "error")
 # No fingerprint was tried, so nobody has read the audio.
 _NOT_TRIED: Final = ("not_started", "queued", "running")
@@ -112,7 +110,7 @@ def health_fingerprint_failures(
 
     table = InventoryRecordModel
     retry = getattr(settings, "fingerprint_retry_outdated_failures", "automatic") != "off"
-    outdated_filter = (
+    failed_before = (
         table.fingerprint_state == "failed",
         (table.fingerprint_engine_version.is_(None))
         | (table.fingerprint_engine_version < FINGERPRINT_ENGINE_VERSION),
@@ -122,19 +120,24 @@ def health_fingerprint_failures(
     failed = state == "failed"
     kinds = sorted(UNREADABLE_KINDS)
     with session_factory() as session:
-        in_library = left_out_scope(session)
-        unread = and_((state == "blocked") | (failed & kind.not_in(kinds)), *in_library)
-        never = and_(state.in_(_NOT_TRIED), *in_library)
+        # 0.9.10: every number is about the Library alone, not only the last two.
+        # The folders are looked at last: few files have no fingerprint, and the index on the path
+        # would read the whole Library one row at a time.
+        missed = state != "ready"
+        in_library = case((missed, and_(*left_out_scope(session))), else_=false())
+        outdated_filter = (*failed_before, in_library)
+        unread = (state == "blocked") | (failed & kind.not_in(kinds))
+        never = state.in_(_NOT_TRIED)
         # One pass: nothing indexes the state, and a library is mostly "ready".
         outdated, unread_count, never_count, *by_kind = map(
             int,
             session.execute(
                 select(
-                    func.count().filter(*outdated_filter),
+                    func.count().filter(*failed_before),
                     func.count().filter(unread),
                     func.count().filter(never),
                     *(func.count().filter(failed, kind == name) for name in kinds),
-                ).where(state != "ready", table.status.not_in(_UNAVAILABLE))
+                ).where(missed, table.status.not_in(_UNAVAILABLE), in_library)
             ).one(),
         )
         paths: tuple[str, ...] = ()
@@ -145,7 +148,7 @@ def health_fingerprint_failures(
                     select(table.path)
                     .where(*outdated_filter)
                     .order_by(table.normalized_path)
-                    .limit(MAX_RETRY_PATHS)
+                    .execution_options(yield_per=_IN_CHUNK)
                 )
             )
         found = {name: count for name, count in zip(kinds, by_kind, strict=True) if count}
@@ -157,7 +160,7 @@ def health_fingerprint_failures(
             for_scan = left_out_files(session, where=(told,)).unread
             again, new = session.execute(
                 select(func.count().filter(unread), func.count().filter(never)).where(
-                    told, table.status.not_in(_UNAVAILABLE)
+                    told, table.status.not_in(_UNAVAILABLE), in_library
                 )
             ).one()
             unread_count -= for_scan + int(again)
@@ -212,7 +215,6 @@ def unreadable_summary(session_factory: SessionFactory, paths: Sequence[Path]) -
 
 
 __all__ = [
-    "MAX_RETRY_PATHS",
     "HealthFingerprints",
     "health_fingerprint_failures",
     "unreadable_summary",

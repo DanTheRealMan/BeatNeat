@@ -29,7 +29,9 @@ _MAX_INDEX_BYTES: Final = 32 * 1024 * 1024
 _MAX_GROUP_BYTES: Final = 8 * 1024 * 1024
 PATTERN_IDS: Final = frozenset(pattern.id for pattern in PATTERNS)
 SNAPSHOT_NAME: Final = "duplicate-patterns-v1.jsonl"
-SAVED_SUBSETS: Final = frozenset({"lossless", "many_copies", "skipped", "plex"})
+SAVED_SUBSETS: Final = frozenset(
+    {"lossless", "many_copies", "skipped", "plex", "removable", "kept"}
+)
 _WORD = re.compile(r"[^\W_]+")
 _NO_PLEX_FACTS: Final = PlexMarkedGroups()
 
@@ -129,6 +131,9 @@ class _FilterIndex:
             self.subsets.setdefault("lossless", []).append(position)
         if len(members) >= 6:
             self.subsets.setdefault("many_copies", []).append(position)
+        self.subsets.setdefault("removable" if item.get("removable") else "kept", []).append(
+            position
+        )
         self.groups[item["group_id"]] = position
 
     def document(self) -> dict[str, Any]:
@@ -279,7 +284,9 @@ def _filters(stream: BinaryIO, index: Mapping[str, Any], *, start: int, stop: in
     global _cached_filters, _cached_legacy
     identity = index["comparison_id"]
     document = index.get("filters")
-    if isinstance(document, dict):
+    if isinstance(document, dict) and (
+        "removable" in document["subsets"] or "kept" in document["subsets"]
+    ):
         cached_filters = _cached_filters
         if cached_filters is not None and cached_filters[0] == identity:
             return cached_filters[1]

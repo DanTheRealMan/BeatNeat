@@ -1,5 +1,9 @@
 ## Cómo decidir y aplicar los cambios
 
+**Escribir archivos** cuenta los archivos del lote. Mostrar todos los cambios enumera cada edición y la ubicación de cada archivo. La vista previa cuenta por separado las carátulas nuevas y las sustituciones.
+
+Puedes aprobar propuestas antes de elegir una carpeta de recuperación. Si Aplicar espera esa carpeta, usa **Elegir carpeta…** en Revisión para abrir el ajuste de copias para deshacer. Vuelve a Revisión para ver la vista previa de los cambios aprobados.
+
 **Decide rápido y aplica los cambios por lotes.** Aprueba las propuestas que te convenzan.
 Los cambios esperan en la barra ámbar de la parte inferior de Revisión hasta que los apliques juntos.
 De forma predeterminada, BeatNeat te pide confirmación antes de escribir.
@@ -44,21 +48,15 @@ de nuevo las opciones candidatas de la propuesta (los valores propios del reviso
 La decisión de aprobar sigue en Actividad, pero ya no autoriza a aplicar los cambios. No se escribe
 nada. Desde la terminal, la API HTTP y MCP se usa `review.unapprove`.
 
-**La barra de Aplicar.** Mientras haya cambios aprobados sin escribir, verás una barra ámbar en
-la parte inferior de Revisión. Muestra «3 cambios listos para aplicar», qué se modificará
-(«Etiquetas de 3 archivos · 1 archivo cambia de nombre · 2 archivos se mueven a sus carpetas de álbum»),
-**Revisar (3)** (el estado Aprobadas, que muestra solo los cambios aprobados) y **Aplicar 3 cambios…**,
-también disponible con `Ctrl+Enter`. Es la única zona ámbar de Revisión. Con **Copia de seguridad del archivo completo · Recomendado** (opción predeterminada), puedes deshacer en Actividad todo el lote una vez terminado.
-Si solo se conservan las copias de algunos archivos, deshaz esos cambios uno por uno en Actividad.
+**La barra de Aplicar.** Mientras haya cambios aprobados sin escribir, verás una barra ámbar en la parte inferior de Revisión. Muestra «3 cambios listos para aplicar», qué se modificará («Etiquetas de 3 archivos · 1 archivo cambia de nombre · 2 archivos se mueven a sus carpetas de álbum»), **Revisar (3)** (el estado Aprobadas, que muestra solo los cambios aprobados) y **Aplicar 3 cambios…**, también disponible con `Ctrl+Enter`. Es la única zona ámbar de Revisión. Con ambos ajustes de copia puedes deshacer en Actividad todo el lote una vez terminado.
 
-- Con un clic puedes aplicar hasta 256 cambios aprobados. Si hay más, verás «en lotes de 256»
-  y la barra seguirá visible para los que queden. Si un lote se detiene, Actividad indica qué
-  cambios quedaron escritos.
+- Si has aprobado una sola canción, haz clic una vez en **Aplicar**. Revisión espera a que se cargue la propuesta, aunque se actualice la lista. Si mientras esperas cambia tu selección o alguna de las propuestas, Revisión cancela toda la operación y te pide que vuelvas a seleccionar las canciones.
+- Aplica todas las canciones aprobadas juntas con cualquiera de los dos modos de copia. La confirmación indica cuántas copias se harán y cuánto ocuparán aproximadamente. Si hay espacio, puedes subir los límites solo para esta operación.
+- **Historial de la base de datos** necesita espacio temporal para una parte. BeatNeat guarda copias para las carátulas aprobadas y las canciones que no pueda restaurar con exactitud a partir de sus etiquetas anteriores. **Copia de seguridad del archivo completo** conserva todos los originales. Al pasar al historial se mantienen las copias anteriores.
+- BeatNeat comprueba toda la selección y pide confirmación una sola vez. Escribe hasta 256 canciones a la vez y mantiene unido cada álbum que quepa. Pausa entre canciones o cancela para que el resto siga aprobado. Tras una interrupción, espera a que termine la recuperación y elige **Seguir aplicando**.
 - Si solo hay un cambio aprobado, se aplica como cambio de una sola pista. También se escribe la
   carátula aprobada.
-- Tras aplicar un lote, se incrustan las carátulas guardadas con esas aprobaciones, con una escritura
-  verificada por archivo. La línea de estado lleva la cuenta. Actividad te permite deshacer
-  las escrituras si se conservan las copias de seguridad.
+- Tras aplicar un lote, BeatNeat incrusta las carátulas guardadas con las aprobaciones, con una escritura verificada por archivo. En Actividad puedes deshacer a la vez los cambios de etiquetas y carátulas aprobadas.
 - Aplicar se desactiva mientras haya otra escritura en curso, en modo seguro o cuando las filas
   visibles sean anteriores al último cambio. Pasa el puntero sobre el botón para ver el motivo.
 
@@ -66,10 +64,12 @@ Si el servidor de automatización tiene el control de la escritura, Aprobar guar
 a través del servidor. Tanto la acción principal Aplicar para las propuestas seleccionadas como
 Aplicar en Revisión desde el navegador muestran las carátulas guardadas en sus confirmaciones.
 El servidor escribe cada carátula confirmada después de las etiquetas.
-Puedes deshacerlo en Actividad si se conserva la copia de seguridad. Si quieres aplicar otra carátula de las que ves en Revisión, apruébala primero. Si tienes
+Puedes deshacerlo en Actividad con cualquiera de los dos modos de copia. Si quieres aplicar otra carátula de las que ves en Revisión, apruébala primero. Si tienes
 marcada la casilla **Conservar esta carátula** cuando pulsas Aplicar, el servidor conserva la
-carátula actual y retira la elección guardada para esa pista. Si la incrustación de carátulas está
-desactivada o no has elegido una carpeta de copias de seguridad, la confirmación explica por qué
+carátula actual y retira la elección guardada para esa pista.
+
+Si la incrustación de carátulas está
+desactivada o no has elegido una carpeta de recuperación, la confirmación explica por qué
 la imagen sigue guardada. Desde una ventana de solo lectura, la barra de Aplicar y las opciones
 para aplicar en lote, aprobar todo y deshacer usan el plan confirmado por quien tiene el control
 de la escritura. El servidor muestra el progreso de la ejecución y conserva el resultado cuando

@@ -626,7 +626,7 @@ def test_fresh_apply_authority_materializes_legacy_preserve_current_values(
     assert renewed.proposed_genre == "Jazz"
 
 
-def test_applied_candidate_remains_visible_after_file_identity_changes(tmp_path: Path) -> None:
+def test_applied_candidate_is_history_only_after_file_identity_changes(tmp_path: Path) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     song = tmp_path / "song.mp3"
     _inspected_file(session_factory, song)
@@ -656,6 +656,7 @@ def test_applied_candidate_remains_visible_after_file_identity_changes(tmp_path:
             size_bytes=101,
             modified_time_ns=2,
             status="ok",
+            observed_by_scan=True,
         )
         session.commit()
 
@@ -663,17 +664,18 @@ def test_applied_candidate_remains_visible_after_file_identity_changes(tmp_path:
         review = IdentificationReviewRepository(session)
         queue = review.list_queue(limit=50, offset=0)
         candidates = review.list_current_candidates(song, limit=25)
-        applied_count = review.count_applied()
+        assert review.count_applied() == 0
+        assert queue == []
+        assert review.list_queue_page(limit=10, state="applied") == []
+        assert candidates == []
+        assert review.leading_candidates([decision.inventory_record_id]) == {}
+        (history,) = review.list_decision_history(limit=10, offset=0)
 
-    assert len(queue) == 1
-    assert queue[0].candidate_status == "applied"
-    assert queue[0].top_candidate_id == candidate.id
-    assert queue[0].proposed_title == "Current title"
-    assert queue[0].proposed_artist == "Current artist"
-    assert queue[0].proposed_album == "Current compilation"
-    assert queue[0].effective_change_state == "no_changes"
-    assert [value.id for value in candidates] == [candidate.id]
-    assert applied_count == 1
+    assert history.id == decision.id
+    assert history.candidate_id == candidate.id
+    assert history.proposed_title == "Current title"
+    assert history.proposed_artist == "Current artist"
+    assert history.proposed_album == "Current compilation"
 
 
 def test_new_proposal_replaces_applied_history_as_the_only_actionable_candidate(

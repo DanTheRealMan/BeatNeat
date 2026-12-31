@@ -578,10 +578,13 @@ def test_restoring_one_copy_of_an_album_restores_the_whole_album(
 
     whole = service.invoke("library.recovery.restore.preview", {"operation_ids": [one]})
     assert whole["restorable_count"] == 6 and whole["album_companion_count"] == 5
+    units = {item["whole_album_unit_id"] for item in whole["restorable"]}
+    assert len(units) == 1 and None not in units
 
     service.update_settings({"recovery_restore_whole_albums": False})
     exact = service.invoke("library.recovery.restore.preview", {"operation_ids": [one]})
     assert exact["restorable_count"] == 1
+    assert exact["restorable"][0]["whole_album_unit_id"] is None
 
     with pytest.raises(ValueError, match="changed since the"):
         service.invoke(

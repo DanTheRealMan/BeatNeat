@@ -17,6 +17,7 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import display_writer_reason, read_only_reason
 from beatneat.ui.job_controls import JobControlBar, tool_job
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.tool_server_service import continue_run, start_run, stop_run
 from beatneat.ui.window_jobs import JobControls
 
 # A removal writes files: Cancel's question says that the copies already removed stay, with
@@ -108,10 +109,8 @@ class DuplicateRemovalJob(QObject):
         def submit(service: AutomationService) -> dict[str, Any]:
             if not service.derived_writes_allowed():
                 raise ValueError(self._read_only_hint("remove copies"))
-            return service.submit_operation_run(
-                _OPERATION,
-                {"batches": batches, "confirmation_id": confirmation_id},
-                transport="desktop",
+            return start_run(
+                service, _OPERATION, {"batches": batches, "confirmation_id": confirmation_id}
             )
 
         return self._task("start", submit)
@@ -183,10 +182,10 @@ class DuplicateRemovalJob(QObject):
             if command == "resume_operation_run":
                 if not service.derived_writes_allowed():
                     raise ValueError(self._read_only_hint("resume removing copies"))
-                return service.resume_operation_run(run_id)
-            if command == "pause_operation_run":
-                return service.pause_operation_run(run_id)
-            return service.cancel_operation_run(run_id)
+                return continue_run(service, run_id)
+            return stop_run(
+                service, run_id, "pause" if command == "pause_operation_run" else "cancel"
+            )
 
         return self._task(command, change)
 

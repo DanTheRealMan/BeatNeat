@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.review_facets import changed_field_bits
 from beatneat.application.review_queue_paths import review_item_path_change_kind
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.config import UserSettings
 from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel
 from beatneat.db.repositories import normalize_path
@@ -143,10 +144,12 @@ def approve_as_is_if_nothing_changes(
     item = IdentificationReviewRepository(session, settings=settings).get_queue_item(path)
     if (
         item is None
-        or item.review_state != ReviewState.REQUIRED.value
+        or item.decision_state != ReviewState.REQUIRED.value
         or item.top_candidate_id != candidate_id
     ):
         raise ValueError("It no longer waits in Review with the proposal shown. Refresh Review.")
+    if warnings := approval_warnings(item):
+        raise ValueError(" ".join(warnings))
     if changed_field_bits(item) or (
         review_item_path_change_kind(item, settings=settings, available_roots=available_roots)
         != "none"

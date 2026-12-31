@@ -16,8 +16,8 @@ anything changes. BeatNeat verifies a backup before changing file contents. When
 your whole library, you choose whether to keep a copy of every song that moves. Use the
 desktop app, or just ask your AI agent.
 
-[New in 0.9.9](CHANGELOG.md#099-2026-12-25) · Find what needs you in one list of tools, see every
-change before one confirmation, and learn which files a check couldn't read.
+[New in 0.9.10](CHANGELOG.md#0910-2026-12-31) · Select songs across Library pages, compare them
+with Plex and undo a whole Apply in Activity, including the covers you approved.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -52,7 +52,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 616 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 630 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).
@@ -82,7 +82,7 @@ up to work with AI.
 - 📊 **It shows you your collection.** Thirteen views of analytics and a Genre explorer, and
   every chart opens exactly the tracks it counts, ready for a playlist or a fix.
 - ⚖️ **Your rules, explained.** Which album a song belongs on, who the album artist is and how
-  compilations are filed are settings. All 846 settings come with a plain explanation, and the
+  compilations are filed are settings. All 848 settings come with a plain explanation, and the
   rules come with a real example.
 
 [See every feature](#features) or [how BeatNeat compares](#how-it-compares).
@@ -248,11 +248,11 @@ in its documentation. Every mark comes from the tool's own documentation, last r
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/albums-midnight.png"><img src="docs/images/albums-daylight.png" alt="The Library's Albums view: a grid of colourful album covers with each album's title, artist, year and how many of its tracks you have, and album actions above the grid."></picture><br><b>Albums.</b> Your collection as covers, album by album.</td>
 </tr>
 <tr>
-<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/duplicates-midnight.png"><img src="docs/images/duplicates-daylight.png" alt="The Duplicates workspace after Compare copies. The groups and their copies are on the left, the small group's cards are stacked in the middle and the ranking steps are on the right."></picture><br><b>Duplicates.</b> Proven copies, ranked by measured quality.</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/duplicates-midnight.png"><img src="docs/images/duplicates-daylight.png" alt="The Duplicates workspace after Compare copies. The groups and their copies are on the left, the small group's cards are stacked in the middle, and the right side says why each copy stays or goes."></picture><br><b>Duplicates.</b> Proven copies, ranked by measured quality.</td>
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/apply-changes-midnight.png"><img src="docs/images/apply-changes-daylight.png" alt="Apply Changes shows an excluded file, 36 files with 101 changes, two charts, the albums most affected and the confirmation button."></picture><br><b>Apply.</b> One confirmation, with every change counted first.</td>
 </tr>
 <tr>
-<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/album-picture-undo-midnight.png"><img src="docs/images/album-picture-undo-daylight.png" alt="Undo 2 pictures lists Harbor Lines and Low Tide for managed recovery. The warning above the table says the Autumn Lights cover changed after the save."></picture><br><b>Undo.</b> Covers, tags and names come back, checked.</td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/album-picture-undo-midnight.png"><img src="docs/images/album-picture-undo-daylight.png" alt="Undo 2 pictures lists Harbor Lines and Low Tide for the recovery folder. The warning above the table says the Autumn Lights cover changed after the save."></picture><br><b>Undo.</b> Covers, tags and names come back, checked.</td>
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/help-panel-midnight.png"><img src="docs/images/help-panel-daylight.png" alt="Review with the Help panel open on the right: the answer in one sentence, three things to know, Review's keys and the Do next cards."></picture><br><b>Help.</b> Plain answers beside the page you are on.</td>
 </tr>
 <tr>
@@ -287,8 +287,8 @@ in its documentation. Every mark comes from the tool's own documentation, last r
 4. **Review** the proposals beside the current values, the evidence and the confidence. Approving
    records a decision; it writes nothing.
 5. **Write** the approved changes, or let the opt-in Full Auto write what the evidence proves,
-   through a verified, backed-up and journaled transaction. Undo is in Activity while the backup is
-   kept, which is the default.
+   through a verified, backed-up and journaled transaction. Open Activity to undo a run with either
+   backup setting.
 6. **Update a connected media server** (optional) so it sees your changes.
 
 Every decision rule is explained, with diagrams and the setting that governs it, in
@@ -303,7 +303,7 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
   AIFF, WAV, WavPack, Musepack, DSF, DSDIFF, and Matroska and WebM audio (`.mka`, `.mkv`,
   `.webm`), with database paging, sorting and filtering across
   the whole library.
-- A read-only audio-integrity audit per format, reported as Pass, Attention or Fail.
+- A read-only audio-integrity check per format, reported as Pass, Attention or Fail.
 - Repairs that keep the audio intact: a truncated final MP3 frame, a wrong MP3 duration header
   (the decoded audio proven identical), a FLAC whose frames don't verify, audio taken from a
   cleaner backup copy under the file's own tags, MPEG Layer II under an `.mp3` name, and MP3 audio
@@ -323,7 +323,7 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
   Musepack SV7 writes require a verified audio boundary. A rescan skips unchanged files and resets
   changed files for the later pipeline steps. Scan lists WAV, SHN and other unsupported audio, and flags empty
   files as lost audio. See [supported formats](docs/user-guide/scanning-and-the-library.md#supported-formats).
-- **Integrity audit.** MPEG frame continuity, ID3 and APEv2 boundaries, parser, duration and
+- **Integrity check.** MPEG frame continuity, ID3 and APEv2 boundaries, parser, duration and
   fingerprint-duration checks, and a first frame whose bit rate makes the header's duration wrong;
   plus a bounded structure check per container (FLAC frame CRCs and sample count, Ogg page CRCs, the
   APE header and seek table, the WMA Data Object, a truncated MP4 media-data box). A file whose
@@ -345,7 +345,7 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
   Auto writes such a file. **Repair FLAC…** joins a forgotten padding block to a FLAC's tags or encodes
   it again with the same rate, depth and channels. **Take audio from a backup copy…** gives a file
   the audio of a copy in the mirror folders that decodes with fewer errors. Each keeps the original
-  in managed recovery, and Activity offers Undo.
+  in the recovery folder, and Activity offers Undo.
 - **WAV and SHN to FLAC.** The preview lists the tags and front cover that will carry over,
   differences between WAV ID3 and INFO values, and fields that stay in the original. The preset
   and Full Auto verify the new FLAC's decoded audio and tags before replacing anything. By
@@ -556,7 +556,7 @@ and the [settings in detail](docs/business-logic.md#settings-in-detail).
   first, a gate stops the job when it fails, the rest is written in batches, Plex is checked,
   deferred items are finished, every file the decisions did not write is hash-checked, and one
   receipt says where the time went. A Plex or storage outage pauses the job instead of failing it.
-- **Bulk Apply and Undo** for 2-256 approved tracks.
+- **Bulk Apply and Undo** for approved tracks, with one confirmation across batches.
 
 </details>
 
@@ -575,9 +575,9 @@ and the [settings in detail](docs/business-logic.md#settings-in-detail).
 <summary>More about safe writes, backups and Undo</summary>
 
 - Choose a **Backup strategy** in **Settings > Backups and recovery**. **Full file backup**
-  (the default) keeps the originals for Undo. **Database history only** normally releases the
-  verified backup after the write and library update. The hashes, before and after metadata and
-  Activity journal remain. Some changes, such as clearing a field, always keep the backup.
+  (the default) keeps the originals for Undo. **Database history** saves the old tags for
+  Apply and keeps copies for approved covers and any file it cannot rebuild exactly.
+  Activity checks the current file and its saved copy or tags before restoring it.
 - **Recovery limits.** The recovery folder's limits (3,000 files and 5 GiB by default) and a
   low-disk warning are checked before every write, and backups are never pruned automatically:
   **Free recovery space…** previews and removes the backups of older changes a page at a time, by
@@ -764,7 +764,8 @@ or play history on either server.
   splits. Plex's several Various Artists items merge into one. One-track album containers Plex keeps
   after a tag write are merged into the album the tags name (journaled and undoable).
 - **Artists.** **Tools > Tags and names > Artist names** unifies the spellings of one artist
-  ("AC/DC" and a look-alike, "Blink‐182" and "blink‐182"), choosing your spelling, else Plex's
+  ("AC/DC" and a look-alike, "Blink‐182" and "blink‐182"), choosing your pick, then your
+  preferred spellings, then your alphabet when enabled, then Plex's
   matched artist, else MusicBrainz's, else the spelling most files use; aliases and typos go to a
   review list. Your local playlists follow when files get new names. **Tools > Plex > Plex artist
   items** repairs artist items Plex's online agent renamed or filled with another act's songs, and

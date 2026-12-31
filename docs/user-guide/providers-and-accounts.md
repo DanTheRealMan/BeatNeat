@@ -227,6 +227,11 @@ Every credential is stored in Windows Credential Manager; settings keep only a r
 
 MusicBrainz, Wikidata, Apple, Deezer and the Cover Art Archive need no account.
 
+If Deezer refuses 20 requests in a row with refusals on at least 3 of the last 7 days (UTC),
+BeatNeat tries it once a day and searches go on without
+it. You can also turn off **Ask Deezer** in **Settings > Identification and research > Request rates
+and outages**.
+
 ## Where your keys are kept
 
 Every key and token is in your computer's credential store. On Windows that is Credential
@@ -333,8 +338,9 @@ Library and scanning > Disk space and cache**. Each provider has its own rate:
 | Setting | Key | Default |
 |---|---|---|
 | **MusicBrainz requests per second** | `musicbrainz_requests_per_second` | 1.0 (MusicBrainz's limit) |
+| **Ask Deezer** | `deezer_enabled` | On |
 | **Deezer requests per second** | `deezer_requests_per_second` | 2.0 |
-| **Apple iTunes requests per second** | `itunes_requests_per_second` | 2.0 |
+| **Apple iTunes requests per second** | `itunes_requests_per_second` | 0.3 |
 | **AcoustID requests per second** | `acoustid_requests_per_second` | 3.0 |
 | **Requests per second** (every other provider) | `provider_requests_per_second` | 1.0 |
 | **MusicBrainz mirror requests per second** | `musicbrainz_mirror_requests_per_second` | 10 (applies only to a MusicBrainz server of your own, see [your own mirror](#musicbrainz-mirror-how-to)) |

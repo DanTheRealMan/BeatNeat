@@ -203,7 +203,8 @@ def test_a_paused_plex_update_survives_a_manual_comparison(
             plex.start_manual_plex_folder_sync()
         else:
             form.compare_button.click()
-        # 0.9.9: the page asks in its own card instead of a window.
+        # The comparison first lists the songs in the background.
+        qtbot.waitUntil(lambda: "is paused with 1 file left" in form.outcome.message_label.text())
         assert len(calls.calls) == before
         assert "is paused with 1 file left" in form.outcome.message_label.text()
         go_on, compare_only = form.outcome.buttons
@@ -441,7 +442,8 @@ def test_bundled_cover_runs_during_automatic_plex_and_retries_after_a_conflictin
     from beatneat.providers.coverartarchive import CoverArtImage
     from beatneat.ui import artwork_apply_controller
 
-    seeded, session_factory = _seed(tmp_path, "cover-beside-plex")
+    # Watch both the approval and the applied row while its cover waits.
+    seeded, session_factory = _seed(tmp_path, "cover-beside-plex", review_start_state="all")
     _record_plex(monkeypatch)
     _accept(monkeypatch)
     window = _window(qtbot, seeded, session_factory)
@@ -482,6 +484,8 @@ def test_bundled_cover_runs_during_automatic_plex_and_retries_after_a_conflictin
     queue.selectRow(0)
     choose_cover()
     window.findChild(QPushButton, "approveProposalButton").click()
+    assert queue.model().rowCount() == 1
+    assert window.review_queue_controller.review_item_at_row(0).review_state == "approved"
     queue.selectRow(0)
     choose_cover()
     plex = window.plex_sync_controller
@@ -619,7 +623,7 @@ def test_a_failed_plex_update_is_still_shown_after_the_desktop_reopens(
         if read_only:
             count = len(calls.calls)
             plex.synchronize_failed_automatic()
-            assert "needs the database writing role" in reopened.status_label.text()
+            assert "needs write access to the library" in reopened.status_label.text()
             assert len(calls.calls) == count
             assert plex._failed_automatic is not None
     finally:

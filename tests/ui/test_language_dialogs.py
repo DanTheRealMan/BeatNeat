@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -23,7 +24,6 @@ from beatneat.ui.write_confirmation import (
     StructuredWriteDialog,
     WriteConfirmationSpec,
 )
-from beatneat.ui.write_dialog import WriteConfirmationDialog, WriteDialogSpec
 
 
 @pytest.mark.parametrize("theme", ["light", "midnight"])
@@ -108,7 +108,8 @@ def test_batch_restore_and_legacy_cancel(
 ) -> None:
     from beatneat.ui import review_apply_controller as review
 
-    window = Mock(_safe_mode=False)
+    # No library: the question names the files, and no tag values that were recorded for them.
+    window = Mock(_safe_mode=False, _session_factory=None)
     window._has_active_job.return_value = False
     window.track_menu_controller.server_change_blocker.return_value = None
     window.writer_lease_controller.tool_server_holder.return_value = None
@@ -117,7 +118,10 @@ def test_batch_restore_and_legacy_cancel(
     receipt.operation_id = "synthetic"
     receipt.plan.companions = receipt.plan.playlist_edits = ()
     receipt.plan.moves_files_along = False
-    receipt.member_receipts = [Mock(source_path=name) for name in ("1.mp3", "2.mp3")]
+    receipt.member_receipts = [
+        Mock(source_path=Path("Paper Moons", name), target_path=Path("Paper Moons", name))
+        for name in ("1.mp3", "2.mp3")
+    ]
     for member in receipt.member_receipts:
         member.manifest.managed_values.lyrics = None
     ask = Mock(return_value=False)
@@ -125,20 +129,23 @@ def test_batch_restore_and_legacy_cancel(
     monkeypatch.setattr(review, "may_change_song_identity", lambda _: False)
     controller = SimpleNamespace(_window=window)
     review.ReviewApplyController._undo_bulk_receipt(controller, receipt)
-    assert ask.call_args.args[1].confirm_label == "Restore 2 Files"
+    assert ask.call_args.args[1].confirm_label == "Put back 2 files"
     with preview_language(qapp, tag):
         review.ReviewApplyController._undo_bulk_receipt(controller, receipt)
-        spec: WriteDialogSpec = ask.call_args.args[1]
-        assert "2" in spec.confirm_label and spec.confirm_label != "Restore 2 Files"
-        legacy = WriteConfirmationDialog(spec)
-        qtbot.addWidget(legacy)
+        spec: WriteConfirmationSpec = ask.call_args.args[1]
+        assert "2" in spec.confirm_label and spec.confirm_label != "Put back 2 files"
+        dialog = StructuredWriteDialog(spec)
+        qtbot.addWidget(dialog)
         stock = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         qtbot.addWidget(stock)
-        cancel = legacy.findChild(QPushButton, "cancelWriteButton")
+        cancel = dialog.panel.cancel_button
         assert cancel.text() == stock.button(QDialogButtonBox.StandardButton.Cancel).text()
         assert cancel.text() == words.CANCEL()
-        assert legacy.findChild(QPushButton, "confirmWriteButton").text() == spec.confirm_label
-        assert spec.changes == ("Restore: 2.mp3", "Restore: 1.mp3")
+        assert dialog.panel.confirm_button.text() == spec.confirm_label
+        # The last one first, each by its folder and name (0.9.10).
+        assert [row.track for row in spec.rows] == [
+            str(Path("Paper Moons", name)) for name in ("2.mp3", "1.mp3")
+        ]
 
 
 @pytest.mark.parametrize("tag", ["de", "fr", "es"])
@@ -190,7 +197,7 @@ def test_worker_previews_get_separate_approval_and_write_labels_in_the_ui(
     with using_catalog(load_catalog(tag)):
         for phase, name in (("approval_preview", "Approve"), ("preview", "Apply changes")):
             spec = WriteConfirmationSpec("Synthetic", "", (), (), confirm_label=name)
-            preview = SimpleNamespace(confirmation=spec, unread_moves=())
+            preview = SimpleNamespace(confirmation=spec, unread_moves=(), grouped=False)
             server.ServerReviewApply._finished(presenter, phase, preview)
             shown = ask.call_args.args[1]
             assert shown.confirm_label != name

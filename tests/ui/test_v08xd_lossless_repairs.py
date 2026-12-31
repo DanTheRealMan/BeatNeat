@@ -27,8 +27,6 @@ from beatneat.ui import lossless_repair_flow as flow
 from beatneat.ui.library_workspace import SelectionActionBar
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.tool_adapters_audio_repairs import AudioRepairTool
-from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.track_context_menu import menu_action
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
@@ -89,8 +87,15 @@ class _FakeService:
         }
 
     def execute_duration_header_repair(
-        self, paths: list[Path], *, confirmation_id: str, progress: Any = None, manual: bool = False
+        self,
+        paths: list[Path],
+        *,
+        confirmation_id: str,
+        progress: Any = None,
+        manual: bool = False,
+        is_cancelled: Any = None,
     ) -> dict[str, Any]:
+        assert callable(is_cancelled) and not is_cancelled()
         assert manual
         self.executed.append((list(paths), confirmation_id))
         if progress is not None:
@@ -99,24 +104,6 @@ class _FakeService:
 
     def close(self) -> None:
         self.closed = True
-
-
-def test_tools_page_explicitly_requests_manual_repairs(tmp_path: Path) -> None:
-    paths = (tmp_path / "Echoes.mp3",)
-    fake = _FakeService(list(paths))
-    tool = AudioRepairTool(
-        "duration_header",
-        "Repair duration header",
-        paths,
-        1,
-        service_factory=lambda: fake,
-        blocker=lambda: None,
-    )
-    audit = tool.audit(fake, lambda *_: None, lambda: False)
-    plan = tool.preview(fake, audit.rows)
-    assert plan.spec is not None
-    assert tool.apply(fake, plan, lambda *_: None).count == 1
-    assert fake.executed == [(list(paths), "c" * 32)]
 
 
 def test_mp3_confirmation_lists_length_tag_changes_including_unreadable_values() -> None:
@@ -131,6 +118,7 @@ def test_mp3_confirmation_lists_length_tag_changes_including_unreadable_values()
         ]
     }
     spec = flow.confirmation("duration_header", preview)
+    assert spec.can_undo and "File 2.mp3" in spec.scope
     changes = [row for row in spec.rows if "TLEN" in row.field]
     assert [(row.before, row.after) for row in changes] == [
         ("3,000 ms", "28,682 ms"),
@@ -222,16 +210,6 @@ def test_a_retained_long_tag_is_visible_in_the_file_choice_and_confirmation(tmp_
         "reason": "may_be_missing_audio",
         "plan": plan,
     }
-    tool = AudioRepairTool(
-        "duration_header",
-        "Repair duration header",
-        (path,),
-        1,
-        service_factory=lambda: None,
-        blocker=lambda: None,
-    )
-    (row,) = tool._rows({"items": [item]})
-    assert row.needs_choice and warning in row.why
     assert "zero bytes" not in flow.left_out([item])[0]
     spec = flow.confirmation("duration_header", {"items": [{**item, "status": "ready"}]})
     assert warning in spec.plain_text() and "Keep" in spec.plain_text()
@@ -292,89 +270,6 @@ def test_mp3_confirmation_names_dropped_and_refused_frame_locations() -> None:
     assert "damaged_audio_frames" not in spec.problems[0]
 
 
-def test_tools_leave_uncertain_gaps_unchecked_and_bind_only_the_chosen_path(tmp_path: Path) -> None:
-    paths = (tmp_path / "Echoes.mp3", tmp_path / "Orbit.mp3")
-    calls: list[tuple[list[Path], tuple[Path, ...]]] = []
-    location = "At 0:01.000, before frame 40 (1,600 bytes, about 100 ms)."
-
-    class Service:
-        def preview_duration_header_repair(
-            self,
-            paths: list[Path],
-            *,
-            manual: bool = False,
-            accept_uncertain_gaps: tuple[Path, ...] = (),
-        ) -> dict[str, Any]:
-            assert manual
-            calls.append((paths, tuple(accept_uncertain_gaps)))
-            return {
-                "kind": "duration_header",
-                "items": [
-                    {
-                        "path": str(path),
-                        "status": "ready" if path in accept_uncertain_gaps else "needs_choice",
-                        "reason": "may_be_missing_audio",
-                        "plan": {
-                            "action": "unchanged",
-                            "manual_repair": "remove_zero_gaps",
-                            "damage": [{"message": location}],
-                            "length_evidence": "unknown",
-                        },
-                    }
-                    for path in paths
-                ],
-                "confirmation_id": "bound" if accept_uncertain_gaps else None,
-                "executable": bool(accept_uncertain_gaps),
-            }
-
-        def execute_duration_header_repair(
-            self,
-            paths: list[Path],
-            *,
-            manual: bool = False,
-            accept_uncertain_gaps: tuple[Path, ...],
-            confirmation_id: str,
-            progress: Any,
-        ) -> dict[str, Any]:
-            assert manual and confirmation_id == "bound"
-            calls.append((paths, tuple(accept_uncertain_gaps)))
-            return {"results": [], "failed_count": 0, "repaired_count": 1}
-
-    fake = Service()
-    tool = AudioRepairTool(
-        "duration_header",
-        "Repair duration header",
-        paths,
-        2,
-        service_factory=lambda: fake,
-        blocker=lambda: None,
-    )
-    audit = tool.audit(fake, lambda *_: None, lambda: False)
-    for row in audit.rows:
-        assert row.needs_choice and row.selectable
-        assert "May be missing audio" in row.why and location in row.why
-    chosen = paths[1]
-    preview = tool.preview(fake, [audit.rows[1]])
-    assert preview.spec is not None
-    assert "May be missing audio" in preview.spec.plain_text()
-    assert location in preview.spec.plain_text()
-    assert tool.apply(fake, preview, lambda *_: None).count == 1
-    assert calls == [(list(paths), ()), ([chosen], (chosen,)), ([chosen], (chosen,))]
-
-    # The same choice travels over the held writer without the internal manual flag.
-    server = _RepairServer(
-        fake.preview_duration_header_repair([chosen], manual=True, accept_uncertain_gaps=(chosen,))
-    )
-    remote = ToolServerService(fake, server)
-    preview = tool.preview(remote, [audit.rows[1]])
-    assert tool.apply(remote, preview, lambda *_: None).count == 1
-    args = {"paths": [str(chosen)], "accept_uncertain_gaps": [str(chosen)]}
-    assert server.calls == [("audio.repair_duration_header.preview", args)]
-    assert server.runs == [
-        ("audio.repair_duration_header.execute", {**args, "confirmation_id": "bound"})
-    ]
-
-
 def _window(
     qtbot: Any, session_factory: SessionFactory, *, delete_in_test: bool = False
 ) -> MainWindow:
@@ -402,7 +297,13 @@ def test_the_repairs_sit_in_check_and_repair_files(
         window.library_page.inventory_table.selectRow(0)
         window.library_actions_controller.update_library_actions()
         bar.more_menu.aboutToShow.emit()
-        listed = {action.objectName(): action for action in bar.more_menu.actions()}
+        # More has one submenu for each group of actions.
+        listed = {
+            action.objectName(): action
+            for group in bar.more_menu.actions()
+            if (menu := group.menu()) is not None
+            for action in menu.actions()
+        }
         for name in BUTTONS:
             assert f"{name}MenuAction" in listed
             assert listed[f"{name}MenuAction"].isEnabled()
@@ -663,6 +564,7 @@ def _mock_writer(window: MainWindow, patch: pytest.MonkeyPatch, server: _RepairS
         ("duration_header", "audio.repair_duration_header", "selection"),
         ("duration_header", "audio.repair_duration_header", "scope"),
         ("duration_header", "audio.repair_duration_header", "uncertain"),
+        ("flac_rebuild", "audio.rebuild_flac", "uncertain"),
     ],
 )
 def test_lossless_repair_uses_held_server_for_the_exact_confirmed_paths(
@@ -683,7 +585,9 @@ def test_lossless_repair_uses_held_server_for_the_exact_confirmed_paths(
     item = _FakeService([preview_path])._item(preview_path)
     item["plan"].update(method="metadata_block_repair", copy=str(path))
     if blocker == "uncertain":
-        item.update(status="needs_choice", reason="may_be_missing_audio")
+        flac = kind == "flac_rebuild"
+        reason = "may_lose_audio" if flac else "may_be_missing_audio"
+        item.update(status="needs_choice", reason=reason)
     server = _RepairServer({"kind": kind, "items": [item], "confirmation_id": "c" * 32})
     _mock_writer(window, monkeypatch, server)
     asked: list[WriteConfirmationSpec] = []
@@ -719,7 +623,8 @@ def test_lossless_repair_uses_held_server_for_the_exact_confirmed_paths(
     assert server.calls == [(operation + ".preview", {"paths": [str(path)]})]
     if blocker == "uncertain":
         assert asked == [] and server.runs == []
-        assert "May be missing audio" in status and "Tools" in status and path.name in note
+        assert ("May lose audio" if flac else "May be missing audio") in status
+        assert "Tools" in status and path.name in note
         return
     if blocker == "scope":
         assert asked == []
@@ -736,7 +641,7 @@ def test_lossless_repair_uses_held_server_for_the_exact_confirmed_paths(
     else:
         assert server.runs == []
         if blocker == "writer":
-            assert "database writer changed" in status
+            assert "write access changed" in status
         if blocker == "selection":
             assert "selected files changed" in status
 
@@ -794,7 +699,7 @@ def test_activity_undo_sends_only_the_repair_receipt_to_the_held_writer(
         window.close()
 
     if blocker == "writer":
-        assert not server.runs and warnings and "database writer changed" in warnings[0]
+        assert not server.runs and warnings and "write access changed" in warnings[0]
     else:
         assert server.runs == [("audio.lossless_repairs.undo", {"repair_ids": [receipt]})]
         if blocker == "undo":

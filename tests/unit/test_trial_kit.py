@@ -12,9 +12,27 @@ from html import escape
 from pathlib import Path
 
 import pytest
-from scripts.trial import checklist, demo_music, isolation, lock, reset, servers, setup, start
+from scripts.trial import (
+    checklist,
+    demo_music,
+    isolation,
+    lock,
+    reset,
+    servers,
+    setup,
+    start,
+    window,
+)
 from scripts.trial.answers import MadeUpInternet
 
+from beatneat.config import AppPaths
+from beatneat.db.engine import create_database, create_session_factory
+from beatneat.db.settings_repository import (
+    PlexVerificationRepository,
+    UserSettingsRepository,
+    plex_configuration_digest,
+    plex_configuration_signature,
+)
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -192,6 +210,32 @@ def test_a_port_in_use_is_not_shared() -> None:
     assert servers.is_free(port)
 
 
+def test_a_tested_plex_stays_tested_when_its_port_had_to_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = AppPaths.from_base(tmp_path / "app")
+    monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda _cls: paths))
+    paths.database_path.parent.mkdir(parents=True, exist_ok=True)
+    data = tmp_path / "data"
+    first = {"plex": 41_001, "jellyfin": 41_002, "kodi": 41_003, "jriver": 41_004}
+    window.connect_settings(data, first)
+    factory = create_session_factory(create_database(paths.database_path))
+
+    def tested(*, answer: bool = False) -> bool:
+        with factory.begin() as session:
+            setup_now = plex_configuration_signature(UserSettingsRepository(session).load())
+            tests = PlexVerificationRepository(session)
+            if answer:
+                tests.save_digest(plex_configuration_digest(setup_now))
+            return tests.load_digest() == plex_configuration_digest(setup_now)
+
+    window.connect_settings(data, first | {"plex": 42_001})
+    assert not tested()  # nobody pressed Test & Discover yet
+    assert tested(answer=True)
+    window.connect_settings(data, first | {"plex": 43_001})
+    assert tested()
+
+
 def test_the_parts_that_start_the_trial_load_nothing_of_beatneat() -> None:
     names = "checklist, isolation, lock, low_rights, reset, setup, start"
     code = (
@@ -223,6 +267,12 @@ def test_the_checklist_is_one_page_with_a_place_for_notes() -> None:
         assert page.count(f'name="{tool.key}-1"') == 2
 
 
+def test_the_checklist_distinguishes_renames_and_only_offers_writable_genres() -> None:
+    page = checklist.page()
+    assert "Clean stops" in page and "3 possible renames" in page and "5 missing files" in page
+    assert "4 of 7 songs" in page and "Write the four" in page
+
+
 def test_the_checklist_begins_with_what_is_new() -> None:
     """The owner tried the copy before: that is what he looks for first."""
 
@@ -236,6 +286,15 @@ def test_the_checklist_begins_with_what_is_new() -> None:
 
 
 # -- the made-up internet --------------------------------------------------------------------------
+
+
+def test_the_alphabet_trial_identifies_both_spellings_before_lookup() -> None:
+    from scripts.trial.demo_database import IDENTIFIED
+
+    names = {"Вера Лунёва", "Vera Luneva"}  # noqa: RUF001 - both writing systems
+    songs = [song for song in demo_music.FILES if song.artist in names]
+    assert len(songs) == 6
+    assert all(song.folder in IDENTIFIED and song.known for song in songs)
 
 
 def test_the_made_up_internet_knows_the_demo_and_nothing_else(tmp_path: Path) -> None:

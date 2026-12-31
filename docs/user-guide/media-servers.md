@@ -181,9 +181,10 @@ If you stop before the move starts, the new tags stay in the original location. 
 song, an unconfirmed companion file or a playlist edit can also hold up the move. Check the
 files, then use **Review > More > Rename only…** to review the changes together.
 
-**Undo** on the first row checks the backups. If restoring the old tags would change how
-Navidrome recognises a song, Undo contacts Navidrome before moving anything back. Undoing
-a genre edit alone doesn't need a scan.
+Choose **Undo** in Review or on the tag change in Activity. BeatNeat checks the backups
+and puts the song back under its old name in its old folder before restoring the tags.
+If restoring the old tags would change how Navidrome recognises a song, Undo contacts
+Navidrome before moving anything back. Undoing a genre edit alone doesn't need a scan.
 
 If Navidrome doesn't answer at the start, the files and tags stay as they are. Try **Undo**
 again when it answers. Only choose **Write now** if you're willing to lose plays for these songs.
@@ -237,9 +238,11 @@ Keep the setting off when a web browser plays your files directly: browsers play
 | **JRiver** | **Playlist places** |
 
 - **Overview** lists each server you set up, its last answer, how many changes wait for it and
-  what you can do there. **Check** reads what BeatNeat saved; it sends nothing. Each Kodi device
-  has a line of its own, and a change that stopped halfway is named. A server that BeatNeat hasn't
-  asked yet counts as **never checked**, not as one that couldn't be reached.
+  what you can do there. For Jellyfin and Emby the connection check and the last refresh
+  have separate times. A failed check can follow an accepted request.
+  **Check** tests each enabled connection, and Lidarr's tag settings. A
+  problem that this test can't see, such as a failed scan, stays in its line. Each Kodi device
+  has a line of its own. A missing credential can prevent the test from reaching a server.
 - Every other task works the same way: choose what to check, choose **Check**, tick rows, then
   choose the button with the number, such as **Repair 12 entries…**. Its confirmation shows the
   exact change.
@@ -284,15 +287,18 @@ removal and restore can show a separate notice when a refresh needs attention. A
 results include the server outcomes alongside the completed write.
 
 1. Open **Tools > Media servers > All servers > Refresh after writes**.
-2. Choose **Recent writes**, **One write** or **A folder**, then **Check**. Recent writes are up
+2. Keep **Recent writes** or choose **One write** or **A folder**, then **Check**. Recent writes are up
    to 256 receipts from the past seven days. For one write, paste its receipt ID, or choose
    **Review media server refresh** on that write in **Activity**.
-3. Review the writes. **Can be sent** lists those with files in a folder your servers share;
+3. **Check** counts the receipts read. **Review** explains which ones had no verified changes
+   or were outside shared folders. **Can be sent** lists writes in a folder your servers share.
    **In no server's folders** lists the rest. Select a write to see each server's last saved
    answer.
 4. Tick the writes, then choose **Refresh servers after 3 writes** (the button shows your
-   number). It sends the requests at once: a refresh changes no file and no rating, so there is
-   nothing to confirm or to undo.
+   number). The question separates immediate requests from changes for JRiver and each
+   named Kodi device. Those changes wait for a separate preview in Settings.
+   Confirm once. A sent request cannot be
+   recalled. The result separates accepted requests, waiting changes and failures.
 
 Through the CLI, HTTP API or MCP, supply 1 to 256 exact IDs in `operation_ids`. An optional
 absolute local `folder` limits the selected receipts to changes under that folder. Use
@@ -300,6 +306,9 @@ absolute local `folder` limits the selected receipts to changes under that folde
 Navidrome isn't part of these tools. Its scan follows every write by itself
 ([What the servers refresh](#what-the-servers-refresh)). To ask for one at once, choose **Scan
 now** in the Navidrome settings or run `media_servers.navidrome.scan`.
+The window shows the latest reply and the time spent waiting. **Stop waiting** leaves an
+accepted scan running on Navidrome. After 60 seconds without confirmation BeatNeat stops
+waiting for that scan. Changes stay pending until a completed scan is confirmed.
 [Automation](../automation.md)
 
 ## Check for Lidarr retagging
@@ -334,8 +343,11 @@ verified. On any other build, field changes wait until that build is verified.
   the write didn't set keep what JRiver holds.
 - Removed files are only reported for now.
 
-BeatNeat talks to JRiver through Media Network only. It never opens JRiver's library
-database, never sends a tag field and never uses JRiver's delete.
+BeatNeat talks to JRiver through Media Network only. It never opens JRiver's library database. On a
+JRiver version that was checked for it, two more changes are possible. Neither changes a music file:
+
+- BeatNeat puts back JRiver's own value of a field that your write didn't set.
+- If you choose so, it removes the old library entry of a duplicate that is gone.
 
 **JRiver keeps every value your write didn't set.** BeatNeat never asks JRiver to read a
 folder again. When a write changed a file's tags, JRiver reads that one file again, and BeatNeat puts back JRiver's own rating and every other value the write didn't set, such as a
@@ -449,7 +461,7 @@ stutters during playback.
 
 ### Removed duplicate copies
 
-When a duplicate removal moves a copy to managed recovery or the Recycle Bin, its JRiver history
+When a duplicate removal moves a copy to the recovery folder or the Recycle Bin, its JRiver history
 goes to the kept copy's entry. It follows your **Duplicate copies: user data** choices:
 
 - **Off**: nothing is carried; the preview reports the copy.
@@ -497,7 +509,7 @@ once its history was carried and read back:
 - **Keep it** (the default): the old entry stays in JRiver as a broken link.
 - **Remove it after the history is carried**: JRiver's library delete removes the entry by its
   key, never with a mode that deletes or recycles a file. It is removed only when the copy went
-  to managed recovery (a copy in the Recycle Bin keeps its entry), its file is no longer at its
+  to the recovery folder (a copy in the Recycle Bin keeps its entry), its file is no longer at its
   old path, the entry still holds what the preview saw and no static playlist holds it. An
   entry whose history wasn't carried to the kept copy (the rules gave nothing from it, or it
   changed since its carry) always stays. Changes are bound to the JRiver library they were
@@ -747,7 +759,7 @@ restore puts its exact bytes back.
   reached (a TV box that is off), nothing is read or written. The preview says that Kodi's
   playlist files weren't checked, and why. The change still goes ahead; the line needs no
   confirmation. With **Apply changes immediately** on, the line alone doesn't open the Apply,
-  Bulk Apply or Rename confirmation: Review's progress line and the Apply's History line say it,
+  Bulk Apply or Rename confirmation: Review's progress line and the Apply's line in Activity say it,
   or the rename's finished status. A playlist file in the folder that can't be read still asks
   for **Leave these playlists unchanged**.
 
@@ -799,7 +811,7 @@ folder outside the Library first. Kodi can be offline.
    pictures, **Undo 3 pictures…** checks those 3. The
    [Undo preview](activity-undo-and-recovery.md#undo-album-pictures) lists the matching
    files and explains which pictures it will leave alone. If one picture changed,
-   **Undo 2 pictures** moves just the other 2 into managed recovery. To undo one file,
+   **Undo 2 pictures** moves just the other 2 into the recovery folder. To undo one file,
    open the row and choose **Undo this picture…**. Replacements and older saves keep
    their individual Undo.
 
@@ -808,8 +820,10 @@ folder outside the Library first. Kodi can be offline.
 4. For **new pictures**, stay in **Album covers** and choose **More > Scan saved
    folders in Kodi…**. Check the device and folders, then choose **Scan folders**. If you
    stopped a save early, the list includes only the pictures already saved and verified.
-   BeatNeat waits until Kodi is ready and scans one folder at a time. Follow progress or
-   pause the scan in **Activity**.
+   BeatNeat waits until Kodi is ready and asks for one folder at a time. Follow progress
+   or pause in **Activity**. BeatNeat reports a finished scan only after Kodi reports
+   scanning and then returns to idle. If a scan finishes too quickly to see, check the
+   folders in Kodi. The covers keep their own Undo.
 5. For a **replacement**, choose the task **Cached pictures** and enter the folder. The
    confirmation lists the files whose pictures Kodi forgets. There is no Undo: Kodi reads the
    files again the next time it shows them. A refresh alone won't show a newly added picture.
@@ -819,7 +833,7 @@ cannot start or you cancel it. For a new picture saved earlier, you can also use
 **Update library** in Kodi.
 
 **Undo** checks the picture still matches the receipt. It moves a newly created cover
-to managed recovery or brings the previous picture back from its verified backup. After
+to the recovery folder or brings the previous picture back from its verified backup. After
 Undo, refresh the cached covers to clear the removed picture or show the restored one.
 To see a picture embedded in a song again, scan the folder in Kodi.
 
@@ -888,8 +902,13 @@ runs on its own.
 > confirm, make sure every share is on and that Kodi can play a song from each.
 
 1. Open **Tools > Media servers > Kodi > Clean library** and choose the device.
-2. Choose **Check**. It lists every song Kodi would remove, with what the journal keeps of
-   each. In a large library this takes a while, and you can stop it. Nothing is ticked yet.
+2. Choose **Check**. BeatNeat looks for the current names in the same history it uses for
+   playlist repair. It also checks the same folder for names that differ only in spaces or
+   punctuation. It lists possible new paths separately from files it couldn't find.
+   **Clean stays off if there is a possible rename.** Use **Update library** in Kodi first,
+   then check again. Check the ratings and plays before removing any old entries.
+   If Clean can run, you see each song it would remove and what the journal keeps.
+   Nothing is ticked yet.
 3. If whole folders are gone, the task names them above the list, each with its number of songs.
    BeatNeat can't tell a deleted folder from a drive that is off. Connect the drive and check
    again, or tick **These folders were really deleted**. Every new check asks this again.

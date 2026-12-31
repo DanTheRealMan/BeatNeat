@@ -361,9 +361,15 @@ RULES: Final[tuple[RuleSpec, ...]] = (
         "song",
         "identity.other_act_recording",
         rp.OTHER_ACT_RECORDING_MARKER,
-        "Another act's recording is only offered for Review",
-        "This is another act's recording of the song; neither the file nor its fingerprint names "
-        "that act.",
+        "Check the artist and title",
+        "The artist or title may differ. The fingerprint did not confirm this recording.",
+    ),
+    _flag(
+        "song",
+        "identity.other_song_recording",
+        rp.OTHER_SONG_RECORDING_MARKER,
+        "Check the song title",
+        "The title differs. The fingerprint did not confirm this recording.",
     ),
     _flag(
         "song",

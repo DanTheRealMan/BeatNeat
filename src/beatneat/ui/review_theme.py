@@ -15,49 +15,21 @@ from typing import Final
 
 _RULES: Final = Template(
     """
-    QWidget#moodReviewPanel {
-        background: $surface;
-    }
-    QTableWidget#reviewMoodQueueTable {
-        background: $surface;
-        border: 1px solid $line;
-        border-radius: $panel_radius;
-        alternate-background-color: $raised;
-        selection-background-color: $accent_bg;
-        selection-color: $text;
-    }
-    QTableWidget#reviewMoodQueueTable:focus {
-        border: 2px solid $focus;
-    }
-    QFrame#moodReviewAxisCard QLabel[moodBand="known"], QComboBox[moodBand="known"] {
+    QComboBox[moodBand="known"] {
         background: $accent_bg;
         color: $text;
         border: 1px solid $line;
         border-radius: 6px;
         padding: 2px 6px;
     }
-    QFrame#moodReviewAxisCard QLabel[moodBand="unknown"], QComboBox[moodBand="unknown"] {
+    QComboBox[moodBand="unknown"] {
         background: $raised;
         color: $text;
         border: 1px solid $line;
         border-radius: 6px;
         padding: 2px 6px;
     }
-    QLabel#moodReviewCover {
-        border: 1px solid $line;
-        border-radius: 6px;
-        color: $muted;
-    }
-    QPushButton[moodSegment="true"] {
-        padding: 2px 4px;
-        border-radius: 5px;
-    }
-    QPushButton[moodSegment="true"]:checked, QPushButton#reviewMoodFilter:checked {
-        background: $accent_bg;
-        border-color: $accent;
-        color: $text;
-    }
-    QPushButton[moodSegment="true"]:focus, QComboBox[moodBand]:focus {
+    QComboBox[moodBand]:focus {
         border: 2px solid $focus;
     }
     QFrame#reviewEvidenceDrawer {

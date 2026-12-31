@@ -161,10 +161,9 @@ CONTAINER_ROW: Final = ScalarSettingRow(
     "library_container_folders",
     "Library container folders",
     "libraryContainerFoldersLineEdit",
-    "Folder names that hold part of a library and never name an artist or an album",
-    "text",
-    text="Music, My Music, Unsorted, Downloads, Backups",
-    text_limit=4000,
+    "Folder names that hold part of a library and never name an artist or an album, one per line",
+    "names",
+    text="Music\nMy Music\nUnsorted\nDownloads\nBackups",
     terms=("container", "bucket", "folder artist", "misidentified", "live show", "folder names"),
 )
 _PLEX_FORM_ROWS: Final[tuple[_Row | ScalarSettingRow, ...]] = tuple(

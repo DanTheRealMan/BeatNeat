@@ -27,7 +27,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.review_lists import KEPT_LIST_LIMIT, KeptTrack, read_kept_tracks
+from beatneat.application.review_lists import (
+    KEPT_LIST_LIMIT,
+    KeptTrack,
+    count_kept_tracks,
+    read_kept_tracks,
+)
+from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import attach_empty_state, remember_table_layout
@@ -53,6 +59,7 @@ class ReviewKeptView(QWidget):
 
     show_in_library_requested = Signal(str)
     activity_requested = Signal()
+    undo_requested = Signal(str, str)
 
     def __init__(
         self,
@@ -75,10 +82,7 @@ class ReviewKeptView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        self.guidance = QLabel(
-            "Tracks you kept as they are: their tags stay, their proposals left Review and "
-            "nothing was written. Research the track again from Library to get a new proposal."
-        )
+        self.guidance = QLabel(messages_review.KEPT_HELP())
         self.guidance.setObjectName("reviewKeptGuidance")
         self.guidance.setWordWrap(True)
         self.guidance.setProperty("typeStyle", "caption")
@@ -109,6 +113,11 @@ class ReviewKeptView(QWidget):
             title=lambda: EMPTY_TITLE if self._read_once else "",
         )
         actions = QHBoxLayout()
+        self.undo_button = QPushButton(messages_review.UNDO_KEEP())
+        self.undo_button.setAccessibleName(messages_review.UNDO_KEEP())
+        self.undo_button.setEnabled(False)
+        self.undo_button.clicked.connect(self._undo_keep)
+        actions.addWidget(self.undo_button)
         self.library_button = QPushButton(words.LIBRARY_MENU_LIBRARY())
         self.library_button.setObjectName("reviewKeptLibraryButton")
         self.library_button.setToolTip("Select the kept track in Library.")
@@ -137,9 +146,11 @@ class ReviewKeptView(QWidget):
 
         factory = self._session_factory
 
-        def work(_progress: object) -> list[KeptTrack]:
+        def work(_progress: object) -> tuple[list[KeptTrack], int]:
             with factory() as session:
-                return read_kept_tracks(session)
+                tracks = read_kept_tracks(session)
+                full = len(tracks) >= KEPT_LIST_LIMIT
+                return tracks, count_kept_tracks(session) if full else len(tracks)
 
         self.status_label.setText("Loading the kept tracks…")
         if self._background():
@@ -147,21 +158,23 @@ class ReviewKeptView(QWidget):
                 self.runner.start("review_kept", work)
             return
         try:
-            self._show(work(None))
+            self._show(*work(None))
         except Exception as exc:  # an unreadable database says so; nothing else changes
             self._on_failed("review_kept", str(exc))
 
     @Slot(str, object)
     def _on_read(self, _phase: str, result: object) -> None:
-        if isinstance(result, list):
-            self._show(result)
+        if isinstance(result, tuple):
+            self._show(*result)
 
     @Slot(str, str)
     def _on_failed(self, _phase: str, message: str) -> None:
         self.status_label.setText("The kept tracks could not be read.")
         self.status_label.setToolTip(safe_status_error(message))
 
-    def _show(self, tracks: list[KeptTrack]) -> None:
+    def _show(self, tracks: list[KeptTrack], count: int) -> None:
+        """The newest ``tracks`` of ``count`` kept ones."""
+
         self._tracks = tracks
         self._read_once = True
         self.table.setSortingEnabled(False)
@@ -174,20 +187,22 @@ class ReviewKeptView(QWidget):
                 track.album or "",
                 path.name,
                 _when(track.kept_at),
-                track.reason or "",
+                words.KEPT_TAGS()
+                if track.reason
+                == ("User chose to keep this recording unresolved; current tags retained.")
+                else track.reason or "",
             )
             row = [QStandardItem(text) for text in cells]
             row[0].setData(track.path, Qt.ItemDataRole.UserRole)
             row[3].setToolTip(track.path)
             self.model.appendRow(row)
         self.table.setSortingEnabled(True)
-        count = len(tracks)
         # 0.8.59: an empty list says so in its empty state, not in the status line too.
         self.status_label.setText(
             ""
             if not count
             else f"{count:,} kept tracks · the newest {KEPT_LIST_LIMIT:,}"
-            if count >= KEPT_LIST_LIMIT
+            if count > len(tracks)
             else f"{count:,} kept track{'' if count == 1 else 's'}"
         )
         self.empty_state.refresh()
@@ -202,6 +217,16 @@ class ReviewKeptView(QWidget):
 
     def _selection_changed(self, *_args: object) -> None:
         self.library_button.setEnabled(self._selected_path() is not None)
+        self.undo_button.setEnabled(self._selected_keep() is not None)
+
+    def _selected_keep(self) -> KeptTrack | None:
+        path = self._selected_path()
+        return next((row for row in self._tracks if row.path == path and row.decision_id), None)
+
+    def _undo_keep(self) -> None:
+        row = self._selected_keep()
+        if row and row.decision_id:
+            self.undo_requested.emit(row.path, row.decision_id)
 
     @Slot()
     def show_in_library(self) -> None:

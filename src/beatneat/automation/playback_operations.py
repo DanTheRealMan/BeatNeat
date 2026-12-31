@@ -269,7 +269,11 @@ class PlaybackOperations:
         player: str | None = None,
         track_id: int | None = None,
         follow_renames: bool = False,
+        cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
+        """Check a file, then play it. ``cancelled`` (0.9.10) is asked once more when the check is
+        over: a Stop meanwhile leaves the player as it is, and the answer is its status."""
+
         _check_selectors(track_id, follow_renames)
         if sum(value is not None for value in (path, rating_key, track_id)) != 1:
             raise PlaybackError("Give exactly one of path, rating_key or track_id.")
@@ -391,6 +395,7 @@ class PlaybackOperations:
             artist=artist,
             album=album,
             ffmpeg_executable=ffmpeg,
+            cancelled=cancelled,
         )
         details = verify_before_play()
         return {**engine.play(request), **details}

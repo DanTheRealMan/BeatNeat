@@ -76,7 +76,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `fill_missing_orchestra` | [Tags and names → Composers and classical → Advanced → Fill missing orchestra](#setting-fill-missing-orchestra) | Off | On · Off | Fill an empty orchestra field from the approved recording in manual Apply and Fill. | yes |
 | `fill_missing_soloists` | [Tags and names → Composers and classical → Advanced → Fill missing soloists](#setting-fill-missing-soloists) | Off | On · Off | Fill empty musician credits of a classical recording in manual Apply and Fill. | yes |
 | `credit_model_length_tolerance_seconds` | [Tags and names → Composers and classical → Advanced → Performer length tolerance](#setting-credit-model-length-tolerance-seconds) | 3 s | 1-2 · 3-15 | How many seconds the performer's recording may be from the file's length (1-15). | yes |
-| `credit_model_composer_names` | [Tags and names → Composers and classical → Advanced → More composers](#setting-credit-model-composer-names) | Empty | Empty · Names | Add composer names the credit check should recognize. | yes |
+| `credit_model_composer_names` | [Tags and names → Composers and classical → Advanced → More composers](#setting-credit-model-composer-names) | Empty | Empty · One name per line | Add composer names the credit check should recognize. | yes |
 | `manual_value_convergence` | [Tags and names → Values you enter → Advanced → Reviewer values](#setting-manual-value-convergence) | Write them as given | `write_as_given` · `record_substitution` | Keep the album artist chosen by the reviewer or apply the usual matching rules. | yes |
 | `reviewer_values_clear` | [Tags and names → Values you enter → Advanced → Clearing fields in values rows](#setting-reviewer-values-clear) | Allow clearing | `allow` · `refuse` | Allow your Review decisions to clear dates, genres and track or disc numbers. | yes |
 | `approve_values_without_research` | [Tags and names → Values you enter → Advanced → Approve values without research](#setting-approve-values-without-research) | On | On · Off | Allow approval of your own tag values before a track has been identified. | yes |
@@ -449,7 +449,7 @@ Featured-artist credit decides how a featured credit is unified. Approvals and F
 
 **Default.** The Library's spelling: research candidates often spell an act otherwise than the Library and Plex already do (Missy "Misdemeanor" Elliott, Zhane, Tony Toni Tone, T'Pau with a straight apostrophe, "Miracles", Bruce Hornsby and the Range and Louis Jordan and His Tympany Five, where the Library has Missy Elliott, Zhané, Tony! Toni! Toné!, T'Pau with a typographic apostrophe, The Miracles, Bruce Hornsby & The Range and Louis Jordan & His Tympany Five), and each such write would make a second Plex artist.
 
-**Example.** Your Library already uses Alder Lane and the candidate says ALDER LANE. The Library's spelling keeps the approved credit consistent.
+**Example.** Your library already uses Alder Lane and the candidate says ALDER LANE. The Library's spelling keeps the approved credit consistent.
 
 **Works with other settings.** Artist name spelling decides the spellings Library \> Artist Names records; a recorded spelling wins here too. A Review lock on the artist keeps the file's own spelling. The Library's spellings are read once and kept five minutes.
 
@@ -811,7 +811,7 @@ The index is a file beside the database that any BeatNeat window or server on th
 
 **Example.** Renaming one track: the Apply asks the track's album folder, its artist folder and the library folder whether they changed, reads the album's playlist, and uses the index for the other 25,000 folders.
 
-**Works with other settings.** Used only while Use the playlist index is on. When the last whole check is older than 24 hours, or there has never been one, an Apply checks the whole library first as before; Review's progress line then offers Skip, which uses the playlists known from the last check (History notes it). Preview says when the playlists were last checked.
+**Works with other settings.** Used only while Use the playlist index is on. When the last whole check is older than 24 hours, or there has never been one, an Apply checks the whole library first as before; Review's progress line then offers Skip, which uses the playlists known from the last check (Activity notes it). Preview says when the playlists were last checked.
 
 The desktop and the background server follow the same choice, and only one of them checks the whole library at a time. A whole check that finds a new or changed playlist still naming a song's old place lists it on Home as Playlists to catch up. Choose Preview… to check the entries, then Catch up or Cancel.
 
@@ -877,7 +877,7 @@ The desktop and the background server follow the same choice, and only one of th
 <details>
 <summary><b>Full path limit</b> · <code>path_length_limit</code> · default: Automatic</summary>
 
-**What it decides.** Automatic checks 259 characters per path, 247 for a new folder, only where this process cannot use long paths, so a computer with long-path support is not restricted. The renderer shortens a standardized path to fit beside its library root; write readiness refuses a file before a batch starts (`not_writable_path`, cause `path_too_long`) when a path its write would create is too long: the new name and folders, the staged copy, the backup folder and backup, and the rollback and Undo copies. Review Apply, Full Auto, the artist-name unification, the release-identity, credits and comment-frame repairs and the carry of reviewed values onto a kept duplicate copy read it in every interface, and the executors check again before recording an intent.
+**What it decides.** Automatic checks 259 characters per path, 247 for a new folder, only where this process cannot use long paths, so a computer with long-path support is not restricted. The renderer shortens a standardized path to fit beside its library root; write readiness refuses a file before a batch starts (`not_writable_path`, cause `path_too_long`) when a path its write would create is too long: the new name and folders, the staged copy, the recovery folder and backup, and the rollback and Undo copies. Review Apply, Full Auto, the artist-name unification, the release-identity, credits and comment-frame repairs and the carry of reviewed values onto a kept duplicate copy read it in every interface, and the executors check again before recording an intent.
 
 **Choices and their effect**
 
@@ -993,7 +993,7 @@ The desktop and the background server follow the same choice, and only one of th
 
 Automatic processing uses the saved page. MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus can hold both names. Other formats are not supported.
 
-**When to change it.** Turn it on if your player uses sort names to alphabetize your Library.
+**When to change it.** Turn it on if your player uses sort names to alphabetize your library.
 
 **What never changes.** A change of artist can remove that artist's old sort name, including one you entered. A spelling change keeps it. The preview shows the replacement or an empty field.
 
@@ -1295,12 +1295,12 @@ Full Auto converts a name only in a song it writes anyway, the album artist with
 <details>
 <summary><b>Album artist convergence: spelling</b> · <code>album_artist_convergence_spelling</code> · default: The preferred-spelling order</summary>
 
-**What it decides.** Which spelling of one act an approval's album artist converges to on its album's copies: the preferred-spelling order (`owner_order`) or the spelling most copies use. The order is the rule-conflict detector's artist-spelling precedence: the band's preferred spelling (Band's preferred spellings), a spelling the user recorded, the release's own billing (Act billed shorter than Plex), the recorded Plex name. The joint-album rule (Joint album's album artist) and the plain-name rule (Orchestra in the album artist) still apply.
+**What it decides.** Which spelling of one act an approval's album artist converges to on its album's copies: the preferred-spelling order (`owner_order`) or the spelling most copies use. The order is the rule-conflict detector's artist-spelling precedence: your own pick (Tools \> Artist names), the band's preferred spelling (Band's preferred spellings), the name in your alphabet, the release's own billing (Act billed shorter than Plex), the recorded Plex name. The joint-album rule (Joint album's album artist) and the plain-name rule (Orchestra in the album artist) still apply.
 
 **Choices and their effect**
 
 - **The preferred spelling order · Recommended** (`owner_order`): The first rule of the order that names one of the act's spellings decides; with none of them the album artist stays as approved (the Library's majority decides nothing). The written value's rule is reported (`value_convergence`).
-- **The spelling most copies use** (`library_majority`): The majority of the album's copies decides.
+- **The spelling most copies use** (`library_majority`): The majority of the album's copies decides, except for an artist whose spelling you picked yourself in Tools \> Artist names.
 
 **Default.** The spelling order: a preferred spelling, a recorded spelling, the release's billing or the Plex name is evidence of the act's name; how many copies share a spelling is not.
 
@@ -1844,12 +1844,12 @@ Select Only songs I approved myself to exclude Full Auto approvals in Fill. Appl
 <details>
 <summary><b>More composers</b> · <code>credit_model_composer_names</code> · default: Empty</summary>
 
-**What it decides.** Extra composer names, comma-separated, that the credit model reads like the built-in classical composers: an artist tag naming one of them reads as the song's composer, and Classical artist decides its credit. Deep Research reads it when the file's artist tag reads as the song's composer: the composer tag (TCOM) names the artist, MusicBrainz's work relationships do, or the artist is a classical composer (Process To Approval, Deep Research, Process To Approval).
+**What it decides.** Extra composer names that the credit model reads like the built-in classical composers: an artist tag naming one of them reads as the song's composer, and Classical artist decides its credit. Deep Research reads it when the file's artist tag reads as the song's composer: the composer tag (TCOM) names the artist, MusicBrainz's work relationships do, or the artist is a classical composer (Process To Approval, Deep Research, Process To Approval).
 
 **Choices and their effect**
 
 - **Empty**: Only the composer tag, work relationships and the built-in list of 138 classical composers.
-- **Names**: At most 64 names, each 1-80 characters and named once.
+- **One name per line**: At most 64 names, each 1-80 characters and named once.
 
 **Default.** Empty: the built-in list covers the classical repertoire's composers.
 

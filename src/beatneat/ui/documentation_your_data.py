@@ -50,7 +50,7 @@ YOUR_DATA_SECTION: Final = DocumentationSection(
                 ),
                 (
                     "<b>The backup folder</b>",
-                    "Kept backups and files moved to managed recovery, in the folder you choose "
+                    "Kept backups and files moved to the recovery folder, in the folder you choose "
                     "under Backups and recovery.",
                 ),
                 (
@@ -89,7 +89,7 @@ YOUR_DATA_SECTION: Final = DocumentationSection(
         DocCallout(
             "info",
             "The database holds your file paths",
-            "Paths and tag values stay in the History for good, so treat the application data "
+            "Paths and tag values stay in Activity for good, so treat the application data "
             "folder and its backups as private.",
         ),
         DocText(

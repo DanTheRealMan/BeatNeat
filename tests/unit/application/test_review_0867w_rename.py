@@ -232,7 +232,9 @@ def test_the_waiting_row_says_which_song_and_which_drive(library, monkeypatch):
     _recover_without_the_drive(factory, monkeypatch)
     (row,) = [e for e in read_home_activity(factory).entries if e.journal == "file_waiting"]
     text = f"{row.title} {row.detail}"
-    drive = plan.members[0].source.path.anchor.rstrip("\\/") or "/"
+    # A Linux runner can keep these files on a separate mount below /.
+    volume = str(volume_reachability.volume_root(plan.members[0].source.path))
+    drive = volume.rstrip("\\/") or volume
     assert f"First.mp3 and 1 more song need {drive}. " in text, text
 
 

@@ -88,6 +88,7 @@ class CoverTile(QAbstractButton):
     ) -> None:
         super().__init__()
         self.setObjectName(name)
+        self._tip = tip
         self.setAccessibleName(tip)
         self.setToolTip(tip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)

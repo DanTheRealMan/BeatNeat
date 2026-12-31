@@ -153,8 +153,24 @@ class NavidromeOperations:
 
         if progress is not None:
             progress(0, 1, "Waiting for Navidrome to finish its scan")
+
+        def answer(state: str) -> None:
+            if progress is not None:
+                progress(
+                    0,
+                    1,
+                    {
+                        "before": "Waiting for Navidrome before requesting the scan",
+                        "idle": "Navidrome reports no scan running",
+                        "running": "Navidrome reports a scan running",
+                        "failed": "Navidrome reports a scan problem",
+                    }.get(state, "Waiting for Navidrome to confirm the scan"),
+                )
+
         result = self._report(
-            self.worker.scan(force=True, wait=True, cancelled=is_cancelled or (lambda: False))
+            self.worker.scan(
+                force=True, wait=True, cancelled=is_cancelled or (lambda: False), report=answer
+            )
         )
         if progress is not None and result["status"] == "proven":
             progress(1, 1, "Navidrome finished its scan")

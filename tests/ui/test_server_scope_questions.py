@@ -55,19 +55,17 @@ def test_check_now_warns_about_plex_updates(language: str) -> None:
     ] in action.tooltip.lower()
 
 
-@pytest.mark.parametrize("mode", [None, True, False])
-@pytest.mark.parametrize("scan", [False, True])
+@pytest.mark.parametrize("ticked", [True, False])
 @pytest.mark.parametrize("language", ["en", "de", "fr", "es"])
-def test_sync_discloses_album_merges_only_when_enabled(
-    mode: bool | None, scan: bool, language: str
-) -> None:
-    scope: dict[str, object] = {"target_directories": ["Album"] if scan else []}
-    if mode is not None:
-        scope["merge_album_splits"] = mode
+def test_sync_discloses_album_merges_only_when_one_is_ticked(ticked: bool, language: str) -> None:
+    paths = ["Album/1.mp3", "Album/2.mp3"]
+    merge = {"album": "Album", "album_artist": "Band", "paths": paths, "plex_album_count": 2}
+    review = sync_review({"preview": {}, "album_split_merges": [merge]})
     with using_catalog(load_catalog(language)):
-        text = sync_confirmation(sync_review({"preview": scope})).reversibility
-    assert ("Various Artists" in text) == (mode is not False)
-    if language == "en" and mode is not False:
+        chosen = review.changing if ticked else frozenset[int]()
+        text = sync_confirmation(review, chosen=chosen).reversibility
+    assert ("Various Artists" in text) == ticked
+    if language == "en" and ticked:
         assert "merge" in text and "split" in text and "empty" in text
 
 

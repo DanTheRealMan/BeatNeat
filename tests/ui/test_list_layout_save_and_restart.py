@@ -276,7 +276,7 @@ def test_real_lists_restore_preferences_with_a_new_window_and_factory(
         qtbot.addWidget(window)
         window.lazy_pages.ensure(Workspace.ACTIVITY)
         window.lazy_pages.ensure(Workspace.DUPLICATES)
-        window.look_alikes_controller._build_look_alikes(window.duplicates_workspace)
+        window.look_alikes_controller.open_tool()
 
         tools = ToolRunPage(object, session_factory=factory)
         qtbot.addWidget(tools)
@@ -305,7 +305,7 @@ def test_real_lists_restore_preferences_with_a_new_window_and_factory(
                 tools.table,
                 window.review_page.reviewer_decisions_view.table,
                 window.albums_view.table,
-                window.look_alikes_controller.duplicate_groups_table,
+                window.look_alikes_controller.page.table,
                 editor.page_table,
             ),
         )

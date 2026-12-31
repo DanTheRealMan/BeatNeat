@@ -78,7 +78,7 @@ def _cover_backups(service: AutomationService, written: dict[str, Any]) -> dict[
     return backups
 
 
-def test_only_the_clear_keeps_both_backups_and_can_be_undone_on_its_own(
+def test_both_keep_backups_and_the_clear_can_be_undone_on_its_own(
     tracks: tuple[AutomationService, Path, Path],
 ) -> None:
     service, first, second = tracks
@@ -88,9 +88,9 @@ def test_only_the_clear_keeps_both_backups_and_can_be_undone_on_its_own(
     assert not ID3(first).getall("TCON")
     assert str(ID3(second)["TCON"]) == "Jazz"
     assert Path(members[first]["backup_path"]).read_bytes() == original
-    assert not Path(members[second]["backup_path"]).exists()
+    assert Path(members[second]["backup_path"]).is_file()
     backups = _cover_backups(service, result["saved_covers"])
-    assert not backups[second].exists()
+    assert backups[second].is_file()
     assert backups[first].is_file()
 
     other = second.read_bytes()
@@ -115,7 +115,7 @@ def test_bulk_undo_restores_both_originals_when_both_clear_the_genre(
         assert path.read_bytes() == original
 
 
-def test_stopping_keeps_the_cover_backup_promise_only_for_the_clear(
+def test_stopping_keeps_the_cover_backup_promise_for_both_songs(
     tracks: tuple[AutomationService, Path, Path],
 ) -> None:
     service, first, second = tracks
@@ -134,13 +134,13 @@ def test_stopping_keeps_the_cover_backup_promise_only_for_the_clear(
         waiting = owed_saved_covers(session)
     # A stop preserves the promise without authorizing an automatic write.
     assert not any(cover.sealed for cover in waiting)
-    assert {cover.path: cover.backup_retained for cover in waiting} == {first: True, second: False}
+    assert {cover.path: cover.backup_retained for cover in waiting} == {first: True, second: True}
 
     tagged = first.read_bytes()
     preview = service.preview_saved_covers()
     written = service.execute_saved_covers(preview["confirmation_id"])
     backups = _cover_backups(service, written)
-    assert not backups[second].exists()
+    assert backups[second].is_file()
     assert backups[first].read_bytes() == tagged
     service.undo_review_apply(kept[first])
     assert first.read_bytes() == original

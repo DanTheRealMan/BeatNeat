@@ -11,6 +11,7 @@ Advanced folds and every setting's key and value are unchanged.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -348,7 +349,7 @@ def test_tab_order_reaches_tiles_after_the_header_then_rows_as_before(window: Ma
     assert strip is not None
     chain: list[QWidget] = []
     widget: QWidget = workspace.group_index
-    for _step in range(12):
+    for _step in range(45):
         widget = widget.nextInFocusChain()
         while not (widget.isVisible() and widget.focusPolicy() & Qt.FocusPolicy.TabFocus):
             widget = widget.nextInFocusChain()
@@ -360,6 +361,13 @@ def test_tab_order_reaches_tiles_after_the_header_then_rows_as_before(window: Ma
     first_button = chain[tiles + 1]
     assert isinstance(first_button, SettingInfoButton)
     assert first_button.references[0].field == "online_lookup_enabled"
+    # Down the page from there, card by card, also once every Advanced field had its turn.
+    rows = [
+        widget.mapTo(page, widget.rect().center()).y()
+        for widget in chain[tiles + 1 :]
+        if page.isAncestorOf(widget)
+    ]
+    assert len(rows) > 20 and all(after > before - 60 for before, after in pairwise(rows))
     assert chain[tiles + 2] is _control(workspace, "online_lookup_enabled")
     # Headings, hints and notes add no Tab stops.
     assert not any(isinstance(item, (SubgroupHeading, GateHint, NoteBox, QLabel)) for item in chain)

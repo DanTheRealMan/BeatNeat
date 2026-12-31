@@ -62,6 +62,7 @@ from beatneat.application.artwork_service import (
     ArtworkDiscovery,
     ArtworkDiscoveryService,
 )
+from beatneat.application.assistant_setup import build_provider, saved_connect
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
     BulkMetadataMutationExecutor,
@@ -211,8 +212,9 @@ from beatneat.ui.background_workers import (
 )
 from beatneat.ui.backup_controls import BackupControls
 from beatneat.ui.close_policy import CloseReport, LocalRunManagers, apply_close_policy
+from beatneat.ui.close_progress import wait_for_pause
 from beatneat.ui.cover_facts_at_write import CoverFactsAtWrite  # 0.8.15
-from beatneat.ui.cover_facts_dialog import CoverFactsPage, CoverFactsRead  # 0.8.14
+from beatneat.ui.cover_facts_dialog import CoverFactsPage, CoverFactsRead, result_text  # 0.8.14
 from beatneat.ui.credential_writes import CredentialReferences
 from beatneat.ui.design_system import TopBar
 from beatneat.ui.desktop_writer import DesktopWriter, DesktopWriterState
@@ -223,15 +225,14 @@ from beatneat.ui.documentation_workspace import (
 from beatneat.ui.filename_rename_controller import FilenameRenameController
 from beatneat.ui.fingerprint_controller import FingerprintController
 from beatneat.ui.full_auto_controller import FullAutoController
+from beatneat.ui.gui_thread_priority import collect_for_window
 from beatneat.ui.guidance import GuidanceController  # 0.8.4 part D
+from beatneat.ui.help_topics import FIND_TOOL_KEYS
 from beatneat.ui.history_controller import HistoryController
-from beatneat.ui.home_workspace import HomeWorkspace, plural  # 0.8.4 part B
+from beatneat.ui.home_workspace import HomeWorkspace  # 0.8.4 part B
 from beatneat.ui.identification_controller import IdentificationController
 from beatneat.ui.install_offers import InstallOffers
-from beatneat.ui.integrity_recheck_dialog import (  # 0.8.63
-    IntegrityRecheck,
-    IntegrityRecheckDialog,
-)
+from beatneat.ui.integrity_recheck import IntegrityRecheck  # 0.8.63
 from beatneat.ui.inventory_table_model import (
     InventoryTableModel,
 )
@@ -256,6 +257,7 @@ from beatneat.ui.navigation_map import (  # 0.8.4 part B
     workspace_shortcuts,
 )
 from beatneat.ui.needs_you import NeedsYouHub  # 0.8.62: Needs you in the title rows
+from beatneat.ui.notices import show_notice
 from beatneat.ui.pending_geometry import pending_geometry
 from beatneat.ui.playback_controller import DesktopPlaybackController
 from beatneat.ui.playlist_check_controller import PlaylistCheckController
@@ -345,6 +347,8 @@ class _RestartSafeUndo:
     file_error: str | None
     bulk_receipt: BulkMetadataMutationReceipt | None
     bulk_error: str | None
+    auto_run: str | None = None
+    auto_paths: tuple[str, ...] = ()
 
 
 def _load_restart_safe_undo(session_factory: SessionFactory) -> _RestartSafeUndo:
@@ -376,17 +380,40 @@ def _load_restart_safe_undo(session_factory: SessionFactory) -> _RestartSafeUndo
         ).latest_undoable_receipt(include_linked_moves=True)
     except (BulkMetadataMutationError, MetadataMutationError, ValueError) as exc:
         bulk_error = safe_status_error(str(exc))
+    from beatneat.db.full_auto_runs import latest, writes
+
+    run = latest(session_factory)[1]
+    paths = (
+        tuple(
+            dict.fromkeys(
+                path
+                for item in writes(session_factory, run)
+                if not item.back
+                for path in item.paths
+            )
+        )
+        if run
+        else ()
+    )
     return _RestartSafeUndo(
-        artwork_receipt, artwork_error, file_receipt, file_error, bulk_receipt, bulk_error
+        artwork_receipt,
+        artwork_error,
+        file_receipt,
+        file_error,
+        bulk_receipt,
+        bulk_error,
+        run,
+        paths,
     )
 
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
+    from beatneat.ui.changed_files_page import ChangedFilesPage
     from beatneat.ui.duplicates_controller import DuplicatesController
     from beatneat.ui.duplicates_workspace import DuplicatesWorkspace
+    from beatneat.ui.integrity_check_page import IntegrityCheckPage
     from beatneat.ui.shell_banners import BannerAction
-    from beatneat.ui.tool_form_page import ToolFormPage
 
 
 class MainWindow(QMainWindow):
@@ -407,6 +434,9 @@ class MainWindow(QMainWindow):
     # 0.8.37 (part UX): how long after the window is built its lazy pages start being built
     # ahead while it is idle (LazyPages.prebuild_after_start_up), after the start-up's reads.
     _LAZY_PREBUILD_DELAY_MS: ClassVar[int] = 20_000
+    # 0.9.10: how long after the window is built the lazy pages' modules start being loaded, one
+    # in each turn (LazyPages.load_ahead): a first open a second or two later has them.
+    _LAZY_MODULES_DELAY_MS: ClassVar[int] = 300
     # 0.8.62: how long after the window is built a new failure in Needs you starts showing a
     # short message (ui/needs_you_messages.py): the start-up's own reads, update checks and
     # notices come first, and what they find waits in the list without one.
@@ -462,12 +492,6 @@ class MainWindow(QMainWindow):
     )
     _exact_duplicate_cancellation = ControllerJobAttribute[ScanCancellationToken | None](
         "look_alikes_controller", "exact_job", "cancellation"
-    )
-    _duplicate_recycle_thread = ControllerJobAttribute[QThread | None](
-        "look_alikes_controller", "recycle_job", "thread"
-    )
-    _duplicate_recycle_worker = ControllerJobAttribute[FilePreflightWorker | None](
-        "look_alikes_controller", "recycle_job", "worker"
     )
     _auto_deduplicate_thread = ControllerJobAttribute[QThread | None](
         "look_alikes_controller", "dedupe_job", "thread"
@@ -554,7 +578,6 @@ class MainWindow(QMainWindow):
         "full_auto",
         "full_auto_end",
         "exact_duplicate",
-        "duplicate_recycle",
         "library_delete",
         "auto_deduplicate",
         "cover_art",
@@ -601,7 +624,7 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_components_shut_down", False):
             self.cover_facts_read().follow_paused(self._session_factory)
 
-    def open_cover_facts_dialog(self) -> None:
+    def open_cover_facts_dialog(self, *, named: tuple[Path, ...] = ()) -> None:
         """Show the existing cover read and its progress on the Tools page."""
 
         page = self._cover_facts_page
@@ -622,6 +645,7 @@ class MainWindow(QMainWindow):
             page.albums_requested.connect(self.open_albums)
             page.settings_requested.connect(self._open_cover_facts_settings)
             self._cover_facts_page = page
+        page.open_selection(named or self.library_actions_controller.selected_inventory_paths())
         self.tools_wiring.show_tool_form(page)
 
     def _open_cover_facts_settings(self) -> None:
@@ -640,7 +664,6 @@ class MainWindow(QMainWindow):
             "artwork_mutation",
             "file_mutation",
             "filename_mutation",
-            "duplicate_recycle",
             "library_delete",
             "auto_deduplicate",
         )
@@ -661,8 +684,8 @@ class MainWindow(QMainWindow):
         if not stored or not hasattr(self, "shell"):
             return
         self.shell.announce(
-            f"Read the cover facts of {plural(stored, 'track')}.",
-            "Albums can now show small and mixed covers. No file changed.",
+            words.TOOLS_CATALOG_COVER_FACTS_NAME(),
+            result_text(document),
             view=self.open_cover_facts_dialog,
             view_label="Details",
         )
@@ -702,43 +725,40 @@ class MainWindow(QMainWindow):
 
     # --- end cover facts (0.8.14) ---
 
-    # --- check files again (0.8.63) ---
-    # Tools > Audio files > Check files again (ui/integrity_recheck_dialog.py) and Home's
-    # "N files were checked by an older version" (Check again) open it with
-    # open_integrity_recheck(): the files an older version of the integrity audit checked,
-    # audited again as an operation run the window follows.
+    # --- integrity check (0.8.63; one tool with Check files again since 0.9.10) ---
+    # Tools > Audio files > Integrity check (ui/integrity_check_page.py) and Home's "N files
+    # were checked by an older version" (Check again) open it; the check is an operation run
+    # the window follows (ui/integrity_recheck.py).
     _integrity_recheck: IntegrityRecheck | None = None
-    _integrity_recheck_dialog: IntegrityRecheckDialog | None = None
-    _integrity_recheck_page: ToolFormPage | None = None
+    _integrity_check_page: IntegrityCheckPage | None = None
 
-    _changed_files_page: ToolFormPage | None = None
+    _changed_files_page: ChangedFilesPage | None = None
 
     def open_changed_files(self) -> None:
-        from beatneat.ui import review_messages as words
         from beatneat.ui.changed_files_page import ChangedFilesPage
-        from beatneat.ui.tool_form_page import ToolFormPage
 
-        if self._changed_files_page is None:
-            form = ChangedFilesPage(
+        page = self._changed_files_page
+        if page is None:
+            page = ChangedFilesPage(
                 self._create_ui_automation_service,
                 server_factory=self.writer_lease_controller.connect_tool_server,
                 busy=lambda: (
                     self.job_thread("scan") is not None or self._cover_facts_writes_running()
                 ),
             )
-            form.add_folder.clicked.connect(
-                lambda: self.home_workspace.next_step_requested.emit("add_folder")
-            )
-            self.register_tool_job(form.job.job)
-            self._changed_files_form = form
-            self._changed_files_page = ToolFormPage(
-                words.CHANGED_TITLE.text,
-                "audio-integrity",
-                form,
-                indicator=form.steps,
-                primary_buttons=(form.compare, form.remember),
-            )
-        self.tools_wiring.show_tool_form(self._changed_files_page)
+            page.add_folder.clicked.connect(self._add_folder_from_tool)
+            page.backups_requested.connect(lambda: self.tools_wiring.open_tool("backup_compare"))
+            self.register_tool_job(page.job.job)
+            self.register_tool_job(page.undo_job.job)
+            self._changed_files_page = page
+        self.tools_wiring.show_tool_form(page)
+
+    def _add_folder_from_tool(self) -> None:
+        """In the Library, which shows the new folder and its Scan. The tool can say nothing new
+        before that scan."""
+
+        self.shell.open_workspace(Workspace.LIBRARY)
+        self.scan_controller.choose_folder()
 
     def integrity_recheck(self) -> IntegrityRecheck:
         """The window's check of outdated integrity verdicts (here while the window holds the
@@ -765,33 +785,37 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_components_shut_down", False):
             self.integrity_recheck().follow_paused(self._session_factory)
 
-    def open_integrity_recheck(self, *, start: bool = False) -> None:
-        """Show Check files again on the Tools page; ``start`` (Home's Check again) starts it
-        too (a paused check asks Continue or Start over)."""
+    def open_integrity_check(
+        self, scope: str = "", *, start: bool = False, named: tuple[Path, ...] = ()
+    ) -> None:
+        """Show Integrity check on the Tools page with the card ``scope`` chosen (without one
+        the page chooses: Library's selection first); ``start`` begins the check too."""
 
-        from beatneat.ui.tool_form_page import ToolFormPage
+        from beatneat.ui.integrity_check_page import IntegrityCheckPage
+        from beatneat.ui.tools_open_audio import open_flagged_repairs
 
-        page = self._integrity_recheck_page
+        page = self._integrity_check_page
         if page is None:
-            dialog = IntegrityRecheckDialog(
-                self._create_ui_automation_service,
-                parent=self,
-                embedded=True,
-                recheck=self.integrity_recheck(),
+            page = IntegrityCheckPage(
+                self.integrity_recheck(),
+                self._session_factory,
+                menus=lambda: getattr(self, "track_menu_controller", None),
             )
-            self._integrity_recheck_dialog = dialog
-            page = ToolFormPage(
-                "Check files again",
-                "audio-integrity",
-                dialog,
-                indicator=dialog.steps,
-                primary_buttons=(dialog.start_button,),
+            page.repair_requested.connect(
+                lambda songs: open_flagged_repairs(self.tools_wiring, songs)
             )
-            self._integrity_recheck_page = page
+            self._integrity_check_page = page
+        paths, count = (named, len(named)) if named else self.tools_wiring._selected_audio_scope()
+        page.set_scope(scope, paths, count)
         self.tools_wiring.show_tool_form(page)
-        shown = self._integrity_recheck_dialog
-        if start and shown is not None and not shown.running:
-            shown.start()
+        if start and not page.running:
+            page.press_check()
+
+    def open_integrity_recheck(self, *, start: bool = False) -> None:
+        """Integrity check on the files an older version of it checked; ``start`` (Home's Check
+        again) starts it too (a paused check has its own Continue)."""
+
+        self.open_integrity_check("outdated", start=start)
 
     @Slot(object)
     def _on_integrity_rechecked(self, run: object) -> None:
@@ -809,12 +833,12 @@ class MainWindow(QMainWindow):
             shell.refresh_home()
 
     def _shutdown_integrity_recheck(self) -> None:
-        if self._integrity_recheck_dialog is not None:
-            self._integrity_recheck_dialog.shutdown()
+        if self._integrity_check_page is not None:
+            self._integrity_check_page.shutdown()
         if self._integrity_recheck is not None:
             self._integrity_recheck.shutdown()
 
-    # --- end check files again (0.8.63) ---
+    # --- end integrity check ---
 
     def __init__(
         self,
@@ -883,6 +907,7 @@ class MainWindow(QMainWindow):
         self._key_controls_locked = False
         self._assistant_library_paths: tuple[str, ...] = ()
         self._close_after_scan = False
+        self._close_committed = False
         self._inventory_select_all_pending = False
         self._research_paths: tuple[Path, ...] = ()
         self._review_research_purpose: str | None = None
@@ -1275,12 +1300,14 @@ class MainWindow(QMainWindow):
         # 0.8.33: Settings > Appearance & diagnostics > Responsiveness monitor.
         self.responsiveness_monitor: ResponsivenessMonitor | None = None
         self.apply_responsiveness_monitor()
+        self._release_collector = collect_for_window(self) if defer_startup_work else None
         if defer_startup_work:
             QTimer.singleShot(2_000, self, self.install_offers.on_startup)
             QTimer.singleShot(4_000, self, self.install_offers.check_earlier_commands)
             QTimer.singleShot(
                 self._PENDING_GEOMETRY_DELAY_MS, self, lambda: pending_geometry(self).start()
             )
+            QTimer.singleShot(self._LAZY_MODULES_DELAY_MS, self, self.lazy_pages.load_ahead)
             QTimer.singleShot(
                 self._LAZY_PREBUILD_DELAY_MS, self, self.lazy_pages.prebuild_after_start_up
             )
@@ -1445,7 +1472,7 @@ class MainWindow(QMainWindow):
             )
         self.review_selection_controller.update_file_write_actions()
         self.artwork_lookup_controller.update_artwork_write_actions()
-        self.look_alikes_controller.update_duplicate_member_actions()
+        self.look_alikes_controller.refresh_page()
 
     def show_startup_recovery_notice(self, notice: SessionRecoveryNotice) -> None:
         """Surface actionable crash evidence without reserving a permanent status bar."""
@@ -1472,7 +1499,7 @@ class MainWindow(QMainWindow):
         """A non-modal box answering the user's own click (a refusal of what they started)."""
 
         icon = QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Information
-        box = QMessageBox(icon, title, message, parent=self)
+        box = show_notice("box", icon, title, message, parent=self)
         if name:
             box.setObjectName(name)
         box.setStandardButtons(QMessageBox.StandardButton.Ok)
@@ -1681,17 +1708,20 @@ class MainWindow(QMainWindow):
         # taken for the user's (the server that takes the writer back continues it at once).
         self.__dict__["_overnight_measure_stopped"] = True
         overnight = self.__dict__.get("_overnight_measure_monitor")
-        if overnight is not None:
-            overnight.stop(timeout=2.0)
         # 0.9.7: the background playlist tag read's look stops too, for the same reason.
         self.__dict__["_playlist_tag_catch_up_stopped"] = True
         playlist_tags = self.__dict__.get("_playlist_tag_catch_up_monitor")
-        if playlist_tags is not None:
-            playlist_tags.stop(timeout=2.0)
-        report = apply_close_policy(
-            self._user_settings.server_job_on_window_close,
-            self.local_run_managers().managers(),
-        )
+        choice = self._user_settings.server_job_on_window_close
+        managers = self.local_run_managers().managers()
+
+        def pause() -> CloseReport:
+            if overnight is not None:
+                overnight.stop(timeout=2.0)
+            if playlist_tags is not None:
+                playlist_tags.stop(timeout=2.0)
+            return apply_close_policy(choice, managers)
+
+        report = wait_for_pause(self, pause)
         self.__dict__["_close_policy_report"] = report
         return report
 
@@ -1733,6 +1763,8 @@ class MainWindow(QMainWindow):
     ) -> None:
         """Coalesce persisted per-file changes into stable, visible list updates."""
 
+        if self._close_committed or getattr(self, "_components_shut_down", False):
+            return
         self._live_list_refresh_paths.add(Path(path))
         if review:
             self._live_list_refresh_surfaces.add("review")
@@ -1749,8 +1781,12 @@ class MainWindow(QMainWindow):
     def _flush_live_list_refreshes(self) -> None:
         """Refresh changed rows once per event-loop burst without reordering the Library."""
 
+        if self._close_committed or getattr(self, "_components_shut_down", False):
+            return
         paths = tuple(self._live_list_refresh_paths)
         surfaces = frozenset(self._live_list_refresh_surfaces)
+        if "duplicates" in surfaces:
+            self.look_alikes_controller.library_changed()
         self._live_list_refresh_paths.clear()
         self._live_list_refresh_surfaces.clear()
 
@@ -1767,8 +1803,6 @@ class MainWindow(QMainWindow):
                 self.review_queue_controller.reload_review_queue_in_background()
             else:
                 self.review_queue_controller.reload_review_queue()
-        elif visible_workspace == 2 and "duplicates" in surfaces:
-            self.look_alikes_controller.reload_look_alikes_if_shown()
         elif visible_workspace == 3 and "history" in surfaces:
             self.history_controller.reload_all_history()
         elif visible_workspace == 4 and "research" in surfaces:
@@ -1820,12 +1854,9 @@ class MainWindow(QMainWindow):
             self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_PROCESSING())
         elif self.audio_tools_controller.integrity_job.cancellation is not None:
             self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_INTEGRITY())
-            self.library_page.audio_integrity_status.setText("Cancelling integrity audit…")
+            self.library_page.audio_integrity_status.setText("Cancelling the integrity check…")
         elif self._exact_duplicate_cancellation is not None:
             self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_BYTES())
-            self.look_alikes_controller.exact_duplicate_status.setText(
-                "Cancelling exact-byte verification…"
-            )
         elif self._identification_cancellation is not None:
             self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_IDENTIFY())
             self._identification_pause_requested = False
@@ -1893,7 +1924,12 @@ class MainWindow(QMainWindow):
             key
             for key, ignore in (
                 ("identification", ignore_identification),
-                ("library_processing", ignore_library_processing),
+                # Until the worker knows its paths, disjointness cannot be established.
+                (
+                    "library_processing",
+                    ignore_library_processing
+                    and not self.library_processing_controller.preparing_inventory,
+                ),
                 ("full_auto", ignore_full_auto),
                 (
                     "plex_sync",
@@ -1951,7 +1987,7 @@ class MainWindow(QMainWindow):
 
     def _background_processing_conflicts(self, paths: tuple[Path, ...]) -> bool:
         active = self._active_background_processing_paths()
-        return any(path.absolute() in active for path in paths)
+        return bool(active) and any(path.absolute() in active for path in paths)
 
     def _provider_settings_ready(self) -> bool:
         return bool(
@@ -2183,6 +2219,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Cooperatively stop an active worker before allowing Qt to destroy it."""
+        if self.__dict__.get("_pausing_for_close"):
+            event.ignore()
+            return
         # 0.8.11: closing the window yourself (its close button, Alt+F4)
         # with unsaved settings asks first; a close by code (a finished job's) does not.
         spontaneous = getattr(event, "spontaneous", None)
@@ -2257,10 +2296,17 @@ class MainWindow(QMainWindow):
         # 0.9.7: the close is allowed. A server this window drained starts again now, on a
         # background thread, and the status line says so at once (it took about two seconds
         # on this thread, with no sign of life); the rest of the close runs meanwhile.
-        self.writer_lease_controller.begin_close_handback()
-        self.apply_close_policy()
-        self._close_after_scan = False
+        # A slow close can process timers before component shutdown. Delayed Review
+        # actions must already know that the window will not accept another write.
+        self._close_committed = True
         queued_count = self.review_apply_controller.stop_queued_applies_for_close()
+        self.writer_lease_controller.begin_close_handback()
+        self.__dict__["_pausing_for_close"] = True
+        try:
+            self.apply_close_policy()
+        finally:
+            self.__dict__["_pausing_for_close"] = False
+        self._close_after_scan = False
         cover_count = self.artwork_apply_controller.waiting_cover_count()
         messages = []
         if queued_count:
@@ -2271,7 +2317,7 @@ class MainWindow(QMainWindow):
             message = "\n".join(messages)
             self.status_label.setText(message)
             if callable(spontaneous) and spontaneous():
-                QMessageBox.information(self, words.ACTIVITY_STRIP_WAITING_APPROVAL(), message)
+                show_notice("information", self, words.ACTIVITY_STRIP_WAITING_APPROVAL(), message)
         for behavior in self.findChildren(PersistentTableBehavior):
             behavior.flush()
         self._shut_down_components()
@@ -2279,15 +2325,14 @@ class MainWindow(QMainWindow):
         # 0.8.36 (part RC): the shared worker processes end with the window, not at the
         # interpreter's exit (a work in progress was stopped above; a read still running works
         # its remaining items in this process).
-        shutdown_worker_pool(wait_seconds=1.0)
-        # The Genre explorer's own worker process (only when its views were opened): closed
-        # for good, a warm-up still finding the database joined, nothing read for this window.
-        from sys import modules
-
-        genre_reads = modules.get("beatneat.application.genre_history.reads")
-        if genre_reads is not None:
-            genre_reads.close_worker(wait_seconds=1.0)
+        self.__dict__["_pausing_for_close"] = True
+        try:
+            wait_for_pause(self, _close_pools)
+        finally:
+            self.__dict__["_pausing_for_close"] = False
         super().closeEvent(event)
+        if event.isAccepted() and self._release_collector is not None:
+            self._release_collector()
 
     def _refuse_close_for(self, job: WindowJob[Any], event: QCloseEvent) -> bool:
         """Refuse the close while ``job`` runs: ask it to stop, say what closing waits for."""
@@ -2319,6 +2364,10 @@ class MainWindow(QMainWindow):
         if getattr(self, "_components_shut_down", False):
             return
         self._components_shut_down = True
+        # A closed window can outlive its database until Qt delivers deferred deletes.
+        self._live_list_refresh_timer.stop()
+        self._live_list_refresh_paths.clear()
+        self._live_list_refresh_surfaces.clear()
         if guidance := self.__dict__.get("guidance"):
             guidance.stop_first_run()
         if surface := self.__dict__.get("job_surface_controller"):
@@ -2385,7 +2434,7 @@ class MainWindow(QMainWindow):
         # 0.8.63: so does a check of outdated integrity verdicts (paused, kept for Continue).
         self._shutdown_integrity_recheck()
         if self._changed_files_page is not None:
-            self._changed_files_form.shutdown()
+            self._changed_files_page.shutdown()
         # 0.8.33: the responsiveness monitor's watchdog stops with the window.
         monitor = getattr(self, "responsiveness_monitor", None)
         if monitor is not None:
@@ -2608,7 +2657,7 @@ class MainWindow(QMainWindow):
         workspace_layout.addWidget(self.help_panel)
         self.top_bar.help_requested.connect(self.guidance.toggle_help)
         # 0.8.59: Home's Take the tour, like Help's Take the tour again (it offers to resume).
-        self.home_workspace.tour_requested.connect(self.guidance.request_tour)
+        self.home_workspace.tour_requested.connect(lambda: self.guidance.tour.request(short=True))
         # The Assistant side panel (ui/assistant_controller.py): on the right side it shares
         # with Help, one at a time; the top bar's Assistant button and Ctrl+Shift+A open it.
         self.assistant_panel = AssistantPanel()
@@ -2619,6 +2668,9 @@ class MainWindow(QMainWindow):
             self.assistant_hooks.assistant_host(),
             button=self.top_bar.assistant_button,
             consent_store=DatabaseConsentStore(self._session_factory),
+            provider_factory=lambda settings, key: build_provider(
+                settings, key, connect=saved_connect(self._session_factory, settings)
+            ),
         )
         self.assistant.share_side_with(self.help_panel)
         # Found by the window's thread release (``*_runner``, ``*_cancellation``).
@@ -2643,6 +2695,8 @@ class MainWindow(QMainWindow):
         )
         self.navigation_controller.watch_places()
         self.navigation.currentRowChanged.connect(self.navigation_controller.on_workspace_changed)
+        self.navigation.clicked.connect(self.navigation_controller.rail_selected)
+        self.navigation.activated.connect(self.navigation_controller.rail_selected)
         # 0.8.4 (part B): the window opens on Home.
         self.navigation.setCurrentRow(Workspace.HOME)
         self.navigation_controller.record_workspace_visit(Workspace.HOME)
@@ -2653,9 +2707,13 @@ class MainWindow(QMainWindow):
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
             shortcut.activated.connect(
-                lambda target=workspace: self.navigation.setCurrentRow(target)
+                lambda target=workspace: self.navigation_controller.activate_rail(target)
             )
             self._workspace_shortcuts.append(shortcut)
+
+        # 0.9.10: Ctrl+K finds a tool from every page (it worked on the Tools list alone).
+        self._find_tool_shortcut = QShortcut(QKeySequence("+".join(FIND_TOOL_KEYS)), self)
+        self._find_tool_shortcut.activated.connect(self.tools_wiring.find_tool)
 
         # 0.8.4 (part D): F1 and ? open Help on what the user looks at.
         self.guidance.install_shortcuts()
@@ -2675,10 +2733,7 @@ class MainWindow(QMainWindow):
                 "correct": self.review_queue_controller.correct_review_values,
                 "apply": self.review_queue_controller.apply_approved_from_bar,
             },
-            is_available=lambda: (
-                QApplication.activePopupWidget() is None
-                and not self.review_page.review_mood_filter.isChecked()
-            ),
+            is_available=lambda: QApplication.activePopupWidget() is None,
         )
         self.review_keyboard.set_enabled(self.navigation.currentRow() == Workspace.REVIEW)
         self.guidance.register_sample("review-apply-bar", self.review_page.stage_apply_bar_sample)
@@ -2808,6 +2863,16 @@ class MainWindow(QMainWindow):
                 self.review_page.cover_art_metadata_status.setToolTip(result.artwork_error)
         if self._receipt_change_count("file") == baseline[1]:
             self._last_file_receipt = result.file_receipt
+            controller = self.full_auto_controller
+            if (
+                result.auto_run
+                and result.auto_paths
+                and controller.job.thread is None
+                and controller.panel_run is None
+            ):
+                controller.last_run = result.auto_run
+                controller.saved_paths = result.auto_paths
+                self.library_workspace.show_auto.show()
             if result.file_error is not None:
                 self.review_page.review_action_status.setText(
                     "Tag/path Undo history requires attention"
@@ -3054,16 +3119,16 @@ class MainWindow(QMainWindow):
 
     @Slot(str, bool)
     def _show_playback_status(self, message: str, active: bool) -> None:
-        self.library_page.stop_playback_button.setEnabled(active)
-        stop_look_alikes = getattr(
-            self.look_alikes_controller, "stop_duplicate_playback_button", None
-        )
-        if stop_look_alikes is not None:
-            stop_look_alikes.setEnabled(active)
-        if getattr(self, "_playback_surface", "library") == "trim":
-            self.tools_workspace.show_trim_playback(message, active)
-        elif getattr(self, "_playback_surface", "library") == "duplicates":
-            self.look_alikes_controller.set_duplicate_operation_status(message)
+        self.library_workspace.set_playing(active)
+        self.look_alikes_controller.show_playback(message, active)
+        surface = getattr(self, "_playback_surface", "library")
+        if self.lazy_pages.is_built(Workspace.TOOLS):
+            # 0.9.10: Trim neither shows nor stops a song that was started in another place.
+            shown = (message, active) if surface == "trim" else ("", False)
+            self.tools_workspace.show_trim_playback(*shown)
+        if surface == "trim":
+            return
+        if surface == "duplicates":
             if self.lazy_pages.is_built(Workspace.DUPLICATES):
                 self.duplicates_workspace.set_playback(message, active)
         else:
@@ -3071,16 +3136,7 @@ class MainWindow(QMainWindow):
 
     # The windows and actions each tool of Tools opens (ui/tool_catalog.TOOL_GROUPS).
     _SELECTION_TOOLS: Final = {
-        "integrity": "Select up to 256 tracks in Library, then open Integrity audit again.",
         "loudness_tags": "Select up to 256 tracks in Library, then open Loudness tags again.",
-        "final_frames": "Select up to 256 tracks in Library, then open Repair final frames again.",
-        "duration_header": (
-            "Select MP3 files in Library, then open Repair MP3 duration headers again."
-        ),
-        "flac_rebuild": "Select FLAC files in Library, then open Repair FLAC files again.",
-        "mp4_container": (
-            "Select M4A or MP4 files in Library, then open Repair MP4 containers again."
-        ),
     }
 
     def _build_analytics_page(self) -> QWidget:
@@ -3473,3 +3529,13 @@ class MainWindow(QMainWindow):
 
 def _chromaprint_adapter(executable: str) -> FingerprintAdapter:
     return ChromaprintAdapter(executable=executable)
+
+
+def _close_pools() -> None:
+    """Join the last processes before returning from close, without blocking Qt."""
+    from sys import modules
+
+    shutdown_worker_pool(wait_seconds=1.0)
+    genre_reads = modules.get("beatneat.application.genre_history.reads")
+    if genre_reads is not None:
+        genre_reads.close_worker(wait_seconds=1.0)

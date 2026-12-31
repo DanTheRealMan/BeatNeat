@@ -16,7 +16,7 @@ from beatneat.ui.jriver_playlists_tool import JRiverPlaylistsTool, _Place, _Plan
 from beatneat.ui.kodi_album_cover_tool import KodiAlbumCoverTool, _Cover
 from beatneat.ui.kodi_library_tool import KodiCachedPicturesTool, _CachedFile, _CachedScope
 from beatneat.ui.kodi_playlist_tool import KodiPlaylistTool, _Playlist
-from beatneat.ui.media_servers_tool import MediaServersTool
+from beatneat.ui.media_servers_tool import MediaServersTool, _RefreshPlan
 from beatneat.ui.plex_artists_tool import PlexArtistsTool, merge_preview
 from beatneat.ui.plex_nfo_dialog import PlexNfoDialog
 from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
@@ -49,6 +49,7 @@ def test_sync_form_keeps_scope_and_saved_column_keys(qtbot: QtBot, tmp_path: Pat
         owns_tool_job=lambda _: False,
         clear_tool_preview=lambda _: None,
         setup_reason=lambda: "",
+        connection_problem=lambda: "",
         sync_job=SimpleNamespace(
             can_pause=lambda: True, can_cancel=lambda: True, can_continue=lambda: False
         ),
@@ -162,6 +163,8 @@ def _server_previews(tmp_path: Path) -> tuple[PreviewOutcome, ...]:
                 {
                     "title": name,
                     "group_id": "entry",
+                    "artist": {"title": "Example Artist"},
+                    "expected_track_count": 7,
                     "duplicates": [{"rating_key": "10"}],
                     "primary": {"rating_key": "9"},
                 }
@@ -260,7 +263,19 @@ def test_preview_language_preserves_targets_authority_and_evidence(
     for before, translated in zip(originals, drafts, strict=True):
         assert translated.context == before.context
         assert translated.count == before.count == 1
-        assert translated.lines == before.lines
+        if isinstance(before.context, dict) and "group_ids" in before.context:
+            assert before.context["group_ids"] == ["entry"]
+            assert before.spec is not None and translated.spec is not None
+            for outcome, locale in ((before, "en"), (translated, language)):
+                with using_catalog(load_catalog(locale)):
+                    title = "Example Artist — Artist & {label}"
+                    albums = words.TOOL_PLEXPLAN_ALBUMS(n=2)
+                    kept = "Artist & {label} · " + words.ALBUM_DUPLICATES_NO_YEAR()
+                    tracks = words.TOOL_PLEXPLAN_TRACKS(n=7)
+                    assert outcome.lines == (f"{title} · {albums} → {kept} · {tracks}",)
+                    assert outcome.spec.rows[0].tooltip == "9"
+        else:
+            assert translated.lines == before.lines
         assert translated.message != before.message
         if before.spec is None:
             assert translated.spec is None
@@ -273,6 +288,13 @@ def test_preview_language_preserves_targets_authority_and_evidence(
         assert spec.summary != before.spec.summary
         assert spec.steps != before.spec.steps
         assert len(spec.rows) == len(before.spec.rows)
+        if isinstance(before.context, _RefreshPlan):
+            assert not spec.rows
+            assert before.spec.steps == before.lines
+            assert len(spec.steps) == len(before.context.targets)
+            for (name, _, _), step in zip(before.context.targets, spec.steps, strict=True):
+                assert step.startswith(f"{name} · ")
+            continue
         assert spec.rows[0].field != before.spec.rows[0].field
     assert waits or "Artist & {label}" in {draft.spec.scope for draft in drafts if draft.spec}
 
@@ -456,10 +478,11 @@ def test_secondary_action_progress_names_the_library_being_updated(
             WriteConfirmationSpec("Check", "", (), (), kind="change"), 1, "", "example"
         )
         monkeypatch.setattr(
-            page, "_start", lambda phase, text, _work: started.append((phase, text))
+            page, "_start", lambda phase, text, _work, *, unit: started.append((phase, text, unit))
         )
         page._write_action("verify", plan)
         assert len(started) == 1 and started[0][0] == "action_apply"
+        assert started[0][2] == ""
         assert action.text()
         if language != "pseudo":
             assert "Plex" in started[0][1]

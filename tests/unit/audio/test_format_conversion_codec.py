@@ -440,7 +440,7 @@ def test_conversion_codec_proves_the_written_stage(
 
     if target.lossless:
         assert proof.method == "identical_transformed_pcm"
-        assert proof.output_frames == proof.source_frames == 44_100 * 12
+        assert (proof.source_frames, proof.output_frames) == (48_000 * 12, 44_100 * 12)
     else:
         assert proof.method == "duration_and_fingerprint"
         assert proof.fingerprint_bit_error_rate is not None

@@ -63,9 +63,12 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from beatneat.application.jriver_follow_up import FollowUpRefused, separator_for
 from beatneat.application.jriver_library import (
     certificate_document,
+    discovery_samples,
     inventory_folders,
     is_loopback_address,
     suggest_for_roots,
@@ -83,6 +86,7 @@ from beatneat.application.kodi_follow_up import (
     song_history,
     why_not_read,
 )
+from beatneat.application.kodi_playlist_repair import moved_songs
 from beatneat.application.kodi_playlists import playlist_folder_check
 from beatneat.application.media_server_settings import (
     NetworkPathMapping,
@@ -167,6 +171,20 @@ class _CleanLook:
     # The folders without a song on disk: with ``_FEW_LEFT`` songs or more, and with fewer.
     gone: list[_GoneFolder] = field(default_factory=list)
     small: list[_GoneFolder] = field(default_factory=list)
+    renamed: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _song_key(name: str) -> tuple[str, str]:
+    """Ignore punctuation and spaces in the basename only. Never change the format."""
+    stem, extension = os.path.splitext(name.casefold())
+    return "".join(c for c in stem if c.isalnum()), extension
+
+
+def _scan_first(renamed: int, gone: int) -> str:
+    return (
+        f"Possible renames: {renamed:,}. Files missing at their old paths without a match: "
+        f"{gone:,}. Let Kodi scan first, then check again to protect ratings and plays."
+    )
 
 
 @dataclass(slots=True)
@@ -233,9 +251,8 @@ def _gone_words(
         named.append(f"{'and ' if named else ''}{few:,} {kind} with {_songs(songs)}")
     one = count + few == 1
     return (
-        f"No song of {'this folder' if one else 'these folders'} is on disk here: "
-        f"{', '.join(named)}. Either {'it was' if one else 'they were'} deleted, or a drive is "
-        "off: then connect it and preview again."
+        f"No files found at Kodi's paths in {'this folder' if one else 'these folders'}: "
+        f"{', '.join(named)}. Check for moves and disconnected drives before you continue."
     )
 
 
@@ -360,7 +377,7 @@ class KodiLibrary:
         except (FollowUpRefused, ValueError) as refusal:
             return {**result, "status": "not_configured", "message": str(refusal), "notes": notes}
         result["version"] = support.document()
-        result["suggested_mapping"] = self._discover(client)
+        result["suggested_mapping"] = self._discover(client, view)
         result["status"] = {"tested": "ok", "untested": "version_not_tested"}.get(
             support.state, "too_old"
         )
@@ -375,24 +392,36 @@ class KodiLibrary:
         enabled = [view for view in devices if view.connection.enabled]
         return (enabled or devices)[0]
 
-    def _discover(self, client: KodiClient) -> dict[str, Any] | None:
+    def _still_on(self, view: KodiSettings) -> bool:
+        """0.9.10: whether Settings still name this device at this address, and nobody switched
+        it off since the Test began (one that isn't on yet can be tested)."""
+
+        try:
+            devices = self._follow_up.devices()
+        except (SQLAlchemyError, OSError, ValueError):
+            return False
+        return any(
+            now.name == view.name
+            and now.connection.url == view.connection.url
+            and (now.connection.enabled or not view.connection.enabled)
+            for now in devices
+        )
+
+    def _discover(self, client: KodiClient, view: KodiSettings) -> dict[str, Any] | None:
         from sqlalchemy import text
 
         pairs: list[tuple[str, str]] = []
         with self._factory() as session:
-            rows = session.execute(
-                text(
-                    "SELECT path FROM inventory_records WHERE status != 'unavailable' "
-                    "ORDER BY id LIMIT 200"
-                )
-            ).all()
+            paths = discovery_samples(session)
             roots = [str(row[0]) for row in session.execute(text("SELECT path FROM scan_roots"))]
         seen: set[str] = set()
-        for (path,) in rows:
-            name = _name_of(str(path))
+        for path in paths:
+            name = _name_of(path)
             if name.casefold() in seen:
                 continue
             seen.add(name.casefold())
+            if not self._still_on(view):
+                break
             try:
                 songs, _total = client.songs_page(
                     0, 10, {"field": "filename", "operator": "is", "value": name}
@@ -401,7 +430,7 @@ class KodiLibrary:
                 continue
             matches = [song for song in songs if _name_of(song.file).casefold() == name.casefold()]
             if len(matches) == 1:
-                pairs.append((str(path), matches[0].file))
+                pairs.append((path, matches[0].file))
             if len(pairs) >= _DISCOVERY_SAMPLES or len(seen) >= 3 * _DISCOVERY_SAMPLES:
                 break
         suggestion = suggest_for_roots(pairs, roots)
@@ -456,9 +485,15 @@ class KodiLibrary:
         missing: list[str] = []
         found: set[str] = set()
         shares = _MappedFolders(mappings)
-        for song in songs:
+        files = [local_path_for_server(song.file, mappings) for song in songs]
+        absent, unread, renamed = self._missing_files(
+            [path for path in files if path and path.casefold() not in library],
+            is_cancelled=None,
+            progress=None,
+        )
+        counts["files_not_read"] = sum(item.songs for item in unread.values())
+        for song, local in zip(songs, files, strict=True):
             counts["songs"] += 1
-            local = local_path_for_server(song.file, mappings)
             present = False
             if local is None:
                 counts["outside_mapped_folders"] += 1
@@ -467,12 +502,11 @@ class KodiLibrary:
                 found.add(local.casefold())
                 present = True
             else:
-                try:
-                    present = not self._file_gone(local)
+                present = local not in absent or local in renamed
+                if local in renamed:
+                    counts["renamed"] += 1
+                else:
                     counts["not_in_library" if present else "files_gone"] += 1
-                except (OSError, ValueError):
-                    counts["files_not_read"] += 1
-                    present = True  # nobody knows, so it doesn't count as gone
                 if not present and len(gone) < SAMPLE_LIMIT:
                     gone.append(local)
             tally.add(song.file, present=present)
@@ -530,7 +564,8 @@ class KodiLibrary:
                 "matched": counts["matched"],
                 "files_gone": counts["files_gone"],
                 "files_not_read": counts["files_not_read"],
-                "not_in_library": counts["not_in_library"],
+                "not_in_library": counts["not_in_library"] - counts["files_not_read"],
+                **({"renamed": counts["renamed"]} if renamed else {}),
                 "outside_mapped_folders": counts["outside_mapped_folders"],
                 "missing_in_kodi": counts["missing_in_kodi"],
             },
@@ -705,22 +740,33 @@ class KodiLibrary:
         shares = _MappedFolders(mappings)
         stale: list[KodiSong] = []
         files = [local_path_for_server(song.file, mappings) for song in songs]
-        missing, unread = self._missing_files(
+        missing, unread, matches = self._missing_files(
             [local for local in files if local is not None],
             is_cancelled=is_cancelled,
             progress=progress,
         )
         if unread:
             reasons.append(_unread_words(unread))
+        renamed = []
         for song, local in zip(songs, files, strict=True):
-            present = local is not None and local not in missing
+            present = local is not None and (local not in missing or local in matches)
             tally.add(song.file, present=present)
             if local is None:
                 outside += 1
                 continue
             shares.add(song.file, local, present=present)
+            if local in matches:
+                renamed.append(
+                    {
+                        **_clean_line(song, view),
+                        "action": "scan",
+                        "candidates": sorted(matches[local]),
+                    }
+                )
             if not present:
                 stale.append(song)
+        if renamed:
+            reasons.insert(0, _scan_first(len(renamed), len(stale)))
         rows = tally.rows(mappings, self._follow_up.folder_exists)
         reasons.extend(_missing_reason(view, row) for row in rows if row["missing"])
         reasons.extend(shares.reasons(view, rows))
@@ -739,7 +785,7 @@ class KodiLibrary:
                 f"{view.label} lists {outside:,} songs outside your mapped folders, so the "
                 "preview can't say whether Clean would remove them. Map their folders first."
             )
-        return _CleanLook(reasons, stale, max(total, len(songs)), *shares.gone())
+        return _CleanLook(reasons, stale, max(total, len(songs)), *shares.gone(), renamed)
 
     def _missing_files(
         self,
@@ -747,7 +793,7 @@ class KodiLibrary:
         *,
         is_cancelled: Callable[[], bool] | None,
         progress: Progress | None,
-    ) -> tuple[set[str], dict[str, _Unread]]:
+    ) -> tuple[set[str], dict[str, _Unread], dict[str, set[str]]]:
         """The files that are not on disk. 0.9.9: each folder is listed once, several at a time.
         A folder that isn't there has none of its files; a name that isn't in its folder's list
         (another case or accent, perhaps) is asked about by itself. Second: the folders with files
@@ -766,19 +812,34 @@ class KodiLibrary:
 
         look = self._follow_up.folder_names
 
-        def absent(item: tuple[str, list[str]]) -> tuple[bool, list[str]] | Exception:
+        def absent(
+            item: tuple[str, list[str]],
+        ) -> tuple[bool, list[str], dict[str, set[str]]] | Exception:
             """Whether the folder is there, and which of its files its list doesn't name."""
 
             folder, inside = item
             if look is None:
-                return True, inside
+                return True, inside, {}
             try:
                 names = look(folder)
             except (OSError, ValueError) as error:
                 return error
             if names is None:
-                return False, inside
-            return True, [file for file in inside if os.path.basename(file) not in names]
+                return False, inside, {}
+            away = [file for file in inside if os.path.basename(file) not in names]
+            by_key: dict[tuple[str, str], set[str]] = {}
+            if away:
+                for name in names:
+                    by_key.setdefault(_song_key(name), set()).add(os.path.join(folder, name))
+            return (
+                True,
+                away,
+                {
+                    path: by_key[key]
+                    for path in away
+                    if (key := _song_key(os.path.basename(path))) in by_key and key[0]
+                },
+            )
 
         def gone(file: str) -> bool | Exception:
             try:
@@ -791,6 +852,7 @@ class KodiLibrary:
             folders.setdefault(os.path.dirname(file), []).append(file)
         waiting = list(folders.items())
         missing: set[str] = set()
+        similar: dict[str, set[str]] = {}
         unsure: list[str] = []
         done = 0
         with ThreadPoolExecutor(_FOLDERS_AT_ONCE, thread_name_prefix="kodi-clean") as pool:
@@ -802,7 +864,8 @@ class KodiLibrary:
                         not_read(folder, answer, len(inside))
                         done += len(inside)
                         continue
-                    there, away = answer
+                    there, away, folder_matches = answer
+                    similar.update(folder_matches)
                     if there:
                         unsure.extend(away)
                         done += len(inside) - len(away)
@@ -817,7 +880,17 @@ class KodiLibrary:
                         not_read(os.path.dirname(file), away_now, 1)
                     elif away_now:
                         missing.add(file)
-        return missing, unread
+        matches: dict[str, set[str]] = {}
+        if missing:
+            with self._factory() as session:
+                matches = moved_songs(session, missing)
+            for path in missing.intersection(similar):
+                candidates = similar[path]
+                if self._follow_up.file_exists is os.path.exists:
+                    candidates = {name for name in candidates if os.path.isfile(name)}
+                if candidates:
+                    matches.setdefault(path, set()).update(candidates)
+        return missing, unread, matches
 
     def _file_gone(self, file: str) -> bool:
         """Whether a file is clearly gone; an answer that doesn't tell is raised."""
@@ -870,6 +943,9 @@ class KodiLibrary:
                 "message": "Clean is refused: " + " ".join(look.reasons),
                 # 0.9.9: the songs that nobody can judge now (0 when they weren't read).
                 "listed": look.listed,
+                "renamed": look.renamed if every_song else look.renamed[:CLEAN_PREVIEW_LINES],
+                "renamed_count": len(look.renamed),
+                "gone_count": len(look.stale),
             }
         stale = look.stale
         gone = [item.document() for item in look.gone]
@@ -1959,7 +2035,9 @@ def _check_messages(
             f"{view.possessive} library didn't answer for {len(unanswered):,} of its music "
             "sources without songs (its own musicdb://sources/ address)."
         )
-    if counts.get("files_gone"):
+    if counts.get("renamed"):
+        warnings.append(_scan_first(counts["renamed"], counts["files_gone"]))
+    elif counts.get("files_gone"):
         warnings.append(
             f"{label} lists {counts['files_gone']:,} songs whose files are gone. Clean the "
             "library from Tools when every folder is reachable."

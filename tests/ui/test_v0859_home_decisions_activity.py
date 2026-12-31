@@ -149,10 +149,9 @@ def test_stage_states_when_nothing_is_approved_or_left_to_review(qtbot: Any) -> 
     assert panel.review_button.isHidden()
     assert not panel.apply_button.isHidden()
 
-    # More approved than one Apply takes: the button names one batch.
     home.set_pipeline_counts(_counts(0, 400))
-    assert panel.apply_button.text() == "Apply 256…"
-    assert "256 at a time" in panel.approved_stage.caption.text()
+    assert panel.apply_button.text() == "Apply 400…"
+    assert "256 at a time" not in panel.approved_stage.caption.text()
 
 
 def test_apply_says_why_it_cannot_write_now(qtbot: Any) -> None:
@@ -427,7 +426,7 @@ def test_each_kind_has_its_stripe_icon_and_chip() -> None:
     assert row_detail(batch).startswith("One reviewed batch · ")
     assert row_detail(batch).endswith(" · by you")
     assert row_detail(renamed).endswith("names only; tags unchanged")
-    assert row_detail(recycled).endswith("removed to recoverable storage")
+    assert row_detail(recycled).endswith("moved to the Recycle Bin or the recovery folder")
     assert "ratings and plays carried" not in recycled.detail
     assert " to " in row_detail(recycled)
     assert row_detail(plex).startswith("Low Tide Radio and 2 more albums refreshed · ")

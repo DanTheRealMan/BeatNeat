@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QWidget,
 )
+from tests.duplicate_group_fixtures import Copy, audited
 from tests.ui.lazy_pages import build_page
 from tests.ui.test_v08xl_duplicates_refresh import FakeService, _member, _settle
 
@@ -38,6 +39,7 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.action_icons import ICON_KEY_PROPERTY, ICON_SIZE_PROPERTY
 from beatneat.ui.appearance import apply_appearance
 from beatneat.ui.documentation_rendering import theme_tokens
+from beatneat.ui.duplicate_why import why_view
 from beatneat.ui.duplicates_controller import PLANNING_NOTE
 from beatneat.ui.duplicates_workspace import (
     GROUP_ARTIST_SEPARATOR,
@@ -214,7 +216,8 @@ def test_each_pane_scrolls_inside_itself_when_its_details_are_longer(
     _assert_panes_fill(workspace)
     card = comparison.cards[0]
     card.values["Tags"].setText("Long list of facts. " * 100)
-    comparison.why_label.setText("Long explanation of the suggested copy. " * 100)
+    comparison.why.lead.set_words("Long explanation of the suggested copy. " * 100)
+    comparison.why.lead.show()
     for pane in (card.body, comparison.reasons_scroll):
         assert pane.maximumHeight() > 10_000
         _settle(qtbot, lambda pane=pane: pane.verticalScrollBar().maximum() > 0)
@@ -256,22 +259,25 @@ def test_the_buttons_above_the_groups_share_one_row_under_the_title_row(
             assert patterns.remove in shown and patterns.pilot in offered
         # Every control is on the row or in its More, and the row is one control high.
         assert set(shown) | set(bar.overflowed) == set(offered)
-        assert bar.more_button.isVisible() == bool(bar.overflowed)
+        assert not bar.more_button.isVisible() and workspace.more_button.isVisible()
+        workspace.more_menu.aboutToShow.emit()
+        names = {action.objectName() for action in workspace.more_menu.actions()}
+        assert "duplicatesLookAlikesAction" in names
+        for control in bar.overflowed:
+            if isinstance(control, QLabel) and not control.text():
+                continue
+            suffix = "MenuNote" if isinstance(control, QLabel) else "MenuAction"
+            assert control.objectName() + suffix in names
         centres = {
-            control.mapTo(workspace, QPoint(0, control.height() // 2)).y()
-            for control in [*shown, *([bar.more_button] if bar.overflowed else [])]
+            control.mapTo(workspace, QPoint(0, control.height() // 2)).y() for control in shown
         }
         assert max(centres) - min(centres) <= 2, centres
         assert bar.height() < 2 * min(control.height() for control in shown)
-    # The row's overflow is "More actions", told apart from the title row's More (the duplicate
-    # tools) by its words and accessible name, and drawn in that button's icon style.
-    overflow, title_more = bar.more_button, workspace.more_button
-    assert overflow.text() == overflow.accessibleName() == "More actions"
+    title_more = workspace.more_button
     assert title_more.text() == "More" and title_more.accessibleName() == "More duplicate tools"
-    assert overflow.property(ICON_KEY_PROPERTY) == title_more.property(ICON_KEY_PROPERTY)
-    assert overflow.property(ICON_KEY_PROPERTY) is not None
-    assert overflow.property(ICON_SIZE_PROPERTY) == title_more.property(ICON_SIZE_PROPERTY)
-    assert not overflow.icon().isNull() and overflow.iconSize() == title_more.iconSize()
+    assert title_more.property(ICON_KEY_PROPERTY) is not None
+    assert title_more.property(ICON_SIZE_PROPERTY) is not None
+    assert not title_more.icon().isNull()
     # The toolbar sits one gap under the title row (All waiting has no rule line above it).
     patterns.rail.setCurrentRow(0)
     _settle(qtbot, lambda: not window.duplicates_controller.busy())
@@ -484,23 +490,18 @@ def test_a_narrow_groups_list_shortens_the_artist_first(qapp: QApplication) -> N
     assert shown_artist == "" and shown_title.endswith("…")
 
 
-def test_the_ranking_ladder_wraps_and_scrolls_with_why_without_a_height_cap(
-    window: MainWindow, qtbot: Any
-) -> None:
+def test_every_step_scrolls_with_why_without_a_height_cap(window: MainWindow, qtbot: Any) -> None:
     comparison = window.duplicates_workspace.comparison
-    ladder = comparison.ranking
-    paths = ("C:/Music/a/01 - Song.mp3", "C:/Music/b/01 - Song.mp3")
-    steps = [
-        {"label": f"Step {index}", "state": "tie", "values": ("x", "y")} for index in range(28)
-    ]
-    steps[3]["state"] = "decides"
-    ladder.set_ranking(("Keep the best copy",), [{"paths": paths, "steps": steps}])
+    copies = [Copy(f"Neon Atlas/Afterglow/{n:02d} - Afterglow.mp3", kbps=64 * n) for n in (5, 3, 1)]
+    comparison.why.show_view(why_view(audited(copies)))
+    comparison.why.set_steps_open(True)
     _relaid(qtbot)
-    labels = [label for label in ladder.findChildren(QLabel) if label.isVisible()]
-    assert any(label.text() == "Decides" for label in labels)
-    assert any(label.text() == "Step 0" for label in labels)
-    assert any(label.text() == "Step 27" for label in labels)
-    assert ladder.maximumHeight() > 10_000
+    (table,) = [table for table in comparison.why.steps_tables if table.isVisible()]
+    steps = table.accessibleDescription()
+    assert "Decides" in steps and "Copy protection" in steps and "Shorter path" in steps
+    # The table shows all of its steps; the pane scrolls, never the table.
+    assert table.maximumHeight() > 10_000
+    assert not table.verticalScrollBar().isVisible() and table.verticalScrollBar().maximum() == 0
     assert comparison.reasons_scroll.verticalScrollBar().maximum() > 0
 
 

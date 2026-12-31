@@ -14,7 +14,7 @@
 | Re-audit | `library.duplicates.reaudit.preview` / `.execute` re-judge past removals with today's model |
 | Albums audit | `library.duplicates.albums.audit` reports the whole albums past removals broke |
 | Audio quality | `library.audio_quality.analyze` and `.missing` profile files from headers and ffmpeg-decoded measurements |
-| Legacy groups | `duplicates.groups.list`, `duplicates.verify` (SHA-256 of one group of at most 256 files, or of 2-256 named files), `duplicates.recycle.*` and `duplicates.auto_deduplicate.*` (at most 100 groups and 256 moves); in the desktop under Duplicates › More › Fingerprint look-alikes |
+| Legacy groups | `duplicates.groups.list`, `duplicates.verify` (SHA-256 of one group, or of two or more named files), `duplicates.recycle.*` and `duplicates.auto_deduplicate.*` (at most 100 groups and 256 moves); in the desktop under Duplicates › More › Fingerprint look-alikes |
 | Desktop | Duplicates lists patterns and counts from the last full comparison. Its paged table opens the chosen group's copies side by side, with Keep a different copy, Check the bytes match, Remove N copies… through one confirmation, Undo by run |
 
 <details>
@@ -43,7 +43,12 @@
 - **Format classes** (`duplicate_copies_keep_per_format_class` = `per_format_class`; `single_best`).
   The best lossless and the best lossy copy are kept; each other copy's `successor` is its class's
   kept copy; for whole albums the best album of each class is kept whole. WMA Lossless is lossless.
-- **Basic order** (`duplicate_copies_quality_model` = `basic`). Lossless, effective bit rate,
+- **Playback damage** comes before format and preferences in both models. An intact
+  decode outranks damaged sound. A fault repairable without touching the sound is no
+  damage: `duplicate_copies_repairable_defects` decides about it. A damaged copy
+  beside an unmeasured alternative waits for analysis. Whole albums retain the
+  existing margin for a single affected track.
+- **Basic order** (`duplicate_copies_quality_model` = `basic`). On a tie, lossless, effective bit rate,
   integrity verdict (a never-audited kept copy is audited in memory),
   `duplicate_copies_location_priority` (machine-local; the most specific listed folder), folder fit,
   tags written through Review or verified, standard name (the `naming_template` rendering of the
@@ -62,7 +67,7 @@
   remaster wins a measured tie before the location (`duplicate_copies_quality_remaster` =
   `after_measured`).
 - **Audio-quality profiles** (`audio_quality_profiles`). Header facts and ffmpeg-decoded
-  measurements are cached by path, size and mtime. `library.audio_quality.analyze` handles 1-256
+  measurements are cached by path, size and mtime. `library.audio_quality.analyze` checks all selected
   files and is cache-only, so it runs beside media writes (a file replaced while read is not
   stored); `library.audio_quality.missing` is one resumable run in the research lane. Analysis
   settings: `duplicate_copies_analysis_enabled` (on), `duplicate_copies_analysis_seconds` 0 (whole
@@ -190,14 +195,20 @@
   (folder-art quarantines go through `library.folder_art.restore`); a failed restore records a
   FAILED event. A Recycle Bin removal (local library) is restored from the Recycle Bin. Plex's own
   "empty trash" setting decides when removed items disappear from Plex.
-- **Legacy group tools.** Read-only fingerprint groups with expandable per-file technical evidence,
-  current identified title, artist, album, confidence, provider and candidate state, explainable
-  100-point keep assistance with explicit ties, playback and a Windows-player handoff. Auto
-  Deduplicate keeps the unique highest-scored member (or a randomly chosen tied best member) of
-  explicitly selected complete groups, previews the whole plan and moves every other file to
-  recoverable storage after confirmation; **Auto-deduplicate all** previews all current groups
-  within its bounds. Removal and restore requests show foreground outcomes and persist
-  Started/Completed/Failed/Cancelled/Blocked activity.
+- **Fingerprint look-alikes.** The copies that share a fingerprint and a length stand side by side
+  with their technical facts, integrity result and identification. They can be played and switched
+  at the same place, and decided with keys. Nothing is marked for removal by itself and one copy
+  always stays.
+  - The suggestion follows the duplicate ranking in Settings. A damaged copy is never suggested. A
+    lossless copy beside a lossy one with the same fingerprint gets no suggestion and is never
+    "Sure".
+  - A removal is the removal of the Duplicates workspace with the person's own choice of copies
+    (`chosen`, desktop only). It reads the marked groups again, leaves out what changed, names every
+    copy in one question with what would be lost, and passes on playlist lines, ratings and plays.
+  - Undo on the page and in Activity is one operation. It restores what can be restored, names each
+    copy that did not come back, and gives the records their fingerprint and identification back.
+  - "No identical fingerprints" is said only when every track was compared, together with what such
+    a check can't find. What was not compared is counted and named.
 
 </details>
 

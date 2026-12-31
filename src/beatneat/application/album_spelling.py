@@ -31,10 +31,15 @@ decided album artists):
   same release group (the release-group copies) or the same MusicBrainz artist (``same_artist``);
   ``album_title`` is 0.7.91-0.7.96 (the album title and a related name);
 * ``owner_spelling`` (``album_artist_convergence_spelling`` = ``owner_order``, the default)
-  takes the act's spelling from the preferred spelling order (:func:`owner_order_spelling`: the
-  preferred spelling, a user override, the release's billing, the recorded Plex name) and
-  converges nothing without one of them; without it the majority decides (``library_majority``,
-  0.7.91-0.7.96). The result names its ``rule``.
+  takes the act's spelling from the owner's order (:func:`owner_order_spelling`: your own pick,
+  the preferred spelling, the name in your alphabet, the release's billing, the recorded Plex
+  name) and converges nothing without one of them; without it the majority decides
+  (``library_majority``, 0.7.91-0.7.96), after your own pick for that artist (0.9.10). The
+  result names its ``rule``.
+
+0.9.10: your own pick of an artist's spelling (Artist names) comes before the band's preferred
+spelling. The first three steps are ``domain/artist_names.chosen_spelling``, which Artist names,
+approvals and the check of approved values ask too.
 """
 
 from __future__ import annotations
@@ -43,7 +48,7 @@ import json
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator, MutableMapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -56,17 +61,34 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.single_flight import SingleFlightCache, SpellingSource
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
+from beatneat.db.inventory_scope import library_sql
 from beatneat.domain.album_title import album_title_key
-from beatneat.domain.artist_names import artist_spelling_key, clean_spelling, has_lookalikes
+from beatneat.domain.artist_names import (
+    NO_PREFERRED_SPELLINGS,
+    OwnPicks,
+    PreferredSpellings,
+    SpellingStep,
+    artist_spelling_key,
+    chosen_spelling,
+    clean_spelling,
+    has_lookalikes,
+)
 from beatneat.domain.spelling_splits import is_billing_form
 
 # 0.7.97 part A: the rules that may choose a converged album artist.
 RULE_LIBRARY_MAJORITY: Final = "library_majority"
 # 0.8.36: a step names its governing setting in parentheses, never a rule code.
 RULE_PREFERRED: Final = "preferred_spelling (artist_name_preferred_spellings)"
+RULE_ALPHABET: Final = "alphabet (artist_names_alphabet)"
 RULE_OVERRIDE: Final = "user_override"
 RULE_AUTHORITY: Final = "name_authority (artist_name_canonical_source)"
 RULE_BILLING: Final = "release_billing (artist_name_release_billing)"
+# The rule each step of ``chosen_spelling`` is named by.
+STEP_RULES: Final[Mapping[SpellingStep, str]] = {
+    "own_pick": RULE_OVERRIDE,
+    "preferred": RULE_PREFERRED,
+    "alphabet": RULE_ALPHABET,
+}
 type SameArtist = Callable[[str, str], bool]
 type OwnerSpelling = Callable[[str, Sequence[str]], tuple[str, str] | None]
 
@@ -121,12 +143,14 @@ class LibraryAlbumSpellings:
     @classmethod
     def read_session(cls, session: Session) -> LibraryAlbumSpellings:
         spellings = cls()
+        library, values = library_sql(session, intake=True)
         rows = session.execute(
             text(
-                "SELECT album, album_artist, COUNT(*) FROM inventory_records "
-                "WHERE status NOT IN ('unavailable', 'error') AND album IS NOT NULL "
+                "SELECT album, album_artist, COUNT(*) FROM inventory_records "  # nosec B608
+                f"WHERE status <> 'error' AND album IS NOT NULL AND {library} "
                 "GROUP BY album, album_artist"
-            )
+            ),
+            values,
         )
         for album, album_artist, count in rows:
             spellings.add(album, album_artist, int(count))
@@ -204,22 +228,22 @@ def owner_order_spelling(
     value: str,
     spellings: Sequence[str],
     *,
-    preferred: Callable[[str], str | None] | None = None,
-    override: Callable[[str], str | None] | None = None,
+    preferred: PreferredSpellings = NO_PREFERRED_SPELLINGS,
+    override: OwnPicks | None = None,
     authority: Callable[[str], str | None] | None = None,
     release_credit: str | None = None,
     keep_billing: bool = False,
 ) -> tuple[str, str] | None:
-    """0.7.97 part A: the spelling of one act the preferred spelling order gives among
+    """0.7.97 part A: the spelling of one act the owner's order gives among
     ``value`` (the written album artist) and ``spellings`` (the act's other spellings on the
     album's copies), with its rule; None when no rule names one (the value then stays). The
     order is the rule-conflict detector's ``artist_spelling`` precedence:
 
-    1. the band's preferred spelling (ruling af, ``artist_name_preferred_spellings``);
-    2. a spelling the user recorded (``override``: the name authority's user overrides);
-    3. the release's own billing (ruling cg) when it is one of the spellings or bills the act
+    1. your own pick, the band's preferred spelling, the name in your alphabet
+       (``domain/artist_names.chosen_spelling``; ``override`` gives your picks);
+    2. the release's own billing (ruling cg) when it is one of the spellings or bills the act
        by a shorter name ("Hammer" on Too Legit to Quit);
-    4. the recorded authority (``authority``: the Plex artist's name, 0.7.46).
+    3. the recorded authority (``authority``: the Plex artist's name, 0.7.46).
 
     The Library's majority is no rule of the order (``library_majority`` is the 0.7.96 choice);
     a joint album's credit (ruling cj) and the plain name (ruling bn) are applied by the caller.
@@ -231,22 +255,11 @@ def owner_order_spelling(
         if clean and clean not in names:
             names.append(clean)
 
-    def recorded(lookup: Callable[[str], str | None] | None) -> str | None:
-        for name in names if lookup is not None else ():
-            key = artist_spelling_key(name)
-            found = lookup(key) if lookup is not None and key else None
-            if found and artist_spelling_key(found) == key:
-                return found
-        return None
-
-    if preferred is not None:
-        for name in names:
-            found = preferred(name)
-            if found:
-                return found, RULE_PREFERRED
-    user = recorded(override)
-    if user is not None:
-        return user, RULE_OVERRIDE
+    # 0.9.10: spellings of one act share their key, so each key is asked once.
+    keys = tuple(dict.fromkeys(key for name in names if (key := artist_spelling_key(name))))
+    chosen = chosen_spelling(keys, picks=override, preferred=preferred)
+    if chosen is not None:
+        return chosen.name, STEP_RULES[chosen.step]
     credit = clean_spelling(release_credit)
     if (
         keep_billing
@@ -257,9 +270,11 @@ def owner_order_spelling(
         )
     ):
         return credit, RULE_BILLING
-    plex = recorded(authority)
-    if plex is not None:
-        return plex, RULE_AUTHORITY
+    if authority is not None:
+        for key in keys:
+            plex = authority(key)
+            if plex and artist_spelling_key(plex) == key:
+                return plex, RULE_AUTHORITY
     return None
 
 
@@ -314,33 +329,43 @@ def musicbrainz_same_artist(session_factory: sessionmaker[Session]) -> SameArtis
 def owner_spelling_order(
     session_factory: sessionmaker[Session],
     *,
-    preferred: Callable[[str], str | None] | None,
+    preferred: PreferredSpellings,
     release_credit: str | None,
     keep_billing: bool,
 ) -> OwnerSpelling:
     """0.7.97 part A: :func:`owner_order_spelling` over the artist-name authority
     (its user overrides, then its recorded spellings: the Plex name) for one write."""
 
-    from beatneat.db.artist_name_repository import ArtistNameAuthorityStore
+    from beatneat.db.artist_name_repository import ArtistNameAuthorityStore, AuthorityEntry
 
     store = ArtistNameAuthorityStore(session_factory)
 
-    def recorded(key: str, *, override: bool) -> str | None:
-        try:
-            entry = store.canonical_for_key(key)
-        except (SQLAlchemyError, OSError, ValueError):
-            return None
-        if entry is None or entry.is_override != override:
-            return None
-        return entry.canonical_name
-
     def choose(value: str, spellings: Sequence[str]) -> tuple[str, str] | None:
+        # 0.9.10: your pick and the Plex name are one entry, read once for one choice.
+        entries: dict[str, AuthorityEntry | None] = {}
+
+        def entry(key: str) -> AuthorityEntry | None:
+            if key not in entries:
+                try:
+                    entries[key] = store.canonical_for_key(key)
+                except (SQLAlchemyError, OSError, ValueError):
+                    entries[key] = None
+            return entries[key]
+
+        def own_pick(key: str) -> str | None:
+            found = entry(key)
+            return None if found is None else found.own_pick
+
+        def plex_name(key: str) -> str | None:
+            found = entry(key)
+            return None if found is None or found.is_override else found.canonical_name
+
         return owner_order_spelling(
             value,
             spellings,
             preferred=preferred,
-            override=lambda key: recorded(key, override=True),
-            authority=lambda key: recorded(key, override=False),
+            override=own_pick,
+            authority=plex_name,
             release_credit=release_credit,
             keep_billing=keep_billing,
         )
@@ -358,6 +383,7 @@ def library_album_spelling(
     release_credit: str | None = None,
     act_filter: Callable[[str, str], bool] | None = None,
     owner_spelling: OwnerSpelling | None = None,
+    own_pick: OwnerSpelling | None = None,
 ) -> AlbumSpelling:
     """The album title and album artist the ``peers`` (copies of the same album) agree on.
 
@@ -369,7 +395,8 @@ def library_album_spelling(
     0.7.97 part A: ``act_filter(peer, album_artist)`` keeps only the peers of the
     same act (``album_artist_convergence_scope`` = ``same_act``); ``owner_spelling`` chooses among
     the act's spellings instead of the majority (``album_artist_convergence_spelling`` =
-    ``owner_order``)."""
+    ``owner_order``). 0.9.10: ``own_pick`` gives the spelling you picked for one of them; the
+    majority is a setting for every artist, so the pick for this one comes first."""
 
     if not album or not peers:
         return AlbumSpelling(album, album_artist)
@@ -400,8 +427,11 @@ def library_album_spelling(
         if chosen is not None:
             new_artist, rule = chosen
     elif album_artist:
-        new_artist = _majority(artists) or album_artist
-        rule = RULE_LIBRARY_MAJORITY
+        picked = own_pick(album_artist, sorted(artists)) if own_pick and artists else None
+        new_artist, rule = picked or (
+            _majority(artists) or album_artist,
+            RULE_LIBRARY_MAJORITY,
+        )
     if new_album == album and new_artist == album_artist:
         return AlbumSpelling(album, album_artist)
     return AlbumSpelling(
@@ -468,6 +498,7 @@ def converged_album_spelling(
     scope: str = "album_title",
     same_artist: SameArtist | None = None,
     owner_spelling: OwnerSpelling | None = None,
+    own_pick: OwnerSpelling | None = None,
     group_spellings: ReleaseGroupSpellings | None = None,
 ) -> AlbumSpelling:
     """The spelling an approved album is written in (see the module); never raises for a
@@ -476,7 +507,8 @@ def converged_album_spelling(
 
     0.7.97 part A: ``scope`` ``same_act`` keeps, of the copies found by album title
     (not of the release group's, which the release ties), only the same act's spellings
-    (:func:`same_act` with ``same_artist``); ``owner_spelling`` replaces the majority."""
+    (:func:`same_act` with ``same_artist``); ``owner_spelling`` replaces the majority, and
+    ``own_pick`` (0.9.10) comes before it."""
 
     if not album:
         return AlbumSpelling(album, album_artist)
@@ -529,6 +561,7 @@ def converged_album_spelling(
                     keep_billing=keep_billing,
                     release_credit=release_credit,
                     owner_spelling=owner_spelling,
+                    own_pick=own_pick,
                 )
                 if found.source is not None:
                     return found
@@ -546,6 +579,7 @@ def converged_album_spelling(
             release_credit=release_credit,
             act_filter=one_act if scope == "same_act" else None,
             owner_spelling=owner_spelling,
+            own_pick=own_pick,
         )
     except (SQLAlchemyError, OSError, ValueError):
         return AlbumSpelling(album, album_artist)
@@ -607,6 +641,7 @@ def release_group_memo() -> Iterator[None]:
 
 __all__ = [
     "CACHE_SECONDS",
+    "RULE_ALPHABET",
     "RULE_AUTHORITY",
     "RULE_BILLING",
     "RULE_LIBRARY_MAJORITY",

@@ -68,6 +68,7 @@ from beatneat.providers.credentials import (
     store_keyring_secret,
 )
 from beatneat.ui import thread_lifetime
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_credentials import (
     CHANGE_CREDENTIAL,
@@ -371,7 +372,8 @@ class UpdateCheckSettingsGroup:
                 False, "The invalid reference was cleared. Save Settings to finish."
             )
             return
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self.github_reference.window(),
             "Remove GitHub token?",
             "Remove the GitHub token from the system credential store "

@@ -7,6 +7,8 @@ from codecs import BOM_UTF8
 from itertools import product
 from pathlib import Path
 
+import pytest
+
 from beatneat.installer.ai_app_files import change_servers
 
 _COMMAND = {"command": "beatneat", "args": ["automation", "mcp"]}
@@ -80,10 +82,16 @@ def test_renewing_a_toml_entry_preserves_its_neighbors(tmp_path: Path) -> None:
         assert after.startswith(prefix) and after.endswith(suffix)
 
 
-def test_renewing_and_adding_json_entries_preserves_unrelated_bytes(tmp_path: Path) -> None:
+# Three durable file replacements per case; split the 240 combinations so a slow
+# volume does not have to complete all 720 replacements in one test's time budget.
+@pytest.mark.parametrize("mark", _MARKS, ids=("plain", "bom"))
+@pytest.mark.parametrize("nl", _ENDINGS, ids=("lf", "crlf"))
+def test_renewing_and_adding_json_entries_preserves_unrelated_bytes(
+    tmp_path: Path, mark: bytes, nl: str
+) -> None:
     path = tmp_path / "settings.json"
     names = ("music", 'two "quotes"', "Ω", "a.b")
-    for mark, nl, name, gap, extra in product(_MARKS, _ENDINGS, names, ("", " ", "\n\t"), _EXTRAS):
+    for name, gap, extra in product(names, ("", " ", "\n\t"), _EXTRAS):
         label = json.dumps(name)
         start = (
             '{ "threshold":0.1234567890123456789,\n"mcp\\u0053ervers":{'

@@ -16,6 +16,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from beatneat.application.artwork_service import ArtworkImageGateway
+from beatneat.application.lookup_consent import saved_consent
 from beatneat.application.provider_runtime import (
     TransactionalProviderCache,
     _discogs_token,
@@ -24,7 +25,7 @@ from beatneat.application.provider_runtime import (
     _shared_request_coalescer,
     _utc_now,
     create_cover_art_archive_gateway,
-    deezer_rate,
+    deezer_http_client,
     musicbrainz_http_client,
     musicbrainz_web_service,
     representative_image_clients,
@@ -47,8 +48,8 @@ from beatneat.providers.http import (
     RateLimiter,
     RedirectPolicy,
     RetryPolicy,
-    UrllibTransport,
 )
+from beatneat.providers.outgoing import open_transport
 from beatneat.providers.representative_sources import (
     DeezerArtistGateway,
     DiscogsArtistImageGateway,
@@ -87,7 +88,8 @@ def build_representative_artwork_service(
 
     policy = representative_policy(settings)
     timestamp = _utc_now if now is None else now
-    local_clients = representative_image_clients()
+    consent = saved_consent(session_factory, settings)
+    local_clients = representative_image_clients(consent)
     if not settings.online_lookup_enabled:
         return RepresentativeArtworkService(
             policy=policy,
@@ -95,31 +97,39 @@ def build_representative_artwork_service(
         )
     cache = TransactionalProviderCache(session_factory)
 
-    def json_client(provider: str, name: str, rate: float) -> JsonHttpClient:
+    def json_client(service: str, name: str, rate: float) -> JsonHttpClient:
         return JsonHttpClient(
-            transport=UrllibTransport(),
-            rate_limiter=_shared_rate_limiter(provider, rate),
+            transport=open_transport(service, consent),
+            rate_limiter=_shared_rate_limiter(
+                "discogs" if service == "discogs_search" else service, rate
+            ),
             circuit_breaker=_shared_circuit_breaker(name, session_factory),
             request_coalescer=_shared_request_coalescer(name),
             retry_policy=RetryPolicy(max_attempts=1),
         )
 
-    def image_client(policy_: RedirectPolicy) -> ArtworkImageClient:
+    def image_client(service: str, policy_: RedirectPolicy) -> ArtworkImageClient:
         from beatneat.application.provider_runtime import _ARTWORK_IMAGE_MEMORY_CACHE
 
         return ArtworkImageClient(
-            transport=UrllibTransport(maximum_body_bytes=25_000_000, redirect_policy=policy_),
+            transport=open_transport(
+                service, consent, maximum_body_bytes=25_000_000, redirect_policy=policy_
+            ),
             rate_limiter=RateLimiter(requests_per_second=_IMAGE_REQUESTS_PER_SECOND),
             url_policy=policy_,
             request_timeout_seconds=10,
             memory_cache=_ARTWORK_IMAGE_MEMORY_CACHE,
         )
 
-    deezer = DeezerArtistGateway(
-        http_client=json_client("deezer", "Deezer", deezer_rate(settings)),
-        cache=cache,
-        now=timestamp,
-        cache_days=settings.cache_ttl_days,
+    deezer = (
+        DeezerArtistGateway(
+            http_client=deezer_http_client(session_factory, settings, now=timestamp),
+            cache=cache,
+            now=timestamp,
+            cache_days=settings.cache_ttl_days,
+        )
+        if settings.deezer_enabled
+        else None
     )
     musicbrainz = (
         MusicBrainzArtistGateway(
@@ -154,7 +164,7 @@ def build_representative_artwork_service(
     discogs = (
         DiscogsArtistImageGateway(
             http_client=json_client(
-                "discogs", "Discogs", min(settings.provider_requests_per_second, 1.0)
+                "discogs_search", "Discogs", min(settings.provider_requests_per_second, 1.0)
             ),
             cache=cache,
             now=timestamp,
@@ -165,9 +175,9 @@ def build_representative_artwork_service(
         else None
     )
     image_clients: dict[str, ArtworkImageGateway] = {
-        "coverartarchive": image_client(COVER_ART_ARCHIVE_IMAGE_POLICY),
-        "deezer": image_client(DEEZER_IMAGE_POLICY),
-        "discogs": image_client(DISCOGS_IMAGE_POLICY),
+        "coverartarchive": image_client("coverartarchive", COVER_ART_ARCHIVE_IMAGE_POLICY),
+        "deezer": image_client("deezer", DEEZER_IMAGE_POLICY),
+        "discogs": image_client("discogs", DISCOGS_IMAGE_POLICY),
         **local_clients,
     }
     return RepresentativeArtworkService(
@@ -198,7 +208,7 @@ def build_source_year_lookup(
     timestamp = _utc_now if now is None else now
     gateway = WikidataGateway(
         http_client=JsonHttpClient(
-            transport=UrllibTransport(),
+            transport=open_transport("wikidata", saved_consent(session_factory, settings)),
             rate_limiter=_shared_rate_limiter(
                 "wikidata", min(settings.provider_requests_per_second, 1.0)
             ),

@@ -23,11 +23,12 @@ asks with ``write_refused`` first. Tools gives the page its ``write_blocker`` wh
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtGui import QKeySequence, QResizeEvent, QShortcut, QShowEvent
+from PySide6.QtGui import QHideEvent, QKeySequence, QResizeEvent, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QFrame,
     QPushButton,
     QScrollArea,
@@ -41,6 +42,7 @@ from beatneat.ui.action_availability import ReadOnlyReason, ShownAction, ask_at_
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.focus_order import order_focus
 from beatneat.ui.tool_action_bar import ToolActionBar
+from beatneat.ui.tool_focus import ToolFocus, follow_steps
 from beatneat.ui.tool_header import OUTSIDE, TEXT_WIDTH, ToolHeader, Touch, touch_words
 from beatneat.ui.tool_read_only import ReadOnlyNotice
 from beatneat.ui.tool_run_labels import back_to
@@ -175,6 +177,17 @@ class ToolShell(QWidget):
             self.bar.apply_button,
             self.bar.undo_button,
         )
+        self.keyboard = ToolFocus(self)
+        self.outcome.changed.connect(self.keyboard.later)
+        self.run_line.changed.connect(self.keyboard.later)
+        follow_steps(self.keyboard, self.summary.check_button, goal="results")
+        follow_steps(self.keyboard, self.bar.apply_button, self.bar.undo_button, goal="card")
+        follow_steps(
+            self.keyboard,
+            self.run_line.pause_button,
+            self.run_line.continue_button,
+            self.run_line.cancel_button,
+        )
         self.set_origin(None)
         self.set_tool(
             title, description=description, touches=touches, server=server, actions=actions
@@ -225,7 +238,12 @@ class ToolShell(QWidget):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._reorder.start()
+        self.keyboard.watch(True)
         self.shown.emit()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        self.keyboard.watch(False)
 
     def focusNextPrevChild(self, forward: bool) -> bool:
         """Tab goes down the page as it is read (header, scope, Check, filters, results, the pane,
@@ -243,7 +261,41 @@ class ToolShell(QWidget):
     def writing(self) -> bool:
         return self._writing is not None and self._writing()
 
+    # Where the focus goes ---------------------------------------------------------------------
+
+    def focus_later(self) -> None:
+        """The page was brought up to date: once it stands still, the focus goes to what the person
+        waits for, or back to a control that can be used again (``tool_focus``)."""
+
+        self.keyboard.later()
+
+    def step_runs(self) -> bool:
+        """Whether a step runs, or waits for Continue."""
+
+        return not self.run_line.isHidden() or (self._running is not None and self._running())
+
+    def reading_results(self) -> bool:
+        """Whether the list is still read after a step. A page that says so calls ``focus_later``
+        once the list is there."""
+
+        return False
+
+    def results_view(self) -> QWidget | None:
+        """The list the person waits for after a check. None while it holds nothing."""
+
+        body = self.body
+        if body is None:
+            return None
+        views = body.findChildren(QAbstractItemView)
+        if isinstance(body, QAbstractItemView):
+            views = [body]
+        return next((view for view in views if _holds_rows(view)), None)
+
     # Writing --------------------------------------------------------------------------------
+
+    def undone_elsewhere(self, operations: Collection[str]) -> None:
+        """0.9.10: Activity took these changes back. A page that offers their Undo itself, and does
+        not read the journal when it is shown again, no longer offers it."""
 
     def refresh_write_access(self) -> None:
         """Show or hide the notice that this window only reads. It asks nothing."""
@@ -277,6 +329,7 @@ class ToolShell(QWidget):
         def click() -> None:
             name = button.text().replace("&", "").rstrip("…").strip()
             if button.isEnabled() and not self.write_refused(action, click, name, targets):
+                self.keyboard.began(button, None if button is self.summary.check_button else "card")
                 run()
 
         button.clicked.connect(lambda _checked=False: click())
@@ -413,6 +466,12 @@ class ToolShell(QWidget):
         ):
             self._pane_fit.start()
         return super().eventFilter(watched, event)
+
+
+def _holds_rows(view: QAbstractItemView) -> bool:
+    model = view.model()
+    reached = bool(view.focusPolicy() & Qt.FocusPolicy.TabFocus)
+    return reached and view.isVisible() and model is not None and model.rowCount() > 0
 
 
 def _part(name: str) -> tuple[QWidget, QVBoxLayout]:

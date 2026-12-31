@@ -25,10 +25,10 @@ from beatneat.application.filename_playlist_recovery import guard_rename_paths
 from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.audio.audio_trim import AudioTrimError
 from beatneat.automation.audio_repair_operations import (
-    MAX_PATHS,
     AudioRepairOperations,
     StageError,
 )
+from beatneat.automation.leveling_review import GONE
 from beatneat.automation.recovery_transaction import words
 from beatneat.db.plex_repair_journal import JournalEntry, validate_hex_id
 from beatneat.db.repositories import InventoryRepository
@@ -39,7 +39,6 @@ from beatneat.domain.pipeline import ReviewState
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
-_OPERATION = "audio.trim"
 _MISSING: Final = {
     "no_backup_directory": "Choose a backup folder in Settings first.",
     "ffmpeg_unavailable": "ffmpeg is not installed. A trim is checked by decoding both files.",
@@ -53,22 +52,55 @@ class AudioTrimOperations:
         self._service = service
         self._repairs = AudioRepairOperations(service)
 
-    def preview(self, requests: Sequence[object]) -> dict[str, Any]:
-        """What each cut does, bound into a confirmation id; nothing is written."""
+    def preview(
+        self,
+        requests: Sequence[object],
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """What each cut does, bound into a confirmation id; nothing is written.
 
-        if not 1 <= len(requests) <= MAX_PATHS:
-            raise ValueError(f"{_OPERATION} takes 1-{MAX_PATHS} trim requests.")
+        0.9.10: every song is decoded whole, so it counts them and stops between two; a stopped
+        check has nothing to confirm."""
+
+        if not requests:
+            raise ValueError("Choose at least one song to trim.")
         planned = [
             request if isinstance(request, TrimRequest) else TrimRequest.from_document(request)
             for request in requests
         ]
-        paths = self._repairs._paths([Path(request.path) for request in planned], _OPERATION)
+        found = self._service._library_records(
+            [Path(request.path) for request in planned], maximum=None
+        )
         backup, ffmpeg = self._repairs._backup(), self._repairs._ffmpeg()
         folders = audio_trim.FolderNotes()
         done = _Finished(self._repairs)
         settings = self._service._settings()
-        items = []
-        for request, path in zip(planned, paths, strict=True):
+        items: list[dict[str, Any]] = []
+        for number, (request, (asked, record)) in enumerate(zip(planned, found, strict=True)):
+            path = asked if record is None else Path(record.path)
+            if progress is not None:
+                progress(number, len(found), path.name)
+            if is_cancelled is not None and is_cancelled():
+                return {
+                    "kind": audio_trim.KIND,
+                    "items": items,
+                    "confirmation_id": None,
+                    "removed_seconds": 0.0,
+                    "cancelled": True,
+                }
+            if record is None:  # 0.9.10: it was renamed or moved since; the others go on
+                items.append(
+                    {
+                        "path": str(path),
+                        "kind": audio_trim.KIND,
+                        "status": "refused",
+                        "reason": "not_in_library",
+                        "error": GONE,
+                    }
+                )
+                continue
             item = audio_trim.preview_item(
                 request,
                 path,
@@ -93,6 +125,8 @@ class AudioTrimOperations:
             if item["status"] == "ready" and (note := self._library_note(path)) is not None:
                 item["library_note"] = note
             items.append(item)
+        if progress is not None:
+            progress(len(found), len(found), "done")
         bound = {
             "flac_compression_level": settings.flac_compression_level,
         }

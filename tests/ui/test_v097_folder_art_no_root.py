@@ -43,6 +43,7 @@ def test_only_the_missing_root_kind_means_an_empty_library(
         def other(**_kwargs: object) -> object:
             raise ValueError("No available library root is saved; add a scan root or pass roots.")
 
+        (tmp_path / "Music").mkdir()
         monkeypatch.setattr(service, "audit_folder_art", no_root)
         with pytest.raises(ValueError, match="No library folder is saved"):
             _audit(service)

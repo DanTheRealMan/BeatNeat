@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
 from tests.temporary_inventory import temporary_inventory
@@ -104,7 +105,10 @@ def test_a_cards_table_is_built_when_first_shown_with_the_windows_row_height(
     assert card.table.verticalHeader().defaultSectionSize() == 37
 
 
-def test_settings_adds_a_groups_advanced_info_buttons_a_form_per_turn(qtbot: Any) -> None:
+@pytest.mark.parametrize("seconds", [0.0, 60.0])
+def test_settings_adds_a_groups_advanced_info_buttons_a_form_per_turn(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch, seconds: float
+) -> None:
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.navigation_map import Workspace
 
@@ -115,6 +119,7 @@ def test_settings_adds_a_groups_advanced_info_buttons_a_form_per_turn(qtbot: Any
             window.show()
             workspace = window.settings_workspace
             workspace.progressive_info = True  # as in the desktop application
+            monkeypatch.setattr(workspace, "INFO_TURN_SECONDS", seconds)
             # Hold the Advanced forms' turns until the first open is checked: the shown group's
             # deferred fit can make that open long enough for a queued turn to run in the same
             # event-loop pass as the show timer.
@@ -125,8 +130,10 @@ def test_settings_adds_a_groups_advanced_info_buttons_a_form_per_turn(qtbot: Any
             group = workspace._groups[index]
             first = set(workspace._info_buttons.get(index, ()))
             done = workspace._info_done[index]
-            # The essentials' buttons at once; the Advanced forms' not yet.
-            assert all(id(form) in done for form in group.forms)
+            # The essentials' buttons at once, as many as the turn has time for (0.9.10: a form
+            # can go on in the next turn); the Advanced forms' not yet.
+            shown = [form for form in group.forms if id(form) in done]
+            assert len(shown) == (len(group.forms) if seconds else 0)
             assert group.advanced_forms and not any(
                 id(form) in done for form in group.advanced_forms
             )
@@ -138,7 +145,7 @@ def test_settings_adds_a_groups_advanced_info_buttons_a_form_per_turn(qtbot: Any
                 QApplication.processEvents()
                 turns += 1
             assert not workspace._info_waiting and turns >= 1
-            assert all(id(form) in done for form in group.advanced_forms)
+            assert all(id(form) in done for form in (*group.forms, *group.advanced_forms))
             assert first < set(workspace._info_buttons[index])
             # Everything at once when asked (tests, the tour), as before.
             assert workspace.install_info_buttons() == workspace.setting_info_buttons

@@ -13,6 +13,12 @@ from beatneat.messages import Message
 
 # Artist names ------------------------------------------------------------------------------------
 
+ARTIST_NAMES_HELP_CHOICE = Message(
+    "tools.artist_names.help_choice",
+    "Click or type a listed spelling to use it instead. Check the files in the preview before "
+    "you confirm.",
+    "Desktop Help, choosing an artist spelling.",
+)
 ARTIST_NAMES_SUBTITLE = Message(
     "tools.artist_names.subtitle",
     "One spelling per artist, in your files and in Plex",
@@ -124,6 +130,11 @@ ARTIST_NAMES_ALPHABET = Message(
 ARTIST_NAMES_YOU = Message(
     "tools.artist_names.you", "You", "Artist names, who chose the spelling: the person."
 )
+ARTIST_NAMES_PREFERRED = Message(
+    "tools.artist_names.preferred",
+    "Preferred spelling",
+    "Artist names, who chose the spelling: the preferred spellings in the settings.",
+)
 ARTIST_NAMES_FOUND = Message(
     "tools.artist_names.found",
     "{n} artist is spelled more than one way",
@@ -147,6 +158,90 @@ ARTIST_NAMES_NONE_LOOKED = Message(
     "tools.artist_names.none_looked",
     "No spelling to change among the artists you looked for",
     "Artist names, heading of the result of a check with a name or a kind to look for.",
+)
+ARTIST_NAMES_ONE_WAY = Message(
+    "tools.artist_names.one_way",
+    "One spelling",
+    "Artist names, with a green check mark beside an artist that the person looked for: every file "
+    "spells it the same way.",
+)
+ARTIST_NAMES_ONE_SEEN = Message(
+    "tools.artist_names.one_seen",
+    "{name}: one spelling in the files checked",
+    "Artist names, heading for an artist that the person looked for, when some files could not be "
+    "compared. The line below counts those.",
+    fields={"name": "text"},
+)
+ARTIST_NAMES_N_SEEN = Message(
+    "tools.artist_names.n_seen",
+    "{n} has one spelling",
+    "Artist names, part of the heading after a check of a typed name, when some files could not be "
+    "compared.",
+    plural="{n} have one spelling",
+    fields={"n": "number"},
+)
+ARTIST_NAMES_ALL_ALIKE = Message(
+    "tools.artist_names.all_alike",
+    "{n} file has this artist, so there is one spelling.",
+    "Artist names, detail pane of an artist that is right.",
+    plural="All {n} files spell this artist the same way.",
+    fields={"n": "number"},
+)
+ARTIST_NAMES_N_APART = Message(
+    "tools.artist_names.n_apart",
+    "{n} stays separate",
+    "Artist names, part of the heading after a check of a typed name. Example: 3 artists checked: "
+    "1 stays separate, 2 are right.",
+    plural="{n} stay separate",
+    fields={"n": "number"},
+)
+ARTIST_NAMES_OTHER = Message(
+    "tools.artist_names.other",
+    "Differs in another way",
+    "Artist names, in the list beside an artist that the person looked for, when it has other "
+    "differences than the kind they chose under Look for.",
+)
+ARTIST_NAMES_OTHER_KIND = Message(
+    "tools.artist_names.other_kind",
+    "{name} has several spellings, but not of the kind you look for.",
+    "Artist names, heading and detail pane of such an artist. A button beside it checks all kinds.",
+    fields={"name": "text"},
+)
+ARTIST_NAMES_N_OTHER = Message(
+    "tools.artist_names.n_other",
+    "{n} differs in another way",
+    "Artist names, part of the heading after a check of a typed name.",
+    plural="{n} differ in another way",
+    fields={"n": "number"},
+)
+ARTIST_NAMES_ABSENT = Message(
+    "tools.artist_names.absent",
+    "Your library has no artist called “{name}”.",
+    "Artist names, heading and detail pane for a typed name that no file has.",
+    fields={"name": "text"},
+)
+ARTIST_NAMES_ABSENT_SHORT = Message(
+    "tools.artist_names.absent_short",
+    "Not in your library",
+    "Artist names, in the list beside a typed name that no file has.",
+)
+ARTIST_NAMES_ABSENT_SEEN = Message(
+    "tools.artist_names.absent_seen",
+    "No artist called “{name}” in the files checked.",
+    "Artist names, heading and detail pane for a typed name that no file has, when some files "
+    "could not be compared. The line below counts those.",
+    fields={"name": "text"},
+)
+ARTIST_NAMES_ABSENT_SEEN_SHORT = Message(
+    "tools.artist_names.absent_seen_short",
+    "Not in the files checked",
+    "Artist names, in the list beside such a name.",
+)
+ARTIST_NAMES_NEAR = Message(
+    "tools.artist_names.near",
+    "Your library has: {names}",
+    "Artist names, names of artists in the library that look like the typed one.",
+    fields={"names": "text"},
 )
 ARTIST_NAMES_NO_FILES = Message(
     "tools.artist_names.no_files",
@@ -174,6 +269,19 @@ ARTIST_NAMES_SEVERAL = Message(
     plural="{n} files with several artists in one tag left out",
     fields={"n": "number"},
 )
+TAGS_HISTORY = Message(
+    "tools.tags.history",
+    "Checking earlier writes · {n} record read",
+    "Release IDs, Credits and Copied comments, before the file count is known.",
+    plural="Checking earlier writes · {n} records read",
+    fields={"n": "number"},
+)
+TAGS_MISSING_FOLDER = Message(
+    "tools.tags.missing_folder",
+    "BeatNeat can't open this folder. Check the name or reconnect the drive. {folder}",
+    "Release IDs, Credits and Copied comments, missing or inaccessible folder.",
+    fields={"folder": "text"},
+)
 ARTIST_NAMES_STAY = Message(
     "tools.artist_names.stay",
     "{n} artist stays as it is",
@@ -181,11 +289,28 @@ ARTIST_NAMES_STAY = Message(
     plural="{n} artists stay as they are",
     fields={"n": "number"},
 )
+ARTIST_NAMES_LOOKUP_NEEDED = Message(
+    "tools.artist_names.lookup_needed",
+    "Look up {n} name in your alphabet",
+    "Artist names, the next step when MusicBrainz has not been asked yet.",
+    plural="Look up {n} names in your alphabet",
+    fields={"n": "number"},
+)
+ARTIST_NAMES_LOOKUP_BUTTON = Message(
+    "tools.artist_names.lookup_button",
+    "Look up names…",
+    "Artist names, count the artists and ask before looking them up.",
+)
+ARTIST_NAMES_LOOKUP_NOTE = Message(
+    "tools.artist_names.lookup_note",
+    "BeatNeat checks the spellings again after the lookup.",
+    "Artist names, next step in the lookup question.",
+)
 ARTIST_NAMES_FILES = Message(
     "tools.artist_names.files",
-    "{n} file to change",
-    "Artist names, below the heading of the result.",
-    plural="{n} files to change",
+    "At the last check, {n} file needed a change",
+    "Artist names, the original count stays visible after a write or Undo.",
+    plural="At the last check, {n} files needed changes",
     fields={"n": "number"},
 )
 ARTIST_NAMES_READ = Message(
@@ -382,6 +507,18 @@ ARTIST_NAMES_WHY_ALPHABET = Message(
 ARTIST_NAMES_WHY_YOU = Message(
     "tools.artist_names.why_you",
     "You chose this spelling.",
+    "Artist names, detail pane, why this spelling.",
+)
+ARTIST_NAMES_WHY_YOU_FIRST = Message(
+    "tools.artist_names.why_you_first",
+    "Your choice. The preferred spelling is “{name}”.",
+    "Artist names, detail pane, why this spelling: the person chose another one than the "
+    "preferred spellings in the settings give.",
+    fields={"name": "text"},
+)
+ARTIST_NAMES_WHY_PREFERRED = Message(
+    "tools.artist_names.why_preferred",
+    "This is the preferred spelling from your settings.",
     "Artist names, detail pane, why this spelling.",
 )
 ARTIST_NAMES_WHY_SEVERAL = Message(
@@ -597,8 +734,8 @@ ARTIST_NAMES_KEPT_MOVED = Message(
 )
 ARTIST_NAMES_AND_MORE = Message(
     "tools.artist_names.and_more",
-    "And {n} more. “Show each step” lists them.",
-    "Artist names, after the first lines of a list. “Show each step” is a button.",
+    "And {n} more. “Show every step” lists them.",
+    "Artist names, after the first lines of a list. “Show every step” is a button.",
     fields={"n": "number"},
 )
 ARTIST_NAMES_FEWER = Message(
@@ -621,9 +758,9 @@ ARTIST_NAMES_JOINS = Message(
 )
 ARTIST_NAMES_NOTHING_LEFT = Message(
     "tools.artist_names.nothing_left",
-    "Nothing was written: {n} file can't be changed now. “Show each step” says why.",
-    "Artist names, result. “Show each step” is a button.",
-    plural="Nothing was written: {n} files can't be changed now. “Show each step” says why.",
+    "Nothing was written: {n} file can't be changed now. “Show every step” says why.",
+    "Artist names, result. “Show every step” is a button.",
+    plural="Nothing was written: {n} files can't be changed now. “Show every step” says why.",
     fields={"n": "number"},
 )
 ARTIST_NAMES_NO_FILE = Message(
@@ -740,8 +877,13 @@ ARTIST_NAMES_PLEX_SILENT = Message(
 )
 ARTIST_NAMES_PLEX_BEHIND = Message(
     "tools.artist_names.plex_behind",
-    "Plex did not take over everything. “Show each step” says what.",
+    "Plex did not take over everything. “Show every step” says what.",
     "Artist names, after the write: the files are written, but a step in Plex did not end well.",
+)
+ARTIST_NAMES_MERGED_STILL = Message(
+    "tools.artist_names.merged_still",
+    "The artists stay merged in Plex.",
+    "Artist names, after restoring files from a write that also merged artists.",
 )
 ARTIST_NAMES_UNDONE = Message(
     "tools.artist_names.undone",
@@ -791,23 +933,10 @@ ARTIST_NAMES_CHOICES_DONE = Message(
     plural="You chose {n} spellings. The list is below.",
     fields={"n": "number"},
 )
-ARTIST_NAMES_JOURNAL = Message(
-    "tools.artist_names.journal", "Show the journal", "Artist names, More menu."
-)
 ARTIST_NAMES_JOURNAL_TIP = Message(
     "tools.artist_names.journal_tip",
     "Lists the newest writes, Plex merges and choices.",
     "Artist names, tip in the More menu.",
-)
-ARTIST_NAMES_JOURNAL_READING = Message(
-    "tools.artist_names.journal_reading", "Reading the journal…", "Artist names, progress."
-)
-ARTIST_NAMES_JOURNAL_DONE = Message(
-    "tools.artist_names.journal_done",
-    "{n} entry in the journal. The list is below.",
-    "Artist names, after “Show the journal”.",
-    plural="{n} entries in the journal. The list is below.",
-    fields={"n": "number"},
 )
 ARTIST_NAMES_NOTHING_TO_DO = Message(
     "tools.artist_names.nothing_to_do",
@@ -1020,6 +1149,47 @@ TAGS_NO_FILES = Message(
     "BeatNeat wrote no file here",
     "Release IDs, Credits and Copied comments, heading of the result: the checked folder, or the "
     "whole Library, holds no file that BeatNeat wrote.",
+)
+TAGS_NO_SELECTED_WRITES = Message(
+    "tools.tags.no_selected_writes",
+    "BeatNeat has no record of writing any file in this selection.",
+    "Release IDs, Credits and Copied comments, no earlier writes for the selection.",
+)
+TAGS_NOT_WRITTEN = Message(
+    "tools.tags.not_written",
+    "Not written by BeatNeat",
+    "Release IDs and Credits, in the list beside a file of the chosen folder. These tools check "
+    "only files that BeatNeat wrote.",
+)
+TAGS_N_NOT_WRITTEN = Message(
+    "tools.tags.n_not_written",
+    "{n} not written by BeatNeat",
+    "Release IDs and Credits, last part of the heading. Example: 12 files checked: 2 to repair, 7 "
+    "are right, 3 not written by BeatNeat.",
+    plural="{n} not written by BeatNeat",
+    fields={"n": "number"},
+)
+TAGS_WHY_NOT_WRITTEN = Message(
+    "tools.tags.why_not_written",
+    "BeatNeat never wrote this file, so there is nothing to put right here.",
+    "Release IDs and Credits, detail pane of such a file.",
+)
+TAGS_PARTS_BACKUP = Message(
+    "tools.tags.parts_backup",
+    "Keep full file backups in Settings so you can undo this repair.",
+    "A repair in several parts needs a backup of every file.",
+)
+TAGS_PARTS_SUMMARY = Message(
+    "tools.tags.parts_summary",
+    "BeatNeat will work in parts and check a backup of each file first. "
+    "Undo here puts all the parts back. In Activity, undo each part separately.",
+    "The page keeps all the receipts together until closed.",
+)
+TAGS_PARTS_DONE = Message(
+    "tools.tags.parts_done",
+    "Changed {n} of {total} files.",
+    "Total changed by a repair in several parts.",
+    fields={"n": "number", "total": "number"},
 )
 TAGS_UNDO_PARTLY = Message(
     "tools.tags.undo_partly",
@@ -1573,6 +1743,11 @@ COPIED_COMMENTS_WHY_EMPTIED = Message(
     "Copied comments, why a file is listed.",
     fields={"date": "date"},
 )
+COPIED_COMMENTS_WHY_RIGHT = Message(
+    "tools.copied_comments.why_right",
+    "This file has no comment that BeatNeat copied.",
+    "Copied comments, detail pane of a file of the chosen folder that is right.",
+)
 COPIED_COMMENTS_WHY_YOURS = Message(
     "tools.copied_comments.why_yours",
     "This comment was in the file before BeatNeat wrote it, so it stays.",
@@ -1631,7 +1806,7 @@ OTHER_FORMAT_START = Message(
 )
 OTHER_FORMAT_LOOK_IN_HINT = Message(
     "tools.other_format.look_in_hint",
-    "The whole Library",
+    "The whole library",
     "Files named as another format, in the empty folder field.",
 )
 OTHER_FORMAT_RENAME = Message(
@@ -1687,6 +1862,19 @@ OTHER_FORMAT_FOUND = Message(
     plural="{n} files can be named after what they hold",
     fields={"n": "number"},
 )
+OTHER_FORMAT_N_RENAME = Message(
+    "tools.other_format.n_rename",
+    "{n} to rename",
+    "Files named as another format, part of the heading. Example: 12 files checked: 2 to rename, "
+    "10 are right.",
+    plural="{n} to rename",
+    fields={"n": "number"},
+)
+OTHER_FORMAT_WHY_RIGHT = Message(
+    "tools.other_format.why_right",
+    "The file's name fits the format it holds.",
+    "Files named as another format, detail pane of a file of the chosen folder that is right.",
+)
 OTHER_FORMAT_NONE = Message(
     "tools.other_format.none",
     "No file to rename",
@@ -1723,6 +1911,32 @@ OTHER_FORMAT_LEFT_TAKEN = Message(
     "tools.other_format.left_taken",
     "Name taken",
     "Files named as another format, badge of a file that keeps its name.",
+)
+OTHER_FORMAT_UNCHECKED = Message(
+    "tools.other_format.unchecked",
+    "Name not checked",
+    "The destination folder could not be listed.",
+)
+OTHER_FORMAT_WHY_UNCHECKED = Message(
+    "tools.other_format.why_unchecked",
+    "The destination folder could not be checked.",
+    "The file keeps its name because the destination might be occupied.",
+)
+OTHER_FORMAT_SHARED = Message(
+    "tools.other_format.shared",
+    "Same new name",
+    "Two proposed names would coincide.",
+)
+OTHER_FORMAT_LISTED = Message(
+    "tools.other_format.listed",
+    "Already in Library",
+    "The Library has a record for the proposed name.",
+)
+OTHER_FORMAT_WHY_LISTED = Message(
+    "tools.other_format.why_listed",
+    "The Library already lists {name}. Check that entry before renaming.",
+    "An existing Library entry blocks a rename.",
+    fields={"name": "text"},
 )
 OTHER_FORMAT_LEFT_VIDEO = Message(
     "tools.other_format.left_video",
@@ -1811,6 +2025,11 @@ OTHER_FORMAT_NOT_SCANNED = Message(
 
 # Genres ------------------------------------------------------------------------------------------
 
+GENRES_HELP_WAIT = Message(
+    "tools.genres.help_wait",
+    "When Plex is enabled, the page shows how long each update takes.",
+    "Desktop Help, genre repair progress.",
+)
 GENRES_SUBTITLE = Message(
     "tools.genre_groups.subtitle",
     "Junk, missing and misspelled genres",
@@ -1848,7 +2067,7 @@ GENRES_SETTINGS_TIP = Message(
 )
 GENRES_SCOPE = Message(
     "tools.genre_groups.scope",
-    "Whole library",
+    "The whole library",
     "Genres page, what the check covers, below the first step.",
 )
 GENRES_UNREAD = Message(
@@ -1868,6 +2087,11 @@ GENRES_START = Message(
     "Check compares the genres of every track with your genre rules. No file changes.",
     "Genres page, before the first check.",
 )
+GENRES_SELECTED = Message(
+    "tools.genre_groups.selected",
+    "Check compares the selected tracks with your genre rules. No file changes.",
+    "Genres, before checking a selection from Library.",
+)
 GENRES_START_ORDER = Message(
     "tools.genre_groups.start_order",
     "Check compares the order of each track's genres with MusicBrainz. No file changes.",
@@ -1875,7 +2099,7 @@ GENRES_START_ORDER = Message(
 )
 GENRES_CHECKING = Message(
     "tools.genre_groups.checking",
-    "Checking the genres",
+    "Checking genres",
     "Genres page, running line of the check.",
 )
 GENRES_CHECK_CANCEL_TIP = Message(
@@ -2274,17 +2498,60 @@ GENRES_CHOSEN = Message(
     "Genres page, left in the bar, for example: 5,105 tracks in 7 groups.",
     fields={"tracks": "text", "groups": "text"},
 )
+GENRES_BACKUPS = Message(
+    "tools.genre_groups.backups",
+    "Backups need {size} in the recovery folder",
+    "Genre repair confirmation. The size includes its unit.",
+    fields={"size": "text"},
+)
+GENRES_OCCUPIED = Message(
+    "tools.genre_groups.occupied", "it holds {size} now", "Genre repair.", fields={"size": "text"}
+)
+GENRES_LIMIT = Message(
+    "tools.genre_groups.limit", "limit {size}", "Genre repair.", fields={"size": "text"}
+)
+GENRES_FREE = Message(
+    "tools.genre_groups.free", "{size} free on its drive", "Genre repair.", fields={"size": "text"}
+)
 GENRES_SPACE = Message(
     "tools.genre_groups.space",
-    "Backups need {size} GB.",
+    "Backups need {size}.",
     "Genres page, in the bar.",
     fields={"size": "text"},
 )
 GENRES_SPACE_FREE = Message(
     "tools.genre_groups.space_free",
-    "Backups need {size} GB, {free} GB is free.",
+    "Backups need {size}. The drive has {free} free.",
     "Genres page, in the bar.",
     fields={"size": "text", "free": "text"},
+)
+GENRES_SPACE_LIMIT = Message(
+    "tools.genre_groups.space_limit",
+    "Backups need {size}. The recovery folder has room for {free} more under the limit "
+    "in Settings.",
+    "Genres page, the recovery folder limit is tighter than free disk space.",
+    fields={"size": "text", "free": "text"},
+)
+GENRES_WRITTEN = Message(
+    "tools.genre_groups.written", "Written", "Genres, a song written in this repair."
+)
+GENRES_CHANGED_LIST = Message(
+    "tools.genre_groups.changed_list",
+    "The song list changed. Check the genres again before repairing them.",
+    "Genres, a selection could not be read back in full.",
+)
+GENRES_MB = Message(
+    "tools.genre_groups.mb", "{size} MB", "Backup space in megabytes.", fields={"size": "text"}
+)
+GENRES_GB = Message(
+    "tools.genre_groups.gb", "{size} GB", "Backup space in gigabytes.", fields={"size": "text"}
+)
+GENRES_TINY = Message("tools.genre_groups.tiny", "less than 0.1 MB", "Small backup.")
+GENRES_UNDO_WHEN = Message(
+    "tools.genre_groups.undo_when",
+    "Written on {when}. Songs include {songs}.",
+    "Genre repair Undo, the time and first songs of this batch.",
+    fields={"when": "text", "songs": "text"},
 )
 GENRES_REPAIR = Message(
     "tools.genre_groups.repair",
@@ -2322,6 +2589,18 @@ GENRES_WHY_PART = Message(
     "tools.genre_groups.why_part",
     "The check was cancelled. Check again to the end first.",
     "Genres page, beside Repair, which is off.",
+)
+GENRES_UNDO_FILES = Message(
+    "tools.genre_groups.undo_files",
+    "Restore {n} file from its verified backup.",
+    "Genres, confirming Undo of the last batch that wrote files.",
+    plural="Restore {n} files from their verified backups.",
+    fields={"n": "number"},
+)
+GENRES_UPDATING_PLEX = Message(
+    "tools.genre_groups.updating_plex",
+    "Waiting for Plex to update the albums",
+    "Genres, after writing a batch of files and while waiting for Plex.",
 )
 GENRES_RUN_NOTE = Message(
     "tools.genre_groups.run_note",
@@ -2432,9 +2711,48 @@ RESEARCH_DEEP_BOX = Message(
 )
 RESEARCH_DEEP_BOX_TIP = Message(
     "tools.research_page.deep_box_tip",
-    "Also compares names, tags, lengths and release dates. Slower; up to {max} tracks at a time.",
+    "Also compares names, tags, lengths and release dates. This takes longer.",
     _RESEARCH + "Tip of the check box.",
-    fields={"max": "number"},
+)
+RESEARCH_COUNTING = Message(
+    "tools.research_page.counting",
+    "Counting tracks… {n} so far",
+    _RESEARCH + "While choosing the songs.",
+    fields={"n": "number"},
+)
+RESEARCH_EARLIER = Message(
+    "tools.research_page.earlier",
+    "From earlier runs",
+    _RESEARCH + "Previous results.",
+)
+RESEARCH_COUNT_STOPPED = Message(
+    "tools.research_page.count_stopped",
+    "Counting stopped. Choose the tracks again to start over.",
+    _RESEARCH + "The unfinished count is discarded.",
+)
+RESEARCH_NOT_FOUND = Message(
+    "tools.research_page.not_found",
+    "{n} not found",
+    _RESEARCH + "Outcome.",
+    fields={"n": "number"},
+)
+RESEARCH_ALREADY = Message(
+    "tools.research_page.already",
+    "{n} already right",
+    _RESEARCH + "Outcome.",
+    fields={"n": "number"},
+)
+RESEARCH_SKIPPED = Message(
+    "tools.research_page.skipped",
+    "{n} left out",
+    _RESEARCH + "Outcome.",
+    fields={"n": "number"},
+)
+RESEARCH_ERRORS = Message(
+    "tools.research_page.errors",
+    "{n} failed",
+    _RESEARCH + "Outcome.",
+    fields={"n": "number"},
 )
 RESEARCH_READING = Message(
     "tools.research_page.reading",
@@ -2782,6 +3100,12 @@ RESEARCH_DEEP_TIP = Message(
     "Compares names, tags, lengths and release dates too. It takes longer.",
     _RESEARCH + "Tip of the button.",
 )
+RESEARCH_PRINT_TIME = Message(
+    "tools.research_page.print_time",
+    "Making the missing fingerprints takes {time}.",
+    _RESEARCH + "Estimate from earlier fingerprint runs.",
+    fields={"time": "text"},
+)
 RESEARCH_PRINT_RUN = Message(
     "tools.research_page.print_run",
     "Fingerprint and research {n} track",
@@ -3006,6 +3330,16 @@ MISSING_ALBUMS_WHICH = Message(
     "Missing albums, heading of the results when several MusicBrainz artists have this name.",
     fields={"artist": "text"},
 )
+MISSING_ALBUMS_UNKNOWN = Message(
+    "tools.missing_albums.unknown",
+    "Not in MusicBrainz",
+    "Missing albums, in the list beside a typed artist that MusicBrainz doesn't know.",
+)
+MISSING_ALBUMS_UNKNOWN_HELP = Message(
+    "tools.missing_albums.unknown_help",
+    "Check the spelling. BeatNeat can only compare artists that MusicBrainz lists.",
+    "Missing albums, detail pane of a typed artist that MusicBrainz doesn't know.",
+)
 MISSING_ALBUMS_WHICH_WHY = Message(
     "tools.missing_albums.which_why",
     "MusicBrainz has several artists of this name. Open their pages to tell them apart, then "
@@ -3090,6 +3424,11 @@ MISSING_ALBUMS_EMPTY_PAGE = Message(
 
 # Give back lost approvals ------------------------------------------------------------------------
 
+LOST_APPROVALS_HELP_OPEN = Message(
+    "tools.lost_approvals.help_open",
+    "Open Approved in Review shows just those files in the list.",
+    "Desktop Help, opening restored approvals.",
+)
 LOST_APPROVALS_NAME = Message(
     "tools.lost_approvals.name",
     "Give back lost approvals",
@@ -3106,11 +3445,6 @@ LOST_APPROVALS_START = Message(
     "left their approvals marked as used. Check finds those files. Giving an approval back "
     "changes only BeatNeat's records, never a file.",
     "Give back lost approvals, before the first check.",
-)
-LOST_APPROVALS_SCOPE = Message(
-    "tools.lost_approvals.scope",
-    "The write journal",
-    "Give back lost approvals, what the check reads: BeatNeat's record of its own writes.",
 )
 LOST_APPROVALS_BACK = Message(
     "tools.lost_approvals.back",
@@ -3150,13 +3484,6 @@ LOST_APPROVALS_FROM_ONE = Message(
     "From one Apply on {date} that stopped at file {position}. This check wrote nothing.",
     "Give back lost approvals, below the heading of the result.",
     fields={"date": "date", "position": "number"},
-)
-LOST_APPROVALS_READ = Message(
-    "tools.lost_approvals.read",
-    "Found {n} file in the write journal. This check wrote nothing.",
-    "Give back lost approvals, below the heading of the result.",
-    plural="Found {n} files in the write journal. This check wrote nothing.",
-    fields={"n": "number"},
 )
 LOST_APPROVALS_PLACE = Message(
     "tools.lost_approvals.place",
@@ -3331,6 +3658,13 @@ MATCHES_SAFE_MODE = Message(
     "Safe Mode saves no settings.",
     _MATCHES + "Why the choice in the drop-down was not kept.",
 )
+MATCHES_AGAIN = Message(
+    "tools.matches.again",
+    "Check {n} matched track again",
+    _MATCHES + "Every match is selected after a completed run.",
+    plural="Check {n} matched tracks again",
+    fields={"n": "number"},
+)
 MATCHES_DUE = Message(
     "tools.matches.due",
     "{n} track is due for a check",
@@ -3338,12 +3672,23 @@ MATCHES_DUE = Message(
     plural="{n} tracks are due for a check",
     fields={"n": "number"},
 )
+MATCHES_SELECTED = Message(
+    "tools.matches.selected",
+    "Only selected tracks with a match are eligible. Requests go to {target}",
+    "MusicBrainz check of selected tracks, followed by the request rate.",
+    fields={"target": "text"},
+)
 MATCHES_TAKES = Message(
     "tools.matches.takes",
     "{requests}: {time}",
     _MATCHES + "{requests} ends for example with: Requests go to musicbrainz.org at 1 request per "
     "second. {time} is for example: about 8 min. A full stop follows.",
     fields={"requests": "text", "time": "text"},
+)
+MATCHES_SELECTED_NONE = Message(
+    "tools.matches.selected_none",
+    "None of the selected tracks has a match to check",
+    _MATCHES + "Result when none of the selected tracks is matched.",
 )
 MATCHES_NONE_DUE = Message(
     "tools.matches.none_due",
@@ -3408,9 +3753,9 @@ MATCHES_FACT_TRACKS = Message(
 )
 MATCHES_FACT_PROPOSALS = Message(
     "tools.matches.fact_proposals",
-    "{n} proposal",
+    "{n} new proposal",
     _MATCHES + "Small line under a step.",
-    plural="{n} proposals",
+    plural="{n} new proposals",
     fields={"n": "number"},
 )
 MATCHES_RUNNING = Message(
@@ -4186,7 +4531,7 @@ FOLDER_ART_RECOVER_ONE = Message(
 )
 FOLDER_ART_RECOVER_ONE_TIP = Message(
     "tools.folder_art.recover_one_tip",
-    "Shows which images move, then asks. Undo brings them back.",
+    "Check both paths before confirming. Choose Show all files to copy them.",
     "Folder artwork, tip.",
 )
 FOLDER_ART_RECOVER_MANY = Message(
@@ -4253,12 +4598,11 @@ FOLDER_ART_SOURCE_CHANGED = Message(
     "The track that holds the chosen cover changed since the check. Check again.",
     "Folder artwork.",
 )
-FOLDER_ART_BATCH = Message(
-    "tools.folder_art.batch",
-    "{n} more folder does not fit into this Apply. It stays chosen for the next one.",
-    "Folder artwork, first line of the confirmation.",
-    plural="{n} more folders do not fit into this Apply. They stay chosen for the next one.",
-    fields={"n": "number"},
+FOLDER_ART_PLAN_CHANGED = Message(
+    "tools.folder_art.plan_changed",
+    "The preview for {folder} has changed. Check the folder again.",
+    "An evicted picture was planned again and no longer matches the confirmation.",
+    fields={"folder": "text"},
 )
 FOLDER_ART_LEFT_OUT = Message(
     "tools.folder_art.left_out",
@@ -4436,9 +4780,103 @@ COVER_CARDS_START = Message(
 )
 COVER_CARDS_START_EMPTY = Message(
     "tools.write_cover.start_empty",
-    "Select tracks in Library, Albums or Review and choose Write a cover there. Or enter the "
-    "path of one track above.",
+    "Choose songs in Library, browse for files or drop songs here. Then check their covers.",
     "Write a cover, opened without tracks.",
+)
+COVER_CHOOSE_LIBRARY = Message(
+    "tools.write_cover.choose_library",
+    "Choose in Library",
+    "Pick the songs to check.",
+)
+COVER_LIBRARY_HELP = Message(
+    "tools.write_cover.library_help",
+    "Select songs, then open Write a cover with Ctrl+K, the menu or a right-click.",
+    "How to return from Library.",
+)
+COVER_SITE = Message(
+    "tools.write_cover.site",
+    "This site isn't allowed. BeatNeat takes covers only from Cover Art Archive, Apple, Deezer, "
+    "Discogs and Wikimedia Commons. Save the picture and choose Image file.",
+    "Write a cover. The picture address is outside the allowed sites.",
+)
+COVER_BAD_PICTURE = Message(
+    "tools.write_cover.bad_picture",
+    "BeatNeat couldn't read this picture. Choose another picture.",
+    "Write a cover. The picture could not be checked.",
+)
+COVER_OTHER_ARTIST_IMAGE = Message(
+    "tools.write_cover.other_artist_image",
+    "Another picture of the artist",
+    "Alternative to a front cover.",
+)
+COVER_TITLE_IMAGE = Message(
+    "tools.write_cover.title_image",
+    "Title as text",
+    "A cover made from the title.",
+)
+COVER_DROP = Message(
+    "tools.write_cover.drop",
+    "Drop songs here",
+    "Empty list in Write a cover.",
+)
+COVER_SONGS = Message(
+    "tools.write_cover.songs",
+    "Chosen songs",
+    "List and file chooser in Write a cover.",
+)
+COVER_MIXED = Message(
+    "tools.write_cover.mixed",
+    "Mixed",
+    "The tracks on this album have different covers.",
+)
+COVER_FREQUENT = Message(
+    "tools.write_cover.frequent",
+    "Most common",
+    "The picture on the most songs in the album.",
+)
+COVER_USE_MAIN = Message(
+    "tools.write_cover.use_main",
+    "Use this one for all…",
+    "Open the review of a mixed album with the most common picture.",
+)
+COVER_PUT_BACK = Message(
+    "tools.write_cover.put_back",
+    "Putting back {done} of {total}",
+    "Cover Undo progress.",
+    fields={"done": "number", "total": "number"},
+)
+COVER_BYTES = Message(
+    "tools.write_cover.bytes",
+    "{n} bytes",
+    "Size of a picture.",
+    fields={"n": "number"},
+)
+COVER_FOLDER_KEEP = Message(
+    "tools.write_cover.keep",
+    "The full-size picture is already in the folder. It stays there.",
+    "Write a cover. The matching file is kept.",
+)
+COVER_FOLDER_NONE = Message(
+    "tools.write_cover.none",
+    "No separate picture is needed. The songs get the full-size picture.",
+    "Write a cover. No change of size.",
+)
+COVER_FOLDER_PLAN = Message(
+    "tools.write_cover.folder_plan",
+    "Also save the full-size picture as {name}.",
+    "Write a cover. Planned folder picture.",
+    fields={"name": "text"},
+)
+COVER_FOLDER_DONE = Message(
+    "tools.write_cover.folder_done",
+    "Saved the full-size picture as {name}.",
+    "Write a cover. Confirmed folder picture.",
+    fields={"name": "text"},
+)
+COVER_FOLDER_CHECK = Message(
+    "tools.write_cover.folder_check",
+    "The folder picture could not be confirmed. Check Activity.",
+    "Write a cover. Incomplete write.",
 )
 COVER_CARDS_SCOPE = Message(
     "tools.write_cover.scope",
@@ -4446,6 +4884,18 @@ COVER_CARDS_SCOPE = Message(
     "Write a cover, what a check covers.",
     plural="{n} tracks you selected",
     fields={"n": "number"},
+)
+COVER_CARDS_NOT_CHECKED = Message(
+    "tools.write_cover.not_checked",
+    "Not checked",
+    "Write a cover, in place of a picture when the track could not be read.",
+)
+COVER_CARDS_PARTIAL = Message(
+    "tools.write_cover.partial",
+    "Checked {done} of {n} track for a front cover",
+    "Write a cover, number of tracks checked when some were skipped or could not be read.",
+    plural="Checked {done} of {n} tracks for front covers",
+    fields={"done": "number", "n": "number"},
 )
 COVER_CARDS_READS = Message(
     "tools.write_cover.reads",
@@ -4927,4 +5377,24 @@ COVER_FACTS_NO_ALBUMS = Message(
     "tools.cover_facts.no_albums",
     "No album has a small cover or mixed covers.",
     "Read cover facts, after the sentence about the finished read.",
+)
+
+# Ask Deezer (Settings) ---------------------------------------------------------------------------
+
+ASK_DEEZER_FIELD = Message(
+    "tools.deezer.field",
+    "Ask Deezer",
+    "Settings, name of a switch above Deezer requests per second. Deezer is a music service.",
+)
+ASK_DEEZER_SWITCH = Message(
+    "tools.deezer.switch",
+    "Look for covers, artist pictures and albums on Deezer",
+    "Settings, Ask Deezer: the switch's own text.",
+)
+ASK_DEEZER_SILENT = Message(
+    "tools.deezer.silent",
+    "Deezer hasn't answered since {date}. BeatNeat tries it once a day, and searches don't wait "
+    "for it. You can turn it off here.",
+    "Settings, Ask Deezer: below the switch while Deezer is tried once a day.",
+    fields={"date": "date"},
 )

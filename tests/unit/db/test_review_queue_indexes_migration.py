@@ -16,6 +16,7 @@ from tests.unit.db.test_v0797b_mp2_agent_match_migration import _config
 
 from beatneat.application.worker_reads import read_engine
 from beatneat.db import sqlite_library
+from beatneat.db.compressed_text import register_sql_function
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.review_repository import IdentificationReviewRepository, _queue_range_statement
 from beatneat.domain.identification import ReviewDossier, ReviewQueueItem
@@ -84,6 +85,8 @@ def test_review_indexes_round_trip_without_changing_the_queue_or_evidence(tmp_pa
     compiled = statement.compile(dialect=dialect(), compile_kwargs={"literal_binds": True})
     parameters = tuple(compiled.params[name] for name in compiled.positiontup or ())
     with closing(sqlite_library.connect(path)) as connection:
+        # A raw SQLite connection also needs the application's journal reader.
+        register_sql_function(connection)
         plan = connection.execute("EXPLAIN QUERY PLAN " + str(compiled), parameters).fetchall()
         for index in _INDEXES:
             assert any(f"USING COVERING INDEX {index}" in row[-1] for row in plan)

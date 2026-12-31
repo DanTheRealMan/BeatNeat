@@ -69,7 +69,7 @@ En caso contrario, la deja en el estado **Recuperación necesaria**.
   Inicio, la tarea ofrece **Pausar**, **Reanudar** y **Cancelar…**.
   - Si un archivo cambió desde que se escribió en el lote o carece de copia de seguridad
     para restaurarlo, se deja como está y se indica el motivo. Los demás sí se restauran.
-    Si la carpeta de la copia de seguridad no responde porque un recurso compartido no
+    Si la carpeta de recuperación no responde porque un recurso compartido no
     está disponible, el archivo también se deja como está. Cuando la carpeta responda,
     volverá a aparecer la opción de restaurarlo.
   - Si el servidor de automatización tiene el control de la escritura, la operación se

@@ -196,7 +196,7 @@ def test_the_pages_built_later_track_menus_and_job_controls(window: MainWindow) 
     build_page(window, Workspace.DUPLICATES)
     build_page(window, Workspace.TOOLS)
 
-    assert {"duplicateGroups", "lookAlikes"} <= set(menus.installers)
+    assert "duplicateGroups" in menus.installers
     # 0.8.34 (part SB): Tools' five-step page is built when the first tool opens, and its list
     # gets its menu then.
     assert "toolRun" not in menus.installers
@@ -204,11 +204,10 @@ def test_the_pages_built_later_track_menus_and_job_controls(window: MainWindow) 
     assert "toolRun" in menus.installers
     # Installed again only what is new.
     assert menus.installers["library"] is library_menu
-    assert [bar.objectName() for bar in window.job_surface_controller.job_bars[bars:]] == [
-        "duplicatesJobControls"
-    ]
+    # 0.9.10: Fingerprint look-alikes carries its own run line; no other bar came with them.
+    assert window.job_surface_controller.job_bars[bars:] == []
     window.job_surface_controller.install_job_bars()
-    assert len(window.job_surface_controller.job_bars) == bars + 1
+    assert len(window.job_surface_controller.job_bars) == bars
 
 
 def test_the_tools_tour_example_builds_tools(window: MainWindow) -> None:
@@ -227,16 +226,19 @@ def test_a_tool_opened_from_elsewhere_builds_tools(window: MainWindow) -> None:
     assert window.current_workspace() == Workspace.TOOLS
 
 
-def test_safe_mode_and_playback_before_duplicates_is_built(window: MainWindow) -> None:
+def test_safe_mode_and_playback_before_look_alikes_is_built(window: MainWindow) -> None:
     window.set_safe_mode(True)
     window._show_playback_status("Playing", True)
-    assert not window.lazy_pages.is_built(Workspace.DUPLICATES)
-
-    build_page(window, Workspace.DUPLICATES)
-
     controller = window.look_alikes_controller
-    assert controller.stop_duplicate_playback_button.isEnabled()
-    assert not controller.recycle_duplicate_member_button.isEnabled()
+    assert not window.lazy_pages.is_built(Workspace.DUPLICATES) and controller.page is None
+
+    controller.open_tool()
+
+    assert controller.page is not None
+    assert not controller.page.bar.apply_button.isEnabled()
+    assert "Safe Mode" in controller._removal_blocked_reason()
+    # The tool opens without building Duplicates.
+    assert not window.lazy_pages.is_built(Workspace.DUPLICATES)
 
 
 def test_closing_with_lazy_parts_not_built(qtbot: Any, session_factory: SessionFactory) -> None:

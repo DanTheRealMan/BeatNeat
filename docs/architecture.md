@@ -183,7 +183,7 @@ boundary over the exact saved path scope and reuses completed projections.
   file, combines structural frame and ID3 checks with parser and fingerprint-duration evidence,
   discards the audio bytes, and compare-and-swaps only a still-current result into SQLite. The
   Library model exposes a sortable state and color-independent findings.
-- **Collection cohort inference** is read-only. It pages at most 100,000 metadata-readable
+- **Collection cohort inference** is read-only. It pages through all metadata-readable
   inventory rows into immutable album groups, keyed by normalized album artist plus album
   identity, or by parent directory when the album artist is absent.
   - Shared album artist, totals, date and genre require majority support.
@@ -214,6 +214,11 @@ uv run --offline python scripts/trial/setup.py --to C:\Temp\BeatNeat-trial --wor
   invented library with generated sounds and drawn covers, its database, and made-up Plex, Kodi,
   Jellyfin and JRiver servers on 127.0.0.1. MusicBrainz, AcoustID and covers are answered inside
   the program.
+- For a fresh setup in a separate trial folder, add `--empty` to the setup command and open
+  `First start.cmd`. Choose the generated Music folder under the trial's home folder. The trial
+  preserves its four local servers and checks for updates only on request. A database with no
+  paths passes only in this mode with no inventory rows or scan roots. JRiver names below
+  `M:\Music` in its own follow-up payloads do not grant access to that drive.
 - **Walls.** Every trial process puts them up before it loads anything else
   (`scripts/trial/isolation.py`, through `scripts/trial/child/sitecustomize.py`). It writes only
   in `data`, connects only to the made-up servers and starts only the audio tools. On Windows it
@@ -257,8 +262,8 @@ uv run --offline python scripts/trial/setup.py --to C:\Temp\BeatNeat-trial --wor
   plans. They verify the source and backup, stage the image and publish only to a vacant path.
   Undo retires the verified created file into managed recovery. If interrupted publication
   leaves ambiguous paths, recovery preserves the files for inspection.
-- Startup runs the packaged Alembic migrations to `0201_conversion_settled_later`
-  (168 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
+- Startup runs the packaged Alembic migrations to `0203_proven_flac_decodes`
+  (170 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
   interrupted and recovers incomplete artwork, file, batch and lossless-conversion transactions
   and their projections before the writable main window is built. A desktop that starts read-only
   leaves recovery to the lease holder.
@@ -603,8 +608,13 @@ credential.
   its own.
 - **Approval is not execution authority.** Separately confirmed single-row Apply can execute the
   exact managed-tag and path preview or the selected artwork through the transaction layer.
-  Bounded Bulk Apply binds 2-256 separate immutable approvals to one newly confirmed batch
-  authorization; an approval itself is never reused as execution authority.
+  Bulk Apply binds the ordered selection and each transaction to one confirmation. For larger
+  selections, `automation/review_runs.py` groups albums, checks shared destinations and retains
+  one parent cursor in `app_settings` with a checked document for each part. Each part still
+  requires fresh execution snapshots. Its journal ID is saved before it starts. Only verified
+  writes enter `bulk_write_runs` for Activity and reverse-order Undo. Compensation restores
+  the Review checkpoint bound to that part's intent. Continue renews consumed decisions and
+  checks the planned effects again before writing.
 - **Repeatable approval.** Migration `0038_repeatable_review_approval` lets desktop **Approve**,
   **Apply** and **Approve & Apply**, or remote `review.approve`, bind a fresh decision to the
   current selected candidate when new research or artwork arrives or an older transaction remains
@@ -828,7 +838,8 @@ MCP call the same policy boundary.
   staged copy is provably the operation's own, the copy is moved to
   `<backup root>/interrupted-stage/<operation id>/`, verified by SHA-256 and described by a
   `receipt.json`, instead of blocking the record. Cover, Undo and partial-backup copies use the
-  same folder. Recovery never deletes them, and Clear all backups and backup retention never
+  same folder, and so does the unfinished new file of a format conversion that was interrupted
+  (0.9.10). Recovery never deletes them, and Clear all backups and backup retention never
   select it; `maintenance.interrupted_stage.preview` / `.clear` (0.8.37) clear them on request
   after a preview, keeping a copy whose operation still needs recovery.
 
@@ -1034,8 +1045,7 @@ MCP.
 
 1. **Preview.** Track and saved-folder previews bind exact inventory identities, path mappings,
    comparisons, shallow scan roots and proposed field effects to one confirmation digest. Folder
-   enumeration reads bounded 1,000-row SQLite pages and supports up to 100,000 current tracks
-   without depending on a UI model page.
+   enumeration reads every 1,000-row SQLite page independently of the visible list.
 2. **Scan.** Execution submits at most one scan for each shallow saved root, then runs up to eight
    independent path-stable item updates while Plex scans asynchronously.
 3. **Wait.** The client polls the official library `refreshing` field with cooperative
@@ -1057,7 +1067,7 @@ MCP.
 |---|---|
 | Saved roots per folder job | 1-100 |
 | Folder enumeration page | 1,000 rows |
-| Tracks per folder job | 100,000 |
+| Tracks per folder job | All current tracks under the selected roots |
 | Parallel item updates | 8 |
 | One accepted scan's wait | 5 minutes, extended only while Plex visibly indexes |
 | Headless progress trace | 10,000 events, plus the complete event count |
@@ -1313,16 +1323,18 @@ and where it lives.
   a generation drops a superseded read and at most one waits behind the running one; the
   decisions and Apply that act on the shown candidate wait for it, and an action asked meanwhile
   runs after it is shown (`ReviewSelectionController.after_selection_shown`), never on another
-  row. The Library summary's counts are read on a worker and remembered under the inventory and
+  row. The Library summary feeds the current Home fingerprint and identification figures and
+  its next action. A late trend read cannot overwrite either count. The desktop estimates the
+  current processing stage with a separate `ScopeProgress` clock and omits a mixed-stage estimate.
+  The Library summary's counts are read on a worker and remembered under the inventory and
   identification change generations (`InventoryRepository.pipeline_counts(remember=True)`).
 - **Garbage collection.** Full collections held the GIL for up to 1.9 s on a production-size
   library, on whatever thread allocated last. In the desktop application
-  (`ui/gui_thread_priority.py`) the start-up's objects are frozen (`gc.freeze`), and the Review
-  queue's read runs with automatic full collections paused (young ones still run and free
-  short-lived cycles) and freezes its rows before it ends, so no collection walks them. A cycle
-  that grows old during the read and dies before the freeze is kept, so the read itself makes
-  none: `IdentificationReviewRepository` builds the whole queue's statement and its approvals
-  statement once per process.
+  (`ui/gui_thread_priority.py`) the launcher freezes start-up objects (`gc.freeze`). Desktop
+  windows opened directly share a temporary collector until the last one closes. During large
+  reads such as Review, duplicate comparison, Artist names and Identify's inventory count,
+  the timer defers full collections and collects the middle generation more often to keep each
+  pause short. Results remain eligible for collection.
   Long loops on workers yield the GIL (`time.sleep(0)`) every few hundred rows: the queue
   projection, its index and the recovery walk.
 
@@ -1363,7 +1375,7 @@ rail order.
 | Home | `Ctrl+1` | `ui/home_workspace.py`: the read-only overview the window opens on (status line, one next step from the pipeline rule, recent changes from the undoable journals with Undo, running jobs, the library health charts of `ui/home_health.py`). Its facts come from `application/home_overview.py` over `db/home_overview_repository.py` and, for the health panel, `application/library_analytics.read_home_health` (the latest statistics snapshot and the journals' changes per week), read off the GUI thread in the desktop application; the read-only operation `history.recent_changes` returns the same recent-change rows to automation clients. 0.8.59: Your decisions is `ui/home_decisions.py` (the To review → Approved → Written path, the other queues, the pace footer); Recent activity lists `application/activity_feed.read_home_activity`'s rows (Activity's, without decisions and scans) through `ui/home_activity.py`, and `ui/home_cards_wiring.py` routes Apply… to Review's Apply confirmation, Undo… to Activity's Undo and reads an opened row's changes off the GUI thread; the icons are `ui/home_glyphs.py`, the styles `ui/home_cards_styles.py`. |
 | Library | `Ctrl+2` | `ui/library_workspace.py`: the header line (the folder chooser `LibraryFolderButton`, the pipeline counts `PipelineCountsLine`, Scan now), the filter row, the selection bar (`SelectionActionBar`: a few buttons and More, whose groups list every other action as real buttons kept in a hidden holder), the track table's own columns (logical 11-18 after the hidden detail columns 0-10; `arrange_track_columns`, `column_menu`) and the track details (`TrackDetailsPanel`). `PipelineRibbon` stays for Review. Styles in `ui/library_theme.py`. The header's Tracks | Albums switch (`libraryViewSwitch`) shows the Albums view (`ui/albums_view.py`, `ui/albums_controller.py`; data `application/album_index.py`). |
 | Review | `Ctrl+3` | Review queue, Damaged sources, evidence, artwork and decisions. |
-| Duplicates | `Ctrl+4` | `ui/duplicates_workspace.py` builds the group list and side-by-side `DuplicateComparison`. More opens the five-step `LookAlikesView` in Tools. `ui/duplicates_controller.py` runs the copy audit, preview, byte verification, confirmed removal and restore off the GUI thread. `ui/look_alikes_controller.py` owns the fingerprint view, its removal preview and the existing recovery jobs. |
+| Duplicates | `Ctrl+4` | `ui/duplicates_workspace.py` builds the group list and side-by-side `DuplicateComparison`. More opens Fingerprint look-alikes (`ui/look_alikes_page.py`) in Tools. `ui/duplicates_controller.py` runs the copy audit, preview, byte verification, confirmed removal and restore off the GUI thread. `ui/look_alikes_controller.py` runs the look-alikes page's check, removal, byte check and Undo. |
 | Tools | `Ctrl+5` | `ui/tools_workspace.py`: the maintenance tools in groups (`ui/tool_catalog.py`, every existing tool mapped to Plex, Tags and names or Audio files; `ui/tools_open_*.py`, what each group's tools open) with a state badge each (`application/tool_states.py`, read off the GUI thread; a tool's last audit from Tools is interface state, `ui-tool-audits-v1`). Converted tools fill the one reusable five-step page (`ui/tool_run.py`: Audit, Review results, Preview, Apply through the structured confirmation, Undo) through a `ToolAdapter` that calls the shared automation service; the others open their existing window or Library action. |
 | Activity | `Ctrl+6` | `ui/activity_workspace.py` and `ui/activity_wiring.py`: one row per thing done, grouped by `application/activity_feed.py` over `db/activity_repository.py` and the journals (by transaction, batch, run and decision group), read off the GUI thread; Undo through the window's existing Undo paths (or a tool's Undo operation) and the structured confirmation, Revoke (`review.unapprove`), Resume scan, the interrupted-changes banner on the recovery report, and the former History workspace (`ui/history_workspace.py`) as its **All journal entries** page with the former drawer's table as **Recent jobs**. `history.activity` and `history.activity.detail` return the same rows. |
 | Analytics | `Ctrl+7` | `ui/analytics_workspace.py`: the filter row, eleven tabs and their figures as stat tiles and chart cards (`ui/charts.py`: QPainter charts from the `chart_*` tokens with table views, tooltips, keyboard focus and CSV/PNG export). The figures come from `application/library_analytics.py`, read off the GUI thread per tab; a bar's drill-down opens Library with `InventoryFilter.analytics` (`domain/analytics.py`), whose SQL is the chart's own (`db/analytics_expressions.py`). Automation clients read them with `analytics.metrics`, `analytics.catalog` and `analytics.tracks`. |

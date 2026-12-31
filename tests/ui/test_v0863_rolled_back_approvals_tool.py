@@ -190,7 +190,9 @@ def test_the_rows_preview_give_back_and_undo() -> None:
     )
     assert applied.undo_operation_id == "a" * 32 and applied.count == 1
     assert applied.written == ("1978:decision-1978",)
-    assert applied.next_step is not None and applied.next_step.place == review_place("approved")
+    assert applied.next_step is not None and applied.next_step.place is not None
+    assert applied.next_step.place.value("state") == review_place("approved").value("state")
+    assert applied.next_step.place.value("paths") == (r"X:\Music\Argent - Hold Your Head Up.mp3",)
 
     undone = tool.undo(service, "a" * 32)
     assert service.calls[-1] == ("undo", {"run_id": "a" * 32})
@@ -252,7 +254,10 @@ def test_the_pane_tells_what_happened_to_the_file() -> None:
     audit = tool.audit(service, lambda *_args: None, lambda: False)
     assert audit.rows[1].cells[2] == "Put back after an interruption"
     assert "because the Apply that wrote it was interrupted" in tool.why(audit.rows[1]).text
-    assert audit.read_note == "Found 4 files in the write journal. This check wrote nothing."
+    assert (
+        audit.read_note
+        == "Found 4 files in the record of earlier writes. This check wrote nothing."
+    )
 
 
 @pytest.mark.parametrize("undoable", [True, False])
@@ -332,7 +337,7 @@ def test_giving_back_and_its_undo_only_change_beatneats_records(qtbot: Any) -> N
     page, specs = open_page(qtbot, service, RolledBackApprovalsTool())
     shell = page._view.shell
     assert on_new_page(page.adapter)
-    assert shell.steps.facts[0].text() == "The write journal"
+    assert shell.steps.facts[0].text() == "The record of earlier writes"
     page.audit_button.click()
     idle(qtbot, page, lambda: page._audit_summary is not None)
     headline = shell.summary.headline_label.text()

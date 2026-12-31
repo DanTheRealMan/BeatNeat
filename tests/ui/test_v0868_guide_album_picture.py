@@ -30,7 +30,7 @@ def test_guide_lists_only_matching_pictures_and_names_the_changed_one(
         for row, album in enumerate(("Harbor Lines", "Low Tide")):
             assert table.item(row, 0).text() == album
             assert table.item(row, 2).text() == rf"C:\Music\{album}\folder.jpg"
-            assert table.item(row, 3).text() == "Move to managed recovery"
+            assert table.item(row, 3).text() == "Move to the recovery folder"
 
     root = tmp_path / "no-library-needed"
     capture(root, inspect)

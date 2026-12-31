@@ -3,7 +3,7 @@
 ``FingerprintController`` runs the fingerprint job (a ``FingerprintWorker`` on its own thread,
 ``WindowJob`` key ``fingerprint``) for the selected tracks or the ones automated processing hands
 it, in batches when fingerprinting runs automatically after a scan: per-file progress, an
-estimated time left from this job and the history, the finished job's summary, and the next
+estimated time left from recent completions, the finished job's summary, and the next
 automatic batch. Closing the window asks the job to stop after the current file and waits for it.
 The shared controls (0.8.22, 0.8.61): Pause ends after the current file and keeps the files
 left for Continue; Cancel ends there and forgets them, so the next Start begins fresh (the
@@ -34,7 +34,7 @@ from beatneat.ui.home_workspace import plural
 from beatneat.ui.job_choices import guard_start
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, WindowJob
-from beatneat.ui.window_text import batch_eta_label, safe_status_error
+from beatneat.ui.window_text import measured_time_left, safe_status_error
 from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
@@ -133,9 +133,6 @@ class FingerprintController(JobController):
         self.job.begin(len(paths), carried=carried)
         self.job.started_at = time.monotonic()
         self.job.total = len(paths)
-        self.job.historical_seconds_per_item = self._window._historical_eta_seconds_per_item(
-            "fingerprint"
-        )
         self._fingerprint_workflow_operation_id = self._window._record_workflow_activity(
             operation_kind="research",
             event_type="STARTED",
@@ -167,12 +164,7 @@ class FingerprintController(JobController):
         self._window.progress_bar.setValue(0)
         self._window.progress_bar.show()
         scope_label = "automatic" if automatic else "selected"
-        initial_eta = batch_eta_label(
-            started_at=self.job.started_at,
-            completed=0,
-            total=len(paths),
-            historical_seconds_per_unit=self.job.historical_seconds_per_item,
-        )
+        initial_eta = measured_time_left(self.job.progress)
         self._window.status_label.setText(
             f"Fingerprinting 0 of {len(paths)} {scope_label} files · {initial_eta}"
         )
@@ -190,12 +182,7 @@ class FingerprintController(JobController):
         self._fingerprint_done = completed
         self.job.advance(completed, total)
         self._window._queue_live_list_refresh(Path(path_text), review=True, duplicates=True)
-        eta = batch_eta_label(
-            started_at=self.job.started_at,
-            completed=completed,
-            total=total,
-            historical_seconds_per_unit=self.job.historical_seconds_per_item,
-        )
+        eta = measured_time_left(self.job.progress)
         self._window.status_label.setText(
             f"Fingerprinting {completed} of {total} · {Path(path_text).name} · {eta}"
         )
@@ -272,6 +259,7 @@ class FingerprintController(JobController):
         # Nothing is offered to continue after a failure (the fingerprints stored stay, and the
         # files still missing one are found again by the next run).
         self.durable.finished()
+        self.job.notify_failure(self._window)
         self._window.status_label.setText("Fingerprint job failed")
         self._window.status_label.setToolTip(safe_status_error(message))
         self._window._record_workflow_activity(
@@ -308,7 +296,9 @@ class FingerprintController(JobController):
         """Drain the next bounded pending batch after a successful scan or prior batch."""
 
         with self._window._session_factory() as session:
-            paths = InventoryRepository(session).list_pending_fingerprint_paths(limit=500)
+            paths = InventoryRepository(session).list_pending_fingerprint_paths(
+                limit=500, files=self._window.scan_controller._selected_scope_files
+            )
         if not paths:
             self._window._automatic_fingerprint_cycle = False
             self._window.status_label.setText("Automatic fingerprinting complete")

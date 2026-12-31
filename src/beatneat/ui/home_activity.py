@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.activity_feed import (
+    COVER_UNDO,
     FORMAT_CONVERSION_JOURNAL,
     FORMAT_RENAME,
     LETTER_REPAIR,
@@ -222,7 +223,7 @@ def needs_detail(entry: ActivityEntry) -> bool:
 def verified(entry: ActivityEntry) -> bool:
     """A write whose backups and result were verified (every committed write is)."""
 
-    if entry.outcome != "done" or is_undo(entry):
+    if entry.outcome != "done" or entry.in_part or is_undo(entry):
         return False
     if entry.change is not None:
         return entry.journal in _FILE_JOURNALS
@@ -302,7 +303,26 @@ def _change_title(entry: ActivityEntry) -> str:
         "folder_art": (msg.HOME_MOVED_ART, msg.FOLDER_ART_RESTORED),
         "library_removal": (msg.HOME_RECYCLED, msg.HOME_RECYCLED),
     }
-    return names[change.category][int(change.is_undo)](n=change.count).rstrip(".")
+    title = names[change.category][int(change.is_undo)](n=change.count).rstrip(".")
+    return with_older(entry, title)
+
+
+def with_older(entry: ActivityEntry, title: str) -> str:
+    """A title with a count: 0.9.10, it says when older ones of the same series follow. The
+    English titles have it already ("at least 1,000 tracks")."""
+
+    return f"{title} · {msg.ACTIVITY_SERIES_OLDER()}" if entry.at_least else title
+
+
+def series_words(entry: ActivityEntry) -> str:
+    """What the Undo of such a row takes back, and the way to the rest ("": it is counted whole)."""
+
+    if not entry.at_least:
+        return ""
+    if entry.batch_undo_operation_id is None and entry.undo_operation != COVER_UNDO:
+        return msg.ACTIVITY_SERIES_REST()
+    covers = entry.undo_operation == COVER_UNDO  # those that are back already are known
+    return msg.ACTIVITY_SERIES_UNDO(n=entry.undo_asked if covers else entry.count)
 
 
 def row_detail(entry: ActivityEntry) -> str:
@@ -341,7 +361,9 @@ def row_detail(entry: ActivityEntry) -> str:
         parts.append(msg.HOME_RECOVERABLE())
     elif change.category in {"library_removal", "folder_art"}:
         parts.append(msg.HOME_MANAGED())
-    if entry.outcome == "undone":
+    if series := series_words(entry):
+        parts.append(series)
+    if entry.outcome == "undone" and not is_undo(entry):
         parts.append(msg.HOME_LATER_UNDONE())
     elif (
         viewing_draft()  # else the title says it
@@ -678,7 +700,7 @@ class HomeActivityRow(QFrame):
             return
         button = self.undo_button
         if button is None:
-            count = entry.undo_count
+            count = entry.undo_asked
             label = msg.HOME_UNDO() if count <= 1 else msg.HOME_UNDO_ALL(count=count)
             if entry.source == "album_cover_group":
                 label = msg.HOME_UNDO_PICTURE(n=entry.count)

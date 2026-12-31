@@ -55,7 +55,8 @@ from beatneat.providers.assistant_clients import (
     _post,
     _server_sent_events,
 )
-from beatneat.providers.http import HttpTransport, UrllibTransport
+from beatneat.providers.http import HttpTransport
+from beatneat.providers.outgoing import NOT_CONNECTED, Connect
 
 # Models with Anthropic's server-side refusal fallback (Claude Haiku 5.5 has none).
 FALLBACK_MODELS: Final = frozenset({"claude-sonnet-5-5", "claude-opus-5-5"})
@@ -327,6 +328,7 @@ class ClaudeEvidenceClient:
         api_key: str,
         model: str,
         transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not api_key.strip():
@@ -337,7 +339,7 @@ class ClaudeEvidenceClient:
             )
         self.model = model
         self._key = api_key.strip()
-        self._transport = transport or UrllibTransport(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
+        self._transport = transport or connect(maximum_body_bytes=MAXIMUM_RESPONSE_BYTES)
         self._clock = clock
 
     def _headers(self) -> dict[str, str]:
@@ -512,6 +514,7 @@ class OllamaEvidenceClient:
         model: str,
         endpoint: str = "",
         transport: HttpTransport | None = None,
+        connect: Connect = NOT_CONNECTED,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         base = (endpoint.strip() or DEFAULT_OLLAMA_URL).rstrip("/")
@@ -523,7 +526,7 @@ class OllamaEvidenceClient:
         origin = _endpoint_origin(base, "Ollama")
         self.model = model.strip()
         self._url = f"{base}/api/chat"
-        self._transport = transport or UrllibTransport(
+        self._transport = transport or connect(
             maximum_body_bytes=MAXIMUM_RESPONSE_BYTES, mirror=origin
         )
         self._clock = clock

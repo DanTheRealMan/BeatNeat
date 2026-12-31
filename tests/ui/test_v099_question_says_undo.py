@@ -7,6 +7,7 @@ this is done". Everything is synthetic.
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,7 +15,10 @@ from PySide6.QtWidgets import QLabel
 from tests.ui.test_v099a_tool_page import _LabelTool, _Service
 from tests.ui.tool_pages import apply, idle, open_page
 
-from beatneat.ui import audio_leveling_page, tempo_key_page
+from beatneat.automation.audio_leveling_operations import LevelingItem
+from beatneat.domain.audio_leveling import GainMethod, LevelingMethod, LevelingOptions
+from beatneat.ui import leveling_workbench, tempo_key_workbench
+from beatneat.ui.leveling_workbench import LevelingWorkbench
 from beatneat.ui.tool_model import ToolRow
 from beatneat.ui.write_confirmation import StructuredWriteDialog, WriteConfirmationSpec
 
@@ -70,10 +74,29 @@ def test_the_shared_page_knows_it_from_the_rows(qtbot: Any, kind: str, badge: bo
     assert specs[-1].can_undo is badge
 
 
-def test_leveling_and_measuring_name_what_stays() -> None:
-    tags = [{"status": "ready", "gain_method": "tags"}, {"status": "refused"}]
+def test_leveling_and_measuring_name_what_stays(tmp_path: Path) -> None:
     named = ("audio", "all other tags", "cover art", "file names")
-    assert audio_leveling_page._unchanged(tags) == named
-    assert tempo_key_page._unchanged() == named
+
+    def leveling(*methods: GainMethod) -> WriteConfirmationSpec:
+        options = LevelingOptions(method=LevelingMethod.MP3)
+        items = [
+            LevelingItem(
+                source=tmp_path / f"{number}.mp3",
+                status="ready",
+                gain_method=method,
+                track_gain_db=-3.0,
+                applied_gain_db=None if method is GainMethod.TAGS else -3.0103,
+            )
+            for number, method in enumerate(methods)
+        ]
+        rows = [LevelingWorkbench._row(item, options, "ready").data for item in items]
+        return leveling_workbench._question(rows, {})
+
+    tags = leveling(GainMethod.TAGS)
+    assert tags.can_undo and tags.unchanged == named
     # A change of the audio itself promises nothing about it.
-    assert audio_leveling_page._unchanged([*tags, {"status": "ready", "gain_method": "x"}]) == ()
+    gain = leveling(GainMethod.TAGS, GainMethod.MP3_FRAME_GAIN)
+    assert gain.can_undo and gain.unchanged == ()
+
+    tempo = tempo_key_workbench._question([], {}, 0)
+    assert tempo.can_undo and tempo.unchanged == named

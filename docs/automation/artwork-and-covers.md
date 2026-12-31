@@ -685,7 +685,7 @@ first four at least; the file's tags fill what is not named) and an optional `ki
 | `keywords` | `queries`, `themes`, `places`, `words` the Commons search used |
 | `kinds`, `kind_counts` | The kinds searched in order (`representative_cover_kinds`, then the generated cover when `representative_cover_generated` is on) |
 | `candidates` | Ranked nearest first; each has `rank`, `representative_kind`, `kind_label`, `source` (`deezer`, `musicbrainz`, `wikidata`, `discogs`, `wikimedia`, `generated`), `provider_key`, `image_id`, `image_url`, `provider_url`, `title`, `year`, `reason`, `query`, `license` (`name`, `class`, `url`, `author`, `attribution_required`, `restrictions`; Commons images), `attribution`, `generated`, `carries_song`, `same_title`, `width`, `height`, `short_side`, `below_preferred_size`, `sha256`, `perceptual_hash`, `pin_target` (with `representative` and `representative_kind`) and `preview_is_thumbnail` |
-| `source_outcomes` | What each source answered (`succeeded`, `no_match`, `failed`) |
+| `source_outcomes` | What each source answered (`succeeded`, `no_match`, `failed`), or `away`: Deezer has refused every request for 7 days, so the search isn't `incomplete` because of it |
 | `preferred_minimum`, `license_filter`, `full_auto_representative_covers`, `pin_guidance` | The settings applied and how to pin |
 
 **Pinning one.** Pin a candidate's `pin_target` (`provider_key` and `image_id` while the
@@ -886,10 +886,13 @@ qualifiers and disc numbers ignored). A single-album folder has one title and ke
 Folder Artwork holds back **Intake folders** (`intake_folders`), additional `excluded_roots`,
 and their subfolders. With Intake folders empty, no folder is held back for hand management.
 
-**Quarantine.** `library.folder_art.quarantine.preview` takes `folders` (1-256) and optional
+**Quarantine.** `library.folder_art.quarantine.preview` takes all selected `folders` and optional
 `excluded_roots`. It returns `confirmation_id`, the `members` (every image with its size and mtime),
 the eligible `folders`, `skipped` folders with their reason, `destination_policy`, `recovery_root`,
-`recovery_capacity` and `plex_follow_through`.
+`recovery_capacity` and `plex_follow_through`. For managed recovery, `recovery_paths` maps each full
+source path to its exact destination. `removal_destinations` identifies Windows Recycle Bin items.
+Each preview plans a fresh `batch_operation_id` without creating folders or writing a journal entry.
+Pass the opaque `confirmation_id` back unchanged. After an upgrade or a completed move, preview again.
 
 `library.folder_art.quarantine.execute` with the same `folders` and the `confirmation_id` re-audits
 with the current intake settings. The confirmation must still match before the images move:
@@ -914,7 +917,7 @@ The result has `batch_operation_id`, per-folder `operations` with SHA-256 `recei
 every managed-recovery image not restored yet, with its attributes; an occupied name is refused
 (`blocked`) and its recovery copy kept; Recycle Bin images are listed under `recycle_bin_paths`.
 
-**Plex repair.** `plex.folder_art.repair.preview` (`folders`, 1-256) compares the folders' current
+**Plex repair.** `plex.folder_art.repair.preview` (`folders`) compares the folders' current
 inventory tracks with Plex (`plex.compare` with content verification) and plans each Plex album:
 `upload_embedded_cover` when the tracks embed covers that agree (the largest is uploaded),
 `refresh_album` when the poster is a folder image (in the folder or recorded at quarantine) and the
@@ -1026,7 +1029,7 @@ Albums view does:
   count) is `status` `needs_choice` under `mixed_covers_ties` `ask` (the default) and lists its
   `candidates`: each with the fields of a main cover, the `odd_tracks` it would be written to and
   its `choice` (the picture's SHA-256).
-- **Preview** (`library.albums.mixed_covers.preview`, 1-500 `keys`, optional `choices`): reads
+- **Preview** (`library.albums.mixed_covers.preview`, all selected `keys`, optional `choices`): reads
   the main cover's bytes from its file (the SHA-256 must be the facts'), checks each odd track on
   disk (`current`) and, under `mixed_covers_compilations` `leave`, the tracks' compilation flags
   (`compilation_flag`); returns the albums, `recovery_capacity` and a `confirmation_id` (15

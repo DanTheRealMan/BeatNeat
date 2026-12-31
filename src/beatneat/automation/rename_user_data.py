@@ -33,6 +33,11 @@ rename, lossless and MP2 conversions, the keep-path tools' renames to fit). This
 Removals are not renames: ``library.delete`` and the duplicate recycles keep no successor of their
 own, and the duplicates removal carries user data itself (``duplicate_user_data_events``).
 
+0.9.10: a restored song waits here too (``restored``; its path is its own successor): Plex gives it
+a new item without the stars, plays and collections it had. ``automation/restored_songs_plex``
+writes these entries and follows them; they do not depend on the setting for renamed files, and
+the song gets only what Plex shows none of (``domain/plex_user_data.plan_own_values``).
+
 Never blocking: a refused Plex read or an unavailable journal is reported and the file operation
 goes on, as for the playlist carry.
 """
@@ -43,17 +48,21 @@ import hashlib
 import json
 import threading
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
 
+from beatneat.application.companion_files import CompanionFileError
 from beatneat.application.dropped_plex_history import USER_DATA_NOT_MOVED_MESSAGE
 from beatneat.application.home_overview import plural
+from beatneat.application.metadata_mutation import MetadataMutationError, capture_file_identity
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
     plex_path_match_key,
 )
+from beatneat.application.removal_playlists import retained_audio_digest
 from beatneat.automation.duplicate_user_data_operations import TargetCarry, _rating_keys
 from beatneat.config import UserSettings
 from beatneat.db.plex_repair_journal import (
@@ -61,14 +70,28 @@ from beatneat.db.plex_repair_journal import (
     JournalEntry,
     NewJournalEvent,
     RepairJournal,
+    restore_receipts,
     validate_hex_id,
 )
 from beatneat.db.repositories import normalize_path
-from beatneat.domain.plex_user_data import PlexCarryPlan, PlexUserData, plan_plex_carry
+from beatneat.domain.plex_user_data import (
+    PlexCarryPlan,
+    PlexUserData,
+    plan_own_values,
+    plan_plex_carry,
+)
+from beatneat.ui.messages_pages import (
+    DUP_RESTORE_PLEX_CHANGED,
+    DUP_RESTORE_PLEX_CHECK,
+    DUP_RESTORE_PLEX_FOUND,
+    DUP_RESTORE_PLEX_PARTIAL,
+    DUP_RESTORE_PLEX_PLAYS,
+)
 
 if TYPE_CHECKING:
     from beatneat.application.plex_integration import PlexPathMapper
     from beatneat.automation.service import AutomationService
+    from beatneat.db.engine import SessionFactory
 
 LIST_OPERATION: Final = "plex.renames.user_data.list"
 PREVIEW_OPERATION: Final = "plex.renames.user_data.carry.preview"
@@ -83,6 +106,12 @@ PLAY_POLICY: Final = "add"
 TAG_POLICY: Final = "user_added"
 OPEN_STATES: Final[tuple[str, ...]] = ("FAILED", "MOVED")
 UNDO_STATES: Final = frozenset({"CARRIED", "PARTIAL", "UNDO_FAILED"})
+# 0.9.10: on the entry of a song that a restore brought back, its kept copy, and the removal.
+RESTORED_KEY: Final = "restored"
+KEPT_KEY: Final = "kept_path"
+REMOVAL_KEY: Final = "removal_operation_id"
+# 0.9.10: what a restored song still waits for, once a part of it went to its own song again.
+HELD_KEY: Final = "held_now"
 # Removals have no renamed successor (library.delete, recycles) or carry user data themselves
 # (the duplicates removal).
 REMOVAL_KINDS: Final = frozenset(
@@ -124,6 +153,13 @@ def _key(path: str | Path) -> str:
     return normalize_path(Path(str(path)))
 
 
+def history_guid(item: PlexUserData) -> str | None:
+    """Only an agent track GUID identifies listener history across Plex items."""
+    guid = (item.guid or "").casefold()
+    prefix = "plex://track/"
+    return guid if guid.startswith(prefix) and guid[len(prefix) :].strip() else None
+
+
 def worth_carrying(data: PlexUserData) -> bool:
     """Whether an item holds anything a carry gives its successor (skips are not carried)."""
 
@@ -141,6 +177,9 @@ def _successor(entry: JournalEntry) -> str | None:
 
 def _sources(entry: JournalEntry) -> list[tuple[str, PlexUserData]]:
     found: list[tuple[str, PlexUserData]] = []
+    held = entry.outcome.get(HELD_KEY)
+    if is_restored(entry) and isinstance(held, Mapping):
+        return [(entry.scope, PlexUserData.from_document(held))]
     for item in entry.started.get("sources") or ():
         if isinstance(item, Mapping) and isinstance(item.get("plex"), Mapping):
             try:
@@ -150,6 +189,91 @@ def _sources(entry: JournalEntry) -> list[tuple[str, PlexUserData]]:
             except ValueError:
                 continue
     return found
+
+
+def is_restored(entry: JournalEntry) -> bool:
+    """0.9.10: the entry of a restored song, which waits for its own stars and plays."""
+
+    return entry.started.get(RESTORED_KEY) is True
+
+
+def restored_file(factory: SessionFactory, path: str, removal: str) -> dict[str, Any] | None:
+    """Bind a verified restore to its removal, bytes and audio, also for older receipts."""
+
+    receipt = restore_receipts(factory, [path]).get(path)
+    if not receipt or receipt.get(REMOVAL_KEY) != removal:
+        return None
+    return verified_restore(receipt)
+
+
+def verified_restore(original: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not original:
+        return None
+    try:
+        identity = capture_file_identity(Path(original["path"]))
+        if (
+            identity.size_bytes != original["size_bytes"]
+            or identity.sha256_hex != original["sha256"]
+        ):
+            return None
+        audio = retained_audio_digest(identity.path)
+        if identity.path.stat().st_mtime_ns != identity.modified_time_ns:
+            return None
+    except (CompanionFileError, MetadataMutationError, OSError, ValueError):
+        return None
+    return {
+        **original,
+        "modified_time_ns": identity.modified_time_ns,
+        "audio_sha256": audio,
+    }
+
+
+def matches_restore(factory: SessionFactory, entry: JournalEntry) -> bool:
+    if not is_restored(entry):
+        return True
+    if _successor(entry) != entry.scope:
+        return False
+    removal = str(entry.started.get(REMOVAL_KEY) or "")
+    proof = entry.outcome.get("restored_file")
+    if "restored_file" not in entry.outcome:
+        # Legacy entries can only be proved against the original removal and restore.
+        return restored_file(factory, entry.scope, removal) is not None
+    return isinstance(proof, dict) and proof == restored_file(factory, entry.scope, removal)
+
+
+def restored_entries(
+    session_factory: SessionFactory, paths: Sequence[str | Path]
+) -> list[JournalEntry]:
+    """0.9.10: the entries of these songs' restores, oldest first."""
+
+    journal = RepairJournal(session_factory, RENAME_USER_DATA_SPEC)
+    return [
+        entry
+        for entry in journal.scope_entries([str(path) for path in paths])
+        if is_restored(entry)
+        and (entry.state not in OPEN_STATES or matches_restore(session_factory, entry))
+    ]
+
+
+def still_waiting(entries: Iterable[JournalEntry]) -> dict[str, PlexUserData]:
+    """0.9.10: what restored songs still wait to get back in Plex, by normalized path. A step that
+    takes such a song away again records it as the song's own."""
+
+    return {
+        _key(entry.scope): replace(sources[0][1], rating_key=None)
+        for entry in entries
+        if entry.state in OPEN_STATES and (sources := _sources(entry))
+    }
+
+
+def _still_matching(client: PlexClient, library_key: str) -> bool:
+    """Whether Plex reads the library now. A song it has just found gets its name afterwards, and
+    what was given to it before that can be gone."""
+
+    try:
+        return client.library_is_scanning(library_key)
+    except Exception:  # the values matter more than the best moment for them
+        return False
 
 
 def _given_at(journal: RepairJournal, entry: JournalEntry) -> int:
@@ -362,7 +486,11 @@ class RenameUserDataOperations:
             chained: dict[str, list[JournalEntry]] = {}
             for entry in journal.head_entries(OPEN_STATES):
                 successor = _successor(entry)
-                if successor is not None and _key(successor) in wanted:
+                if (
+                    successor is not None
+                    and _key(successor) in wanted
+                    and matches_restore(self._service.session_factory, entry)
+                ):
                     chained.setdefault(_key(successor), []).append(entry)
             unresolved = [path for key, path in wanted.items() if key not in known]
             if unresolved:
@@ -546,12 +674,18 @@ class RenameUserDataOperations:
             and isinstance(item.get("rating_key"), str)
             and item.get("source_path")
         }
-        if not rating_keys or self.mode() != "carry":
+        if not rating_keys:
             return None
+        follows = self.mode() == "carry"
         try:
+            journal = self._journal()
+            ordinary = journal.head_entries(OPEN_STATES) if follows else ()
             entries = [
                 entry
-                for entry in self._journal().head_entries(OPEN_STATES)
+                for entry in (
+                    *(entry for entry in ordinary if not is_restored(entry)),
+                    *journal.restored_heads(OPEN_STATES),
+                )
                 if (successor := _successor(entry)) is not None and _key(successor) in rating_keys
             ]
         except Exception as exc:  # pragma: no cover - database unavailable
@@ -559,7 +693,7 @@ class RenameUserDataOperations:
         if not entries:
             return None
         try:
-            return self._carry(entries, rating_keys, look_up=False, check_setting=True)
+            return self._carry(entries, rating_keys, look_up=False, check_setting=follows)
         except _Unavailable as exc:
             return {"status": exc.status, "message": str(exc), "counts": {}, "items": []}
         except (PlexIntegrationError, ValueError) as exc:
@@ -579,8 +713,11 @@ class RenameUserDataOperations:
         writer = self._service._duplicate_user_data()
         items: list[dict[str, Any]] = []
         with _CARRY_LOCK:
-            current = {entry.entry_id: entry for entry in journal.head_entries(OPEN_STATES)}
-            entries = [current[entry.entry_id] for entry in entries if entry.entry_id in current]
+            entries = [
+                entry
+                for entry in journal.entries([entry.entry_id for entry in entries])
+                if entry.state in OPEN_STATES
+            ]
             keys = dict(rating_keys)
             if look_up:
                 missing = sorted(
@@ -606,11 +743,50 @@ class RenameUserDataOperations:
                 if wanted
                 else {}
             )
+            restored = [entry for entry in entries if is_restored(entry)]
+            shared = self._shared_with_kept(client, mapper, library_key, restored, keys, targets)
+            matching: bool | None = None
+            groups: dict[str, list[JournalEntry]] = {}
+            histories: dict[str, list[str]] = {}
+            for member in restored:
+                resolved = keys.get(_key(member.scope))
+                if resolved and resolved in targets:
+                    if not matches_restore(self._service.session_factory, member):
+                        items.append(self._changed(journal, member))
+                        continue
+                    if resolved not in groups and (guid := history_guid(targets[resolved])):
+                        histories.setdefault(guid, []).append(resolved)
+                    groups.setdefault(resolved, []).append(member)
+            # Each rating key owns its tags. Only one of the keys for a Plex track
+            # may restore the listener's history, even before the batched read-back.
+            peers: dict[str, list[str]] = {}
+            members: dict[str, list[JournalEntry]] = {}
+            uncertain: set[str] = set()
+            for keys_together in histories.values():
+                if len(keys_together) < 2:
+                    continue
+                first = keys_together[0]
+                peers.update(dict.fromkeys(keys_together, keys_together))
+                members[first] = [e for k in keys_together for e in groups[k]]
+                readings = {
+                    (targets[k].account_id, targets[k].view_count, targets[k].user_rating)
+                    for k in keys_together
+                }
+                if len(readings) != 1 or any("restore_intent" in e.outcome for e in members[first]):
+                    uncertain.add(first)
+            history_plans: dict[str, PlexCarryPlan] = {}
+            handled: set[str] = set()
+            companions: dict[str, list[JournalEntry]] = {}
             pending: list[tuple[JournalEntry, PlexCarryPlan, str, dict[str, Any], list[str]]] = []
             for entry in entries:
                 successor = cast(str, _successor(entry))
                 key = keys.get(_key(successor))
                 target = None if key is None else targets.get(key)
+                own = is_restored(entry)
+                if own and target is not None and not str(target.guid or "").startswith("plex://"):
+                    if matching is None:
+                        matching = _still_matching(client, library_key)
+                    target = None if matching else target
                 if key is None or target is None:
                     items.append(
                         {
@@ -622,35 +798,96 @@ class RenameUserDataOperations:
                         }
                     )
                     continue
-                plan = plan_plex_carry(
-                    target,
-                    _sources(entry),
-                    rating_policy=RATING_POLICY,
-                    play_count_policy=PLAY_POLICY,
-                    tag_policy=TAG_POLICY,
-                )
-                if plan.empty:
-                    journal.append(
-                        NewJournalEvent(
-                            entry_id=entry.entry_id,
-                            event_type="NOT_NEEDED",
-                            run_id=entry.run_id,
-                            scope=entry.scope,
-                            message=(
-                                "The new Plex item already holds the rating, plays and tags "
-                                "(the same guid, or Plex kept the item)."
-                            ),
-                            details=_bounded(
-                                {
-                                    "successor_path": successor,
-                                    "target_rating_key": key,
-                                    "plan": plan.document(),
-                                    "target": target.document(),
-                                }
-                            ),
+                group = [entry]
+                if own:
+                    if key in handled or key not in groups:
+                        continue
+                    handled.add(key)
+                    group = groups[key]
+                    group.sort(key=lambda e: "restore_intent" not in e.outcome)
+                    entry = group[0]
+                    successor = entry.scope
+                sources = [source for member in group for source in _sources(member)]
+                related = peers.get(key) if own else None
+                owners = group
+                if related:
+                    owners = members[related[0]]
+                    if "restore_intent" not in entry.outcome and (
+                        related[0] in uncertain
+                        or (key != related[0] and related[0] not in history_plans)
+                    ):
+                        for member in group:
+                            items.append(
+                                self._item(
+                                    member,
+                                    member.scope,
+                                    member.state,
+                                    failures=[DUP_RESTORE_PLEX_PARTIAL.text],
+                                )
+                            )
+                        continue
+                    if key == related[0]:
+                        sources.extend(
+                            (path, replace(data, tags={}))
+                            for other in related[1:]
+                            for member in groups[other]
+                            for path, data in _sources(member)
                         )
+                plan = (
+                    plan_own_values(
+                        target,
+                        *sources[0],
+                        also=sources[1:],
+                        shared=bool(related and key != related[0])
+                        or any(member.entry_id in shared for member in owners),
                     )
-                    items.append(self._item(entry, successor, "NOT_NEEDED", plan=plan))
+                    if own and sources
+                    else plan_plex_carry(
+                        target,
+                        sources,
+                        rating_policy=RATING_POLICY,
+                        play_count_policy=PLAY_POLICY,
+                        tag_policy=TAG_POLICY,
+                    )
+                )
+                if own and "restore_intent" in entry.outcome:
+                    items.extend(self._recover(journal, group, target, plan))
+                    continue
+                if plan.empty and not related:
+                    journal.append_many(
+                        [
+                            NewJournalEvent(
+                                entry_id=member.entry_id,
+                                event_type="NOT_NEEDED",
+                                run_id=member.run_id,
+                                scope=member.scope,
+                                message=(
+                                    DUP_RESTORE_PLEX_FOUND.text
+                                    if own
+                                    else "The new Plex item already holds the rating, plays "
+                                    "and tags (the same guid, or Plex kept the item)."
+                                ),
+                                details=_bounded(
+                                    {
+                                        "successor_path": _successor(member),
+                                        "target_rating_key": key,
+                                        "plan": plan.authority() if own else plan.document(),
+                                        "target": target.document(),
+                                    }
+                                ),
+                            )
+                            for member in group
+                        ]
+                    )
+                    items.extend(
+                        self._item(
+                            member,
+                            cast(str, _successor(member)),
+                            "NOT_NEEDED",
+                            plan=plan if member is entry else None,
+                        )
+                        for member in group
+                    )
                     continue
                 applied: dict[str, Any] = {"rating": None, "plays_added": 0, "tags": {}}
                 failures: list[str] = []
@@ -660,7 +897,20 @@ class RenameUserDataOperations:
                     target_reason="renamed",
                     plex_plan=plan,
                 )
-                writer._apply_plex_writes(carry, applied, failures, target)
+                if own and not plan.empty:
+                    self._intent(journal, entry, target, plan)
+                    check = owners if related and key == related[0] else group
+                    if changed := [
+                        e for e in check if not matches_restore(self._service.session_factory, e)
+                    ]:
+                        items.extend(self._changed(journal, e) for e in changed)
+                        continue
+                if own:
+                    companions[key] = group[1:]
+                    if related and key == related[0]:
+                        history_plans[key] = plan
+                if not plan.empty:
+                    writer._apply_plex_writes(carry, applied, failures, target)
                 pending.append((entry, plan, key, applied, failures))
             after: dict[str, PlexUserData] = {}
             read_error: str | None = None
@@ -676,7 +926,17 @@ class RenameUserDataOperations:
                 except (PlexIntegrationError, ValueError) as exc:
                     read_error = str(exc)[:200]
             for entry, plan, key, applied, failures in pending:
-                items.append(
+                if is_restored(entry) and key in peers and (seen := after.get(key)):
+                    history = history_plans[peers[key][0]]
+                    if (
+                        seen.guid != targets[key].guid
+                        or seen.account_id != targets[key].account_id
+                        or seen.user_rating != history.rating_after
+                        or seen.view_count != targets[key].view_count + history.plays_to_add
+                        or history.plays_capped
+                    ):
+                        failures.append(DUP_RESTORE_PLEX_PARTIAL.text)
+                items.extend(
                     self._finish(
                         journal,
                         entry,
@@ -687,6 +947,7 @@ class RenameUserDataOperations:
                         targets[key],
                         after.get(key),
                         read_error,
+                        companions.get(key, ()) if is_restored(entry) else (),
                     )
                 )
         counts: dict[str, int] = {}
@@ -694,11 +955,53 @@ class RenameUserDataOperations:
             label = str(item.get("result") or item.get("state"))
             counts[label] = counts.get(label, 0) + 1
         return {
-            "status": "carried" if items else "nothing_to_carry",
+            "status": "partial"
+            if any(item.get("failures") for item in items)
+            else "carried"
+            if items
+            else "nothing_to_carry",
             "counts": counts,
             "items": items,
             "limitations": LIMITATIONS,
         }
+
+    @staticmethod
+    def _shared_with_kept(
+        client: PlexClient,
+        mapper: PlexPathMapper,
+        library_key: str,
+        restored: Sequence[JournalEntry],
+        keys: Mapping[str, str],
+        targets: Mapping[str, PlexUserData],
+    ) -> frozenset[str]:
+        """0.9.10: the entries of restored songs that Plex shows as the same track as their kept
+        copy (one agent guid): they have one rating and one play count in Plex."""
+
+        wanted: dict[str, tuple[str, str]] = {}
+        for entry in restored:
+            kept, successor = entry.started.get(KEPT_KEY), _successor(entry)
+            target = targets.get(keys.get(_key(successor or ""), ""))
+            guid = "" if target is None else str(target.guid or "").casefold()
+            if isinstance(kept, str) and guid.startswith("plex://"):
+                wanted[entry.entry_id] = kept, guid
+        if not wanted:
+            return frozenset()
+        found = _rating_keys(
+            client, mapper, library_key, sorted({kept for kept, _guid in wanted.values()})
+        )
+        guids = (
+            {
+                item.rating_key: str(item.guid or "").casefold()
+                for item in client.read_user_data(sorted(set(found.values())))
+            }
+            if found
+            else {}
+        )
+        return frozenset(
+            entry_id
+            for entry_id, (kept, guid) in wanted.items()
+            if guids.get(found.get(_key(kept), "")) == guid
+        )
 
     @staticmethod
     def _item(
@@ -721,6 +1024,99 @@ class RenameUserDataOperations:
             "failures": list(failures),
         }
 
+    def _changed(self, journal: RepairJournal, entry: JournalEntry) -> dict[str, Any]:
+        journal.append(
+            NewJournalEvent(
+                entry.entry_id,
+                "NOT_NEEDED",
+                entry.run_id,
+                entry.scope,
+                DUP_RESTORE_PLEX_CHANGED.text,
+                {"successor_path": entry.scope, "reason": "restore_changed"},
+            )
+        )
+        return self._item(
+            entry, entry.scope, "NOT_NEEDED", failures=[DUP_RESTORE_PLEX_CHANGED.text]
+        )
+
+    @staticmethod
+    def _intent(
+        journal: RepairJournal, entry: JournalEntry, target: PlexUserData, plan: PlexCarryPlan
+    ) -> None:
+        # FAILED is the journal's retryable state. On restart inspect Plex before
+        # deciding what was delivered. A scrobble has no idempotency key.
+        journal.append(
+            NewJournalEvent(
+                entry.entry_id,
+                "FAILED",
+                entry.run_id,
+                entry.scope,
+                DUP_RESTORE_PLEX_CHECK.text,
+                {
+                    **entry.outcome,
+                    "restore_intent": {
+                        **plan.authority(),
+                        "before": target.view_count,
+                        "guid": target.guid,
+                        "locked": sorted(target.locked or ()),
+                        "capped": plan.plays_capped,
+                    },
+                },
+            )
+        )
+
+    def _recover(
+        self,
+        journal: RepairJournal,
+        group: Sequence[JournalEntry],
+        target: PlexUserData,
+        plan: PlexCarryPlan,
+    ) -> list[dict[str, Any]]:
+        """Read back an interrupted request. Never replay uncertain increments."""
+        entry = group[0]
+        intent = entry.outcome["restore_intent"]
+        key = intent["target"]
+        rating = intent["rating"]
+        before = replace(target, view_count=intent["before"])
+        plan = replace(
+            plan,
+            target_rating_key=key,
+            plays_to_add=intent["plays"],
+            plays_capped=intent["capped"],
+            tags_to_add=intent["tags"],
+            rating_before=rating[0] if rating else target.user_rating,
+            rating_after=rating[1] if rating else target.user_rating,
+        )
+        failures: list[str] = []
+        applied: dict[str, Any] = {
+            "rating": None,
+            "plays_added": 0,
+            "tags": {},
+            "view_count_before": before.view_count,
+        }
+        if target.rating_key == key and target.guid == intent["guid"]:
+            if rating and target.user_rating == rating[1]:
+                applied["rating"] = {"before": rating[0], "after": rating[1]}
+            elif rating:
+                failures.append(DUP_RESTORE_PLEX_PARTIAL.text)
+            if plan.plays_to_add:
+                count = target.view_count - before.view_count
+                if 0 < count <= plan.plays_to_add:
+                    applied["plays_added"] = count
+                if count != plan.plays_to_add:
+                    failures.append(DUP_RESTORE_PLEX_PARTIAL.text)
+            for kind, values in plan.tags_to_add.items():
+                added = [value for value in values if value in target.tags.get(kind, ())]
+                if added:
+                    applied["tags"][kind] = {"added": added, "was_locked": kind in intent["locked"]}
+                if len(added) != len(values):
+                    failures.append(DUP_RESTORE_PLEX_PARTIAL.text)
+        else:
+            failures.append(DUP_RESTORE_PLEX_PARTIAL.text)
+        return self._finish(
+            journal, entry, plan, key, applied, failures, before, target, None, group[1:]
+        )
+
     def _finish(
         self,
         journal: RepairJournal,
@@ -732,7 +1128,8 @@ class RenameUserDataOperations:
         before: PlexUserData,
         after: PlexUserData | None,
         read_error: str | None,
-    ) -> dict[str, Any]:
+        companions: Sequence[JournalEntry] = (),
+    ) -> list[dict[str, Any]]:
         """Check what Plex reads back and journal the carry's outcome (the duplicates' rules)."""
 
         successor = cast(str, _successor(entry))
@@ -749,33 +1146,74 @@ class RenameUserDataOperations:
                 have = {value.casefold() for value in after.tags.get(kind, ())}
                 if any(value.casefold() not in have for value in info["added"]):
                     failures.append(f"{kind}_not_read_back")
-            if plan.plays_capped:
-                verification["plays_capped"] = True
+        if plan.plays_capped:
+            verification["plays_capped"] = True
+            failures.append(DUP_RESTORE_PLEX_PLAYS.text)
         did = bool(applied["rating"] is not None or applied["plays_added"] or applied["tags"])
-        state = "CARRIED" if not failures else "PARTIAL" if did else "FAILED"
-        journal.append(
-            NewJournalEvent(
-                entry_id=entry.entry_id,
-                event_type=state,
-                run_id=entry.run_id,
-                scope=entry.scope,
-                message=(
-                    "Carried to the new Plex item and read back."
-                    if state == "CARRIED"
-                    else f"Not everything was carried: {', '.join(failures)}."
-                ),
-                details=_bounded(
-                    {
-                        "successor_path": successor,
-                        "applied": {**applied, "target_rating_key": key},
-                        "failures": failures,
-                        "verification": verification,
-                        "plan": plan.authority(),
-                    }
-                ),
-            )
+        state = "CARRIED" if not failures else "PARTIAL" if did or is_restored(entry) else "FAILED"
+        if not failures and plan.empty and is_restored(entry):
+            state = "NOT_NEEDED"
+        receipt = NewJournalEvent(
+            entry_id=entry.entry_id,
+            event_type=state,
+            run_id=entry.run_id,
+            scope=entry.scope,
+            message=(
+                "Carried to the new Plex item and read back."
+                if state == "CARRIED"
+                else DUP_RESTORE_PLEX_FOUND.text
+                if state == "NOT_NEEDED"
+                else DUP_RESTORE_PLEX_PLAYS.text
+                if plan.plays_capped
+                else DUP_RESTORE_PLEX_PARTIAL.text
+                if is_restored(entry)
+                else f"Not everything was carried: {', '.join(failures)}."
+            ),
+            details=_bounded(
+                {
+                    "successor_path": successor,
+                    **{
+                        name: entry.outcome[name]
+                        for name in ("restored_file", HELD_KEY)
+                        if name in entry.outcome
+                    },
+                    "applied": {**applied, "target_rating_key": key},
+                    "failures": failures,
+                    "verification": verification,
+                    "plan": plan.authority(),
+                }
+            ),
         )
-        return self._item(entry, successor, state, plan=plan, applied=applied, failures=failures)
+        # One Undo receipt owns the actual mutation. Close aliases in the same transaction.
+        other_state = "NOT_NEEDED" if state == "CARRIED" else state
+        journal.append_many(
+            [
+                receipt,
+                *(
+                    NewJournalEvent(
+                        other.entry_id,
+                        other_state,
+                        other.run_id,
+                        other.scope,
+                        receipt.message,
+                        {
+                            "successor_path": other.scope,
+                            "shared_with": entry.entry_id,
+                            "verification": verification,
+                            "target_rating_key": key,
+                        },
+                    )
+                    for other in companions
+                ),
+            ]
+        )
+        return [
+            self._item(entry, successor, state, plan=plan, applied=applied, failures=failures),
+            *(
+                self._item(other, other.scope, other_state, failures=failures)
+                for other in companions
+            ),
+        ]
 
     # ---------------------------------------------------------------- operations
 
@@ -960,13 +1398,19 @@ class RenameUserDataOperations:
 __all__ = [
     "CARRY_MODES",
     "EXECUTE_OPERATION",
+    "KEPT_KEY",
     "LIMITATIONS",
     "LIST_OPERATION",
     "PREVIEW_OPERATION",
+    "REMOVAL_KEY",
     "REMOVAL_KINDS",
+    "RESTORED_KEY",
     "UNDO_NOTE",
     "UNDO_OPERATION",
     "RenameCapture",
     "RenameUserDataOperations",
+    "is_restored",
+    "restored_entries",
+    "still_waiting",
     "worth_carrying",
 ]

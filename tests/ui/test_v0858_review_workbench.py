@@ -26,16 +26,17 @@ from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.review_keys import KEYS_HINT, REVIEW_KEYS, key_text
 from beatneat.ui.review_page import KEPT_PAGE, PROPOSALS_PAGE
-from beatneat.ui.review_queue_index import CHANGES_COLUMN, EVIDENCE_COLUMN
+from beatneat.ui.review_queue_index import CHANGES_COLUMN, CONFIDENCE_COLUMN, EVIDENCE_COLUMN
 from beatneat.ui.review_queue_model import REVIEW_HEADERS, REVIEW_HIDDEN_COLUMNS
 
+# Keep real title edits without flagging five different recordings.
 # (file title, current album, proposed title, proposed album, confidence, has a cover)
 _ROWS = (
-    ("one", None, "Ember Season", "Glasshouse", 0.97, False),
-    ("two", None, "Lantern Bay", "Glasshouse", 0.96, True),
-    ("three", "Glasshouse", "Copper Sky", "Glasshouse", 0.62, True),
-    ("four", "Back Roads", "Gravel Hymn", "Back Roads", 0.91, True),
-    ("five", "Back Roads", "Midnight Diner", "Back Roads", 0.58, False),
+    ("Ember Seasons", None, "Ember Season", "Glasshouse", 0.97, False),
+    ("Lantern Bays", None, "Lantern Bay", "Glasshouse", 0.96, True),
+    ("Copper Skies", "Glasshouse", "Copper Sky", "Glasshouse", 0.62, True),
+    ("Gravel Hymns", "Back Roads", "Gravel Hymn", "Back Roads", 0.91, True),
+    ("Midnight Diners", "Back Roads", "Midnight Diner", "Back Roads", 0.58, False),
 )
 
 
@@ -151,7 +152,7 @@ def test_the_state_segment_filters_and_shows_every_state_when_chosen_again(
     qtbot: Any, tmp_path: Path
 ) -> None:
     factory, paths = _library(tmp_path)
-    window = _window(qtbot, factory)
+    window = _window(qtbot, factory, backup_directory=str(tmp_path / "Recovery"))
     queue = window.review_queue_controller
     assert queue.select_review_path(paths[0])
     window.review_page.approve_button.click()
@@ -341,6 +342,8 @@ def test_k_keeps_as_is_and_kept_lists_the_track(qtbot: Any, tmp_path: Path) -> N
     assert not page.review_list_header.isHidden()
     kept = page.review_kept_view
     assert [Path(track.path).name for track in kept.tracks] == [paths[4].name]
+    assert kept.table.model().index(0, 5).data() == "You kept the tags as they are."
+
     page.review_list_back_button.click()
     assert page.review_queue_tabs.currentIndex() == PROPOSALS_PAGE
     assert segment.current() == "all"
@@ -432,7 +435,7 @@ def test_the_columns_menu_choice_is_remembered(qtbot: Any, tmp_path: Path) -> No
     assert menu["Evidence"].isChecked() and not menu["Artist"].isChecked()
 
 
-def test_a_decided_row_stays_until_the_view_changes(qtbot: Any, tmp_path: Path) -> None:
+def test_a_decided_row_leaves_the_tab_immediately(qtbot: Any, tmp_path: Path) -> None:
     factory, paths = _library(tmp_path)
     window = _window(qtbot, factory)
     queue = window.review_queue_controller
@@ -440,8 +443,7 @@ def test_a_decided_row_stays_until_the_view_changes(qtbot: Any, tmp_path: Path) 
     assert segment.current() == "decide"
     assert queue.select_review_path(paths[1])
     window.review_page.approve_button.click()
-    # Still listed where it was (now Approved); the counts change at once.
-    assert "Lantern Bay" in _shown_titles(window)
+    assert "Lantern Bay" not in _shown_titles(window)
     assert segment.buttons["decide"].text() == "To decide 4"
     assert segment.buttons["approved"].text() == "Approved 1"
     # Another view, then To decide again: only what waits for a decision.
@@ -450,3 +452,51 @@ def test_a_decided_row_stays_until_the_view_changes(qtbot: Any, tmp_path: Path) 
     segment.buttons["decide"].click()
     assert "Lantern Bay" not in _shown_titles(window)
     assert len(_shown_titles(window)) == 4
+
+
+def test_first_proposal_and_skip_follow_the_visible_tab(qtbot: Any, tmp_path: Path) -> None:
+    factory, _ = _library(tmp_path)
+    window = _window(qtbot, factory)
+    page = window.review_page
+    assert window.review_selection_controller.selected_count() == 1
+    first = _shown_titles(window)[0]
+    page.review_skip_button.click()
+    assert first not in _shown_titles(window)
+    buttons = window.review_workspace.state_segment.buttons
+    assert buttons["decide"].text() == "To decide 4"
+    buttons["skipped"].click()
+    assert _shown_titles(window) == [first]
+    page.review_search_box.setText("unmatched words")
+    qtbot.wait(350)
+    assert not page.review_empty_state.isVisible()
+
+
+def test_tick_all_reports_and_finds_the_excluded_warning(qtbot: Any, tmp_path: Path) -> None:
+    from beatneat.db.models import IdentificationCandidateModel
+    from beatneat.domain.musicbrainz_recheck import RECHECK_MARKER, RECHECK_REASON
+
+    factory, paths = _library(tmp_path)
+    with factory.begin() as session:
+        row = IdentificationReviewRepository(session).get_queue_item(paths[0])
+        candidate = session.get(IdentificationCandidateModel, row.top_candidate_id)
+        candidate.query_summary = RECHECK_MARKER
+        candidate.why_json = None
+    window = _window(qtbot, factory)
+    page = window.review_page
+    queue = window.review_queue_controller
+    assert queue.select_review_path(paths[0])
+    assert RECHECK_REASON in page.review_operator_guidance.text()
+    assert "Confident" not in page.review_why_panel.compact_figures[0].text()
+    assert page.approve_button.isEnabled()
+    queue.toggle_all_review_rows(True)
+    assert window.review_selection_controller.selected_count() == 4
+    assert page.warning_notice.isVisible()
+    assert "1" in page.warning_count.text() and "MusicBrainz" in page.warning_count.text()
+    page.show_warnings.click()
+    assert _shown_titles(window) == ["Ember Season"]
+    assert window.review_selection_controller.selected_count() == 1
+    assert RECHECK_REASON in page.review_operator_guidance.text()
+    # The row names its changes, and its confidence says why it needs a look.
+    assert "Title" in page.review_model.item(0, CHANGES_COLUMN).text()
+    confidence = page.review_model.index(0, CONFIDENCE_COLUMN)
+    assert RECHECK_REASON in confidence.data(Qt.ItemDataRole.ToolTipRole)

@@ -3284,12 +3284,12 @@ class TrancheOperations:
             "undo": {
                 "count": len(undoable),
                 "per_item": "review.undo",
-                "operation_ids": undoable[:1000],
+                "operation_ids": undoable,
                 **(
                     {
                         "bulk": {
                             "operation": "library.stale_frames.rewrite.undo",
-                            "arguments": {"operation_ids": undoable[:1000]},
+                            "arguments": {"operation_ids": undoable},
                         }
                     }
                     if undoable

@@ -8,7 +8,7 @@ duplicate quality analysis. This audit decodes every Library file from its first
 (``domain/decode_verify``), so damaged files are found while a good copy still exists in the
 mirror folders.
 
-* ``library.decode_verify.check`` verifies 1-256 named Library files now and stores their results;
+* ``library.decode_verify.check`` verifies the named Library files now and stores their results;
   ``reverify`` ignores a current result. A research operation that only reads files and writes its
   own results (``lanes.CACHE_ONLY_OPERATIONS``), so it runs beside any media write.
 * ``library.decode_verify.audit`` verifies the Library: ``mode`` ``missing`` (the default: every
@@ -233,7 +233,14 @@ from beatneat.db.decode_verify_repository import (
     header_wrong_in,
     verification_key,
 )
-from beatneat.db.left_out_files import UNUSABLE_STATES, LeftOut, LeftOutFiles
+from beatneat.db.inventory_scope import library_sql
+from beatneat.db.inventory_selection import InventorySelection, SelectionCancelled
+from beatneat.db.left_out_files import (
+    UNUSABLE_STATES,
+    LeftOut,
+    LeftOutFiles,
+    left_out_scope,
+)
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.decode_verify import (
@@ -335,8 +342,6 @@ _REFUSED_TEXT: Final[Mapping[str, str]] = {
 }
 NOT_SAVED_TEXT: Final = "the sensitivity kept changing"
 WAITING: Final = "waiting_for_full_check"
-MAX_CHECK_PATHS: Final = 256
-MAX_NAMED_PATHS: Final = 200_000
 MAX_ROOTS: Final = 256
 MAX_LISTED_FAILURES: Final = 200
 MAX_FINDINGS_PAGE: Final = 1_000
@@ -927,9 +932,13 @@ class DecodeVerifyRuns:
         return [file.path for file in chosen]
 
     def _inventory(
-        self, *, paths: Sequence[Path] | None, roots: Sequence[Path] | None
+        self,
+        *,
+        paths: Sequence[Path] | None,
+        roots: Sequence[Path] | None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> tuple[list[_File], int, int]:
-        """Current Library files (or exactly ``paths``) below ``roots``, in path order, with
+        """The library's files (or exactly ``paths``) below ``roots``, in path order, with
         their scanned size and modification time, whether today's integrity audit found their
         header length wrong (0.8.64: an older audit's finding is no hint), and their stored
         result's identity, verdict and time (one statement joining the results by primary key; no
@@ -945,31 +954,36 @@ class DecodeVerifyRuns:
             "FROM inventory_records AS i "
             "LEFT JOIN decode_verifications AS v ON v.normalized_path = i.normalized_path"
         )
-        rows: list[Any] = []
-        unknown = 0
-        with self._service.session_factory() as session:
-            if paths is not None:
-                wanted = list(dict.fromkeys(normalize_path(Path(path)) for path in paths))
-                found: set[str] = set()
-                for start in range(0, len(wanted), _QUERY_CHUNK):
-                    chunk = wanted[start : start + _QUERY_CHUNK]
+        scope = InventorySelection(paths, is_cancelled)
+
+        def ordered_rows() -> Iterator[Any]:
+            with self._service.session_factory() as session:
+                order = " ORDER BY i.normalized_path"
+                if scope.keys is None:
+                    library, values = ("1", {}) if roots else library_sql(session, "i")
+                    query = text(f"{select_columns} WHERE {library}{order}")  # nosec B608
+                    for part in session.execute(query, values).partitions(_QUERY_CHUNK):
+                        scope.check()
+                        yield from part
+                    return
+                for start in range(0, len(scope.keys), _QUERY_CHUNK):
+                    scope.check()
+                    chunk = scope.keys[start : start + _QUERY_CHUNK]
                     parameters = {f"k{index}": key for index, key in enumerate(chunk)}
                     placeholders = ", ".join(f":k{index}" for index in range(len(chunk)))
                     for row in session.execute(
                         text(
-                            f"{select_columns} WHERE i.normalized_path IN ({placeholders})"  # nosec B608 # fixed SQL, bound keys
+                            f"{select_columns} WHERE i.normalized_path IN ({placeholders}){order}"  # nosec B608 # fixed SQL, bound keys
                         ),
                         parameters,
                     ):
-                        found.add(str(row[1]))
-                        rows.append(tuple(row))
-                unknown = len(set(wanted) - found)
-            else:
-                rows.extend(tuple(row) for row in session.execute(text(select_columns)))
+                        scope.unknown -= 1
+                        yield row
+
         prefixes = [normalize_path(Path(root)).rstrip("\\/") + os.sep for root in roots or ()]
-        selected: list[tuple[str, _File]] = []
+        selected: list[_File] = []
         scan_errors = 0
-        for row in rows:
+        for row in ordered_rows():
             path, normalized, status, findings, size, mtime = row[:6]
             if os.path.splitext(str(path))[1].casefold() not in AUDIO_SUFFIXES:
                 continue
@@ -981,29 +995,25 @@ class DecodeVerifyRuns:
                 continue
             stored_size, stored_mtime, version, verdict_value, verified_at = row[6:11]
             selected.append(
-                (
-                    str(normalized),
-                    _File(
-                        str(path),
-                        _current_header_wrong(findings, row[11:]),
-                        int(size or 0),
-                        int(mtime or 0),
-                        stored=(
-                            None
-                            if stored_size is None
-                            else (
-                                int(stored_size),
-                                int(stored_mtime or 0),
-                                str(version),
-                                str(verdict_value),
-                                str(verified_at),
-                            )
-                        ),
+                _File(
+                    str(path),
+                    _current_header_wrong(findings, row[11:]),
+                    int(size or 0),
+                    int(mtime or 0),
+                    stored=(
+                        None
+                        if stored_size is None
+                        else (
+                            int(stored_size),
+                            int(stored_mtime or 0),
+                            str(version),
+                            str(verdict_value),
+                            str(verified_at),
+                        )
                     ),
                 )
             )
-        selected.sort(key=lambda item: item[0])
-        return [file for _key, file in selected], unknown, scan_errors
+        return selected, scope.unknown, scan_errors
 
     def _left_out(
         self, *, paths: Sequence[Path] | None, roots: Sequence[Path] | None
@@ -1016,9 +1026,11 @@ class DecodeVerifyRuns:
         folders = [normalize_path(Path(root)).rstrip("\\/") + os.sep for root in roots or ()]
         with self._service.session_factory() as session:
             left_out = LeftOut.of(session)
+            whole = named is None and not folders
+            scope = left_out_scope(session, folders=left_out.folders) if whole else ()
             for key, status, message in session.execute(
                 select(record.normalized_path, record.status, record.error_message).where(
-                    record.status.in_(UNUSABLE_STATES), record.status != "error"
+                    record.status.in_(UNUSABLE_STATES), record.status != "error", *scope
                 )
             ):
                 if (
@@ -1086,8 +1098,8 @@ class DecodeVerifyRuns:
     # -- library.decode_verify.check --------------------------------------------------------
 
     def check(self, paths: Sequence[Path], *, reverify: bool = False) -> dict[str, Any]:
-        if not 1 <= len(paths) <= MAX_CHECK_PATHS:
-            raise ValueError(f"paths names 1-{MAX_CHECK_PATHS} files.")
+        if not paths:
+            raise ValueError("Choose at least one file.")
         # Review T1008k: each file once, however its path is spelled (by its key; the first
         # spelling is the one answered).
         by_key: dict[str, str] = {}
@@ -1306,12 +1318,12 @@ class DecodeVerifyRuns:
         if mode == "not_verified_since" and not since:
             raise ValueError("mode not_verified_since needs since (an ISO date).")
         since_text = _since(since) if mode == "not_verified_since" else None
-        if paths is not None and not 1 <= len(paths) <= MAX_NAMED_PATHS:
-            raise ValueError(f"paths names 1-{MAX_NAMED_PATHS:,} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         if roots is not None and not 1 <= len(roots) <= MAX_ROOTS:
             raise ValueError(f"roots names 1-{MAX_ROOTS} folders.")
-        if limit is not None and (isinstance(limit, bool) or not 1 <= int(limit) <= 1_000_000):
-            raise ValueError("limit is 1-1,000,000 files.")
+        if limit is not None and (isinstance(limit, bool) or int(limit) < 1):
+            raise ValueError("Choose a limit of at least one file.")
         if mode == "stream_only":
             return self._stream_pass(
                 paths=paths,
@@ -1353,7 +1365,19 @@ class DecodeVerifyRuns:
                 if retries > MAX_SENSITIVITY_RETRIES:
                     break
         pruned = 0 if count_only or stop_reason else self._store().prune()
-        files, unknown, scan_errors = self._inventory(paths=paths, roots=roots)
+        try:
+            files, unknown, scan_errors = self._inventory(
+                paths=paths, roots=roots, is_cancelled=is_cancelled
+            )
+        except SelectionCancelled:
+            return {
+                "status": "stopped",
+                "cancelled": True,
+                "stop_reason": "cancelled",
+                "selected": 0,
+                "processed": 0,
+                "next_step": None,
+            }
         in_scope = len(files)
         rechecks = self._store().recheck_reasons() if mode != "all" else {}
         dated: list[str] = []
@@ -2451,7 +2475,11 @@ class DecodeVerifyRuns:
         statuses: Sequence[str] | None = None,
         limit: int = 100,
         offset: int = 0,
+        paths: Sequence[Path] | None = None,
+        include_summary: bool = True,
     ) -> dict[str, Any]:
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         if not 1 <= int(limit) <= MAX_FINDINGS_PAGE or int(offset) < 0:
             raise ValueError(f"limit is 1-{MAX_FINDINGS_PAGE:,} and offset 0 or more.")
         wanted = list(dict.fromkeys(statuses or ("damaged", "undecodable")))
@@ -2464,7 +2492,12 @@ class DecodeVerifyRuns:
         # saved here, and read from one snapshot. Each item names the sensitivity of its verdict
         # and the one it was saved under.
         rows, total, summary, saved = store.findings_view(
-            sensitivity, wanted, limit=int(limit), offset=int(offset)
+            sensitivity,
+            wanted,
+            limit=int(limit),
+            offset=int(offset),
+            keys=None if paths is None else {verification_key(path) for path in paths},
+            include_summary=include_summary,
         )
         # Review T1008t: a result judged with another header finding than today's audit's is
         # marked: the next check measures it again (named Verify and the full check alike).
@@ -2492,7 +2525,7 @@ class DecodeVerifyRuns:
             "total": total,
             "limit": int(limit),
             "offset": int(offset),
-            "summary": summary,
+            **({"summary": summary} if include_summary else {}),
             "labels": {value: VERDICT_LABELS[value] for value in VERDICTS},
             "sensitivity": sensitivity,
             "rejudged": rejudged,
@@ -2670,7 +2703,6 @@ __all__ = [
     "CHECK",
     "CHUNK",
     "FINDINGS",
-    "MAX_CHECK_PATHS",
     "MODES",
     "DecodeVerifyRuns",
 ]

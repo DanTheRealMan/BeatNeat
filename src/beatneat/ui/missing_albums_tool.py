@@ -26,22 +26,26 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar, Final, NamedTuple
 
+from beatneat.db.left_out_files import GONE
 from beatneat.domain.artist_names import artist_spelling_key
 from beatneat.domain.missing_albums import RELEASE_TYPES, TYPE_LABELS, TYPE_PRESETS
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, mapping, plural
+from beatneat.ui.tool_left_open import files_left_out
 from beatneat.ui.tool_model import (
     ActionOutcome,
     ApplyOutcome,
     AuditOutcome,
+    NextStep,
     PreviewOutcome,
     ToolAction,
     ToolFilter,
     ToolRow,
     Why,
 )
+from beatneat.ui.whole_check_tool import named_reasons, with_gone
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 USE_ARTIST: Final = "use_artist"
@@ -64,6 +68,7 @@ RELEASE_FILTERS: Final[tuple[tuple[str, str], ...]] = (
 )
 # Why a release group was not compared (``reason_words``).
 _UNDATED: Final = "undated"
+_AWAY: Final = "out_of_reach_count"
 # The chips above the results.
 _MISSING: Final = "missing"
 _OWNED: Final = "owned"
@@ -141,9 +146,10 @@ def _owned(row: ToolRow) -> bool:
 
 
 def _in_chip(row: ToolRow, value: str) -> bool:
-    """Whether a chip lists the row. The artists to choose from stand under every chip."""
+    """Whether a chip lists the row. The artists to choose from stand under every chip, and so
+    does the line of a name that nobody has."""
 
-    return _is_candidate(row) or value == _BOTH or _owned(row) == (value == _OWNED)
+    return not _is_album(row) or value == _BOTH or _owned(row) == (value == _OWNED)
 
 
 def _type_text(kind: str) -> str:
@@ -196,6 +202,13 @@ def _not_compared(result: Mapping[str, Any]) -> int:
     return max(0, missed) + int(result.get("undated") or 0) + (not total)
 
 
+def _away(result: Mapping[str, Any]) -> int:
+    """The artist's files that the last scan could not reach (0.9.10): their albums may be here
+    and still be listed as missing."""
+
+    return int(mapping(result.get("library")).get(_AWAY) or 0)
+
+
 class _Heading(NamedTuple):
     """A heading in the reader's language, and as the saved record of the check has it."""
 
@@ -210,7 +223,7 @@ def _nothing_missing(result: Mapping[str, Any], name: str, *, listed: int) -> _H
     """What a report without a missing album says (0.9.9): "nothing missing" only of what was
     compared, with the filters named."""
 
-    left = _not_compared(result)
+    left, away = _not_compared(result), _away(result)
     if not int(result.get("total") or 0):
         return _Heading(
             lambda: words.MISSING_ALBUMS_NONE_FIT(artist=name, scope=_scope_words(result)),
@@ -221,12 +234,12 @@ def _nothing_missing(result: Mapping[str, Any], name: str, *, listed: int) -> _H
             lambda: words.MISSING_ALBUMS_NONE_FIT(artist=name, scope=_scope_words(result)),
             f"No release group of {name} fits the filters",
         )
-    if left:
+    if left or away:
         # Only those that fit the filters: a single that was filtered out can be missing.
         return _Heading(
             lambda: words.MISSING_ALBUMS_NONE_OF(artist=name, n=listed),
             f"Nothing missing for {name} in the {plural(listed, 'release group')} compared; "
-            f"{left:,} not compared",
+            f"{left:,} not compared, {plural(away, 'file')} out of reach",
         )
     return _Heading(
         lambda: words.MISSING_ALBUMS_NONE(artist=name, scope=_scope_words(result)),
@@ -303,6 +316,47 @@ def write_csv(target: Path, text: str) -> None:
         raise
 
 
+def names_of(service: Any, artist: str) -> tuple[bool, tuple[str, ...]]:
+    """Whether the Library has an artist that MusicBrainz doesn't know, and names that look like
+    it. It reads the whole Library: never in the window's thread."""
+
+    from beatneat.application.library_artist_tracks import names_like
+
+    folders = tuple(service._settings().intake_folders)
+    return names_like(service.session_factory, artist, intake_folders=folders)
+
+
+def _unknown_row(artist: str, held: bool, near: Sequence[str]) -> ToolRow:
+    """The line of a name that MusicBrainz doesn't know."""
+
+    return ToolRow(
+        key=f"name:{artist.casefold()}",
+        cells=(artist, words.FIELD_ARTIST(), "", words.MISSING_ALBUMS_UNKNOWN()),
+        why="",
+        selectable=False,
+        payload={"kind": "unknown", "name": artist, "held": held, "near": list(near)},
+        answer="absent",
+    )
+
+
+def _why_unknown(row: ToolRow) -> Why:
+    payload = mapping(row.payload)
+    name, near = str(payload.get("name") or ""), [str(one) for one in payload.get("near") or ()]
+    said = [words.TOOL_META_UNKNOWN_HEAD(artist=name) + "."]
+    if near:
+        said.append(words.ARTIST_NAMES_NEAR(names=", ".join(near)))
+    elif not payload.get("held"):
+        said.append(words.ARTIST_NAMES_ABSENT(name=name))
+    said.append(words.MISSING_ALBUMS_UNKNOWN_HELP())
+    return Why(
+        title=name,
+        text="\n\n".join(said),
+        steps=tuple(
+            NextStep(words.TOOL_ANSWERS_CHECK(name=one), check={"artist": one}) for one in near
+        ),
+    )
+
+
 class MissingAlbumsTool:
     """The report's part of the page (see the module)."""
 
@@ -313,6 +367,12 @@ class MissingAlbumsTool:
     subtitle = words.MISSING_ALBUMS_SUBTITLE.text
     description = words.MISSING_ALBUMS_START.text
     start_text = words.MISSING_ALBUMS_START.text
+    inspector_action = USE_ARTIST
+
+    @staticmethod
+    def scope_reason(query: Mapping[str, Any]) -> str:
+        return "" if str(query.get("artist") or "").strip() else words.TOOL_META_ARTIST_ERROR()
+
     help_topic = "tool-missing-albums"
     columns = (
         words.MISSING_ALBUMS_TITLE.text,
@@ -322,6 +382,7 @@ class MissingAlbumsTool:
     )
     column_widths = (320, 120, 120, 140)
     why_column = ""  # the pane beside the results says why
+    right_column = words.TOOL_META_ALBUM_HELD.text
     noun = "release group"
     # 0.9.8: the progress counts release groups (it said "items").
     progress_unit = "release groups"
@@ -332,7 +393,10 @@ class MissingAlbumsTool:
     writes = False
     # A Continue returns the whole report so far.
     continue_replaces = True
-    reason_words: ClassVar[Mapping[str, Message]] = {_UNDATED: words.MISSING_ALBUMS_UNDATED}
+    reason_words: ClassVar[Mapping[str, Message]] = {
+        _UNDATED: words.MISSING_ALBUMS_UNDATED,
+        _AWAY: words.PLEX_SYNC_AWAY_N,
+    }
     filters = (
         ToolFilter(
             "artist",
@@ -370,6 +434,7 @@ class MissingAlbumsTool:
                 (words.MISSING_ALBUMS_BOTH.text, _BOTH),
             ),
             match=_in_chip,
+            skips_empty=True,
         ),
     )
     actions = (
@@ -432,6 +497,15 @@ class MissingAlbumsTool:
     def scope_text(self, query: Mapping[str, Any]) -> str:
         return " ".join(str(query.get("artist") or "").split()) or words.MISSING_ALBUMS_NO_ARTIST()
 
+    @staticmethod
+    def coverage(service: Any, query: Mapping[str, Any]) -> str:
+        """Before the check: the artist's files that it can't see (0.9.10)."""
+
+        from beatneat.application.missing_albums import artist_left_out
+
+        found = artist_left_out(service.session_factory, str(query.get("artist") or ""))
+        return files_left_out(found.unreachable, found.gone)
+
     def audit(
         self,
         service: Any,
@@ -453,7 +527,7 @@ class MissingAlbumsTool:
             service.missing_albums_report(**arguments, is_cancelled=is_cancelled, progress=progress)
         )
         if result.get("status") == "choose_artist":
-            return self._candidates(result)
+            return self._candidates(service, result)
         if result.get("status") == "complete":
             self._complete = result
         rows = tuple(self._row(item) for item in entries(result.get("albums")))
@@ -474,17 +548,20 @@ class MissingAlbumsTool:
                 if missing
                 else nothing.record
             ),
-            read_note=" · ".join(self._read_lines(result, read, total)),
+            read_note=with_gone(
+                " · ".join(self._read_lines(result, read, total)),
+                {GONE: mapping(result.get("library")).get("gone_count")},
+            ),
             found=missing,
             cancelled=stopped,
             next_offset=result.get("next_offset") if stopped else None,
             # A check that stopped goes on with the rest; one that ended leaves these out.
             read=read if stopped else max(1, total),
             total=total if stopped else max(1, total),
-            unread=0 if stopped else _not_compared(result),
-            unread_reasons=(
-                {} if stopped or not result.get("undated") else {_UNDATED: int(result["undated"])}
-            ),
+            unread=0 if stopped else _not_compared(result) + _away(result),
+            unread_reasons={}
+            if stopped
+            else named_reasons({_UNDATED: int(result.get("undated") or 0), _AWAY: _away(result)}),
             lines=self._lines(result, mapping(result.get("counts"))),
             stop_reason=_stop_reason(result),
             counts={_MISSING: missing, _OWNED: len(rows) - missing, _BOTH: len(rows)},
@@ -531,7 +608,7 @@ class MissingAlbumsTool:
             ),
         )
 
-    def _candidates(self, result: Mapping[str, Any]) -> AuditOutcome:
+    def _candidates(self, service: Any, result: Mapping[str, Any]) -> AuditOutcome:
         """Several MusicBrainz artists have the name, or none: the results are the artists."""
 
         artist = str(mapping(result.get("artist")).get("name") or "")
@@ -545,6 +622,9 @@ class MissingAlbumsTool:
             )
             for item in entries(result.get("candidates"))
         )
+        found = len(rows)
+        if not rows:
+            rows = (_unknown_row(artist, *names_of(service, artist)),)
         self._heading = lambda found: (
             words.MISSING_ALBUMS_WHICH(artist=artist)
             if found
@@ -554,14 +634,14 @@ class MissingAlbumsTool:
             rows=rows,
             headline=(
                 f"Choose which MusicBrainz artist is {artist}"
-                if rows
+                if found
                 else f"MusicBrainz knows no artist named {artist}"
             ),
             read_note=words.TOOL_META_UNREAD(),
-            found=len(rows),
-            lines=(f"{plural(len(rows), 'MusicBrainz artist')} found for {artist}.",),
+            found=found,
+            lines=(f"{plural(found, 'MusicBrainz artist')} found for {artist}.",),
             # No chip counts artists: they stand under each until one is chosen.
-            counts={"artists": len(rows)},
+            counts={"artists": found},
         )
 
     def _row(self, item: Mapping[str, Any]) -> ToolRow:
@@ -578,9 +658,12 @@ class MissingAlbumsTool:
             selectable=False,
             tooltip=str(item.get("musicbrainz_url") or ""),
             payload={"kind": "album", **dict(item)},
+            answer="right" if item.get("in_library") else "",
         )
 
     def why(self, row: ToolRow) -> Why:
+        if row.answer == "absent":
+            return _why_unknown(row)
         page = _page_of(row)
         title, kind, released, _held = row.cells
         facts = (
@@ -613,7 +696,7 @@ class MissingAlbumsTool:
         for group in entries(result.get("groups")):
             lines.append(
                 f"{group.get('label')}: {int(group.get('missing') or 0):,} missing, "
-                f"{int(group.get('in_library') or 0):,} in your Library"
+                f"{int(group.get('in_library') or 0):,} in your library"
             )
         by_group = int(counts.get("in_library_by_release_group") or 0)
         by_title = int(counts.get("in_library_by_title") or 0)
@@ -637,7 +720,7 @@ class MissingAlbumsTool:
         """What the listed rows count as found (the page's count after a Pause, a Cancel or a
         Continue): the missing release groups, or the artists to choose from."""
 
-        return sum(_is_candidate(row) or not _owned(row) for row in rows)
+        return sum(_is_candidate(row) or (_is_album(row) and not _owned(row)) for row in rows)
 
     # More ------------------------------------------------------------------------------------
 

@@ -181,7 +181,8 @@ def test_another_file_at_the_songs_place_stays_a_warning(stopped: _Song, window:
     assert window.told == []
     (warned,) = window.warned
     assert str(stopped.entry().started["backup"]) in warned
-    assert stopped.path.read_bytes() == _THEIRS and stopped.row().outcome == "interrupted"
+    # Settled: their file stays, and nothing waits any more.
+    assert stopped.path.read_bytes() == _THEIRS and stopped.row().outcome == "failed"
 
 
 def test_an_undo_that_could_not_put_the_song_back_stays_a_warning(
@@ -212,6 +213,12 @@ def test_an_original_that_was_kept_and_is_gone_now_is_not_called_back(
     song.write()
     window.invoke = lambda *_args, **_more: {"state": "FAILED", "message": known}
     window.undo()
+    # A conversion's song is not back then: a warning. A leveling never leaves its song's place.
+    if song.tool == "format_conversion":
+        assert window.told == [] and window.warned == [
+            f"{msg.ACTIVITY_NOTICE_INCOMPLETE()}: {known}"
+        ]
+        return
     (told,) = window.told
     assert window.warned == [] and told.endswith(known)
     assert msg.ACTIVITY_TRIM_RESTORED(n=1) not in told

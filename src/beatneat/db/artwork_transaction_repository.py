@@ -285,6 +285,10 @@ class ArtworkTransactionEventStore:
             payload_document=document,
             occurred_at=timestamp,
         )
+        if model.event_index == 1:
+            from beatneat.db.full_auto_runs import link_intent
+
+            link_intent(session, operation_id, transaction_kind, model.occurred_at)
         session.add(model)
         session.flush()
         return _event(model)

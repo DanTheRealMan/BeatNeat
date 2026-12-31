@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Any, cast
+from tempfile import TemporaryFile
+from typing import IO, Any, cast
 
-from PySide6.QtCore import QItemSelectionModel, Qt, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QItemSelectionModel,
+    QModelIndex,
+    QPersistentModelIndex,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import QStandardItem
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -25,7 +34,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.full_auto_results import song_result
 from beatneat.application.home_overview import plural
+from beatneat.automation.full_auto_selection import PAGE
+from beatneat.ui import messages_full_auto as auto
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.album_notes import full_auto_album_notes
@@ -48,9 +60,109 @@ _FIELDS = (
 )
 
 
+_ROOT = QModelIndex()
+
+
+class _Queue(QAbstractTableModel):
+    """Derive waiting cells from the frozen path list. Only changed cells need storage."""
+
+    headers = ("#", "File", "Stage", "Decision", "Confidence", "State")
+
+    def __init__(self, parent: QWidget, rows: dict[str, int]) -> None:
+        super().__init__(parent)
+        self.headers = ("#", auto.SONG(), auto.SORT(), auto.WHY(), "Confidence", "State")
+        self._rows = rows
+        self._paths: list[str] = []
+        self._order: list[int] = []
+        self._changed: dict[int, dict[int, str]] = {}
+
+    def begin(self, paths: tuple[Path, ...]) -> None:
+        self.beginResetModel()
+        self._paths = [str(path.absolute()) for path in paths]
+        self._order = list(range(len(paths)))
+        self._rows.clear()
+        self._rows.update((path, row) for row, path in enumerate(self._paths))
+        self._changed.clear()
+        self.endResetModel()
+
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = _ROOT) -> int:
+        return 0 if parent.isValid() else len(self._order)
+
+    def columnCount(self, parent: QModelIndex | QPersistentModelIndex = _ROOT) -> int:
+        return 0 if parent.isValid() else len(self.headers)
+
+    def headerData(
+        self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if (
+            orientation == Qt.Orientation.Horizontal
+            and role == Qt.ItemDataRole.DisplayRole
+            and 0 <= section < len(self.headers)
+        ):
+            return self.headers[section]
+        return None
+
+    def _text(self, number: int, column: int) -> str:
+        if column == 0:
+            return str(number + 1)
+        if column == 1:
+            return Path(self._paths[number]).name
+        return self._changed.get(number, {}).get(
+            column, ("Queued", auto.WAIT(), "—", "Waiting")[column - 2]
+        )
+
+    def data(
+        self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if not index.isValid() or not 0 <= index.row() < len(self._order):
+            return None
+        number, column = self._order[index.row()], index.column()
+        if role == Qt.ItemDataRole.DisplayRole:
+            return self._text(number, column)
+        if (role == Qt.ItemDataRole.UserRole and column == 0) or (
+            role == Qt.ItemDataRole.ToolTipRole and column == 1
+        ):
+            return self._paths[number]
+        if role == Qt.ItemDataRole.UserRole + 1:
+            return self._text(number, 5).lower()
+        return None
+
+    def item(self, row: int, column: int) -> QStandardItem:
+        """One detached snapshot for a detail view."""
+        index = self.index(row, column)
+        item = QStandardItem(str(index.data()))
+        item.setData(index.data(Qt.ItemDataRole.UserRole), Qt.ItemDataRole.UserRole)
+        return item
+
+    def update_text(self, row: int, column: int, value: str) -> None:
+        self._changed.setdefault(self._order[row], {})[column] = value
+        self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.headers) - 1))
+
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        if not 0 <= column < len(self.headers) or not self._order:
+            return
+        self.layoutAboutToBeChanged.emit()
+        old = self.persistentIndexList()
+        paths = [self._paths[self._order[index.row()]] for index in old]
+        self._order.sort(
+            key=lambda n: n if column == 0 else self._text(n, column),
+            reverse=order == Qt.SortOrder.DescendingOrder,
+        )
+        self._rows.update((self._paths[n], row) for row, n in enumerate(self._order))
+        self.changePersistentIndexList(
+            old,
+            [
+                self.index(self._rows[path], index.column())
+                for path, index in zip(paths, old, strict=True)
+            ],
+        )
+        self.layoutChanged.emit()
+
+
 class FullAutoDecisionPanel(QFrame):
     """Proposal-like queue, decision detail, and recovery controls for Full Auto."""
 
+    opened = Signal()
     pause_requested = Signal()
     continue_requested = Signal()
     undo_requested = Signal(str)
@@ -62,11 +174,15 @@ class FullAutoDecisionPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("fullAutoDecisionPanel")
-        self.setAccessibleName("Auto Processing Studio")
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName(auto.ENABLE())
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._rows_by_path: dict[str, int] = {}
         self._events_by_path: dict[str, dict[str, Any]] = {}
         self._album_undo_by_path: dict[str, str] = {}
+        self._split = ""
+        self._results: IO[bytes] | None = None
+        self._positions: list[int] = []
+        self._part = 0
         self._controls_mode = "idle"
         self._setup_available = False
         self._build()
@@ -76,14 +192,16 @@ class FullAutoDecisionPanel(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(8)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         header = QHBoxLayout()
         icon = QLabel()
         set_action_icon(icon, "full auto", size=20)
         icon.setAccessibleName("Full Auto Process")
+        self.back_button = QPushButton(auto.BACK_LIST())
+        self.back_button.clicked.connect(self.hide)
+        header.addWidget(self.back_button)
         header.addWidget(icon)
-        title = QLabel("Auto Processing Studio")
+        title = self.title_label = QLabel(auto.ENABLE())
         title.setObjectName("fullAutoStudioTitle")
         header.addWidget(title)
         self.state_badge = QLabel("Idle")
@@ -91,10 +209,12 @@ class FullAutoDecisionPanel(QFrame):
         self.state_badge.setProperty("state", "idle")
         self.state_badge.setAccessibleName("Full Auto state")
         header.addWidget(self.state_badge)
+        self.needs_attention = False
         self.summary_label = QLabel("Choose exact Library tracks to begin.")
         self.summary_label.setObjectName("fullAutoStudioSummary")
         self.summary_label.setMinimumWidth(0)
-        header.addWidget(self.summary_label, 1)
+        self.summary_label.setWordWrap(True)
+        header.addStretch(1)
         self.progress = QProgressBar()
         self.progress.setObjectName("fullAutoStudioProgress")
         self.progress.setAccessibleName("Full Auto progress")
@@ -104,15 +224,14 @@ class FullAutoDecisionPanel(QFrame):
         self.progress.setValue(0)
         header.addWidget(self.progress)
         layout.addLayout(header)
+        layout.addWidget(self.summary_label)
 
         controls = QHBoxLayout()
         controls.setSpacing(6)
         self.pause_button = self._button("Pause", "pause", "Pause before the next track begins.")
         self.pause_button.clicked.connect(self.pause_requested.emit)
         controls.addWidget(self.pause_button)
-        self.rewind_button = self._button(
-            "Rewind", "back", "Move to the previous completed automatic decision."
-        )
+        self.rewind_button = self._button(auto.BACK(), "back", auto.BACK())
         self.rewind_button.clicked.connect(self.rewind)
         controls.addWidget(self.rewind_button)
         self.undo_button = self._button(
@@ -125,6 +244,10 @@ class FullAutoDecisionPanel(QFrame):
         self.undo_button.setProperty("kind", "write")
         self.undo_button.clicked.connect(self._request_selected_undo)
         controls.addWidget(self.undo_button)
+        self.run_undo_button = self._button(auto.UNDO_RUN(), "undo", auto.UNDO_INFO())
+        self.run_undo_button.setProperty("writeAction", True)
+        self.run_undo_button.hide()
+        controls.addWidget(self.run_undo_button)
         self.album_undo_button = self._button(
             "Undo album move", "undo", "Preview restoring all tracks in this completed album move."
         )
@@ -155,33 +278,43 @@ class FullAutoDecisionPanel(QFrame):
         )
         self.setup_button.clicked.connect(self.setup_requested.emit)
         controls.addWidget(self.setup_button)
+        self.preview_button = self._button(auto.PREVIEW(), "search", auto.READY_NOTE())
+        self.preview_button.hide()
+        controls.addWidget(self.preview_button)
         controls.addStretch(1)
-        self.legend_label = QLabel("Amber · proposed   Green · approved/applied")
-        self.legend_label.setObjectName("fullAutoStudioLegend")
-        controls.addWidget(self.legend_label)
         layout.addLayout(controls)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setObjectName("fullAutoStudioSplitter")
         splitter.setChildrenCollapsible(False)
-        splitter.setFixedHeight(420)
+        splitter.setMinimumHeight(180)
 
         queue_frame = QFrame()
         queue_frame.setObjectName("fullAutoStudioQueue")
         queue_layout = QVBoxLayout(queue_frame)
         queue_layout.setContentsMargins(0, 0, 6, 0)
         queue_layout.setSpacing(4)
-        queue_heading = QLabel("Automatic decision queue")
+        queue_heading = QLabel(auto.RESULTS())
         queue_heading.setObjectName("fullAutoStudioSectionTitle")
-        queue_layout.addWidget(queue_heading)
-        self.queue_model = QStandardItemModel(0, 6, self)
-        self.queue_model.setHorizontalHeaderLabels(
-            ("#", "File", "Stage", "Decision", "Confidence", "State")
-        )
+        parts = QHBoxLayout()
+        parts.addWidget(queue_heading, 1)
+        self.previous_part = QPushButton(auto.PREVIOUS())
+        self.next_part = QPushButton(auto.NEXT())
+        for button in (self.previous_part, self.next_part):
+            button.setAccessibleName(button.text())
+            button.setMinimumHeight(24)
+            button.hide()
+            parts.addWidget(button)
+        self.previous_part.clicked.connect(lambda: self._show_part(self._part - 1))
+        self.next_part.clicked.connect(lambda: self._show_part(self._part + 1))
+        queue_layout.addLayout(parts)
+        self.queue_model = _Queue(self, self._rows_by_path)
         self.queue_table = QTableView()
         self.queue_table.setObjectName("fullAutoStudioQueueTable")
         self.queue_table.setAccessibleName("Full Auto decision queue")
         self.queue_table.setModel(self.queue_model)
+        for column in (0, 4, 5):
+            self.queue_table.setColumnHidden(column, True)
         self.queue_table.setSortingEnabled(True)
         self.queue_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.queue_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -192,10 +325,10 @@ class FullAutoDecisionPanel(QFrame):
         queue_header = self.queue_table.horizontalHeader()
         explain_cut_titles(queue_header)
         queue_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        queue_header.setStretchLastSection(False)
+        queue_header.setStretchLastSection(True)
         queue_header.setSortIndicatorShown(True)
         queue_header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
-        for column, width in enumerate((42, 210, 120, 190, 90, 92)):
+        for column, width in enumerate((42, 145, 100, 205, 90, 92)):
             self.queue_table.setColumnWidth(column, width)
         self.queue_table.selectionModel().currentRowChanged.connect(self._show_current_row)
         queue_layout.addWidget(self.queue_table, 1)
@@ -212,9 +345,14 @@ class FullAutoDecisionPanel(QFrame):
         self.detail_title.setMinimumWidth(0)
         detail_header.addWidget(self.detail_title)
         detail_header.addStretch(1)
+        self.details = QPushButton(auto.DETAILS())
+        self.details.setCheckable(True)
+        self.details.toggled.connect(self._toggle_details)
+        detail_header.addWidget(self.details)
         self.detail_evidence = QLabel("")
         self.detail_evidence.setObjectName("fullAutoStudioEvidence")
         self.detail_evidence.setWordWrap(True)
+        self.detail_evidence.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.detail_evidence.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_evidence.setAccessibleName("Full Auto decision evidence and review warnings")
         detail_layout.addLayout(detail_header)
@@ -268,8 +406,8 @@ class FullAutoDecisionPanel(QFrame):
         self.companion_paths.hide()
         detail_layout.addWidget(self.companion_paths)
         splitter.addWidget(detail_frame)
-        splitter.setSizes((600, 620))
-        layout.addWidget(splitter)
+        splitter.setSizes((700, 420))
+        layout.addWidget(splitter, 1)
         self._set_controls("idle")
 
     @staticmethod
@@ -284,33 +422,34 @@ class FullAutoDecisionPanel(QFrame):
     def begin(self, paths: tuple[Path, ...]) -> None:
         """Open immediately and snapshot the exact requested queue."""
 
+        self.needs_attention = False
         self._setup_available = False
+        self.run_undo_button.hide()
+        self._split = ""
         self._rows_by_path.clear()
         self._events_by_path.clear()
         self._album_undo_by_path.clear()
-        self.queue_model.removeRows(0, self.queue_model.rowCount())
+        self.title_label.setText(auto.TITLE(songs=auto.SONGS(n=len(paths))))
+        self.details.setChecked(False)
+        self.previous_part.hide()
+        self.next_part.hide()
+        self._positions.clear()
+        if self._results:
+            self._results.close()
+            self._results = None
+        self.queue_model.begin(paths[:PAGE])
         self.activity_feed.clear()
-        self.activity_feed.show()
+        self.activity_feed.hide()
         self.song_artists.clear()
         self.song_artists.hide()
         self.companion_paths.hide()
-        for index, path in enumerate(paths, start=1):
-            key = str(path.absolute())
-            items = tuple(
-                QStandardItem(value)
-                for value in (str(index), path.name, "Queued", "Awaiting analysis", "—", "Waiting")
-            )
-            items[1].setToolTip(key)
-            items[0].setData(key, Qt.ItemDataRole.UserRole)
-            self.queue_model.appendRow(items)
-            self._rows_by_path[key] = index - 1
-            self._events_by_path[key] = {"path": key, "state": "waiting"}
         self.progress.setRange(0, max(1, len(paths)))
         self.progress.setValue(0)
         self.progress.setFormat(f"0 / {len(paths):,}")
         self._set_state("Preparing", "running")
-        self.summary_label.setText(f"Preparing {plural(len(paths), 'exact selected track')}…")
+        self.summary_label.setText(auto.PREPARE(songs=auto.SONGS(n=len(paths))))
         self._set_controls("running")
+        self.opened.emit()
         self.show()
         if paths:
             self._select_row(0)
@@ -323,6 +462,22 @@ class FullAutoDecisionPanel(QFrame):
         self._set_controls("blocked")
         self.show()
 
+    def refresh_setup(self, reason: str | None) -> None:
+        """A settings save may clear the blocker. Only a fresh click starts a preview."""
+        if not self._setup_available or self._controls_mode not in {"blocked", "ready"}:
+            return
+        if reason:
+            if self._controls_mode == "ready":
+                self.show_blocked(reason, setup_available=True)
+            else:
+                self.summary_label.setText(reason)
+            return
+        if self._controls_mode == "blocked":
+            self._set_state(auto.READY(), "ready")
+            self.summary_label.setText(auto.READY_NOTE())
+            self.activity_feed.clear()
+            self._set_controls("ready")
+
     def set_pausing(self) -> None:
         self._set_state("Pausing", "attention")
         self.summary_label.setText("Finishing the active track, then pausing at a safe boundary…")
@@ -333,8 +488,10 @@ class FullAutoDecisionPanel(QFrame):
         self.summary_label.setText(
             "Paused safely. Continue processes the remaining tracks. Cancel ends this run."
             if waiting_on_server
-            else "Paused safely. Rewind, inspect, or undo before continuing."
+            else auto.RESUME()
         )
+        if self._split:
+            self.summary_label.setText(auto.SPLIT_PAUSED(albums=self._split))
         self._append_activity("Paused at a safe per-track boundary.")
         self._set_controls("server_paused" if waiting_on_server else "paused")
 
@@ -379,7 +536,42 @@ class FullAutoDecisionPanel(QFrame):
         self.summary_label.setText("Ending the paused run. Completed writes remain undoable.")
         self._set_controls("ending")
 
+    def _show_part(self, index: int) -> None:
+        if not self._results or not 0 <= index < len(self._positions):
+            return
+        self._part = index
+        self._results.seek(self._positions[index])
+        paths, items = json.loads(self._results.readline())
+        self._events_by_path.clear()
+        self.queue_model.begin(tuple(Path(path) for path in paths))
+        for item in items:
+            self.apply_event(
+                {**item, "event": "track_failed" if item.get("error") else "track_completed"}
+            )
+        self.previous_part.setEnabled(index > 0)
+        self.next_part.setEnabled(index + 1 < len(self._positions))
+        self._select_row(0)
+
     def set_finished(self, result: dict[str, Any]) -> None:
+        if len(self._positions) > 1:
+            self.previous_part.show()
+            self.next_part.show()
+            self._show_part(len(self._positions) - 1)
+        self.run_undo_button.setVisible(
+            bool(
+                result.get("operation_id")
+                and (
+                    result.get("applied_count")
+                    or any(
+                        item.get("artwork_operation_ids")
+                        or item.get("filename_operation_id")
+                        or item.get("metadata_operation_id")
+                        for item in result.get("items", [])
+                        if isinstance(item, dict)
+                    )
+                )
+            )
+        )
         self._album_undo_by_path = {
             move["source"]: group["group_id"]
             for group in result.get("album_undo_groups", [])
@@ -396,24 +588,20 @@ class FullAutoDecisionPanel(QFrame):
             # The final result also arrives when a server did not send a live event.
             if item.get("song_artists"):
                 path = str(item.get("path", ""))
-                if path in self._events_by_path:
-                    self._events_by_path[path]["song_artists"] = item["song_artists"]
+                if path in self._rows_by_path:
+                    self._events_by_path.setdefault(path, {"path": path, "state": "waiting"})[
+                        "song_artists"
+                    ] = item["song_artists"]
                     if self._rows_by_path[path] == self.queue_table.currentIndex().row():
                         self._render_detail(self._events_by_path[path])
             if item.get("release_position_review_required"):
                 position_reviews.add(str(item.get("path", "")))
             if item.get("plex_review_required"):
                 applied_plex_reviews.add(str(item.get("target_path") or item.get("path", "")))
-            if (
-                str(item.get("outcome", "")).startswith("no_changes")
-                or item.get("release_position_review_required")
-                or item.get("plex_review_required")
-                or item.get("path_change_hold")
-            ):
-                # Per-track events precede the final Plex pass. Reconcile its final outcome
-                # without emitting another completion or granting new write authority.
-                self.apply_event({**item, "event": "track_completed"})
-                partial_plex += item.get("outcome") == "no_changes_plex_partially_synchronized"
+            self.apply_event(
+                {**item, "event": "track_failed" if item.get("error") else "track_completed"}
+            )
+            partial_plex += item.get("outcome") == "no_changes_plex_partially_synchronized"
         count = int(result.get("count", 0))
         applied = int(result.get("applied_count", 0))
         failed = int(result.get("failed_count", 0))
@@ -445,23 +633,54 @@ class FullAutoDecisionPanel(QFrame):
         cancelled = bool(result.get("cancelled", False))
         self.progress.setValue(min(count, self.progress.maximum()))
         self.progress.setFormat(f"{count:,} / {self.progress.maximum():,}")
-        self._set_state(
-            "Cancelled"
-            if cancelled
-            else "Attention"
-            if partial_plex
-            or position_reviews
-            or applied_plex_reviews
-            or stale_covers
-            or choices_not_applied
-            or albums_deferred
-            or store_graphic_held
-            or companions
-            or cues
-            or history
-            else "Completed",
-            "attention"
-            if cancelled
+        # Only one outcome per selected path. Additional notices below may overlap.
+        answered = {
+            str(item["path"]): item
+            for item in result.get("items", ())
+            if isinstance(item, dict) and item.get("path")
+        }
+        missing = 0
+        if not result.get("paged") and (answered or result.get("cancelled")):
+            applied = no_changes = failed = 0
+            for path, row in self._rows_by_path.items():
+                if path not in answered:
+                    missing += 1
+                    self.queue_model.update_text(row, 2, auto.NOT_STARTED())
+                    self.queue_model.update_text(row, 3, auto.NOT_STARTED())
+                    self.queue_model.update_text(row, 5, auto.SKIPPED())
+                    continue
+                category = song_result(answered[path])
+                applied += category == "written"
+                failed += category == "failed"
+                no_changes += category == "unchanged"
+            count = len(self._rows_by_path)
+        held = max(0, count - applied - no_changes - failed)
+        self.totals = auto.SUMMARY(
+            written=str(applied), same=str(no_changes), held=str(held), failed=str(failed)
+        )
+        if missing:
+            self.totals += " / " + auto.UNFINISHED(count=str(missing))
+        self._split = ", ".join(result.get("split_albums", ()))
+        if self._split:
+            self.totals = auto.SPLIT(albums=self._split) + " " + self.totals
+        # A batch can finish while some tracks still need a decision. The
+        # counters overlap, so never add these up as a number of songs.
+        self.needs_attention = bool(
+            self._split
+            or failed
+            or unresolved
+            or manual_review
+            or retry_queued
+            or recovery_capacity
+            or result.get("playlist_review_hold_count")
+            or result.get("reviewer_hold_count")
+            or result.get("reviewer_decision_stale_count")
+            or result.get("reviewer_decision_pending_count")
+            or result.get("cover_retry_pending_count")
+            or result.get("source_recovery_required_count")
+            or result.get("media_server_review_count")
+            or held
+            or any(answer.get("error") or answer.get("path_kept") for answer in answered.values())
             or partial_plex
             or position_reviews
             or applied_plex_reviews
@@ -472,13 +691,14 @@ class FullAutoDecisionPanel(QFrame):
             or companions
             or cues
             or history
-            else "ok",
+        )
+        self._set_state(
+            "Cancelled" if cancelled else "Attention" if self.needs_attention else "Completed",
+            "attention" if cancelled or self.needs_attention else "ok",
         )
         self.summary_label.setText(
-            f"{applied:,} applied · {no_changes:,} no changes · "
-            f"{retry_queued:,} provider retries · {manual_review:,} manual release reviews · "
-            f"{unresolved:,} unresolved · {recovery_capacity:,} recovery-capacity stops · "
-            f"{failed:,} failed"
+            self.totals
+            + (" · " + auto.RETRY(n=str(retry_queued)) if retry_queued else "")
             + (f" · {history}" if history else "")
             + (f" · {companions:,} need companion confirmation" if companions else "")
             + (f" · {cues:,} paths held for cue sheets" if cues else "")
@@ -541,6 +761,21 @@ class FullAutoDecisionPanel(QFrame):
             return
         kind = str(event.get("event", ""))
         path = str(event.get("path", ""))
+        if kind == "part_started":
+            self._events_by_path.clear()
+            self.queue_model.begin(event["paths"])
+            self._select_row(0)
+            return
+        if kind == "part_finished":
+            # Display data only, never authority for an Undo. Keep one page in memory.
+            if not self._results:
+                self._results = TemporaryFile()  # noqa: SIM115 - shared by page changes
+                self.destroyed.connect(lambda _=None, stream=self._results: stream.close())
+            self._results.seek(0, 2)
+            self._positions.append(self._results.tell())
+            data = json.dumps((tuple(self._rows_by_path), event["items"]), default=str)
+            self._results.write(data.encode("utf-8") + b"\n")
+            return
         if kind == "batch_paused":
             self.set_paused()
             return
@@ -569,23 +804,28 @@ class FullAutoDecisionPanel(QFrame):
             self._append_activity(self.summary_label.text())
             return
         if path and path in self._rows_by_path:
-            state = self._events_by_path.setdefault(path, {"path": path})
+            state = self._events_by_path.setdefault(path, {"path": path, "state": "waiting"})
             state.update(cast(dict[str, Any], event))
+            if kind == "artwork_applied" or event.get("artwork_embedded"):
+                proposed = state.get("proposed")
+                cover = proposed.get("artwork") if isinstance(proposed, dict) else None
+                if (
+                    isinstance(proposed, dict)
+                    and isinstance(cover, dict)
+                    and cover.get("dimensions") == "dimensions pending validation"
+                ):
+                    state["proposed"] = {**proposed, "artwork": {**cover, "dimensions": None}}
             row = self._rows_by_path[path]
             stage, decision, status = self._queue_words(kind, event)
             if stage:
-                self.queue_model.item(row, 2).setText(stage)
+                self.queue_model.update_text(row, 2, stage)
             if decision:
-                self.queue_model.item(row, 3).setText(decision)
+                self.queue_model.update_text(row, 3, decision)
             confidence = event.get("confidence")
             if isinstance(confidence, (float, int)):
-                self.queue_model.item(row, 4).setText(f"{float(confidence):.0%}")
+                self.queue_model.update_text(row, 4, f"{float(confidence):.0%}")
             if status:
-                self.queue_model.item(row, 5).setText(status)
-                for column in range(self.queue_model.columnCount()):
-                    self.queue_model.item(row, column).setData(
-                        status.lower(), Qt.ItemDataRole.UserRole + 1
-                    )
+                self.queue_model.update_text(row, 5, status)
             if kind in {"track_started", "decision_proposed", "decision_approved"}:
                 self._select_row(row)
             if self.queue_table.currentIndex().row() == row:
@@ -611,11 +851,31 @@ class FullAutoDecisionPanel(QFrame):
             self.summary_label.setText(shown)
             self._append_activity(shown)
 
+    def run_restored(self) -> None:
+        self.run_undo_button.hide()
+        self._album_undo_by_path.clear()
+        for path, state in self._events_by_path.items():
+            if _written(state):
+                self.queue_model.update_text(self._rows_by_path[path], 2, auto.RESTORED())
+                self.queue_model.update_text(self._rows_by_path[path], 3, auto.OLD())
+                state.update(
+                    decision_state="undone",
+                    applied=False,
+                    outcome="undone",
+                    metadata_operation_id=None,
+                    filename_operation_id=None,
+                    artwork_operation_ids=[],
+                )
+        self._set_state(auto.RESTORED(), "ok")
+        self.summary_label.setText(auto.RUN_RESTORED())
+        self._set_controls("finished")
+        self._toggle_details(False)
+
     def mark_undoing(self, path: str) -> None:
         row = self._rows_by_path.get(path)
         if row is None:
             return
-        self.queue_model.item(row, 5).setText("Undoing")
+        self.queue_model.update_text(row, 5, "Undoing")
         self.summary_label.setText(f"Undoing verified changes for {Path(path).name}…")
         self.undo_button.setEnabled(False)
 
@@ -628,8 +888,8 @@ class FullAutoDecisionPanel(QFrame):
             state["artwork_operation_ids"] = []
         row = self._rows_by_path.get(path)
         if row is not None:
-            self.queue_model.item(row, 5).setText("Undone")
-            self.queue_model.item(row, 3).setText("Restored previous file")
+            self.queue_model.update_text(row, 5, "Undone")
+            self.queue_model.update_text(row, 3, "Restored previous file")
             self._select_row(row)
         self.summary_label.setText(
             f"Restored {Path(path).name}; the remaining queue is still paused."
@@ -642,7 +902,7 @@ class FullAutoDecisionPanel(QFrame):
         if not index.isValid():
             return None
         path = self.queue_model.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
-        return self._events_by_path.get(str(path))
+        return self._events_by_path.get(str(path), {"path": str(path), "state": "waiting"})
 
     def rewind(self) -> None:
         current = self.queue_table.currentIndex().row()
@@ -678,10 +938,14 @@ class FullAutoDecisionPanel(QFrame):
         if row < 0:
             return
         path = self.queue_model.item(row, 0).data(Qt.ItemDataRole.UserRole)
-        state = self._events_by_path.get(str(path))
+        state = self._events_by_path.get(str(path), {"path": str(path), "state": "waiting"})
         if state is not None:
             self._render_detail(state)
         self._set_controls(self._controls_mode)
+
+    def _toggle_details(self, _checked: bool) -> None:
+        if event := self.selected_event():
+            self._render_detail(event)
 
     def _render_detail(self, state: dict[str, Any]) -> None:
         path = str(state.get("path", ""))
@@ -760,10 +1024,26 @@ class FullAutoDecisionPanel(QFrame):
                 ]
             )
         self.companion_paths.setVisible(bool(paths))
-        self.activity_feed.setVisible(not paths)
+        self.activity_feed.setVisible(not paths and self.details.isChecked())
         if paths:
             self.companion_paths.setPlainText(paths)
-        self.detail_evidence.setText("\n".join(visible_warnings) or evidence)
+        if not self.details.isChecked():
+            if provider.startswith("musicbrainz"):
+                facts = [auto.MATCH()]
+                if album := proposed.get("album"):
+                    facts.append(auto.ALBUM(album=str(album)))
+                if date := proposed.get("date"):
+                    facts.append(str(date)[:4])
+                if isinstance(confidence := state.get("confidence"), (int, float)):
+                    facts.append(auto.SURE(percent=str(round(100 * confidence))))
+                evidence = ", ".join(facts)
+            elif len(evidence) > 160:
+                evidence = ""
+            if notice := _path_reason(state) or state.get("outcome_reason") or state.get("error"):
+                visible_warnings.insert(0, _plain(str(notice)))
+        self.detail_evidence.setText(
+            ("\n".join(visible_warnings) or evidence) if not self.details.isChecked() else evidence
+        )
         self.detail_evidence.setToolTip(
             "\n".join(
                 value
@@ -818,7 +1098,13 @@ class FullAutoDecisionPanel(QFrame):
             return _STORE_GRAPHIC_WORDS.get(
                 str(event.get("action", "")), ("Artwork", "Store graphic · not embedded", "")
             )
-        if kind == "track_completed":
+        if kind in {"track_completed", "track_deferred"}:
+            if event.get("path_kept"):
+                status = {
+                    "written": auto.WRITTEN(),
+                    "unchanged": auto.NO_CHANGE(),
+                }.get(song_result(event), auto.SKIPPED())
+                return status, _path_reason(event), status
             if event.get("companion_review"):
                 return "Path review", "Confirm new paths in Full Auto", "Attention"
             if event.get("cue_sheet_hold"):
@@ -831,84 +1117,49 @@ class FullAutoDecisionPanel(QFrame):
                 return "Numbering Review", "Album changed · verify retained numbering", "Attention"
             outcome = str(event.get("outcome", ""))
             return {
-                "provider_retry_queued": (
-                    "Provider Retry",
-                    "Temporary provider failure retained for retry",
-                    "Retry Queued",
-                ),
-                "manual_release_review": (
-                    "Release Review",
-                    "Identity retained; release needs review",
-                    "Manual Review",
-                ),
+                "provider_retry_queued": (auto.SKIPPED(), auto.TRY_LATER(), "Retry Queued"),
+                "manual_release_review": (auto.SKIPPED(), auto.PICK_RELEASE(), auto.WAIT_FOR_YOU()),
                 "unresolved_after_complete_research": (
-                    "Research Complete",
-                    "No supported identity after all sources",
-                    "Unresolved",
+                    auto.SKIPPED(),
+                    auto.UNKNOWN(),
+                    auto.SKIPPED(),
                 ),
                 "source_recovery_required": (
-                    "Source Recovery",
-                    "Unreadable source preserved for explicit recovery",
-                    "Attention",
+                    auto.SKIPPED(),
+                    auto.CANNOT_READ(),
+                    auto.WAIT_FOR_YOU(),
                 ),
-                "recovery_capacity_required": (
-                    "Recovery Capacity",
-                    "Write stopped before mutation; clear reviewed recovery files",
-                    "Attention",
-                ),
-                "no_changes": ("Complete", "No managed media changes", "No Changes"),
-                "no_changes_plex_synchronized": (
-                    "Complete",
-                    "No media changes · Plex synchronized",
-                    "Completed",
-                ),
+                "recovery_capacity_required": (auto.SKIPPED(), auto.SPACE(), auto.WAIT_FOR_YOU()),
+                "write_refused": (auto.SKIPPED(), auto.REFUSED(), auto.WAIT_FOR_YOU()),
+                "no_changes": (auto.CHECKED(), auto.NO_CHANGE(), auto.NO_CHANGE()),
+                "no_changes_plex_synchronized": (auto.CHECKED(), auto.SYNCED(), auto.NO_CHANGE()),
                 "no_changes_plex_partially_synchronized": (
                     "Plex Review",
                     "Plex partly synchronized · review remaining differences",
                     "Attention",
                 ),
                 _STORE_GRAPHIC_HELD: _STORE_GRAPHIC_WORDS["held"],
-            }.get(outcome, ("Complete", "Automatic decision complete", "Completed"))
-        if kind == "track_deferred":
-            outcome = str(event.get("outcome", ""))
-            return {
-                "provider_retry_queued": (
-                    "Provider Retry",
-                    "Temporary provider failure retained for retry",
-                    "Retry Queued",
+            }.get(
+                outcome,
+                (
+                    auto.WRITTEN() if _written(event) else auto.SKIPPED(),
+                    _plain(
+                        str(
+                            event.get("outcome_reason")
+                            or (
+                                auto.COVER()
+                                if event.get("artwork_embedded_on_hold")
+                                else auto.SAVED()
+                                if _written(event)
+                                else auto.REASON()
+                            )
+                        )
+                    ),
+                    auto.WRITTEN() if _written(event) else auto.WAIT_FOR_YOU(),
                 ),
-                "manual_release_review": (
-                    "Release Review",
-                    "Identity retained; release needs review",
-                    "Manual Review",
-                ),
-                "unresolved_after_complete_research": (
-                    "Research Complete",
-                    "No supported identity after all sources",
-                    "Unresolved",
-                ),
-                "source_recovery_required": (
-                    "Source Recovery",
-                    "Unreadable source preserved for explicit recovery",
-                    "Attention",
-                ),
-                "recovery_capacity_required": (
-                    "Recovery Capacity",
-                    "Write stopped before mutation; clear reviewed recovery files",
-                    "Attention",
-                ),
-                # 0.7.56: the rehearsed tag write would be refused; nothing was written.
-                "write_refused": (
-                    "Write Refused",
-                    "Rehearsal: the writer would refuse this write; file unchanged",
-                    "Attention",
-                ),
-                # 0.7.72: the whole track waits for a reviewer's cover; nothing was written.
-                _STORE_GRAPHIC_HELD: _STORE_GRAPHIC_WORDS["held"],
-                "no_changes": ("Complete", "No managed media changes", "No Changes"),
-            }.get(outcome, ("Complete", "No automatic write", "Completed"))
+            )
         if kind == "track_failed":
-            return "Attention", str(event.get("error", "Failed safely")), "Attention"
+            return auto.ERROR(), _plain(str(event.get("error") or auto.ERROR())), auto.ERROR()
         return "", "", ""
 
     def _set_controls(self, mode: str) -> None:
@@ -921,6 +1172,11 @@ class FullAutoDecisionPanel(QFrame):
             or bool(selected.get("filename_operation_id"))
             or bool(selected.get("artwork_operation_ids"))
         )
+        self.pause_button.setVisible(active or paused)
+        self.continue_button.setVisible(paused)
+        self.undo_button.setVisible(paused)
+        self.rewind_button.setVisible(paused)
+        self.cancel_button.setVisible(active or paused)
         self.pause_button.setEnabled(mode == "running")
         self.rewind_button.setEnabled(paused and self.queue_table.currentIndex().row() > 0)
         self.undo_button.setEnabled(paused and has_write)
@@ -941,6 +1197,7 @@ class FullAutoDecisionPanel(QFrame):
         self.cancel_button.setAccessibleName("Cancel: Full Auto")
         self.cancel_button.setAccessibleDescription(cancel_detail)
         self.setup_button.setVisible(mode == "blocked" and self._setup_available)
+        self.preview_button.setVisible(mode == "ready")
 
     def _set_state(self, text: str, state: str) -> None:
         self.state_badge.setText(text)
@@ -985,6 +1242,26 @@ _STORE_GRAPHIC_WORDS: dict[str, tuple[str, str, str]] = {
     "kept_reviewed": ("Artwork", "Store graphic · the reviewer's cover kept", ""),
     "not_embedded": ("Artwork", "Store graphic · not embedded", ""),
 }
+
+
+def _path_reason(item: dict[str, Any]) -> str:
+    reason = str(item.get("path_kept") or "")
+    start, end = "Names kept together because an edit to ", " affects the album folder."
+    if reason.startswith(start) and reason.endswith(end):
+        return auto.FOLDER_EDIT(file=reason[len(start) : -len(end)])
+    return reason
+
+
+def _written(item: dict[str, Any]) -> bool:
+    return song_result(item) == "written"
+
+
+def _plain(reason: str) -> str:
+    if "values under Now changed" in reason:
+        return auto.STALE()
+    if reason.partition(":")[0].endswith("Error"):
+        return reason.partition(":")[2].strip() or auto.ERROR()
+    return reason
 
 
 def _compact_duration(seconds: float) -> str:

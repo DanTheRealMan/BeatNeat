@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from beatneat.application.job_progress import ScopeProgress
+from beatneat.application.activity_feed import PLEX_ARTIST_RUN
+from beatneat.application.job_progress import ProgressSnapshot, ScopeProgress
 from beatneat.ui import review_messages as msg
 
 # The shell supplies fixed job captions alongside caller-specific descriptions.
@@ -43,6 +44,7 @@ _JOB_NAMES = {
         msg.JOB_CHOICE_REPAIR,
         msg.JOB_CHOICE_COVERAGE,
         msg.JOB_CHOICE_SERVER,
+        msg.TOOLS_CATALOG_PLEX_ARTISTS_NAME,
         msg.ACTIVITY_JOB_LIBRARY_PROCESSING,
         msg.ACTIVITY_JOB_EXACT_DUPLICATE,
         msg.ACTIVITY_JOB_DUPLICATE_RECYCLE,
@@ -68,6 +70,9 @@ _JOB_NAMES = {
         msg.ACTIVITY_JOB_PLEX_FOLLOWUP_WAITING,
         msg.ACTIVITY_JOB_REVIEW_APPLY_WAITING,
     )
+} | {
+    # 0.9.10: the journal's words for a run of this tool.
+    PLEX_ARTIST_RUN: msg.TOOLS_CATALOG_PLEX_ARTISTS_NAME,
 }
 
 
@@ -145,6 +150,18 @@ def job_state(state: str) -> str:
     return caption() if caption else ""
 
 
+def live_detail(live: ProgressSnapshot) -> str:
+    """The page, Activity and Home use the same reason and duration."""
+    if live.waiting:
+        reasons = (msg.WORK_DRIVE, msg.WORK_LIMIT, msg.WORK_MUSICBRAINZ, msg.WORK_PLEX)
+        reason = next((word() for word in reasons if word.text == live.waiting), live.waiting)
+        detail = msg.WORK_WAIT(reason=reason, n=live.waited)
+        if live.retry_in is not None:
+            detail += " · " + msg.WORK_RETRY(n=live.retry_in)
+        return detail
+    return msg.WORK_QUIET(n=live.quiet) if live.silent else msg.WORK_ELAPSED(n=live.elapsed)
+
+
 def job_progress(progress: ScopeProgress, unit: str, state: str, now: datetime | None) -> str:
     """Use the Home card's localized counts and estimates for the desktop job line."""
 
@@ -154,12 +171,27 @@ def job_progress(progress: ScopeProgress, unit: str, state: str, now: datetime |
         return ""
     if unit == "pictures":
         unit = msg.ACTIVITY_JOB_PICTURES()
-    parts = [job_state(state), _progress(progress.done, progress.total, unit)]
-    if progress.total is not None and progress.done < progress.total:
+    live = progress.snapshot()
+    parts = [
+        job_state(state),
+        _progress(
+            progress.done,
+            progress.total,
+            unit,
+            live=state in ACTIVE_STATES,
+            waiting=bool(live.waiting),
+        ),
+    ]
+    if not live.waiting and progress.total is not None and progress.done < progress.total:
         if state in {"paused", "stopped"}:
             parts.append(
                 msg.ACTIVITY_JOB_LEFT(left=progress.total - progress.done, unit=_unit(unit))
             )
         elif state in ACTIVE_STATES:
-            parts.append(eta_words(progress.eta_seconds(), now) or msg.HOME_ESTIMATING())
+            eta = eta_words(progress.eta_seconds(), now)
+            if eta or live.estimating:
+                parts.append(eta or msg.HOME_ESTIMATING())
+    if state in ACTIVE_STATES:
+        parts.append(live.current)
+        parts.append(live_detail(live))
     return " · ".join(part for part in parts if part)

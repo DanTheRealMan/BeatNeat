@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -78,11 +79,16 @@ def tagged_copy(
     tags.save(copy, v2_version=3)
     service.scan(selected_files=[copy])
     if identify:
+        # An unrelated research title requires an individual decision before a tranche.
+        class MatchingRecording(uat_seed._SyntheticMusicBrainz):
+            def recording(self, *args: Any, **kwargs: Any) -> Any:
+                return replace(super().recording(*args, **kwargs), title=title)
+
         FingerprintService(service.session_factory, _Fingerprints()).fingerprint_file(copy)
         IdentificationService(
             session_factory=service.session_factory,
             acoustid=uat_seed._SyntheticAcoustId(),
-            musicbrainz=uat_seed._SyntheticMusicBrainz(),
+            musicbrainz=MatchingRecording(),
             now=lambda: datetime.now(UTC),
         ).identify(copy)
     return copy

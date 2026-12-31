@@ -22,6 +22,7 @@ import shiboken6
 from PySide6.QtCore import (
     QAbstractItemModel,
     QEvent,
+    QItemSelection,
     QItemSelectionModel,
     QModelIndex,
     QObject,
@@ -85,6 +86,7 @@ from beatneat.domain.analytics import FIRST_YEAR, LAST_YEAR, MAX_TEXT_LENGTH
 from beatneat.domain.library import LibraryNeed, LibraryTrackView, LibraryTrackViewCounts
 from beatneat.messages import Message, display_number, inline_field, viewing_draft
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.action_icons import (
     ICON_KEY_PROPERTY,
     NO_ACTION_ICON,
@@ -104,12 +106,13 @@ from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
 
 # 0.8.36 (part RD): the pipeline ribbon lives in ui/pipeline_ribbon.py; re-exported here.
 from beatneat.ui.library_labels import badge_word, source_label
+from beatneat.ui.pane_scroll import PaneScroll
 from beatneat.ui.pipeline_ribbon import PipelineCounts as PipelineCounts
 from beatneat.ui.pipeline_ribbon import PipelineRibbon as PipelineRibbon
 from beatneat.ui.pipeline_ribbon import PipelineStageCard as PipelineStageCard
 from beatneat.ui.pipeline_ribbon import next_pipeline_action as next_pipeline_action
 from beatneat.ui.segment_width import keep_room_for_checked_words
-from beatneat.ui.table_fit import TableFit, add_fit_action, fitter_for
+from beatneat.ui.table_fit import TableFit, add_fit_action, fitter_for, show_column
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
 from beatneat.ui.table_widgets import (
     CheckableHeaderView,
@@ -241,6 +244,9 @@ TRACK_COLUMN_ORDER: Final = (
     INVENTORY_NEEDS_COLUMN,
     INVENTORY_FOLDER_COLUMN,
 )
+EMPTY_DETAILS_WIDTH: Final = 188
+# Room for a title, an artist and an album beside the details.
+TRACK_LIST_WIDTH: Final = 360
 DETAIL_COLUMN_WIDTHS: Final = (220, 340, 100, 112, 108, 112, 120, 92, 96, 92, 150)
 TRACK_COLUMN_WIDTHS: Final = (230, 170, 200, 64, 76, 124, 128, 220, 56, 56, 142)
 INVENTORY_COLUMN_WIDTHS: Final = DETAIL_COLUMN_WIDTHS + TRACK_COLUMN_WIDTHS
@@ -439,7 +445,7 @@ class _RemovableChip(QPushButton):
 
     def __init__(self, text: str, action: str, parent: QWidget | None = None) -> None:
         super().__init__(f"{text}  {_REMOVE_MARK}", parent)
-        self.setProperty("reviewChip", True)
+        self.setProperty("filterChip", True)
         self.setProperty("actionIcon", "none")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(24)
@@ -561,11 +567,31 @@ class LibraryFacetCombo(QComboBox):
         super().__init__()
         self._label = label
 
-    def paintEvent(self, _event: QPaintEvent) -> None:
+        self.currentIndexChanged.connect(lambda _index: self.updateGeometry())
+
+    def _option(self) -> QStyleOptionComboBox:
         option = QStyleOptionComboBox()
         self.initStyleOption(option)
         if self.currentIndex() == 0:
             option.currentText = self._label
+        return option
+
+    def sizeHint(self) -> QSize:
+        """As wide as the words it shows (0.9.10: a chosen state was cut after five letters)."""
+
+        hint = super().sizeHint()
+        option = self._option()
+        words_size = QSize(self.fontMetrics().horizontalAdvance(option.currentText) + 4, 0)
+        wanted = self.style().sizeFromContents(
+            QStyle.ContentsType.CT_ComboBox, option, words_size, self
+        )
+        return QSize(wanted.width(), hint.height())
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(self.sizeHint().width(), super().minimumSizeHint().height())
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        option = self._option()
         painter = QStylePainter(self)
         painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
         painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
@@ -576,7 +602,7 @@ def _track_facet_combo(name: str, label: str, options: Sequence[tuple[str, str]]
     combo.setObjectName(name)
     combo.setAccessibleName(words.LIBRARY_FILTER_BY(label=inline_field(label)))
     combo.setProperty("libraryFacet", True)
-    combo.setMinimumContentsLength(max(5, len(label)) if viewing_draft() else 5)
+    combo.setMinimumContentsLength(max(5, len(label)))
     combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     for text, value in options:
         combo.addItem(text, value)
@@ -590,10 +616,34 @@ def _track_text_facet(name: str, label: str, tooltip: str, width: int) -> QLineE
     edit.setProperty("libraryFacet", True)
     edit.setPlaceholderText(label)
     edit.setToolTip(tooltip)
-    if viewing_draft():
-        width = max(width, edit.fontMetrics().horizontalAdvance(label) + 24)
-    edit.setFixedWidth(width)
+    edit.setFixedWidth(max(width, edit.fontMetrics().horizontalAdvance(label) + 24))
     return edit
+
+
+class RowChecks:
+    """Edit a selection using the boxes on tracks and album tiles."""
+
+    def __init__(self) -> None:
+        self.changing = False
+        self.anchor = QPersistentModelIndex()
+
+    def toggle(
+        self, selection: QItemSelectionModel, index: QModelIndex, modifiers: Qt.KeyboardModifier
+    ) -> None:
+        """Apply the clicked box's new state to one row or an inclusive Shift range."""
+        flags = QItemSelectionModel.SelectionFlag
+        action = flags.Deselect if selection.isSelected(index) else flags.Select
+        if not (modifiers & Qt.KeyboardModifier.ShiftModifier and self.anchor.isValid()):
+            self.anchor = QPersistentModelIndex(index)
+        first, last = sorted((self.anchor.row(), index.row()))
+        rows = QItemSelection(index.siblingAtRow(first), index.siblingAtRow(last))
+        selection.setCurrentIndex(index, flags.NoUpdate)
+        # selectionChanged is synchronous. Only this edit should keep the other pages.
+        self.changing = True
+        try:
+            selection.select(rows, action | flags.Rows)
+        finally:
+            self.changing = False
 
 
 class LibraryTrackTable(SelectionCheckBoxTableView):
@@ -603,6 +653,7 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.row_checks = RowChecks()
         # The table stylesheet leaves the viewport marked translucent. Filling the viewport
         # here lets Qt copy pixels on scroll and repaint only the newly exposed rows.
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -652,21 +703,16 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
     def _check_click(self, event: QMouseEvent) -> bool:
         return (
             event.button() == Qt.MouseButton.LeftButton
-            and event.modifiers() == Qt.KeyboardModifier.NoModifier
             and self.indexAt(event.position().toPoint()).column() == INVENTORY_SELECT_COLUMN
         )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self._check_click(event):
             index = self.indexAt(event.position().toPoint())
-            selection = self.selectionModel()
-            selection.setCurrentIndex(index, QItemSelectionModel.SelectionFlag.NoUpdate)
-            selection.select(
-                index,
-                QItemSelectionModel.SelectionFlag.Toggle | QItemSelectionModel.SelectionFlag.Rows,
-            )
+            self.row_checks.toggle(self.selectionModel(), index, event.modifiers())
             event.accept()
             return
+        self.row_checks.anchor = QPersistentModelIndex()
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -734,6 +780,17 @@ TRACK_FIT: Final = TableFit(
             QFontMetrics(font).horizontalAdvance(words.LIBRARY_COVER()) + 14
         ),
     },
+    # 0.9.10: Title, Artist and Album get the room first; at 1480 px beside the details they had
+    # five letters each. The details show what a hidden column would, and Columns brings it back.
+    give_way=(
+        INVENTORY_FORMAT_COLUMN,
+        INVENTORY_NEEDS_COLUMN,
+        INVENTORY_LENGTH_COLUMN,
+        INVENTORY_YEAR_COLUMN,
+        INVENTORY_COVER_COLUMN,
+        INVENTORY_STATE_COLUMN,
+    ),
+    comfort=14,
 )
 
 
@@ -828,6 +885,15 @@ class LibraryTrackViewButton(QPushButton):
         self.count.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.addWidget(self.count)
         self.set_count(None)
+
+    def sizeHint(self) -> QSize:
+        """The name beside its count: a larger Text size widens the rail (0.9.10)."""
+
+        inside = self.layout()
+        return super().sizeHint() if inside is None else inside.sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     def set_count(self, count: int | None) -> None:
         text = "…" if count is None else display_number(count)
@@ -1005,6 +1071,10 @@ class SelectionActionBar(ActionOverflowBar):
 
     def _fill_menu(self) -> None:
         menu = self.more_menu
+        for action in menu.actions():
+            if submenu := action.menu():
+                submenu.setParent(None)
+                submenu.deleteLater()
         menu.clear()
         for widget in self._overflowed:
             if shiboken6.isValid(widget) and isinstance(widget, QAbstractButton):
@@ -1015,14 +1085,15 @@ class SelectionActionBar(ActionOverflowBar):
             ]
             if not shown:
                 continue
-            menu.addSection(title)
+            group = menu.addMenu(title)
+            group.setToolTipsVisible(True)
             for button in shown:
-                self._mirror(button)
+                self._mirror(button, group)
 
-    def _mirror(self, button: QAbstractButton) -> QAction:
+    def _mirror(self, button: QAbstractButton, menu: QMenu | None = None) -> QAction:
         text = button.text() or button.accessibleName() or button.toolTip()
         literal = text.replace("&&", "&")  # a button text is in mnemonic form
-        action = self.more_menu.addAction(button.icon(), literal.replace("&", "&&"))
+        action = (menu or self.more_menu).addAction(button.icon(), literal.replace("&", "&&"))
         action.setObjectName(f"{button.objectName()}MenuAction")
         action.setToolTip(button.toolTip())
         action.setEnabled(button.isEnabled())
@@ -1102,12 +1173,15 @@ class TrackDetailsPanel(QFrame):
     row, away from its label). A long path wraps at its folders.
     """
 
+    empty_changed = Signal(bool)
+
     def __init__(self, callbacks: LibraryCallbacks | None = None) -> None:
         super().__init__()
+        self.empty = True
         self.setObjectName("libraryTrackDetails")
         self.setAccessibleName(words.LIBRARY_TRACK_DETAILS())
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumWidth(240)
+        self.setMinimumWidth(EMPTY_DETAILS_WIDTH)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
@@ -1117,6 +1191,13 @@ class TrackDetailsPanel(QFrame):
         if viewing_draft():
             heading.setWordWrap(True)
         layout.addWidget(heading)
+        # 0.9.10: all below the heading scrolls. In a low window the cover, the names and the
+        # buttons lay over each other.
+        content = QWidget()
+        content.setObjectName("libraryTrackDetailsContent")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(8)
 
         self.identity = QWidget()
         identity_layout = QHBoxLayout(self.identity)
@@ -1142,7 +1223,7 @@ class TrackDetailsPanel(QFrame):
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             text.addWidget(label)
         identity_layout.addLayout(text, 1)
-        layout.addWidget(self.identity)
+        content_layout.addWidget(self.identity)
         self.identity.hide()
 
         self.play_button = self._action(
@@ -1189,21 +1270,21 @@ class TrackDetailsPanel(QFrame):
             actions.addWidget(self.edit_button, 1, 0, 1, 2)
             actions.addWidget(self.research_button, 2, 0, 1, 2)
             actions.addWidget(self.fix_button, 3, 0, 1, 2)
-        layout.addLayout(actions)
+        content_layout.addLayout(actions)
         self._undo: Callable[[], object] | None = None
         self.undo_button = self._action(words.LIBRARY_UNDO(), "libraryDetailsUndo", self._run_undo)
         self.undo_button.setProperty("kind", "write")
-        layout.addWidget(self.undo_button)
+        content_layout.addWidget(self.undo_button)
         self._activity: Callable[[], object] | None = None
         self.activity_button = self._action(
             words.LIBRARY_ACTIVITY(), "libraryDetailsActivity", self._run_activity
         )
-        layout.addWidget(self.activity_button)
+        content_layout.addWidget(self.activity_button)
 
         self.empty_label = QLabel(words.LIBRARY_CHOOSE_TRACK())
         self.empty_label.setObjectName("libraryTrackDetailsEmpty")
         self.empty_label.setWordWrap(True)
-        layout.addWidget(self.empty_label)
+        content_layout.addWidget(self.empty_label)
         self._recognition_evidence = QLabel()
         self._recognition_evidence.setObjectName("libraryTrackRecognitionEvidence")
         self._recognition_evidence.setTextFormat(Qt.TextFormat.PlainText)
@@ -1212,7 +1293,7 @@ class TrackDetailsPanel(QFrame):
         )
         self._recognition_evidence.setWordWrap(True)
         self._recognition_evidence.hide()
-        layout.addWidget(self._recognition_evidence)
+        content_layout.addWidget(self._recognition_evidence)
         self._grid_host = QWidget()
         self._grid_host.setObjectName("libraryTrackDetailsGrid")
         self._grid = QGridLayout(self._grid_host)
@@ -1220,17 +1301,13 @@ class TrackDetailsPanel(QFrame):
         self._grid.setHorizontalSpacing(8)
         self._grid.setVerticalSpacing(8)
         self._grid.setColumnStretch(1, 1)
-        content = QWidget()
-        content.setObjectName("libraryTrackDetailsContent")
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(0)
         content_layout.addWidget(self._grid_host)
         content_layout.addStretch(1)
         self._scroll = QScrollArea()
         self._scroll.setObjectName("libraryTrackDetailsScroll")
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setWidget(content)
         layout.addWidget(self._scroll, 1)
         self.fields: list[tuple[str, str]] = []
@@ -1255,6 +1332,7 @@ class TrackDetailsPanel(QFrame):
         self.track_state.setVisible(bool(state))
         self.cover.show()
         self.empty_label.hide()
+        self._say_empty(False)
         self.play_button.show()
         self.review_button.show()
         self.edit_button.show()
@@ -1319,7 +1397,9 @@ class TrackDetailsPanel(QFrame):
     def show_fields(self, fields: Sequence[tuple[str, str, str]]) -> None:
         """Show ``(label, value, tooltip)`` rows; no rows shows the empty text."""
 
-        self.empty_label.setVisible(not fields and self.identity.isHidden())
+        empty = not fields and self.identity.isHidden()
+        self.empty_label.setVisible(empty)
+        self._say_empty(empty)
         if tuple(fields) == self._visible_fields:
             return
         self._visible_fields = tuple(fields)
@@ -1351,6 +1431,11 @@ class TrackDetailsPanel(QFrame):
             name.hide()
             text.hide()
         self._align_labels()
+
+    def _say_empty(self, empty: bool) -> None:
+        if empty != self.empty:
+            self.empty = empty
+            self.empty_changed.emit(empty)
 
     def _align_labels(self) -> None:
         """Move each label down to its value's first baseline (the label type is smaller)."""
@@ -1403,13 +1488,15 @@ class LibraryWorkspace(QWidget):
         self.setObjectName("libraryPage")
         self.setAccessibleName(words.LIBRARY_WORKSPACE())
         self._callbacks = callbacks
+        self._played_from: QWidget | None = None
 
         content = QVBoxLayout(self)
         content.setContentsMargins(16, 16, 16, 12)
         content.setSpacing(12)
 
         # The header: title, folders, the pipeline counts, Help and Scan now.
-        header = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
+        # A narrow window puts the counts on a line of their own (0.9.10: it cut every word).
+        header = WrappingRowLayout()
         header.setSpacing(12)
         title = QLabel(words.NAV_LIBRARY())
         title.setObjectName("libraryTitle")
@@ -1419,8 +1506,8 @@ class LibraryWorkspace(QWidget):
         self.folder_button = LibraryFolderButton()
         self.pipeline_counts = PipelineCountsLine()
         self.pipeline_counts.count_requested.connect(self.pipeline_count_requested.emit)
-        if not viewing_draft():
-            header.addWidget(self.pipeline_counts)
+        header.addWidget(self.pipeline_counts)
+        header.let_move_down(self.pipeline_counts)
         header.addStretch(1)
         self.saved_views_button = QPushButton(words.LIBRARY_SAVED())
         self.saved_views_button.setObjectName("librarySavedViewsButton")
@@ -1450,8 +1537,6 @@ class LibraryWorkspace(QWidget):
         self.scan_button.clicked.connect(callbacks.start_scan)
         header.addWidget(self.scan_button)
         content.addLayout(header)
-        if viewing_draft():
-            content.addWidget(self.pipeline_counts, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.workspace_splitter.setObjectName("libraryWorkspaceSplitter")
@@ -1473,7 +1558,7 @@ class LibraryWorkspace(QWidget):
         self.workspace_splitter.setCollapsible(1, False)
         self.workspace_splitter.setStretchFactor(0, 0)
         self.workspace_splitter.setStretchFactor(1, 1)
-        self.workspace_splitter.setSizes((218, 900))
+        self.workspace_splitter.setSizes((184, 900))
         self.scope_toggle_button.clicked.connect(self._toggle_scope_panel)
         # The Tracks page (everything above) and, once installed, the Albums view.
         self.library_view_stack = QStackedWidget(self)
@@ -1620,6 +1705,30 @@ class LibraryWorkspace(QWidget):
             watched is table
             and isinstance(event, QKeyEvent)
             and event.type() == QEvent.Type.KeyPress
+            and event.matches(QKeySequence.StandardKey.SelectAll)
+            and isinstance(self.inventory_header, CheckableHeaderView)
+        ):
+            # QTableView.selectAll() alone only reaches the loaded page.
+            if not event.isAutoRepeat():
+                self.inventory_header.toggled_all.emit(True)
+            return True
+        if (
+            watched is table
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Space
+            and isinstance(table, LibraryTrackTable)
+            and table.currentIndex().column() == INVENTORY_SELECT_COLUMN
+        ):
+            if not event.isAutoRepeat():
+                table.row_checks.toggle(
+                    table.selectionModel(), table.currentIndex(), event.modifiers()
+                )
+            return True
+        if (
+            watched is table
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
             and event.modifiers() == Qt.KeyboardModifier.NoModifier
             and isinstance(table, SelectionCheckBoxTableView)
         ):
@@ -1631,11 +1740,16 @@ class LibraryWorkspace(QWidget):
                 self.track_details.setFocus(Qt.FocusReason.ShortcutFocusReason)
                 return True
             if event.key() == Qt.Key.Key_Space:
-                self._callbacks.play_selected()
+                if self.stop_playback_button.isEnabled():
+                    self._callbacks.stop_playback()
+                else:
+                    self._callbacks.play_selected()
                 return True
             if event.key() == Qt.Key.Key_F2:
                 self._callbacks.open_tag_editor()
                 return True
+        if event.type() == QEvent.Type.Resize and watched is getattr(self, "table_splitter", None):
+            self._fit_details()
         # Stop (playback) shows only while it can stop something. 0.8.22: the old Cancel
         # scan button stays hidden: the header's job controls (Pause, Continue, Cancel) replace
         # it.
@@ -1646,6 +1760,26 @@ class LibraryWorkspace(QWidget):
         ):
             watched.setVisible(watched.isEnabled())
         return super().eventFilter(watched, event)
+
+    def set_playing(self, playing: bool) -> None:
+        """Stop is there while a song plays. When it goes, the focus returns to where playing
+        started (0.9.10: it went to Remove, and the next Space asked to remove the song)."""
+
+        stop = self.stop_playback_button
+        if playing and not stop.isEnabled():
+            started = QApplication.focusWidget()
+            self._played_from = (
+                started if started is not None and self.isAncestorOf(started) else None
+            )
+            if started is self.play_button:
+                stop.setEnabled(True)
+                stop.setFocus(Qt.FocusReason.OtherFocusReason)  # the next Space stops it
+        elif not playing and stop.hasFocus():
+            back = self._played_from
+            if back is None or not back.isEnabled() or not back.isVisible():
+                back = self.inventory_table
+            back.setFocus(Qt.FocusReason.OtherFocusReason)
+        stop.setEnabled(playing)
 
     def _toggle_scope_panel(self) -> None:
         shown = self.folder_panel.isHidden()
@@ -1674,8 +1808,17 @@ class LibraryWorkspace(QWidget):
         rail = QFrame()
         rail.setObjectName("libraryViewsRail")
         rail.setAccessibleName(words.LIBRARY_RAIL())
-        rail.setMinimumWidth(212 if viewing_draft() else 168)
-        rail_layout = QVBoxLayout(rail)
+        # 0.9.10: a low window scrolls the rail; before, its buttons lay over each other.
+        rail_outer = QVBoxLayout(rail)
+        rail_outer.setContentsMargins(0, 0, 0, 0)
+        self.rail_scroll = PaneScroll("libraryRailScroll", rail, minimum_height=0)
+        self.rail_scroll.setAccessibleName(words.LIBRARY_RAIL())
+        rail_outer.addWidget(self.rail_scroll)
+        rail_content = QWidget()
+        rail_content.setObjectName("libraryRailContent")
+        rail_content.setMinimumWidth(198 if viewing_draft() else 154)
+        self.rail_scroll.setWidget(rail_content)
+        rail_layout = QVBoxLayout(rail_content)
         rail_layout.setContentsMargins(8, 8, 8, 8)
         rail_layout.setSpacing(4)
         views = QLabel(words.LIBRARY_VIEWS())
@@ -1807,7 +1950,7 @@ class LibraryWorkspace(QWidget):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
 
-        filter_bar = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
+        filter_bar = WrappingRowLayout()
         filter_bar.setSpacing(4)
         self.inventory_search_box = QLineEdit()
         self.inventory_search_box.setObjectName("inventorySearchBox")
@@ -1820,10 +1963,11 @@ class LibraryWorkspace(QWidget):
         search_key.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         search_key.activated.connect(self.inventory_search_box.setFocus)
         self.library_view_changed.connect(lambda view: search_key.setEnabled(view == "tracks"))
-        if isinstance(filter_bar, WrappingRowLayout):
-            filter_bar.addWidget(self.inventory_search_box)
-        else:
-            filter_bar.addWidget(self.inventory_search_box, 1)
+        filter_bar.addWidget(self.inventory_search_box)
+        filter_bar.let_shrink(self.inventory_search_box)
+        search_policy = self.inventory_search_box.sizePolicy()
+        search_policy.setHorizontalStretch(1)
+        self.inventory_search_box.setSizePolicy(search_policy)
 
         self.inventory_pipeline_filter = _track_facet_combo(
             "inventoryPipelineFilter",
@@ -1962,6 +2106,7 @@ class LibraryWorkspace(QWidget):
         self.clear_inventory_filters_button.setProperty("kind", "quiet")
         self.clear_inventory_filters_button.setProperty(ICON_KEY_PROPERTY, NO_ACTION_ICON)
         filter_bar.addWidget(self.clear_inventory_filters_button)
+        filter_bar.addStretch()
 
         self.track_details_toggle = QPushButton(words.LIBRARY_DETAILS())
         self.track_details_toggle.setObjectName("libraryDetailsToggle")
@@ -1969,7 +2114,9 @@ class LibraryWorkspace(QWidget):
         self.track_details_toggle.setAccessibleName(words.LIBRARY_SHOW_DETAILS())
         self.track_details_toggle.setToolTip(words.LIBRARY_DETAILS_TIP())
         self.track_details_toggle.toggled.connect(self._show_track_details)
-        filter_bar.addWidget(self.track_details_toggle)
+        view_buttons = QHBoxLayout()  # these two stay together when the row wraps
+        view_buttons.setSpacing(4)
+        view_buttons.addWidget(self.track_details_toggle)
         columns_button = QPushButton(words.LIBRARY_COLUMNS())
         columns_button.setObjectName("libraryColumnsButton")
         columns_button.setAccessibleName(words.LIBRARY_COLUMNS_NAME())
@@ -1978,7 +2125,8 @@ class LibraryWorkspace(QWidget):
                 columns_button.mapToGlobal(QPoint(0, columns_button.height()))
             )
         )
-        filter_bar.addWidget(columns_button)
+        view_buttons.addWidget(columns_button)
+        filter_bar.addLayout(view_buttons)
         layout.addLayout(filter_bar)
         # 0.8.6: the Analytics drill-down's name, on its own row above the table.
         layout.addWidget(self.analytics_filter_chip)
@@ -2026,17 +2174,21 @@ class LibraryWorkspace(QWidget):
         self.inventory_table.installEventFilter(self)
         self.inventory_table.setToolTip(words.LIBRARY_TABLE_TIP())
         self.full_auto_panel = FullAutoDecisionPanel(panel)
-        layout.addWidget(self.full_auto_panel)
+        layout.addWidget(self.full_auto_panel, 1)
 
         self.table_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.table_splitter.setObjectName("libraryTableSplitter")
         self.table_splitter.setChildrenCollapsible(False)
         self.table_splitter.addWidget(self.inventory_table)
         self.track_details = TrackDetailsPanel(callbacks)
+        self.track_details.empty_changed.connect(lambda _empty: self._fit_details())
         self.track_details.hide()
         self.table_splitter.addWidget(self.track_details)
         self.table_splitter.setStretchFactor(0, 1)
         self.table_splitter.setStretchFactor(1, 0)
+        self._details_width: int | None = None  # the width chosen by hand
+        self.table_splitter.splitterMoved.connect(self._details_dragged)
+        self.table_splitter.installEventFilter(self)
         layout.addWidget(self.table_splitter, 1)
         layout.addWidget(selection_bar)
         shortcuts = QLabel(words.LIBRARY_SHORTCUTS())
@@ -2044,6 +2196,26 @@ class LibraryWorkspace(QWidget):
         shortcuts.setWordWrap(True)
         footer = QHBoxLayout()
         footer.addWidget(shortcuts, 1)
+        from beatneat.ui import messages_full_auto as auto
+
+        self.show_auto = QPushButton(auto.OPEN())
+        self.show_auto.hide()
+        footer.addWidget(self.show_auto)
+
+        def show_results() -> None:
+            self.table_splitter.hide()
+            self.show_auto.hide()
+            self.full_auto_panel.show()
+            self.full_auto_panel.queue_table.setFocus()
+
+        def show_songs() -> None:
+            self.table_splitter.show()
+            self.show_auto.show()
+            self.inventory_table.setFocus()
+
+        self.full_auto_panel.opened.connect(show_results)
+        self.full_auto_panel.back_button.clicked.connect(show_songs)
+        self.show_auto.clicked.connect(show_results)
         self.inventory_paging_hint = QLabel()
         self.inventory_paging_hint.setObjectName("inventoryPagingHint")
         footer.addWidget(self.inventory_paging_hint)
@@ -2119,10 +2291,10 @@ class LibraryWorkspace(QWidget):
         if draft_rows is not None:
             draft_rows.setContentsMargins(12, 8, 8, 8)
             draft_rows.setSpacing(8)
-            row: QHBoxLayout | WrappingRowLayout = WrappingRowLayout()
+            row = WrappingRowLayout()
             draft_rows.addLayout(row)
         else:
-            row = QHBoxLayout(bar)
+            row = WrappingRowLayout(bar)
             row.setContentsMargins(12, 8, 8, 8)
         row.setSpacing(8)
         self.selection_bar = bar
@@ -2212,8 +2384,12 @@ class LibraryWorkspace(QWidget):
         if draft_rows is not None:
             row.addStretch()
             draft_rows.addWidget(self.selection_actions)
-        elif isinstance(row, QHBoxLayout):
-            row.addWidget(self.selection_actions, 1)
+        else:
+            policy = self.selection_actions.sizePolicy()
+            policy.setHorizontalStretch(1)
+            self.selection_actions.setSizePolicy(policy)
+            row.addWidget(self.selection_actions)
+            row.let_shrink(self.selection_actions)
 
         self.delete_button = button(
             words.LIBRARY_REMOVE_LIBRARY(),
@@ -2634,7 +2810,7 @@ class LibraryWorkspace(QWidget):
             action.setChecked(not header.isSectionHidden(logical))
             action.setEnabled(logical not in (INVENTORY_SELECT_COLUMN, INVENTORY_TITLE_COLUMN))
             action.toggled.connect(
-                lambda shown, section=logical: header.setSectionHidden(section, not shown)
+                lambda shown, section=logical: show_column(self.inventory_table, section, shown)
             )
         # 0.8.15: give every column the user resized back to the fit (ui/table_fit.py).
         menu.addSeparator()
@@ -2664,15 +2840,43 @@ class LibraryWorkspace(QWidget):
             style.polish(self.selection_bar)
 
     def _show_track_details(self, shown: bool) -> None:
-        self.track_details.setVisible(shown)
+        self.track_details.setVisible(shown and self._details_fit())
         self.track_details_toggle.setAccessibleName(
             words.LIBRARY_HIDE_DETAILS() if shown else words.LIBRARY_SHOW_DETAILS()
         )
-        if shown:
-            width = max(self.table_splitter.width(), 900)
-            details_width = min(320, max(244, round(width * 0.27)))
-            self.table_splitter.setSizes((width - details_width, details_width))
+        self._fit_details()
         self.track_details_toggled.emit(shown)
+
+    def _details_fit(self) -> bool:
+        """Whether the list has room for some titles beside the narrowest pane."""
+
+        width = self.table_splitter.width()
+        return not self.isVisible() or width >= EMPTY_DETAILS_WIDTH + TRACK_LIST_WIDTH // 2
+
+    def _details_dragged(self, _position: int, _index: int) -> None:
+        self._details_width = self.track_details.width()
+        if self.inventory_table.width() < TRACK_LIST_WIDTH:
+            self._fit_details()
+
+    def _fit_details(self) -> None:
+        """The width chosen by hand, else about a quarter of the page. Without a track the pane
+        is narrow, and the names in the list get its room. A narrow window takes from the pane
+        first: the list keeps the width its titles need."""
+
+        fits = self._details_fit()
+        set_action_blocker(self.track_details_toggle, "" if fits else words.LIBRARY_DETAILS_ROOM())
+        self.track_details.setVisible(fits and self.track_details_toggle.isChecked())
+        if self.track_details.isHidden():
+            return
+        width = self.table_splitter.width()
+        details_width = self._details_width or (
+            EMPTY_DETAILS_WIDTH
+            if self.track_details.empty
+            else min(320, max(244, round(width * 0.27)))
+        )
+        room = width - self.table_splitter.handleWidth() - TRACK_LIST_WIDTH
+        details_width = max(EMPTY_DETAILS_WIDTH, min(details_width, room))
+        self.table_splitter.setSizes((max(1, width - details_width), details_width))
 
     def set_track_details(self, fields: Sequence[tuple[str, str, str]]) -> None:
         self.track_details.show_fields(fields)

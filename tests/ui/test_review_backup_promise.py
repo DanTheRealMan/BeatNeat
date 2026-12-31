@@ -48,8 +48,7 @@ def test_local_review_and_cover_keep_the_choice_shown_during_confirmation(
     later: bool,
     kind: str,
 ) -> None:
-    """``keep``: what the question says. ``later``: the setting while the write runs. The tags'
-    original goes only when neither keeps it; what the window offers follows the question."""
+    """The cover and tag originals stay even when neither setting keeps ordinary writes."""
 
     names = ("one", "two") if kind == "bulk" else ("one",)
     _factory, songs, window = _approve_with_covers(qtbot, tmp_path, names)
@@ -103,17 +102,16 @@ def test_local_review_and_cover_keep_the_choice_shown_during_confirmation(
             timeout=30000,
         )
         assert len(specs) == 1
-        assert ("Undo restores" in specs[0].reversibility) is keep
-        assert ("Each cover write has its own Undo" in specs[0].summary) is keep
-        assert ("old picture is not kept" in specs[0].summary) is not keep
-        assert len(released) == (0 if keep or later else len(songs))
-        assert writes == [keep] * len(songs)
-        assert promises == [(True, keep)] * len(songs)
+        assert "Undo restores" in specs[0].reversibility
+        assert "Each cover write has its own Undo" in specs[0].summary
+        assert f"{2 * len(songs)} backups (about " in specs[0].summary
+        assert not released
+        assert writes == [True] * len(songs)
+        assert promises == [(True, True)] * len(songs)
         receipt = window._last_bulk_file_receipt if kind == "bulk" else window._last_file_receipt
-        assert (receipt is not None) is keep
-        if receipt is not None:
-            for member in getattr(receipt, "member_receipts", (receipt,)):
-                assert member.backup_path.is_file()
+        assert receipt is not None
+        for member in getattr(receipt, "member_receipts", (receipt,)):
+            assert member.backup_path.is_file()
     finally:
         window.library_processing_controller._library_processing_current_path = None
         window._library_processing_thread = None
@@ -237,6 +235,7 @@ def test_automatic_cover_catch_up_keeps_individual_promises_in_one_batch(
 @pytest.mark.parametrize("first", ["read", "write"])
 def test_startup_snapshot_cannot_race_a_saved_cover_write(first: str, tmp_path: Path) -> None:
     controller = Mock()
+    controller._window._close_committed = False
     controller._window._safe_mode = False
     controller._window.database_writer_state = "ready"
     controller._window._pending_bundled_artwork_source = None
@@ -339,6 +338,9 @@ def test_the_window_names_the_original_it_keeps_after_another_save(
     """Database history only. Another program saves right after the write."""
     names = ("one", "two") if kind == "bulk" else ("one",)
     _factory, songs, window = _approve_with_covers(qtbot, tmp_path, names)
+    # Exercise the release guard on ordinary tags or a separate Write them now.
+    # Covers confirmed with the tags always keep their backups.
+    window._user_settings = window._user_settings.model_copy(update={"embed_artwork": False})
     _strategy(window, False)
     _select(window, tuple(_row_of(window, song) for song in songs))
     module = artwork_apply_controller if kind == "cover" else review_apply_controller
@@ -358,6 +360,18 @@ def test_the_window_names_the_original_it_keeps_after_another_save(
     )
     try:
         window.review_apply_controller.apply_review_selection()
+        if kind == "cover":
+            qtbot.waitUntil(
+                lambda: (
+                    window._file_mutation_thread is None and window._file_preflight_thread is None
+                ),
+                timeout=15000,
+            )
+            with _factory() as session:
+                (saved,) = covers_waiting_after_apply(session, songs)
+            window._user_settings = window._user_settings.model_copy(update={"embed_artwork": True})
+            _strategy(window, False)
+            window.artwork_apply_controller.write_owed_saved_covers([saved])
         qtbot.waitUntil(
             lambda: any("keeps the original" in text for text in warnings), timeout=30000
         )

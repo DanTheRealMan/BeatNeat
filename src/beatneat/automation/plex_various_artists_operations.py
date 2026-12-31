@@ -562,7 +562,7 @@ class PlexVariousArtistsOperations(PlexArtistMergeOperations):
                     "Plex Various Artists consolidation: "
                     f"{plural(len(duplicate_keys), 'item')} merged into {key}"
                     if merging
-                    else f"Plex Various Artists consolidation: the title of {key} fixed"
+                    else f"Plex Various Artists: the title of {key} fixed"
                 )
                 + ("" if verified else "; not verified")
                 + "."

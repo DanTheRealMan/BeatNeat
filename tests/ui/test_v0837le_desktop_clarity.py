@@ -312,8 +312,8 @@ def test_past_removals_to_review_shows_the_empty_state_with_find_swaps(
     qtbot.waitUntil(dialog.empty_state.showing, timeout=_WAIT_MS)  # type: ignore[attr-defined]
     state = dialog.empty_state.state
     assert state.message() == flow.empty_text("Waiting for review")
-    assert state.message().startswith("No swap is waiting for review.")
-    assert state.action.isVisibleTo(dialog) and state.action.text() == "Find swaps"
+    assert state.message().startswith("No suggested changes are waiting for review.")
+    assert state.action.isVisibleTo(dialog) and state.action.text() == "Compare again"
 
     dialog.filter.setCurrentIndex(dialog.filter.findText("Approved"))
     qtbot.waitUntil(  # type: ignore[attr-defined]
@@ -539,15 +539,13 @@ def test_an_earlier_sessions_removal_into_recovery_offers_undo(
     controller._restorable.clear()  # what any earlier read found: Home's read finds it again
     assert not controller.can_restore((managed,))
     window.shell.refresh_home()
-    changes = {
-        change.operation_ids: change
-        for change in window.home_workspace.overview.changes
-        if change.category == "library_removal"
-    }
-    assert set(changes) >= {(managed,), (recycled,), (restored,)}
+    changes = {change.operation_ids: change for change in window.home_workspace.overview.changes}
+    # 0.9.10: a removal and its restore are one row, the restore.
+    assert {(managed,), (recycled,), ("d" * 32,)} <= set(changes)
+    assert (restored,) not in changes and changes[("d" * 32,)].is_undo
     assert controller.can_restore((managed,))
     assert window.shell.undo_route(changes[(recycled,)]) is None  # the Recycle Bin's own
-    assert window.shell.undo_route(changes[(restored,)]) is None  # restored already
+    assert window.shell.undo_route(changes[("d" * 32,)]) is None  # restored already
     route = window.shell.undo_route(changes[(managed,)])
     assert route is not None
 

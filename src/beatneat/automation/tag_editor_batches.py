@@ -42,7 +42,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import delete, select
 
-from beatneat.application import filesystem_safety, move_warnings, release_fill
+from beatneat.application import filesystem_safety, move_warnings, release_fill, run_capacity
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationExecutor,
     BulkMutationAuthorization,
@@ -63,6 +63,7 @@ from beatneat.application.mutation_plan import (
     serialize_mutation_manifest,
 )
 from beatneat.application.path_readiness import settings_backup_root
+from beatneat.application.playlists_left import playlists_left_in
 from beatneat.application.song_artists import tag_version_preview
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.audio.id3_writer import ID3WriteError
@@ -555,6 +556,7 @@ class TagEditorBatches:
             if temporary
             else sum(item.size_bytes for item in summaries)
         )
+        room = None
         if writes:
             if backup is None:
                 raise ValueError("Choose a recovery folder in Settings before editing tags.")
@@ -564,7 +566,10 @@ class TagEditorBatches:
                 planned_bytes=planned_bytes,
                 reserve=False,
             )
-            self.service._require_recovery_capacity(capacity)
+            if release:
+                self.service._require_recovery_capacity(capacity)
+            else:
+                room = run_capacity.proposal(backup, capacity)
             document["recovery_capacity"] = asdict(capacity)
         now = datetime.now(UTC)
         expires = now + timedelta(days=settings.operation_run_retention_days)
@@ -585,6 +590,8 @@ class TagEditorBatches:
                 for item in summaries
             ],
         }
+        if room:
+            header["room"] = room
         if overwrite is not None:
             header["names_overwrite"] = overwrite
         if release:
@@ -630,7 +637,11 @@ class TagEditorBatches:
         return {
             "status": status,
             **document,
-            "confirmation_id" if writes else "preview_id": confirmation,
+            **(
+                run_capacity.confirmation_fields(confirmation, room)
+                if writes
+                else {"preview_id": confirmation}
+            ),
             "expires_at": expires.isoformat(),
         }
 
@@ -785,13 +796,14 @@ class TagEditorBatches:
                     outcomes[index] = kept
         pending = [index for index in range(len(chunks)) if index not in outcomes]
         if pending:
-            self.service._require_recovery_capacity(
-                self.service._recovery_capacity(
-                    backup,
-                    planned_file_count=sum(int(chunks[index]["writes"]) for index in pending),
-                    planned_bytes=sum(int(chunks[index]["size_bytes"]) for index in pending),
+            with run_capacity.allowed_for_run(header.get("room")):
+                self.service._require_recovery_capacity(
+                    self.service._recovery_capacity(
+                        backup,
+                        planned_file_count=sum(int(chunks[index]["writes"]) for index in pending),
+                        planned_bytes=sum(int(chunks[index]["size_bytes"]) for index in pending),
+                    )
                 )
-            )
         retention = timedelta(days=settings.operation_run_retention_days)
         expires = datetime.now(UTC) + retention
         done = sum(int(chunks[index]["writes"]) for index in outcomes)
@@ -1098,7 +1110,8 @@ class TagEditorBatches:
             restored = self.service.undo_bulk_review_apply(operation)
             receipts = list(restored.get("member_receipts", []))
         else:
-            receipts = [self.service.undo_review_apply(operation)]
+            restored = self.service.undo_review_apply(operation)
+            receipts = [restored]
         paths = [
             str((item.get("parent_receipt") or {}).get("source_path") or "") for item in receipts
         ]
@@ -1107,6 +1120,7 @@ class TagEditorBatches:
             "kind": kind,
             "restored_count": len(receipts),
             "restored": [path for path in paths if path],
+            **playlists_left_in([restored]),
         }
 
     # -- storage ---------------------------------------------------------------------------

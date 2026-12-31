@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Literal
 
+from beatneat.ui import messages_pages as msg
 from beatneat.ui.design_system import STATE_VOCABULARY
 from beatneat.ui.documentation_business_logic import SETTINGS_REFERENCE, SettingReference
 from beatneat.ui.documentation_model import (
@@ -55,6 +56,8 @@ from beatneat.ui.documentation_related import (
 )
 from beatneat.ui.documentation_workspace import DOCUMENTATION_SECTIONS
 from beatneat.ui.duplicate_step_keys import STEP_KEYS
+from beatneat.ui.look_alikes_keys import LOOK_ALIKE_KEYS
+from beatneat.ui.messages_tools_plex import PLEX_PLAYLISTS_UNDO_NEW
 from beatneat.ui.navigation_history import BACK_KEYS, FORWARD_KEYS
 from beatneat.ui.navigation_map import NAV_ENTRIES, Workspace, workspace_shortcuts
 from beatneat.ui.related_settings import setting_for_link, setting_references_by_control
@@ -134,7 +137,7 @@ HELP_INTROS: dict[str, str] = {
     ),
     "duplicates": (
         "Copies of one recording, side by side: the kept copy first, then each copy to remove. "
-        "Remove asks once; the copies go to the Recycle Bin or managed recovery, and their Plex "
+        "Remove asks once; the copies go to the Recycle Bin or the recovery folder, and their Plex "
         "ratings, plays and playlist entries go to the kept copy. Files with a video track are "
         "left out; Show in Library lists them."
     ),
@@ -171,7 +174,7 @@ HELP_INTROS: dict[str, str] = {
         "Randomize, or a field and a direction for a new playlist. Pick Randomize again to "
         "reshuffle. Existing playlists show both orders. Preview and confirm each write. "
         "Choose From M3U file to create a new playlist in file order. Preview lists any "
-        "songs left out. Undo removes the new playlist only while it is unchanged. "
+        "songs left out. " + PLEX_PLAYLISTS_UNDO_NEW.text + " "
         "If creation stops, check Plex and choose Undo or Keep the list and close this change."
     ),
     "analytics": (
@@ -242,6 +245,9 @@ _STATE_BADGES_INTRO = (
 # Each rail row's label by workspace.
 NAV_ENTRY_LABELS = {entry.workspace: entry.label for entry in NAV_ENTRIES}
 
+# 0.9.10: works in the whole window (it was the Tools list's own).
+FIND_TOOL_KEYS: tuple[str, ...] = ("Ctrl", "K")
+
 # 0.8.58: the full guide at the page Help shows (with Help closed: at what you are looking at).
 FULL_GUIDE_KEY = KeyHintSpec(("Ctrl", "F1"), "The full guide for what you are looking at")
 
@@ -257,6 +263,7 @@ EVERYWHERE_KEYS: tuple[KeyHintSpec, ...] = (
         KeyHintSpec(tuple(sequence.split("+")), NAV_ENTRY_LABELS[workspace])
         for sequence, workspace in workspace_shortcuts()
     ),
+    KeyHintSpec(FIND_TOOL_KEYS, "Find a tool by its name or a task"),
     # 0.8.61: the top bar's Back and Forward (the mouse's back and forward buttons too).
     KeyHintSpec(BACK_KEYS, "Back to the place you were before (the mouse's back button too)"),
     KeyHintSpec(FORWARD_KEYS, "Forward again after Back (the mouse's forward button too)"),
@@ -275,9 +282,12 @@ TOPIC_KEYS: dict[str, tuple[KeyHintSpec, ...]] = {
         KeyHintSpec(("Down",), "Select the track below"),
         KeyHintSpec(("Shift", "Down"), "Add the next track to the selection"),
         KeyHintSpec(("Ctrl", "A"), "Select every listed track"),
-        KeyHintSpec(("Space",), "Play the selected track"),
+        KeyHintSpec(("Space",), "Play the selected track, or stop it"),
         KeyHintSpec(("Enter",), "Show and focus the track details"),
         KeyHintSpec(("F2",), "Open Edit tags for the selection"),
+        KeyHintSpec(("Tab",), msg.LIBRARY_EDIT_HELP_TAB.text),
+        KeyHintSpec(("Ctrl", "Enter"), msg.LIBRARY_EDIT_HELP_WRITE.text),
+        KeyHintSpec(("Esc",), msg.LIBRARY_EDIT_HELP_ESCAPE.text),
         # 0.8.21: the right-click menu (ui/track_context_menu.py); the Menu key does the same.
         KeyHintSpec(("Shift", "F10"), "Every action for the selected tracks (or the Menu key)"),
     ),
@@ -303,6 +313,8 @@ TOPIC_KEYS: dict[str, tuple[KeyHintSpec, ...]] = {
         KeyHintSpec(("Shift", "F10"), "The group's or the file's actions (or the Menu key)"),
         # 0.8.59: Step through's keys, the same as Review's for the same action.
         *(KeyHintSpec(key.keys, key.action) for key in STEP_KEYS),
+        # 0.9.10: Fingerprint look-alikes' keys (ui/look_alikes_keys.py).
+        *(KeyHintSpec(key.keys, key.words.text) for key in LOOK_ALIKE_KEYS),
     ),
     # 0.8.9: Activity's and Tools' own keys.
     "activity": (
@@ -369,9 +381,6 @@ WORKSPACE_TOPICS: dict[str, str] = {
     "settingsPage": "settings",
     "documentationPage": "overview",
 }
-
-# The same for a tool's own page, which exists once the tool has been opened (0.9.1).
-TOOL_PAGE_TOPICS: dict[str, str] = {"audioTrimPage": "trim-songs"}
 
 # A focused control inside one of these widgets opens its topic (the nearest ancestor wins).
 CONTROL_TOPICS: dict[str, str] = {
@@ -853,13 +862,13 @@ __all__ = [
     "CONTROL_TOPICS",
     "EVERYWHERE_KEYS",
     "EVERYWHERE_PLACE",
+    "FIND_TOOL_KEYS",
     "FULL_GUIDE_KEY",
     "HELP_INTROS",
     "HELP_TOPIC_ID",
     "RELATED_TOPICS",
     "SEARCH_KEYWORDS",
     "STATE_BADGES_TOPIC_ID",
-    "TOOL_PAGE_TOPICS",
     "TOPIC_KEYS",
     "WORKSPACE_TOPICS",
     "HelpScope",

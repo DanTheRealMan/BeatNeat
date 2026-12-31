@@ -41,8 +41,6 @@ from beatneat.providers.musicbrainz_artist_profile import ALIASES_PREFIX
 LIBRARY_PROVIDER: Final = "artist-alphabet"
 LIBRARY_KEY: Final = "library-names:v1"
 CONVERTED_KEY: Final = "converted:v1"
-MAX_EVIDENCE_KEYS: Final = 200_000
-MAX_CONVERTED_PATHS: Final = 200_000
 
 
 class ConvertedName(NamedTuple):
@@ -66,7 +64,6 @@ class ConvertedName(NamedTuple):
         return bool(self.paths) and path_key() in self.paths
 
 
-MAX_LIBRARY_NAMES: Final = 200_000
 _CONSENT_PREFIX: Final = "alphabet-lookup:"
 _LIFETIME: Final = timedelta(hours=1)
 _STALE: Final = (
@@ -152,7 +149,7 @@ def read_library_names(session: Session) -> dict[str, str]:
         return {}
     return {
         str(name): str(artist_id)
-        for name, artist_id in list(raw.items())[:MAX_LIBRARY_NAMES]
+        for name, artist_id in raw.items()
         if isinstance(name, str) and isinstance(artist_id, str) and name and artist_id
     }
 
@@ -168,9 +165,7 @@ def read_name_evidence(session: Session) -> NameEvidence:
     proof = _key_sets(payload.get("proof"))
     raw = payload.get("unproven")
     unproven = frozenset(
-        key
-        for key in (raw if isinstance(raw, list) else [])[:MAX_EVIDENCE_KEYS]
-        if isinstance(key, str)
+        key for key in (raw if isinstance(raw, list) else []) if isinstance(key, str)
     )
     for key, converted in read_converted(session).items():
         proof[key] = proof.get(key, frozenset()) | {converted.artist_id}
@@ -182,7 +177,7 @@ def _key_sets(raw: object) -> dict[str, frozenset[str]]:
         return {}
     return {
         str(key): frozenset(str(value) for value in values if isinstance(value, str) and value)
-        for key, values in list(raw.items())[:MAX_EVIDENCE_KEYS]
+        for key, values in raw.items()
         if isinstance(key, str) and key and isinstance(values, list)
     }
 
@@ -197,14 +192,12 @@ def store_library_names(
     """Replace the saved library names and their evidence (local data, kept until the next
     count or lookup)."""
 
-    bounded = dict(sorted(names.items())[:MAX_LIBRARY_NAMES])
-    payload: dict[str, object] = {"names": bounded}
+    ordered = dict(sorted(names.items()))
+    payload: dict[str, object] = {"names": ordered}
     if evidence is not None:
         for label, value in (("matched", evidence.matched), ("proof", evidence.proof)):
-            payload[label] = {
-                key: sorted(ids) for key, ids in sorted(value.items())[:MAX_EVIDENCE_KEYS]
-            }
-        payload["unproven"] = sorted(evidence.unproven)[:MAX_EVIDENCE_KEYS]
+            payload[label] = {key: sorted(ids) for key, ids in sorted(value.items())}
+        payload["unproven"] = sorted(evidence.unproven)
     ProviderCacheRepository(session).upsert(
         provider=LIBRARY_PROVIDER,
         key=LIBRARY_KEY,
@@ -222,7 +215,7 @@ def read_converted(session: Session) -> dict[str, ConvertedName]:
     if not isinstance(raw, Mapping):
         return {}
     found: dict[str, ConvertedName] = {}
-    for key, value in list(raw.items())[:MAX_EVIDENCE_KEYS]:
+    for key, value in raw.items():
         if not isinstance(key, str) or not isinstance(value, Mapping):
             continue
         artist_id, original, paths, records = (
@@ -237,14 +230,12 @@ def read_converted(session: Session) -> dict[str, ConvertedName]:
                 original if isinstance(original, str) else None,
                 frozenset(
                     path
-                    for path in (paths if isinstance(paths, list) else [])[:MAX_CONVERTED_PATHS]
+                    for path in (paths if isinstance(paths, list) else [])
                     if isinstance(path, str) and path
                 ),
                 frozenset(
                     record
-                    for record in (records if isinstance(records, list) else [])[
-                        :MAX_CONVERTED_PATHS
-                    ]
+                    for record in (records if isinstance(records, list) else [])
                     if isinstance(record, int) and not isinstance(record, bool) and record > 0
                 ),
             )
@@ -262,10 +253,10 @@ def _store_converted(
                 key: {
                     "artist_id": name.artist_id,
                     "original": name.original,
-                    "paths": sorted(name.paths)[:MAX_CONVERTED_PATHS],
-                    "records": sorted(name.records)[:MAX_CONVERTED_PATHS],
+                    "paths": sorted(name.paths),
+                    "records": sorted(name.records),
                 }
-                for key, name in sorted(names.items())[:MAX_EVIDENCE_KEYS]
+                for key, name in sorted(names.items())
                 if name.paths or name.records
             }
         },

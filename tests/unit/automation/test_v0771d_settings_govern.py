@@ -111,6 +111,9 @@ class _ArtworkOnlyPlex:
             progress(1, 1, "exact_path")
         return (self.track,)
 
+    def list_tracks_by_rating_keys(self, _keys: object, **_kwargs: object) -> list[PlexTrack]:
+        return [self.track]
+
     def status(self) -> dict[str, str]:
         return {"status": "ready"}
 
@@ -153,6 +156,7 @@ def test_reconciliation_off_uploads_no_cover_not_even_in_the_retry(
             date=None,
             has_artwork=False,
             album_artist="MP3 Cleaner UAT",
+            parent_rating_key="40",  # a cover goes only to the album that was confirmed
         )
     )
     monkeypatch.setattr(automation_module, "PlexPathMapper", _PortablePlexPathMapper)

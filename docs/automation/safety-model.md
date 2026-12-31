@@ -6,10 +6,11 @@ Automation can change media files, so every change follows the same guarded path
 interface asks for it.
 
 > [!IMPORTANT]
-> Every change is confirmed by the identifier of its own preview (a `confirmation_id`, a manifest
-> or a plan id; an Undo by the `operation_id` it reverses), and an execute refuses one that no
-> longer matches the files, the settings or the selection. Reads never authorize a write, and
-> nothing falls back to permanent deletion.
+> Every change to a music file is confirmed by the identifier of its own preview (a
+> `confirmation_id`, a manifest or a plan id; an Undo by the identifier of what it reverses), and an
+> execute refuses one that no longer matches the files, the settings or the selection.
+> `settings.update` has no preview: an authorized call saves at once. Reads never authorize a
+> write, and nothing falls back to permanent deletion.
 
 ## Previews, confirmations and execution
 
@@ -26,8 +27,9 @@ interface asks for it.
   the source-removal confirmation identifier. The preview reports `path_change_kind` (`none`,
   `rename` or `move`); a bulk preview lists every affected source, target and kind in
   `path_changes`.
-- **Undo is confirmed by what it undoes.** Every undo operation takes the `operation_id` of the
-  write it reverses.
+- **Undo is confirmed by what it undoes.** Most undo operations take the `operation_id` of the write
+  they reverse. Some take a list or a run: Repair files takes `operation_ids`, a duplicate removal
+  its `run_id`. The operation reference names the field.
 
 | Confirmation | What it is | Used by |
 |---|---|---|
@@ -200,7 +202,7 @@ every value), `item_count`, `items` (`[key, value, field]`, credits and multi-va
 pictures and values over 2,048 characters by SHA-256, at most 16 KB), `omitted`, `unreadable`.
 `history.list` shows the events as before; the credits audit reads it as evidence.
 
-**`library.credits.audit`** takes `paths` (1-1,000) or `limit`/`offset` pages (or `report: true` for
+**`library.credits.audit`** takes `paths` or `limit`/`offset` pages (or `report: true` for
 every written file, streamed to `<data>/reports/credits-<UTC>-<id>.jsonl`) and `statuses` (default
 `lost`, `unverifiable`, `changed_since_scan`, `changed_since_write`). Items:
 
@@ -429,7 +431,7 @@ a retry of the decision apply these rules:
   applied again. A staged copy left by it is moved first when it is provably the operation's own
   incomplete copy: the exact staging path of its manifest, a regular file that is none of source,
   target and backup, not larger than the source or not a complete verified result. The copy goes
-  to `<backup folder>/interrupted-stage/<operation id>/` (without its leading dot) with a
+  to `<recovery folder>/interrupted-stage/<operation id>/` (without its leading dot) with a
   `receipt.json`; it is copied, verified by SHA-256 and removed from the library folder only then,
   through its re-verified handle, never deleted by recovery. Since 0.8.37 the copies are cleared on
   request only: `maintenance.interrupted_stage.preview` and `.clear` (or Settings > Backups and recovery > Backups and Undo > Clear interrupted-stage copies…), after a preview, to the Recycle Bin. The run stops
@@ -508,7 +510,7 @@ a retry of the decision apply these rules:
   file at either name stays in place for inspection.
 - <a id="interrupted-cover-undo"></a>**A cover Undo interrupted at its intent.** The
   file holds exactly the Undo's before bytes (the Apply's after bytes); its safety copy
-  (`<Apply backup folder>/undo-<id>/`) is exact and its staged copy `.<name>.<id>.undo.stage` a
+  (`<Apply recovery folder>/undo-<id>/`) is exact and its staged copy `.<name>.<id>.undo.stage` a
   prefix of, or equal to, the Apply's retained backup, which holds exactly the Apply's before
   bytes (`undo_stage_prefix_of_backup`), or, with no staged copy, the safety copy is a strict
   prefix of the file (`partial_undo_safety_prefix_of_file`): that copy is set aside into

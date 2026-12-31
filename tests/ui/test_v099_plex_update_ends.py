@@ -31,7 +31,7 @@ from beatneat.application.tool_states import (
 from beatneat.application.transaction_recovery import recover_interrupted_jobs
 from beatneat.automation.plex_album_duplicate_operations import invalidate_album_catalog_cache
 from beatneat.automation.plex_playlist_operations import PlexPlaylistOperations
-from beatneat.automation.plex_sync_coverage import received_note
+from beatneat.automation.plex_sync_coverage import accepted_note, received_note
 from beatneat.db.workflow_activity_repository import (
     WorkflowActivityEventStore,
     WorkflowEventType,
@@ -118,11 +118,13 @@ def test_an_unexpected_error_leaves_a_row_that_says_what_plex_has(update: _Updat
 
     newest, older = update.rows()
     assert (newest.outcome, older.outcome) == ("failed", "done")
-    assert newest.detail == (
+    said = (
         f"{UPDATE_STOPPED} Before that Plex accepted 1 direct metadata update. Plex may have "
         "received more of the changes. Compare again to see what is left."
     )
-    assert (update.tools().state, update.tools().tooltip) == ("failed", newest.detail)
+    # What Plex took over before the stop has no Undo either.
+    assert newest.detail == f"No Undo · {said}"
+    assert (update.tools().state, update.tools().tooltip) == ("failed", said)
 
 
 def test_edits_that_were_under_way_are_not_told_as_missing(update: _Update) -> None:
@@ -134,7 +136,7 @@ def test_edits_that_were_under_way_are_not_told_as_missing(update: _Update) -> N
     assert update.titles() == 1
     newest = update.rows()[0]
     assert newest.outcome == "failed" and "Plex may have received " in newest.detail
-    assert update.tools().tooltip == newest.detail
+    assert newest.detail == f"No Undo · {update.tools().tooltip}"
 
 
 def test_an_error_after_the_last_request_is_no_finished_update(
@@ -150,7 +152,34 @@ def test_an_error_after_the_last_request_is_no_finished_update(
     newest = update.rows()[0]
     assert newest.outcome == "failed"
     assert "Before that Plex accepted 2 direct metadata updates." in newest.detail
-    assert update.tools().tooltip == newest.detail
+    assert newest.detail == f"No Undo · {update.tools().tooltip}"
+
+
+def test_a_crash_keeps_sent_and_unsent_tracks_under_their_own_update(update: _Update) -> None:
+    update.ends_with(_Killed(), at_edit=1)
+    # Admit one worker at a time, so the second track cannot reach Plex.
+    from threading import Lock
+
+    lock = Lock()
+    started = False
+
+    def first_only(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal started
+        with lock:
+            if started:
+                raise _Killed()
+            started = True
+            return fn(*args, **kwargs)
+
+    update.monkeypatch.setattr(update.service, "_run_plex_mutation", first_only)
+    with pytest.raises(_Killed):
+        update.run()
+    recover_interrupted_jobs(update.service.session_factory)
+    current, previous = update.rows()
+    assert len(current.tracks) == 2
+    assert any("Not sent" in row.detail for row in current.tracks)
+    assert any("not confirmed" in row.detail for row in current.tracks)
+    assert all("Sent and checked" in row.detail for row in previous.tracks)
 
 
 def test_the_next_start_closes_the_row_of_a_killed_update_once(update: _Update) -> None:
@@ -166,7 +195,7 @@ def test_the_next_start_closes_the_row_of_a_killed_update_once(update: _Update) 
     sent, sessions = update.requests, update.service.session_factory
     assert recover_interrupted_jobs(sessions) == 0, "a closed row is no job that goes on"
     after = [(row.outcome, row.detail) for row in update.rows()]
-    assert after[0] == ("failed", UPDATE_UNFINISHED) and after[1][0] == "done"
+    assert after[0] == ("failed", f"No Undo · {UPDATE_UNFINISHED}") and after[1][0] == "done"
     assert (update.tools().state, update.tools().tooltip) == ("failed", UPDATE_UNFINISHED)
     checked = _last_plex_sync(sessions)
     assert checked is not None and checked.found == 1
@@ -205,10 +234,33 @@ def test_the_list_and_activity_say_it_in_the_readers_language(
     )
     row, now = update.rows()[0], datetime.now(UTC)
     state = ToolState("failed", "Failed · now", said, badge=BadgeFacts("sync", now, now))
-    assert (entry_words(row)[1], badge_words(state)[1]) == (said, said)
+    ended = said.startswith("Plex synchronization")
+    gone = "No Undo · " if ended and "Plex may have " in said else ""
+    assert (entry_words(row)[1], badge_words(state)[1]) == (gone + said, said)
     with using_catalog(_Marked("de")):
         shown = f"<{name}>" if name else said
-        assert (entry_words(row)[1], badge_words(state)[1]) == (shown, shown)
+        undo = "<tools.page.no_undo> · " if gone else ""
+        assert (entry_words(row)[1], badge_words(state)[1]) == (undo + shown, shown)
+
+
+@pytest.mark.parametrize(
+    ("event", "said", "gone"),
+    [
+        ("CANCELLED", "Plex synchronization cancelled." + received_note(updates=3), True),
+        ("CANCELLED", "Plex synchronization cancelled." + received_note(), False),
+        ("FAILED", UPDATE_STOPPED + received_note(failed=1), True),
+        ("FAILED", UPDATE_STOPPED + received_note(), False),
+    ],
+)
+def test_only_an_update_that_may_have_reached_plex_says_no_undo(
+    update: _Update, event: WorkflowEventType, said: str, gone: bool
+) -> None:
+    start: tuple[WorkflowEventType, str] = (
+        "STARTED",
+        "Confirmed targeted Plex synchronization started.",
+    )
+    _add(update, datetime.now(UTC), start, (event, said))
+    assert update.rows()[0].detail == ("No Undo · " if gone else "") + said
 
 
 def test_an_old_row_that_is_closed_late_does_not_hide_a_newer_update(update: _Update) -> None:
@@ -231,7 +283,7 @@ def test_another_tools_change_of_plex_gets_its_end_too(update: _Update) -> None:
     _add(update, datetime.now(UTC), ("STARTED", "Plex artist repair started: 3 items."))
     recover_interrupted_jobs(update.service.session_factory)
     newest = update.rows()[0]
-    assert (newest.title, newest.outcome) == ("Plex artist repair failed", "failed")
+    assert (newest.title, newest.outcome) == ("Plex artist items failed", "failed")
     assert newest.detail == CHANGE_UNFINISHED
     assert update.tools().tooltip == before, "it is no update of Sync to Plex"
 
@@ -240,4 +292,16 @@ def test_activity_shows_a_long_result_to_its_end(update: _Update) -> None:
     said = "Plex accepted " + "1 root scan, " * 20 + "2 tracks still differ or are missing."
     start = ("STARTED", "Confirmed targeted Plex synchronization started.")
     _add(update, datetime.now(UTC), start, ("COMPLETED", said))  # type: ignore[arg-type]
-    assert update.rows()[0].detail == said == update.tools().tooltip
+    assert update.rows()[0].detail == f"No Undo · {said}" and update.tools().tooltip == said
+
+
+def test_a_finished_update_says_in_plain_words_what_plex_accepted() -> None:
+    assert accepted_note(updates=12, covers=5, scans=1, still=3) == (
+        "Plex accepted 12 changes and 5 covers. It scanned 1 folder. "
+        "3 tracks still differ or are missing."
+    )
+    assert accepted_note(updates=1, merges=1, artists=2, library_scans=1, still=1) == (
+        "Plex accepted 1 change, 1 merged album and 2 artist refreshes. It scanned the whole "
+        "library. 1 track still differs or is missing."
+    )
+    assert accepted_note() == "Plex accepted 0 changes."

@@ -96,17 +96,30 @@ def test_stale_approval_refuses_all_selected_standing_decisions(selected) -> Non
     assert service.list_reviewer_decisions()["items"] == []
 
 
-def test_candidate_values_change_without_a_new_id_still_refuses_the_scope(selected) -> None:
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        (
+            "Synthetic Verified Title (Live)",
+            "The selected Review proposals changed. Preview the batch again.",
+        ),
+        ("Revised proposal title", "Review this track on its own before approving it."),
+    ],
+)
+def test_candidate_values_change_without_a_new_id_still_refuses_the_scope(
+    selected, title, expected
+) -> None:
     service, tracks = selected
     arguments = _prepare(service, tracks, "candidate")
     with service.session_factory.begin() as session:
         candidate = session.get(IdentificationCandidateModel, tracks[1]["candidate_id"])
         assert candidate is not None
-        candidate.title = "Revised proposal title"
+        candidate.title = title
 
-    with pytest.raises(ValueError, match="changed"):
+    with pytest.raises(ValueError) as refused:
         service.invoke(_RECORD, arguments)
 
+    assert str(refused.value) == expected
     assert service.list_reviewer_decisions()["items"] == []
 
 

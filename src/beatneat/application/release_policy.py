@@ -363,6 +363,7 @@ FLAGGED_RELEASE_ALTERNATIVE_MARKER = "leads because a flagged release ranked bel
 OTHER_ACT_RECORDING_MARKER = (
     "another act's recording of the song, not named by the file or its fingerprint v1"
 )
+OTHER_SONG_RECORDING_MARKER = "another song, not named by the file or its fingerprint v1"
 # ---- 0.7.79 (part A): the accuracy engine (roadmap items 20-22) ---------------------------------
 # Capability stamp: research ran the accuracy engine (resolver 31). A proposal saved before it
 # that the engine can change is researched once more (``accuracy_engine_may_change``).

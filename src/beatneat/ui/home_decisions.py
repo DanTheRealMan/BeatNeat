@@ -55,12 +55,12 @@ from PySide6.QtWidgets import (
 from beatneat.application.home_status import DecisionWeek
 from beatneat.application.review_pace import BulkReviewPace, ReviewPace
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_home
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.home_dashboard import freshness
 from beatneat.ui.home_glyphs import HomeGlyph
-from beatneat.ui.review_workspace import APPLY_BATCH_LIMIT
 from beatneat.ui.widget_paint import widget_painter
 
 # Under this card width the path turns vertical (the board's narrow layout).
@@ -73,8 +73,8 @@ COUNT_COLUMN: Final = 52
 # A stage's side margins on the vertical path.
 _COMPACT_STAGE_MARGIN: Final = 10
 # The calibrated model's released cross-validation figure (the accuracy report).
-ACCURACY_TEXT: Final = msg.HOME_ACCURACY.text
-ACCURACY_DETAIL: Final = msg.HOME_ACCURACY_TIP.text
+ACCURACY_TEXT: Final = messages_home.ACCURACY.text
+ACCURACY_DETAIL: Final = messages_home.ACCURACY_TIP.text
 
 
 def single_pace_text(pace: ReviewPace) -> str:
@@ -944,8 +944,8 @@ class DecisionsPanel(QFrame):
             0,
             Qt.AlignmentFlag.AlignTop,
         )
-        accuracy = _label(msg.HOME_ACCURACY(), "homeAccuracyRefit", wrap=True)
-        accuracy.setToolTip(msg.HOME_ACCURACY_TIP())
+        accuracy = _label(messages_home.ACCURACY(), "homeAccuracyRefit", wrap=True)
+        accuracy.setToolTip(messages_home.ACCURACY_TIP())
         accuracy_row.addWidget(accuracy, 1)
         layout.addLayout(accuracy_row)
         self._arrange_footer()
@@ -1120,10 +1120,9 @@ class DecisionsPanel(QFrame):
             self.approved_stage.show_count(0, msg.HOME_QUEUE_HINT(), idle=True)
             self.apply_button.hide()
         else:
-            batch = min(approved, APPLY_BATCH_LIMIT)
+            batch = approved
             noun = msg.HOME_READY(n=approved)
-            more = " · " + msg.HOME_BATCH_LIMIT(count=batch) if approved > batch else ""
-            self.approved_stage.show_count(approved, f"{noun}\n{msg.HOME_NOT_WRITTEN()}{more}")
+            self.approved_stage.show_count(approved, f"{noun}\n{msg.HOME_NOT_WRITTEN()}")
             self.apply_button.setText(msg.HOME_APPLY_COUNT(count=batch))
             self.apply_button.setAccessibleName(msg.HOME_APPLY_NAME(n=batch))
             self.apply_button.setEnabled(not self._apply_reason)
@@ -1131,7 +1130,7 @@ class DecisionsPanel(QFrame):
                 self._apply_reason or self._apply_note or msg.HOME_APPLY_TIP()
             )
             self.apply_button.show()
-        # Written counts changes in the trend period, including ones without Undo.
+        # Written counts songs with changes still in place during the trend period.
         days = self._trend_days
         if self._written is None:
             self.written_stage.show_count(

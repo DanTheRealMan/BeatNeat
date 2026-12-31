@@ -226,6 +226,79 @@ def test_restart_settles_audio_and_playlist_after_an_interrupted_removal(
         service.close()
 
 
+@pytest.mark.parametrize("case", ["removal", "removal that did not start", "undo"])
+def test_restart_leaves_a_playlist_that_another_program_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """0.9.10: the audio settles without that playlist, which nothing touches again."""
+
+    from beatneat.application import duplicate_recycle, removal_playlists
+    from beatneat.application.transaction_recovery import recover_media_transactions
+    from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
+
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-interrupted-removal-playlist")
+    source = seed.source_path
+    audio = source.read_bytes()
+    playlist = source.with_name("Local.m3u8")
+    playlist.write_bytes(f"{source.name}\r\nOther.mp3".encode())
+    service = AutomationService.open(seed.app_paths)
+
+    class ProcessStopped(BaseException):
+        pass
+
+    def stop(*_args: object, **_options: object) -> None:
+        raise ProcessStopped
+
+    try:
+        preview = service.preview_library_delete([source])
+        if case == "undo":
+            completed = service.execute_library_delete(
+                [source], confirmation_id=preview["confirmation_id"]
+            )
+            operation_id = completed["completed"][0]["operation_id"]
+        with monkeypatch.context() as scoped:
+            if case == "removal that did not start":
+                scoped.setattr(duplicate_recycle, "_remove_beside_copy", stop)
+            else:
+                scoped.setattr(removal_playlists, "publish_removal_playlists", stop)
+            with pytest.raises(ProcessStopped):
+                if case == "undo":
+                    service.restore_duplicate(operation_id)
+                else:
+                    service.execute_library_delete(
+                        [source], confirmation_id=preview["confirmation_id"]
+                    )
+        store = DuplicateRecoveryEventStore(service.session_factory)
+        (pending,) = store.pending_playlist_changes()
+        assert store.playlist_proof(pending.operation_id) is not None
+        saved = playlist.read_bytes() + b"\r\nAnother.mp3"
+        playlist.write_bytes(saved)
+
+        recover_media_transactions(service.session_factory)
+
+        assert playlist.read_bytes() == saved
+        assert source.exists() is (case != "removal")
+        assert store.pending_playlist_changes() == ()
+        last = store.load_operation(pending.operation_id)[-1]
+        assert last.event_type == (
+            "COMPLETED" if case != "removal that did not start" else "FAILED"
+        )
+        assert last.payload["details"]["playlists_left"] == [str(playlist)]
+        assert str(playlist) in str(last.payload["message"])
+        assert list(source.parent.glob("*.part")) == []
+        if case == "removal":
+            result = service.restore_duplicate(pending.operation_id)
+            # The removal never reached the playlist, which names the song all the time.
+            assert source.name.encode() in saved and "playlists_left" not in result
+        assert source.read_bytes() == audio and playlist.read_bytes() == saved
+        # Nothing blocks the next change of that playlist.
+        removal = service.preview_library_delete([source])
+        service.execute_library_delete([source], confirmation_id=removal["confirmation_id"])
+        assert playlist.read_bytes() == b"Other.mp3\r\nAnother.mp3"
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize("writer", ["review", "rename"])
 def test_interrupted_removal_keeps_its_playlist_until_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str

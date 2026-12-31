@@ -226,9 +226,11 @@ alternatives, and [Rule precedence](#rule-precedence) orders the rules exactly.
    release's own credit (a joint album's whole credit, a split single's sides, a soundtrack's lead
    act); last, the plain name without accompaniment. See
    [Credits](album-choice-rules/credits.md).
-7. **The artist's spelling.** The band's preferred spelling; a spelling the user recorded; the
-   release's billing and the credited name; the Plex artist's name; the plain name; last, one
-   act's spelling on the album's other copies.
+7. **The artist's spelling.** Your own pick in Artist names; the band's preferred spelling; the
+   name in your alphabet (only while that setting is on); the release's billing and the credited
+   name; the Plex artist's name; the plain name; last, one act's spelling on the album's other
+   copies. An artist with the pair "Тихий Лис = Quiet Fox Collective" and the alphabet name
+   "Tikhiy Lis" is written "Quiet Fox Collective", and "Тихий Лис" when that is your own pick.
 8. **The album title and track number.** Approved regional twins; a retitled reissue's best-known
    title; the title printed on the decided original edition; then a song title repeated inside one
    album or show is numbered. See [Titles](album-choice-rules/titles-track-numbers-and-album-frames.md).
@@ -495,6 +497,7 @@ table show those in plain words, in quotes, with the rule's name in its place. T
 | `leads because a flagged release ranked below it v1` | `album_choice_flagged_release_rank` | Holds for Review |
 | `the song's only albums are later collections, remakes or bonus editions v1` | `album_choice_flagged_release_rank`: a single against a severely flagged later album | Holds for Review |
 | `another act's recording of the song, not named by the file or its fingerprint v1` | `album_choice_other_act_recording` | Holds for Review |
+| `another song, not named by the file or its fingerprint v1` | `album_choice_other_act_recording` | Holds a title conflict for Review |
 | `a MusicBrainz release of the catalog-only album leads v1` | Catalog-only leads (no setting) | Informational |
 | `earliest qualifying release across the song's matching recordings v1` | `album_choice_earliest_release`, with `album_choice_earliest_release_lead` = `review` | Holds for Review |
 | `moved up as the song's earliest qualifying release v1` | The same, with `album_choice_earliest_release_lead` = `normal_gates` | Informational |
@@ -918,12 +921,13 @@ allow. The operation names each rule by its name and its setting key, as Setting
 | `album_artist` | 4. composer | Film soundtrack by one composer, Soundtrack of a singer and a composer, Soundtrack credited to several names | a one-composer film soundtrack, a singer's and a composer's split soundtrack, several names |
 | `album_artist` | 5. release credit | Joint album's album artist, Single split between two acts, Soundtrack credited to an artist and Various Artists, Various Artists soundtrack's lead act, Album artist of a joint track credit, Artist album left as Various Artists | the release's own album credit (a joint album's whole joint credit; an artist album's credit over a raw Various Artists) |
 | `album_artist` | 6. plain name | Orchestra in the album artist | the album artist without accompaniment |
-| `artist_spelling` | 1. preferred spelling | Band's preferred spellings | the band's own preferred spelling (98°) wins |
-| `artist_spelling` | 2. user override | override | a spelling the user recorded |
-| `artist_spelling` | 3. release billing | Act billed shorter than Plex, Credited name or performer | the act's own billing on the release (Nilsson) and the credited name |
-| `artist_spelling` | 4. recorded authority | Artist name spelling | the Plex artist's name, else MusicBrainz's |
-| `artist_spelling` | 5. plain name | Orchestra in the album artist | an album artist's plain name, spelled by the tiers above |
-| `artist_spelling` | 6. album convergence | Album artist convergence: spelling | one act's spelling on the album's other copies, only after the tiers above |
+| `artist_spelling` | 1. user override | override | your own pick in Artist names |
+| `artist_spelling` | 2. preferred spelling | Band's preferred spellings | the band's own preferred spelling (98°) |
+| `artist_spelling` | 3. your alphabet | Artist names in your alphabet | the artist's name in your alphabet, only while that setting is on |
+| `artist_spelling` | 4. release billing | Act billed shorter than Plex, Credited name or performer | the act's own billing on the release (Nilsson) and the credited name |
+| `artist_spelling` | 5. recorded authority | Artist name spelling | the Plex artist's name, else MusicBrainz's |
+| `artist_spelling` | 6. plain name | Orchestra in the album artist | an album artist's plain name, spelled by the tiers above |
+| `artist_spelling` | 7. album convergence | Album artist convergence: spelling | one act's spelling on the album's other copies, only after the tiers above |
 | `date` | 1. original LP year | Only a later CD catalogued | a later CD's catalog date never wins |
 | `date` | 2. precise date | Fuller date no source contradicts | an uncontradicted fuller date refines Release date sources |
 | `date` | 3. plausible date | MusicBrainz date that looks wrong, Film premiere dates | MusicBrainz's date only when it looks right; a film's premiere is no soundtrack album's date |
@@ -991,7 +995,8 @@ rule:
 | Album artist of a joint track credit | `album_artist_joint_track_credit` | An artist album's album artist is the release's own credit. |
 | Artist album left as Various Artists | `album_artist_various_on_artist_album` | An artist album's credit over a raw Various Artists. |
 | Reviewer values | `manual_value_convergence` | A reviewer's own album artist is written as given. |
-| override | none | A spelling the user recorded. |
+| override | none | The spelling you picked for an artist in Artist names. |
+| Artist names in your alphabet | `artist_names_alphabet` | An artist's name in your alphabet. |
 | Artist name spelling | `artist_name_canonical_source` | The Plex artist's name, else MusicBrainz's. |
 | Album artist convergence: spelling | `album_artist_convergence_spelling` | One act's spelling on the album's copies. |
 | Film premiere dates | `album_date_film_premiere` | A premiere is no soundtrack date. |

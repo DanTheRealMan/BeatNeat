@@ -17,7 +17,7 @@
 | Album and Library lyrics | `library.lyrics.batch.lookup` checkpoints a resumable LRCLIB run. `library.lyrics.batch.preview` and `.execute` confirm exact groups of up to 16 empty tags and optional synced lyrics files. Each batch has one verified Undo. |
 | History | Paged, append-only History (`history.list`) of decisions, file, artwork, batch and filename transactions, recoverable removals and workflow failures |
 | Recovery attention | `history.recovery_attention` and `.reconcile` finish exact projections or route paths back to Review |
-| Rechecks | Recheck Filename Conflicts, Recheck Selected Albums and Recheck All Original Albums (see [Deep Research](deep-research.md)) |
+| Rechecks | Recheck Filename Conflicts, Recheck Selected Albums and Recheck All Original Albums (see [Deep Research](deep-research.md)). A matching Deep Research result retains the original unused manual approval and candidate. A changed proposal requires another decision. |
 
 <details>
 <summary>Review and History: finer rules</summary>
@@ -28,7 +28,12 @@
   normalized title, artist and album already match a file that has embedded artwork stays in
   Research but creates no Review row; matching files without artwork still enter Review so artwork
   can be found. Rows separately label metadata changes, missing-artwork work and no-change states;
-  active queries separate a newer proposal from earlier applied history.
+  active queries separate a newer proposal from earlier applied history. Review and Library
+  count a write only while its research run still belongs to the file and Undo has not
+  reversed it. The journal flags later changes observed by a scan on the page of decisions.
+  Review keeps a draft and the chosen alternative when it reloads the same proposal.
+  A waiting action checks every selected song and proposal, the chosen alternative,
+  the edited values and the evidence note. A change cancels the entire action.
 - **Duration evidence.** Rows carry `duration_local_seconds`, `duration_expected_seconds`,
   `duration_delta_percent`, `duration_kind` (`edit`, `extended`, `medley`, `truncated`, `header`)
   and `duration_header_seconds`, derived from stored `duration_integrity` evidence (exact local and

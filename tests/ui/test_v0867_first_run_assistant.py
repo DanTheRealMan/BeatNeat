@@ -146,7 +146,9 @@ def test_a_model_on_this_computer_is_tested_and_saved(
     with session_factory() as session:
         saved = UserSettingsRepository(session).load()
     assert (saved.assistant_provider, saved.assistant_model) == ("ollama", "llama3.1:8b")
-    assert window.assistant.consent_store.load() == Consent("ollama", "tags")
+    assert window.assistant.consent_store.load() == Consent(
+        "ollama", "tags", "http://127.0.0.1:11434"
+    )
     assert window.assistant.refresh().ready
 
 
@@ -255,6 +257,8 @@ def test_leaving_or_closing_during_a_test_ignores_its_answer(guide: Guide) -> No
     try:
         step.test_button.click()
         assert step.test_button.text() == "Testing…" and not step.test_button.isEnabled()
+        guide.qtbot.waitUntil(lambda: "seconds" in step.test_note.text(), timeout=2900)
+        assert step.test_button.accessibleDescription() == step.test_note.text()
         guide.dialog.go_next()
         assert not step.busy
         guide.dialog.go_back()

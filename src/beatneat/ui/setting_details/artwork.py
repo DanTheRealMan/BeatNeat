@@ -1223,7 +1223,9 @@ DETAILS: dict[str, SettingDetails] = {
                 "embedded unattended when it ranks first. With an empty reference the source is "
                 "left out of discovery."
             ),
-            off("Fanart.tv is never contacted; a stored key stays in the keyring."),
+            off(
+                "Fanart.tv is asked only when you test its key; a stored key stays in the keyring."
+            ),
         ),
         default=(
             "Off: an optional source that needs your own Fanart.tv API key; all four keyed "
@@ -1317,7 +1319,9 @@ DETAILS: dict[str, SettingDetails] = {
                 "recommended. TheAudioDB is on Full Auto's allow-list. With an empty reference "
                 "the source is left out."
             ),
-            off("TheAudioDB is never contacted; a stored key stays in the keyring."),
+            off(
+                "TheAudioDB is asked only when you test its key; a stored key stays in the keyring."
+            ),
         ),
         default="Off: an optional source that needs your own TheAudioDB API key.",
         interactions=(
@@ -1476,8 +1480,8 @@ DETAILS: dict[str, SettingDetails] = {
                 "is on."
             ),
             off(
-                "Brave is never contacted; a discovery that found nothing ends without a "
-                "candidate, and Full Auto keeps the current cover (`no_safe_candidate`)."
+                "Brave is asked only when you test its key; a discovery that found nothing ends "
+                "without a candidate, and Full Auto keeps the current cover (`no_safe_candidate`)."
             ),
         ),
         default=(
@@ -1696,7 +1700,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Replacement prompt and Web fallback policy."
         ),
         when_to_change=(
-            "Turn it on once a backup directory is set and covers should be written, from "
+            "Turn it on once a Recovery folder is set and covers should be written, from "
             "Review or by Full Auto; turn it off to keep the artwork side read-only while you "
             "only look at covers."
         ),

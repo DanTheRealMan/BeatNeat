@@ -177,10 +177,19 @@ local discovery request for Plex only when you choose it.
 <!-- help:privacy.online-music-lookup -->
 
 **Network privacy** under **Identification and research > Online sources** starts off.
-Leave online lookups off to prevent all the music requests below. With them on,
-identification, research and cover searches can start while you work. If you set up intake
-folders, the API server can also run these searches when preparing proposals. To stop that
-schedule, turn off **Intake check schedule**. It defaults to daily at 03:00 with no folders.
+Leave online lookups off to prevent all the music requests below. Turning them, or one
+service, off holds at once: a job that is running sends that service nothing more. It keeps what
+it found and says that lookups are off.
+
+Before a lookup is sent, BeatNeat leaves out every text that looks like a file path, a folder of
+your own or an e-mail address, even if a tag holds one. It can't recognize every unusual form, such
+as a lone server name. A file name is used only in the form *Artist - Title*, or as the title beside
+an artist tag.
+
+With online lookups on, identification, research and cover searches can start while you work.
+If you set up intake folders, the API server can also run these searches when preparing
+proposals. To stop that schedule, turn off **Intake check schedule**. It defaults to daily at
+03:00 with no folders.
 
 | Service | When | What it receives | To turn it off |
 |---|---|---|---|
@@ -223,7 +232,7 @@ release at `api.github.com` and fetch its archive from `github.com` and
 | Plugins | When you run an enabled plugin with network permission | Requests to hosts the plugin declares and you allow. A request can include library data and identifies the plugin and version. | Leave **Plugins allowed** off or withhold network access. |
 | Claude playback extension | After you install the extension, when Claude or a page in the Claude app calls it | Playback runs on this computer. The caller can receive song details, file paths, playback status and Plex links. | Remove the extension in the Claude app under **Settings > Extensions**. |
 | Local AI discovery | Opening the Assistant step in setup | Requests on this computer for available Ollama and LM Studio models. | Close setup before opening that step. |
-| Connection tests | When you choose **Test** for a service or model | A sign-in check, account or model request, or fixed test question. No library data. | Skip the test. |
+| Connection tests | When you choose **Test** for a service or model. A music service's key can be tested while that service is off, but not while online lookups are off. | A sign-in check, account or model request, or fixed test question. No library data. | Skip the test. |
 
 AI requests go to the provider you choose. The fixed cloud addresses are `api.anthropic.com`
 (Claude), `api.openai.com` (OpenAI), `api.x.ai` (Grok) and `generativelanguage.googleapis.com`
@@ -343,8 +352,8 @@ regular reads from the configured server.
 <!-- help:privacy.the-assistant -->
 
 Before the [Assistant](user-guide/the-assistant.md) sends a question, you choose a provider
-and confirm what it may receive. Changing the provider or privacy level requires a new
-confirmation. Your chosen provider receives these details with each question.
+and confirm what it may receive. Changing the provider, its address or the privacy level
+requires a new confirmation. Your chosen provider receives these details with each question.
 
 - what you type, the workspace you look at and up to 25 of the tracks you selected (their tags);
 - the results of the reads the Assistant makes for the answer (library searches, albums, a track's
@@ -364,7 +373,7 @@ address keeps the request on this computer. If you choose a remote Ollama server
 the request over HTTPS.
 
 BeatNeat keeps the conversation in memory until the window closes. It records the provider,
-privacy level and time of your confirmation in the application database.
+address, privacy level and time of your confirmation in the application database.
 
 ### AI evidence
 <!-- help:privacy.ai-evidence -->

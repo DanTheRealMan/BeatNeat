@@ -43,12 +43,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 from uuid import uuid4
@@ -58,7 +60,6 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationError
-from beatneat.application.companion_files import CompanionFileError
 from beatneat.application.companion_removal import (
     CompanionRemovalPlan,
     recover_confirmed_companions,
@@ -107,22 +108,30 @@ from beatneat.application.duplicate_recycle import (
     removal_destination,
     same_physical_file,
 )
+from beatneat.application.duplicate_service import DuplicateAnalysisService
 from beatneat.application.file_checks import FileCheckMemory
 from beatneat.application.library_boundaries import containing_mutation_root
+from beatneat.application.look_alikes import GROUP_COPIES, ChosenGroup, chosen_problem
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     checked_source_status,
 )
 from beatneat.application.mutation_plan import (
+    _playlists_from_document,
     deserialize_mutation_manifest,
     keep_artist_list_version,
 )
 from beatneat.application.over_long_paths import held_path_refusal
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
 from beatneat.application.playlist_file_updates import problems_needing_choice
+from beatneat.application.playlists_left import playlists_left_in
 from beatneat.application.recovery_reservation import (
     BatchReservation,
     owns_batch_reservation,
+)
+from beatneat.application.removal_playlist_undo import (
+    PlaylistUndoWaits,
+    RemovalPlaylistUndo,
 )
 from beatneat.application.removal_playlists import (
     PlaylistRemovalChoice,
@@ -130,10 +139,10 @@ from beatneat.application.removal_playlists import (
     PlaylistRemovalPreviewRequired,
     RemovalPlaylistBatch,
     preview_playlist_removal,
-    require_playlist_restore_order,
 )
 from beatneat.application.restored_file import restore_notice
 from beatneat.application.tool_run_activity import record_left_out
+from beatneat.application.unfinished_carries import said_unfinished, takes_back
 from beatneat.application.video_tracks import VideoTrackIndex
 from beatneat.application.write_readiness import write_refusal
 from beatneat.audio.duplicate_waveform import PREVIEW_SECONDS, read_waveform
@@ -229,6 +238,9 @@ REPORT_CHUNK: Final = 256
 _PREVIEW_ACTION: Final = "library.duplicates.remove.preview"
 # 0.8.33: a removed copy that is another name of a kept copy's file.
 SAME_FILE_CODE: Final = "same_file_as_kept"
+NOT_STARTED_MESSAGE: Final = (
+    "A Pause or Cancel ended the run before this group; nothing was changed."
+)
 # 0.8.61: a named file left out because it holds a video track.
 VIDEO_TRACK_CODE: Final = "video_track"
 # 0.8.62 (T0994): a named file left out because its tracks could not be read (not checked yet).
@@ -236,6 +248,9 @@ VIDEO_TRACK_UNKNOWN_CODE: Final = "video_track_unknown"
 REFUSAL_MESSAGES: Final[Mapping[str, str]] = {
     **REASON_MESSAGES,
     "not_current_inventory": "The file is not a current Library file; scan its folder first.",
+    # 0.9.10: looked at again right before each file moves.
+    "kept_copy_gone": "The copy to keep is not in its place any more, or it changed. "
+    "This copy was not moved.",
     # 0.8.61: Files with a video track in Duplicates = Leave out.
     VIDEO_TRACK_CODE: (
         "The file has a video track. Files with a video track are left out of Duplicates "
@@ -254,8 +269,8 @@ REFUSAL_MESSAGES: Final[Mapping[str, str]] = {
     ),
     "unavailable": "A file of the group is not available.",
     "backup_directory_required": (
-        "To carry metadata or remove a copy on a network share, choose a folder in "
-        "Settings → Backups and recovery → Backups and Undo → Recovery folder."
+        "Choose a folder for Undo in Settings → Backups and recovery → Backups and Undo → "
+        "Recovery folder."
     ),
     "playlist_carry_off": (
         "A removed copy is in a static Plex playlist and playlist carry is off in Settings; its "
@@ -438,15 +453,18 @@ class PlannedGroup:
         if carries:
             # 0.7.98 part A: bound only when present, so other confirmations are unchanged.
             authority["user_data"] = carries
-        if self.item.album_rule not in {None, "per_track"}:
+        by_album = self.item.album_rule not in {None, "per_track"}
+        if by_album or "chosen" in self.detail:
             # 0.7.66: the album decision is bound too: which copies stay, which copy each removed
-            # copy is removed for, and every whole album's fate with its files.
+            # copy is removed for, and every whole album's fate with its files. 0.9.10: so is a
+            # person's decision in Fingerprint look-alikes.
             authority["also_keep"] = [identity(member) for member in self.item.kept_members[1:]]
             authority["successors"] = {
                 member.row.path: successor.row.path
                 for member in self.item.removed
                 if (successor := self.item.successor_of(member)) is not None
             }
+        if by_album:
             authority["album"] = {
                 "rule": self.item.album_rule,
                 "cluster_id": self.item.album_cluster_id,
@@ -833,8 +851,8 @@ class DuplicateCopyOperations:
             raise ValueError("Search and subset filters read a saved comparison.")
         if len(search) > 160 or set(subsets) - SAVED_SUBSETS:
             raise ValueError("Choose a saved comparison subset and up to 160 search characters.")
-        if len(skipped_groups) > 10_000 or any(len(group) > 64 for group in skipped_groups):
-            raise ValueError("Too many skipped groups, or a group identifier is too long.")
+        if any(len(group) > 64 for group in skipped_groups):
+            raise ValueError("A skipped group identifier is too long.")
         if active_rehearsal() is not None:
             raise ValueError("A rehearsal cannot replace or read a saved duplicate comparison.")
         path = self._service.paths.cache_dir / SNAPSHOT_NAME
@@ -1119,7 +1137,7 @@ class DuplicateCopyOperations:
         pattern: str,
         pilot: bool,
         comparison_id: str | None,
-        max_paths: int,
+        max_paths: int | None = None,
     ) -> tuple[tuple[Path, ...], frozenset[str]]:
         if pattern not in PATTERN_IDS:
             raise ValueError(f"Unknown duplicate pattern: {pattern!r}.")
@@ -1153,7 +1171,7 @@ class DuplicateCopyOperations:
                 for member in item["members"]:
                     member_path = Path(member["path"])
                     paths[normalize_path(member_path)] = member_path
-                if len(paths) > max_paths:
+                if max_paths is not None and len(paths) > max_paths:
                     raise ValueError(f"This preview can name at most {max_paths:,} files.")
                 if group_limit is not None and len(group_ids) == group_limit:
                     return tuple(paths.values()), frozenset(group_ids)
@@ -1176,8 +1194,8 @@ class DuplicateCopyOperations:
 
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
             raise ValueError(f"A duplicates audit page holds 1-{MAX_AUDIT_LIMIT} groups.")
-        if paths is not None and not 1 <= len(paths) <= MAX_AUDIT_LIMIT:
-            raise ValueError(f"paths names 1-{MAX_AUDIT_LIMIT} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         wanted = _statuses(statuses)
         started = time.monotonic()
         user_settings = self._settings()
@@ -1229,9 +1247,10 @@ class DuplicateCopyOperations:
                 may_store=may_store,
                 progress=progress if progress is not None and (not report or snapshot) else None,
             )
-            rows = load_rows(factory, videos=videos)
+            preparation = progress if snapshot is not None else None
+            rows = load_rows(factory, videos=videos, progress=preparation)
             reading()
-            every = candidate_clusters(rows, tolerance=settings.tolerance)
+            every = candidate_clusters(rows, tolerance=settings.tolerance, progress=preparation)
             reading()
             return LibraryLoad(
                 rows=rows,
@@ -1483,7 +1502,17 @@ class DuplicateCopyOperations:
         carry_metadata: bool = True,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         allow_playlist_files: bool = True,
+        chosen_groups: Sequence[ChosenGroup] | None = None,
     ) -> dict[str, Any]:
+        if chosen_groups is not None:
+            # 0.9.10: a person decided these groups in Fingerprint look-alikes. No rule forms,
+            # ranks or extends them, and the copies that stay keep their tags.
+            if paths or group_ids is not None or keep or held_paths or allow_other_albums:
+                raise ValueError("Chosen groups name their files themselves.")
+            if len(chosen_groups) > MAX_REMOVE_GROUPS:
+                raise ValueError(f"A removal takes at most {MAX_REMOVE_GROUPS} chosen groups.")
+            paths = [file.path for chosen in chosen_groups for file in chosen.files]
+            carry_metadata = False
         if not 2 <= len(paths) <= MAX_REMOVE_FILES:
             raise ValueError(f"A duplicates removal names 2-{MAX_REMOVE_FILES} files.")
         requested = {normalize_path(_absolute(path)): _absolute(path) for path in paths}
@@ -1535,9 +1564,15 @@ class DuplicateCopyOperations:
             for key, path in requested.items()
             if key not in found or key in left_out
         ]
-        clusters = candidate_clusters(
-            [row for row in rows if normalize_path(Path(row.path)) not in held] if held else rows,
-            tolerance=settings.tolerance,
+        clusters = (
+            candidate_clusters(
+                [row for row in rows if normalize_path(Path(row.path)) not in held]
+                if held
+                else rows,
+                tolerance=settings.tolerance,
+            )
+            if chosen_groups is None
+            else []
         )
         # 0.8.10: the journal read only for the paths the plan asks about (the same
         # chains and statuses as the whole journal; one group's plan took 13-22 s parsing it).
@@ -1552,7 +1587,7 @@ class DuplicateCopyOperations:
         copies = [item for item in items if item.status == "copies"]
         others = [item for item in items if item.status != "copies"]
         outcome: AlbumOutcome | None = None
-        if settings.keep_whole_albums:
+        if settings.keep_whole_albums and chosen_groups is None:
             # 0.7.66: the named files' whole albums, read from the database with every track;
             # an album is decided from the named files only when every file of it is named.
             index = AlbumIndex.for_rows(
@@ -1607,6 +1642,9 @@ class DuplicateCopyOperations:
                 )
                 continue
             groups.append(PlannedGroup(item, album_extended=item.group_id in extended))
+        chosen_refused: list[dict[str, str]] = []
+        if chosen_groups is not None:
+            groups, chosen_refused = self._chosen_groups(chosen_groups, rows, left_out, auditor)
         missing_ids = (
             []
             if wanted_ids is None
@@ -1766,6 +1804,17 @@ class DuplicateCopyOperations:
             # 0.8.10: bound only when present, so every other confirmation is
             # unchanged; each group's authority binds the chosen kept copy and its carries too.
             authority["keep"] = dict(sorted(chosen_keep.items()))
+        if chosen_groups is not None:
+            # 0.9.10: bound only when present, so every other confirmation is unchanged.
+            authority["chosen"] = [chosen.document() for chosen in chosen_groups]
+        from beatneat.db.proposal_continuity import proposals_leaving
+
+        with self._service.session_factory() as session:
+            proposals = proposals_leaving(
+                session, [member.row.path for group in removable for member in group.item.removed]
+            )
+        if proposals:
+            authority["proposals_removed"] = proposals
         return {
             "groups": groups,
             "removable": removable,
@@ -1773,6 +1822,7 @@ class DuplicateCopyOperations:
             "not_selected": not_selected,
             "missing_group_ids": missing_ids,
             "refused_files": refused_files,
+            "chosen_refused": chosen_refused,
             "held_paths": [str(requested[key]) for key in sorted(held)],
             "authority": authority,
             "confirmation_id": (
@@ -1790,6 +1840,57 @@ class DuplicateCopyOperations:
             "user_data": user_data_status,
             "auditor": auditor,
         }
+
+    def _chosen_groups(
+        self,
+        chosen_groups: Sequence[ChosenGroup],
+        rows: Sequence[CopyRow],
+        left_out: Mapping[str, str],
+        auditor: DuplicateCopiesAuditor,
+    ) -> tuple[list[PlannedGroup], list[dict[str, str]]]:
+        """0.9.10: the groups a person decided, each checked like any outside input: its files
+        still form this group, and each is the file the person saw. Any other group is refused as
+        a whole (key, reason and file)."""
+
+        named = [file.key for chosen in chosen_groups for file in chosen.files]
+        if len(set(named)) != len(named) or len({each.key for each in chosen_groups}) != len(
+            chosen_groups
+        ):
+            raise ValueError("A chosen file and its group are named once.")
+        now = {
+            group.key: group
+            for group in DuplicateAnalysisService(self._service.session_factory).read_look_alikes(
+                keys=[chosen.key for chosen in chosen_groups], member_limit=GROUP_COPIES
+            )
+        }
+        row_of = {normalize_path(Path(row.path)): row for row in rows}
+        refused: list[dict[str, str]] = []
+        accepted: list[ChosenGroup] = []
+        for chosen in chosen_groups:
+            video = next((file for file in chosen.files if file.key in left_out), None)
+            problem = chosen_problem(chosen, now.get(chosen.key))
+            if video is not None:
+                reason, path = left_out[video.key], video.path
+            elif problem is not None:
+                reason, path = problem.reason, problem.path
+            elif any(file.key not in row_of for file in chosen.files):
+                reason, path = "not_a_group", chosen.stays[0].path
+            else:
+                accepted.append(chosen)
+                continue
+            refused.append({"key": chosen.key, "reason": reason, "path": str(path)})
+        items = ordered_reads(
+            lambda chosen: auditor.chosen_item(
+                [row_of[file.key] for file in chosen.stays],
+                [row_of[file.key] for file in chosen.goes],
+            ),
+            accepted,
+        )
+        groups = [
+            PlannedGroup(item, detail={"chosen": chosen.key})
+            for chosen, item in zip(accepted, items, strict=True)
+        ]
+        return groups, refused
 
     def _changed_members(self, item: GroupItem) -> tuple[str, list[str]] | None:
         changed: list[str] = []
@@ -2005,6 +2106,7 @@ class DuplicateCopyOperations:
         carry_metadata: bool = True,
         playlist_removal_choice: PlaylistRemovalChoice | None = None,
         allow_playlist_files: bool = True,
+        chosen: Sequence[ChosenGroup] | None = None,
     ) -> dict[str, Any]:
         """Plan the named files' groups and bind the plan into a confirmation id (read-only).
 
@@ -2024,6 +2126,12 @@ class DuplicateCopyOperations:
         (``recovery_capacity`` None); the planned batches forecast every batch from one
         measurement instead of walking (and reserving in) the recovery folder per batch. The
         need is always reported (``recovery_need``).
+
+        ``chosen`` (0.9.10, internal: Fingerprint look-alikes) names whole groups of identical
+        fingerprints as a person decided them, in place of ``paths``. Nothing is compared or
+        ranked again, a damaged copy may stay, and the reviewed tags are not carried; the rest
+        (playlists, ratings, plays, recovery, Undo) is planned as for any other group. A group
+        that is not the one the person saw is listed in ``chosen_refused``.
         """
 
         planned = self._plan(
@@ -2036,6 +2144,7 @@ class DuplicateCopyOperations:
             carry_metadata=carry_metadata,
             playlist_removal_choice=playlist_removal_choice,
             allow_playlist_files=allow_playlist_files,
+            chosen_groups=chosen,
         )
         return self._preview_document(planned, recovery_capacity=recovery_capacity)
 
@@ -2112,6 +2221,13 @@ class DuplicateCopyOperations:
             for member_document in group_document["members"]:
                 if companion_paths := companion_paths_by_owner.get(member_document["path"]):
                     member_document["companion_paths"] = companion_paths
+        refused = [group for group in groups if not group.removable]
+        refused_documents = [group.document(settings.location_priority) for group in refused]
+        if len(groups) == 1:
+            # 0.9.10: the steps of this very choice, as the comparison has them: it can differ
+            # from the comparison's own when the plan names fewer copies.
+            for group_document in (*group_documents, *refused_documents):
+                group_document["ranking"] = groups[0].item.ranking_document(settings)
         backup_root = cast(Path | None, planned["backup_root"])
         local_playlists = cast(PlaylistRemovalPlan, planned["local_playlists"])
         need_files, need_bytes = self._recovery_need(removable, companions, local_playlists)
@@ -2125,7 +2241,6 @@ class DuplicateCopyOperations:
                 reserve=False,
             )
         )
-        refused = [group for group in groups if not group.removable]
         return {
             "confirmation_id": planned["confirmation_id"],
             "preview_id": planned["confirmation_id"],
@@ -2134,6 +2249,7 @@ class DuplicateCopyOperations:
             "companion_refusal": companions.refusal,
             "group_count": len(removable),
             "files_removed": len(removed_files),
+            "proposals_removed": len(planned["authority"].get("proposals_removed", {})),
             "bytes_freed": sum(member.row.size_bytes for member in removed_files),
             "carries": [group.carry.document() for group in removable if group.carry],
             "carry_count": sum(1 for group in removable if group.carry is not None),
@@ -2144,12 +2260,17 @@ class DuplicateCopyOperations:
             "carries_held_compilation_count": sum(
                 1 for group in removable if group.carry_held is not None
             ),
-            "refused": [group.document(settings.location_priority) for group in refused],
+            "refused": refused_documents,
             "refused_count": len(refused),
             "refused_by_reason": _refusal_counts(refused),
             "not_selected": planned["not_selected"],
             "missing_group_ids": planned["missing_group_ids"],
             "refused_files": planned["refused_files"],
+            **(
+                {"chosen_refused": planned["chosen_refused"]}
+                if "chosen" in planned["authority"]
+                else {}
+            ),
             # 0.7.87: files held in this batch (their groups span batches of a split component).
             **(
                 {"held_paths": planned["held_paths"], "held_count": len(planned["held_paths"])}
@@ -2217,9 +2338,13 @@ class DuplicateCopyOperations:
         playlist_exception_confirmation_id: str | None = None,
         expected_local_playlists: Mapping[str, object] | None = None,
         expected_retirement_paths: set[str] | None = None,
+        chosen: Sequence[ChosenGroup] | None = None,
         _room: BatchReservation | None = None,
     ) -> dict[str, Any]:
         """Re-plan, refuse on change, carry metadata, remove copies, synchronize Plex.
+
+        ``chosen`` (0.9.10): the preview's chosen groups. Each is carried and removed on its own,
+        so a Pause or Cancel leaves every later group as it was.
 
         0.8.64: ``_room`` (internal) owns the run's room in the recovery folder: its check
         reserves it once, the removals inside take their share, and what no copy used goes back.
@@ -2255,6 +2380,7 @@ class DuplicateCopyOperations:
             carry_metadata=carry_metadata,
             playlist_removal_choice=playlist_removal_choice,
             allow_playlist_files=batch_run_id is None or expected_local_playlists is not None,
+            chosen_groups=chosen,
         )
         local_playlists = cast(PlaylistRemovalPlan, planned["local_playlists"])
         if expected_local_playlists is not None and (
@@ -2314,110 +2440,26 @@ class DuplicateCopyOperations:
             if synchronize_plex and user_settings.plex_enabled
             else None
         )
-        # 1. Carry the reviewed metadata to the kept copies first (0.7.98: with the frames-only
-        # rating writes of the user-data carry).
-        carries.extend(
-            carry.write_plan
-            for group in removable
-            for carry in group.user_data
-            if carry.write_plan is not None
-        )
-        carry_result: dict[str, Any] | None = None
-        carried: dict[str, dict[str, Any]] = {}
-        carry_stopped: set[str] = set()
-        if carries:
-            if backup_root is None:
-                raise AssertionError("metadata carries are planned with a backup root")
-            # Counted before they are written: a carry that stops may leave its backups.
-            room.kept(len(carries), sum(carry.size_bytes for carry in carries))
-            try:
-                outcome = self._writer().write_isolating(
-                    carries,
-                    backup_root,
-                    user_settings,
-                    progress,
-                    **chunked_write(self._service, "duplicate-copies", is_cancelled),
-                )
-            except (MetadataMutationError, BulkMetadataMutationError) as exc:
-                outcome = WriteOutcome(stop=stop_document(exc, recovery_required=False))
-            carry_result = self._carry_result(outcome, user_settings)
-            carry_result.update(chunk_fields(outcome))
-            carry_stopped = {
-                normalize_path(Path(str(item.get("path"))))
-                for item in outcome.not_written
-                if item.get("reason") == STOPPED_REASON
-            }
-            for entry in cast(list[dict[str, Any]], outcome.written["files"]):
-                carried[normalize_path(Path(str(entry.get("source") or entry.get("path"))))] = entry
-        # 2. Remove the other copies of every group whose carry (if any) was written.
-        outcomes: list[dict[str, Any]] = []
-        to_remove: list[tuple[PlannedGroup, Member]] = []
-        user_data_results: list[dict[str, Any]] = []
-        for group in removable:
-            carry_entry = (
-                None
-                if group.carry is None
-                else carried.get(normalize_path(Path(group.kept.row.path)))
-            )
-            if group.carry is not None and carry_entry is None:
-                stopped = normalize_path(Path(group.kept.row.path)) in carry_stopped
-                outcomes.append(
-                    {
-                        "group_id": group.group_id,
-                        # 0.8.23: a Stop ended the carries before this group's chunk.
-                        "status": "not_started" if stopped else "carry_failed",
-                        "message": (
-                            "A Pause or Cancel ended the run before this group; nothing was "
-                            "changed."
-                            if stopped
-                            else REFUSAL_MESSAGES["carry_failed"]
-                        ),
-                        "kept_path": group.kept.row.path,
-                        "removed": [],
-                        "failed": [],
-                    }
-                )
-                continue
-            group.detail["carry_operation_id"] = (
-                None if carry_entry is None else carry_entry.get("operation_id")
-            )
-            # 0.7.98 part A: the user data each retained copy receives.
-            carried_user_data = self._carry_user_data(
-                group,
-                carried,
-                run_id=run_id,
-                settings=user_settings,
-                results=user_data_results,
-                batch_run_id=batch_run_id,
-            )
-            if not carried_user_data:
-                outcomes.append(
-                    {
-                        "group_id": group.group_id,
-                        "status": "user_data_carry_failed",
-                        "message": REFUSAL_MESSAGES["user_data_carry_failed"],
-                        "kept_path": group.kept.row.path,
-                        "removed": [],
-                        "failed": [],
-                    }
-                )
-                continue
-            to_remove.extend((group, member) for member in group.item.removed)
-        removal = self._remove(
-            to_remove,
+        # 1. and 2. The carries and the removals; a person's groups one after the other.
+        move = partial(
+            self._carry_and_remove,
+            planned=planned,
             run_id=run_id,
-            destinations=local_playlists.destinations,
-            backup_root=backup_root,
             progress=progress,
             batch_run_id=batch_run_id,
-            playlist_policy=user_settings.duplicate_copies_playlist_target,
-            user_data=_user_data_details(removable),
             is_cancelled=is_cancelled,
             approved_playlists=(
                 RemovalPlaylistBatch(local_playlists) if local_playlists.edits else None
             ),
             room=room,
         )
+        moved = (
+            move(removable, carries)
+            if chosen is None
+            else self._one_by_one(move, removable, user_settings, progress, is_cancelled)
+        )
+        carry_result, outcomes = moved.carry_result, moved.outcomes
+        user_data_results, removal = moved.user_data, moved.removal
         companion_completed, companion_failed = recover_confirmed_companions(
             companions,
             removed={Path(entry["path"]) for entry in removal["completed"]},
@@ -2537,8 +2579,17 @@ class DuplicateCopyOperations:
             key=lambda path: str(path).casefold(),
         )
         if synchronize_plex and user_settings.plex_enabled and kept_paths:
+            if progress and chosen is None:
+                progress(
+                    len(removal["completed"]),
+                    len(removal["completed"]) + len(removal["failed"]),
+                    "Updating Plex.",
+                )
             plex_sync = self._synchronize_plex(
-                kept_paths, removed_paths, new_items_after=track_watermark
+                kept_paths,
+                removed_paths,
+                new_items_after=track_watermark,
+                removal_run=batch_run_id or run_id,
             )
         # 4. 0.7.86: the removed copies' own folders (the kept copies' sync scans only folders
         # holding a kept copy), once, then Plex is verified to list them no longer.
@@ -2575,6 +2626,10 @@ class DuplicateCopyOperations:
             "groups": outcomes,
             "group_count": len(outcomes),
             "files_removed": removed_count,
+            "proposals_removed": sum(
+                str(path) in planned["authority"].get("proposals_removed", {})
+                for path in removed_paths
+            ),
             "files_failed": failed_count,
             "companion_completed": companion_completed,
             "companion_failed": companion_failed,
@@ -2643,6 +2698,189 @@ class DuplicateCopyOperations:
             "elapsed_seconds": round(time.monotonic() - started, 3),
         }
 
+    def _carry_and_remove(
+        self,
+        groups: Sequence[PlannedGroup],
+        metadata_carries: Sequence[CarryPlan],
+        *,
+        planned: Mapping[str, Any],
+        run_id: str,
+        progress: Callable[[int, int, str], None] | None,
+        batch_run_id: str | None,
+        is_cancelled: Callable[[], bool] | None,
+        approved_playlists: RemovalPlaylistBatch | None,
+        room: BatchReservation,
+    ) -> _Moved:
+        """Give the kept copies of ``groups`` what the removed ones had, then remove these."""
+
+        user_settings = cast(UserSettings, planned["user_settings"])
+        backup_root = cast(Path | None, planned["backup_root"])
+        local_playlists = cast(PlaylistRemovalPlan, planned["local_playlists"])
+        carries = list(metadata_carries)
+        # Carry the reviewed metadata to the kept copies first (0.7.98: with the frames-only
+        # rating writes of the user-data carry).
+        carries.extend(
+            carry.write_plan
+            for group in groups
+            for carry in group.user_data
+            if carry.write_plan is not None
+        )
+        carry_result: dict[str, Any] | None = None
+        carried: dict[str, dict[str, Any]] = {}
+        carry_stopped: set[str] = set()
+        if carries:
+            if backup_root is None:
+                raise AssertionError("metadata carries are planned with a backup root")
+            # Counted before they are written: a carry that stops may leave its backups.
+            room.kept(len(carries), sum(carry.size_bytes for carry in carries))
+            try:
+                outcome = self._writer().write_isolating(
+                    carries,
+                    backup_root,
+                    user_settings,
+                    progress,
+                    **chunked_write(self._service, "duplicate-copies", is_cancelled),
+                )
+            except (MetadataMutationError, BulkMetadataMutationError) as exc:
+                outcome = WriteOutcome(stop=stop_document(exc, recovery_required=False))
+            carry_result = self._carry_result(outcome, user_settings)
+            carry_result.update(chunk_fields(outcome))
+            carry_stopped = {
+                normalize_path(Path(str(item.get("path"))))
+                for item in outcome.not_written
+                if item.get("reason") == STOPPED_REASON
+            }
+            for entry in cast(list[dict[str, Any]], outcome.written["files"]):
+                carried[normalize_path(Path(str(entry.get("source") or entry.get("path"))))] = entry
+        # Then remove the other copies of every group whose carry (if any) was written.
+        outcomes: list[dict[str, Any]] = []
+        to_remove: list[tuple[PlannedGroup, Member]] = []
+        user_data_results: list[dict[str, Any]] = []
+        for group in groups:
+            carry_entry = (
+                None
+                if group.carry is None
+                else carried.get(normalize_path(Path(group.kept.row.path)))
+            )
+            if group.carry is not None and carry_entry is None:
+                stopped = normalize_path(Path(group.kept.row.path)) in carry_stopped
+                outcomes.append(
+                    {
+                        "group_id": group.group_id,
+                        # 0.8.23: a Stop ended the carries before this group's chunk.
+                        "status": "not_started" if stopped else "carry_failed",
+                        "message": (
+                            NOT_STARTED_MESSAGE if stopped else REFUSAL_MESSAGES["carry_failed"]
+                        ),
+                        "kept_path": group.kept.row.path,
+                        "removed": [],
+                        "failed": [],
+                    }
+                )
+                continue
+            group.detail["carry_operation_id"] = (
+                None if carry_entry is None else carry_entry.get("operation_id")
+            )
+            # 0.7.98 part A: the user data each retained copy receives.
+            carried_user_data = self._carry_user_data(
+                group,
+                carried,
+                run_id=run_id,
+                settings=user_settings,
+                results=user_data_results,
+                batch_run_id=batch_run_id,
+            )
+            if not carried_user_data:
+                outcomes.append(
+                    {
+                        "group_id": group.group_id,
+                        "status": "user_data_carry_failed",
+                        "message": REFUSAL_MESSAGES["user_data_carry_failed"],
+                        "kept_path": group.kept.row.path,
+                        "removed": [],
+                        "failed": [],
+                    }
+                )
+                continue
+            to_remove.extend((group, member) for member in group.item.removed)
+        removal = self._remove(
+            to_remove,
+            run_id=run_id,
+            destinations=local_playlists.destinations,
+            backup_root=backup_root,
+            progress=progress,
+            batch_run_id=batch_run_id,
+            playlist_policy=user_settings.duplicate_copies_playlist_target,
+            user_data=_user_data_details(groups),
+            is_cancelled=is_cancelled,
+            approved_playlists=approved_playlists,
+            room=room,
+            written=carried,
+        )
+        return _Moved(carry_result, outcomes, user_data_results, removal)
+
+    def _one_by_one(
+        self,
+        move: Callable[..., _Moved],
+        groups: Sequence[PlannedGroup],
+        settings: UserSettings,
+        progress: Callable[[int, int, str], None] | None,
+        is_cancelled: Callable[[], bool] | None,
+    ) -> _Moved:
+        """0.9.10: the groups a person chose, each finished before the next one begins: a group
+        that was not reached has given nothing to the copies that stay. Plex's playlists are read
+        once for all of them."""
+
+        def not_moved(group: PlannedGroup, status: str, message: str) -> dict[str, Any]:
+            return {
+                "group_id": group.group_id,
+                "status": status,
+                "message": message,
+                "kept_path": group.kept.row.path,
+                "removed": [],
+                "failed": [
+                    {"path": member.row.path, "message": message}
+                    for member in group.item.removed
+                    if status == "failed"
+                ],
+            }
+
+        total = _Moved(None, [], [], {"completed": [], "failed": [], "not_started": []})
+        successors = {
+            Path(member.row.path): Path(
+                playlist_target(group, member, settings.duplicate_copies_playlist_target)
+            )
+            for group in groups
+            for member in group.item.removed
+        }
+        with self._service._plex_playlists().scope(
+            list(successors), operation_kind="library.delete", successors=successors
+        ) as playlists:
+            for place, group in enumerate(groups):
+                stopped = is_cancelled is not None and is_cancelled()
+                error = ""
+                if not stopped:
+                    try:
+                        # A group is carried and removed whole: only the next one can be stopped.
+                        part = move([group], [], progress=None, is_cancelled=None)
+                    except Exception as exc:  # the groups before it stand and are reported
+                        error = str(exc) or type(exc).__name__
+                        total.outcomes.append(not_moved(group, "failed", error))
+                if stopped or error:
+                    left = groups[place + bool(error) :]
+                    total.outcomes.extend(
+                        not_moved(each, "not_started", NOT_STARTED_MESSAGE) for each in left
+                    )
+                    break
+                total.outcomes.extend(part.outcomes)
+                total.user_data.extend(part.user_data)
+                for name in ("completed", "failed"):
+                    total.removal[name].extend(part.removal[name])
+                if progress is not None:
+                    progress(place + 1, len(groups), "Groups done.")
+        total.removal["playlist_carry"] = playlists.summary()
+        return total
+
     def _remove(
         self,
         pairs: Sequence[tuple[PlannedGroup, Member]],
@@ -2657,6 +2895,7 @@ class DuplicateCopyOperations:
         is_cancelled: Callable[[], bool] | None = None,
         approved_playlists: RemovalPlaylistBatch | None = None,
         room: BatchReservation | None = None,
+        written: Collection[str] = (),
     ) -> dict[str, Any]:
         """``library.delete`` in chunks of 256 files, each removed copy succeeded by its kept
         copy in Plex playlists, the run and group in each journal event.
@@ -2672,8 +2911,12 @@ class DuplicateCopyOperations:
         0.7.89: the playlist successor is the retained copy ``playlist_policy``
         (``duplicate_copies_playlist_target``) chooses; ``duplicate_kept_path`` still names the
         copy it was removed in favour of, and ``duplicate_retained_paths`` every copy kept.
+
+        0.9.10: right before each file moves, a copy that stays must be on the disk, unchanged
+        but for this run's own writes (``written``).
         """
 
+        staying = _StayingCopies([group for group, _member in pairs], written)
         completed: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         carries: list[dict[str, Any]] = []
@@ -2734,6 +2977,17 @@ class DuplicateCopyOperations:
                     # 0.7.82 part B: the planned run of this batch (None outside one).
                     **({"duplicate_batch_run_id": batch_run_id} if batch_run_id else {}),
                     "duplicate_group_id": group.group_id,
+                    # Keep the labels with the receipt even after both paths leave the Library.
+                    "duplicate_removed_song": [
+                        member.row.title,
+                        member.row.artist,
+                        member.row.album,
+                    ],
+                    "duplicate_kept_song": [
+                        group.kept.row.title,
+                        group.kept.row.artist,
+                        group.kept.row.album,
+                    ],
                     "duplicate_kept_path": successor_of[normalize_path(Path(member.row.path))],
                     # 0.8.10: who chose the kept copy ("ranking" or "you").
                     "duplicate_kept_by": group.item.kept_by,
@@ -2792,6 +3046,7 @@ class DuplicateCopyOperations:
                         for _group, member in chunk
                     },
                     expected_recovery_root=backup_root,
+                    _refusal=staying.refusal,
                     _room=room,
                 )
             except Exception as exc:
@@ -2825,6 +3080,8 @@ class DuplicateCopyOperations:
                         "quality_reason": None
                         if removed_rank is None
                         else removed_rank.quality_reason,
+                        # 0.9.10: the playlists that something else saved in that moment.
+                        **playlists_left_in([entry]),
                     }
                 )
             for entry in cast(list[dict[str, Any]], result.get("failed", [])):
@@ -2937,7 +3194,12 @@ class DuplicateCopyOperations:
         return True
 
     def _synchronize_plex(
-        self, kept: list[Path], removed: list[Path], *, new_items_after: str | None = None
+        self,
+        kept: list[Path],
+        removed: list[Path],
+        *,
+        new_items_after: str | None = None,
+        removal_run: str | None = None,
     ) -> dict[str, Any]:
         """The existing Plex sync of the kept copies; the removed copies' folders are scanned.
 
@@ -2953,6 +3215,7 @@ class DuplicateCopyOperations:
             )
             result = self._service.execute_plex_sync(
                 kept,
+                _removal_run=removal_run,
                 confirmation_id=cast(str, preview["confirmation_id"]),
                 scan_roots=scan_roots,
                 scan_required=True,
@@ -3072,9 +3335,17 @@ class DuplicateCopyOperations:
     def restore(self, run_id: str, *, undo_metadata_carry: bool = True) -> dict[str, Any]:
         """Restore every managed-recovery removal of one run; undo its metadata carries.
 
+        0.9.10: a song whose recovery copy is gone keeps none of the others back. A playlist
+        gets the lines of the songs that came back; one that can't is left as it is and named
+        (``playlists_left``). A playlist that can't be opened now holds the whole restore back
+        before anything changes. A carry stays while a copy it was made for is still removed.
+
         0.8.59: for a re-audit run, also move the copies it restored from backup copies (and
         unchanged since) to the recovery folder, after its removals came back, so the Library
-        never lacks both copies."""
+        never lacks both copies.
+
+        0.9.10: a removal that a restore already reversed is skipped and listed, not tried again:
+        a run whose restore was undone has two removals of one song, and only the later stands."""
 
         from beatneat.application.backup_copies import backup_restores_of_run
 
@@ -3104,23 +3375,39 @@ class DuplicateCopyOperations:
             operation_id for operation_id, details in entries if details.get("playlist_edits")
         ]
         restorable: dict[str, str] = {}
+        playlists = RemovalPlaylistUndo(factory)
         if playlist_operations:
-            restorable = store.restorable_library_removals(playlist_operations)
+            # A second Undo after a partial one brings back only what is still missing.
+            restorable = store.restorable_library_removals(
+                [operation_id for operation_id, _details in entries], include_duplicates=True
+            )
             entries.reverse()
-            try:
-                require_playlist_restore_order(
-                    (details for operation_id, details in entries if operation_id in restorable),
-                    factory,
-                )
-            except CompanionFileError as exc:
-                raise ValueError(str(exc)) from exc
+            if waits := playlists.waiting(
+                edit
+                for operation_id, details in entries
+                if operation_id in restorable
+                for edit in _playlists_from_document(details.get("playlist_edits", []))
+            ):
+                raise PlaylistUndoWaits(*waits)
         restored: list[dict[str, Any]] = []
+        # 0.9.10: what the songs wait for in Plex belongs to this Undo.
+        plex_run = uuid4().hex
         recycle_bin: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
+        already_restored: list[dict[str, Any]] = []
+        came_back = self._service._batched()._restored([operation for operation, _ in entries])
+        writes = FileTransactionEventStore(factory)
         carry_ids: list[str] = []
+        held_carries: set[object] = set()
         for operation_id, details in entries:
             carry_id = details.get("duplicate_carry_operation_id")
-            if isinstance(carry_id, str) and carry_id and carry_id not in carry_ids:
+            if (
+                isinstance(carry_id, str)
+                and carry_id
+                and carry_id not in carry_ids
+                # The restore that brought the song back can have taken its tags back too.
+                and not (operation_id in came_back and _undone(writes, carry_id))
+            ):
                 carry_ids.append(carry_id)
             user_data_id = details.get("duplicate_user_data_carry_id")
             if isinstance(user_data_id, str) and user_data_id not in user_data_ids:
@@ -3139,11 +3426,29 @@ class DuplicateCopyOperations:
                     }
                 )
                 continue
-            if details.get("playlist_edits") and operation_id not in restorable:
+            if operation_id in came_back:
+                already_restored.append(
+                    {
+                        "path": details.get("path"),
+                        "operation_id": operation_id,
+                        "message": "It was already restored.",
+                    }
+                )
                 continue
+            if playlist_operations and operation_id not in restorable:
+                continue
+            options: dict[str, Any] = {"_plex_run": plex_run}
+            if details.get("playlist_edits"):
+                options["playlists"] = playlists
+            if undo_metadata_carry and (named := takes_back((user_data_id, carry_id))):
+                # 0.9.10: what the run takes back from the kept copy, in case it breaks off.
+                options["_context"] = named
             try:
-                result = self._service.restore_duplicate(operation_id)
+                result = self._service.restore_duplicate(operation_id, **options)
             except Exception as exc:
+                # The next song's playlists are planned from what is really there.
+                playlists = playlists.replanned()
+                held_carries |= {carry_id, user_data_id}
                 failed.append(
                     {
                         "path": details.get("path"),
@@ -3158,16 +3463,45 @@ class DuplicateCopyOperations:
                     "operation_id": operation_id,
                     "restore_operation_id": result.get("operation_id"),
                     **restore_notice(result),
+                    **(
+                        {"artifact": "companion_file"}
+                        if details.get("artifact") == "companion_file"
+                        else {}
+                    ),
+                    **(
+                        {"playlists_left": result["playlists_left"]}
+                        if result.get("playlists_left")
+                        else {}
+                    ),
                 }
             )
         carry_undo: list[dict[str, Any]] = []
         user_data_undo: list[dict[str, Any]] = []
-        if undo_metadata_carry and (not playlist_operations or not failed):
+        if undo_metadata_carry:
             # 0.7.98 part A: the user-data carries first (Plex, frames-only writes),
             # then the metadata carries (which hold the merged rating frames).
-            user_data_undo = self._user_data().undo_entries(user_data_ids)
-            for carry_id in carry_ids:
-                carry_undo.append(self._undo_carry(carry_id))
+            user_data_undo = self._user_data().undo_entries(
+                [value for value in user_data_ids if value not in held_carries]
+            )
+            user_data_undo += [
+                {
+                    "carry_id": value,
+                    "result": "kept",
+                    "message": "Other copies this carry was made for are still removed.",
+                }
+                for value in user_data_ids
+                if value in held_carries
+            ]
+            for value in carry_ids:
+                carry_undo.append(
+                    {
+                        "operation_id": value,
+                        "status": "kept",
+                        "message": "Other copies this carry was written for are still removed.",
+                    }
+                    if value in held_carries
+                    else self._undo_carry(value)
+                )
         # 0.8.59: the copies a re-audit restored from backup copies leave the Library again (to
         # the recovery folder), only when every copy the run removed came back.
         backup_undo: dict[str, Any] = {"moved_to_recovery": [], "kept": [], "count": 0}
@@ -3182,19 +3516,31 @@ class DuplicateCopyOperations:
             ]
         elif backup_restores:
             backup_undo = self._service._duplicate_reaudit().undo_backup_restores(run)
+        in_plex = self._service._restored_songs().finish(
+            plex_run,
+            [str(item["path"]) for item in restored if not item.get("artifact")],
+            origin="library.duplicates.restore",
+        )
         return {
             "run_id": run,
             "restored": restored,
             "restored_count": len(restored),
             "recycle_bin": recycle_bin,
+            "already_restored": said_unfinished(factory, already_restored),
             "failed": failed,
             "metadata_carry_undo": carry_undo,
             "user_data_carry_undo": user_data_undo,
             "backup_restores_undone": backup_undo,
+            **in_plex,
             "note": UNDO_NOTE,
         }
 
-    def _undo_carry(self, operation_id: str) -> dict[str, Any]:
+    def _undo_carry(
+        self, operation_id: str, *, undo_operation_id: str | None = None
+    ) -> dict[str, Any]:
+        """0.9.10: ``undo_operation_id``: the id of this Undo in the journal. A restore run chooses
+        it, so its own Undo can prove which run took the tags back."""
+
         factory = self._service.session_factory
         try:
             file_events = FileTransactionEventStore(factory).load_transaction(operation_id)
@@ -3202,7 +3548,9 @@ class DuplicateCopyOperations:
             return {"operation_id": operation_id, "status": "failed", "message": str(exc)}
         try:
             if file_events:
-                result = self._service.undo_review_apply(operation_id)
+                result = self._service.undo_review_apply(
+                    operation_id, _undo_operation_id=undo_operation_id
+                )
             else:
                 result = self._service.undo_bulk_review_apply(operation_id)
         except Exception as exc:
@@ -3320,6 +3668,50 @@ def _compare_context(
     return extra, compared
 
 
+@dataclass(slots=True)
+class _Moved:
+    """What :meth:`DuplicateCopyOperations._carry_and_remove` did."""
+
+    carry_result: dict[str, Any] | None
+    outcomes: list[dict[str, Any]]
+    user_data: list[dict[str, Any]]
+    removal: dict[str, Any]
+
+
+class _StayingCopies:
+    """0.9.10: the copies that stay, as the plan saw them, or as this run's own write left them."""
+
+    def __init__(self, groups: Sequence[PlannedGroup], written: Collection[str]) -> None:
+        self._of: dict[str, tuple[tuple[Path, tuple[int, int] | None], ...]] = {}
+        for group in {id(group): group for group in groups}.values():
+            stays = tuple(
+                (path, _identity(path))
+                if normalize_path(path := Path(member.row.path)) in written
+                else (path, (member.row.size_bytes, member.row.modified_time_ns))
+                for member in group.item.kept_members
+            )
+            for member in group.item.removed:
+                self._of[normalize_path(Path(member.row.path))] = stays
+
+    def refusal(self, path: Path) -> str | None:
+        """Why ``path`` must not move now, or None."""
+
+        stays = self._of.get(normalize_path(path), ())
+        if any(known is not None and _identity(kept) == known for kept, known in stays):
+            return None
+        return REFUSAL_MESSAGES["kept_copy_gone"]
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The size and time of a regular file, or None."""
+
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return (found.st_size, found.st_mtime_ns) if stat.S_ISREG(found.st_mode) else None
+
+
 def _same_file_removals(group: PlannedGroup) -> list[str]:
     """0.8.33: the group's removed copies that are another name of a kept copy's file."""
 
@@ -3372,6 +3764,15 @@ def _folders_scanned_by(plex_sync: Mapping[str, Any] | None, kept: Sequence[Path
     if int(plex_sync.get("targeted_scan_count") or 0) <= 0:
         return []
     return sorted({path.parent for path in kept}, key=lambda path: str(path).casefold())
+
+
+def _undone(writes: FileTransactionEventStore, operation_id: str) -> bool:
+    """Whether an Undo of this file write is complete."""
+
+    return any(
+        event.event_type in {"COMMITTED", "RECOVERED_COMMITTED"}
+        for event in writes.undo_heads(operation_id)
+    )
 
 
 def _run_events_query(run_id: str) -> Any:

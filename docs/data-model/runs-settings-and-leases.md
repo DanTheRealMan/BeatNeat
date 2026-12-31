@@ -489,16 +489,17 @@ A small store of named documents: the settings, the named settings profiles, sav
 | `startup-screen-sequence-v1` | The order of committed startup screen choices. An older hint cannot replace the latest choice. |
 | `ui-table-layouts-v1` | Each table's column widths, sort column and direction, and which columns you resized. |
 | `ui-guided-tour-v1` | Where the guided tour stopped, and whether to offer it again. |
-| `ui-assistant-privacy-v1` | The provider and privacy level whose privacy choice you confirmed for the Assistant, and when. |
+| `ui-assistant-privacy-v1` | The provider, address and privacy level whose privacy choice you confirmed for the Assistant, and when. |
 | `ui-tool-audits-v1` | The last check of each tool run from Tools with its time, count, badge summary, how many items it could not check, never looked at or can't put right, whether it covered everything, until when it stands after the tool's own repair, and a separate revision for each saved result. |
 | `ui-albums-view-v1` | The Albums view's choices: tracks or albums, grid or list, tile size, filter, sort and the details panel. |
 | `ui-review-split-v1` | Review's divider between the queue and the proposal, as the queue's share of the width. |
 | `ui-review-why-v1` | Whether Review's Why this proposal panel is open. |
 | `ui-review-columns-v1` | The columns hidden in Review's queue. |
 | `ui-settings-columns-v1` | Settings' divider between the names and the controls, as the names column's share. |
-| `ui-activity-journal-v1` | Activity's Always show the journal choice. |
+| `ui-activity-journal-v1` | Activity's Always show every step choice. |
 | `ui-help-panel-v1` | Help's width once you dragged its edge. |
 | `ui-home-v1` | Home's remembered choices: the Library quality fold and the paused runs dismissed from Running and next. |
+| `ui-mood-view-v1` | The Mood tool's remembered view: the list or the map, and whether the map is shown as its table. |
 | `recovery_usage:<digest>` | One recovery folder's figures, kept across restarts (0.9.7): its newest count (when it began and ended, its files and bytes, which program counted it), the room each running program holds there for its writes since, when a write was last let through without its room counted, and the database file it belongs to. A program reads it when it starts and counts the folder again. The digest comes from the folder's spelling. |
 
 **Keys, indexes and triggers**

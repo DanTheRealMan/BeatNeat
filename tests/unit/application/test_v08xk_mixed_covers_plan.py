@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from beatneat.application.album_index import AlbumEntry, AlbumTrack
 from beatneat.application.cover_facts import CurrentFact
 from beatneat.application.mixed_covers import (
-    MAX_TRACKS_PER_ALBUM,
     MixedCoverRules,
     _Marks,
     is_compilation_owner,
@@ -200,8 +199,8 @@ def test_reviewed_and_kept_covers_are_protected() -> None:
     assert {track.record_id: track.protection for track in plan.odd} == {3: "reviewed", 4: "kept"}
 
 
-def test_more_odd_tracks_than_one_write_takes_are_left_out() -> None:
-    count = MAX_TRACKS_PER_ALBUM + 1
+def test_more_odd_tracks_than_one_write_takes_stay_in_the_plan() -> None:
+    count = 501
     pictures: dict[int, object] = {record: A for record in range(1, count + 3)}
     pictures.update({record: "no_picture" for record in range(count + 3, 2 * count + 4)})
     plan = plan_album(
@@ -221,7 +220,7 @@ def test_more_odd_tracks_than_one_write_takes_are_left_out() -> None:
         _Marks(),
         MixedCoverRules(),
     )
-    assert plan.skipped == "too_many"
+    assert plan.offered and len(plan.odd) == count + 2
 
 
 def test_compilation_owners() -> None:

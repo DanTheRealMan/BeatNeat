@@ -62,7 +62,13 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from beatneat.application.settings_presets import SETTINGS_PRESETS
-from beatneat.ui.action_icons import _theme_tokens, add_line_edit_icon, decorate_action_buttons
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_icons import (
+    _theme_tokens,
+    add_line_edit_icon,
+    decorate_action_buttons,
+    reach_clear_button,
+)
 from beatneat.ui.deferred_layout import deferred_layout_timer, settle_layout_requests
 from beatneat.ui.documentation_business_logic import (
     SETTINGS_BY_FIELD,
@@ -83,6 +89,7 @@ from beatneat.ui.setting_info import (
     describe_control,
     install_setting_info,
     last_tab_target,
+    setting_info_steps,
     show_choice_value_in_tooltip,
 )
 from beatneat.ui.settings_captions import (
@@ -739,6 +746,7 @@ class SettingsWorkspace(QWidget):
         self._legacy_holder.setObjectName("settingsFormBuilders")
         self._legacy_holder.hide()
         self._deferred_group_by_control: dict[str, int] = {}
+        self._pending_search: _SettingsSearchEntry | None = None
         legacy_pages: list[tuple[str, QWidget]] = []
         for key in SETTINGS_TAB_KEYS:
             factory: Callable[[], QWidget] = getattr(tab_factories, key)
@@ -765,6 +773,7 @@ class SettingsWorkspace(QWidget):
         self.progressive_info = False
         self._info_done: dict[int, set[int]] = {}
         self._info_waiting: list[int] = []
+        self._info_steps: dict[int, Iterator[None]] = {}
         self._info_timer = QTimer(self)
         self._info_timer.setSingleShot(True)
         self._info_timer.setInterval(0)
@@ -773,7 +782,9 @@ class SettingsWorkspace(QWidget):
         self.group_stack.currentChanged.connect(self._group_shown)
         self._search_entries = self._build_search_entries(search_rows)
         self.search_box.setPlaceholderText(f"Search all {len(SETTINGS_REFERENCE):,} settings…")
-        self.search_box.textChanged.connect(self._update_search_results)
+        self._search_timer = QTimer(self, singleShot=True, interval=75)
+        self._search_timer.timeout.connect(self._finish_typing)
+        self.search_box.textChanged.connect(self._search_changed)
         self.search_box.returnPressed.connect(self._open_current_search_result)
         self.search_results.itemClicked.connect(self._open_search_result)
         self.search_results.itemActivated.connect(self._open_search_result)
@@ -810,6 +821,8 @@ class SettingsWorkspace(QWidget):
             "Results update while you type."
         )
         add_line_edit_icon(self.search_box, "search")
+        name = f"{self.search_box.accessibleName()}: {words.LIBRARY_CLEAR()}"
+        self._clear_search = reach_clear_button(self.search_box, name)
         title_row.addWidget(self.search_box, 1)
         self.search_status = QLabel("")
         self.search_status.setObjectName("settingsSearchStatus")
@@ -1275,6 +1288,9 @@ class SettingsWorkspace(QWidget):
             known.update(key for row in built for key in (row.key, *row.fields))
             yield
 
+        # Finish the status strip and row layout before a control can take a click.
+        # Otherwise the first rows jump down when the strip appears above them.
+        cards: list[QFrame] = []
         items = self._ready_group_rows(group_page, ready)
         for section in group.sections:
             regular = [
@@ -1313,10 +1329,8 @@ class SettingsWorkspace(QWidget):
                 card_layout.addWidget(essentials_form)
             group_page.sections[section.key] = _SectionCard(essentials_form, None, None)
             page_layout.insertWidget(page_layout.count() - 1, card)
+            cards.append(card)
             if essentials_form is not None:
-                if loading is not None:
-                    loading.hide()
-                card.show()
                 yield
             if section.key == first and regular:
                 for _ in builders:
@@ -1334,20 +1348,38 @@ class SettingsWorkspace(QWidget):
                 card_layout.addWidget(advanced)
                 group_page.sections[section.key] = _SectionCard(essentials_form, toggle, advanced)
                 advanced.setVisible(toggle.isChecked())
-                if loading is not None:
-                    loading.hide()
-                card.show()
                 yield
+        # The tiles precede the rows in the tab chain, even while building offscreen.
+        strip = self._status_strip(group_page)
+        group_page.strip = strip
+        if strip is not None:
+            strip.setParent(group_page.page)
+        if loading is not None and self.progressive_info and self._info_started:
+            # Captions change row heights. Build visible rows in bounded turns while
+            # the cards are still hidden so a click never targets a moving editor.
+            index = GROUP_KEYS.index(group.key)
+            deadline = time.perf_counter() + self.INFO_TURN_SECONDS
+            for widget in (*group_page.forms, *group_page.advanced_forms):
+                if widget.isHidden():
+                    continue
+                while id(widget) not in self._info_done.get(index, ()):
+                    self._install_one_form(index, widget, deadline=deadline)
+                    if time.perf_counter() >= deadline:
+                        yield
+                        deadline = time.perf_counter() + self.INFO_TURN_SECONDS
         if loading is not None:
+            loading.hide()
             loading.deleteLater()
         group_page.pending_rows.clear()
         for source in sources:
             source.deleteLater()
-        # 0.8.60: C's status line: the switches other settings of the group wait for.
-        strip = self._status_strip(group_page)
         if strip is not None:
-            group_page.strip = strip
             page_layout.insertWidget(1, strip)
+            # Qt defers showing a newly inserted child of a visible layout. Reserve
+            # the strip's height before the first frame with clickable controls.
+            strip.show()
+        for card in cards:
+            card.show()
         self._reflow_group(group_page, self._narrow)
         if self._changed_from_profile:
             self.show_profile_state(
@@ -1573,6 +1605,10 @@ class SettingsWorkspace(QWidget):
 
     def _add_row(self, form: QFormLayout, row: SourceRow, depth: int = 0) -> QWidget:
         label, field = take_row(row)
+        # 0.9.10: a field of several controls showed the window's ground as a black box here.
+        for box in (field, *field.findChildren(QWidget)):
+            if type(box) is QWidget:
+                box.setProperty("settingsTransparent", True)
         if row.key in NOTE_ROWS and isinstance(field, QLabel):
             # 0.8.60: a note's sentences as bullet lines (its label stays inside, hidden).
             field = NoteBox(field)
@@ -1632,8 +1668,9 @@ class SettingsWorkspace(QWidget):
         ]
         # The header and the side column in reading order, so each info button below lands just
         # before its control: search, switch, documentation, profile, reset, groups.
-        chain = (
+        chain: tuple[QWidget, ...] = (
             self.search_box,
+            self._clear_search or self.search_box,
             self.show_advanced_box,
             self._documentation_link,
             self.profile_combo,
@@ -1643,7 +1680,8 @@ class SettingsWorkspace(QWidget):
             self.group_index,
         )
         for before, after in pairwise(chain):
-            QWidget.setTabOrder(before, after)
+            if before is not after:
+                QWidget.setTabOrder(before, after)
         for row in (self._switch_row, self._profile_row):
             install_setting_info(
                 row, None, self.show_setting_details, self._header_references, buttons=False
@@ -1660,7 +1698,7 @@ class SettingsWorkspace(QWidget):
 
         by_control = {reference.control: reference for reference in SETTINGS_REFERENCE}
         previous: QWidget | None = self.group_index
-        for group in self._groups[: last + 1]:
+        for index, group in enumerate(self._groups[: last + 1]):
             # 0.8.60: the status tiles, after the header and before the group's rows.
             for tile in group.strip.tiles if group.strip is not None else ():
                 if previous is not None:
@@ -1678,7 +1716,12 @@ class SettingsWorkspace(QWidget):
                         if name in by_control and by_control[name].field not in WORKSPACE_FIELDS
                     ]
                     yield form_widget, references, previous
-                    previous = last_tab_target(form_widget) or previous
+                    # The essentials of every card come first. Advanced fields whose turn is still
+                    # to come move behind their button then, away from whatever followed them.
+                    if form_widget is card.essentials or id(form_widget) in self._info_done.get(
+                        index, ()
+                    ):
+                        previous = last_tab_target(form_widget) or previous
 
     @property
     def setting_info_buttons(self) -> tuple[SettingInfoButton, ...]:
@@ -1710,7 +1753,7 @@ class SettingsWorkspace(QWidget):
             return
         buttons: list[SettingInfoButton] = []
         for row, before in (
-            (self._switch_row, self.search_box),
+            (self._switch_row, self._clear_search or self.search_box),
             (self._profile_row, self._documentation_link),
         ):
             buttons.extend(
@@ -1730,7 +1773,8 @@ class SettingsWorkspace(QWidget):
 
     def _install_group_info(self, index: int, *, essentials_only: bool = False) -> None:
         """Add group ``index``'s info buttons that are not there yet (``essentials_only``: those
-        of its essential settings; its Advanced ones follow a form per turn)."""
+        of its essential settings, as many forms as one turn has time for (0.9.10: Plex's forms
+        together stood still for 0.5 s); the others follow a form per turn)."""
 
         if not 0 <= index < len(self._groups):
             return
@@ -1742,31 +1786,14 @@ class SettingsWorkspace(QWidget):
         own = {id(form) for form in (*group.forms, *group.advanced_forms)}
         if len(done) >= len(own) and index in self._info_buttons:
             return
-        buttons = list(self._info_buttons.get(index, ()))
-        for form_widget, references, previous in self._info_forms(index):
+        deadline = time.perf_counter() + self.INFO_TURN_SECONDS if essentials_only else None
+        for form_widget in (*group.forms, *group.advanced_forms):
             key = id(form_widget)
-            if key not in own or key in done or (essentials_only and key not in visible):
+            if key in done or (essentials_only and key not in visible):
                 continue
-            done.add(key)
-            self._wrap_row_labels(form_widget)
-            added = install_setting_info(
-                form_widget,
-                None,
-                self.show_setting_details,
-                references,
-                previous_focus=previous,
-                describe=False,
-                summaries=True,
-                lead=self._divider_lead(index, form_widget),
-            )
-            buttons.extend(added)
-            form_layout = form_widget.layout()
-            if isinstance(form_layout, QFormLayout):
-                self._gates.apply_form(form_layout)
-        self._info_buttons[index] = tuple(buttons)
-        # 0.8.37 (part UX): each info button widens its row's label: the column is aligned
-        # again on the next turn (it may have been aligned before the buttons came).
-        self._group_watches[index].schedule()
+            self._install_one_form(index, form_widget, deadline=deadline)
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
         if essentials_only and len(done) < len(own) and index not in self._info_waiting:
             self._info_waiting.append(index)
             self._info_timer.start()
@@ -1779,45 +1806,64 @@ class SettingsWorkspace(QWidget):
             self._install_one_form(index, form)
 
     def _install_waiting_info(self) -> None:
-        """The Advanced info buttons of the groups shown so far, a form at a time."""
+        """The missing info buttons of the groups shown so far, a form at a time."""
 
         deadline = time.perf_counter() + self.INFO_TURN_SECONDS
         while self._info_waiting:
             index = self._info_waiting[0]
             group = self._groups[index]
             done = self._info_done.setdefault(index, set())
-            left = [form for form in group.advanced_forms if id(form) not in done]
+            every = (*group.forms, *group.advanced_forms)
+            left = [form for form in every if id(form) not in done]
             if not left:
                 self._info_waiting.pop(0)
                 continue
-            self._install_one_form(index, left[0])
+            self._install_one_form(index, left[0], deadline=deadline)
             if time.perf_counter() >= deadline:
                 break
         if self._info_waiting:
             self._info_timer.start()
 
-    def _install_one_form(self, index: int, form: QWidget) -> None:
-        done = self._info_done.setdefault(index, set())
+    def _install_one_form(
+        self, index: int, form: QWidget, *, deadline: float | None = None
+    ) -> None:
+        key = id(form)
+        steps = self._info_steps.get(key)
+        if steps is None:
+            steps = self._info_steps[key] = self._form_info_steps(index, form)
+        for _ in steps:
+            if deadline is not None and time.perf_counter() >= deadline:
+                return
+        self._info_steps.pop(key, None)
+        self._info_done.setdefault(index, set()).add(key)
+        self._group_watches[index].schedule()
+
+    def _form_info_steps(self, index: int, form: QWidget) -> Iterator[None]:
         for form_widget, references, previous in self._info_forms(index):
             if form_widget is not form:
                 continue
-            done.add(id(form))
-            self._wrap_row_labels(form_widget)
-            added = install_setting_info(
-                form_widget,
+            layout = form.layout()
+            if not isinstance(layout, QFormLayout):
+                return
+            for row in range(layout.rowCount()):
+                title = form_row_widget(layout, row, QFormLayout.ItemRole.LabelRole)
+                if isinstance(title, QLabel) and not isinstance(title, SettingsRowLabel):
+                    self._wrap_row_label(layout, title)
+                    yield
+            for button in setting_info_steps(
+                form,
                 None,
                 self.show_setting_details,
                 references,
                 previous_focus=previous,
                 describe=False,
                 summaries=True,
-                lead=self._divider_lead(index, form_widget),
-            )
-            self._info_buttons[index] = (*self._info_buttons.get(index, ()), *added)
-            form_layout = form_widget.layout()
-            if isinstance(form_layout, QFormLayout):
-                self._gates.apply_form(form_layout)
-            self._group_watches[index].schedule()
+                lead=self._divider_lead(index, form),
+            ):
+                if button is not None:
+                    self._info_buttons[index] = (*self._info_buttons.get(index, ()), button)
+                yield
+            self._gates.apply_form(layout)
             return
 
     # -- the names and controls columns (0.8.58) -------------------------------------------------
@@ -1989,18 +2035,6 @@ class SettingsWorkspace(QWidget):
                     return (names, room - max(form.horizontalSpacing(), 0) - names)
         return (0, 0)
 
-    def _wrap_row_labels(self, form_widget: QWidget) -> None:
-        """Give every row title of ``form_widget`` its ``SettingsRowLabel`` (before the rows'
-        info buttons are added: the label lays out the title, the button and the captions)."""
-
-        form = form_widget.layout()
-        if not isinstance(form, QFormLayout):
-            return
-        for row in range(form.rowCount()):
-            title = form_row_widget(form, row, QFormLayout.ItemRole.LabelRole)
-            if isinstance(title, QLabel) and not isinstance(title, SettingsRowLabel):
-                self._wrap_row_label(form, title)
-
     def _row_label(self, field: str) -> SettingsRowLabel | None:
         """The ``SettingsRowLabel`` of ``field``'s row, made now when the row has none yet."""
 
@@ -2079,7 +2113,14 @@ class SettingsWorkspace(QWidget):
         self._wide_need = None
         if self.group_stack.currentIndex() == index and self.isVisible():
             self._group_shown(index)
+            # 0.9.10: its columns stand before it is first painted. Left to the timer, the rows
+            # could show once at other heights and then jump under the pointer.
+            self._align_group(group, settle=True)
             self._width_timer.start()
+            pending = self._pending_search
+            if pending is not None and pending.group_index == index:
+                self._pending_search = None
+                self._focus_search_result(pending)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -2180,8 +2221,12 @@ class SettingsWorkspace(QWidget):
         return self._groups[index].page
 
     def _group_chosen(self, index: int) -> None:
+        if self._pending_search is not None and self._pending_search.group_index != index:
+            self._pending_search = None
         self._refresh_category_icons()
         if index != self.group_stack.currentIndex():
+            if self.search_results.isHidden():
+                self.search_status.clear()
             self._close_inspector(return_focus=False)
         if 0 <= index < len(self._groups):
             if self.isVisible() and self._groups[index].attached:
@@ -2448,6 +2493,11 @@ class SettingsWorkspace(QWidget):
         self._show_inline_validation(invalid_field, problem)
         self._show_category_state(changes, invalid_field)
         count = len(self._pending)
+        if (count or problem) and self.save_status.property("tone") == "ok":
+            self.save_status.clear()
+            self.save_status.setToolTip("")
+            self.save_status.setAccessibleDescription("")
+            self.save_status.hide()
         if count:
             self.unsaved_summary.setText(f"{count:,} unsaved change{'' if count == 1 else 's'}")
         elif problem:
@@ -2701,7 +2751,24 @@ class SettingsWorkspace(QWidget):
             path=subgroup_path(reference.field),
         )
 
+    def _search_changed(self, text: str) -> None:
+        self._search_timer.stop()
+        if text and self.search_box.isModified():
+            # A single letter can match hundreds of rows. Hide old matches
+            # immediately and build just the last query in a burst of typing.
+            self._pending_search = None
+            self.search_results.hide()
+            self.search_status.clear()
+            self._search_timer.start()
+        else:
+            self._update_search_results(text)
+
+    def _finish_typing(self) -> None:
+        self._search_timer.stop()
+        self._update_search_results(self.search_box.text())
+
     def _update_search_results(self, text: str) -> None:
+        self._pending_search = None
         query = " ".join(text.casefold().split())
         self.search_results.clear()
         if not query:
@@ -2715,15 +2782,25 @@ class SettingsWorkspace(QWidget):
             if all(term in entry.searchable_text or term in entry.details_text for term in terms)
         ]
 
-        # Every word must match (AND, as substrings); rows holding the whole phrase come first
-        # and are counted on their own, so "too long" is not lost among rows that hold "too"
-        # and "long" apart (0.8.25).
+        # Exact labels and explicit search terms (such as "whole albums")
+        # still beat incidental phrases inside a longer name.
+        def name_rank(entry: _SettingsSearchEntry) -> tuple[int, bool, int]:
+            name = " ".join(entry.topic.casefold().split())
+            if name == query:
+                return 0, False, 0
+            if name.startswith(query):
+                # The main setting precedes its advanced options, such as batch size.
+                return 1, entry.advanced, len(name)
+            if query in entry.title_text.splitlines():
+                return 2, False, 0
+            return (3 if query in name else 4), False, 0
+
         def phrase(entry: _SettingsSearchEntry) -> bool:
             return query in entry.searchable_text or query in entry.details_text
 
         matches.sort(
             key=lambda item: (
-                not item[1].topic.casefold().startswith(query),
+                name_rank(item[1]),
                 query not in item[1].title_text,
                 not phrase(item[1]),
                 not all(term in item[1].searchable_text for term in terms),
@@ -2757,22 +2834,22 @@ class SettingsWorkspace(QWidget):
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, item.toolTip())
             self.search_results.addItem(item)
         count = len(matches)
-        phrased = sum(1 for _index, entry in matches if phrase(entry))
+        # Count only the names people actually see, not aliases or explanations.
+        named = sum(query in " ".join(entry.topic.casefold().split()) for _, entry in matches)
         if not count:
             status = "No matches"
-        elif len(terms) > 1 and phrased != count:
-            status = (
-                f"{phrased:,} {'match' if phrased == 1 else 'matches'} for “{query}” · "
-                f"{count:,} with every word"
-            )
         else:
-            status = f"{count:,} {'match' if count == 1 else 'matches'}"
+            status = words.SETTINGS_NAMED(
+                n=named, mentions=words.SETTINGS_MENTIONS(n=count - named)
+            )
         self.search_status.setText(status)
         self.search_results.setVisible(bool(matches))
         if matches:
             self.search_results.setCurrentRow(0)
 
     def _open_current_search_result(self) -> None:
+        if self._search_timer.isActive():
+            self._finish_typing()
         current = self.search_results.currentItem()
         if current is not None:
             self._open_search_result(current)
@@ -2782,6 +2859,20 @@ class SettingsWorkspace(QWidget):
         if not isinstance(entry_index, int) or not 0 <= entry_index < len(self._search_entries):
             return
         entry = self._search_entries[entry_index]
+        self._pending_search = None
+        index = entry.group_index
+        if self.isVisible() and index >= 0 and not self._groups[index].attached:
+            # Use the category's normal incremental build. Do not retain a list item
+            # that a second query can delete, or steal focus after leaving Settings.
+            self.search_results.hide()
+            self.search_status.clear()
+            self._pending_search = entry
+            self.group_index.setCurrentRow(index)
+            self._group_shown(index)
+            return
+        self._focus_search_result(entry)
+
+    def _focus_search_result(self, entry: _SettingsSearchEntry) -> None:
         target = entry.target
         if entry.field:
             target = self.open_field(entry.field)
@@ -2819,6 +2910,7 @@ class SettingsWorkspace(QWidget):
 
         if tab_key not in SETTINGS_TAB_KEYS and tab_key not in GROUP_KEYS:
             return None
+        self.search_box.clear()
         self.search_results.hide()
         target = self.find_control(control_name)
         if target is None or (
@@ -2947,6 +3039,7 @@ class SettingsWorkspace(QWidget):
         return super().eventFilter(watched, event)
 
     def hideEvent(self, event: QHideEvent) -> None:
+        self._pending_search = None
         self._group_build_timer.stop()
         self._close_inspector(return_focus=False)
         super().hideEvent(event)

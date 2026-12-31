@@ -26,7 +26,7 @@ puis le nettoyage les retire après votre confirmation. Sur une grande biblioth�
 d’une page (jusqu’à 10 000 transactions) prend plus d’une minute et le nettoyage de 30 000
 fichiers prend environ 15 s sur un disque local, davantage sur un partage réseau.
 
-- **Mettre en pause** suspend l’aperçu avant le dossier de sauvegarde suivant ou le nettoyage
+- **Mettre en pause** suspend l’aperçu avant le lot de sauvegardes suivant ou le nettoyage
   entre les sauvegardes de deux transactions. La pause ne rétablit aucune sauvegarde
   déjà retirée. Les autres restent sur disque, même si vous fermez BeatNeat. La barre d’activité indique
   où la tâche a été mise en pause (par exemple « N sur M fichiers traités »).
@@ -43,7 +43,7 @@ La commande **Effacer les copies de travail inachevées…**
 se trouve à la ligne Copies inachevées. Elle retire les copies incomplètes
 que la récupération a mises de côté au démarrage après l’interruption d’une application de
 modifications, d’une écriture de pochette ou d’une annulation avant toute mise en place.
-Ces copies se trouvent dans le sous-dossier `interrupted-stage` du dossier de sauvegarde.
+Ces copies se trouvent dans le sous-dossier `interrupted-stage` du dossier de récupération.
 Ni la commande Effacer toutes les sauvegardes… ni la règle de conservation
 ne sélectionnent ce sous-dossier.
 

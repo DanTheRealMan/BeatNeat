@@ -106,6 +106,8 @@ def test_mixed_cover_selection_lists_bad_songs_and_offers_a_tagless_one(seeded, 
         assert all(not rows[path].selectable and not rows[path].needs_choice for path in paths[:3])
         assert rows[untagged].needs_choice and not rows[untagged].payload.problem
         assert rows[untagged].cells[2] == "No cover"
+        assert rows[missing].cells[2] == "Not checked"
+        assert result.display_summary()[1] == "Checked 1 of 4 tracks for front covers"
 
 
 def test_a_larger_cover_is_unchecked_and_a_policy_lock_cannot_be_ticked() -> None:
@@ -208,6 +210,9 @@ def test_the_track_list_gives_each_reason_at_every_width(qtbot: Any, width: int)
         assert row.why in item.text() and row.why == item.toolTip()
         assert row.why in item.data(Qt.ItemDataRole.AccessibleTextRole)
     assert card.width() <= page.width()
+    original = panel.boxes["folder_original"]
+    assert original.width() <= page.width()
+    assert original.height() >= original.heightForWidth(original.width())
     page.open_tool(ADAPTERS["credits"], last_audit=None)
     assert page.table.isVisible() and page.picture_panel is None
 

@@ -8,7 +8,7 @@
 | AcoustID lookups | Uses the AcoustID user API key already stored for contributions with the AcoustID application API key. A missing user API key pauses new requests. Settings and automation status show whether the key is set. A refused application API key names the most common mix-up, or says when both rows hold the same key. |
 | Chromaprint version | System status caches the selected executable's version and recommends an upgrade below 1.6.2. Local fingerprinting stays available. |
 | AcoustID contributions | Opt-in, one strong manually approved fingerprint link per exact preview and confirmation. Uses your AcoustID user API key, records an append-only attempt and receipt, and leaves audio files untouched. |
-| Artwork providers | Cover Art Archive, Apple, Deezer, Discogs, Wikimedia Commons (representative covers), local folder and sibling art, optional Plex posters, optional keyed fanart.tv, TheAudioDB, Last.fm and Brave Image Search |
+| Artwork providers | Cover Art Archive, Apple, Deezer (`deezer_enabled`), Discogs, Wikimedia Commons (representative covers), local folder and sibling art, optional Plex posters, optional keyed fanart.tv, TheAudioDB, Last.fm and Brave Image Search |
 | Rates and fairness | Per-provider limiters with fair caller turns, circuit breakers and coalescing |
 | Credentials | OS-keyring references only; credentials never reach caches or logs |
 | Privacy | Network privacy (`online_lookup_enabled`, off) governs normal lookup. The separately enabled AudD pilot sends only an individually approved excerpt of up to 10 seconds. |
@@ -16,8 +16,8 @@
 <details>
 <summary>Providers: finer rules</summary>
 
-- **Rates.** `musicbrainz_requests_per_second` (1.0, at most 1.0), `deezer_requests_per_second` and
-  `itunes_requests_per_second` (2.0), `acoustid_requests_per_second` (3.0),
+- **Rates.** `musicbrainz_requests_per_second` (1.0, at most 1.0), `deezer_requests_per_second` (2.0),
+  `itunes_requests_per_second` (0.3), `acoustid_requests_per_second` (3.0),
   `provider_requests_per_second` (1.0, 0.1-3.0) for the others; Requests per second above 1.0 speeds
   only Brave Search; Discogs runs 60 requests per minute with a token and 25 anonymous, its limiter
   dropping to 0.4/s without a token. Shared limiters schedule by caller, interactive first and

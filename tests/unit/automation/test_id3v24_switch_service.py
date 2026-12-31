@@ -13,6 +13,7 @@ from tests.unit.automation.test_release_fill_batches import preview as fill_prev
 from tests.unit.automation.test_sort_names_apply import _confirm, _preview
 from tests.unit.automation.test_v0861_repair_on_apply import _second_track
 
+from beatneat.application import uat_seed
 from beatneat.audio.song_artists import read_song_artists
 from beatneat.automation import service as service_module
 from beatneat.automation import tag_editor_batches as batches
@@ -246,6 +247,17 @@ def _genre_edit(service, path):
     }
 
 
+def full_auto_duet(tmp_path, monkeypatch, **options):
+    """Research the fixture's song so a title warning doesn't block the artist choice."""
+    recording = uat_seed._SyntheticMusicBrainz.recording
+
+    def matching(self, *args, **kwargs):
+        return replace(recording(self, *args, **kwargs), title="Fresh Ink")
+
+    monkeypatch.setattr(uat_seed._SyntheticMusicBrainz, "recording", matching)
+    return duet_seed(tmp_path, monkeypatch, **options)
+
+
 def _full_auto(service, seed, monkeypatch):
     row = replace(
         service._review_queue_item(seed.source_path), reason="Synthetic supported release."
@@ -262,7 +274,7 @@ def _full_auto(service, seed, monkeypatch):
 def test_full_auto_plans_and_makes_the_change_and_always_keeps_the_original(
     tmp_path, monkeypatch, strategy
 ):
-    seed = duet_seed(tmp_path, monkeypatch, id3_version=3)
+    seed = full_auto_duet(tmp_path, monkeypatch, id3_version=3)
     path = seed.source_path
     original = path.read_bytes()
     with closing(AutomationService.open(seed.app_paths)) as service:
@@ -277,6 +289,7 @@ def test_full_auto_plans_and_makes_the_change_and_always_keeps_the_original(
         _full_auto(service, seed, monkeypatch)
         off = service.plan_full_auto([path])
         assert "tag_version_count" not in off
+        assert "fields" in off["items"][0], off["items"][0].get("hold")
         assert "song_artists" not in off["items"][0]["fields"]["write"]
         assert "tag_version_note" not in service.preview_full_auto([path])
         service.update_settings({"song_artists_id3v24": True})

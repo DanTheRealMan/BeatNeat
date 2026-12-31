@@ -229,7 +229,7 @@ _FEATURED_CREDIT_TAIL = re.compile(
 )
 
 
-def _without_featured_credit(title: str) -> str:
+def without_featured_credit(title: str) -> str:
     """``title`` without a trailing featured credit ("Hush (feat. Ellie Goulding)": "Hush")."""
 
     stripped = _FEATURED_CREDIT_TAIL.sub("", title).strip()
@@ -309,7 +309,7 @@ def assess_filename_proposal(
         title_similarity = max(
             title_similarity,
             identity_similarity(
-                _without_featured_credit(filename_title), _without_featured_credit(title)
+                without_featured_credit(filename_title), without_featured_credit(title)
             ),
         )
     artist_similarity = (
@@ -465,7 +465,7 @@ def assess_review_filename(item: ReviewQueueItem) -> FilenameProposalAssessment:
     return assess_filename_proposal(
         Path(item.path),
         title=item.proposed_title,
-        artist=item.proposed_artist,
+        artist=item.researched_artist or item.proposed_artist,
         album=item.proposed_album,
         current_title=item.current_title,
         current_artist=item.current_artist,

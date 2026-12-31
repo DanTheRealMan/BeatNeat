@@ -383,8 +383,8 @@ class StaleFramesRewriteOperations:
         """``library.stale_frames.rewrite.undo``: ``review.undo`` of each operation (the
         verified backup the rewrite kept restores the file's bytes)."""
 
-        if not 1 <= len(operation_ids) <= MAX_PATHS:
-            raise ValueError(f"operation_ids names 1-{MAX_PATHS} rewrites.")
+        if not operation_ids:
+            raise ValueError("Choose at least one change to undo.")
         undone: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         for operation_id in operation_ids:

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QPlainTextEdit,
     QSpinBox,
 )
 
@@ -59,7 +60,7 @@ _ROWS: dict[str, tuple[type, str, str, str, object]] = {
         False,
     ),
     "fingerprint_skip_folders": (
-        QLineEdit,
+        QPlainTextEdit,
         "fingerprintSkipFoldersEdit",
         "Missing fingerprints: skip folders",
         "fingerprinting",
@@ -139,9 +140,9 @@ def test_the_rows_save_and_reload(qtbot: Any, tmp_path: Path) -> None:
         elif isinstance(control, QCheckBox):
             assert control.isChecked() is getattr(defaults, field)
             control.setChecked(bool(changed))
-        elif isinstance(control, QLineEdit):
-            assert control.text() == ""
-            control.setText("Audio Books; Podcasts ;podcasts")
+        elif isinstance(control, QPlainTextEdit):
+            assert control.toPlainText() == ""
+            control.setPlainText("Audio Books\n Podcasts \npodcasts")
         else:
             assert control.value() == getattr(defaults, field)
             control.setValue(int(changed))  # type: ignore[call-overload]

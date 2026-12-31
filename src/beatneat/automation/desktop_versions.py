@@ -9,6 +9,13 @@ from beatneat import __version__
 
 DESKTOP_VERSION_HEADER: Final = "X-BeatNeat-Desktop-Version"
 
+# 0.9.10: the tools whose window names a run itself, before it sends the request, as Review does
+# (``/v1/desktop/review/requests/{request_id}``). So a lost answer is asked for by that name, and
+# never taken from another window's run with the same arguments.
+DESKTOP_TOOL_REQUESTS: Final = frozenset(
+    {"audio.repair_files.preview", "audio.repair_files.execute", "audio.repair_files.undo"}
+)
+
 # A generic POST can be a read. Keep known data queries available without granting
 # future operations, confirmations, exports, or server controls permission by default.
 # Even submitting a read as a run records it, so submission is never on this list.
@@ -41,9 +48,13 @@ COMPATIBLE_READS: Final = frozenset(
         "library.tags.batch.items",
         "library.mood.help",
         "library.tempo_key.batch.results",
+        "library.tempo_key.batch.writes",
         "library.mood.batch.results",
+        "library.mood.readings",
+        "library.mood.batch.writes",
         "library.changed_files.preview",
         "library.changed_files.results",
+        "library.changed_files.undo.preview",
         "library.cover_facts.status",
         "library.decode_verify.findings",
         "library.provider_retries.status",

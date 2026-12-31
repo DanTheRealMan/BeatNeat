@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 from sqlalchemy import delete, select
 
+import beatneat.automation.service as service_module
 from beatneat.application.deep_research_service import _with_edit_identity
 from beatneat.application.release_policy import EDIT_IDENTITY_MARKER, FINGERPRINT_LEAD_SOURCE
 from beatneat.application.uat_seed import seed_synthetic_uat
@@ -262,6 +263,14 @@ def _seed(
     return renamed, service, candidate_id
 
 
+@pytest.fixture
+def behind_the_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every length warning waits for the person before a route is chosen (0.9.10). What the
+    routes do with such a file stays the second guard, for research that carries no warning."""
+
+    monkeypatch.setattr(service_module, "_hold_warning", lambda _item: None)
+
+
 def _select(path: Path, service: AutomationService) -> tuple[Any, bool, dict[str, Any] | None]:
     try:
         item, release_preserved = service._full_auto_review_selection(path)
@@ -271,8 +280,14 @@ def _select(path: Path, service: AutomationService) -> tuple[Any, bool, dict[str
     return item, release_preserved, outcome
 
 
-def test_lou_rawls_is_held_for_review(tmp_path: Path) -> None:
+@pytest.mark.parametrize("warned", [True, False])
+def test_lou_rawls_is_held_for_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warned: bool
+) -> None:
     """#922: before 0.7.34 the full route wrote "Black and Blue" (1963)."""
+
+    if not warned:
+        monkeypatch.setattr(service_module, "_hold_warning", lambda _item: None)
 
     path, service, _candidate_id = _seed(tmp_path, "rawls")
     row = service._review_queue_item(path)
@@ -285,12 +300,43 @@ def test_lou_rawls_is_held_for_review(tmp_path: Path) -> None:
     finally:
         service.close()
 
-    # Nothing else to write (the title's spelling is the file's): the release hold is the outcome.
+    # Review's own warning. Behind it, with nothing else to write (the title's spelling is the
+    # file's), the release hold.
     assert held.value.outcome == "manual_release_review"
-    assert held.value.classification == {"reason": "file_much_longer_than_recording"}
+    assert held.value.classification == (
+        {"approval_warnings": [held.value.message]}
+        if warned
+        else {"reason": "file_much_longer_than_recording"}
+    )
     assert "442 s" in str(held.value.message) and "192 s" in str(held.value.message)
 
 
+@pytest.mark.parametrize(
+    ("local", "expected", "composer", "summary"),
+    [
+        (441.64, 191.5, "Lou Rawls", _CANONICAL),  # with something confident to write
+        (441.64, 191.5, None, _FINGERPRINT_CONFIRMED),
+        (190.0, 340.0, None, _CANONICAL),  # a radio edit of the album take
+        (258.0, 199.0, None, _CANONICAL),  # an album version, x1.30
+    ],
+)
+def test_every_length_warning_waits_for_the_person(
+    tmp_path: Path, local: float, expected: float, composer: str | None, summary: str
+) -> None:
+    path, service, _candidate_id = _seed(
+        tmp_path, "waits", local=local, expected=expected, composer=composer, summary=summary
+    )
+    try:
+        with pytest.raises(_FullAutoExpectedOutcome) as held:
+            service._full_auto_review_selection(path)
+    finally:
+        service.close()
+    assert held.value.outcome == "manual_release_review"
+    assert held.value.requires_attention
+    assert "Duration anomaly" in str(held.value.message)
+
+
+@pytest.mark.usefixtures("behind_the_warning")
 def test_the_identity_route_keeps_the_release(tmp_path: Path) -> None:
     """With something confident to write (here the song's composer) the identity route writes it."""
 
@@ -336,6 +382,7 @@ def test_the_shared_predicate_names_lou_rawls(tmp_path: Path) -> None:
         service.close()
 
 
+@pytest.mark.usefixtures("behind_the_warning")
 def test_the_fingerprint_lets_the_full_route_write(tmp_path: Path) -> None:
     path, service, _candidate_id = _seed(tmp_path, "rawls-fp", summary=_FINGERPRINT_CONFIRMED)
 
@@ -353,6 +400,7 @@ def test_the_fingerprint_lets_the_full_route_write(tmp_path: Path) -> None:
         (258.0, 199.0),  # an album version, x1.30
     ],
 )
+@pytest.mark.usefixtures("behind_the_warning")
 def test_edits_and_album_versions_still_write_the_parent_album(
     tmp_path: Path, local: float, expected: float
 ) -> None:
@@ -365,6 +413,7 @@ def test_edits_and_album_versions_still_write_the_parent_album(
     assert item.proposed_album == "Black and Blue"
 
 
+@pytest.mark.usefixtures("behind_the_warning")
 def test_a_saved_automatic_approval_keeps_the_release(tmp_path: Path) -> None:
     """An automatic approval made before 0.7.34 is replayed with the release kept."""
 

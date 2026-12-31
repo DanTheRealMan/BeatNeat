@@ -11,9 +11,9 @@ from __future__ import annotations
 import base64
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from beatneat.application.plex_poster_state import image_size
 from beatneat.automation.desktop_server import DesktopRunUnconfirmed, DesktopServerDisconnected
@@ -28,9 +28,11 @@ from beatneat.ui.album_picture_undo import (
     verified_pictures,
 )
 from beatneat.ui.kodi_library_tool import job_outcome
-from beatneat.ui.media_servers_page import KODI_COVERS, OUTSIDE, KodiTask, device_of
+from beatneat.ui.media_servers_page import KODI_COVERS, OUTSIDE, KodiTask, ServerPlaces, device_of
+from beatneat.ui.path_words import path_end
+from beatneat.ui.server_job_watch import JobEnd
 from beatneat.ui.service_task import Progress
-from beatneat.ui.tool_common import plural
+from beatneat.ui.tool_common import mapping, plural
 from beatneat.ui.tool_left_open import UNREADABLE
 from beatneat.ui.tool_model import (
     ApplyOutcome,
@@ -42,6 +44,9 @@ from beatneat.ui.tool_model import (
     Why,
 )
 from beatneat.ui.write_confirmation import ChangeRow, CoverPicture, WriteConfirmationSpec
+
+if TYPE_CHECKING:
+    from beatneat.ui.tool_run import ToolRunPage
 
 _OPERATIONS: Final = "media_servers.kodi.album_covers"
 _SCAN: Final = f"{_OPERATIONS}.scan"
@@ -120,7 +125,7 @@ class _Cover:
             self.album,
             words.TOOL_KODI_COVER(),
             before,
-            f"{self.target} · {after}",
+            f"{path_end(self.target)} · {after}",
             tooltip=f"{self.path} → {self.target} · {before} → {after}",
         )
 
@@ -177,6 +182,7 @@ class KodiAlbumCoverTool(KodiTask):
             words.KODI_SCAN.text,
             words.KODI_SCAN_TIP.text,
             progress_text=words.KODI_SCAN_PLAN.text,
+            progress_unit="folders",
             writes="change",
         ),
     )
@@ -249,8 +255,9 @@ class KodiAlbumCoverTool(KodiTask):
         selectable = cover.selectable
         return ToolRow(
             f"{index}:{cover.path}",
-            (cover.album, cover.target, action),
+            (cover.album, path_end(cover.target), action),
             "",
+            tooltip=cover.target,
             selectable=selectable,
             # A picture that is there already is replaced on its own: nobody ticks it by default.
             needs_choice=selectable and cover.state == "replace",
@@ -479,7 +486,9 @@ class KodiAlbumCoverTool(KodiTask):
                 count,
                 problems=issues,
                 lines=tuple(
-                    f"{plan.cover.album} · {plan.cover.target} · Saved." for plan in plans[:count]
+                    # The whole path: a line of a result has no hover text.
+                    f"{plan.cover.album} · {plan.cover.target} · Saved."
+                    for plan in plans[:count]
                 ),
                 context=plans[:count],
                 written=tuple(plan.row for plan in plans[:count]),
@@ -578,8 +587,8 @@ class KodiAlbumCoverTool(KodiTask):
                 ChangeRow(
                     plan.cover.album,
                     words.TOOL_KODI_FOLDER(),
+                    None,
                     folder,
-                    words.TOOL_KODI_SCAN(),
                     tooltip=folder,
                 )
                 for plan, folder in zip(plans, folders, strict=True)
@@ -587,6 +596,7 @@ class KodiAlbumCoverTool(KodiTask):
             steps=(words.TOOL_KODI_WAIT(),),
             unchanged=(words.TOOL_KODI_MUSIC(), words.TOOL_KODI_PICTURES()),
             reversibility=words.TOOL_KODI_SCAN_UNDO(),
+            no_undo=True,
             confirm_label=words.TOOL_KODI_SCAN_CONFIRM(),
         )
         return PreviewOutcome(spec, len(plans), summary, context=confirmation)
@@ -596,12 +606,30 @@ class KodiAlbumCoverTool(KodiTask):
     ) -> ApplyOutcome:
         if key != "scan" or not preview.spec or not preview.context:
             raise ValueError(words.SERVERS_CHECK_AGAIN())
+        progress(0, preview.count, words.KODI_SCAN_WAIT(n=preview.count))
         run = service.submit_operation_run(
             _SCAN, {"confirmation_id": preview.context}, transport="desktop"
         )
         if not isinstance(run, Mapping) or not run.get("run_id"):
             return ApplyOutcome(words.KODI_SCAN_NOT_STARTED(), None)
-        return replace(job_outcome(str(run["run_id"]), words.KODI_SCAN_STARTED()), context=None)
+        return job_outcome(str(run["run_id"]), words.KODI_SCAN_STARTED())
+
+    def on_action_applied(self, page: ToolRunPage, result: ApplyOutcome) -> None:
+        ServerPlaces.of(page).scan_requested(result)
+
+    def job_progress(self, progress: Mapping[str, Any]) -> str:
+        total = int(progress.get("total") or len(self._saved))
+        if progress.get("message") == "Kodi is scanning a folder":
+            return words.KODI_SCANNING_FOLDER(at=int(progress.get("done") or 0) + 1, total=total)
+        return words.KODI_SCAN_WAIT(n=total)
+
+    def job_ended(self, page: ToolRunPage, run: Mapping[str, Any]) -> JobEnd:
+        result = mapping(run.get("result"))
+        if run.get("status") == "completed" and result.get("status") == "completed":
+            if result.get("scan_status") == "finished":
+                return JobEnd(words.KODI_SCAN_FINISHED(n=int(result["done_count"])), "ok")
+            return JobEnd(words.KODI_SCAN_UNCONFIRMED(), "neutral")
+        return super().job_ended(page, run)
 
     def needs_undo_review(self, outcome: ApplyOutcome) -> bool:
         return bool(outcome.context and outcome.context[0].group)
@@ -644,7 +672,15 @@ class KodiAlbumCoverTool(KodiTask):
             title=words.TOOL_KODI_UNDO_TITLE(),
             summary=action,
             scope=cover.target,
-            rows=(ChangeRow(cover.album, words.TOOL_KODI_COVER_FILE(), cover.target, action),),
+            rows=(
+                ChangeRow(
+                    cover.album,
+                    words.TOOL_KODI_COVER_FILE(),
+                    path_end(cover.target),
+                    action,
+                    tooltip=f"{cover.target} · {action}",
+                ),
+            ),
             steps=(words.TOOL_KODI_VERIFY_PICTURE(), words.KODI_COVERS_UNDONE()),
             unchanged=(words.TOOL_KODI_MUSIC(), words.TOOL_KODI_CACHE()),
             confirm_label=words.TOOL_KODI_UNDO_COVER(),

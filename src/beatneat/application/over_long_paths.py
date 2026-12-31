@@ -39,11 +39,11 @@ from __future__ import annotations
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final, Literal
 
-from sqlalchemy import text
+from sqlalchemy import select
 
 from beatneat.application.album_name_parts import (
     AlbumYear,
@@ -56,6 +56,8 @@ from beatneat.application.path_readiness import filename_limits
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_filter, scope_expressions
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository
 from beatneat.domain.metadata import normalize_position
 from beatneat.domain.naming import (
@@ -674,8 +676,14 @@ def unwritable_paths(
         roots = RootIndex.of(
             available_mutation_roots(RootRepository(session).list_roots(), settings)
         )
+        record = InventoryRecordModel
+        # 0.9.10: your library's folders. The hidden files in them are read too: telling them is
+        # what this check is for.
+        folders = replace(library_filter(session), include_unavailable=True)
         rows = session.execute(
-            text("SELECT id, path FROM inventory_records WHERE status = 'ok' ORDER BY path")
+            select(record.id, record.path)
+            .where(record.status == "ok", *scope_expressions(folders))
+            .order_by(record.path)
         ).all()
     found: list[UnwritablePath] = []
     for record_id, path in rows:
@@ -743,12 +751,15 @@ def health_paths(session_factory: SessionFactory, settings: UserSettings) -> Hea
     from beatneat.db.data_generations import read_generations
 
     generations = read_generations(session_factory, ("inventory",))
+    with session_factory() as session:
+        folders = library_filter(session)
     key: tuple[object, ...] | None = (
         None
         if generations is None
         else (
             id(session_factory),
             generations,
+            folders,
             settings.filename_max_characters,
             settings.filename_max_utf8_bytes,
             getattr(settings, "path_length_limit", "auto"),

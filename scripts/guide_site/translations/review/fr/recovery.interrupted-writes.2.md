@@ -21,14 +21,14 @@
   Le prochain démarrage ou la commande **Rapprocher l’inventaire** clôt l’écriture interrompue.
   Dans le cas d’un renommage, le nouveau nom doit être libre ou correspondre au fichier que
   l’écriture ultérieure y a déplacé. Si la copie achevée de l’écriture interrompue est encore
-  présente, BeatNeat la déplace dans le sous-dossier `interrupted-stage` du dossier de sauvegarde.
+  présente, BeatNeat la déplace dans le sous-dossier `interrupted-stage` du dossier de récupération.
   Un fichier désigné à la fois par son lecteur réseau mappé (`M:\Music\...`) et par son chemin
   réseau (`\\nas\music\Music\...`) compte pour un seul fichier.
 - **Copies restantes.** BeatNeat ne supprime une copie masquée `.<file name>.rollback` placée
   à côté du fichier que si elle contient exactement les octets d’origine, qui restent dans la
   sauvegarde. Il laisse toute autre copie en place. Une copie masquée inachevée n’est jamais
   supprimée. BeatNeat la déplace dans le sous-dossier `interrupted-stage\<operation id>` du
-  dossier de sauvegarde, avec un fichier `receipt.json` qui en explique la provenance.
+  dossier de récupération, avec un fichier `receipt.json` qui en explique la provenance.
   Retirez ce sous-dossier quand vous n’en avez plus besoin.
 - Sous Linux et macOS, BeatNeat revérifie toute copie restante dans un dossier privé avant de
   la retirer. Si un autre fichier prend l’ancien nom, BeatNeat n’y touche pas. Conservez tout

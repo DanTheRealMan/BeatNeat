@@ -260,6 +260,21 @@ class SimulatedPlex:
                 if key in self.items and self.items[key].plex_path.casefold() in self.indexed
             )
 
+    def list_album_tracks(self, rating_key: str) -> tuple[PlexTrack, ...]:
+        self._request("list_album_tracks")
+        with self._lock:
+            return tuple(
+                self._track(item)
+                for item in self.items.values()
+                if self._album_key(item) == rating_key
+            )
+
+    def list_artist_tracks(self, rating_key: str) -> tuple[PlexTrack, ...]:
+        self._request("list_artist_tracks")
+        with self._lock:
+            songs = (self._track(item) for item in self.items.values())
+            return tuple(song for song in songs if song.artist_rating_key == rating_key)
+
     def update_track_metadata(
         self, _library_key: str, rating_key: str, *, values: dict[str, str]
     ) -> None:

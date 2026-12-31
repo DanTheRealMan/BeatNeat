@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final, Literal
 
+from beatneat import work_wait
+
 PROBE_TIMEOUT_SECONDS: Final = 15.0
 DEFAULT_WAIT_SECONDS: Final = 120
 # Three checks after the first, each waiting longer: 1/7, 2/7 and 4/7 of the wait.
@@ -333,15 +335,16 @@ def wait_for_volumes(
                 break
             delay = delays[attempt - 1]
             slept = 0.0
-            while slept < delay:
-                if is_cancelled is not None and is_cancelled():
-                    result.cancelled = True
-                    result.unreachable = [str(root) for root in pending]
-                    result.waited_seconds = clock() - started
-                    return result
-                step = min(1.0, delay - slept)
-                sleep(step)
-                slept += step
+            with work_wait.waiting(work_wait.DRIVE, retry=delay):
+                while slept < delay:
+                    if is_cancelled is not None and is_cancelled():
+                        result.cancelled = True
+                        result.unreachable = [str(root) for root in pending]
+                        result.waited_seconds = clock() - started
+                        return result
+                    step = min(1.0, delay - slept)
+                    sleep(step)
+                    slept += step
         result.checks += 1
         pending = [root for root in pending if not answers(root)]
         if not pending:

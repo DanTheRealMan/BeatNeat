@@ -317,7 +317,6 @@ _CONTROLLER_JOBS = (
     "identification",
     "library_processing",
     "exact_duplicate",
-    "duplicate_recycle",
     "auto_deduplicate",
     "library_delete",
     "cover_art",

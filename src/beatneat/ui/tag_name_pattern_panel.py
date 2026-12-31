@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from pathlib import Path
+
 from PySide6.QtCore import QEvent, QObject, Signal, Slot
 from PySide6.QtWidgets import (
     QComboBox,
@@ -15,7 +18,14 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.tag_editor import TAG_FIELDS
-from beatneat.domain.tag_names import MAX_NAME_PATTERN, NAME_PATTERN_PRESETS, name_pattern_field
+from beatneat.domain.tag_names import (
+    MAX_NAME_PATTERN,
+    NAME_PATTERN_PRESETS,
+    TagNameNoMatch,
+    TagNamePattern,
+    name_pattern_field,
+)
+from beatneat.ui import messages_pages as msg
 
 
 def tag_field_label(field: str) -> str:
@@ -36,7 +46,11 @@ class TagNamePatternPanel(QWidget):
         self.preset.setObjectName("tagEditorNamePreset")
         self.preset.setAccessibleName("Name pattern preset")
         self.preset.setMinimumHeight(24)
-        for index, (label, _file, _folders) in enumerate(NAME_PATTERN_PRESETS):
+        self.patterns = (
+            *NAME_PATTERN_PRESETS,
+            (msg.LIBRARY_EDIT_PATTERN(), "{tracknumber} {title}", None),
+        )
+        for index, (label, _file, _folders) in enumerate(self.patterns):
             self.preset.addItem(label, index)
         self.preset.addItem("Custom", "custom")
         form.addRow("&Pattern", self.preset)
@@ -86,6 +100,28 @@ class TagNamePatternPanel(QWidget):
     def arguments(self) -> dict[str, str | None]:
         return {"file_pattern": self.file.text(), "folder_pattern": self.folders.text() or None}
 
+    def suggest(self, paths: Sequence[Path]) -> None:
+        """Only suggest a common file pattern. Folder depth needs the service's root check."""
+        if not paths:
+            return
+        best = (-1, -1)
+        choice = 0
+        for index, (_label, file, folders) in enumerate(self.patterns):
+            if folders:
+                continue
+            pattern = TagNamePattern.compile(file)
+            matches = 0
+            for path in paths:
+                try:
+                    pattern.match(path, path.parent)
+                except TagNameNoMatch:
+                    continue
+                matches += 1
+            score = (int(file != "{title}" and matches > 0), matches)
+            if score > best:
+                best, choice = score, index
+        self.preset.setCurrentIndex(choice)
+
     @Slot()
     def _select_preset(self) -> None:
         index = self.preset.currentData()
@@ -95,7 +131,7 @@ class TagNamePatternPanel(QWidget):
         self.fields.setVisible(custom)
         self.insert_button.setVisible(custom)
         if isinstance(index, int):
-            _label, file, folders = NAME_PATTERN_PRESETS[index]
+            _label, file, folders = self.patterns[index]
             self.file.setText(file)
             self.folders.setText(folders or "")
         self.changed.emit()

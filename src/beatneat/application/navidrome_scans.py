@@ -57,6 +57,7 @@ class _Stopped(Exception):
 class _Waiting(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
+        self.accepted = False
 
 
 def _instant(value: str | None) -> tuple[datetime, str] | None:
@@ -79,6 +80,7 @@ class _Attempt:
     connection: NavidromeConnection
     owner: object
     cancelled: Callable[[], bool]
+    report: Callable[[str], None] | None = None
 
 
 def _restored(
@@ -253,6 +255,7 @@ class NavidromeScanWorker:
         *,
         force: bool = False,
         wait: bool = False,
+        report: Callable[[str], None] | None = None,
         cancelled: Callable[[], bool] = lambda: False,
     ) -> dict[str, object]:
         """``wait`` (a person asked) lets an attempt already going on end first."""
@@ -271,7 +274,7 @@ class NavidromeScanWorker:
                 raise _Stopped
             if not connection.url:
                 return _waiting("connection")
-            attempt = _Attempt(connection, owner, cancelled)
+            attempt = _Attempt(connection, owner, cancelled, report)
             return self._scan(attempt, force)
         except (_Stopped, WriterLeaseUnavailableError):
             return dict(_STOPPED)
@@ -306,6 +309,7 @@ class NavidromeScanWorker:
         if not force and observed.covered == observed.positions:
             return {"status": "current"}
         refusal = None
+        accepted = False
         try:
             if not connection.username or not connection.mappings:
                 raise _Waiting("connection")
@@ -319,6 +323,7 @@ class NavidromeScanWorker:
             reason = "unreachable" if error.reason in {"slow", "unreachable"} else "connection"
         except _Waiting as problem:
             reason = problem.reason
+            accepted = problem.accepted
         self._check(attempt)
         delay = 3600 if reason == "scan_error" else _BACKOFF[min(self._failures, len(_BACKOFF) - 1)]
         if not save_scan_result(
@@ -331,6 +336,14 @@ class NavidromeScanWorker:
             raise _Stopped
         self._failures += 1
         result = _waiting(reason, delay)
+        if accepted:
+            result.update(
+                accepted=True,
+                message=(
+                    "Navidrome accepted the request. BeatNeat stopped waiting after 60 seconds. "
+                    "The scan has not been confirmed."
+                ),
+            )
         if refusal is not None:
             result["message"] = refusal
         return result
@@ -411,18 +424,30 @@ class NavidromeScanWorker:
         restored: tuple[NavidromeScanTarget, ...] = (),
     ) -> NavidromeScanResult:
         self._check(attempt)
+        accepted = False
         try:
             client.request_scan(
                 restored=restored,
                 deadline=self._monotonic() + _SILENCE_SECONDS,
                 is_cancelled=attempt.cancelled,
             )
+            accepted = True
         except MediaServerRequestError as error:
             # A lost reply is ambiguous. Never start twice. A later status
             # may still prove a suitable scan, even one started by someone else.
             if error.reason not in {"unreachable", "slow"}:
                 raise
-        proof = self._poll(client, attempt, previous=idle)
+        started = self._monotonic()
+        try:
+            proof = self._poll(client, attempt, previous=idle)
+        except _Waiting as problem:
+            problem.accepted = (
+                accepted
+                and attempt.report is not None
+                and problem.reason == "unconfirmed"
+                and self._monotonic() - started >= 60
+            )
+            raise
         allowed = {"full-selective", "full"} if restored else {"quick", "full"}
         if proof.scan_type not in allowed:
             raise _Waiting("unconfirmed")
@@ -437,18 +462,23 @@ class NavidromeScanWorker:
         retry_error: bool = False,
     ) -> NavidromeScanResult:
         interval = 0.25
-        deadline = self._monotonic() + _SILENCE_SECONDS
+        # Only Scan now has a short wait. Never expire a move guard or infer proof.
+        manual = attempt.report is not None
+        deadline = self._monotonic() + (60.0 if manual else _SILENCE_SECONDS)
         saw_work = False
         prior_stamp = _instant(previous.last_scan) if previous is not None else None
         while self._monotonic() < deadline:
             self._check(attempt)
             status = client.read_status(deadline=deadline, is_cancelled=attempt.cancelled)
             self._check(attempt)
+            if attempt.report is not None:
+                attempt.report(status.state if previous is not None else "before")
             if status.state == "running":
                 # Slow disks can keep responding for hours. Only silence or
                 # a status that never changes should time out.
                 saw_work = True
-                deadline = self._monotonic() + _SILENCE_SECONDS
+                if not manual:
+                    deadline = self._monotonic() + _SILENCE_SECONDS
             elif status.state in {"idle", "failed"}:
                 stamp = _instant(status.last_scan)
                 changed = (

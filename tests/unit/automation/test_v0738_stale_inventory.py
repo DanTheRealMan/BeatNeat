@@ -165,9 +165,12 @@ def test_a_changed_file_whose_transaction_needs_recovery_is_held_not_rescanned(
     assert inventory_row_is_stale(_record(session_factory, source))
 
 
+@pytest.mark.parametrize("answered", [True, False], ids=["looked up", "no answer yet"])
 def test_full_auto_rescans_a_changed_file_instead_of_refusing_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answered: bool
 ) -> None:
+    """The run looks the song up again itself (its proposal waits as a question until then)."""
+
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-v0738-stale")
     service = AutomationService.open(seeded.app_paths)
     try:
@@ -179,16 +182,22 @@ def test_full_auto_rescans_a_changed_file_instead_of_refusing_it(
         assert review["items"][0]["recommended_action"] == "rescan_source"
         events: list[dict[str, Any]] = []
 
-        result = _run_full_auto(service, seeded, monkeypatch, events)
+        asked: list[Path] = []
+        result = _run_full_auto(service, seeded, monkeypatch, events, asked, approved=answered)
 
         item = result["items"][0]
+        assert asked == [seeded.source_path]
         assert result["stale_inventory_rescanned_count"] == 1
         assert result["stale_inventory_held_for_recovery_count"] == 0
         assert result["source_recovery_preflight_count"] == 0
         assert item.get("outcome") != "source_recovery_required"
         # The approval was given for the old bytes; the rescan withdrew it, so nothing is written
         # until research proposes values for the current file (process_library is stubbed here).
-        assert "Approve this exact Review proposal" in str(item.get("error"))
+        if answered:
+            assert "Approve this exact Review proposal" in str(item.get("error"))
+        else:
+            assert item["outcome"] == "manual_release_review" and item["requires_attention"]
+            assert "Check the recording" in item["reason"]
         assert seeded.source_path.read_bytes() == retagged
         assert _NOT_SAFELY_READABLE not in json.dumps(item)
         rescanned = next(event for event in events if event["event"] == "stale_inventory_rescanned")
@@ -244,6 +253,9 @@ def _run_full_auto(
     seeded: UatSeedResult,
     monkeypatch: pytest.MonkeyPatch,
     events: list[dict[str, Any]],
+    asked: list[Path] | None = None,
+    *,
+    approved: bool = True,
 ) -> dict[str, Any]:
     service.update_settings(
         {
@@ -270,13 +282,20 @@ def _run_full_auto(
     )
     review_item = service._review_queue_item(seeded.source_path)
     assert review_item is not None
-    approved = replace(
+    choice = replace(
         review_item,
         review_state="approved",
         reason="High-confidence provider evidence agrees with the explicit filename.",
     )
-    monkeypatch.setattr(service, "process_library", lambda _paths, **_kwargs: {"requested": 1})
-    monkeypatch.setattr(service, "_full_auto_review_selection", lambda _path: (approved, False))
+
+    def look_up(paths: Any, **_options: Any) -> dict[str, int]:
+        if asked is not None:
+            asked.extend(paths)
+        return {"requested": 1}
+
+    monkeypatch.setattr(service, "process_library", look_up)
+    if approved:
+        monkeypatch.setattr(service, "_full_auto_review_selection", lambda _path: (choice, False))
     monkeypatch.setattr(service, "_automatic_plex_after_apply", lambda *_args, **_kwargs: None)
     preview = service.preview_full_auto([seeded.source_path])
     return service.execute_full_auto(

@@ -133,4 +133,4 @@ def test_cli_generic_call_refuses_an_unconfigured_merge(
     assert "Enable Plex integration" in capsys.readouterr().err
     assert main(["automation", "call", "plex.artists.journal", "--input", "{}"]) == 0
     journal = json.loads(capsys.readouterr().out)
-    assert "not undone by the tool" in journal["undo"]["merge_note"]
+    assert "The tool can't undo a merge" in journal["undo"]["merge_note"]

@@ -325,3 +325,25 @@ def test_album_image_copy_refuses_existing_role_in_other_extension(
     assert item.status == "companions_blocked"
     assert not result.album_copies
     assert existing_image.read_bytes() == b"existing album image"
+
+
+def test_permission_denied_names_the_song_before_any_write(source, monkeypatch, tmp_path):
+    import beatneat.application.format_conversion_preview as planning
+
+    def denied(folder):
+        raise PermissionError("[WinError 5] .convert-secret")
+
+    monkeypatch.setattr(planning, "require_conversion_access", denied, raising=False)
+    preview = preview_format_conversion(
+        (source,),
+        ConversionOptions(ConversionTarget.FLAC),
+        ConversionPlacement(ConversionLocation.BESIDE),
+        intake_folders=(),
+        probe=_audio,
+        assess_recovery=lambda _root, count, size: _capacity(True, count, size),
+    )
+    (item,) = preview.items
+    assert item.source == source.path and item.status != "ready"
+    assert "may not write" in item.reason and "Album" in item.reason
+    assert "WinError" not in item.reason and ".convert-" not in item.reason
+    assert list(source.path.parent.iterdir()) == [source.path]

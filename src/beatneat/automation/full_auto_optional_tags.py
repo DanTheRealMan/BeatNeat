@@ -58,15 +58,8 @@ def full_auto_tag_notes(
             Path(settings.backup_directory or ""),
             retained=settings.backup_strategy == "full_file",
         )
-        if "song_artists_note" in notes and settings.backup_strategy == "database_history":
-            notes["backup_note"] = (
-                "With your backup setting, additions alone cannot be undone. "
-                "If Full Auto replaces or removes a list of artists, it keeps the original "
-                "file for Undo."
-                + (
-                    f" It also keeps it when the tag changes to {ID3V24_NAME}."
-                    if "tag_version_note" in notes
-                    else ""
-                )
-            )
+        if settings.backup_strategy == "database_history":
+            from beatneat.ui.messages_review import RUN_HISTORY_UNDO
+
+            notes["backup_note"] = RUN_HISTORY_UNDO.text
     return notes

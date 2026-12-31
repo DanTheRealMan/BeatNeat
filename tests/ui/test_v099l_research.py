@@ -24,7 +24,6 @@ from beatneat.automation.desktop_server import DesktopServer
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
 from beatneat.db.repositories import InventoryRepository
 from beatneat.ui import (
-    identification_controller,
     research_page,
     research_results,
     thread_lifetime,
@@ -36,7 +35,6 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.research_page import (
     CHOSEN,
     FOLDER,
-    MAX_TRACKS,
     NEED,
     NEW,
     SELECTED,
@@ -232,6 +230,16 @@ def test_a_run_shows_how_far_it_is_and_can_pause_continue_and_cancel(qtbot: Any)
     with answer_with(cancel=False):
         line.cancel_button.click()
     assert run.running
+
+
+def test_previous_proposals_do_not_make_a_failed_fingerprint_retry_researched(qtbot: Any) -> None:
+    page = Run(qtbot).page
+    page.set_scope(CHOSEN, _scope(5))
+    page.set_report(_REPORT)
+    page.set_finished(1, 2.0)
+    page.set_report(_REPORT)
+    assert page.card.note_label.text().startswith("Went through 1 track")
+    assert page.card.title_label.text() == "2 proposals wait in Review"
 
 
 def test_the_result_says_what_waits_and_lists_what_needs_the_person(qtbot: Any) -> None:
@@ -458,23 +466,18 @@ def test_a_button_leaves_out_what_the_list_tried_already(qtbot: Any) -> None:
     asked: list[Any] = []
     page.deep_research_requested.connect(asked.append)
     page.fingerprint_requested.connect(asked.append)
-    assert page.deep_button.text() == "Deep research on 256 tracks"
+    assert page.deep_button.text() == "Deep research on 300 tracks"
     page.deep_button.click()
     page.deep_tried.update(asked[0])
     page.set_report(ResearchReport(page.report.tracks))
-    assert page.deep_button.text() == "Deep research on 44 tracks"
-    page.deep_button.click()
-    assert asked == [paths[:256], paths[256:]]
-
-    page.deep_tried.update(asked[1])
-    page.set_report(ResearchReport(page.report.tracks))
+    assert asked == [paths]
     assert page.deep_button.isVisible() and not page.deep_button.isEnabled()
     assert "select them" in page.deep_button.toolTip()
     # Tracks selected by hand are tried again.
     page.results_table.selectRow(7)
     assert page.deep_button.isEnabled()
     page.deep_button.click()
-    assert asked[2] == (paths[7],)
+    assert asked[1] == (paths[7],)
 
     # The same for the tracks without a fingerprint, in the list and above it.
     scope = _scope(0, without=3)
@@ -485,7 +488,7 @@ def test_a_button_leaves_out_what_the_list_tried_already(qtbot: Any) -> None:
     )
     page.fingerprint_button.click()
     page.research_button.click()
-    assert asked[3:] == [scope.without[1:], scope.without[1:]]
+    assert asked[2:] == [scope.without[1:], scope.without[1:]]
     page.print_tried.update(scope.without)
     page.set_scope(FOLDER, scope, folder=_HERE)
     assert page.research_button.text() == "Fingerprint and research 3 tracks"
@@ -676,7 +679,8 @@ def test_deep_research_goes_on_with_what_a_run_could_not_place(
     _finish(window, lost)
     qtbot.wait(50)
     assert len(held) == 2  # it never starts itself again
-    assert page.card.title_label.text() == "1 proposal waits in Review"
+    assert page.card.title_label.text() == "No proposal for these tracks"
+    assert page.earlier_card.title_label.text() == "1 proposal waits in Review"
 
 
 def test_a_paused_run_does_not_go_on_with_deep_research(
@@ -753,6 +757,33 @@ def test_results_open_in_review_and_the_library(
     assert [index.row() for index in window.review_page.review_table.selectedIndexes()][:1] == [0]
 
 
+def test_open_restored_approvals_reveals_only_those_tracks(
+    qtbot: Any, factory: SessionFactory, tmp_path: Path
+) -> None:
+    from beatneat.db.review_repository import IdentificationReviewRepository
+    from beatneat.ui.tool_model import review_place
+
+    paths = [_track(factory, tmp_path / f"{n}.mp3") for n in range(3)]
+    for path in paths:
+        _propose(factory, path, _proposal(1, 0.98))
+    with factory.begin() as session:
+        review = IdentificationReviewRepository(session)
+        for item in review.list_queue(limit=10, offset=0):
+            review.approve_candidate(Path(item.path), item.top_candidate_id)
+    window = _window(qtbot, factory)
+    window.navigation.setCurrentRow(Workspace.REVIEW)
+    window.review_workspace.set_evidence_visible(True)
+    window.review_page.review_search_box.setText("hidden")
+    window.navigation.setCurrentRow(Workspace.TOOLS)
+    wanted = tuple(map(str, paths[1:]))
+    window.tools_wiring.open_place(review_place("approved", paths=wanted))
+    qtbot.waitUntil(lambda: window.review_page.review_model.rowCount() == 2)
+    queue = window.review_queue_controller
+    assert {queue.review_item_at_row(i).path for i in range(2)} == set(wanted)
+    assert not window.review_workspace.evidence_visible
+    assert not window.review_workspace.queue_panel.isHidden()
+
+
 @pytest.mark.parametrize("in_background", [False, True])
 def test_proposals_newer_than_review_s_rows_are_opened(
     qtbot: Any, factory: SessionFactory, tmp_path: Path, in_background: bool
@@ -785,10 +816,16 @@ def test_proposals_newer_than_review_s_rows_are_opened(
         qtbot.waitUntil(lambda: page.card.isVisibleTo(page), timeout=20_000)
         assert page.card.open_button.text() == "Open 2 in Review"
 
+        window.review_workspace.set_evidence_visible(True)
         page.card.open_button.click()
 
         qtbot.waitUntil(lambda: names() == ["0.mp3", "1.mp3"], timeout=20_000)
-        assert model.rowCount() == 3
+        assert not window.review_workspace.evidence_visible
+        assert not window.review_workspace.queue_panel.isHidden()
+        assert model.rowCount() == 2
+        assert window._review_state_filter == "decide"
+        window.review_page.review_filter_chip_row.chips["research"].click()
+        qtbot.waitUntil(lambda: model.rowCount() == 3)
         said = window.review_page.review_action_status.text()
         assert "None of" not in said and "Reading" not in said
 
@@ -800,6 +837,13 @@ def test_proposals_newer_than_review_s_rows_are_opened(
         qtbot.waitUntil(lambda: names() == ["late.mp3"], timeout=20_000)
         said = window.review_page.review_action_status.text()
         assert said == "1 selected track has no proposal in Review."
+
+        # A proposal newer than the queue can be the last song of a large selection.
+        last = _track(factory, tmp_path / "last.mp3")
+        _propose(factory, last, _proposal(1, 0.9))
+        paths = tuple(tmp_path / f"absent-{i}.mp3" for i in range(2000))
+        window.library_page.show_paths_in_review((*paths, last))
+        qtbot.waitUntil(lambda: names() == ["last.mp3"], timeout=5000)
     finally:
         window._defer_startup_work = False
 
@@ -836,9 +880,8 @@ def test_the_background_server_s_run_is_followed_like_an_own_one(
     monkeypatch.setattr(window.track_menu_controller, "run_selected_on_server", take)
     window.tools_wiring.show_research_page()
     page = window.research_workspace
-    page.set_scope(CHOSEN, _scope(300), limit=MAX_TRACKS)
-    assert page.research_button.text() == "Research 256 tracks"
-    assert "256" in page.summary.note_label.text()
+    page.set_scope(CHOSEN, _scope(300), limit=None)
+    assert page.research_button.text() == "Research 300 tracks"
     controller._read_research_scope()
     controller.start_research_workspace()
 
@@ -984,18 +1027,15 @@ def test_deep_research_goes_on_with_the_tracks_it_has_not_tried(
     held: list[Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(research_page, "MAX_TRACKS", 2)
-    monkeypatch.setattr(identification_controller, "MAX_TRACKS", 2)
     lost = {"identification_state": "unresolved"}
     paths = tuple(_track(factory, tmp_path / f"{index}.mp3", **lost) for index in range(5))
     window = _window(qtbot, factory)
     window.identification_controller._open_with(paths)
     window.tools_wiring.show_research_page()
     page = window.research_workspace
-    for expected in (paths[:2], paths[2:4], paths[4:]):
-        page.deep_button.click()
-        assert held[-1]._paths == expected
-        _finish(window, *expected)
+    page.deep_button.click()
+    assert held[-1]._paths == paths
+    _finish(window, *paths)
     assert not page.deep_button.isEnabled()
     # Plain research on them again may find what deep research needs.
     page.research_button.click()
@@ -1077,3 +1117,73 @@ def test_no_server_call_is_made_by_the_page_itself() -> None:
 
     assert not any(value is DesktopServer for value in vars(module).values())
     assert InventoryRepository.__name__ not in vars(module)
+
+
+def test_before_research_you_can_fingerprint_only_the_bare_tracks(qtbot: Any) -> None:
+    page = Run(qtbot).page
+    scope = _scope(11, without=2)
+    page.set_scope(NEW, scope)
+    seen: list[Any] = []
+    page.fingerprint_requested.connect(seen.append)
+    button = page.scope_fingerprint
+    assert button.isVisible() and "2 tracks" in button.text()
+    button.click()
+    assert seen == [scope.without]
+
+
+def test_cancel_question_holds_the_next_lookup(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from beatneat.ui.background_workers import ScanCancellationToken
+
+    run = Run(qtbot)
+    run.start(2, 8)
+    token = run.job.cancellation = ScanCancellationToken()
+    held = []
+
+    def decline(*args: Any, **kwargs: Any) -> bool:
+        held.append(token.is_pause_requested())
+        return False
+
+    monkeypatch.setattr("beatneat.ui.job_choices.confirm_cancel", decline)
+    run.page.run_line.cancel_button.click()
+    assert held == [True]
+    assert not token.is_pause_requested()
+
+
+def test_earlier_proposals_stay_separate_from_a_retry(qtbot: Any) -> None:
+    page = Run(qtbot).page
+    page.set_report(_REPORT)
+    page.begin_run((_REPORT.tracks[0].path,))
+    page.set_finished(1, 2.0)
+    page.set_report(_REPORT)
+    assert page.earlier_heading.isVisible()
+    assert page.earlier_heading.text() == "From earlier runs"
+    assert page.card.open_button.text() == "Open 1 in Review"
+    assert page.earlier_card.open_button.text() == "Open 1 in Review"
+
+
+def test_counting_shows_progress_and_can_be_cancelled(qtbot: Any) -> None:
+    page = Run(qtbot).page
+    page.set_scope(NEW, None)
+    page.count_progress(1200)
+    assert "1,200" in page.summary.headline_label.text()
+    assert page.cancel_count.isVisible()
+    with qtbot.waitSignal(page.count_cancelled):
+        page.cancel_count.click()
+
+
+def test_research_end_names_only_the_outcomes_that_happened() -> None:
+    from beatneat.ui.identification_controller import research_outcome
+
+    assert research_outcome(52, 0, 55, 0, 0) == "52 proposals, 55 not found"
+    assert research_outcome(1, 2, 0, 1, 3) == "1 proposal, 2 already right, 1 left out, 3 failed"
+
+
+def test_new_run_keeps_an_unrelated_earlier_review_link(qtbot: Any) -> None:
+    page = Run(qtbot).page
+    page.set_report(_REPORT)
+    later = Path("Another song.mp3")
+    page.begin_run((later,), subset=False)
+    page.set_report(ResearchReport([ResearchTrack(later, ResearchState.READY)]))
+    assert page.card.open_button.text() == "Open 1 in Review"
+    assert page.earlier_heading.isVisible()
+    assert page.earlier_card.open_button.text() == "Open 2 in Review"

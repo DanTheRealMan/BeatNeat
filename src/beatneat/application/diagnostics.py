@@ -230,6 +230,8 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0198_research_summary_kind",
         "0199_cover_facts_matroska_reread",
         "0201_conversion_settled_later",
+        "0202_file_comparison_decisions",
+        "0203_proven_flac_decodes",
     }
 )
 

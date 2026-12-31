@@ -30,10 +30,12 @@ from beatneat.application.plex_playlist_repeats import (
     ordered_occurrences,
     repeat_groups,
 )
+from beatneat.automation.playlist_settlements import PlaylistSettlements
 from beatneat.automation.plex_playlist_operations import playlist_writer
 from beatneat.db.plex_playlist_repeats import PlaylistRepeatRepository, RepeatAction
 from beatneat.db.plex_repair_journal import JournalEntry, NewJournalEvent, validate_hex_id
 from beatneat.db.writer_lease import WriterLease, WriterLeaseUnavailableError
+from beatneat.ui.messages_tools_plex import PLAYLIST_ADD_UNCONFIRMED
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -230,7 +232,11 @@ class PlexPlaylistRepeats:
                 )
             if server is not None:
                 proof = self._repository().verified_receipt(server.scope, server.fingerprint)
-                if proof is not None:
+                if proof is not None and playlist_key in PlaylistSettlements(self.service).blocked(
+                    server.machine, client.server_url
+                ):
+                    reason = PLAYLIST_ADD_UNCONFIRMED.text
+                elif proof is not None:
                     reason = None
                     plan_id = plan_digest(
                         (
@@ -260,6 +266,19 @@ class PlexPlaylistRepeats:
             "reason": reason,
             "plan_id": plan_id,
             "verification_id": proof,
+            "review_id": plan_digest(
+                (
+                    server.scope,
+                    server.fingerprint,
+                    playlist_key,
+                    playlist.title,
+                    keep,
+                    before,
+                    removal_ids,
+                )
+            )
+            if server
+            else None,
         }
         return _Removal(client, server, playlist, before, removal_ids, report, plan_id)
 
@@ -527,7 +546,17 @@ class PlexPlaylistRepeats:
                 "Test one exact scratch playlist command.",
                 {**asdict(pending), "scratch_key": scratch_key},
             )
-            current = self._run_step(client, server, scratch_key, pending, lease)
+
+            def received(entry_id: int) -> None:
+                self._record(
+                    nonce,
+                    server,
+                    "VERIFY_STEP",
+                    "Test one exact scratch playlist command.",
+                    {"scratch_key": scratch_key, "added_id": entry_id, "rating_key": key},
+                )
+
+            current = self._run_step(client, server, scratch_key, pending, lease, received)
             pending = None
 
         restored = False
@@ -547,6 +576,8 @@ class PlexPlaylistRepeats:
         deleted = False
         try:
             observed = _require_same_playlist(client, scratch_key, plan.title)
+            if pending and pending.kind == "append":
+                raise PlexIntegrationError(PLAYLIST_ADD_UNCONFIRMED.text)
             if observed != current and (pending is None or not pending.matches_after(observed)):
                 raise PlexIntegrationError("The scratch playlist changed unexpectedly.")
             if _server(client) != server:
@@ -618,6 +649,17 @@ class PlexPlaylistRepeats:
             key, title = entry.started.get("playlist_key"), entry.started.get("title")
             if not isinstance(key, str) or not isinstance(title, str):
                 raise ValueError("The receipt is missing its exact playlist identity.")
+            if entry.outcome.get("manual") or (
+                entry.state == "UNDO_STEP"
+                and (
+                    not entry.started.get("entry_receipts")
+                    or (
+                        entry.outcome.get("kind") == "append"
+                        and not exact_entry_id(entry.outcome.get("added_id"))
+                    )
+                )
+            ):
+                raise ValueError(PLAYLIST_ADD_UNCONFIRMED.text)
             original = _saved_order(entry.started.get("before"))
             current = _require_same_playlist(client, key, title)
             if entry.state in {"UNDO_STARTED", "UNDO_STEP"}:
@@ -707,19 +749,28 @@ class PlexPlaylistRepeats:
         base_ids = {entry_id for entry_id, _ in base}
 
         def run(step: RepeatStep, origin: int) -> PlaylistOrder:
-            self._record(
-                entry.entry_id,
-                server,
-                "UNDO_STEP",
-                "Restore the exact occurrence position.",
-                {
-                    **asdict(step),
-                    "base": base,
-                    "origin_id": origin,
-                    "aliases": list(aliases.items()),
-                },
-            )
-            return self._run_step(client, server, key, step, lease)
+            details = {
+                **asdict(step),
+                "base": base,
+                "origin_id": origin,
+                "aliases": list(aliases.items()),
+            }
+
+            def save() -> None:
+                self._record(
+                    entry.entry_id,
+                    server,
+                    "UNDO_STEP",
+                    "Restore the exact occurrence position.",
+                    details,
+                )
+
+            def received(entry_id: int) -> None:
+                details["added_id"] = entry_id
+                save()
+
+            save()
+            return self._run_step(client, server, key, step, lease, received)
 
         expected = tuple(
             (aliases.get(origin, origin), rating)
@@ -742,7 +793,14 @@ class PlexPlaylistRepeats:
                 valid = False
             if not valid:
                 raise ValueError("The saved Undo step does not match the original playlist order.")
-            if current == pending.before:
+            if pending.kind == "append":
+                added_id = entry.outcome.get("added_id")
+                if not exact_entry_id(added_id) or current != (
+                    *pending.before,
+                    (added_id, pending.rating_key),
+                ):
+                    raise ValueError(PLAYLIST_ADD_UNCONFIRMED.text)
+            elif current == pending.before:
                 current = self._run_step(client, server, key, pending, lease)
             elif not pending.matches_after(current):
                 raise ValueError("The playlist changed after the last journaled Undo step.")
@@ -786,12 +844,18 @@ class PlexPlaylistRepeats:
             raise WriterLeaseUnavailableError("The BeatNeat writer lease was lost.")
 
     def _run_step(
-        self, client: PlexClient, server: _Server, key: str, step: RepeatStep, lease: WriterLease
+        self,
+        client: PlexClient,
+        server: _Server,
+        key: str,
+        step: RepeatStep,
+        lease: WriterLease,
+        record: Callable[[int], None] | None = None,
     ) -> PlaylistOrder:
         self._check_lease(lease)
         if _server(client) != server:
             raise ValueError("The connected Plex server changed since this action was confirmed.")
-        return step.run(client, key, server.machine)
+        return step.run(client, key, server.machine, record)
 
     def _begin(
         self,
@@ -808,7 +872,7 @@ class PlexPlaylistRepeats:
             nonce,
             server.scope,
             "Begin the confirmed Plex repeat action.",
-            {**details, "kind": kind, "fingerprint": server.fingerprint},
+            {**details, "kind": kind, "fingerprint": server.fingerprint, "entry_receipts": True},
         )
         try:
             self._repository().begin_confirmed(kind, playlist_key, confirmation_id, start)

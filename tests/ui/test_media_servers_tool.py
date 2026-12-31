@@ -10,7 +10,7 @@ from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.tool_steps import PAGE_DONE, PAGE_REVIEW
 
 
-def test_a_refresh_is_sent_only_after_a_check_and_asks_no_question(qtbot: QtBot) -> None:
+def test_a_refresh_is_sent_only_after_a_check_and_confirmation(qtbot: QtBot) -> None:
     receipt = "1" * 32
     calls: list[str] = []
     sent: list[list[str]] = []
@@ -60,10 +60,11 @@ def test_a_refresh_is_sent_only_after_a_check_and_asks_no_question(qtbot: QtBot)
             sent.append(arguments["operation_ids"])
             return {"servers": {"emby": {"status": "accepted"}}, "receipt_count": 1}
 
-    def unexpected_confirmation(_page: Any, _spec: Any) -> bool:
-        raise AssertionError("A server refresh should not use a file-write confirmation.")
+    def confirmation(_page: Any, spec: Any) -> bool:
+        assert spec.no_undo and "Emby" in spec.scope
+        return True
 
-    page = ToolRunPage(Service, confirm=unexpected_confirmation)
+    page = ToolRunPage(Service, confirm=confirmation)
     qtbot.addWidget(page)
     page.open_tool(MediaServersTool(), last_audit=None)
     page.apply()

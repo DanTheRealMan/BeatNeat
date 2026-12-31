@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from logging.config import fileConfig
 from typing import Any
 
 from alembic import context
 from alembic.script.revision import RevisionError
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, event, pool
 from sqlalchemy.engine import Connection
 
 from beatneat.db import sqlite_library
@@ -59,7 +61,14 @@ def run_migrations_online() -> None:
 
 
 def _run_online_migrations(connection: Connection) -> None:
-    """Run migrations with SQLite FK rebuild safety on the exact DBAPI connection."""
+    """Run migrations with SQLite FK rebuild safety on the exact DBAPI connection.
+
+    Python's SQLite module opens a transaction before a data change only, so it committed each
+    CREATE at once and the revision at the end of the step. A program that was stopped in between
+    met its own table at every later start (0.9.10). Each revision is therefore one real
+    transaction, its schema, rows and stamp together. A new library is one as a whole, and so is
+    a run inside a transaction of the caller, which Alembic doesn't divide.
+    """
     sqlite = connection.dialect.name == "sqlite"
     if not sqlite:
         context.configure(connection=connection, target_metadata=target_metadata)
@@ -89,21 +98,28 @@ def _run_online_migrations(connection: Connection) -> None:
     finally:
         cursor.close()
 
+    by_revision = not fresh and not connection.in_transaction()
     try:
-        if fresh:
-            # SQLite's legacy transaction mode runs early DDL outside a transaction. Begin
-            # explicitly before Alembic configures per-revision transactions, so a crash
-            # leaves either an empty library or its complete schema and guide together.
+        if not by_revision:
+            # A crash leaves either an empty library or its complete schema and guide together.
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-            if connection.exec_driver_sql(tables).first() is not None:
+            if fresh and connection.exec_driver_sql(tables).first() is not None:
                 raise RuntimeError("The library changed while it was opening. Try again.")
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
             on_version_apply=config.attributes.get("startup_version_applied"),
         )
-        with context.begin_transaction():
+        writes = not context.get_context().opts.get("dont_mutate")
+        with (
+            _real_transactions(connection) if by_revision and writes else nullcontext(),
+            context.begin_transaction(),
+        ):
             _refuse_downgrade_first(connection)
+            take_away_leftovers = config.attributes.get("take_away_leftovers")
+            if take_away_leftovers is not None:
+                # In the transaction of the revision that makes them again (db/engine.py).
+                take_away_leftovers(connection)
             context.run_migrations()
             if (
                 fresh
@@ -119,7 +135,9 @@ def _run_online_migrations(connection: Connection) -> None:
                     "VALUES (?, 'waiting', CURRENT_TIMESTAMP)",
                     (FIRST_START_KEY,),
                 )
-        if not fresh:
+        if by_revision:
+            connection.commit()
+        elif not fresh:
             dbapi_connection.commit()
         # 0.7.69: the application upgrade (db/engine.py) runs this whole-database check once
         # itself after the migrations; a direct Alembic run (tests, the alembic CLI) still does.
@@ -134,12 +152,11 @@ def _run_online_migrations(connection: Connection) -> None:
         if fresh:
             dbapi_connection.commit()
     except BaseException:
-        if fresh:
-            dbapi_connection.rollback()
+        if by_revision:
+            connection.rollback()
+        dbapi_connection.rollback()
         raise
     finally:
-        if not fresh:
-            dbapi_connection.commit()
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute(
@@ -153,12 +170,31 @@ def _run_online_migrations(connection: Connection) -> None:
             cursor.close()
 
 
+@contextmanager
+def _real_transactions(connection: Connection) -> Iterator[None]:
+    """Begin every transaction of ``connection`` for real, with SQLite's write lock at once.
+
+    Alembic begins one for each revision (the first already when it reads the stored one) and
+    commits it after the stamp. IMMEDIATE waits for another writer before the first change,
+    never in the middle of a revision.
+    """
+
+    def begin(connection: Connection) -> None:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+    event.listen(connection, "begin", begin)
+    try:
+        yield
+    finally:
+        event.remove(connection, "begin", begin)
+
+
 def _refuse_downgrade_first(connection: Connection) -> None:
     """0.8.62 (T0998): check every refusal of a downgrade before its first step runs.
 
-    SQLite runs a migration's DDL outside any transaction, so a refusal at a later step (0136's
-    kept browser Apply consents) left the database at an intermediate revision, the steps
-    before it (0140 and 0137) already undone. A migration whose module defines
+    Each step commits on its own, so a refusal at a later step (0136's kept browser Apply
+    consents) left the database at an intermediate revision, the steps before it (0140 and
+    0137) already undone. A migration whose module defines
     ``refuse_downgrade(bind)`` is checked here for every step the downgrade will take, newest
     first; an upgrade takes no downgrade step and checks nothing."""
 

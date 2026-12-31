@@ -566,16 +566,13 @@ _STYLESHEET: Final = Template(
     QFrame#reviewDecisionBar[phaseActive="true"] {
         border: 1px solid $write_text;
     }
-    QLabel#reviewFilenameValue {
-        color: $text;
-        font-family: $family_display;
-        font-size: $font_heading;
-        font-weight: 600;
-    }
     QLabel#reviewPathValue {
         color: $muted;
         font-family: $family_mono;
         font-size: $font_mono;
+    }
+    QWidget#reviewCoverSide {
+        background: transparent;
     }
     QWidget#currentCoverArtPanel {
         background: $raised;
@@ -1101,6 +1098,36 @@ _STYLESHEET: Final = Template(
         background: $accent_bg;
         border-color: $accent_bg;
     }
+    /* One design for every row of filters (Activity, Albums, a Library drill-down). 0.9.10: it had
+       gone with Review's old chips, and the chosen filter looked like the others. */
+    QPushButton[filterChip="true"], QToolButton[filterChip="true"] {
+        color: $text2;
+        background: $raised;
+        border: 1px solid $line_strong;
+        border-radius: $badge_radius;
+        padding: 3px 12px;
+        min-height: 20px;
+        font-family: $family_text;
+        font-size: $font_label;
+        font-weight: 600;
+    }
+    QPushButton[filterChip="true"]:hover, QToolButton[filterChip="true"]:hover {
+        color: $text;
+        background: $raised2;
+    }
+    QPushButton[filterChip="true"]:checked, QToolButton[filterChip="true"]:checked {
+        color: $accent;
+        background: $accent_bg;
+        border-color: $accent;
+    }
+    QPushButton[filterChip="true"]:focus, QToolButton[filterChip="true"]:focus {
+        border: 2px solid $focus;
+        padding: 2px 11px;
+    }
+    QToolButton[filterChip="true"]::menu-indicator {
+        image: none;
+        width: 0px;
+    }
     QPushButton#applySelectedChangesButton,
     QPushButton#embedSelectedArtworkButton {
         color: $write_danger_text;
@@ -1288,6 +1315,8 @@ _STYLESHEET: Final = Template(
         gridline-color: transparent;
         selection-color: $text;
         selection-background-color: $accent_bg;
+        /* 0.9.10: Tab leaves a table. Qt keeps it for the cells, and nobody got out again. */
+        qproperty-tabKeyNavigation: false;
     }
     QTableWidget#reviewAlbumProposals, QTableWidget#reviewAlbumFields {
         background: $surface;
@@ -1726,6 +1755,9 @@ _STYLESHEET: Final = Template(
     }
     QSplitter::handle:hover, QSplitter::handle:pressed {
         background: $accent;
+    }
+    QLabel[dotBefore="true"] {
+        padding-left: 13px;
     }
     QLabel[readOnlyStatus="true"] {
         color: $text2;

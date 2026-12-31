@@ -243,7 +243,7 @@ class AlbumFacts:
 ALBUM_CRITERIA_LABELS: Final[Mapping[str, str]] = {
     "lossless_share": "a larger share of lossless tracks",
     "bitrate": "a higher mean effective bit rate",
-    "integrity": "a better integrity verdict (its worst track, then the share passing)",
+    "integrity": "fewer tracks with faults",
     "origin": "a larger share of original files, not ones made from other files",
     "location": "the preferred location",
     "folder_fit": "a folder that fits its tags",
@@ -424,8 +424,13 @@ def _album_value(album: AlbumFacts, criterion: str, priority: Sequence[str]) -> 
         )
     if criterion == "standard_name":
         return round(sum(copy.standard_name for copy in copies) / total, 4) if total else 0.0
+    # 0.9.10: two albums of one folder never tie here, so the order they come in decides nothing.
     folder = album.unit.folder
-    return (-len(folder), tuple(-ord(character) for character in folder.casefold()))
+    return (
+        -len(folder),
+        tuple(-ord(character) for character in folder.casefold()),
+        album.unit.unit_id,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -485,16 +490,24 @@ def rank_albums(
         return _album_value(album, name, priority)
 
     keys = {album.unit.unit_id: tuple(value(album, name) for name in names) for album in albums}
-    ordered = sorted(
-        albums,
-        key=lambda album: (keys[album.unit.unit_id], album.unit.unit_id),
-        reverse=True,
-    )
+    views = _album_views(albums)
+
+    # Keep the basic keys as tie-breaks within the usual album margin.
+    def stage(name: str, index: int) -> aq.Stage:
+        return aq.Stage(name, lambda view: keys[view.key][index])
+
+    stages = [
+        _playback_stage(),
+        *(stage(name, index) for index, name in enumerate(names)),
+        aq.Stage("path", lambda view: view.key),
+    ]
+    ordered, decide = _order_albums(views, stages)
     return AlbumRanking(
-        order=tuple(album.unit.unit_id for album in ordered),
+        order=tuple(view.key for view in ordered),
         keys=keys,
         names=names,
         summaries={album.unit.unit_id: album_summary(album, priority) for album in albums},
+        decide=decide,
     )
 
 
@@ -542,6 +555,40 @@ class _AlbumView:
         return all(track.analysed for track in self.tracks)
 
 
+def _album_views(albums: Sequence[AlbumFacts]) -> list[_AlbumView]:
+    return [
+        _AlbumView(album, tuple(rules.quality_view(copy) for copy in album.copies))
+        for album in albums
+    ]
+
+
+def _playback_stage() -> aq.Stage:
+    """Prefer albums with less damaged sound, within the album rule."""
+
+    def sound(view: _AlbumView) -> float | None:
+        if not view.analysed:
+            return None
+        return _share(sum(not aq.damage_known(track) for track in view.tracks), len(view.tracks))
+
+    return aq.Stage("integrity.playback", sound, absolute=ALBUM_SHARE_BAND)
+
+
+def _order_albums(
+    views: Sequence[_AlbumView], stages: Sequence[aq.Stage]
+) -> tuple[list[_AlbumView], Callable[[str, str], str]]:
+    def key(view: _AlbumView) -> str:
+        return view.key
+
+    ordered, _losses = aq.full_order(views, stages, key=key)
+    by_key = {view.key: view for view in views}
+
+    def decide(winner: str, other: str) -> str:
+        loss = aq.pairwise(by_key[winner], by_key[other], stages, key=key)
+        return "path" if loss is None else aq.factor_of(loss.stage)
+
+    return ordered, decide
+
+
 def _mean(values: Sequence[float]) -> float | None:
     return None if not values else round(sum(values) / len(values), 2)
 
@@ -569,18 +616,15 @@ def rank_albums_detailed(
     tracks and its encoders, its loudness against the other albums, its clipped tracks and its
     mean dynamic range within the margin; then the location, folder fit, reviewed tags, standard
     names, how high its lossless tracks reach on average and the shorter folder path. A decoded
-    measurement decides only when every track of every album compared has one.
+    measurement counts for an album all of whose tracks have one (0.9.10: whether or not the
+    other albums do; an album without it is neither better nor worse there).
     """
 
     albums = _counted(albums)
     made = _made_from_others(albums)
-    views = [
-        _AlbumView(album, tuple(rules.quality_view(copy) for copy in album.copies))
-        for album in albums
-    ]
+    views = _album_views(albums)
     sensitivity = quality.transcode_sensitivity
     band = quality.bitrate_band_percent / 100.0
-    every_analysed = all(view.analysed for view in views)
 
     def transcoded(track: aq.CopyQuality) -> aq.Transcode | None:
         return aq.transcode_assessment(track.header, track.decoded, sensitivity)
@@ -597,15 +641,11 @@ def rank_albums_detailed(
     def verdict(view: _AlbumView) -> float:
         return share_without(view, lambda track: track.integrity in {"damaged", "fail"})
 
-    def errors(view: _AlbumView) -> float | None:
-        if not every_analysed:
-            return None
-        return share_without(
-            view, lambda track: track.decoded is not None and aq.decoder_damage(track.decoded)
-        )
+    def unrepaired(view: _AlbumView) -> float:
+        return share_without(view, lambda track: track.integrity == "repairable")
 
     def incomplete(view: _AlbumView) -> float | None:
-        if not every_analysed:
+        if not view.analysed:
             return None
         return share_without(
             view,
@@ -629,7 +669,7 @@ def rank_albums_detailed(
     def authentic(view: _AlbumView) -> float | None:
         if not any(track.header.lossless for track in view.tracks):
             return 1.0
-        if not every_analysed:
+        if not view.analysed:
             return None
         return share_without(
             view,
@@ -682,8 +722,7 @@ def rank_albums_detailed(
         for track in view.tracks:
             if track.header.lossless:
                 continue
-            found = transcoded(track) if every_analysed else None
-            value = aq.equivalent_kbps(track.header, quality, found)
+            value = aq.equivalent_kbps(track.header, quality, transcoded(track))
             if value is None:
                 return None
             values.append(value)
@@ -720,12 +759,12 @@ def rank_albums_detailed(
 
     def quiet(view: _AlbumView) -> int | None:
         value = loudness_of[view.key]
-        if not every_analysed or value is None or middle is None:
+        if not view.analysed or value is None or middle is None:
             return None
         return 0 if value < middle - quality.quiet_margin_lu else 1
 
     def clipped(view: _AlbumView) -> float | None:
-        if not every_analysed:
+        if not view.analysed:
             return None
         return share_without(
             view,
@@ -736,7 +775,7 @@ def rank_albums_detailed(
         )
 
     def dynamic(view: _AlbumView) -> float | None:
-        if not every_analysed:
+        if not view.analysed:
             return None
         values = [
             track.decoded.dynamic_range_db
@@ -748,7 +787,6 @@ def rank_albums_detailed(
     factor_stages: dict[str, list[aq.Stage]] = {
         "integrity": [
             aq.Stage("integrity.verdict", verdict, absolute=ALBUM_SHARE_BAND),
-            aq.Stage("integrity.errors", errors, absolute=ALBUM_SHARE_BAND),
         ],
         "completeness": [aq.Stage("completeness", incomplete, absolute=ALBUM_SHARE_BAND)],
         "authenticity": [aq.Stage("authenticity", authentic, absolute=ALBUM_SHARE_BAND)],
@@ -768,7 +806,11 @@ def rank_albums_detailed(
     }
     tie_names = ["location", *(["folder_fit"] if prefer_fitting_folders else [])]
     tie_names += ["tags", "standard_name"]
-    stages: list[aq.Stage] = [aq.Stage("drm", drm), aq.Stage("lossless_share", lossless_share)]
+    stages: list[aq.Stage] = [
+        aq.Stage("drm", drm),
+        _playback_stage(),
+        aq.Stage("lossless_share", lossless_share),
+    ]
     if made:
         stages.append(aq.Stage("origin.source", lambda view: 0 if view.key in made else 1))
     original = aq.Stage(
@@ -782,21 +824,14 @@ def rank_albums_detailed(
             stages.append(original)
     if "bitrate" not in quality.factors:
         stages.append(original)
+    # A repair fixes these without touching the sound, so they decide only between equal albums.
+    stages.append(aq.Stage("integrity.repair", unrepaired, absolute=ALBUM_SHARE_BAND))
     stages.extend(_album_tie_stage(name, priority) for name in tie_names)
     if cutoffs_decide(quality):
         stages.append(aq.Stage("reach", reach, absolute=rules.REACH_TIE_HZ))
     stages.append(_album_tie_stage("path", priority))
 
-    def key(view: _AlbumView) -> str:
-        return view.key
-
-    ordered, _losses = aq.full_order(views, stages, key=key)
-    by_key = {view.key: view for view in views}
-
-    def decide(winner: str, other: str) -> str:
-        loss = aq.pairwise(by_key[winner], by_key[other], stages, key=key)
-        return "path" if loss is None else aq.factor_of(loss.stage)
-
+    ordered, decide = _order_albums(views, stages)
     summaries: dict[str, Mapping[str, Any]] = {}
     for view in views:
         lossy_values = [

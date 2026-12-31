@@ -140,12 +140,19 @@ def test_the_metrics_of_a_hand_checked_library(engine: Engine, tmp_path: Path) -
         "identification_states": {"identified": 1, "not_started": 4, "unresolved": 1},
     }
     # The keep-current and the superseded cover decisions are not reviewed covers.
-    assert metrics["covers"] == {"embedded": 1, "reviewed": 1, "with_cover": 2, "without_cover": 4}
+    assert metrics["covers"] == {
+        "embedded": 1,
+        "reviewed": 1,
+        "with_cover": 2,
+        "without_cover": 4,
+        "unread": 0,
+    }
     # "Rock" and "rock" are one genre; Hits (Pop, Rock, Pop) is a Pop album.
     assert metrics["genres"] == {
         "tracks": {"Rock": 3, "Pop": 2},
         "tracks_other": 0,
         "tracks_none": 1,
+        "tracks_unread": 0,
         "albums": {"Pop": 1, "Rock": 1},
         "albums_other": 0,
         "albums_none": 0,

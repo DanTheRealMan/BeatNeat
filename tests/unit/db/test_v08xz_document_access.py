@@ -50,6 +50,10 @@ ALLOWED: dict[tuple[str, str], str] = {
         "db/review_release_projection.py",
         "mp3_cleaner_review_release_projection(p.payload, active.release_id)",
     ): "decode the stored payload in the projection function and hash its stored bytes",
+    (
+        "application/release_identity.py",
+        "SELECT json_extract(wanted.value,'$[0]'),",
+    ): "both payloads come back through the column's type, which decodes them",
     ("application/database_retention.py", "octet_length(payload)"): (
         "the prune measures the bytes a row takes, which for a compressed row is its BLOB"
     ),

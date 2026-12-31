@@ -34,6 +34,7 @@ from beatneat.domain.loudness import (
 from beatneat.ui import review_messages as words
 from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
+from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.write_access_question import GONE, SameClick
@@ -277,7 +278,8 @@ class LoudnessDialog(QDialog):
         ):
             return
         count = len(self._preview.get("items") or [])
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self,
             words.AUDIO_GAIN_WRITE_TITLE(),
             words.AUDIO_GAIN_WRITE_CONFIRM(n=count),
@@ -310,7 +312,8 @@ class LoudnessDialog(QDialog):
         ):
             return
         operation, operation_id = self._receipts[-1]
-        answer = QMessageBox.question(
+        answer = show_notice(
+            "question",
             self,
             words.AUDIO_GAIN_UNDO_TITLE(),
             words.AUDIO_GAIN_UNDO_CONFIRM(),

@@ -269,7 +269,7 @@ def test_the_question_counts_only_planned_changes_as_hidden(qtbot: Any) -> None:
     ):
         tool.planned = planned
         page.set_checked([row.key for row in page.rows])
-        page._checks = {row.key: True for row in page.rows}
+        page._checks.update({row.key: True for row in page.rows})
         page.apply_button.click()
         idle(qtbot, page)
         assert specs[-1].problems[0].startswith(note)

@@ -44,6 +44,7 @@ from beatneat.automation.runs import RUN_SPECS
 from beatneat.automation.service import AutomationService, capability_effects
 from beatneat.cli import main
 from beatneat.config import AppPaths, UserSettings
+from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON
 from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel
 from beatneat.providers.http import HttpRequest, ProviderHttpError
 from beatneat.providers.musicbrainz_artist_profile import ArtistCandidate
@@ -206,6 +207,35 @@ def _sources(
     return store
 
 
+def test_the_artists_files_out_of_reach_are_counted_apart(
+    library: tuple[AutomationService, list[Path]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.10: an album whose drive was away at the last scan is listed as missing, so the report
+    says how many of the artist's files it could not see. One that is gone is only counted."""
+
+    service, files = library
+    _sources(monkeypatch, FakeMusicBrainz())
+
+    def report() -> dict[str, Any]:
+        found = service.invoke(OPERATION, {"artist": ARTIST, "artist_id": ARTIST_ID})
+        return {**found, "titles": set(_titles(found))}
+
+    before = report()
+    assert "Northern Shore" not in before["titles"]
+    assert before["library"]["out_of_reach_count"] == before["library"]["gone_count"] == 0
+    marks = {2: UNREACHABLE_AT_SCAN_REASON, 0: MISSING_FROM_SCAN_REASON, 3: None}
+    with service.session_factory.begin() as session:
+        for index, reason in marks.items():
+            record = session.scalars(
+                select(InventoryRecordModel).where(InventoryRecordModel.path == str(files[index]))
+            ).one()
+            record.status, record.error_message = "unavailable", reason
+    after = report()
+    assert "Northern Shore" in after["titles"]
+    # The other artist's file is not theirs.
+    assert after["library"]["out_of_reach_count"] == after["library"]["gone_count"] == 1
+
+
 def _titles(result: dict[str, Any]) -> list[str]:
     return [album["title"] for album in result["albums"]]
 
@@ -319,7 +349,13 @@ def test_the_report_groups_by_type_and_owns_by_release_group_and_by_title(
         "in_library_by_release_group": 1,
         "in_library_by_title": 1,
     }
-    assert every["library"] == {"albums": 2, "matched_files": 2, "unmatched_files": 1}
+    assert every["library"] == {
+        "albums": 2,
+        "matched_files": 2,
+        "unmatched_files": 1,
+        "out_of_reach_count": 0,
+        "gone_count": 0,
+    }
     assert (every["read"], every["total"], every["next_offset"]) == (10, 10, None)
     assert "csv" not in every
     # Read-only: no Library record, candidate or file changed.
@@ -636,6 +672,7 @@ def test_the_settings_travel_in_profiles_and_older_profiles_open(tmp_path: Path)
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
         | settings_profile.V0990_PROFILE_FIELDS
+        | settings_profile.V09100_PROFILE_FIELDS
     ):
         older["settings"].pop(field, None)
     older["preserved_on_import"] = sorted(

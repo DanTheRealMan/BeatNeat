@@ -34,6 +34,7 @@ from beatneat.application.metadata_mutation import (
     _assert_no_reparse_components,
 )
 from beatneat.application.mutation_plan import FolderRestRef, MutationManifest, bind_folder_rest
+from beatneat.application.part_folders import as_planned, place_now, planned_departures
 from beatneat.application.path_readiness import (
     PlannedPath,
     settings_max_path,
@@ -691,7 +692,7 @@ class _Owner:
         with self._factory() as session:
             places = [
                 path_key(album_folder(now))
-                for before, now in left_folder(session, folder)
+                for before, now in (*left_folder(session, folder), *planned_departures(folder))
                 if path_key(album_folder(before)) == path_key(folder)
             ]
         elsewhere = Counter(place for place in places if place != path_key(folder))
@@ -759,8 +760,8 @@ def _look(folder: Path, leaving: set[str], carried: set[str]) -> _Found | None:
         place = waiting.pop()
         with os.scandir(place) as entries:
             paths = sorted((Path(entry.path) for entry in entries), key=str)
-        for path in paths:
-            facts = path.lstat()
+        for path in as_planned(place, paths):
+            facts = place_now(path).lstat()
             name = path.relative_to(folder).as_posix()
             if stat.S_ISLNK(facts.st_mode) or (
                 getattr(facts, "st_file_attributes", 0) & _REPARSE_POINT

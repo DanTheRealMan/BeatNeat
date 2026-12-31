@@ -221,14 +221,14 @@ class MoodObservations:
         valence: ValenceChoice | None = None,
     ) -> MoodObservation:
         if energy is None and valence is None:
-            raise ValueError("Choose an Energy or Valence band to confirm.")
+            raise ValueError("Choose an Energy or Feel band to confirm.")
         if energy not in (None, "Low", "High", "Unknown") or valence not in (
             None,
             "Negative",
             "Positive",
             "Unknown",
         ):
-            raise ValueError("Choose one of the Energy or Valence bands.")
+            raise ValueError("Choose one of the Energy or Feel bands.")
         if not self._inventory_source_matches(track_id, source):
             raise ValueError(_STALE)
         model = TrackMoodObservationModel

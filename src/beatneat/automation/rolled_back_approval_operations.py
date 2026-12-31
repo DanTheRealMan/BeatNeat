@@ -115,8 +115,7 @@ LEFT_OUT_REASONS: Final[dict[str, str]] = {
         "again in Review if you still want it."
     ),
     "batch_unfinished": (
-        "The Bulk Apply that wrote it still needs transaction recovery. Use Check and resolve "
-        "in Activity first."
+        "The Bulk Apply that wrote it was interrupted. Use Check and resolve in Activity first."
     ),
     "kept_by_checkpoint": (
         "The Bulk Apply that put it back kept its approval itself, so there is nothing to give "
@@ -133,13 +132,13 @@ LEFT_OUT_REASONS: Final[dict[str, str]] = {
     "candidate_gone": "Its approved proposal is no longer stored.",
     "research_gone": "The research its approval came from is no longer stored.",
     "evidence_missing": (
-        "The journal does not hold the exact file this approval was confirmed and written for "
-        "(its full SHA-256), so nothing proves that the file is unchanged. Approve it again in "
-        "Review."
+        "BeatNeat has no exact record of the file this approval was written "
+        "for, so nothing proves that the file is unchanged. Approve it again "
+        "in Review."
     ),
     "repair_unproved": (
-        "A repair of the file was undone too, and the journal does not prove that this Apply ran "
-        "it and undid it. Approve it again in Review."
+        "A repair of the file was undone too, and nothing proves that this "
+        "Apply made and undid it. Approve it again in Review."
     ),
     "fingerprint_unrestorable": (
         "Its audio has no fingerprint of its own, so its state before the write cannot be "

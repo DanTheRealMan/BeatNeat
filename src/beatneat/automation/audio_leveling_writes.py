@@ -10,16 +10,19 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from beatneat.application import run_capacity
 from beatneat.application.format_conversion_transactions import (
     ConversionStage,
     FormatConversionTransactions,
     StageAudioProof,
     StagePreparation,
     StageVerifier,
+    new_file_left,
     taken_back,
     what_it_says,
 )
 from beatneat.application.mutation_plan import keep_artist_list_version
+from beatneat.application.song_turns import SONG_IN_USE, SongTurns, song_turn
 from beatneat.audio.aac_global_gain import (
     AAC_SUFFIXES,
     AacGainError,
@@ -39,7 +42,6 @@ from beatneat.audio.lossless_codec import FfmpegCodec
 from beatneat.audio.loudness import LoudnessMeasurement, combine_loudness, measure_loudness
 from beatneat.audio.loudness_tags import replaygain_write_format, stage_loudness_copy
 from beatneat.audio.mp3_frame_gain import (
-    MP3_GAIN_STEP_DB,
     Mp3FrameGainError,
     plan_mp3_frame_gain,
     verify_mp3_frame_gain,
@@ -49,6 +51,7 @@ from beatneat.automation.audio_leveling_operations import (
     AlbumKey,
     BoundLeveling,
     LevelingItem,
+    _gain,
     _recovery_root,
     gain_method_of,
 )
@@ -57,11 +60,8 @@ from beatneat.automation.loudness_operations import _digest
 from beatneat.db.plex_repair_journal import JournalEntry
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.audio_leveling import (
-    MAX_TRUE_PEAK_DBTP,
     GainMethod,
     LevelingMethod,
-    frame_gain_peak_dbtp,
-    plan_leveling_gain,
 )
 from beatneat.domain.format_conversion import ConversionOptions
 from beatneat.domain.loudness import (
@@ -129,13 +129,14 @@ def execute_leveling(
         if _entry_id(run_id, position) not in existing
     ]
     if todo:
-        operations.service._require_recovery_capacity(
-            operations.service._recovery_capacity(
-                binding.recovery_root,
-                planned_file_count=len(todo),
-                planned_bytes=sum(item.identity.size_bytes for item in todo if item.identity),
+        with run_capacity.allowed_for_run(binding.room):
+            operations.service._require_recovery_capacity(
+                operations.service._recovery_capacity(
+                    binding.recovery_root,
+                    planned_file_count=len(todo),
+                    planned_bytes=sum(item.identity.size_bytes for item in todo if item.identity),
+                )
             )
-        )
     groups = _groups(binding.items, binding)
     results = _LevelingWriter(operations, binding, transaction, run_id, existing, controls).run(
         groups
@@ -155,12 +156,15 @@ def undo_leveling(operations: AudioLevelingOperations, operation_id: str) -> dic
         raise ValueError("Choose a recorded audio leveling write to undo.")
     source, target = Path(entry.scope), Path(entry.started["target"])
     service = operations.service
-    with service._plex_playlists().scope(
-        [target],
-        operation_kind="library.leveling.undo",
-        successors={target: source},
-        moving=source != target,
-    ) as plex:
+    with (
+        song_turn(source, target),
+        service._plex_playlists().scope(
+            [target],
+            operation_kind="library.leveling.undo",
+            successors={target: source},
+            moving=source != target,
+        ) as plex,
+    ):
         outcome = transaction.undo(
             operation_id,
             check_capacity=lambda root, count, size: _require_capacity(
@@ -213,7 +217,11 @@ class _LevelingWriter:
             for group in groups:
                 if self.controls.should_stop():
                     break
-                outcomes = self._execute_group(group)
+                with SongTurns() as turns:
+                    if turns.take(*(item.source for _, item in group)):
+                        outcomes = self._execute_group(group)
+                    else:
+                        outcomes = [_held(item, SONG_IN_USE) for _, item in group]
                 for item, outcome in zip((item for _, item in group), outcomes, strict=True):
                     if outcome["state"] == "COMMITTED" and item.source in moves:
                         plex.moved(item.source, moves[item.source])
@@ -280,10 +288,12 @@ class _LevelingWriter:
             return self._discard_group(
                 staged, "An album mixes audio gain and tags only. Make a new preview."
             )
-        elif self.binding.options.method is LevelingMethod.MP3:
+        elif self.binding.options.method in {LevelingMethod.MP3, LevelingMethod.REENCODE}:
             staged = [
                 self.transaction.retag_prepared(stage, self._tag_stage(item, None, TAG_NAMES))
-                if item.existing_tags and gained
+                if item.existing_tags
+                and gained
+                and (self.binding.options.method is LevelingMethod.MP3 or item.applied_gain_db == 0)
                 else stage
                 for stage, item, gained in zip(staged, items, physical, strict=True)
             ]
@@ -385,7 +395,7 @@ class _LevelingWriter:
                 result = verify_aac_gain(backup, stage, plan, ffmpeg=self.binding.ffmpeg)
             except AacGainError as error:
                 raise ConversionVerificationError(str(error)) from error
-            peak = _frame_gain_peak(item, steps)
+            peak = verify_leveling_true_peak(stage, ffmpeg=self.binding.ffmpeg)
             self._remember_output(stage, item)
             return StageAudioProof("verified_aac_global_gain", result.output_pcm_sha256, peak)
 
@@ -409,7 +419,7 @@ class _LevelingWriter:
                 result = verify_mp3_frame_gain(backup, stage, plan, ffmpeg=self.binding.ffmpeg)
             except Mp3FrameGainError as error:
                 raise ConversionVerificationError(str(error)) from error
-            peak = _frame_gain_peak(item, steps)
+            peak = verify_leveling_true_peak(stage, ffmpeg=self.binding.ffmpeg)
             self._remember_output(stage, item)
             return StageAudioProof("verified_mp3_frame_gain", result.output_pcm_sha256, peak)
 
@@ -467,14 +477,14 @@ class _LevelingWriter:
             combined = combine_loudness(self.result_loudness[item.source] for item in items)
             # The ReplayGain values describe the staged album after applying its audio gain.
             tag_options = replace(self.binding.options, method=LevelingMethod.TAGS)
-            gain = plan_leveling_gain(tag_options, combined.integrated_lufs, combined.peak)
+            gain = _gain(tag_options, combined)
             membership = _digest(
                 sorted(normalize_path(item.target) for item in items if item.target)
             )
             updated = []
             for stage, item in zip(staged, items, strict=True):
                 output = self.result_loudness[item.source]
-                track = plan_leveling_gain(tag_options, output.integrated_lufs, output.peak)
+                track = _gain(tag_options, output)
                 tags, clear = _planned_tags(
                     item.model_copy(
                         update={
@@ -484,7 +494,8 @@ class _LevelingWriter:
                             "album_peak": combined.peak,
                             "album_membership": membership,
                         }
-                    )
+                    ),
+                    allow_r128=item.native_r128,
                 )
                 updated.append(
                     self.transaction.retag_prepared(stage, self._tag_stage(item, tags, clear))
@@ -546,20 +557,6 @@ def _planned_tags(
         if item.album_membership is not None:
             values[ALBUM_MEMBERSHIP] = item.album_membership
     return LoudnessTags.from_document(values), frozenset(clear)
-
-
-def _frame_gain_peak(item: LevelingItem, steps: int) -> float:
-    """The staged true peak bound of a proven frame gain, from the measured peak of its source.
-
-    The decode-compare proved every staged sample equals the source's times the gain, and the
-    recovery copy is the measured file (its SHA-256 is bound), so no second decode is needed."""
-
-    if item.track_peak is None:
-        raise ConversionVerificationError("The measured true peak of the source is missing.")
-    peak = frame_gain_peak_dbtp(item.track_peak, steps * MP3_GAIN_STEP_DB)
-    if peak > MAX_TRUE_PEAK_DBTP:
-        raise ConversionVerificationError("The staged audio's true peak is above -1 dBTP.")
-    return peak
 
 
 def _verify_exact_pcm(
@@ -628,10 +625,13 @@ def _receipt(entry: JournalEntry) -> dict[str, Any]:
         "COMMITTED": "Audio leveling is verified and complete.",
         "UNDONE": "Restored the original file and its tags.",
     }
+    left = new_file_left(entry)
+    said = messages.get(entry.state) or what_it_says(entry)
     return {
         **entry.document(),
+        **left,
         "operation_id": entry.entry_id,
-        "message": messages.get(entry.state) or what_it_says(entry),
+        "message": f"{said} {left['new_file_note']}" if left else said,
     }
 
 

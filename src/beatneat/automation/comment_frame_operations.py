@@ -33,6 +33,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from beatneat.application import run_capacity
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
@@ -67,6 +68,7 @@ from beatneat.application.over_long_paths import (
     kept_write_target,
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
+from beatneat.application.playlists_left import playlists_left_in
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.application.write_readiness import (
     planned_path_refusal,
@@ -230,8 +232,8 @@ class CommentFrameOperations:
 
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
             raise ValueError(f"A comment-frame audit page holds 1-{MAX_AUDIT_LIMIT} files.")
-        if paths is not None and not 1 <= len(paths) <= MAX_AUDIT_LIMIT:
-            raise ValueError(f"paths names 1-{MAX_AUDIT_LIMIT} files.")
+        if paths is not None and not paths:
+            raise ValueError("Choose at least one file.")
         wanted = _statuses(statuses)
         started = time.monotonic()
         factory = self._service.session_factory
@@ -578,8 +580,7 @@ class CommentFrameOperations:
         )
         restored = sum(1 for plan in files if plan.plan.restore_trailer_comment is not None)
         return {
-            "confirmation_id": planned["confirmation_id"],
-            "preview_id": planned["confirmation_id"],
+            **run_capacity.repair_fields(planned, planned["confirmation_id"], capacity),
             "files": [plan.document() for plan in files],
             "file_count": len(files),
             "frames_removed": len(files),
@@ -609,9 +610,10 @@ class CommentFrameOperations:
         """Re-plan, refuse on change, remove the copied frames, isolating a failing file."""
 
         planned = self._plan(paths=paths)
-        if planned["confirmation_id"] is None:
+        preview = self._preview_document(planned)
+        if run_capacity.repair_token(preview) is None:
             raise ValueError("Nothing to repair; no file was written.")
-        if confirmation_id != planned["confirmation_id"]:
+        if confirmation_id != run_capacity.repair_token(preview):
             raise ValueError(
                 "The files or their comment frames changed since the preview; nothing was "
                 "written. Preview again."
@@ -619,13 +621,14 @@ class CommentFrameOperations:
         files = cast(list[CommentFrameRepairPlan], planned["files"])
         settings = cast(UserSettings, planned["settings"])
         backup_root = cast(Path, planned["backup_root"])
-        self._service._require_recovery_capacity(
-            self._service._recovery_capacity(
-                backup_root,
-                planned_file_count=len(files),
-                planned_bytes=sum(plan.size_bytes for plan in files),
+        with run_capacity.allowed_for_run(preview.get("raise_limits")):
+            self._service._require_recovery_capacity(
+                self._service._recovery_capacity(
+                    backup_root,
+                    planned_file_count=len(files),
+                    planned_bytes=sum(plan.size_bytes for plan in files),
+                )
             )
-        )
         operation_id = uuid4().hex
         try:
             outcome = self._writer().write_isolating(files, backup_root, settings, progress)
@@ -741,6 +744,7 @@ class CommentFrameOperations:
             "kind": kind,
             "restored_count": len(receipts),
             "restored": [path for path in paths if path],
+            **playlists_left_in([restored]),
             "undo": restored,
         }
 

@@ -21,8 +21,8 @@
   canción y, por último, las advertencias (y N más en «¿Por qué esta propuesta?»). La ficha incluye las fuentes que coinciden, las que
   discrepan y las que se usaron con las reglas comprobadas. Permanece abierta mientras
   el puntero esté encima. Se cierra al apartarlo, desplazarte por la lista o pulsar
-  `Esc`. Si seleccionas varias filas y pasas el puntero sobre una de ellas, verás un
-  resumen de la selección («3 por revisar · 1 para escuchar»). La ficha nunca toma el foco del teclado (selecciona la
+  cualquier tecla. Si seleccionas varias filas y pasas el puntero sobre una de ellas, verás un
+  resumen de la selección («3 por revisar · 1 para escuchar»). Al deshacer un cambio, la ficha muestra **Deshecho** y cuenta la canción aparte de las canciones de **Aplicadas**. Si la ficha es larga, coloca el puntero sobre ella para desplazarte por su contenido encima o debajo de la canción. La ficha nunca toma el foco del teclado (selecciona la
   fila y lee **¿Por qué esta propuesta?**), nunca escribe nada y solo se crea para la
   fila en la que detengas el puntero. En **Ajustes > Identificación e investigación > Revisión > Al pasar el puntero por una fila de Revisión**
   (`review_row_hover`) puedes elegir la ficha (opción predeterminada), un texto breve
@@ -37,10 +37,10 @@
 | **Aplicada** o **Deshecho** | La propuesta se cerró cuando Aplicar escribió en el archivo. Deshacer restaura el archivo y deja cerrada esa propuesta, por lo que **Aprobar** y **Dejar como está** siguen sin estar disponibles. Elige **Más > Volver a investigar** para buscar una nueva propuesta. |
 | **Nada que cambiar** | Todos los valores propuestos ya coinciden con los del archivo. El botón indica **Aprobar tal cual** (consulta [Aprobar tal cual](#approve-as-is)). Aún puedes elegir primero una carátula. |
 | **Lista · Cambio de nombre o ruta** | Solo difieren el nombre de archivo o la ruta. La fila se mantiene así hasta que la apruebes. |
-| **Hay que volver a comprobar el álbum** | Una regla anterior asignó al álbum el título de una colección. **Más > Volver a comprobar los álbumes seleccionados** inicia una investigación en profundidad que puedes cancelar. En las propuestas pendientes también puedes aceptar las opciones mostradas con **Aprobar** o **Aprobar y aplicar ahora…**. **Aprobar todo**, en la Biblioteca, omite estas filas. |
+| **Hay que volver a comprobar el álbum** | Una regla anterior asignó al álbum el título de una colección. **Más > Volver a comprobar los álbumes seleccionados** inicia una investigación avanzada que puedes cancelar. En las propuestas pendientes también puedes aceptar las opciones mostradas con **Aprobar** o **Aprobar y aplicar ahora…**. **Aprobar todo**, en la Biblioteca, omite estas filas. |
 | **El nombre del archivo no coincide** (fila con advertencia) | La canción identificada en la investigación no coincide con el nombre de archivo. Revisión muestra ambos nombres. Aprobar registra tus elecciones para Aplicar. Marca **Conservar** en la fila Nombre de archivo para mantener el nombre, o elige **Volver a investigar**. Si la investigación encuentra la misma canción, Revisión te lo indica. **Aprobar todo** omite estas filas. |
 | Fila roja e indicador *Archivo de origen dañado · ...* | El archivo es un [archivo de origen dañado](#damaged-sources-manual-review). |
-| Indicador *Comprobado con una versión anterior. Vuelve a comprobarlo.* | Una versión anterior de la auditoría de integridad comprobó el archivo. El resultado guardado no se considera fiable y nunca se cuenta como daño. [Volver a comprobar archivos](tools.md#check-files-again) actualiza el resultado. Aplicar vuelve a comprobar el archivo antes de escribir. Si no puede comprobarlo, lo omite con la indicación *Vuelve a comprobar primero*. |
+| Indicador *Comprobado con una versión anterior. Vuelve a comprobarlo.* | Una versión anterior de la comprobación de integridad leyó el archivo. El resultado guardado no se considera fiable y nunca se cuenta como daño. La [Comprobación de integridad](tools.md#integrity-check) lo actualiza. Aplicar vuelve a comprobar el archivo antes de escribir. Si no puede comprobarlo, lo omite con la indicación *Vuelve a comprobar primero*. |
 
 Una decisión anterior ya aplicada nunca sustituye a una propuesta vigente más reciente
 del mismo registro del inventario. Revisión solo muestra el candidato actual sobre el
@@ -69,6 +69,16 @@ Si una aprobación anterior a la versión 0.8.65 solo recoge el año y el archiv
 una fecha más completa de ese mismo año, Revisión muestra la fecha más completa y
 te pide que vuelvas a aprobarla. Aplicar deja esa pista en espera hasta que vuelvas
 a aprobarla.
+
+Una aprobación también puede contener un nombre de **Band's preferred spellings** de un artista
+que tú escribes de otra forma en **Nombres de artistas**. Tu elección va primero: Aplicar no
+escribe esa aprobación y dice por qué. Deshaz la aprobación y vuelve a aprobar la pista.
+
+Si eliges una grafía más tarde y el artista aprobado sigue igual, ese mismo artista conserva también la grafía aprobada en los créditos del álbum. La elección explícita de conservar un campo sigue teniendo prioridad.
+
+Revisión muestra un artista tal como lo escribe una aprobación: primero tu elección y después una
+grafía preferida. Si eliges otra grafía después de que se mostraran las pistas, al aprobar varias
+las de ese artista se quedan en Revisión y se indica por qué. Míralas de nuevo y apruébalas.
 
 La comprobación del nombre de archivo reconoce los alias verificados del artista y
 los nombres de archivo con los formatos `Artist - Album` o `Album - Track number - Title`

@@ -42,14 +42,16 @@ class _Start:
 
         return AudioRepairOperations(cast("AutomationService", self))
 
-    def scan(self, *, selected_files: Sequence[Path]) -> None:
+    def scan(self, *, selected_files: Sequence[Path], after_write: bool = False) -> None:
         from beatneat.application.scan_service import ScanService
         from beatneat.audio.media import inspect_media
         from beatneat.domain.scope import OperationScope
 
         ScanService.for_settings(
             self.session_factory, self._settings(), inspector=inspect_media
-        ).scan(OperationScope(roots=(), selected_files=tuple(selected_files)))
+        ).scan(
+            OperationScope(roots=(), selected_files=tuple(selected_files)), after_write=after_write
+        )
 
     def integrity_audit(self, paths: Sequence[Path]) -> None:
         from beatneat.application.audio_integrity import AudioIntegrityAuditService

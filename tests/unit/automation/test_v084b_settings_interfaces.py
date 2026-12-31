@@ -61,11 +61,15 @@ def test_every_interface_reads_and_writes_the_setting(service: AutomationService
         current = client.get("/v1/settings", headers=HEADERS)
         assert current.status_code == 200
         assert current.json()["windows_notifications"] == "long_jobs"
+        assert current.json()["notification_sounds"] == "attention"
         patched = client.patch(
-            "/v1/settings", json={"changes": {"windows_notifications": "off"}}, headers=HEADERS
+            "/v1/settings",
+            json={"changes": {"windows_notifications": "off", "notification_sounds": "warnings"}},
+            headers=HEADERS,
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["windows_notifications"] == "off"
+        assert patched.json()["notification_sounds"] == "attention"
         invalid = client.patch(
             "/v1/settings", json={"changes": {"windows_notifications": "always"}}, headers=HEADERS
         )
@@ -76,6 +80,7 @@ def test_every_interface_reads_and_writes_the_setting(service: AutomationService
     assert not updated.is_error, updated
     read = _mcp(server, "settings_get", {})
     assert '"windows_notifications": "long_jobs"' in _text(read)
+    assert '"notification_sounds": "attention"' in _text(read)
 
     generic = service.invoke("settings.update", {"changes": {"windows_notifications": "off"}})
     assert generic["windows_notifications"] == "off"
@@ -84,6 +89,7 @@ def test_every_interface_reads_and_writes_the_setting(service: AutomationService
     }
     summary = capabilities["settings.get"]["summary"]
     assert "windows_notifications" in summary
+    assert "notification_sounds" in summary
     # The catalog describes current behaviour: no version labels.
     assert re.search(r"0\.\d+\.\d+", summary) is None
 
@@ -94,9 +100,16 @@ def test_the_terminal_reads_and_writes_the_setting(
     paths = AppPaths.from_base(tmp_path)
     monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda cls: paths))
     request = tmp_path / "update.json"
-    request.write_text(json.dumps({"changes": {"windows_notifications": "off"}}), encoding="utf-8")
+    request.write_text(
+        json.dumps(
+            {"changes": {"windows_notifications": "off", "notification_sounds": "warnings"}}
+        ),
+        encoding="utf-8",
+    )
 
     assert main(["automation", "call", "settings.update", "--input-file", str(request)]) == 0
     assert json.loads(capsys.readouterr().out)["windows_notifications"] == "off"
     assert main(["automation", "call", "settings.get"]) == 0
-    assert json.loads(capsys.readouterr().out)["windows_notifications"] == "off"
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["windows_notifications"] == "off"
+    assert saved["notification_sounds"] == "attention"

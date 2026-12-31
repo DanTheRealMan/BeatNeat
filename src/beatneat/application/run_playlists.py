@@ -507,16 +507,6 @@ class RunPlaylists:
         if (found := self._costs.get(key)) is not None:
             return found
         song = self._songs[key]
-        source, target = str(song.path), str(song.target_path)
-        paths = _written_length([source, source, target, target, target])
-        backup = _written_length([str(self._backup_root), str(song.library_root)])
-        own = _Cost(
-            paths
-            + backup
-            + _written_length(managed_values_document(song.values, 4))
-            + _MANIFEST_REST,
-            paths + backup + _EVENT_REST,
-        )
         departure = _written_length(
             CompanionFolderDeparture(
                 SourceIdentity(song.path, song.size_bytes, song.modified_time_ns, _SHA),
@@ -531,8 +521,22 @@ class RunPlaylists:
             )
             for playlist in self._by_song[key]
         }
-        found = self._costs[key] = _SongCost(own, departure, lines)
+        found = self._costs[key] = _SongCost(self._own(song), departure, lines)
         return found
+
+    def _own(self, song: Any) -> _Cost:
+        """What the journal of a moved song holds without any playlist."""
+
+        source, target = str(song.path), str(song.target_path)
+        paths = _written_length([source, source, target, target, target])
+        backup = _written_length([str(self._backup_root), str(song.library_root)])
+        return _Cost(
+            paths
+            + backup
+            + _written_length(managed_values_document(song.values, 4))
+            + _MANIFEST_REST,
+            paths + backup + _EVENT_REST,
+        )
 
 
 def _playlist_cost(playlist: RunPlaylist) -> _Cost:

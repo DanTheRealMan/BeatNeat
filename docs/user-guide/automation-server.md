@@ -298,8 +298,8 @@ When a server (or another desktop window) writes, the window opens read-only:
   - A Cancel counts only once the server confirms it. Without the writer, when the server can't
     be reached, or while another Cancel is on its way, the job stays paused and the status line
     says so. A Cancel asked while a Pause is on its way still reaches the paused run.
-- **Format conversion** keeps its plan, exact preview, confirmed run and Undo on the same
-  verified server. The conversion wizard shows progress and controls for that run.
+- **Format conversion** plans, converts and undoes on the same verified server. The page shows how
+  far it is, with Pause and Cancel.
 - **Repair truncated frames** in Library, its track menu or Tools shows the exact selected files
   that can be repaired and asks before sending the change to the same verified server. Use the
   repair's **Undo** in Activity to restore the original bytes.
@@ -354,7 +354,7 @@ When a server (or another desktop window) writes, the window opens read-only:
   Several selected tracks use each proposal as shown. Select one track to review its Keep choices.
 - To include a picture, [save your cover choice in Review](review-and-apply.md#deciding-and-applying)
   through the server. Check the pictures listed in the Apply confirmation. The server
-  writes each saved cover after the tags and gives it its own Undo. If you select a
+  writes each approved cover after the tags. Activity can undo both together. If you select a
   different picture, approve it first.
 - **Approve all** saves up to 500 approvals at a time. If you stop, the current
   group finishes. Open **Approve all** again to preview the rest. A preview
@@ -371,7 +371,7 @@ When a server (or another desktop window) writes, the window opens read-only:
   least two files remain. A refused track stops an album preview.
 - **Apply** and **Bulk Apply** keep the backup choice shown in the confirmation, even if
   another window changes Settings while you decide. With a full backup, Activity can put the
-  original back. With database history only, you keep a record of the change and lose file Undo.
+  original back. With database history only, it restores the song from its saved old tags.
 - If you switch **Full file backup** on while a confirmed Apply still waits or runs, the original
   is kept too. It is released only when neither the confirmation nor the current setting keeps it.
 - After a batch stops, the covers of the files it kept wait for **Write them now…** in
@@ -420,8 +420,8 @@ look-alikes**, **Read cover facts**, **Loudness tags**, **Check matched tracks a
 MusicBrainz** and **Research**. Only their buttons that write wait, and ask as above. Read cover
 facts, the MusicBrainz check and Research run on the server when it writes and answers.
 
-These tools also open while the window is read-only (0.9.8): **Integrity audit**, **Trim song
-starts and ends**, the lossless repairs, **Audio leveling**, **BPM and key**, **Mood**, **Format
+These tools also open while the window is read-only (0.9.8): **Integrity check**, **Trim song
+starts and ends**, **Repair files**, **Audio leveling**, **BPM and key**, **Mood**, **Format
 conversion**, **Genres** and **Write a cover**. Their check, measure, preview, write and Undo
 buttons ask as above. Those that run on the server run there when it writes and answers.
 

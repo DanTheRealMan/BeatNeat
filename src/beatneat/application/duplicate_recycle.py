@@ -6,11 +6,11 @@ import ctypes
 import os
 import stat
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import uuid4
 
 from sqlalchemy import func, select
@@ -37,6 +37,8 @@ from beatneat.db.duplicate_recovery_repository import (
     DuplicateRecoveryEventStore,
 )
 from beatneat.db.engine import SessionFactory
+from beatneat.db.identification_carry import PRIOR_EVIDENCE
+from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.domain.path_limits import bounded_operation_name
@@ -98,6 +100,31 @@ def same_file_message(reason: str) -> str:
     """The refusal's sentence: the reason and what it means."""
 
     return f"Not removed: {reason}; {_SAME_FILE_DETAIL}."
+
+
+def _require_kept_copy(kept: Path, others: Sequence[Any]) -> None:
+    """Refuse a removal whose kept copy is not in the group, or not the file it was."""
+
+    wanted = normalize_path(kept)
+    listed = next((other for other in others if other.normalized_path == wanted), None)
+    if listed is None:
+        raise DuplicateRecycleError(
+            "The copy to keep is no longer in this group, so the selected file was not moved."
+        )
+    try:
+        found = kept.lstat()
+    except OSError as exc:
+        raise DuplicateRecycleError(
+            "The copy to keep is no longer available, so the selected file was not moved."
+        ) from exc
+    if (
+        not stat.S_ISREG(found.st_mode)
+        or found.st_size != listed.size_bytes
+        or found.st_mtime_ns != listed.modified_time_ns
+    ):
+        raise DuplicateRecycleError(
+            "The copy to keep changed after the check, so the selected file was not moved."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +192,14 @@ class RemovalJournal:
         self._playlist_factory = playlist_factory
         self._playlist_intent: DuplicateRecoveryEvent | None = None
         self.playlist_swaps: tuple[PlaylistSwap, ...] = ()
+        # 0.9.10: the playlists that something else saved while the song left its folder.
+        self.playlists_left: tuple[Path, ...] = ()
+
+    def keep_evidence(self, known: Mapping[str, object]) -> None:
+        """0.9.10: what the file's record knew of its sound: the restore gives it back."""
+
+        if known:
+            self._context[PRIOR_EVIDENCE] = dict(known)
 
     @property
     def copy_recorded(self) -> bool:
@@ -193,12 +228,35 @@ class RemovalJournal:
             )
 
     def complete(self, receipt: DuplicateRecycleReceipt | RecoverableFileRemovalReceipt) -> None:
+        try:
+            self._complete(receipt)
+        except Exception:
+            if self._playlist_intent is None or self._playlist_factory is None:
+                raise
+            # 0.9.10: the song is gone from its folder. Finish what is left now, not only at the
+            # next start, so that the answer is what is true.
+            from beatneat.application.removal_playlists import settle_removal_playlists
+
+            left = settle_removal_playlists(
+                self._playlist_intent, self._store, self._playlist_factory
+            )
+            self._completed = True
+            if left is None:
+                raise
+            self.playlists_left = left
+            self.playlist_swaps = tuple(
+                swap for swap in self.playlist_swaps if swap.edit.path not in left
+            )
+
+    def _complete(self, receipt: DuplicateRecycleReceipt | RecoverableFileRemovalReceipt) -> None:
         if self._playlist_intent is not None and self._playlist_factory is not None:
             from beatneat.application.removal_playlists import publish_removal_playlists
 
             publish_removal_playlists(
                 self._playlist_intent, self.playlist_swaps, self._playlist_factory
             )
+        # Before the last entry: no later start looks for them after it.
+        self._discard_playlist_stages()
         self._store.append(
             operation_id=self.operation_id,
             transaction_kind=self._kind,
@@ -208,7 +266,6 @@ class RemovalJournal:
             details={**self._context, **removal_receipt_document(receipt)},
         )
         self._completed = True
-        self._discard_playlist_stages()
 
     def fail(self, message: str) -> None:
         if self._completed:
@@ -222,6 +279,7 @@ class RemovalJournal:
                 return
         if not self._started:
             self.start()
+        self._discard_playlist_stages()
         self._store.append(
             operation_id=self.operation_id,
             transaction_kind=self._kind,
@@ -230,7 +288,6 @@ class RemovalJournal:
             message=message,
             details=self._context,
         )
-        self._discard_playlist_stages()
 
     @property
     def playlist_recovery_pending(self) -> bool:
@@ -319,6 +376,11 @@ class RecoverableFileRemovalService:
                     "Managed recovery requires a configured backup directory for recoverable "
                     "removal; the source was not changed."
                 )
+            if journal is not None:
+                with self._session_factory() as session:
+                    journal.keep_evidence(
+                        InventoryRepository(session).identification_evidence(path)
+                    )
             recovery_path, recovery_sha256 = _move_to_managed_recovery(
                 source=path,
                 recovery_directory=recovery_directory,
@@ -375,7 +437,11 @@ class DuplicateRecycleService:
         recovery_directory: Path | None = None,
         expected_destination: RemovalDestination | None = None,
         journal: RemovalJournal | None = None,
+        kept_path: Path | None = None,
     ) -> DuplicateRecycleReceipt:
+        """Move one copy away. ``kept_path`` (0.9.10) names the copy that was shown as the one
+        that stays: without that copy, unchanged and on its disk, nothing is moved."""
+
         from beatneat.application.filename_playlist_recovery import guard_rename_paths
 
         if len(fingerprint_digest) != 64 or any(
@@ -384,6 +450,8 @@ class DuplicateRecycleService:
             raise DuplicateRecycleError("Duplicate fingerprint evidence is invalid.")
         guard_rename_paths(self._session_factory, (path,), DuplicateRecycleError)
         with self._session_factory() as session:
+            # 0.9.10: both the copy that goes and the ones that stay are files of your library.
+            library = library_files(session)
             member = session.execute(
                 select(
                     InventoryRecordModel.size_bytes,
@@ -397,9 +465,8 @@ class DuplicateRecycleService:
                 )
                 .where(
                     InventoryRecordModel.normalized_path == normalize_path(path),
-                    InventoryRecordModel.status != "unavailable",
                     InventoryRecordModel.fingerprint_state == "ready",
-                    InventoryRecordModel.status != "unavailable",
+                    *library,
                     FingerprintModel.algorithm == "chromaprint",
                     FingerprintModel.algorithm_version == "2",
                     FingerprintModel.fingerprint_digest == fingerprint_digest,
@@ -413,23 +480,28 @@ class DuplicateRecycleService:
                 )
                 .where(
                     InventoryRecordModel.fingerprint_state == "ready",
-                    InventoryRecordModel.status != "unavailable",
+                    *library,
                     FingerprintModel.algorithm == "chromaprint",
                     FingerprintModel.algorithm_version == "2",
                     FingerprintModel.fingerprint_digest == fingerprint_digest,
                 )
             )
             # 0.8.33: the group's other current copies (another name of this file is refused).
-            other_paths = tuple(
-                session.scalars(
-                    select(InventoryRecordModel.path)
+            others = tuple(
+                session.execute(
+                    select(
+                        InventoryRecordModel.path,
+                        InventoryRecordModel.normalized_path,
+                        InventoryRecordModel.size_bytes,
+                        InventoryRecordModel.modified_time_ns,
+                    )
                     .join(
                         FingerprintModel,
                         InventoryRecordModel.current_fingerprint_id == FingerprintModel.id,
                     )
                     .where(
                         InventoryRecordModel.fingerprint_state == "ready",
-                        InventoryRecordModel.status != "unavailable",
+                        *library,
                         InventoryRecordModel.normalized_path != normalize_path(path),
                         FingerprintModel.algorithm == "chromaprint",
                         FingerprintModel.algorithm_version == "2",
@@ -454,8 +526,10 @@ class DuplicateRecycleService:
         if (refusal := wavpack_path_change_refusal(path)) is not None:
             raise DuplicateRecycleError(refusal)
         # 0.8.33: checked again just before the move, whatever a preview found.
-        if any(same_physical_file(path, other) for other in other_paths):
+        if any(same_physical_file(path, other.path) for other in others):
             raise DuplicateRecycleError(same_file_message(SAME_FILE_AS_ANOTHER))
+        if kept_path is not None:
+            _require_kept_copy(kept_path, others)
         destination = removal_destination(path, self._local_destination)
         if expected_destination is not None and expected_destination != destination:
             raise DuplicateRecycleError(
@@ -511,8 +585,11 @@ class DuplicateRecycleService:
         *,
         retain_recovery_copy: bool = False,
         operation_id: str | None = None,
+        evidence: object = None,
     ) -> DuplicateRecycleReceipt:
         """Restore one managed recovery copy without overwriting any current file.
+
+        ``evidence`` (0.9.10): the ``prior_evidence`` in the removal's journal.
 
         ``operation_id``: the journaled restore. The hidden copy that it prepares has this ID in
         its name, so that the next start finds it after a stop."""
@@ -594,6 +671,7 @@ class DuplicateRecycleService:
             receipt.prior_status,
             receipt.prior_error_message,
             identity=(restored[0], restored[1]),
+            evidence=evidence,
         )
         # The song and its Library record are back. A copy that has to stay is only an extra one
         # at first. Nothing removes it later but the person.
@@ -620,9 +698,12 @@ def project_restored_removal(
     error_message: str | None,
     *,
     identity: tuple[int, int] | None = None,
+    evidence: object = None,
 ) -> None:
     """The restored file's inventory record: its prior status and, given the verified
-    ``identity`` (size, modification time), that identity without an outside-change mark."""
+    ``identity`` (size, modification time), that identity. The same bytes are back, so
+    keep any outside change already observed before removal.
+    ``evidence`` (0.9.10): its fingerprint, identification and check from before the removal."""
 
     with factory.begin() as session:
         lookup = select(InventoryRecordModel).where(
@@ -637,9 +718,10 @@ def project_restored_removal(
             raise DuplicateRecycleError("The restored file has no retained inventory record.")
         if identity is not None:
             model.size_bytes, model.modified_time_ns = identity
-            model.outside_change_observed_at_ns = None
         model.status = status or "ok"
         model.error_message = error_message
+        if isinstance(evidence, Mapping):
+            InventoryRepository(session).give_back_evidence(model, evidence)
 
 
 def is_network_path(path: Path) -> bool:

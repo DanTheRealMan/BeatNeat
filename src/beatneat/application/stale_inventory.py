@@ -38,6 +38,7 @@ from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEven
 from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.repositories import InventoryRecord, normalize_path
+from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.scope import OperationScope
 from beatneat.domain.transient_errors import is_transient_message
 
@@ -141,12 +142,24 @@ def _readable_now(path: Path) -> bool:
         return False
 
 
+def _rescan(
+    session_factory: SessionFactory, paths: tuple[Path, ...], inspector: Callable[[Path], object]
+) -> None:
+    """Scan exactly these files as ``library.scan`` does, with the saved scan settings (0.9.10;
+    before, such a rescan always recorded an empty file's audit and never a cover's facts)."""
+
+    with session_factory() as session:
+        settings = UserSettingsRepository(session).read()
+    ScanService.for_settings(session_factory, settings, inspector=inspector).scan(
+        OperationScope(roots=(), selected_files=paths)
+    )
+
+
 def recheck_unreachable_reads(
     session_factory: SessionFactory,
     records: Iterable[InventoryRecord],
     *,
     inspector: Callable[[Path], object] = inspect_media,
-    batch_size: int = 1000,
 ) -> UnreachableReadRecheck:
     """0.7.93 (a NAS outage made dozens of healthy files
     ``source_recovery_required``): read again the rows an unreadable moment left behind, when
@@ -175,9 +188,7 @@ def recheck_unreachable_reads(
         ):
             reaudit.append(record)
     if rescan:
-        ScanService(session_factory, inspector=inspector, batch_size=batch_size).scan(
-            OperationScope(roots=(), selected_files=tuple(dict.fromkeys(rescan)))
-        )
+        _rescan(session_factory, tuple(dict.fromkeys(rescan)), inspector)
 
     class _Never:
         def is_cancelled(self) -> bool:
@@ -196,7 +207,6 @@ def refresh_stale_inventory(
     records: Iterable[InventoryRecord],
     *,
     inspector: Callable[[Path], object] = inspect_media,
-    batch_size: int = 1000,
 ) -> StaleInventoryRefresh:
     """Rescan each stale row exactly as ``library.scan`` of the selected file would."""
 
@@ -209,7 +219,5 @@ def refresh_stale_inventory(
     held = tuple(path for path in stale if normalize_path(path) in holds)
     rescan = tuple(path for path in stale if normalize_path(path) not in holds)
     for start in range(0, len(rescan), _MAXIMUM_RESCAN_FILES):
-        ScanService(session_factory, inspector=inspector, batch_size=batch_size).scan(
-            OperationScope(roots=(), selected_files=rescan[start : start + _MAXIMUM_RESCAN_FILES])
-        )
+        _rescan(session_factory, rescan[start : start + _MAXIMUM_RESCAN_FILES], inspector)
     return StaleInventoryRefresh(rescanned=rescan, held_for_recovery=held)

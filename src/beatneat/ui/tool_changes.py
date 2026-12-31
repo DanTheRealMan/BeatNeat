@@ -10,7 +10,7 @@ costs what its text costs.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Final, Literal
 
@@ -75,16 +75,20 @@ _BADGES: Final = {
     "choice": StatePresentation("choice", "", "accent", "solid", "", ""),
     "left_out": StatePresentation("left_out", "", "neutral", "outline", "", ""),
 }
+_RIGHT: Final = StatePresentation("right", "", "ok", "solid", "\u2713", "")
 
 
 @dataclass(frozen=True, slots=True)
 class CellNote:
-    """A change cell without a change: the row waits for a choice, or is left out, and why."""
+    """A change cell without a change: the row waits for a choice, or is left out, and why; or
+    all is right (0.9.10: a green check mark with the tool's own words in ``why``)."""
 
-    kind: Literal["choice", "left_out"]
+    kind: Literal["choice", "left_out", "right"]
     why: str = ""
 
     def badge(self) -> str:
+        if self.kind == "right":
+            return self.why or labels.TOOL_ANSWERS_RIGHT()
         return (
             labels.TOOL_PAGE_NEEDS_CHOICE()
             if self.kind == "choice"
@@ -92,7 +96,7 @@ class CellNote:
         )
 
     def text(self) -> str:
-        if not self.why:
+        if not self.why or self.kind == "right":
             return self.badge()
         return labels.TOOL_PAGE_BADGE_WHY(badge=self.badge(), why=self.why)
 
@@ -100,13 +104,14 @@ class CellNote:
 
 
 def change_item(content: Change | CellNote) -> QTableWidgetItem:
-    """The change cell of one row. Its text sorts, copies and is spoken; the delegate paints."""
+    """The change cell of one row. Its text sorts, copies and is spoken; the delegate paints.
+    Hovering it gives the whole of a shortened change."""
 
     text = content.text()
     item = QTableWidgetItem(text)
     item.setData(CHANGE_ROLE, content)
     item.setData(Qt.ItemDataRole.AccessibleTextRole, content.spoken())
-    item.setToolTip(text)
+    item.setToolTip((content.whole if isinstance(content, Change) else "") or text)
     return item
 
 
@@ -145,9 +150,15 @@ class ChangeCellDelegate(QStyledItemDelegate):
     """Paints a tool's results. ``locked`` keeps the ticks as they are while it answers True
     (while the change is planned or written)."""
 
-    def __init__(self, view: QAbstractItemView, locked: Callable[[], bool] | None = None) -> None:
+    def __init__(
+        self,
+        view: QAbstractItemView,
+        locked: Callable[[], bool] | None = None,
+        single: Callable[[], bool] | None = None,
+    ) -> None:
         super().__init__(view)
         self._locked = locked
+        self._single = single
 
     def initStyleOption(
         self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
@@ -192,6 +203,31 @@ class ChangeCellDelegate(QStyledItemDelegate):
         option: QStyleOptionViewItem,
         index: QModelIndex | QPersistentModelIndex,
     ) -> None:
+        if (
+            index.column() == 0
+            and self._single
+            and self._single()
+            and index.flags() & Qt.ItemFlag.ItemIsUserCheckable
+        ):
+            radio = QStyleOptionViewItem(option)
+            self.initStyleOption(radio, index)
+            style = option.widget.style() if option.widget else QApplication.style()
+            rect = style.subElementRect(
+                QStyle.SubElement.SE_ItemViewItemCheckIndicator, radio, option.widget
+            )
+            radio.features &= ~QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, radio, painter, option.widget)
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            ink = option.palette.color(QPalette.ColorRole.Text)
+            painter.setPen(ink)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(rect.adjusted(1, 1, -1, -1))
+            if radio.checkState == Qt.CheckState.Checked:
+                painter.setBrush(ink)
+                painter.drawEllipse(rect.adjusted(5, 5, -5, -5))
+            painter.restore()
+            return
         content = index.data(CHANGE_ROLE)
         if not isinstance(content, Change | CellNote):
             super().paint(painter, option, index)
@@ -254,6 +290,11 @@ class ChangeCellDelegate(QStyledItemDelegate):
     def _paint_note(
         painter: QPainter, area: QRect, font: QFont, tokens: dict[str, str], note: CellNote
     ) -> None:
+        if note.kind == "right":
+            paint_state_badge(
+                painter, QRectF(area), replace(_RIGHT, word=note.badge()), tokens, font
+            )
+            return
         metrics = QFontMetrics(font)
         line = metrics.height()
         beside = area.width() - badge_width(font, note.badge())

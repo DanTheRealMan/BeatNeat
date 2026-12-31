@@ -44,6 +44,7 @@ from beatneat.application.settings_profile import (
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
+    V09100_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
@@ -61,6 +62,7 @@ from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository, ReviewDecisionTarget
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.identification import CandidateProposal, EvidenceItem
+from beatneat.providers import outgoing
 from beatneat.providers.http import HttpRequest, HttpResponse
 
 _NOW = datetime(2026, 11, 22, tzinfo=UTC)
@@ -96,7 +98,7 @@ class _Transport:
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     transport = _Transport()
-    monkeypatch.setattr(provider_runtime, "UrllibTransport", lambda **_kwargs: transport)
+    monkeypatch.setattr(outgoing, "UrllibTransport", lambda **_kwargs: transport)
     monkeypatch.setattr(provider_runtime, "SecureCredentialResolver", _Credentials)
     monkeypatch.setattr(
         ChromaprintAdapter,
@@ -382,7 +384,7 @@ def test_contribution_setting_round_trips_without_creating_consent_for_v84(tmp_p
     profiles = SettingsProfileService()
     profiles.export(UserSettings(acoustid_contributions_enabled=True), target)
     exported = json.loads(target.read_text(encoding="utf-8"))
-    assert exported["schema"] == "mp3-cleaner-settings-profile-v116"
+    assert exported["schema"] == "mp3-cleaner-settings-profile-v117"
     assert profiles.preview_import(target, UserSettings()).settings.acoustid_contributions_enabled
 
     exported["schema"] = "mp3-cleaner-settings-profile-v84"
@@ -419,6 +421,7 @@ def test_contribution_setting_round_trips_without_creating_consent_for_v84(tmp_p
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
         | V0990_PROFILE_FIELDS
+        | V09100_PROFILE_FIELDS
     ):
         del exported["settings"][field]
     exported["preserved_on_import"] = sorted(

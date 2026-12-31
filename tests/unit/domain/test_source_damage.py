@@ -111,8 +111,8 @@ def test_labels_distinguish_damaged_from_repairable() -> None:
     assert SOURCE_INTEGRITY_LABELS["damaged"] == "Damaged (manual review)"
     assert SOURCE_INTEGRITY_LABELS["repairable"] == "Repairable (lossless repair)"
     assert "truncated_final_frame" in NON_DAMAGE_FAIL_CODES
-    assert "will not write a damaged source automatically" in DAMAGED_SOURCE_GUIDANCE
-    assert "known-good source" in DAMAGED_SOURCE_GUIDANCE
+    assert "doesn't write to a damaged file automatically" in DAMAGED_SOURCE_GUIDANCE
+    assert "Replace this file with a good copy" in DAMAGED_SOURCE_GUIDANCE
 
 
 def test_plain_language_lists_damage_first_with_stored_numbers() -> None:

@@ -151,11 +151,9 @@ def test_the_list_says_of_a_tool_what_its_page_said(
 _NEVER = {
     "content_mismatch": 2,
     "cover_only": 2,
-    "duration_header": 1,
-    "final_frames": 1,
-    "flac_rebuild": 1,
     "integrity": 2,
     "look_alikes": 2,
+    "repair_files": 2,
     "research": 2,
 }
 # They check only what BeatNeat wrote, or the pictures in the folders.

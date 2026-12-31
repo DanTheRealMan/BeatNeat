@@ -85,6 +85,10 @@ def test_activity_offers_the_same_undo_before_and_after_returning_the_files(
             with qtbot.capture_exceptions():
                 button.click()
                 qtbot.waitUntil(
+                    lambda w=window: not w.review_apply_controller._last_change.busy,
+                    timeout=_WAIT_MS,
+                )
+                qtbot.waitUntil(
                     lambda w=window: w.review_apply_controller.mutation_job.thread is None,
                     timeout=_WAIT_MS,
                 )

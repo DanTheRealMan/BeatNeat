@@ -3,11 +3,13 @@ from __future__ import annotations
 import pytest
 
 from beatneat.domain.format_conversion import (
+    CONVERSION_IO_ERROR,
     ConversionOptions,
     ConversionPlanningError,
     ConversionSourceAudio,
     ConversionTarget,
     Mp3Preset,
+    conversion_error,
     plan_conversion_audio,
 )
 
@@ -92,7 +94,7 @@ def test_lossy_to_lossy_warns_and_lossy_to_lossless_labels_the_larger_copy():
     assert lossy.bitrate_kbps == 192
     assert lossy.verification == "duration_and_fingerprint"
     assert lossless.warning == "Same audio, bigger file."
-    assert lossless.verification == "duration_and_fingerprint"
+    assert lossless.verification == "identical_transformed_pcm"
 
 
 @pytest.mark.parametrize(
@@ -155,12 +157,12 @@ def test_lossless_caps_bind_the_exact_transformed_pcm_reference():
         (32_000, None, 48_000),
         (22_050, None, 24_000),
         (8_000, None, 8_000),
-        (96_000, 44_100, 48_000),
-        (48_000, 32_000, 48_000),
+        (96_000, 44_100, 24_000),
+        (48_000, 32_000, 24_000),
         (48_000, 24_000, 24_000),
     ],
 )
-def test_opus_takes_the_next_higher_rate_so_that_no_treble_is_cut_off(source_rate, cap, rate):
+def test_opus_keeps_treble_unless_a_cap_prevents_it(source_rate, cap, rate):
     """Opus has no 44.1 kHz. With the next lower rate, 24 kHz, a CD song lost all above 12 kHz."""
 
     source = ConversionSourceAudio(source_rate, 2, None, False)
@@ -173,3 +175,72 @@ def test_opus_takes_the_next_higher_rate_so_that_no_treble_is_cut_off(source_rat
     assert plan.bitrate_kbps == 96
     assert plan.verification == "duration_and_fingerprint"
     assert "48 kHz" in plan.playback_note
+
+
+@pytest.mark.parametrize(
+    ("lossless", "target", "caps", "loss", "note"),
+    [
+        (True, ConversionTarget.FLAC, {}, "", "The new file holds the same sound."),
+        (True, ConversionTarget.MP3, {}, "lossy", "MP3 is lossy, so quality is lost for good."),
+        (
+            True,
+            ConversionTarget.FLAC,
+            {"sample_bits_cap": 16, "sample_rate_cap_hz": 48_000},
+            "reduced",
+            "The sound is reduced to 16-bit/48 kHz for good.",
+        ),
+        (False, ConversionTarget.FLAC, {}, "", "Same audio, bigger file."),
+        (
+            False,
+            ConversionTarget.OPUS,
+            {},
+            "lossy_again",
+            "The file is lossy already. Converting it again loses more quality for good.",
+        ),
+    ],
+)
+def test_what_the_new_file_lacks_for_good_is_said(lossless, target, caps, loss, note):
+    source = ConversionSourceAudio(
+        96_000 if lossless else 44_100, 2, 24 if lossless else None, lossless
+    )
+    if target is ConversionTarget.MP3:
+        caps = {"sample_rate_cap_hz": 48_000}
+    plan = plan_conversion_audio(source, ConversionOptions(target, **caps))
+
+    assert plan.quality_loss == loss
+    assert plan.quality_note == note
+
+
+@pytest.mark.parametrize(("channels", "asked", "taken"), [(1, 320, 256), (2, 510, 510)])
+def test_opus_takes_no_more_bits_than_its_channels_can_have(channels, asked, taken):
+    source = ConversionSourceAudio(48_000, channels, 16, True)
+    options = ConversionOptions(ConversionTarget.OPUS, bitrate_kbps=asked)
+    assert plan_conversion_audio(source, options).bitrate_kbps == taken
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "[WinError 5] Access is denied: 'C:\\\\Music\\\\One.flac'",
+        "[WinError 32] The process cannot access the file: 'C:\\\\a.wav' -> 'C:\\\\b\\\\.a.wav'",
+        '[Errno 13] Permission denied: "/music/It\'s one.flac"',
+        "[Errno 28] No space left on device",
+    ],
+)
+def test_only_the_technical_part_of_a_waiting_row_gets_plain_words(error: str) -> None:
+    """The row also says where the original is. That sentence was lost with the technical part."""
+
+    where = (
+        'The original is in recovery at "C:\\Recovery\\.convert-7f\\One.wav". Start BeatNeat again.'
+    )
+    assert conversion_error(error) == CONVERSION_IO_ERROR
+    assert conversion_error(f"{error} {where}") == f"{CONVERSION_IO_ERROR} {where}"
+    assert conversion_error(f"Undo did not finish. {error} {where}") == (
+        f"Undo did not finish. {CONVERSION_IO_ERROR} {where}"
+    )
+
+
+def test_an_error_of_the_system_or_with_a_hidden_name_gets_plain_words() -> None:
+    assert conversion_error(PermissionError(13, "Permission denied")) == CONVERSION_IO_ERROR
+    assert conversion_error("could not open .convert-7f/One.flac") == CONVERSION_IO_ERROR
+    assert conversion_error("The song has no sound.") == "The song has no sound."

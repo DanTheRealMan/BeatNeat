@@ -122,7 +122,7 @@ from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.identification import CandidateRecord
 from beatneat.domain.pipeline import ReviewState
 from beatneat.providers.artwork import ArtworkImageBytes
-from beatneat.ui import thread_lifetime
+from beatneat.ui import plex_undo, thread_lifetime
 from beatneat.ui.background_workers import (
     ArtworkMutationResult,
     ArtworkMutationWorker,
@@ -131,6 +131,7 @@ from beatneat.ui.background_workers import (
 from beatneat.ui.desktop_writer import lease_refusal
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.image_decode import decode_image, encode_image
+from beatneat.ui.notices import show_notice
 from beatneat.ui.review_items import require_reviewer_artwork_file_unchanged
 from beatneat.ui.review_records import (
     ArtworkApplyPreflight,
@@ -261,7 +262,7 @@ class ArtworkApplyController(JobController):
         )
         self.mutation_job: WindowJob[ArtworkMutationWorker] = WindowJob(
             "artwork_mutation",
-            closing_status="Waiting for artwork transaction before exit...",
+            closing_status="Waiting for the cover write to finish before exit...",
             label="Embedding covers",
             controls=JobControls(
                 pause_note=(
@@ -474,6 +475,8 @@ class ArtworkApplyController(JobController):
         """Embed the saved covers the remembered files still wait for, once no write runs."""
 
         window = self._window
+        if window._close_committed:
+            return  # The close pause still processes timers. Leave these for the next start.
         # Merge the startup snapshot with the pending confirmations before dispatch.
         # Otherwise its late result can requeue a cover that just finished writing.
         if self._saved_cover_write_running or (
@@ -1056,7 +1059,7 @@ class ArtworkApplyController(JobController):
         ):
             return (resolved_source,)
         siblings = tuple(path for path in normalized_paths if path != resolved_source)
-        box = QMessageBox(self._window)
+        box = show_notice("box", self._window)
         box.setObjectName("sharedArtworkConfirmationDialog")
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Apply Artwork To Matching Album Tracks?")
@@ -1763,6 +1766,7 @@ class ArtworkApplyController(JobController):
                 scope=str(receipt.source_path),
                 changes=(
                     "Entire MP3: current committed version → exact pre-artwork backup",
+                    *plex_undo.question(self._window),
                     *(f"Remove the image created at {path}" for path in companions),
                 ),
                 unchanged=("Library settings", "Recorded Review decision"),
@@ -2089,25 +2093,21 @@ class ArtworkApplyController(JobController):
         source = self._window._pending_bundled_artwork_source
         if bundle is None or source is None:
             return
+        if self._window._close_committed or getattr(self._window, "_components_shut_down", False):
+            return  # 0.9.10: the window closed; the next start writes the saved cover
         if self._artwork_mutation_busy(self._bundled_artwork_scope or (source,), bundled=True):
             self._retry_bundled_artwork(source, bundle.source_path)
             return
         retain_artwork_backup = bundle.backup_retained
         cohort_sources = self._bundled_artwork_scope
         if cohort_sources is None:
-            mapped_cohort_sources = bind_artwork_cohort_primary(
+            # A tag confirmation lists one cover. Never offer to add other files
+            # after the metadata has already been committed. Only an explicit
+            # preview scope can supply paths beyond the renamed primary.
+            cohort_sources = bind_artwork_cohort_primary(
                 source,
-                bundle.confirmed_sources
-                if bundle.confirmed_sources is not None
-                else bundle.cohort.paths,
+                bundle.confirmed_sources or (bundle.source_path,),
                 replaced_source=bundle.source_path,
-            )
-            cohort_sources = (
-                mapped_cohort_sources
-                if bundle.confirmed_sources is not None
-                else self._confirm_shared_artwork_scope(
-                    source, cohort=replace(bundle.cohort, paths=mapped_cohort_sources)
-                )
             )
             self._bundled_artwork_scope = cohort_sources
         try:
@@ -2461,10 +2461,14 @@ class ArtworkApplyController(JobController):
                 job=self.mutation_job.thread,
             )
         elif not isinstance(receipt, ArtworkMutationReceipt):
+            plex_note, compare = plex_undo.after_restore(
+                self._window, [(refresh_path, refresh_path)] if refresh_path else []
+            )
             self._window.shell.announce(
                 "Restored 1 track.",
-                "Its earlier cover came back from the verified backup.",
-                view=self._window.shell.view_history("artwork"),
+                "Its earlier cover came back from the verified backup." + plex_note,
+                view=compare or self._window.shell.view_history("artwork"),
+                view_label=plex_undo.compare_label() if compare else "View",
                 job=self.mutation_job.thread,
             )
         self._window.history_controller.reload_artwork_transaction_history()
@@ -2493,6 +2497,8 @@ class ArtworkApplyController(JobController):
             return
         detail = safe_status_error(message)
         undone = message.startswith(_APPLY_UNDONE)
+        if not undone:
+            self.mutation_job.notify_failure(self._window)
         self._window.review_page.cover_art_metadata_status.setText(
             detail if undone else f"Artwork transaction refused - {detail[:180]}"
         )

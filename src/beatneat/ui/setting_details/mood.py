@@ -1,4 +1,4 @@
-"""Informationals for the optional Mood add-on and its local Review queue."""
+"""Informationals for the optional Mood add-on and the Mood tool."""
 
 from beatneat.audio.mood_signal import ADDON_REQUIRED
 from beatneat.ui.setting_details.model import SettingDetails, choice, off, on
@@ -8,35 +8,33 @@ DETAILS = {
         decides=(
             "When on, current model scores below 80% confidence still qualify, so a mid-energy "
             "track can stay in the measured part of an ordered playlist; off waits until you "
-            "confirm the band in Review."
+            "confirm the band in the Mood tool."
         ),
         options=(
             on("Use current model scores, including scores below 80% confidence."),
-            off("Use a score only after you confirm its band in Review."),
+            off("Use a score only after you confirm its band in the Mood tool."),
         ),
         default="On. A current score can qualify for ranges or ordering without a confirmed band.",
         example="A mid-energy track can stay in the measured part of an ordered playlist.",
         interactions=(
-            "Ranges and ordering use current model scores. Named rules use bands from Review."
+            "Ranges and ordering use current model scores. Named rules use the bands you confirmed."
         ),
-        when_to_change=(
-            "Turn this off to use only scores for Energy or Valence bands you confirmed in Review."
-        ),
+        when_to_change=("Turn this off to use only scores for Energy or Feel bands you confirmed."),
         safety=(
             "The preview binds this policy and shows the exact playlist order before you confirm."
         ),
     ),
     "mood_review_low_confidence": SettingDetails(
-        decides="Whether Review shows tracks with unresolved low-confidence axes.",
+        decides="Whether you are asked about songs the model could not place with 80% confidence.",
         options=(
-            on("Show the Mood to confirm filter in the Review list's Mood measurements."),
-            off("Hide the Mood to confirm filter."),
+            on("List them under To confirm, beside the tracks with a sure reading."),
+            off("List them under Unknown."),
         ),
-        default="Off. Mood suggestions and manual confirmations are available in the normal queue.",
-        example="Listen to a track with Unknown Valence and confirm Positive or Negative.",
-        interactions="The filter includes an axis below 80% until you confirm its band.",
+        default="Off. To confirm holds only the tracks with a sure energy or feel.",
+        example="Listen to a track with an unknown feel and confirm Positive or Negative.",
+        interactions="A track stays under To confirm until you confirm the band below 80%.",
         when_to_change="Turn it on when you want to listen to tracks the model found uncertain.",
-        safety="Review updates playlist facts. Mood tags use a separate exact preview.",
+        safety="Confirming saves facts for playlists. Mood tags have their own question.",
     ),
     "mood_analysis_enabled": SettingDetails(
         decides="Retains this computer's saved value from the former experimental Mood switch.",

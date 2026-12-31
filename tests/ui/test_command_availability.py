@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from threading import Event
 from typing import Any
 
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import QWidget
 
 from beatneat.automation.browser_review import broker
 from beatneat.config import UserSettings
+from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.browser_review_launch import BrowserReviewLauncher
 from beatneat.ui.recovery_check_dialog import RecoveryCheckDialog
 from beatneat.ui.toast import CompletionMessage
@@ -227,28 +229,34 @@ def test_sidecar_commands_explain_a_held_preview(
 
 
 def test_integrity_start_explains_a_held_check_and_can_restart(
-    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from beatneat.ui.integrity_recheck_dialog import IntegrityRecheckDialog
+    from beatneat.ui.integrity_check_page import SELECTED, IntegrityCheckPage
+    from beatneat.ui.integrity_recheck import IntegrityRecheck
 
-    dialog = IntegrityRecheckDialog(lambda: pytest.fail("No service should be reached."))
-    qtbot.addWidget(dialog)
+    recheck = IntegrityRecheck(lambda: pytest.fail("No service should be reached."))
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    page = IntegrityCheckPage(recheck, factory)
+    qtbot.addWidget(page)
+    page.set_scope(SELECTED, (tmp_path / "synthetic.mp3",), 1)
     activated: list[object] = []
-    monkeypatch.setattr(dialog._job, "start_or_continue", lambda *args: not activated.append(args))
+    monkeypatch.setattr(recheck.run_job, "start_or_continue", lambda *args: activated.append(args))
     running = True
-    monkeypatch.setattr(IntegrityRecheckDialog, "running", property(lambda _: running))
-    dialog._update_buttons()
-    assert not dialog.start_button.isEnabled()
-    assert "checking the files" in dialog.start_button.toolTip()
-    assert not dialog.start()
-    assert "checking the files" in dialog.status_label.text()
+    monkeypatch.setattr(IntegrityCheckPage, "running", property(lambda _: running))
+    page._update()
+    assert not page.start_button.isEnabled()
+    held = page.start_button.toolTip()
+    assert "checking the files" in held
+    page.press_check()
+    assert page.outcome.message_label.text() == held
     assert activated == []
 
     running = False
-    dialog._update_buttons()
-    assert dialog.start_button.isEnabled()
-    dialog.start_button.click()
-    assert len(activated) == 1
+    page._update()
+    assert page.start_button.isEnabled()
+    page.start_button.click()
+    qtbot.waitUntil(lambda: len(activated) == 1, timeout=10_000)
+    page.shutdown()
 
 
 def test_folder_artwork_shortcut_explains_a_held_audit(

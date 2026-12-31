@@ -18,7 +18,7 @@ Whether reviewed plugins may run, their limits and the plugins on this computer.
 | `plugin_removal_proposals` | [Plugins → Installed plugins → When a plugin is removed](#setting-plugin-removal-proposals) | Withdraw its waiting proposals | `withdraw` · `keep` | Withdraw or keep a removed plugin's proposals that still wait in Review. | yes |
 | `plugin_evidence_in_deep_research` | [Plugins → Plugins → Advanced → Plugin evidence in Deep Research](#setting-plugin-evidence-in-deep-research) | On | On · Off | Let plugin sources add evidence to Deep Research, labelled with the plugin's name. | yes |
 | `plugins_developer_mode` | [Plugins → Plugins → Advanced → Developer mode](#setting-plugins-developer-mode) | Off | On · Off | Allow unsigned plugins in development from the plugin folder's development folder. | machine-local |
-| `plugin_folder` | [Plugins → Plugins → Advanced → Plugin folder](#setting-plugin-folder) | The data folder's plugins folder | Empty · A folder path | Choose where plugins are unpacked, outside every library folder and the backup folder. | machine-local |
+| `plugin_folder` | [Plugins → Plugins → Advanced → Plugin folder](#setting-plugin-folder) | The data folder's plugins folder | Empty · A folder path | Choose where plugins are unpacked, outside the library and recovery folders. | machine-local |
 | `plugin_batch_time_limit_seconds` | [Plugins → Limits → Advanced → Time per batch](#setting-plugin-batch-time-limit-seconds) | 60 s | 5 s · 600 s | Stop a plugin's batch that runs longer than this. | machine-local |
 | `plugin_memory_limit_mb` | [Plugins → Limits → Advanced → Memory per plugin](#setting-plugin-memory-limit-mb) | 512 MB | 256 MB · 2,048 MB | Stop a plugin that uses more memory than this. | machine-local |
 | `plugin_cpu_limit_percent` | [Plugins → Limits → Advanced → Processor share per plugin](#setting-plugin-cpu-limit-percent) | 50 % | 10 % · 100 % | Cap the share of this computer's processors one plugin may use. | machine-local |
@@ -209,7 +209,7 @@ Whether reviewed plugins may run, their limits and the plugins on this computer.
 **Choices and their effect**
 
 - **Empty**: The plugins folder in BeatNeat's data folder.
-- **A folder path**: That folder, for example D:\\Plugins. It must be outside every library folder and the backup folder; an install is refused otherwise.
+- **A folder path**: That folder, for example D:\\Plugins. It must be outside every library folder and the recovery folder. An install is refused otherwise.
 
 **Default.** Empty: the data folder's plugins folder, private to your account.
 

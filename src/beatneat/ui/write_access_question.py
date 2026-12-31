@@ -39,6 +39,7 @@ from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import ReadOnlyReason, ShownAction, WriterOffer, ask_at_click
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND
+from beatneat.ui.notices import show_notice
 from beatneat.ui.writer_takeover import API_SERVER_KIND, MCP_SERVER_KIND
 
 if TYPE_CHECKING:
@@ -196,7 +197,8 @@ class WriteAccessDialogs:
 
     @staticmethod
     def build(parent: QWidget | None, ask: WriteAccessAsk) -> QMessageBox:
-        box = QMessageBox(
+        box = show_notice(
+            "box",
             (QMessageBox.Icon.Warning if ask.waits else QMessageBox.Icon.Question)
             if ask.can_switch
             else QMessageBox.Icon.Information,

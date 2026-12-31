@@ -9,8 +9,9 @@ from PySide6.QtWidgets import QWidget
 
 from beatneat.ui import full_auto_controller
 from beatneat.ui.background_workers import FullAutoWorker, ScanCancellationToken
-from beatneat.ui.full_auto_controller import FullAutoController
+from beatneat.ui.full_auto_controller import PAGE, FullAutoController
 from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
+from beatneat.ui.messages_full_auto import SAMPLE
 from beatneat.ui.write_confirmation import StructuredWriteDialog
 
 
@@ -462,7 +463,7 @@ def test_full_auto_panel_distinguishes_expected_non_write_outcomes(
     )
 
     assert panel.queue_model.item(0, 5).text() == "Retry Queued"
-    assert "1 provider retries" in panel.summary_label.text()
+    assert "To try again: 1" in panel.summary_label.text()
     assert "0 failed" in panel.summary_label.text()
 
 
@@ -635,3 +636,120 @@ def test_full_auto_panel_treats_a_filename_only_commit_as_undoable(
 
     assert panel.queue_model.item(0, 5).text() == "Applied"
     assert panel.undo_button.isEnabled()
+
+
+def test_large_auto_asks_once_after_the_entire_preview(qtbot, tmp_path, monkeypatch):
+    from beatneat.config import UserSettings
+
+    paths = tuple(tmp_path / f"Song {n}.mp3" for n in range(257))
+    events = []
+
+    def preview(selected):
+        assert selected == list(paths)
+        events.append("preview")
+        return {"confirmation_id": "f" * 64, "preview": {"paths": list(map(str, selected))}}
+
+    def execute(selected, **kwargs):
+        events.append((selected[-1], kwargs["confirmation_id"]))
+        return {"count": len(paths)}
+
+    service = SimpleNamespace(preview_full_auto=preview, execute_full_auto=execute)
+    window = QWidget()
+    qtbot.addWidget(window)
+    window._user_settings = UserSettings()
+    controller = FullAutoController(window)
+    controller._full_auto_batch = paths
+    worker = FullAutoWorker(service, paths, ScanCancellationToken())
+    controller.job.worker = worker
+    worker.companion_preview.connect(controller._on_companion_preview)
+
+    def confirm(parent, spec):
+        # The question lists the first 256 songs and says so; the preview covered all of them.
+        assert SAMPLE(count=str(PAGE)) in spec.summary
+        events.append(len(spec.rows))
+        return True
+
+    monkeypatch.setattr(full_auto_controller, "confirm_write", confirm)
+    worker.run()
+    assert events == ["preview", PAGE, (paths[-1], "f" * 64)]
+
+
+def test_auto_queue_keeps_selection_identity_after_sort(qtbot, tmp_path):
+    panel = FullAutoDecisionPanel()
+    qtbot.addWidget(panel)
+    first, last = tmp_path / "Z.mp3", tmp_path / "A.mp3"
+    panel.begin((first, last))
+    panel.queue_model.sort(1, Qt.SortOrder.AscendingOrder)
+    panel.mark_undoing(str(first))
+    assert panel.queue_model.item(1, 5).text() == "Undoing"
+    assert panel.queue_model.item(0, 5).text() == "Waiting"
+
+
+def test_server_reads_each_remaining_page_and_refuses_a_changed_segment(tmp_path):
+    from beatneat.ui.server_full_auto import DesktopServerUnavailable, ServerFullAuto
+
+    paths = [tmp_path / f"Track {n}.mp3" for n in range(502)]
+    changed = False
+
+    def get(run_id, *, items_limit, items_offset=0):
+        return dict(
+            run_id=run_id,
+            operation="library.full_auto.execute",
+            status="paused",
+            segment=2 if changed and items_offset else 1,
+            item_count=len(paths),
+            items_offset=items_offset,
+            items=[
+                dict(item=str(path), state="pending")
+                for path in paths[items_offset : items_offset + items_limit]
+            ],
+        )
+
+    controller = ServerFullAuto(lambda: SimpleNamespace(get=get))
+    assert controller._remaining("r") == (tuple(paths), 1)
+    changed = True
+    with pytest.raises(DesktopServerUnavailable):
+        controller._remaining("r")
+
+
+def test_large_library_actions_can_start_without_enabling_other_writes(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from beatneat.ui import audio_tools_controller as audio
+    from beatneat.ui import library_actions_controller as library
+
+    window = Mock()
+    window._has_active_job.return_value = False
+    window._library_processing_thread = window.full_auto_controller.job.thread = None
+    window.library_processing_controller.owned_background_batch_paths.return_value = set()
+    window.library_processing_controller.owned_library_processing_paths.return_value = set()
+    window.plex_sync_controller.plex_setup_blocker.return_value = None
+    window._deep_research_settings_ready.return_value = True
+    window._safe_mode = False
+    actions = window.library_actions_controller
+    actions._window = window
+    actions._selection_summary.return_value = library._SelectionSummary(
+        300000, 0, True, None, frozenset
+    )
+    monkeypatch.setattr(
+        library, "set_action_blocker", lambda button, reason, *, enabled: button.setEnabled(enabled)
+    )
+    library.LibraryActionsController.update_library_actions(actions)
+    page = window.library_page
+    page.full_auto_process_button.setEnabled.assert_called_once_with(True)
+    page.audio_integrity_button.setEnabled.assert_called_once_with(True)
+    page.deep_research_selected_button.setEnabled.assert_called_once_with(True)
+    page.delete_library_files_button.setEnabled.assert_called_once_with(False)
+    window._reject_start_while_busy.return_value = False
+    monkeypatch.setattr(audio, "guard_start", lambda *args: True)
+    actions.inventory_selection_count.return_value = 257
+    paths = tuple(tmp_path / f"track{n}.mp3" for n in range(257))
+    actions.selected_inventory_records.return_value = tuple(SimpleNamespace(path=p) for p in paths)
+    tools = window.audio_tools_controller
+    tools._window = window
+    audio.AudioToolsController.audit_selected_audio(tools)
+    run = window.track_menu_controller.run_selected_on_server
+    assert run.call_args.args == ("library.integrity_audit", paths)
+    actions.inventory_selection_count.return_value = 258
+    audio.AudioToolsController.audit_selected_audio(tools)
+    assert run.call_count == 1

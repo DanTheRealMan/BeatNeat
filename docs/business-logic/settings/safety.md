@@ -20,7 +20,7 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 | `recovery_max_bytes` | [Backups and recovery → Recovery space → Maximum recovery space](#setting-recovery-max-bytes) | 5 GiB | 1-1,125,899,906,842,624 bytes · Not a whole number of GiB · Above the proposed limit · Any value, with Disabled or Limit by file count · Any value, with Recovery limit sizing Follow the proposal | Set the disk-space limit for files in the recovery folder. | yes |
 | `recovery_min_free_percent` | [Backups and recovery → Recovery space → Low disk warning](#setting-recovery-min-free-percent) | 5 % | 0 · 1-50 | Warn when a write would leave less than this percentage free on the backup drive. | yes |
 | `apply_changes_immediately` | [Backups and recovery → Writes → Apply confirmation](#setting-apply-changes-immediately) | Off | On · Off | Use desktop Apply and eligible Rename clicks as the write confirmation. | yes |
-| `tag_editor_enabled` | [Backups and recovery → Writes → Tag editor](#setting-tag-editor-enabled) | Off | On · Off | Preview and confirm tag changes to selected Library tracks. | yes |
+| `tag_editor_enabled` | [Backups and recovery → Writes → Tag editor](#setting-tag-editor-enabled) | Off | On · Off | Edit tags in Library. Full Auto keeps the title and year you enter by hand. | yes |
 | `approved_damage_handling` | [Backups and recovery → Writes → When an approved file is damaged](#setting-approved-damage-handling) | Repair it first, then apply | `repair_first` · `skip` | Choose whether Apply repairs an approved damaged file first or skips it. | yes |
 | `frames_only_backup` | [Backups and recovery → Backups and Undo → Advanced → Frames-only write backups](#setting-frames-only-backup) | Keep the backup for Undo | `retain` · `backup_strategy` | Keep backups for writes that only align original dates, compilation flags or artist sort. | yes |
 | `journal_tag_before_state` | [Backups and recovery → Backups and Undo → Advanced → Tag history](#setting-journal-tag-before-state) | On | On · Off | Record earlier tag values that audits can use later. | yes |
@@ -53,22 +53,22 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 <details>
 <summary><b>Backup strategy</b> · <code>backup_strategy</code> · default: Full file backup</summary>
 
-**What it decides.** Whether BeatNeat normally keeps a verified backup after the write and the library update succeed. Full file backup keeps the original for Undo. Database history only saves space but usually leaves no file Undo. This applies to tag and cover writes from the desktop, CLI, HTTP API and MCP.
+**What it decides.** Whether BeatNeat normally keeps a verified backup after the write and the library update succeed. Full file backup keeps the original for Undo. Database history only can save space by rebuilding songs from saved tags during Undo in Full Auto and Review runs. Some individual changes still need full copies for Undo.
 
 **Choices and their effect**
 
-- **Full file backup · Recommended** (`full_file`): The verified backup stays in its operation folder under the Backup directory after the commit. File Undo stays available and restart-safe (Undo, Bulk Undo, Undo cover write, each repair's Undo), a truncated-frame repair can be reverted with audio repair undo, and Library \> Credits and Library \> Comment Frames can use the kept backup as exact evidence of the file before the write. The folder grows with every write until you clean it up by hand (Retention, Clear all backups).
-- **Database history only (no file Undo after commit)** (`database_history`): BeatNeat still makes and verifies the backup for crash recovery. It normally releases the copy after the write and the library update succeed. The copy stays if another program has saved over the song by then. Activity keeps the record. File Undo needs a kept backup. An explicit field removal always keeps one. A truncated final frame repair keeps the bytes it removed, so you can undo it with either setting.
+- **Full file backup · Recommended** (`full_file`): The verified backup stays in its operation folder under the Recovery folder after the commit. File Undo stays available and restart-safe (Undo, Bulk Undo, Undo cover write, each repair's Undo), a truncated-frame repair can be reverted with audio repair undo, and Library \> Credits and Library \> Comment Frames can use the kept backup as exact evidence of the file before the write. The folder grows with every write until you clean it up by hand (Retention, Clear all backups).
+- **Database history only** (`database_history`): BeatNeat still makes and verifies the backup for crash recovery. It normally releases the copy after the write and the library update succeed. The copy stays if another program has saved over the song by then. Activity keeps the record. Full Auto keeps the original when a cover changes or saved tags cannot restore the exact file. An explicit field removal always keeps one. A truncated final frame repair keeps the bytes it removed, so you can undo it with either setting.
 
 **Default.** Full file backup keeps the original for Undo. When a backup has been released, the Credits audit can still look for a missing producer credit in Tag history or a byte-identical copy in the library.
 
 **Example.** After you fix the title on 01 Dawn.mp3, Full file backup keeps the verified original for Undo.
 
-**Works with other settings.** Backups go to Backup directory and are counted by Recovery capacity limit under both values, because the temporary copy needs the room during the write. Tag history can keep a limited record of earlier values. Retention and Clear all backups apply to kept backups. Changing this setting never deletes a backup already kept or brings back one already released.
+**Works with other settings.** Backups go to Recovery folder and are counted by Recovery capacity limit under both values, because the temporary copy needs the room during the write. Tag history can keep a limited record of earlier values. Retention and Clear all backups apply to kept backups. Changing this setting never deletes a backup already kept or brings back one already released.
 
-**When to change it.** Keep Full file backup while you are still checking what the tool writes and while the backup disk has room. Choose Database history only for large unattended runs on a disk that cannot hold a copy of every written file, if you can do without file Undo.
+**When to change it.** Keep Full file backup while you are still checking what the tool writes and while the backup disk has room. Choose Database history only for large unattended runs on a disk that cannot hold a copy of every song. Check the space estimate and any changes that need their own Undo before you start.
 
-**What never changes.** Neither value skips the backup: every write copies and verifies the original before it stages, verifies the staged copy and promotes it without replacing another file, and a backup is released only after the media commit and the inventory projection both succeeded. Filename-only renames (`filename-renames`) and managed recovery copies (Library Delete, duplicate removals, converted originals) are kept either way.
+**What never changes.** Neither value skips the backup: every write copies and verifies the original before it stages, verifies the staged copy and promotes it without replacing another file, and a backup is released only after the media commit and the inventory projection both succeeded. Filename-only renames (`filename-renames`) and the recovery folder copies (Library Delete, duplicate removals, converted originals) are kept either way.
 
 *Settings → Backups and recovery → Backups and Undo → Backup strategy · exported and imported with settings profiles.*
 
@@ -78,18 +78,18 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 <details>
 <summary><b>Recovery folder</b> · <code>backup_directory</code> · default: None</summary>
 
-**What it decides.** Before staging any change, each write copies the original into its own operation folder here and checks its size and SHA-256; while the field is empty, no file write can run. The folder also receives the copies of other operations and everything BeatNeat moves into managed recovery, in folders such as `filename-renames`, `duplicate-recovery`, `lossless-conversion-recovery` and `interrupted-stage`. The transaction journal itself is kept in the application database. Every interface reads the same saved value: Apply, Bulk Apply, Full Auto, cover embeds, Rename, the batch repairs and the unification, truncated-frame repairs, conversions that replace originals, deletions and folder-image moves into managed recovery, the backup usage status, Retention and Clear all backups; the settings update saves it.
+**What it decides.** Before staging any change, each write copies the original into its own operation folder here and checks its size and SHA-256; while the field is empty, no file write can run. The folder also receives the copies of other operations and everything BeatNeat moves into the recovery folder, in folders such as `filename-renames`, `duplicate-recovery`, `lossless-conversion-recovery` and `interrupted-stage`. The transaction journal itself is kept in the application database. Every interface reads the same saved value: Apply, Bulk Apply, Full Auto, cover embeds, Rename, the batch repairs and the unification, truncated-frame repairs, conversions that replace originals, deletions and folder-image moves into the recovery folder, the backup usage status, Retention and Clear all backups; the settings update saves it.
 
 **Choices and their effect**
 
-- **Empty**: No file write can run: Apply, Bulk Apply, Rename, cover embeds and the repairs refuse with "Choose a backup directory in Settings \> Backups and recovery first", Full Auto Process is unavailable (the Auto Processing Studio names the missing setting) and there is nothing to measure or clean up. Scanning, research and Review still work.
+- **Empty**: Choose a Recovery folder before writing files or starting Full Auto. Scanning, research and Review still work.
 - **A folder path**: Each write creates its own operation folder there, copies the original into it and verifies its size and SHA-256 before it stages anything. A metadata write or a Rename refuses a folder that lies inside the file's library root or contains it, and a cover write refuses the file's own folder. The folder must hold only real folders and regular files: a link or reparse point in it stops the capacity measurement and the cleanup.
 
 **Default.** Empty: BeatNeat cannot guess a place outside your library with room for backups, so nothing is written until you choose one. The value is machine-local: settings profiles do not export it.
 
 **Example.** With music under M:\\Music and D:\\MP3-Recovery selected here, Apply copies the original to a new operation folder under D:\\MP3-Recovery before staging its changes.
 
-**Works with other settings.** Backup strategy decides whether backups stay there; Recovery capacity limit, Maximum recovery files, Maximum recovery space and Low disk warning measure this folder and its disk; Retention (Retention (days)) and Clear all backups clean it. Full Auto needs it as it needs Full Auto Process, Network privacy and Embedding. It is bound into every Apply manifest (the backup path is part of its ID), the Full Auto preview, the cover-retry preview (the cover retry preview) and the deletion and folder-image previews that use managed recovery, so changing it invalidates those pending confirmation IDs.
+**Works with other settings.** Backup strategy decides whether backups stay there; Recovery capacity limit, Maximum recovery files, Maximum recovery space and Low disk warning measure this folder and its disk; Retention (Retention (days)) and Clear all backups clean it. Full Auto needs it as it needs Full Auto Process, Network privacy and Embedding. It is bound into every Apply manifest (the backup path is part of its ID), the Full Auto preview, the cover-retry preview (the cover retry preview) and the deletion and folder-image previews that use the recovery folder, so changing it invalidates those pending confirmation IDs.
 
 **When to change it.** Choose it once, on a disk with room for a copy of every file you expect to write. Changing it later leaves existing backups where they are: the Undo of an older write still uses the backup path its journal recorded, but backup usage, Retention and Clear all backups only look at the new folder.
 
@@ -114,7 +114,7 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 
 **Example.** With 30 days selected, a tag write undone 45 days ago can appear in the next cleanup preview.
 
-**Works with other settings.** Works on the backups in Backup directory; under Database history only (Backup strategy) committed writes keep no backup, so there is little to find. Clear all backups is separate and ignores this age: it retires the backup of every terminal transaction (and with it their Undo), to the Recycle Bin or permanently. Neither touches interrupted-stage copies, truncated-frame repair backups or managed-recovery folders.
+**Works with other settings.** Checks full copies kept in the Recovery folder with either setting. Clear all backups is separate and ignores this age: it retires the backup of every terminal transaction (and with it their Undo), to the Recycle Bin or permanently. Neither touches interrupted-stage copies, truncated-frame repair backups or managed-recovery folders.
 
 **When to change it.** Lower it before a cleanup to include more recent failed or undone writes; raise it to keep those backups longer. To free space taken by committed writes, use Clear All Backups, knowing that it ends their Undo.
 
@@ -132,14 +132,14 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 
 **Choices and their effect**
 
-- **Recovery folder** (`managed_recovery`): Keep a verified copy in the recovery folder. Undo a batch in History, including after reopening BeatNeat.
+- **Recovery folder** (`managed_recovery`): Keep a verified copy in the recovery folder. Undo a batch in Activity, including after reopening BeatNeat.
 - **Windows Recycle Bin** (`windows_recycle_bin`): Send local originals to the Windows Recycle Bin. Use Windows to restore those originals. App Undo is unavailable for them.
 
 **Default.** Recovery folder. This preference is saved on this computer.
 
 **Example.** With Windows Recycle Bin selected, you can restore a confirmed removal of a duplicate on your local drive from the Recycle Bin.
 
-**Works with other settings.** Choose a backup directory outside the Library. Recovery capacity and retention also apply to these copies. Network files always use managed recovery.
+**Works with other settings.** Choose a Recovery folder outside the Library. Recovery capacity and retention also apply to these copies. Network files always use the recovery folder.
 
 **When to change it.** Use the Recycle Bin for local files if you prefer Windows to handle their restore.
 
@@ -153,7 +153,7 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 <details>
 <summary><b>Recovery capacity limit</b> · <code>recovery_limit_mode</code> · default: Files and disk space</summary>
 
-**What it decides.** Under the default both Maximum recovery files and Maximum recovery space can stop an action before the disk fills, while Disabled only measures usage and keeps the Low disk warning. Before each write, and in each preview, BeatNeat walks the Backup directory, counts its regular files and bytes, adds the backups the action would create (one per file, its size) and compares the projection with the limits. Read by every action that creates a backup or a managed-recovery copy: Apply and Bulk Apply, Full Auto, cover embeds, Rename, the batch repairs and the unification, deletions and duplicate removals into managed recovery, conversions that replace originals and truncated-frame repairs, in the desktop, CLI, HTTP API and MCP; the settings update saves it.
+**What it decides.** Under the default both Maximum recovery files and Maximum recovery space can stop an action before the disk fills, while Disabled only measures usage and keeps the Low disk warning. Before each write, and in each preview, BeatNeat walks the Backup directory, counts its regular files and bytes, adds the backups the action would create (one per file, its size) and compares the projection with the limits. Read by every action that creates a backup or a managed-recovery copy: Apply and Bulk Apply, Full Auto, cover embeds, Rename, the batch repairs and the unification, deletions and duplicate removals into the recovery folder, conversions that replace originals and truncated-frame repairs, in the desktop, CLI, HTTP API and MCP; the settings update saves it.
 
 A blocked action changes nothing: the desktop shows the limit reached, automation refuses with the projected and allowed values, the action's own need and, when it is higher, the limit proposed from the recovery volume, and Full Auto ends the track as `recovery_capacity_required` (needs attention). The planned batches' previews forecast which batches the limits would refuse.
 
@@ -168,11 +168,11 @@ A blocked action changes nothing: the desktop shows the limit reached, automatio
 
 **Example.** With Limit by disk space selected, a batch projected to bring recovery to 3,001 files and 4 GiB passes a 5 GiB capacity limit.
 
-**Works with other settings.** Measures Backup directory against Maximum recovery files and Maximum recovery space; the desktop enables only the controls the mode uses. Under Database history only (Backup strategy) the temporary backup is counted too. Retention (Retention (days)) and Clear all backups free room.
+**Works with other settings.** Measures Recovery folder against Maximum recovery files and Maximum recovery space; the desktop enables only the controls the mode uses. Under Database history only (Backup strategy) the temporary backup is counted too. Retention (Retention (days)) and Clear all backups free room.
 
 Not bound into a preview: each write measures again with the saved values. The automation service reuses a walk of the folder for up to 120 seconds (Full Auto checks several times per file); free space is always measured live. Recovery limit sizing decides whether those limits are the saved values or the limit proposed from the volume (Proposal share of free space).
 
-**When to change it.** Raise a limit rather than disabling the guard when the backup disk has room; clean up with Retention or Clear all backups when it has not. Disable it only when the backup folder has a disk of its own and you watch its usage yourself.
+**When to change it.** Raise a limit rather than disabling the guard when the backup disk has room; clean up with Retention or Clear all backups when it has not. Disable it only when the Recovery folder has a disk of its own and you watch its usage yourself.
 
 **What never changes.** The guard only blocks; it never deletes recovery evidence to make room. Whatever the mode, a recovery location holding a link, a reparse point or anything other than folders and regular files cannot be measured and the write stops, and every write still makes its verified backup.
 
@@ -184,7 +184,7 @@ Not bound into a preview: each write measures again with the saved values. The a
 <details>
 <summary><b>Maximum recovery files</b> · <code>recovery_max_file_count</code> · default: 3,000</summary>
 
-**What it decides.** The most regular files the recovery location (Backup directory) may hold after a write. Every file under it counts: kept backups, managed-recovery copies (removed duplicates, converted originals, folder images), rename copies and interrupted-stage copies. Enforced, by every interface, when Recovery capacity limit is Limit by file count or Limit by files and disk space; the settings update saves it.
+**What it decides.** The most regular files the recovery location (Recovery folder) may hold after a write. Every file under it counts: kept backups, managed-recovery copies (removed duplicates, converted originals, folder images), rename copies and interrupted-stage copies. Enforced, by every interface, when Recovery capacity limit is Limit by file count or Limit by files and disk space; the settings update saves it.
 
 **Choices and their effect**
 
@@ -195,7 +195,7 @@ Not bound into a preview: each write measures again with the saved values. The a
 
 **Example.** With a 3,000-file limit and 2,999 files in recovery, a write that needs two backups is refused.
 
-**Works with other settings.** Only enforced with Recovery capacity limit set to Limit by file count or Limit by files and disk space; it counts the files under Backup directory, which Settings \> Backups and recovery \> Backups and Undo \> Current backup usage shows. Retention (Retention (days)) and Clear all backups lower the count.
+**Works with other settings.** Only enforced with Recovery capacity limit set to Limit by file count or Limit by files and disk space; it counts the files under Recovery folder, which Settings \> Backups and recovery \> Backups and Undo \> Current backup usage shows. Retention (Retention (days)) and Clear all backups lower the count.
 
 **When to change it.** Raise it when Full file backup has filled it with backups you want to keep for Undo and the disk has room; lower it to be stopped earlier on a small backup disk.
 
@@ -209,7 +209,7 @@ Not bound into a preview: each write measures again with the saved values. The a
 <details>
 <summary><b>Maximum recovery space</b> · <code>recovery_max_bytes</code> · default: 5 GiB</summary>
 
-**What it decides.** The most bytes the regular files in the recovery location (Backup directory) may hold after a write. It is stored in bytes (1-1,125,899,906,842,624, that is up to 1 PiB), while the desktop shows and edits it in whole GiB (1-1,048,576 GiB). Enforced, by every interface, when Recovery capacity limit is Limit by disk space or Limit by files and disk space; the settings update saves it, in bytes.
+**What it decides.** The most bytes the regular files in the recovery location (Recovery folder) may hold after a write. It is stored in bytes (1-1,125,899,906,842,624, that is up to 1 PiB), while the desktop shows and edits it in whole GiB (1-1,048,576 GiB). Enforced, by every interface, when Recovery capacity limit is Limit by disk space or Limit by files and disk space; the settings update saves it, in bytes.
 
 **Choices and their effect**
 
@@ -250,7 +250,7 @@ Retention (Retention (days)) and Clear all backups free room. A refusal names th
 
 **Example.** A 200 GB backup drive has 12 GB free. With a 5% warning threshold, an operation that needs 3 GB for backups triggers the warning.
 
-**Works with other settings.** Applies whatever Recovery capacity limit says, including Disabled. Unlike Maximum recovery space, which limits the backup folder, it looks at the whole disk of Backup directory. Not bound into a preview.
+**Works with other settings.** Applies whatever Recovery capacity limit says, including Disabled. Unlike Maximum recovery space, which limits the Recovery folder, it looks at the whole disk of Recovery folder. Not bound into a preview.
 
 **When to change it.** Raise it when the backup disk also holds data that must not run out of room; set 0 when the disk is dedicated to backups and you rely on the recovery limits alone.
 
@@ -316,7 +316,7 @@ It also asks when companion files move, playlists change or a choice is needed. 
 <details>
 <summary><b>When an approved file is damaged</b> · <code>approved_damage_handling</code> · default: Repair it first, then apply</summary>
 
-**What it decides.** What Apply does with an approved change to a file whose integrity audit found damage. It covers every way Review writes: Apply of one track, Bulk Apply and the Apply bar's batch, Album mode, Apply sent to the background server while this window is read-only, and the same Apply through the HTTP API, MCP and the command line. Three of the app's lossless repairs can fix damage.
+**What it decides.** What Apply does with an approved change to a file whose integrity check found damage. It covers every way Review writes: Apply of one track, Bulk Apply and the Apply bar's batch, Album mode, Apply sent to the background server while this window is read-only, and the same Apply through the HTTP API, MCP and the command line. Three of the app's lossless repairs can fix damage.
 
 Repair final frames trims an MP3's cut-short last frame. Repair duration header gives an MP3 a correct playing-time header. FLAC repair fixes a FLAC file whose frames or metadata blocks fail their checks, here only when no sample is lost.
 
@@ -331,7 +331,7 @@ Attention notes, such as a low bit rate, never count as damage. One note is hand
 
 **Example.** You approve new tags for an MP3 whose last frame is cut short. The Apply preview shows "Repair: trim 1 truncated final frame (412 bytes)" and then the tag changes. After you confirm, the frame is trimmed, the file passes its audit again and the tags are written. Activity shows the trim and the tag change, each with its Undo.
 
-**Works with other settings.** A repair needs a backup folder (Backups and recovery \> Backups and Undo \> Backup directory) and room under the recovery limits; the duration header and FLAC repairs also need ffmpeg. Without them the file is skipped with that reason. In a batch the repairs run one file at a time inside the same Apply, with progress, Pause, Continue and Cancel.
+**Works with other settings.** A repair needs a Recovery folder and room under the recovery limits; the duration header and FLAC repairs also need ffmpeg. Without them the file is skipped with that reason. In a batch the repairs run one file at a time inside the same Apply, with progress, Pause, Continue and Cancel.
 
 Pause holds at the next file; Cancel writes no tags, puts back a file whose repair was under way and keeps the files repaired before it, each with its Undo. Continue goes on with the files you confirmed and never confirms anything new. A file whose repair fails is left out and the rest are written.
 
@@ -341,7 +341,7 @@ Full Auto keeps its own choices, Truncated final MP3 frame and Wrong duration he
 
 **When to change it.** Choose Skip it if Apply should never change a file's audio bytes, and you prefer to repair damaged files yourself from Tools before you apply their tags.
 
-**What never changes.** A repair never runs without its step in a preview you confirmed, and never on a file that changed since that preview. Every repair keeps its original: the trim keeps the trimmed bytes and a verified backup, and the other repairs move the original to managed recovery. The tags are never written to a file that still fails its audit, and a repair whose file is then skipped is put back.
+**What never changes.** A repair never runs without its step in a preview you confirmed, and never on a file that changed since that preview. Every repair keeps its original: the trim keeps the trimmed bytes and a verified backup, and the other repairs move the original to the recovery folder. The tags are never written to a file that still fails its audit, and a repair whose file is then skipped is put back.
 
 *Settings → Backups and recovery → Writes → When an approved file is damaged · exported and imported with settings profiles.*
 
@@ -441,7 +441,7 @@ With no headroom beyond the reserve the proposal is the current usage (no growth
 
 **Example.** A recovery folder on M: holds 255.9 GiB in about 31,000 files; M: has 9.1 TiB free of 14.6 TiB. The 5% reserve is 745 GiB, the headroom 8.4 TiB; at 50% the proposal is 255.9 GiB + 4.2 TiB = 4,540 GiB, rounded down to 4,500 GiB, and the file-count proposal at 8.4 MiB per file is 540,000 files. At 25% it would be about 2,400 GiB; on a nearly full volume (free space at or below the reserve) it is the 255.9 GiB already there.
 
-**Works with other settings.** Uses Low disk warning as the reserve and Backup directory for the volume. Compared with Maximum recovery space and Maximum recovery files for the warnings; with Recovery limit sizing Follow the proposal it sizes the enforced limit. A network volume (a mapped drive or a UNC share) is proposed from the sizes its server reports; a volume whose size cannot be read gives no proposal, with the reason.
+**Works with other settings.** Uses Low disk warning as the reserve and Recovery folder for the volume. Compared with Maximum recovery space and Maximum recovery files for the warnings; with Recovery limit sizing Follow the proposal it sizes the enforced limit. A network volume (a mapped drive or a UNC share) is proposed from the sizes its server reports; a volume whose size cannot be read gives no proposal, with the reason.
 
 **When to change it.** Lower it when the recovery volume holds other data that must keep room to grow; raise it when the volume is dedicated to recovery copies.
 
@@ -565,17 +565,17 @@ A step that makes no progress for this long is cancelled: nothing is written, th
 **Choices and their effect**
 
 - **Leave it out and name the conversion · Recommended** (`leave_out`): Apply leaves the file out and says why, naming the MPEG Layer II conversion. You run the conversion yourself, see its result, then apply the file again. Album mode keeps the track out of the album with the same words.
-- **Convert it first, then apply** (`convert_first`): The Apply preview shows a "Convert first (lossy)" row before the tag changes, for example "MPEG Layer II 160 kbps to MP3 320 kbps CBR", and one confirmation covers both. Apply converts the file through the MPEG Layer II conversion's own verified transaction: the tags and cover are copied, the length and a clean decode are checked, and the original goes to managed recovery. The file is audited again, then its tags are written. If the conversion fails, the file stays as it was and is left out with the reason.
+- **Convert it first, then apply** (`convert_first`): The Apply preview shows a "Convert first (lossy)" row before the tag changes, for example "MPEG Layer II 160 kbps to MP3 320 kbps CBR", and one confirmation covers both. Apply converts the file through the MPEG Layer II conversion's own verified transaction: the tags and cover are copied, the length and a clean decode are checked, and the original goes to the recovery folder. The file is audited again, then its tags are written. If the conversion fails, the file stays as it was and is left out with the reason.
 
 **Default.** Leave it out and name the conversion: the conversion is a lossy re-encode, and Apply makes only lossless repairs on its own unless you choose otherwise.
 
 **Example.** You approve new tags for a song whose file is MPEG Layer II at 160 kbps under an .mp3 name. With Convert it first, the preview shows the conversion to MP3 at 320 kbps, then the tag changes. After you confirm, the file becomes a real MP3 and gets its tags. Activity shows the conversion and the tag change, each with its Undo.
 
-**Works with other settings.** Convert it first converts only while Formats and conversion \> MPEG Layer II under .mp3 is set to Convert to a real MP3, ffmpeg has the MP3 encoder (libmp3lame) and a backup folder is set; otherwise Apply leaves the file out and says which one is missing. The MP3's bit rate follows MP2 conversion bitrate. Undo in Activity can undo the tag change alone, or the change and its conversion together, tags first. The conversion's own Undo puts the original MPEG Layer II file back.
+**Works with other settings.** Convert it first converts only while Formats and conversion \> MPEG Layer II under .mp3 is set to Convert to a real MP3, ffmpeg has the MP3 encoder (libmp3lame) and a Recovery folder is set; otherwise Apply leaves the file out and says which one is missing. The MP3's bit rate follows MP2 conversion bitrate. Undo in Activity can undo the tag change alone, or the change and its conversion together, tags first. The conversion's own Undo puts the original MPEG Layer II file back.
 
 **When to change it.** Choose Convert it first when you have decided to convert such files anyway and want one Apply to convert and tag them, instead of converting them first yourself.
 
-**What never changes.** A conversion never runs without its step in a preview you confirmed, and never on a file that changed since that preview. The original is kept in managed recovery, never deleted. Apply never renames the file to .mp2 on its own: a conversion that cannot be made leaves the file as it was.
+**What never changes.** A conversion never runs without its step in a preview you confirmed, and never on a file that changed since that preview. The original is kept in the recovery folder, never deleted. Apply never renames the file to .mp2 on its own: a conversion that cannot be made leaves the file as it was.
 
 *Settings → Backups and recovery → Writes → Advanced → When an approved file is MPEG Layer II under .mp3 · exported and imported with settings profiles.*
 
@@ -585,13 +585,13 @@ A step that makes no progress for this long is cancelled: nothing is written, th
 <details>
 <summary><b>Truncated final MP3 frame</b> · <code>truncated_frame_handling</code> · default: Repair, then write</summary>
 
-**What it decides.** Under Repair, then write, the partial frame, at most 8,192 bytes, is trimmed in its own verified transaction just before the file's first Full Auto write, so a track left alone keeps its exact bytes. The setting covers an MP3 whose integrity audit fails only because its last frame header declares more bytes than the file holds, at most about 26 ms that no decoder can play. Only Full Auto reads it.
+**What it decides.** Under Repair, then write, the partial frame, at most 8,192 bytes, is trimmed in its own verified transaction just before the file's first Full Auto write, so a track left alone keeps its exact bytes. The setting covers an MP3 whose integrity check fails only because its last frame header declares more bytes than the file holds, at most about 26 ms that no decoder can play. Only Full Auto reads it.
 
 Manual Apply, Bulk Apply and Approve with my values never trim and write tags around the untouched audio; Library \> Repair Frames and audio repair truncated frames preview and confirmation always repair after their own confirmation. A file with any other Fail finding is not written by Full Auto whatever the value.
 
 **Choices and their effect**
 
-- **Repair, then write · Recommended** (`repair`): The source-health gate only checks, read-only, that the partial frame can be trimmed and that a backup directory is set. The trim runs only once Full Auto has decided to write that file and the write's preview and recovery capacity check passed, immediately before its first write (single rewrite, cover embed, metadata Apply or filename-only rename): its own verified transaction removes the one partial frame (hard cap 8,192 bytes), keeps every complete frame, the tags and any APEv2/ID3v1 trailer, re-audits the file and records a receipt; the write is then bound to the repaired bytes. A track that is held, settled, unresolved or unchanged keeps its exact bytes. A trim that fails stops the track as Source Recovery Required with nothing written.
+- **Repair, then write · Recommended** (`repair`): The source-health gate only checks, read-only, that the partial frame can be trimmed and that a Recovery folder is set. The trim runs only once Full Auto has decided to write that file and the write's preview and recovery capacity check passed, immediately before its first write (single rewrite, cover embed, metadata Apply or filename-only rename): its own verified transaction removes the one partial frame (hard cap 8,192 bytes), keeps every complete frame, the tags and any APEv2/ID3v1 trailer, re-audits the file and records a receipt; the write is then bound to the repaired bytes. A track that is held, settled, unresolved or unchanged keeps its exact bytes. A trim that fails stops the track as Source Recovery Required with nothing written.
 - **Write tags without repairing** (`write_as_is`): Full Auto accepts the file when the truncated frame is its only Fail finding and writes it like any other track, around the untouched audio; the partial frame stays.
 - **Skip the file** (`skip`): Full Auto does not write such a file: it is reported as Source Recovery Required and needs attention. Repair it with Library \> Repair Frames, then run Full Auto again.
 
@@ -599,7 +599,7 @@ Manual Apply, Bulk Apply and Approve with my values never trim and write tags ar
 
 **Example.** With Skip the file selected, a track whose only audio audit failure is a cut-short final frame appears in Full Auto as Source Recovery Required.
 
-**Works with other settings.** Read only while Full Auto Process is on. The value is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Repair needs Backup directory and is checked against Recovery capacity limit before the trim, so a track stopped there is unchanged. Whether a trim can be undone (audio repair undo) follows Backup strategy: with Database history only its backup is released and it cannot.
+**Works with other settings.** Read only while Full Auto Process is on. The value is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Repair needs Recovery folder and is checked against Recovery capacity limit before the trim, so a track stopped there is unchanged. Whether a trim can be undone (audio repair undo) follows Backup strategy: with Database history only its backup is released and it cannot.
 
 **When to change it.** Choose Write tags without repairing if Full Auto should never change audio bytes, or Skip the file to look at every such file yourself and repair it with Library \> Repair Frames.
 
@@ -613,13 +613,13 @@ Manual Apply, Bulk Apply and Approve with my values never trim and write tags ar
 <details>
 <summary><b>Wrong duration header</b> · <code>duration_header_handling</code> · default: Repair, then write</summary>
 
-**What it decides.** Under Repair, then write, a correct header with the counted frames is added just before Full Auto's first write of the file, the decoded audio proven identical and the original kept in managed recovery. The setting covers an MP3 whose integrity audit fails only because its header gives players a wrong playing time, bit rate or sample rate while every audio frame is there (`duration_header_wrong`): a variable bit rate stream without a VBR header, a VBR header without a frame or byte count, a frame LAME reserved but never filled, or bytes before the first frame that look like a frame. Only Full Auto reads it.
+**What it decides.** Under Repair, then write, a correct header with the counted frames is added just before Full Auto's first write of the file, the decoded audio proven identical and the original kept in the recovery folder. The setting covers an MP3 whose integrity audit fails only because its header gives players a wrong playing time, bit rate or sample rate while every audio frame is there (`duration_header_wrong`): a variable bit rate stream without a VBR header, a VBR header without a frame or byte count, a frame LAME reserved but never filled, or bytes before the first frame that look like a frame. Only Full Auto reads it.
 
 Manual Apply, Bulk Apply and the tools write tags around the untouched audio; Library \> More \> Repair duration header and audio repair duration header preview and confirmation always repair after their own confirmation. Correcting MPEG frame checksums is available only in that manual repair. A file with any other Fail finding is not written by Full Auto whatever the value.
 
 **Choices and their effect**
 
-- **Repair, then write · Recommended** (`repair`): The source-health gate only checks that a backup directory is set and ffmpeg is available. The repair runs only once Full Auto has decided to write that file, immediately before its first write and after any truncated-frame trim: a correct Xing/Info or VBRI header with the counted frames (every audio frame kept byte for byte, a TLEN frame set to the decoded length, every other tag kept), both files decoded and the audio required to be identical, the original moved to managed recovery and journaled; the write is then bound to the repaired bytes. A track that is held, settled, unresolved or unchanged keeps its exact bytes. A repair that is refused (for example a header that describes a longer stream, so the file may be cut short) stops the track as Source Recovery Required with nothing written.
+- **Repair, then write · Recommended** (`repair`): The source-health gate only checks that a Recovery folder is set and ffmpeg is available. The repair runs only once Full Auto has decided to write that file, immediately before its first write and after any truncated-frame trim: a correct Xing/Info or VBRI header with the counted frames (every audio frame kept byte for byte, a TLEN frame set to the decoded length, every other tag kept), both files decoded and the audio required to be identical, the original moved to the recovery folder and journaled; the write is then bound to the repaired bytes. A track that is held, settled, unresolved or unchanged keeps its exact bytes. A repair that is refused (for example a header that describes a longer stream, so the file may be cut short) stops the track as Source Recovery Required with nothing written.
 - **Write tags without repairing** (`write_as_is`): Full Auto accepts the file when the wrong header is its only Fail finding and writes it like any other track, around the untouched audio; players keep showing the wrong length.
 - **Skip the file** (`skip`): Full Auto does not write such a file: it is reported as Source Recovery Required and needs attention. Repair it with Library \> More \> Repair duration header, then run Full Auto again.
 
@@ -627,13 +627,13 @@ Manual Apply, Bulk Apply and the tools write tags around the untouched audio; Li
 
 **Example.** A complete variable-bit-rate MP3 has no duration header. With Repair, then write, Full Auto can add the header before writing an approved change to the track.
 
-**Works with other settings.** Read only while Full Auto Process is on. The value is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Repair needs Backup directory, ffmpeg (ffmpeg executable) and room under Recovery capacity limit.
+**Works with other settings.** Read only while Full Auto Process is on. The value is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Repair needs Recovery folder, ffmpeg (ffmpeg executable) and room under Recovery capacity limit.
 
-A repaired file is undone with audio lossless repairs undo (the original is kept in managed recovery whatever Backup strategy says). Truncated final MP3 frame decides the other repairable finding; a file with both is written only when both allow it.
+A repaired file is undone with audio lossless repairs undo (the original is kept in the recovery folder whatever Backup strategy says). Truncated final MP3 frame decides the other repairable finding; a file with both is written only when both allow it.
 
 **When to change it.** Choose Write tags without repairing if Full Auto should never change audio files, or Skip the file to look at every such file yourself and repair it from Library \> More \> Repair duration header.
 
-**What never changes.** The repair keeps every audio frame byte for byte, checks that the decoded PCM is identical (SHA-256) and that the file decodes with no more errors, keeps every tag but TLEN, and moves the original to managed recovery before the repaired file takes its name. No value lets Full Auto write a file with any other Fail finding, and a header that claims a longer or shorter stream than the file holds is never rewritten.
+**What never changes.** The repair keeps every audio frame byte for byte, checks that the decoded PCM is identical (SHA-256) and that the file decodes with no more errors, keeps every tag but TLEN, and moves the original to the recovery folder before the repaired file takes its name. No value lets Full Auto write a file with any other Fail finding, and a header that claims a longer or shorter stream than the file holds is never rewritten.
 
 *Settings → Backups and recovery → Writes → Advanced → Wrong duration header · exported and imported with settings profiles.*
 
@@ -928,7 +928,7 @@ This setting decides whether the other files whose plan writes the same field ar
 **Choices and their effect**
 
 - **On**: The restored files go through the Plex check's paced re-sync (Plex re-sync batch, Plex re-sync pause).
-- **Off**: Nothing is sent to Plex; run the Plex resync preview later.
+- **Off**: No scan and no re-sync; run the Plex resync preview later. The restore can still take back ratings, plays and tags that the kept copy got in Plex.
 
 **Default.** On: Plex should show the restored files with their tags and artwork, so each restore is re-synchronized unless the request says otherwise.
 

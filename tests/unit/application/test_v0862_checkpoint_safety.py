@@ -114,6 +114,7 @@ def test_a_malformed_checkpoint_is_set_aside_with_a_notice_and_never_raises(
         ("library_coverage", {"walk": ["folder"]}),
         ("library_delete", {"server": "no"}),
         ("auto_deduplicate", {"plans": {"digest": "x"}}),
+        ("auto_deduplicate", {"groups": [{"digest": "x", "duration_ms": 1, "stays": ["a.mp3"]}]}),
         ("auto_deduplicate", {"destinations": {"a.mp3": 5}}),
         ("duplicate_swaps", {"confirm_review": 1}),
         ("full_auto_server", {"run_id": 7}),

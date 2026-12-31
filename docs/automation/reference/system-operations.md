@@ -68,21 +68,23 @@ integrity check.
   `setting` that fixes it and a `message`; its lookups are paused until the key changes, and files
   it refused are looked up again by the next `library.process` once the key works; for AcoustID,
   `same_keys` says the application API key was the same key as the user API key, compared in memory
-  and never shown, and the message names the mix-up; `attention`, `next_steps`); `acoustid_user_key`
-  (the AcoustID user API key's state, requirement and the link to acoustid.org's API key page);
-  `fpcalc` (Chromaprint version cached for the session, with upgrade advice below 1.6.2). `home`
-  (the writer; `runtime.runs`: the server's queued, running and paused runs and the paused or
-  recently interrupted runs of any kind, each with its plain `name` and `unit`, `writes` (changes
-  files), its pages (`steps_done` of `steps_total`) and `can_pause`, `can_continue`, `can_cancel`
-  and `continue_needs_preview` (`can_stop`, deprecated, copies `can_pause`); `runtime.scheduled`:
-  the next scheduled checks with their `cadence`, `note` and `runs_on`, the deep check-up and the
-  monthly accuracy report among them; `runtime.done_today`: the runs completed today; local backup
-  and disk status, and `approval_pace`, the recent aggregate of single manual Review decisions when
-  shown, with `approval_paces`: `single` (the same figure) and `bulk` (`seconds_per_batch`,
-  `decisions_per_batch` and `qualifying_batches` of manual bulk actions), each null until it has
-  enough recent decisions, configuration and saved provider health; paths and run arguments are
-  excluded). When a file protects the old library location, `home.runtime.library_location_notice`
-  explains why. Otherwise the field is empty.
+  and never shown, and the message names the mix-up; `attention`, `next_steps`); `deezer` (`enabled`
+  is Ask Deezer; `silent_since`, `refused_tries` and `last_try_at` once Deezer has refused 20
+  requests in a row with refusals on at least 3 of the last 7 days, when it is tried once a day and
+  searches aren't incomplete because of it); `acoustid_user_key` (the AcoustID user API key's state,
+  requirement and the link to acoustid.org's API key page); `fpcalc` (Chromaprint version cached for
+  the session, with upgrade advice below 1.6.2). `home` (the writer; `runtime.runs`: the server's
+  queued, running and paused runs and the paused or recently interrupted runs of any kind, each with
+  its plain `name` and `unit`, `writes` (changes files), its pages (`steps_done` of `steps_total`)
+  and `can_pause`, `can_continue`, `can_cancel` and `continue_needs_preview` (`can_stop`,
+  deprecated, copies `can_pause`); `runtime.scheduled`: the next scheduled checks with their
+  `cadence`, `note` and `runs_on`, the deep check-up and the monthly accuracy report among them;
+  `runtime.done_today`: the runs completed today; local backup and disk status, and `approval_pace`,
+  the recent aggregate of single manual Review decisions when shown, with `approval_paces`: `single`
+  (the same figure) and `bulk` (`seconds_per_batch`, `decisions_per_batch` and `qualifying_batches`
+  of manual bulk actions), each null until it has enough recent decisions, configuration and saved
+  provider health; paths and run arguments are excluded). When a file protects the old library
+  location, `home.runtime.library_location_notice` explains why. Otherwise the field is empty.
 - **Safety:** read-only; never waits for a write.
 - **Settings:** `plex_health_check_minutes` (how often the background Plex health check runs),
   `musicbrainz_mirror_health_check_minutes` (how often the mirror is probed in the background),

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from tests.unit.automation.test_v0861_repair_on_apply import _second_track
 from tests.unit.automation.test_v0865_saved_cover_server_writes import (
-    _apply_with_a_failed_cover,
+    _apply_without_embedding,
     _approve_with_cover,
     _cover,
 )
@@ -60,7 +60,7 @@ def test_a_refused_batch_undo_leaves_the_covers_of_the_other_files(tmp_path: Pat
 
 
 def test_a_refused_undo_leaves_the_cover_that_was_written_after_the_tags(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """Tags applied with database history only, the cover written later with a kept backup."""
 
@@ -72,7 +72,7 @@ def test_a_refused_undo_leaves_the_cover_that_was_written_after_the_tags(
                 "backup_strategy": "database_history",
             }
         )
-        _decision, target = _apply_with_a_failed_cover(service, seed, monkeypatch)
+        _decision, target = _apply_without_embedding(service, seed)
         with service.session_factory() as session:
             (owed,) = owed_saved_covers(session)
         apply_id = owed.apply_operation_id

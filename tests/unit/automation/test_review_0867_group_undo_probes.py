@@ -21,7 +21,7 @@ from tests.unit.automation.test_v0865_saved_cover_server_writes import (
     seeded,  # noqa: F401 - the part's fixture
     service,  # noqa: F401 - the part's fixture
 )
-from tests.unit.automation.test_v0867_activity_group_undo import apply_one
+from tests.unit.automation.test_v0867_activity_group_undo import apply_one, without_old_tags
 
 from beatneat.application import activity_feed
 from beatneat.application.activity_feed import read_activity
@@ -185,13 +185,14 @@ def test_a_paused_undo_of_a_large_row_can_be_continued(
 
 
 def test_a_row_without_any_backup_says_so_instead_of_offering_an_undo(tmp_path: Path) -> None:
-    """Backups set to database history only (or let go by their retention): nothing can be put
+    """Backups let go by an earlier version or by their retention: nothing can be put
     back. A stopped Bulk Apply's row says why and has no button; a grouped row must do the same."""
 
     service, items = _library(tmp_path, "no-backup", 2)
     try:
         service.update_settings({"backup_strategy": "database_history"})
         ids = [apply_one(service, item) for item in items]
+        without_old_tags(service)
         rows = read_activity(service.session_factory, offset=0).entries
         row = next(entry for entry in rows if entry.operation_ids == tuple(reversed(ids)))
         preview = service.invoke(PREVIEW, {"operation_id": _group(service, ids)})

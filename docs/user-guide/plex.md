@@ -17,12 +17,16 @@ page](tools.md#the-new-tool-page).
 
 1. **Check** reads every playlist that is not a smart playlist. Nothing changes. **With repeats**
    and **No repeats** above the list show one kind at a time, each with its count.
-2. Select a playlist to see its repeated tracks and their places, such as *Keeps 3, removes 17, 22
-   of 41*. **More > Read original playlist order** lists every entry with its Plex ID.
-3. Tick **one** playlist and choose **Remove repeats…**. The question names every entry that goes
+2. Select a playlist by its name or the circle beside it. The highlighted row shows which
+   playlist you chose. Its details list repeated tracks and their places, such as *Stays at place 3. Removed at
+   places 17, 22.*. **More > Read original playlist order** lists every entry with its Plex ID.
+3. Choose **one** playlist and choose **Remove repeats…**. The question names every entry that goes
    and shows the order before and after. Nothing changes before you confirm.
-4. **Restore repeats…** puts them back at their places. It works while that playlist is selected.
-   A playlist you can restore stays under **With repeats** as *Can be restored*.
+   If you stop after removing a repeat, select the playlist again to remove any that remain.
+   If nothing was removed, the playlist stays selected.
+4. **Undo** puts the repeats back at their places. It works immediately, even if the playlist
+   moved to **No repeats**. The confirmation names the playlist. For a change from an earlier
+   session, select the playlist marked *Can be restored* first.
 5. Did you change more than one playlist? The button restores the newest change. For the others,
    select the playlist and choose **More > Restore repeats…**.
 
@@ -38,11 +42,11 @@ Two things can be missing:
 
 - **Allow removing repeats from Plex playlists** in Plex settings starts off. The line above the
   results says so. Turn it on.
-- Plex must show once that it can put a repeat back at its place. Until then **Remove repeats…** is
-  off, and the line beside it says why. Select a playlist with at least two different tracks and
-  choose **More > Verify repeat restoration…**. It asks first, creates a scratch playlist, tests it
-  and deletes it. If Plex cannot confirm the deletion, look for the title shown in the result. The
-  test counts for every playlist and leaves your ticks as they are.
+- Plex must show once that it can put a repeat back at its place. Choose
+  **Test Plex and remove repeats…** on a list with at least two different songs. One question
+  covers both steps. BeatNeat creates a small test playlist, checks it and deletes it.
+  It removes repeats only if the test succeeds and the list still matches your review.
+  **More > Verify repeat restoration…** runs just the test.
 - After a Plex update, verify again before you remove or restore.
 
 **Cancel…** during a removal waits for the entry being removed. Check again to go on with the
@@ -91,15 +95,15 @@ different songs. BeatNeat refuses a larger list without shortening it. A check l
 an hour. Check again if anything changes.
 
 To remove the playlist, choose **Undo…** right after creating it, or select the change under
-**History > From M3U files** and choose **Undo this change…**. If creation was interrupted, check
-Plex first. Undo can remove a partly built playlist if its name, identity and songs in order still
-match the part BeatNeat sent. Playing songs or correcting their titles is fine.
-If Plex did not confirm which playlist it created, or the playlist has since changed,
-BeatNeat leaves it alone.
+**Activity > From M3U files** and choose **Undo this change…**. If creation was interrupted, check
+Plex first. Undo removes an unchanged playlist when BeatNeat has a record of every entry it
+added. If there are other entries, Undo keeps the playlist and removes only the entries BeatNeat
+confirmed it added. Playing songs or correcting their titles is fine. If Plex did not confirm
+which playlist it created, BeatNeat leaves it alone.
 
 If creation stops, check the playlist in Plex before starting another change on
 that server. The page says so when it opens and offers both ways to close the change;
-**History** offers them too. Choose **Undo this change…** if you want to remove the new
+**Activity** offers them too. Choose **Undo this change…** if you want to remove the new
 playlist. If you already deleted it in Plex, Undo checks that it is gone and closes the change.
 To keep a playlist as it is, including edits you made, choose **Keep it as it is…** and
 confirm. You cannot undo it here afterwards. This option also works for interrupted
@@ -109,6 +113,11 @@ If this Plex account can no longer see the playlist, check Plex before you close
 the change. Finish any other open playlist change on that server first.
 
 ## Rule-based Plex playlists
+
+If the destination already holds a song more than once, choose **Open Playlist repeats**.
+BeatNeat highlights that playlist by its Plex ID. Review the places before removing any
+repeats, then return and check the recipe again. An ordinary update cannot guarantee that
+Undo could put repeated entries back.
 
 **Tools > Plex > Plex playlists** builds a playlist from top to bottom:
 
@@ -131,17 +140,19 @@ ends a preview that runs. **Check again** asks Plex about every song anew.
 **Open the page:**
 
 - Choose a saved recipe at the top, or build a new one. The recipe starts as a new playlist.
+  When you choose an existing playlist for a new recipe, the recipe takes its name until
+  you type one. A saved recipe keeps its own name.
 - **Plex playlists** in the Library or Review track menu opens it with those tracks. Selected
   songs become a fixed list in the displayed order. With nothing selected, the accepted Library
   or Review filter becomes a rule.
-- A fixed list takes up to 500 selected tracks. With more selected, **Tools > Plex > Plex
-  playlists** opens on rules and says why.
+- Large lists open in pages of 250 songs. A song marked **Moved** has a different place number.
+  Use **Next** and **Previous** to review the rest.
 - If another playlist task is running, the page says what your new selection is waiting for and
   loads it when the task finishes.
 - Edits that are not saved stay when you open the page again as it was. Before another recipe, a
   new one or other tracks take their place, the page asks: save, drop the edits or keep editing.
 
-**Rules.** Use genre branch, decade, BPM, key, mood, Energy, Valence or **Recently
+**Rules.** Use genre branch, decade, BPM, key, mood, Energy, Feel or **Recently
 fixed**. **Add rule > Another field** includes the title, artist, album artist, other tags, dates,
 file format, length, quality and other indexed facts. A rule shows as a chip: click it to change
 it, or its × to remove it. A recent rule defaults to 30 days and follows successful changes to
@@ -157,7 +168,17 @@ order, also after a rename, a move or new tags. Choose **Randomize** again to mi
   so.
 - A song you move outside BeatNeat counts as a new song: only that song gets another place.
 
-Recipes support up to 500 distinct tracks.
+Type to find a value in a list. The number beside it counts songs in your library.
+A genre branch includes its children and counts each song once. Songs Plex cannot find
+or cannot tell apart appear beside the matches. The question names the songs left out.
+Only songs with a single match go into Plex. Check the songs that will leave an existing list.
+
+Large Plex playlists may take a long time to fill and may be slow in Plex apps.
+**Cancel** stops between parts. If Plex has already changed, open **History** and choose
+**Undo** to return to the original order or remove the unfinished new playlist.
+A playlist file for Navidrome holds up to 500 songs. For more songs, make smaller playlists
+or choose Plex. A recipe can match up to 1,000,000 songs. Narrow its rules or split it into
+smaller playlists if you reach that limit.
 
 **Change the playlist.** **Update playlist…** (or **Create playlist…**, **Write playlist file…**)
 asks once. With unsaved edits it is called **Save and update playlist…** and saves the recipe
@@ -167,7 +188,7 @@ button again. When the change stops after the recipe was saved, the page says th
 **Save recipe only** keeps your rules without changing Plex or a file. Undo puts back a playlist;
 the earlier version of a saved recipe is not kept.
 
-**Undo.** Right after a change, choose **Undo…** below the list. **History** lists the changes of
+**Undo.** Right after a change, choose **Undo…** below the list. **Activity** lists the changes of
 all playlists, of this recipe or from M3U files. The list of all holds the newest 50; a recipe's
 own list reaches further back. Select one and choose **Undo this change…**; only the selected
 change is undone. Each change is a row in **Activity** too, with the same Undo. An unfinished change
@@ -226,36 +247,42 @@ The rows then show the Camelot key, BPM and measured Energy. The summary counts 
 transitions and shows the largest tempo and Energy changes. Tracks without a usable key,
 BPM or eligible Energy score keep their original order at the end. If key or BPM is missing,
 the preview offers **Read BPM, key and mood tags** to index files with unread tags.
-The page shows the total matches and the number of songs in the playlist, up to 500 tracks.
+The page counts all matches, including songs beyond the first page.
 
-Pick an **Energy** or **Valence** band to match choices saved under
-[Mood measurements in Review](tools.md#measure-and-review-mood). The picker shows the model
+Pick an **Energy** or **Feel** band to match the bands you confirmed in the
+[Mood tool](tools.md#confirm-energy-and-feel-for-playlists). The picker shows the model
 score ranges, using rounded versions of the splits validated in the local Mood accuracy study.
 
 | Band | Measured model score |
 |---|---|
 | Low Energy | Below the Energy split of about `0.05` |
 | High Energy | Above the Energy split of about `0.05` |
-| Negative Valence | Below the Valence split of about `-0.20` |
-| Positive Valence | Above the Valence split of about `-0.20` |
+| Negative Feel | Below the Feel split of about `-0.20` |
+| Positive Feel | Above the Feel split of about `-0.20` |
 | No confirmed band | The model leaves a band unknown at the exact split, below 80% confidence, or before measurement |
 
-The model also needs at least 80% confidence to suggest a band. Review can confirm a different
+The model also needs at least 80% confidence to suggest a band. You can confirm a different
 band, and a playlist using named bands follows the confirmed values.
-**No confirmed band** matches tracks without a band confirmed in Review.
+**No confirmed band** matches tracks without a confirmed band.
 
 Choose **Numeric range** to match the current indexed model score, including scores where the
 model did not suggest a band. Enter a minimum and maximum. Both endpoints are included.
 Measured scores near a band edge are less certain. **Use low-confidence Mood scores in
 playlists** is on by default in **Settings > Audio and formats > Formats and conversion**.
-Turn it off to use current scores for bands you confirmed in Review. The setting also
+Turn it off to use current scores only for bands you confirmed. The setting also
 governs Energy when ordering a playlist.
 The preview counts otherwise eligible tracks whose requested known band or current measurement
 is unavailable. Those tracks are left out of the playlist.
 
-By default you can refresh playlists BeatNeat created. Under **Settings > Plex and media
-servers > Sync > Advanced**, enable **Let a recipe refresh a playlist you made in Plex** to choose
-an existing static audio playlist by its Plex ID. **Undo** restores the previous track order or removes a newly created playlist after checking the current state.
+**A playlist in Plex** lists your music playlists, including ones made outside BeatNeat.
+Plex chooses the songs in smart playlists, so you cannot pick those. If the list cannot load,
+use **Test & Discover** in Plex settings, select the music library and check again.
+Choosing an existing list fills in an empty recipe name. Check the playlist name and song
+counts before confirming. **Undo** checks that the playlist still matches the change before
+putting the songs back. If you added songs to a new playlist, Undo keeps it and removes
+only the entries BeatNeat confirmed it added. If an addition to an existing list is uncertain,
+choose whether to restore the saved list or leave it alone.
+Older changes may also need this choice.
 
 A Review playlist confirmation uses the tracks shown in its preview. If a selected track,
 an available library root or a saved setting changes while Apply is preparing the list,
@@ -281,7 +308,9 @@ BeatNeat writes the fields documented for this format. [Plex music release note]
 1. Turn on **Settings > Plex and media servers > Sync > Plex music sidecars** and choose a recovery folder.
    While it is off, **Tools > Plex > Plex music sidecars** says so and opens that setting.
 2. Select one track in **Library** and open the tool, or choose **Plex music sidecars** in the
-   track's menu. With several tracks selected, the page offers to use the first.
+   track's menu. With several tracks selected, the page offers to use the first. If you
+   change the selection in Library, returning through Tools starts a new check for that
+   selection. Check the destination again before confirming.
 3. The page checks the folder at once. This only reads. Choose **Album** or **Artist** to see
    that sidecar. It shows where the file goes, what is there now, and each field **in the file
    now** and **after**. A field that another program wrote and BeatNeat does not write is listed
@@ -343,11 +372,18 @@ These connection settings are machine-local: settings profiles do not carry them
 > logs, command output or Activity.
 
 Comparison and synchronization never run anonymously: the complete saved server, token, library
-and root mapping must pass **Test & Discover**. After **Save** the app keeps only a
-non-reversible digest that identifies the tested configuration, so a restart does not disable
-valid Sync controls; that proof holds neither the token nor the configuration values. Editing the
-connection settings (also through MCP, the API or the CLI) or replacing the stored token
-invalidates the proof and requires another successful test. Every comparison and synchronization
+and root mapping must pass a test.
+
+- **Test & Discover** makes it in Settings. **Compare** on the page Sync to Plex makes it by itself
+  when nobody tested the saved settings yet. It only reads, and then goes on to the comparison.
+- The app keeps only a non-reversible digest that identifies the tested configuration, so it is
+  still tested after a restart. That proof holds neither the token nor the configuration values.
+- Editing the connection settings (also through MCP, the API or the CLI) or replacing the stored
+  token invalidates the proof: the next Compare tests again.
+
+If Plex can't be reached, refuses the token, no longer has the music library, or uses another
+folder than the mapped one, the page says which of them it is, with buttons to try again and to
+the settings. That stays on the page until it is solved. Every comparison and synchronization
 still makes a live token and server preflight before it contacts track endpoints.
 
 ## Sync modes and blank values
@@ -365,14 +401,20 @@ still makes a live token and server preflight before it contacts track endpoints
 
 An empty Title or Artist and a deleted artwork are always preserved.
 
-**Tools > Plex > Sync to Plex** shows once Plex is turned on. Until the setup is complete and
-verified, its page says what is missing and offers the Plex settings. Select tracks in Library
-and open [**Sync to Plex**](tools.md#sync-to-plex), or choose the folders on its page. One operation supports
-up to 100,000 current tracks, paged from SQLite instead of being limited to the visible rows.
+**Tools > Plex > Sync to Plex** shows once Plex is turned on. Until the setup is
+complete, its page says what is missing and offers the Plex settings. Select tracks in Library
+and open [**Sync to Plex**](tools.md#sync-to-plex), or choose the folders on its page. The page
+compares the songs in parts. The [sync service](../automation/plex.md) can check a large
+selection under one confirmation. An HTTP request can name up to 1,000,000 paths.
 
 In Automatic mode a multi-file or Full Auto result is coalesced into one Plex job. Path changes
 trigger scans of the affected folders. Metadata-only files can update in the same job without
 adding their folders to the scan.
+
+After a local Review, artwork or filename Undo, Automatic asks Plex to update the restored
+files. Choose **Sync to Plex** on the result to compare those files, including when Automatic
+is off. A restored file alone cannot tell you what Plex now shows. Plex can keep field locks
+after Undo. BeatNeat cannot tell from the track receipt who set a lock.
 
 The desktop's automatic sync (after a Review apply, a cover write, a rename) starts once the write
 and any Apply queued behind it have finished. Apply, Bulk Apply, Approve all and Approve & Apply
@@ -435,7 +477,8 @@ change something:
 
 - **Plex lists the song under another artist** and BeatNeat leaves that artist, for example
   because it also holds songs of other artists. **Open in Review** shows the song so you can fix
-  its artist tags. A song with no proposal in Review opens in Library, where **Edit tags** and
+  its artist tags. The tool **Plex artist items** repairs many such artists at once. A song with no
+  proposal in Review opens in Library, where **Edit tags** and
   **Research album** can change its tags. **Keep Plex's artist** stops the question for this
   song. You can also fix the match in Plex itself; the next sync or the overnight check then
   clears the banner. **Synchronize now** is not offered, because comparing again changes nothing.
@@ -504,7 +547,9 @@ exact path.
   A different cover is uploaded to the album parent. When Album Artist or Album also changes, BeatNeat first waits for Plex to re-parent the track, reloads the new album parent id, and only
   then uploads covers in parallel. Decoded images over Plex's 10 MB upload ceiling are reduced
   safely before the request.
-- After an Artist or Album Artist correction converges, each distinct verified Plex Artist item is
+- **Sync to Plex** sends the chosen tags and covers directly. A folder scan stays in the
+  requested folders. If it fails, check the result before trying again.
+- In an automatic update, after an Artist or Album Artist correction, each verified Plex Artist item is
   refreshed once to fetch its biography, image, genres and background. This lane never invokes
   Plex's Match or Fix Match. After the asynchronous refresh settles, the selected tracks are read
   again, and any drift in Title, Artist, Album Artist, Album, Date or artwork goes through the
@@ -565,9 +610,8 @@ BeatNeat retries accepted work over a bounded convergence window.
 - A still-valid confirmed preview is reused for the execution after its exact paths, sizes,
   modification times and the Plex configuration are revalidated, which avoids a second preflight
   catalog pass.
-- If the server rejects a valid targeted folder refresh, or selected tracks stay unmatched after
-  the retries, the confirmed operation requests one full scan of the configured Music section and
-  verifies again. The live Activity text and the result counts report this fallback.
+- If a folder scan fails or songs stay missing, a reviewed sync leaves them for you to check.
+  Other jobs that allow a full scan can ask Plex to scan the Music section once and verify again.
 - If the work still cannot converge, the independently safe direct updates complete and the notice
   names the first affected tracks and the mapping or retry action to take, instead of turning the
   whole batch into a generic error.
@@ -591,12 +635,14 @@ exactly those files after an artist-name unification.
 
 **Cancel.** While a comparison or synchronization runs, the global action changes to **Cancel Plex
 Sync**. Cancelling takes effect after the current bounded server request, prevents every request not
-yet sent, and keeps any completed read-only comparison results. If execution had started, Activity
+yet sent, and discards an unfinished preview. If execution had started, Activity
 records it as Cancelled and the notice reports how many scan, direct update or refresh requests Plex
 had already accepted.
 
 Those requests cannot be recalled and may still finish inside Plex. Cancelling during the preview
-sends no synchronization request.
+sends no synchronization request. A track counts as partly sent when Plex accepted only some
+of its changes. An album cover counts for the tracks that share it once Plex accepts the upload.
+When BeatNeat needs a fresh comparison before sending, the progress bar covers both steps.
 
 ## Waiting for Plex after a batch
 
@@ -723,7 +769,7 @@ own cover; only Plex changes, never a media file.
 | Plex poster copy: JPEG quality | `plex_poster_upload_jpeg_quality` | 90 (50-100) |
 | Plex poster audit: fetches at once | `plex_poster_audit_workers` | 4 (1-16) |
 | Plex poster audit: misidentified albums | `plex_poster_misidentified_check` | Folder and placeholder tags (or: placeholder tags only, off) |
-| Library container folders | `library_container_folders` | Music, My Music, Unsorted, Downloads, Backups (folder names, comma-separated) |
+| Library container folders | `library_container_folders` | Music, My Music, Unsorted, Downloads, Backups (folder names, one per line) |
 | Plex poster repair: cover choice | `plex_poster_repair_cover_choice` | Strict majority: more than half of the covered tracks (or: the most common cover) |
 
 ## Tracks Plex lists under the wrong artist
@@ -787,22 +833,24 @@ Library or Albums opens the same tool at the selected folder.
    library folders and Plex's Windows root.
 2. **Shared by several albums** lists the folders where one image stands for many albums. Choose a
    card to see each album's own cover, and the albums without one.
-3. **Move the shared image to recovery…** shows which images move, then asks. For all listed
-   folders, use **More > Move the listed shared images to recovery…**. On a network share the images
-   go to the Safety backup folder (`folder-art-recovery`, with SHA-256 receipts), on a local disk to
-   the Windows Recycle Bin.
+3. Choose **Move the shared image to recovery…** in the bottom bar. For all listed folders,
+   use **More > Move the listed shared images to recovery…**. Check the original and recovery
+   paths before confirming. **Show all files** lets you copy them. The result shows where each
+   image went. Images go to the recovery folder by default. Local images go to the Windows
+   Recycle Bin only if you chose it in Settings.
 4. **Repair this folder's Plex posters…** then gives each album in Plex its own poster. The cover
    its tracks embed is uploaded and verified. An album whose tracks embed no cover is refreshed, so
    Plex drops the image that is gone. Albums left without a poster are listed as needing a cover:
    embed one through Review and synchronize again.
 5. **Undo** brings the images back with their exact bytes and attributes (hidden, system,
    read-only). When a new file has taken the name, the recovery copy is kept. Opening Folder artwork
-   again finds the last move if images are still in recovery. Restore local images from the Windows
-   Recycle Bin. Plex sees restored images on its next scan.
+   again finds the last move if images are still in recovery. Restore Recycle Bin items in
+   Windows. Plex sees restored images on its next scan.
 
 Only images move. The images of single-album folders stay, and so do those in your **Intake
 folders** and their subfolders. With an empty list, no folder is held back: enter the full path of
-each folder you manage by hand. One run takes up to 256 folders; choose the rest for the next one.
+each folder you manage by hand. The question covers all the folders you chose. BeatNeat moves
+the pictures in small groups and keeps their receipts together for Undo.
 
 For covers of folders that hold one album, see [Folder artwork](tools.md#folder-artwork).
 
@@ -823,13 +871,19 @@ combines them in Plex. It uses [the new tool page](tools.md#the-new-tool-page).
 1. **Check** reads the whole library, or only the artists you name (put `;` between two names;
    Library's selection fills in its artist). Nothing changes. **Pause** keeps what was compared so
    far, and **Continue** goes on from there. When Plex lists other albums by then, it compares all
-   of them again.
+   of them again. Leave the artist box empty to check for albums that Plex splits across
+   Various Artists and other artists.
+
+   When you name artists, each has its line. An artist whose albums are there once has a green
+   check mark. For a name that Plex doesn't have, the details show names that look like it and
+   whether your library has tracks by that artist.
 2. **Can merge** lists the albums that are one album: how often Plex lists each, why, and the album
    it merges into. **Keep separate** lists the others with the reason. Select a row to see every
-   copy with its year, tracks, formats and folders, and the tags that differ.
+   copy with its year, tracks, formats and folders, and the tags that differ. Compare the songs
+   side by side by number, title and length. A dash means Plex left out the number or length.
 3. Tick the albums and choose **Merge … albums…**. Nothing is ticked for you, because a merge has
-   no Undo. BeatNeat reads the albums again, shows each merge and asks once. Up to 256 albums merge
-   in one go; to try it first, tick a few.
+   no Undo. BeatNeat reads all the chosen albums again, shows each merge and asks once.
+   To try it first, tick a few.
    - An album that Plex lists with other copies, tracks or folders than the check showed is left
      out. The question says how many.
    - BeatNeat looks at each album once more just before its merge. An album that changed while the
@@ -838,12 +892,11 @@ combines them in Plex. It uses [the new tool page](tools.md#the-new-tool-page).
      column says why. Look at it again before you tick it.
 4. The album that stays is the one Plex matched online, then the one with the most tracks, then
    the oldest. BeatNeat then reads Plex again to check that one album holds every track.
-5. **More > Show the merge journal** lists what was merged into what.
+5. **More > Show earlier merges** lists what was merged into what.
 
 The heading also names what the check leaves open, so it says that all is well only when it is:
 
 - *could not be read*: Plex did not return all tracks of an album;
-- *names not found in Plex*: the line under the heading says which;
 - *albums have no artist in Plex*: they were not compared;
 - *can't be put right here*: an album in more copies than Plex merges at once.
 
@@ -893,7 +946,7 @@ sync can merge empty album entries left when tracks move to a Various Artists al
 - It never merges two releases that the Duplicate Albums rules keep apart.
 - **Activity** names each merged album, and each album that a sync held. To merge a held album, open
   **Tools > Plex > Duplicate albums**.
-- Each merge is journaled (see **More > Show the merge journal** in Duplicate albums) and
+- Each merge is journaled (see **More > Show earlier merges** in Duplicate albums) and
   verified.
 - The results name each merge and any split left, and the folders whose files disagree on the album
   artist (Plex then lists the album under two artists; make the album-artist tags agree to fix
@@ -912,7 +965,8 @@ moving file appears in your regular (non-smart) Plex playlists. When the new fil
 copy you kept is in Plex, it takes the same place in each playlist: at once for a kept duplicate
 Plex already knows, otherwise when Plex Sync (automatic or manual) finds the new file.
 
-- A playlist that already holds that file keeps its first entry and gets no second copy.
+- If the replacement was already on the list, BeatNeat keeps that entry. If the song being
+  moved appeared twice, each place can follow it.
 - An entry Plex already pointed at another copy of the song is left alone.
 - Smart playlists are rules and are never changed.
 
@@ -920,6 +974,14 @@ Plex already knows, otherwise when Plex Sync (automatic or manual) finds the new
 places of its moved files unplaced. At the next start, or at the first Plex Sync after it, BeatNeat checks such notes of the last 30 days: when the file's own journal shows a finished
 rename and the new file is there with exactly the written content, the song takes its old place.
 Nothing happens while Plex is off or does not answer; the next start looks again.
+
+**After an interruption**, if BeatNeat couldn’t confirm which entry it added, it leaves
+the playlist alone until you choose. This also applies after you restart BeatNeat or undo
+the file change. A second copy of the same song could be one you added yourself.
+Open **Playlists** to choose. You can also do this if a retry makes no progress.
+Choose **Bring back the list as it was before** to replace the current order, including later
+edits, with the saved copy. You can undo that restore here while the restored list is unchanged.
+Choose **Leave it as it is** to close the change without editing Plex.
 
 Entries that could not be placed yet are listed by `plex.playlists.carry.list` (*waiting* for
 Plex, *failed*, or *needs successor* when a Library Delete named no file to take the removed file's
@@ -961,6 +1023,19 @@ Removed files are not renames: the duplicate removal gives a removed copy's star
 copy it keeps on its own (**Duplicate copies: user data**). Skips are not carried, and Plex keeps
 these values for the account of the Plex token (the server owner's).
 
+### When a song comes back from recovery
+
+BeatNeat checks that the file still matches the restored song before sending its saved stars,
+plays, tags or playlist changes. If the file changed, check **Activity**. When Plex lists several
+paths as one song, BeatNeat gives it one play count. Plays already in Plex stay. If Plex has no
+plays, BeatNeat uses the highest saved count. A transfer of up to 1,000 plays that leaves more
+to restore is marked incomplete. BeatNeat keeps the original count.
+
+If a transfer stops, BeatNeat checks what Plex received before it continues. It leaves uncertain
+play counts alone. It checks the order and number of playlist entries before reporting a place
+restored. If someone edited a local M3U playlist and two lines could be the right one, Undo leaves
+the playlist alone and names it in the result.
+
 ## Removed files and Plex's trash
 
 Removing files (duplicate copies, a planned duplicates run, Library Delete) also asks Plex to
@@ -985,16 +1060,30 @@ in its find box. Run it before **Duplicate albums**.
 1. **Check** reads your files and Plex and writes nothing. To look for less, type any spelling in
    **Find an artist** or choose what to **Look for**: plain spellings, featured credits, or names
    written in another alphabet. The line below the result counts what the check left out:
-   - files that could not be read at the last scan;
+   - files that could not be read at the last scan, or were not there because a drive was away;
    - files in your intake folders;
    - files with several artists in one tag.
 
    "Every artist has one spelling" appears only when nothing was left out, Plex answered and no
    artist is left that this tool can't put right.
+
+   When you type a name, the list answers it too when there is nothing to change: an artist whose
+   files all have one spelling stands there with a green check mark, and a name that no file has
+   comes with the names in your library that look like it. **Check …** looks one of those up.
 2. Each row is an artist with its spellings. A spelling shows how many files have it, and the one
    to use is marked. **To change** counts the files that would change. **Chosen by** says who chose:
-   *Plex*, *MusicBrainz*, *Most files*, *Your alphabet* or *You*. The buttons above the table sort
-   the artists:
+   *Plex*, *MusicBrainz*, *Most files*, *Your alphabet*, *Preferred spelling* or *You*. The buttons
+   above the table sort the artists.
+
+   Your pick comes first, then your preferred spellings, then the name in your alphabet
+   when that setting is on. Plex and the other sources come next. If the library already
+   uses the name MusicBrainz found, each file with that name needs evidence of the same
+   artist. When the names belong together you can choose either spelling. Otherwise
+   **Also aliases, typos and accents** keeps them separate too.
+
+   When a name still needs a lookup, choose **Look up names…** beside the result.
+   The question explains what BeatNeat sends. After the lookup BeatNeat checks the
+   spellings again. You can still pick another spelling before you confirm a write.
 
    | Button | The artists |
    |---|---|
@@ -1010,9 +1099,12 @@ in its find box. Run it before **Duplicate albums**.
      own tick. So does every artist when your backup setting keeps no originals.
    - A row shows up to four spellings. Select it to see them all, with who uses each, what else
      changes and what Plex lists.
-   - **Type another spelling…** takes one that no file has yet. It must be a spelling of the same
-     artist, without look-alikes.
-   - Your own pick comes before **Band's preferred spellings** and every other rule.
+   - **Type another spelling…** selects a listed spelling just like a click. You can choose
+     either direction for an accent or alias. Check that the files belong to one artist in
+     the preview. A new spelling must match the same artist and use no look-alikes.
+   - Your own pick comes before **Band's preferred spellings** and every other rule. It can be the
+     other name of an artist listed there. The row then says *Your choice. The preferred spelling
+     is …*, and **More > Remove my choice** returns to that spelling.
    - **Settings > Tags and names > Artist names > Artist name spelling** decides whether Plex's or
      MusicBrainz's spelling is marked first.
 4. **Unify … artists…** plans the ticked artists, shows every change and asks once. Your own picks
@@ -1038,7 +1130,7 @@ in its find box. Run it before **Duplicate albums**.
 
 **More** has the rest: **Remove my choice** for the selected artist, **Show my choices**, **Show the
 journal** (every unification, merge and choice) and [**Look up names in your
-alphabet…**](review-and-apply.md#artist-names-in-your-own-alphabet). **Show each step** lists every
+alphabet…**](review-and-apply.md#artist-names-in-your-own-alphabet). **Show every step** lists every
 renamed file and every merged Plex artist.
 
 **Which Plex artists are merged.** Only the ones the preview found, because Plex can't undo a merge.
@@ -1075,14 +1167,14 @@ searches no folder:
   how many files are left. Undo again to go on with them.
 
 **Files a unification leaves out.** The plan leaves out every file that cannot be written safely
-and logs it as *not unified* with the reason: a damaged source (its integrity audit found damage), a
+and logs it as *not unified* with the reason: a damaged source (its integrity check found damage), a
 file whose audio is not what its extension says (for example AAC audio named `.mp3`, or a tag
 followed by data that is not audio), or a damaged container. Replace or repair such a file, scan and
 audit it, and check again. If a file still fails while it is being written, the other files are
 written anyway: every file is first restored from its backup, the failing file is left out, and the
 rest are written again.
 
-The result then says how many files could not be written, and **Show each step** lists each file that *failed, left unchanged* and
+The result then says how many files could not be written, and **Show every step** lists each file that *failed, left unchanged* and
 each file *not written*. The log also lists the Plex albums the unification's sync merged after
 splitting them, any album still split in a folder, and the folders whose album-artist tags file one
 album under two Plex artists.
@@ -1224,23 +1316,40 @@ page](tools.md#the-new-tool-page).
 
 1. **Check** reads every artist in Plex, or only those you name (put `;` between two names).
    Nothing changes. **Cancel…** ends it; a new check then starts over.
-2. The buttons above the results show one kind at a time, each with its count:
-   - **All repairs**, and in it **Title spelled differently**, **Holds another act's tracks** and
+
+   When you name artists, each has its line, in your order:
+   - one that needs a change, as below;
+   - one that is right, with a green check mark and nothing to tick;
+   - one that Plex doesn't have, as **Not in Plex**. Its details say whether your library has
+     tracks by that name (**Open Sync to Plex** then compares them) and which names in Plex look
+     like it. **Check …** looks one of those up instead.
+
+   Small and capital letters, accents, punctuation, a leading *The*, and *&* or *and* make no
+   difference. A part of a name finds every artist that has it.
+2. The buttons above the results show one kind at a time, each with its count. A kind without a
+   result has no button:
+   - **All**: everything you named (only after a check of names);
+   - **To repair**, and in it **Title spelled differently**, **Holds another act's tracks** and
      **Several acts**;
-   - **Merge duplicates**: artists that Plex lists more than once;
+   - **Merge duplicates** lists the artists whose entries can be joined.
    - **Not repaired here**, with the reason. An artist with tracks that BeatNeat could not
      compare is here too, because nobody knows whether they agree;
    - **Agree**: nothing to do (the first 1,000 are listed).
 
-   The heading names what is left open, such as *3 can't be put right here* or *1 name not found
-   in Plex*.
+   The heading sums it up, such as *3 artists checked: 1 to repair, 1 is right, 1 is not in
+   Plex.*, and names what is left open, such as *3 can't be put right here*.
 3. Select an artist to see what its tracks say, its online match and what would change.
-   **Everything BeatNeat read** opens the full account.
-4. Tick the artists and choose **Repair … artist items…**. BeatNeat reads them again, shows every
-   change and asks once. Up to 256 change in one go.
-5. **Undo repairs…** puts back the titles, locks and online matches. Tracks that were moved stay
-   where their tags put them. When Plex does not answer for an item, the message says so and the
-   button stays: choose it again. The same Undo is in
+   **Everything BeatNeat read** opens the full account. If spellings need a decision,
+   **Open Artist names** fills in that artist for you.
+4. Tick the artists and choose **Repair … artists…**. BeatNeat reads them again, shows every
+   change and asks once. Up to 256 change in one go. Repairs and merges ticked together are one
+   question too: it names what can be undone and what can't. The repairs go first. When one of
+   them doesn't end as planned, nothing is merged.
+5. **Undo repairs…** restores the title, sort title, both locks and online match. BeatNeat
+   checks all five before writing. If any changed since the repair, the artist stays as it is
+   and you see which details changed. BeatNeat checks again after Undo. If Plex refused a step,
+   you can try again when the details still match the repair or the last completed step.
+   Tracks that were moved stay where their tags put them. The same Undo is in
    [Activity](activity-undo-and-recovery.md#undo-covers-names-and-plex-artist-items), for the whole
    repair or for one artist.
 
@@ -1258,14 +1367,16 @@ What a repair does:
 agent match is removed, whether songs are moved, and whether a collaboration's songs filed under one
 of its acts are moved too (off by default).
 
-**Sort titles.** Plex shows no sort title when it equals the title, so a repair sets the sort title
-together with the title and checks it the way Plex reports it. An item whose sort title still names
+**Sort titles.** The question shows each title and lock BeatNeat sends. When the new name
+needs no separate sort title, a blank one stays blank. Plex can also hide a sort title that
+matches the name. An item whose sort title still names
 someone else (such as "Benny Goodman" sorted under "Arthur Clough/Brunswick Qt.") is listed as
 repairable.
 
 **Merge duplicates.** An artist with two or more items (a local "Alan O’Day" next to the online
 "Alan O’Day") is one row. The detail says which item keeps the tracks, which join it and which stay
-apart. Tick the artists and choose **Merge … artists…**. Repairs start ticked; merges never do.
+apart. Tick the artists and choose **Merge … artists…**. Merges and repairs that move tracks
+start unticked because Undo cannot put those tracks back.
 
 - The item that stays is the one Plex matched online under BeatNeat's spelling, when there is one.
 - The albums and tracks of the others move under it. Tracks keep their plays, ratings and playlists.

@@ -148,6 +148,26 @@ No automation client can confirm it on a person's behalf.
 </details>
 
 <details>
+<summary><strong>A control gives back the stored value</strong></summary>
+
+- A setting changes only when a person changes it. `ui/settings_deferred.DeferredSettingsGroup`
+  keeps what its editors read back right after they were filled (`ui/exact_values.ShownValues`);
+  an editor that still reads the same gives the stored value itself. A new group added with
+  `_add_settings_group` needs nothing for this.
+- Fill a field with decimals through `exact_values.show_number`: it shows every decimal of the
+  stored value. Never round in `values()`. A size shown in whole GiB uses `show_gib` and its own
+  `ShownValues` (`RecoveryLimitSettingsGroup.max_bytes`).
+- A list of folders or names has one entry per line (`show_lines`, `entered_lines`). A setting that
+  keeps several names in one text uses `domain/name_lists` (`split_names`, `join_names`):
+  `A, B` as every version saved it, or one name per line once a name holds a comma or a semicolon.
+- `tests/ui/test_v0910_settings_truth.py` opens every editor with values between two steps, saves
+  one other setting and compares all of them.
+- Contradicting rules are looked for in the merged document, under the settings write lock, in
+  every save of the window (`SettingsForm.persist_and_activate_settings`, `save_setting_changes`).
+
+</details>
+
+<details>
 <summary><strong>Retired settings</strong></summary>
 
 - `config.RETIRED_SETTINGS` maps a retired field to its replacement

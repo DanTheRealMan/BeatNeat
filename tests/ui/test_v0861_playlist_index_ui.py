@@ -141,7 +141,9 @@ def test_cancel_asks_first_and_then_ends_the_apply(qtbot: object, tmp_path: Path
 def test_the_search_detail_words() -> None:
     assert search_detail(5, None) == "Counting… 5 folders so far"
     # 0.8.61 integration: the shared words of a long job.
-    assert search_detail(1_234, 25_263) == "1,234 of 25,263 folders done · 5% · Estimating…"
+    assert (
+        search_detail(1_234, 25_263) == "1,234 of 25,263 folders done · 5% · Working out the time"
+    )
     assert (
         search_detail(12_000, 25_263, 20.0)
         == "12,000 of 25,263 folders done · 48% · less than a minute left"

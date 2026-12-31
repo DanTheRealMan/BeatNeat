@@ -20,8 +20,7 @@ from tests.unit.automation.test_v092_review_recording import approved as approve
 from beatneat.application import filename_rename
 from beatneat.application.mutation_plan import SourceIdentity
 from beatneat.application.uat_seed import seed_synthetic_uat
-from beatneat.application.write_readiness import WriteRefusedError
-from beatneat.automation.service import AutomationService
+from beatneat.automation.service import AutomationService, _FullAutoExpectedOutcome
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.pipeline import PROPOSAL_CHECK_REASONS, RECORDING_RETAINED
 
@@ -77,13 +76,14 @@ def test_rename_marks_an_outside_edit_before_reopening_review(
             assert _row(service, target).unresolved_reason == moved.unresolved_reason
         service.scan(selected_files=[target])
         service.update_settings({"path_update_mode": "keep_current"})
-        service.approve(target, candidate, decision_origin="full_auto")
-        with pytest.raises(WriteRefusedError, match="sounds different"):
-            service.preview_review_apply(target, candidate)
-        assert reads == [target] and target.read_bytes() == replacement
+        # Only a person can accept another recording: Full Auto leaves it for Review.
+        with pytest.raises(_FullAutoExpectedOutcome) as held:
+            service.approve(target, candidate, decision_origin="full_auto")
+        assert "Check the recording" in str(held.value.message)
+        assert not reads and target.read_bytes() == replacement
         answer = service.approve(target, candidate)
         assert answer["recording_accepted"] and "accepts the file as it is now" in answer["message"]
-        assert reads == [target, target]
+        assert reads == [target]
         assert _row(service, target).fingerprint == _OTHER
 
 

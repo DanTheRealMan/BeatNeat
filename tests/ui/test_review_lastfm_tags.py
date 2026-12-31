@@ -1,6 +1,7 @@
 """Personal Last.fm Review lookup stays passive until requested and links its attribution."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from tests.ui.test_v08xr_track_menus import _review_window
 
 from beatneat.application.artwork_service import ArtworkCandidate, ArtworkDiscovery
 from beatneat.config import UserSettings
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.providers import lastfm_top_tags
 from beatneat.providers.coverartarchive import CoverArtImage
 from beatneat.ui.cover_only_dialog import CoverSourcePicker, cover_write_spec
@@ -175,7 +177,9 @@ def test_cover_confirmation_ignores_untrusted_credit_text_and_links() -> None:
     assert cover_write_spec({"provider_key": "itunes", "credit": malicious}).credit is None
 
 
-def test_lastfm_credit_follows_the_reviewed_cover_and_batch_confirmation(tmp_path: Path) -> None:
+def test_lastfm_credit_follows_the_reviewed_cover_and_batch_confirmation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from tests.unit.application.test_v0743_folder_art import cover_image
 
     from beatneat.ui.write_cover_page import _confirmation, _reviewed
@@ -189,7 +193,11 @@ def test_lastfm_credit_follows_the_reviewed_cover_and_batch_confirmation(tmp_pat
     old = {"provider_key": "deezer", "cohort_count": 1, "cohort_paths": ["other.mp3"]}
     reviewed = _reviewed({}, document, cover_image(42, size=150), tmp_path / "example.mp3", "Cover")
     assert reviewed.lastfm_source == _SOURCE
-    batch = _confirmation((old, document), 2, {})
+    # The question names the album of each cover, as its page shows it.
+    album = SimpleNamespace(payload=SimpleNamespace(album="Tide", group="tide"))
+    shown: Any = {normalize_path(Path(name)): album for name in ("example.mp3", "other.mp3")}
+    monkeypatch.setattr("beatneat.ui.write_cover_page._with_current", lambda _doc, rows, _s: rows)
+    batch = _confirmation((old, document), 2, shown)
     assert batch.credit is not None
     assert ("Data from Last.fm", _SOURCE) in batch.credit.links
 

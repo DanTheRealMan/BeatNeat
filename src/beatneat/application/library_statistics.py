@@ -56,6 +56,7 @@ from sqlalchemy import (
     Float,
     Integer,
     String,
+    and_,
     case,
     column,
     distinct,
@@ -70,10 +71,18 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from beatneat.db.analytics_expressions import (
+    album_key,
+    artist_key,
+    main_genre,
+    owner_key,
+    tags_read,
+)
 from beatneat.db.analytics_expressions import known_year as release_year_expression
 from beatneat.db.audit_currency_sql import effective_state_expression
 from beatneat.db.compressed_text import journal_document_sql
 from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import library_filter
 from beatneat.db.library_statistics_repository import (
     TRIGGERS,
     LibraryStatisticsRepository,
@@ -81,13 +90,9 @@ from beatneat.db.library_statistics_repository import (
     SnapshotRow,
 )
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
-from beatneat.db.repositories import (
-    InventoryRepository,
-    RootRepository,
-    _inventory_filter_expression,
-)
+from beatneat.db.repositories import InventoryRepository, _inventory_filter_expression
+from beatneat.db.settings_repository import junk_genres_in
 from beatneat.domain.library import InventoryFilter
-from beatneat.domain.scope import ScanRoot
 
 SCHEMA_VERSION: Final = 1
 # A burst of applies is one snapshot: the journals must be quiet this long (and no write run).
@@ -238,17 +243,6 @@ class ComputedMetrics:
     metrics: dict[str, Any]
 
 
-def library_filter(session: Session) -> InventoryFilter:
-    """The Library as the desktop lists it: rows under the saved roots (every row when none is
-    saved), not marked unavailable, not hidden."""
-
-    roots = tuple(
-        ScanRoot(root.path, recursive=root.recursive)
-        for root in RootRepository(session).list_roots()
-    )
-    return InventoryFilter(scope_roots=roots, scope_required=bool(roots), include_unavailable=False)
-
-
 def _nonempty(column: Any) -> ColumnElement[Any]:
     """``trim(column)``, NULL when it is empty."""
 
@@ -261,13 +255,6 @@ def compute_metrics(session: Session, *, now: datetime) -> ComputedMetrics:
     record = InventoryRecordModel
     inventory_filter = library_filter(session)
     where = _inventory_filter_expression(inventory_filter)
-    artist_key = func.lower(_nonempty(record.artist))
-    owner = func.lower(func.coalesce(_nonempty(record.album_artist), _nonempty(record.artist)))
-    album_title = func.lower(_nonempty(record.album))
-    album_key = case(
-        (album_title.is_(None), None),
-        else_=func.coalesce(owner, literal("")).op("||")(literal("\x1f")).op("||")(album_title),
-    )
     # 0.8.61: Analytics' own year rule (the year tag, else the date's first or last four
     # digits), so the snapshots and the figures count the same tracks as dated.
     known_year = release_year_expression(record, now.year + 1)
@@ -294,10 +281,11 @@ def compute_metrics(session: Session, *, now: datetime) -> ComputedMetrics:
         # 0.8.63: outdated when today's audit does not stand behind the saved verdict.
         effective_state_expression(record).label("integrity_state"),
         record.status.label("tag_status"),
-        _nonempty(record.genre).label("genre"),
-        artist_key.label("artist_key"),
-        func.nullif(owner, "").label("owner_key"),
-        album_key.label("album_key"),
+        tags_read(record).label("tags_read"),
+        main_genre(record, junk_genres_in(session)).label("genre"),
+        artist_key(record).label("artist_key"),
+        owner_key(record).label("owner_key"),
+        album_key(record).label("album_key"),
         known_year.label("year"),
         extension.label("extension"),
     ).where(where if where is not None else literal(True))
@@ -325,6 +313,7 @@ _ROWS_COLUMNS: Final[tuple[tuple[str, Any], ...]] = (
     ("review_state", String),
     ("integrity_state", String),
     ("tag_status", String),
+    ("tags_read", Integer),
     ("genre", String),
     ("artist_key", String),
     ("owner_key", String),
@@ -336,7 +325,8 @@ _ROWS_COLUMNS: Final[tuple[tuple[str, Any], ...]] = (
 
 def _materialize(session: Session, rows: Any) -> Any:
     connection = session.connection()
-    compiled = rows.compile(dialect=connection.dialect)
+    # The words of an IN are bound one by one: this statement does not run through the ORM.
+    compiled = rows.compile(dialect=connection.dialect, compile_kwargs={"render_postcompile": True})
     parameters = tuple(compiled.params[name] for name in compiled.positiontup or ())
     _drop_materialized(session)
     connection.exec_driver_sql(
@@ -548,7 +538,7 @@ def _sorted(values: Mapping[str, int]) -> dict[str, int]:
 
 def _covers(session: Session, library: Any, *, embedded: int, tracks: int) -> dict[str, int]:
     """Embedded covers, an active reviewer's cover decision (not "keep the current cover"),
-    and either."""
+    either, neither, and (0.9.10) the files nobody knows it of: their tags could not be read."""
 
     c = library.c
     decisions = table(
@@ -568,18 +558,21 @@ def _covers(session: Session, library: Any, *, embedded: int, tracks: int) -> di
             events.c.event.in_(("stale", "superseded", "revoked")),
         ),
     )
+    covered = or_(c.artwork_count > 0, reviewed)
     row = session.execute(
         select(
             func.coalesce(func.sum(case((reviewed, 1), else_=0)), 0),
-            func.coalesce(func.sum(case((or_(c.artwork_count > 0, reviewed), 1), else_=0)), 0),
+            func.coalesce(func.sum(case((covered, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((and_(~covered, c.tags_read == 0), 1), else_=0)), 0),
         ).select_from(library)
     ).one()
-    with_cover = int(row[1])
+    with_cover, unread = int(row[1]), int(row[2])
     return {
         "embedded": embedded,
         "reviewed": int(row[0]),
         "with_cover": with_cover,
-        "without_cover": tracks - with_cover,
+        "without_cover": tracks - with_cover - unread,
+        "unread": unread,
     }
 
 
@@ -595,11 +588,14 @@ def _genres(session: Session, library: Any) -> dict[str, Any]:
         .group_by(genre_key)
         .order_by(func.count().desc(), func.min(c.genre))
     ).all()
-    tracks_none = int(
-        session.execute(
-            select(func.count()).select_from(library).where(c.genre.is_(None))
-        ).scalar_one()
-    )
+    tracks_none, tracks_unread = session.execute(
+        select(
+            func.count().filter(c.tags_read == 1),
+            func.count().filter(c.tags_read == 0),
+        )
+        .select_from(library)
+        .where(c.genre.is_(None))
+    ).one()
     per_album = (
         select(
             c.album_key.label("album_key"),
@@ -637,7 +633,9 @@ def _genres(session: Session, library: Any) -> dict[str, Any]:
     return {
         "tracks": dict(track_genres[:TOP_GENRES]),
         "tracks_other": sum(count for _genre, count in track_genres[TOP_GENRES:]),
-        "tracks_none": tracks_none,
+        "tracks_none": int(tracks_none),
+        # 0.9.10: their tags could not be read, so nobody knows whether they have one.
+        "tracks_unread": int(tracks_unread),
         "albums": dict(album_genres[:TOP_GENRES]),
         "albums_other": sum(count for _genre, count in album_genres[TOP_GENRES:]),
         "albums_none": albums_none,

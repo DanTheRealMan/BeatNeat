@@ -74,6 +74,8 @@ def writes(row: Mapping[str, Any]) -> bool:
 def proposed_text(row: Mapping[str, Any], picked: Sequence[str] | None = None) -> str:
     """The genres a file gets, or why it stays as it is."""
 
+    if row.get("written"):
+        return words.GENRES_WRITTEN()
     held = row.get("held")
     if held == "refused":
         return words.GENRE_KEPT()
@@ -107,6 +109,7 @@ class GroupTracks(QWidget):
     back_requested = Signal()
     page_requested = Signal(int, int)  # the page and how many tracks it holds
     row_selected = Signal(object)
+    included = Signal(object, bool)
 
     def __init__(self, session_factory: SessionFactory | None) -> None:
         super().__init__()
@@ -145,6 +148,7 @@ class GroupTracks(QWidget):
         fit_table(self.table, _FIT, default_widths=(230, 160, 220, 150))
         remember_table_layout(self.table, session_factory, "genre-group-tracks", column_ids=COLUMNS)
         self.table.itemSelectionChanged.connect(self._selected)
+        self.table.itemChanged.connect(self._inclusion_changed)
         column.addWidget(self.table, 1)
         self.pager = PageControls()
         self.pager.page_requested.connect(
@@ -185,6 +189,22 @@ class GroupTracks(QWidget):
             self.table.selectRow(0)
         else:
             self.row_selected.emit(None)
+
+    def offer_ticks(self, enabled: bool, omitted: set[str]) -> None:
+        with QSignalBlocker(self.table):
+            for index, row in enumerate(self.rows):
+                item = self.table.item(index, 0)
+                if item is None:
+                    continue
+                if not enabled or not writes(row):
+                    item.setData(Qt.ItemDataRole.CheckStateRole, None)
+                    continue
+                skip = str(row.get("record_id")) in omitted
+                item.setCheckState(Qt.CheckState.Unchecked if skip else Qt.CheckState.Checked)
+
+    def _inclusion_changed(self, item: QTableWidgetItem) -> None:
+        if item.column() == 0 and item.data(Qt.ItemDataRole.CheckStateRole) is not None:
+            self.included.emit(self.rows[item.row()], item.checkState() == Qt.CheckState.Checked)
 
     def update_row(self, record: str, picks: Mapping[str, Sequence[str]]) -> None:
         """Show another choice of genres in its row; the list stays where it is."""
@@ -404,7 +424,11 @@ class GenrePane(QWidget):
                 PureWindowsPath(path).name,
                 path=path,
                 changes=changes,
-                text=reason_text(row) if writes(row) else self._left_alone(row),
+                text=current_text(row)
+                if row.get("written")
+                else reason_text(row)
+                if writes(row)
+                else self._left_alone(row),
                 facts=((words.WHY_SOURCE(), source_text(row)),) if writes(row) else (),
                 technical=((words.WHY_SOURCE(), kept),) if kept else (),
             )

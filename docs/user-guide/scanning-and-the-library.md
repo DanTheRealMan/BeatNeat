@@ -18,6 +18,11 @@ apply changes you approve.
 
 ## Add folders and scan
 
+If a folder is unavailable when the scan starts, check the drive and the folder, then
+scan again. Library and Activity show the warning even if another folder was readable.
+While Home updates the totals, it shows dashes. In Analytics, **Health** shows how many
+tracks have fingerprints so you can tell how much of the library the copy counts cover.
+
 Turn on **Scan hidden folders** in Settings > Library and scanning > Folders and scanning to include subfolders whose names
 start with a dot. It starts off. Discovery continues to skip hidden files and staging copies.
 
@@ -32,6 +37,11 @@ The left rail groups **Views** and **Library folders**.
    choice and each selected file. Use the header checkbox to select them all. **Scan now** then
    reads "Scan 2 folders now". **Remove from the library**
    takes the checked rows off the list without changing a file.
+
+A folder scan counts the files it reads, then checks for missing tracks. If playlist
+checks are on, it also checks folders for playlists. Each step has its own count.
+The activity strip shows time left once there is enough information to estimate it.
+When you change a filter, **Reading…** means the dimmed rows still belong to the previous view.
 
 Choose **All tracks**, **Needs attention**, **Ready to review**, **Recently changed**,
 **No cover** or **Lossless** under Views. The counts cover the current Library scope.
@@ -56,8 +66,11 @@ At server start, or Off in **Intake check schedule**. A missed daily or hourly c
 the first scheduled time after the server starts. Files that have changed in the past five
 minutes wait for a later check.
 
-The check prepares each arrival through Process to approval. In **Review > Inbox**, see whether
-the arrival has a matching Library fingerprint and whether the duplicate quality ranking favors
+The check prepares each arrival through Process to approval. In **Review > Inbox**, **Refresh**
+reads the saved results. It does not start a server check. The inbox can be empty while songs
+are waiting in the intake folders. Once results appear, see whether
+the arrival has a matching Library fingerprint (a hidden file or one outside your folders does not
+count) and whether the duplicate quality ranking favors
 the arrival. A file with no usable fingerprint appears as an uncertain comparison. Select a
 file and open its proposal when one is available. Home shows the number of inventoried intake
 files.
@@ -145,11 +158,13 @@ identity is reset for the later pipeline steps that need it.
 - **The scope is a snapshot.** It is taken before the scan starts, so changing the UI afterwards
   cannot broaden the running job. Folder roots and their recursion flags persist; explicit files
   are session-only and never broaden into a folder walk.
-- **Progress and time remaining.** The activity strip and the progress bar show the files
-  inspected and an estimate of the time remaining at once. The estimate starts from the median
-  speed of recent completed scans and recalibrates as the scan advances. Folder totals are marked
-  approximate because new files may be found; an explicit file selection has an exact total.
-  Without usable scan history the strip says **ETA calculating** until enough progress exists.
+- **Progress and time remaining.** For folders, BeatNeat shows how many files it has read
+  while it counts the music files in the background. The total is approximate because the
+  folders can change. Selecting individual files gives an immediate total. Once BeatNeat
+  knows the total, it estimates the time left from files finished during this scan.
+- **Pause and continue.** Closing the window during a scan also asks it to pause after the
+  current batch. Open Activity and choose **Continue scan** to scan the saved folders again.
+  The count includes earlier reads, so a file checked twice can count twice.
 - **Re-inspection after an update.** When an update widens what a scan reads, tracks with an older
   inventory snapshot are inspected again even when their size and modification time did not
   change, so existing Composer, Producer or Publisher tags are never presented as new proposals.
@@ -185,7 +200,8 @@ library into memory.
 
 - **Loading.** The track table shows **Loading tracks** while the first page is read.
 - **Filters.** **Search tracks** searches the title, artist, album, file name and folder across
-  the whole database, not only the loaded rows. **State** offers closed views: waiting in Review,
+  the whole database, not only the loaded rows. Letter case doesn't matter: "strasse" finds
+  "Straße" too. **State** offers closed views: waiting in Review,
   not fingerprinted, fingerprinted, ready to identify, identified, unresolved, failed, and the
   integrity and damaged-source views. **Format** keeps one file format (MP3, FLAC, M4A and MP4,
   Ogg Vorbis, APE, WMA or MP2). Choose **Quality** or enter an exact **Genre**
@@ -205,8 +221,12 @@ library into memory.
   read in the background ("Preparing selection of … filtered tracks…"), then the listed rows show
   selected, tracks listed later join the selection, and the selection bar and the actions count
   every one ("146,369 selected"). Clear, Escape, a click on a track or unticking the header while
-  it is read stops it, and the selection stays as you left it. Ctrl+click on a listed track
-  leaves it out of such a selection and back in; any other click selects as usual.
+  it is read stops it, and the selection stays as you left it. Click a box or Ctrl+click a
+  track to leave it out or put it back. Shift+click another box to tick or untick the range
+  between the two, including both ends. Clicking the track itself starts a new selection.
+  After a tool writes changes, **Back** keeps the songs you selected on every page
+  if they still appear at the same paths. New songs stay unchecked. If BeatNeat
+  cannot check the whole selection, it clears the ticks and asks you to select again.
   Review reads its complete queue in bounded pages too, including queues of tens of thousands of
   proposals, and large decision selections are committed in restart-safe chunks of 500 records.
 - **Columns.** The table starts with a selection checkbox and cover column, followed by
@@ -219,7 +239,7 @@ library into memory.
     other current tracks in the Library with the same saved Chromaprint fingerprint.
     **Missing from album** appears when consistent single-disc tags identify missing positions.
   - Double-click a Needs cell or use **Fix…** in Track details to open the existing review or
-    preview for that exact track. The fingerprint chip opens its group in Look-alikes Review,
+    preview for that exact track. The fingerprint chip opens its group in Fingerprint look-alikes,
     and the missing-positions chip reveals the track's album. Hover a chip for the indexed
     finding behind it.
   - Click a data header to sort. Drag a column edge to resize it. The text columns share the
@@ -228,8 +248,9 @@ library into memory.
     **Fit columns to the window** in the column menu gives your widths back to the fit. A
     horizontal scroll bar appears only when even those minimum widths do not fit.
   - Use **Columns** or right-click a column title to show **Folder**, **File**, **Path** and the
-    pipeline columns. **Folder** is relative to the library folder and shows the full path on hover.
-  - Review's queue, the Albums list, Activity's journal tables and Duplicates' look-alike tables
+    pipeline columns. Adding a column keeps the ones you can already see. Scroll sideways
+    when they no longer fit. **Folder** is relative to the library folder and shows the full path on hover.
+  - Review's queue, the Albums list, Activity's journal tables and the look-alike groups
     fit their width the same way.
 - **Track details.** The panel beside the table shows the selected track's cover, state and file
   facts, with **Play**, **Show in Review**, and **Edit tags**. **Details** toggles it. A selection
@@ -241,6 +262,9 @@ library into memory.
   name sits on the first line of its value however the value wraps, and a long path wraps at its
   folders; right-click a value for **Copy**, **Copy the whole value** and **Select all** (a copy
   is the value itself, without the hidden break marks).
+- **In a narrow window** the list keeps room for the names. The details pane gives up width
+  first and closes when there is none left; it comes back in a wider window. A width you set by
+  hand is remembered.
 - **Track view preferences.** In **Settings > Library and scanning**, choose whether the
   **Track details pane** and **Cover** column start open. **Recently changed** shows verified
   BeatNeat changes from the last 30 days by default, newest first. Adjust the window in
@@ -251,15 +275,15 @@ library into memory.
   just that row or Shift-click a second row to select a range. The header checkbox selects or
   clears every track of the current filter.
 - **Keyboard.** `/` focuses the track search. Up and Down move the selection, Shift+Down extends
-  it and Ctrl+A selects every listed track. In the table, Space plays the selected track, Enter
-  opens its details and F2 opens Edit tags for the selection.
+  it and Ctrl+A selects every track in the filter, including later pages. Space ticks or unticks
+  a focused box. Elsewhere on the row, Space plays or stops the track. Enter opens its details
+  and F2 opens Edit tags for the selection.
 - **Actions.** The bar below the table acts on the selected tracks: it says how many are selected,
   then **Identify**, **Research album** (research the selected tracks and their album; the ranked
   album and cover evidence waits in Review), **Edit tags**, **Play**, **Show in Review** (for a
   track whose State is Ready or Approved), **More** and, at the right, **Remove N from Library…** and
-  **Clear**. Buttons that do not fit the window move to the top of **More**. More lists every other
-  action in groups; each entry shows the action's current state and tooltip and does exactly what
-  it did before:
+  **Clear**. Buttons that do not fit the window move to the top of **More**. Open a submenu
+  to see the actions in each group.
 
   | Group | Actions |
   |---|---|
@@ -274,10 +298,10 @@ library into memory.
   **Open Duplicates** opens patterns and Past removals. Its **More** menu has the broken albums
   report and playlist repair. **Import tags from CSV** opens the column mapping dialog.
 
-- **Double-click** a row in Library or Review, or a file in the Duplicates look-alikes table, to
-  play that exact current file in the Windows default audio player.
+- **Double-click** a row in Library or Review to play that exact current file in the Windows
+  default audio player.
 - **Right-click** a track (or press `Shift+F10` or the Menu key) for every action above that acts
-  on the selected tracks (the library-wide tools stay in More), grouped by purpose, plus Open the
+  on the selected tracks. **Open in Tool** lists tools for those songs. You can also open the
   containing folder, Show in Albums, Copy the path, Rename N files… (exactly the Library's
   selection) and Show in Activity. See [Right-click menus](the-desktop-app.md#right-click-menus).
 
@@ -315,7 +339,7 @@ size, the filter, the sort and the one-track choice) are remembered.
   count such as **6 of 8 tracks**. Select a card to see its tracks beneath the grid.
 - **Filters.** The view opens on **Needs attention**: albums with no cover, some tracks missing
   one, or a cover to check (and, once the cover facts are read, mixed or small covers). The chips
-  are **Needs attention**, **No cover**, **Some missing** and **All**, each with its count;
+  are **Needs attention**, **No cover**, **Some songs lack covers** and **All**, each with its count.
   **More filters** holds **Check cover** (a stand-in cover written when no original was found, or
   a cover chosen in Review still waiting to be written), **Small cover**, **Mixed covers** and
   **Not identified**. Small cover and Mixed covers need the cover facts (each track's picture size
@@ -327,7 +351,9 @@ size, the filter, the sort and the one-track choice) are remembered.
 - **One-track albums** are shown with the song's title on the tile ("1 track: Song"); **Hide
   one-track albums** leaves them out and **Group as Singles** gathers them in one Singles tile
   that opens them (**Back to albums** returns).
-- **Grid or list.** The grid shows covers; **Size** (a slider) makes them Small, Medium or Large.
+- **Grid or list.** The grid shows covers. Use **Size** to make them Small, Medium or Large.
+  Click the box on a cover to add or remove just that album. Shift+click another box to change
+  a range of albums.
   The list shows Cover, Album, Album artist, Year, Tracks and Cover state; right-click a column
   title for Genre, Formats, Added, Tracks without a cover and Waiting in Review. Click a column
   title to sort by it. Right-click an album (or the tracks in its details panel) for the selection
@@ -354,7 +380,7 @@ size, the filter, the sort and the one-track choice) are remembered.
   tracks** (Tracks, limited to the albums' tracks, named "From Albums: …"; Clear filters shows
   every track), **Show in Review**, **Sync with Plex**, **Folder artwork…** and **Play the first
   track** use the Library's own flows. With albums selected, **Move N files to the Recycle Bin…**
-  moves their files after the same confirmation as in Tracks (at most 256 files at a time).
+  moves their files after the same confirmation as in Tracks. Check the full selection before confirming.
 - **Add to MusicBrainz…** (the details panel's More menu). It helps add an album research found
   no MusicBrainz release for, filled in from the album's reviewed tags and measured track
   lengths:
@@ -388,9 +414,11 @@ shows albums with at least one missing position. Open **Details** for missing di
 numbers with titles, extra tracks and the number of folders. **Copy completeness as CSV** copies
 the selected album's results.
 
-The figures use a fresh tracklist already saved by research for the exact edition chosen in
-Review or applied. A missing, expired or unusable tracklist, or conflicting choices within an
-album, displays **Unknown**. The read takes place in the background and makes no network calls.
+The edition check uses a fresh tracklist already saved by research for the exact edition chosen
+in Review or applied. Without a usable edition, the list and grid show the track count from
+the songs’ own tags when available. This count alone cannot verify an edition. Details shows
+**Unknown** for a missing, expired or unusable tracklist or conflicting choices. The check runs
+in the background and makes no network calls.
 Track folders can include an album's intentional disc folders.
 
 ### Mixed covers: use the album's main cover
@@ -399,7 +427,7 @@ An album is **Mixed covers** when its tracks carry more than one picture. Most o
 tagged with its original album while its file still carries a compilation's, a soundtrack's or an
 iPod backup's picture. For such an album the details panel offers **Use the album's main cover on
 N tracks…** (the amber button: it leads to a write), and the selection bar offers **Use the
-album's main cover…** for several albums at once (up to 500).
+album's main cover…** for all selected albums. BeatNeat writes in parts of up to 500 tracks.
 
 - **The main cover** is the picture most of the album's tracks carry (re-encoded or resized
   copies count as one picture). BeatNeat writes the largest copy that the album's own files
@@ -427,7 +455,8 @@ album's main cover…** for several albums at once (up to 500).
   from, and every odd track with its current cover and a checkbox. A track whose cover was
   reviewed, kept by a reviewer, is waiting to be written, or is a stand-in starts unchecked and is
   listed first; check it only if the album's cover is right for it. The button counts what is
-  checked: **Write the cover to 7 tracks**.
+  checked. In a long list, use the page number to move between pages. Your ticks stay
+  as you move. With **Database history only**, all tracks start unchecked.
 - **The write** is the same cover write as Write a cover: each file is backed up and verified
   first, the tags and file names stay as they are, a track that changed since the preview is
   refused, and Activity lists the write as one row. With **Full file backup**, the completion
@@ -475,7 +504,7 @@ playback-only MCP server (see [Automation](../automation.md)).
 
 ## Delete files
 
-Select 1-256 rows in Library and choose **Remove N files…**, or in Review choose
+Select the songs in Library and choose **Remove N files…**, or in Review choose
 **More > Remove files…**, for a recoverable removal. The confirmation gives the exact count,
 size and destination of the selected files. If Plex is enabled, BeatNeat asks it to rescan the
 affected folders after removal. If Plex rejects a folder scan, BeatNeat can request a scan of
@@ -483,7 +512,7 @@ the entire music library.
 
 - Files go to the recovery folder by default. Choose a recovery folder in setup or before the
   first removal. **Where removed local files go** in Backups and recovery > Backups and Undo can use the Windows
-  Recycle Bin for local files. Mapped drives and UNC shares always use managed recovery.
+  Recycle Bin for local files. Mapped drives and UNC shares always use the recovery folder.
 - When a local playlist refers to a selected track, Preview lists the affected entries. If the
   selection would go to the Windows Recycle Bin, choose **Use the recovery folder for this removal**
   for Undo of the tracks and playlists together, or **Leave these playlists unchanged** to keep
@@ -578,29 +607,47 @@ Full Auto skips the conductor, the orchestra and the soloists. The Tag editor ca
    **Continue**. BeatNeat checks the recovery folder before it tries the next song. If the
    message asks for recovery, finish it first.
 
-With full backups, use **Undo** on the single History entry for this fill. BeatNeat restores
+With full backups, use **Undo** on the single entry in Activity for this fill. BeatNeat restores
 the available originals. It names songs it skipped because another program had them open
 or because the song or its backup changed or went missing. Close the other program and
 try Undo again. Restoring a song clears any Review approvals you gave it after Fill.
 You can cancel between songs. **Partly undone** shows how many files are back.
-Choose **Undo** again to try the remaining songs. Once all originals are back, History
+Choose **Undo** again to try the remaining songs. Once all originals are back, Activity
 no longer offers Undo.
 
 ## Edit tags
+
+Choose a recovery folder in Settings before editing tags. BeatNeat uses it for the
+verified copies that let you undo a change.
 
 Select tracks in Library, then choose **Tags and names > Edit tags** or **Edit tags** from
 the track context menu. If the editor is off, choose **Yes** to turn it on and keep working
 with those tracks. **No** leaves your selection in Library. You can also change **Tag editor**
 in **Settings > Backups and recovery > Writes**.
 
-Use **Set value** for a direct edit or **Clear** to remove a value. Choose **Add action** for
-each change, in the order you want them applied. The text boxes clear when the action joins
-the queue. Replace uses literal text. Case changes
+Press **F2** to open the same form. One song shows its current tags. With several songs,
+**Different values** means they disagree. Leave that field alone to keep each song's value.
+**Year** shows the full date when there is one. Separate multiple artists, composers or genres
+with a semicolon. Comments are for reading only. If a date or number is wrong, a message
+beside the field explains what to enter. It disappears when you correct the value.
+
+Tab between fields. **Reset** puts one field back. Empty a field to remove its value, or
+choose **Remove** beside different values. For 2 to 256 songs, sort the list first and choose
+**Number them** to assign track numbers in that order. The total stays as it was unless you
+edit it too.
+
+Choose **Write to …** or press **Ctrl+Enter**. Check the songs, old values and new values,
+then confirm once. The message in Library offers **Undo**, also available in Activity.
+**Esc** asks before discarding changes. If a file has changed or is unavailable, check
+the drive and scan again. Choose a recovery folder in Settings before writing.
+
+Open **More ways** for **Set value**, **Clear** and other actions. Choose **Add action**
+for each change, in the order you want them applied after your form edits. The text boxes
+clear when the action joins the queue. Replace uses literal text. Case changes
 offer upper, lower and title case. Templates use closed field names, such as `{artist} - {title}`.
 Split and Join use a separator you enter and work on multi-value fields such as genre.
 
-Choose **Preview changes** to see each track's current and proposed values and the number that
-would change. If a field policy prevents an edit, the editor shows which track and why. The
+If a field policy prevents an edit, the editor shows which track and why. The
 default limit is 50 selected tracks. In Settings, **Maximum tracks per tag edit** offers 100,
 256, 500, 1,000 and **Unlimited**, or narrow the selection.
 
@@ -631,7 +678,9 @@ backup and Undo.
 
 ### Tags from names
 
-Choose **Tags from names** in **Edit tags**. The first preset, **Artist - Title**, reads
+Choose **More ways > Tags from names** to use names alone. The editor suggests a pattern
+from the selected file names. **01 Title** reads the track number and title in
+`01 Early Light.flac`. **Artist - Title** reads
 `River Band - Early Light.mp3` as the artist `River Band` and title `Early Light`.
 For numbered tracks in album folders, choose the preset that reads the album artist from
 the folder above the album, the album from the file's folder and the track number and title
@@ -658,9 +707,12 @@ An edit of more than 256 tracks runs in chunks of 256:
 - The preview runs as a job. It shows a percentage and the time left, with **Pause**,
   **Continue** and **Cancel**. Continue reuses saved chunks in the overall percentage. The new
   estimate appears once the preview has measured its pace on newly planned tracks.
-- When it finishes, page through the changes. **Rows per page** remembers how many tracks to
+- Form edits take you straight to the question, with totals and a sample of changes.
+  For actions or names, choose **Preview changes** and page through the result.
+  **Rows per page** remembers how many tracks to
   show. Switch to **Left out** to see each refused track and its reason, or to **Unchanged**.
-- **Apply changes** asks for one confirmation for the whole edit. The write runs as a job too,
+- For that paged preview, **Apply changes** asks for one confirmation for the whole edit.
+  The write runs as a job too,
   with the same controls. Each chunk is checked again and backed up just before it is written.
 - A track that changed since the preview is left out with its reason. The others go ahead.
 - Activity shows the edit as one row. **Undo** checks each chunk, newest first.
@@ -829,7 +881,7 @@ out, cancel, save a smaller CSV and preview that file.
 Each CSV can contain up to 256 data rows and 4 MiB. The mapping list includes custom
 fields that Settings allows. An unlisted custom mapping in an automation request is shown
 on its problem row in the import summary.
-Apply keeps a verified backup of every changed track and records one Undo in History. The
+Apply keeps a verified backup of every changed track and records one Undo in Activity. The
 operation changes the mapped tags in place. See
 [the automation contract](../automation/tags-names-and-identifiers.md#import-tags-from-csv).
 
@@ -1067,9 +1119,9 @@ under the Plex form of **Several genres in a file**, because FFmpeg reads only t
 several GENRE tags; the Separate form stores one GENRE tag per genre. The tag editor stores each
 value it is given (artists, genres) as a tag of its own, and FFmpeg-based players show the last.
 
-## The integrity audit
+## The integrity check
 
-**Audit selected** in Library reads bounded regions of up to 256 current files and combines MPEG
+**Check audio integrity** in Library reads parts of each selected file and combines MPEG
 frame continuity, ID3 boundary, parser, duration, bit rate, sample rate, channel and
 fingerprint-duration checks. It never writes or uploads audio.
 
@@ -1078,21 +1130,21 @@ are kept on disk, so a Pause, or closing BeatNeat while the audit runs, survives
 
 - the audit shows paused, for example "3 of 5 files done";
 - **Continue** audits exactly the files left (a file no longer in the Library is skipped);
-- **Audit selected** asks first: **Continue from 3 of 5 files** or **Start over**;
+- **Check audio integrity** asks first: **Continue from 3 of 5 files** or **Start over**;
 - **Cancel…** forgets the files left. The results already recorded stay.
 
 | Result | Meaning |
 |---|---|
-| **Not checked** | Scan has inventoried the file, but no integrity audit has run. |
+| **Not checked** | Scan has inventoried the file, but no integrity check has run. |
 | **Pass** | No finding. |
 | **Attention** | Advisory: a finding that should be reviewed. It is not a repair or deletion instruction. |
 | **Fail** | A structural failure. The Integrity column reads **Damaged (manual review)** or **Repairable (lossless repair)** (a cut-short last frame or a wrong duration header). |
-| **Checked by an older version: check again** | An older version of the integrity audit checked the file, and today's audit judges some files differently, so the saved result is not trusted. It is never counted as damage. [Check files again](tools.md#check-files-again) makes it current. |
+| **Checked by an older version: check again** | An older version of the integrity check read the file, and today's check judges some files differently, so the saved result is not trusted. It is never counted as damage. [Integrity check](tools.md#integrity-check) in Tools makes it current. |
 
 - A result persists only while the file's exact size and modification time stay current; a changed
   file resets it.
 - Hover the Integrity cell for the timestamp and a colour-independent explanation, or select one row
-  to see its stored summary beside **Audit selected**.
+  to see its stored summary beside **Check audio integrity**.
 - The **Integrity attention** and **Integrity failed** pipeline filters list the findings.
   **Damaged sources (manual review)** shows only the genuinely damaged files, and **Repairable
   (final frame or header)** only those whose failures are a truncated final frame or a wrong
@@ -1113,7 +1165,7 @@ are kept on disk, so a Pause, or closing BeatNeat while the audit runs, survives
 - **A file much longer than its header says.** A file whose decoded audio runs much longer than its
   header's length (4:19 against 17:15) is damaged or several recordings joined. With **Settings > Identification and research > Recording identity > Damaged or joined file (length mismatch)** (`duration_mismatch_hold`, default *Hold it
   for a listen*), research marks it, Full Auto holds the whole track for a listen, Review's reason
-  says "Duration mismatch (damaged or concatenated)" and the integrity audit reports
+  says "Duration mismatch (damaged or concatenated)" and the integrity check reports
   a length mismatch. *Compare the decoded length* only compares the decoded length instead.
 - **Damaged (manual review).** A file whose audit found damage a tag write cannot fix (a truncated
   MP4 download, no MPEG audio header, an unreadable bit rate or length) is a *damaged source*.
@@ -1127,7 +1179,7 @@ are kept on disk, so a Pause, or closing BeatNeat while the audit runs, survives
   - Tools that write treat such a file as not checked. Before they decide, they check up to 64
     of the files the older audit called damaged again, read-only and without saving. A file they
     could not check is left out with a request to check it again.
-  - **Check again** on Home, or [Check files again](tools.md#check-files-again) in Tools, audits
+  - **Check again** on Home, or [Integrity check](tools.md#integrity-check) in Tools, audits
     them again and saves today's result. Nothing in the files changes.
 
 - **Audio BeatNeat can't read.** A file whose audio cannot be read is
@@ -1157,6 +1209,9 @@ file, the file is empty, or the decoder found no audio stream. A short decode ca
 file that still plays. Other decoder, read and tag errors stay in the measurement results.
 Repair or replace a file and scan it again to clear findings tied to its former size or
 modification time. Removal requires separate fingerprint evidence.
+Select damaged files and choose **Repair files** to check the selected files that have a
+supported repair. You see what can be fixed before you confirm anything. An empty file
+has no audio to repair. Restore a backup or get the song again.
 Fingerprinting and Full decode check report how many files they skipped because the scan
 could not inspect them. Full decode check, Read cover facts and the tag read of Plex playlists also
 count the files the last scan could not reach, because their drive or folder did not answer.
@@ -1181,8 +1236,8 @@ Each fingerprint finding says:
   whose backup decodes better, whose name and tags disagree, or that changed since the check is
   left out and the confirmation says why. **Restore** in Activity (or
   `library.recovery.restore`) brings the files back and undoes the carries.
-  When a local M3U or M3U8 playlist lists a removed file, the preview shows the entry. Managed
-  recovery removes that entry and restores it with the audio. If a file would use the Windows
+  When a local M3U or M3U8 playlist lists a removed file, the preview shows the entry. When
+  the file goes to the recovery folder, its entry leaves the playlist. A restore brings both back. If a file would use the Windows
   Recycle Bin, the same choices as [Remove files](#delete-files) apply.
 - **Replace from backup…** takes the selected files' audio from the backup copy that decodes
   better, under their own tags ([Repairing damaged audio losslessly](#repairing-damaged-audio-losslessly)).
@@ -1207,12 +1262,15 @@ A **Fail** with the finding *truncated final frame* means the last MPEG frame of
 short, usually by an interrupted copy or download or an old rip. That partial frame is at most about
 26 ms that no decoder can play.
 
-1. Select 1-256 such rows in Library and choose **Repair Frames** beside **Audit selected**.
+1. Select the rows in Library and choose **Repair truncated frames…**.
 2. The preview and confirmation state the number of repairable files and whether each repair can be
    undone.
 3. BeatNeat writes a verified backup, trims only that partial frame (never more than 8,192
    bytes), keeps every complete frame, the tags and any APEv2 or ID3v1 trailer byte for byte,
    verifies the result and re-audits the file. Each repair keeps a receipt.
+4. **Pause** and **Cancel** work during the check and the repair, including when the
+   server does the work. Let the current check or file finish. Cancelling keeps any repairs
+   already made.
 
 > [!IMPORTANT]
 > A repair can be undone only with **Settings > Backups and recovery > Backups and Undo > Backup strategy** set to **Full file
@@ -1239,8 +1297,8 @@ the tags follow once the file passes its audit again. See
 Three repairs in **Library > Check and repair files** (also in the More menu and the right-click
 menu) fix files without losing a sample. Each starts with a preview that reads or decodes the
 selected files (1-256), shows one confirmation listing what it will change and what it leaves out,
-and then repairs file by file. The original of every repaired file moves to managed recovery
-(`<backup folder>\audio-repair-recovery\`), and **Activity** lists each repair with **Undo**,
+and then repairs file by file. The original of every repaired file moves to the recovery folder
+(`<recovery folder>\audio-repair-recovery\`), and **Activity** lists each repair with **Undo**,
 which puts the original back.
 
 A read-only desktop can preview and run these repairs through the verified local automation
@@ -1285,7 +1343,7 @@ music can go ahead. It keeps the longer tag and shows both the tag's length and 
 If replacing VBRI would leave that tag as the only clue to the loss, the file starts unchecked.
 
 When you see **May be missing audio**, listen first. To include an unchecked file, select
-it in **Tools > Audio files > Repair MP3 duration headers** and preview again. Removing
+it in **Tools > Audio files > [Repair files](tools.md#repair-files)** and tick it there. Removing
 zero bytes cannot restore a missing part of a song. On Windows, removing a gap lets
 Media Foundation play the next frame that it would otherwise skip.
 
@@ -1302,7 +1360,7 @@ verification for the staged decode. Every repair must produce identical decoded 
 The file stays in place if proof fails, frame boundaries are incomplete for the chosen repair, or
 the header claims enough extra or missing audio to suggest a cut or joined recording.
 
-The integrity audit can call an ordinary playing-time error **Repairable**. Review's Apply
+The integrity check can call an ordinary playing-time error **Repairable**. Review's Apply
 repairs that header first, as its own confirmed step, under **When an approved file
 is damaged** (see [Damaged files at Apply](review-and-apply.md#damaged-files-at-apply)).
 **Settings > Backups and recovery > Writes > Wrong duration header** decides what Full Auto does with it:
@@ -1323,7 +1381,8 @@ backup copy, the check can finish in the background. No confirmation opens and t
 stays as it was. Open a fresh preview when you return.
 
 **Repair FLAC…** is for a FLAC file whose frames don't verify. The preview decodes it and says how
-many samples, if any, the decoder already drops. When the only problem is a padding block the tags
+many samples, if any, the decoder already drops, and whether the audio still matches the file's own
+checksum. When the only problem is a padding block the tags
 forgot (the five John Coltrane "A Love Supreme.
 
 In Concert" tracks), the repair joins it to the tags: one flag changes, nothing is re-encoded and no
@@ -1337,6 +1396,14 @@ A FLAC file stores a checksum of its audio. When the audio doesn't match it, or 
 the preview says that some of the audio may already be damaged. Listen to the file or compare it
 with a backup before you repair it: the new file gets a fitting checksum, so the damage would no
 longer show. The original stays in the backup, and Undo brings it back.
+
+A FLAC file can play in full while some of its audio is damaged. When the audio doesn't match the
+checksum in the file, or the file has none, BeatNeat also checks each piece of the audio by itself.
+If a piece is damaged, the file is left as it is and the preview says to use a complete copy.
+
+A FLAC file can play in full while some of its audio is damaged. When the audio doesn't match the
+checksum in the file, or the file has none, BeatNeat also checks each piece of the audio by itself.
+If a piece is damaged, the file is left as it is and the preview says to use a complete copy.
 
 A FLAC file can play in full while some of its audio is damaged. When the audio doesn't match the
 checksum in the file, or the file has none, BeatNeat also checks each piece of the audio by itself.
@@ -1367,7 +1434,7 @@ for a FLAC file, whether the audio fits the stored checksum (**MD5 checks** or *
   `library_content_mismatch_audit`, `POST /v1/library/content-mismatch/audit`, or `automation
   call`) lists the Library files whose bytes are another format than their extension (for example
   an MP4/AAC file named `.mp3`), each with the extension its content needs (`.m4a`). A scan already
-  reads such a file's own tags and length, and the integrity audit marks it *Attention*, not
+  reads such a file's own tags and length, and the integrity check marks it *Attention*, not
   damaged.
 - **Rename it to its own extension.** **Tools > Audio files > Files named as
   another format** lists such files and renames each to its content's extension in the same folder
@@ -1449,7 +1516,7 @@ Automation clients use `library.coverage.audit` and read `library_coverage` in `
 
 ## The Library's statistics history
 
-BeatNeat keeps a history of your Library's statistics, so that the charts on Home and in
+BeatNeat keeps a history of your library's statistics, so that the charts on Home and in
 [Analytics](the-desktop-app.md#analytics) can show how the Library changes over time: how many tracks, albums and artists it
 holds, its size and playing time, its file formats, bit rates, song lengths, genres and decades,
 how much of it is identified, has covers or waits in Review, the duplicates still outstanding, and

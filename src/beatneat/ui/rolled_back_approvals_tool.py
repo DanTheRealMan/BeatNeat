@@ -27,6 +27,7 @@ from typing import Any, Final
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
 from beatneat.ui.program_undo import approvals_answer, approvals_question
+from beatneat.ui.selection_tools import FileSelection
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_adapters_tags import plain
 from beatneat.ui.tool_left_open import MISSING, UNREACHABLE, UNREADABLE
@@ -239,7 +240,7 @@ def _give_status(original: str) -> str:
     return original
 
 
-class RolledBackApprovalsTool:
+class RolledBackApprovalsTool(FileSelection):
     """The give-back's part of the five steps (see the module)."""
 
     key = KEY
@@ -248,6 +249,7 @@ class RolledBackApprovalsTool:
     undo_progress = "Marking the approvals as used again…"
     name = words.LOST_APPROVALS_NAME.text
     page_style = "scope"
+    takes_query = True
     touches = ("records", "can_undo")
     subtitle = words.LOST_APPROVALS_SUBTITLE.text
     description = words.LOST_APPROVALS_START.text
@@ -277,7 +279,8 @@ class RolledBackApprovalsTool:
     )
 
     def scope_text(self, query: Mapping[str, Any]) -> str:
-        del query  # always the whole journal
+        if paths := self.named_files(query):
+            return words.LIBRARY_SCOPE_NAMED(count=len(paths))
         return words.LOST_APPROVALS_SCOPE()
 
     def apply_label(self, count: int) -> str:
@@ -288,13 +291,25 @@ class RolledBackApprovalsTool:
         service: Any,
         progress: Progress,
         is_cancelled: Callable[[], bool],
+        *,
+        query: Mapping[str, Any] | None = None,
     ) -> AuditOutcome:
         del is_cancelled  # a few files are read; nothing to stop between
 
         def report(done: int, total: int, text: str) -> None:
             progress(done, total, text)
 
-        result = _mapping(service.preview_rolled_back_approvals(progress=report))
+        options: dict[str, Any] = {}
+        if paths := self.named_files(query):
+            from beatneat.db.repositories import InventoryRepository
+
+            with service.session_factory() as session:
+                records = InventoryRepository(session).get_by_paths(paths)
+            ids = [record.id for record in records if record is not None]
+            if len(ids) != len(paths):
+                raise ValueError(words.LIBRARY_MENU_UNAVAILABLE())
+            options["record_ids"] = ids
+        result = _mapping(service.preview_rolled_back_approvals(progress=report, **options))
         items = _entries(result.get("items"))
         left = _entries(result.get("left_out"))
         gone = _entries(result.get("not_in_library"))
@@ -525,7 +540,10 @@ class RolledBackApprovalsTool:
                 for item in (*_entries(context.get("left_out")), *left)
                 if (key := keys.get(str(item.get("record_id"))))
             },
-            next_step=NextStep(words.LOST_APPROVALS_OPEN(), place=review_place("approved"))
+            next_step=NextStep(
+                words.LOST_APPROVALS_OPEN(),
+                place=review_place("approved", paths=tuple(str(item["path"]) for item in restored)),
+            )
             if restored
             else None,
             problems=tuple(f"{item.get('path')}: {item.get('reason_text')}" for item in left),

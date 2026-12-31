@@ -11,7 +11,6 @@ from time import monotonic as monotonic_clock
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from beatneat.application.provider_runtime import create_acoustid_link_gateway
 from beatneat.providers.acoustid import ProviderBlockedError, resolve_acoustid_client_key
 from beatneat.providers.acoustid_keys import ACOUSTID_SAME_KEYS_MESSAGE, acoustid_keys_match
 from beatneat.providers.acoustid_link import (
@@ -96,9 +95,7 @@ class AcoustIdLinkSession:
     def __init__(
         self,
         *,
-        gateway_factory: Callable[
-            [UserSettings], AcoustIdLinkGateway
-        ] = create_acoustid_link_gateway,
+        gateway_factory: Callable[[UserSettings], AcoustIdLinkGateway],
         credentials: CredentialResolver | None = None,
         store_secret: Callable[[str, str], None] = store_keyring_secret,
         now: Callable[[], datetime] = _utc_now,

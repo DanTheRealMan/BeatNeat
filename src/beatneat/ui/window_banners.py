@@ -47,6 +47,8 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import WriterOffer, read_only_reason
 from beatneat.ui.desktop_writer import READ_ONLY_SUMMARY, read_only_details, read_only_title
 from beatneat.ui.library_coverage_notice import coverage_audit_details
+from beatneat.ui.notices import show_notice
+from beatneat.ui.recovery_refusal import recovery_refusal
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_credentials import read_credential_availability
 from beatneat.ui.shell_banners import Banner, BannerAction, BannerArea, BannerSpec, BannerTone
@@ -256,11 +258,26 @@ class WindowBanners(QObject):
         Configuration and health carries, so Library and Review leave it out (0.8.61).
         """
 
+        display_title = title
+        if not actions and (refusal := recovery_refusal(message)):
+            control, summary = refusal
+            display_title = msg.RECOVERY_FULL()
+            message = summary + "\n" + message
+            actions = (
+                BannerAction(
+                    msg.RECOVERY_LIMIT_LINK(),
+                    lambda: self._window._open_documented_setting("safety", control),
+                ),
+                BannerAction(
+                    msg.RECOVERY_USAGE_LINK(),
+                    lambda: self._window._open_documented_setting("safety", "backupUsageStatus"),
+                ),
+            )
         return self.show(
             BannerSpec(
                 key=key or f"problem:{title}",
                 tone=tone or ("danger" if "failed" in title.casefold() else "warning"),
-                title=title,
+                title=display_title,
                 text=message,
                 actions=actions,
                 state=str(next(self._serial)),
@@ -355,10 +372,7 @@ class WindowBanners(QObject):
                     key=WRITER_KEY,
                     tone="danger",
                     title="Read-only: startup recovery failed",
-                    text=(
-                        f"This window took the database writer lease, but its startup recovery "
-                        f"failed ({error}). Close BeatNeat and start it again."
-                    ),
+                    text=msg.WINDOW_CHECK_FAILED(error=error),
                     state=f"recovery-failed-{self._writer_epoch}",
                     name="readOnlyStartupNotice",
                     icon="lock",
@@ -388,10 +402,7 @@ class WindowBanners(QObject):
             message = f"{server_refusal}\n\n{details}"
         elif server_connected and not taking_over:
             title = SERVER_MODE_LABEL
-            message = (
-                "Supported tools use the background server while it holds the writer lease. "
-                "This desktop stays read-only.\n\n" + details
-            )
+            message = msg.WINDOW_SERVER() + "\n\n" + details
             if refusal:
                 message = f"{refusal}\n\n{message}"
         actions: tuple[BannerAction, ...] = ()
@@ -709,7 +720,10 @@ class WindowBanners(QObject):
         self._key_timer.start()
 
     def _read_provider_credentials(self) -> Mapping[str, Any]:
-        from beatneat.application.provider_runtime import TransactionalProviderCache
+        from beatneat.application.provider_runtime import (
+            TransactionalProviderCache,
+            deezer_silence,
+        )
         from beatneat.providers.acoustid import acoustid_user_key_status
         from beatneat.providers.credential_health import CREDENTIALS
 
@@ -718,6 +732,8 @@ class WindowBanners(QObject):
             cache=None if factory is None else TransactionalProviderCache(factory)
         )
         snapshot["acoustid_user_key"] = acoustid_user_key_status()
+        silence = None if factory is None else deezer_silence(factory)
+        snapshot["deezer_silent_since"] = None if silence is None else silence.since
         if getattr(self._window, "_defer_startup_work", False):
             snapshot["availability"] = read_credential_availability(self._window._user_settings)
         return snapshot
@@ -777,6 +793,8 @@ class WindowBanners(QObject):
                 detail = str(user_key.get("message", ""))
                 controls.acoustid_user_key_status.set_available(state == "set", detail)
                 controls.refresh_acoustid_key_choices()
+        if "deezer_silent_since" in snapshot and hasattr(window, "settings_controls"):
+            window.settings_controls.show_deezer_silence(snapshot["deezer_silent_since"])
         shown: list[Banner] = []
         rejected: dict[str, object] = {}
         for item in snapshot.get("rejected") or ():
@@ -946,7 +964,7 @@ def _settings_opener(window: Any, group: str, control: str) -> Callable[[], None
 def _show_details(parent: Any, title: str, summary: str, details: str) -> None:
     """The coverage check's details, opened by the banner's own button (the user's click)."""
 
-    box = QMessageBox(QMessageBox.Icon.Information, title, summary or title, parent=parent)
+    box = show_notice("box", QMessageBox.Icon.Information, title, summary or title, parent=parent)
     box.setObjectName("libraryCoverageAuditDetails")
     box.setDetailedText(details)
     box.setStandardButtons(QMessageBox.StandardButton.Close)

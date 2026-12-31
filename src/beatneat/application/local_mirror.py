@@ -337,13 +337,18 @@ class Health:
 
 def check_copy(target: Target, send: Callable[[HttpRequest], HttpResponse] | None = None) -> Health:
     from beatneat import __version__
-    from beatneat.providers.http import HttpRequest, LocalMirrorOrigin, UrllibTransport
+    from beatneat.providers.http import HttpRequest, LocalMirrorOrigin
+    from beatneat.providers.outgoing import open_transport
 
     origin = LocalMirrorOrigin.from_url(target.url)
     if send is None:
         literal = origin.host if origin.host != "localhost" else "127.0.0.1"
-        send = UrllibTransport(
-            maximum_body_bytes=65536, mirror=origin, address_resolver=lambda _: (literal,)
+        send = open_transport(
+            "mirror_health",
+            None,
+            maximum_body_bytes=65536,
+            mirror=origin,
+            address_resolver=lambda _: (literal,),
         ).send
     sender = send
     artist = "89ad4ac3-39f7-470e-963a-56509c546377"

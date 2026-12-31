@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from beatneat.ui.messages_review import RUN_HISTORY_UNDO
+
 
 @pytest.mark.parametrize("disc,sort", [(True, False), (False, True), (True, True), (False, False)])
 def test_preview_binds_both_choices_and_never_loses_either_notice(tmp_path: Path, disc, sort):
@@ -31,7 +33,7 @@ def test_preview_binds_both_choices_and_never_loses_either_notice(tmp_path: Path
         assert sum("Undo" in note for note in notes.values()) == 1
         settings.backup_strategy = "database_history"
         history = full_auto_tag_notes(settings, preview, [])
-        assert "cannot be undone" in history["backup_note"]
+        assert history["backup_note"] == RUN_HISTORY_UNDO.text
         expected["backup_strategy"] = "database_history"
     else:
         assert not notes

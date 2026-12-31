@@ -20,7 +20,7 @@ The Compose example mounts the root filesystem and music read-only.
 | --- | --- |
 | `/var/lib/mp3-cleaner` | Persistent application state, settings, caches and logs in a local volume. |
 | `/library` | An existing library folder mounted read-only. Add this container path as a Library root. |
-| `/recovery` | A separate managed recovery volume. Use `/recovery/files` as the recovery path when configuring supported write workflows. |
+| `/recovery` | A separate volume for the recovery folder. Use `/recovery/files` as the recovery path when configuring supported write workflows. |
 
 A read-only library supports inventory and other file reads. A confirmed write also needs a
 deliberately configured writable media mount and a filesystem that can perform the transaction's

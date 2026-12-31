@@ -170,7 +170,7 @@ local 377 s vs expected 259 s (+46%).*
 | **extended** | The file is longer than the recording. |
 | **medley** | Longer, and the title or filename names the proposed song plus another. Full Auto keeps a medley's title: "Chicago We Can Change The World" is not shortened to the album's 171 s "Chicago". |
 | **shorter edit** | The file is shorter than the recording. |
-| **possibly truncated** | Much shorter, and the integrity audit reported damage. |
+| **possibly truncated** | Much shorter, and the integrity check reported damage. |
 | **unreliable file header** | The header's playing time cannot be trusted (see below). |
 
 An MP3 whose first frame carries a wrong, low bit rate and no VBR header reports several times its
@@ -295,7 +295,7 @@ The line below says how many tracks can be researched and about how long it take
 - Files you deleted or moved are only named: **3 files are no longer there**. They leave nothing to
   research.
 - **Try deep research on tracks it can't place** starts [Deep Research](#deep-research) by itself
-  after the run, on at most 256 tracks.
+  after the run, for the tracks that still need it.
 
 **While it runs**, the page shows how many tracks are done and how many proposals there are so far.
 
@@ -541,7 +541,7 @@ search at any time.
 - Exact release and album-group entries in Cover Art Archive.
 - Same-folder images and exact-album sibling artwork, and configured path-matched Plex artwork.
 - A strictly filtered Apple public-catalog search, and a credential-free, strictly matched Deezer
-  album/recording source.
+  album/recording source ([Ask Deezer](providers-and-accounts.md#storing-provider-credentials) turns it off).
 - Discogs, when the Discogs catalog and its token are set up: the Discogs releases that MusicBrainz
   links (a 78's label, an EP's sleeve) whatever else was found, the album's Discogs master (often
   the original LP's front when the stores only have a CD reissue) and, for a release before 1970,

@@ -218,6 +218,11 @@ Full Auto and Plex Sync notices. `AutomationService` keeps thin delegates (`audi
 `preview_folder_art_quarantine`, `execute_folder_art_quarantine`, `restore_folder_art`,
 `preview_plex_folder_art_repair`, `execute_plex_folder_art_repair`).
 
+The Folder artwork preview binds the recovery paths to the confirmation. A fresh random value and
+the checked inputs determine the batch name. Each folder and chunk has its own operation ID.
+Execution rebuilds the plan and checks the confirmation before starting the journal. Move and
+Undo use the same path comparison. The results and Activity use the actual receipts.
+
 The Tools page (0.9.9) shows the folders as a contact sheet:
 
 - `ui/tool_adapters_folder_art.py` uses the calls above and the confirmed cover batch operation.
@@ -227,8 +232,8 @@ The Tools page (0.9.9) shows the folders as a contact sheet:
   sorts each folder into one lane (`waiting`, `clear`, `chosen` and so on).
 - `ui/folder_art_sheet.py` is the sheet: a `QListView` over the page's own model, so ticks,
   selection and filters stay those of the page. A delegate paints the cards.
-- `ui/folder_art_panel.py` is the drawer: both covers, the decision keys, the other covers and the
-  shared-image actions. `ui/cover_tiles.py` holds the cover tiles, shared with Write a cover.
+- `ui/folder_art_panel.py` shows the covers and decision keys in the drawer and keeps Move in the
+  fixed action bar. `ui/cover_tiles.py` holds the cover tiles, shared with Write a cover.
 - `ui/cover_pictures.py` decodes thumbnails off the window's thread and keeps the last ones used.
   A card paints without its picture until the picture is ready.
 
@@ -254,8 +259,8 @@ its Undo is left out with the reason. A server that doesn't answer stops the pla
 - A run cancelled or paused in Activity before it began answers without a result. `ended_early`
   says so.
 
-The Plex box starts as `plex_sync_mode` says. A ticked box asks for the poster also when that mode
-is manual: `execute_cover_only_batch(synchronize_plex=True)` (None: as in Settings). The run's
+The Plex box in Folder artwork and Write a cover starts clear in both sync modes. The desktop
+passes the explicit choice to `execute_cover_only_batch(synchronize_plex=...)`. The run's
 `plex_posters` says what Plex shows afterwards. The header, the question, the result and Undo name
 the posters, because Undo does not change Plex.
 
@@ -417,6 +422,11 @@ front is another picture pending and reported; `off` skips the check.
   unchanged); `_take_confirmed_artwork_plan` refuses a cover-only plan; the preview document is
   `_artwork_plan_preview` (shared with `_preview_artwork_embed`). The artwork authorization row
   takes the context as its candidate id (an opaque string).
+- Before issuing confirmation, both previews compare every planned source's size and
+  modification time with the Library. Scan changed files first. Projection of a receipt
+  whose input differs from the inventory uses the scan transition for unproven audio.
+  The previous fingerprint is comparison evidence only. The proposal reopens and the
+  current run determines whether Applied and a manual filename choice still count.
 - Full Auto: `_full_auto_embed_reviewed_cover_on_hold(allow_cover_only=)` resolves and writes
   through it when the file has no candidate (Full Auto passes the bound
   `full_auto_cover_only_without_candidate`; `execute_cover_retries` the value it binds).

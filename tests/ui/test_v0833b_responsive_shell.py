@@ -25,6 +25,7 @@ import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QLabel
 from tests.ui.lazy_pages import build_page
+from tests.ui.look_alikes_pages import check_look_alikes, open_look_alikes, said, seed_look_alikes
 from tests.ui.progress_wait import wait_for_progress
 
 from beatneat.application.activity_feed import ActivityEntry, ActivityTrack
@@ -169,92 +170,88 @@ def test_a_sort_asked_during_a_read_drops_the_older_rows(
 # --- Duplicates' fingerprint look-alikes ------------------------------------------------------
 
 
-def test_opening_duplicates_reads_no_look_alikes_until_their_view_opens(
+def test_opening_look_alikes_reads_no_groups_until_check_and_then_off_the_gui_thread(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reads = _record_threads(monkeypatch, DuplicateAnalysisService, "list_groups")
+    ids = _record_threads(monkeypatch, DuplicateAnalysisService, "list_look_alikes")
     window = _window(qtbot, tmp_path)
+    folder = tmp_path / "Music"
+    seed_look_alikes(window._session_factory, [[folder / "a.mp3", folder / "b.mp3"]])
+    reads = _record_threads(monkeypatch, DuplicateAnalysisService, "read_look_alikes")
 
     build_page(window, Workspace.DUPLICATES)
     window.navigation_controller.go_to_workspace(int(Workspace.DUPLICATES))
+    page = open_look_alikes(window)
     QApplication.processEvents()
-    assert reads == []  # the remembered order no longer reads them on the GUI thread
+    assert ids == reads == []
 
-    window.duplicates_workspace.show_look_alikes(True)
-    assert window.look_alikes_controller.duplicate_status_label.text() == (
-        "Reading the fingerprint look-alikes…"
-    )
-    qtbot.waitUntil(
-        lambda: "candidate group" in window.look_alikes_controller.duplicate_status_label.text(),
-        timeout=_WAIT_MS,
-    )
-    assert reads and all(thread is not _MAIN for thread in reads)
-    assert window.look_alikes_controller.duplicate_status_label.text().startswith(
-        "0 candidate groups"
-    )
+    check_look_alikes(window)
+    assert page.run.kind == "check" and not page.checked
+    qtbot.waitUntil(lambda: page.checked and not page.run.kind, timeout=_WAIT_MS)
+    assert ids and reads and all(thread is not _MAIN for thread in ids + reads)
+    assert page.model.rowCount() == 1
 
 
-def test_a_look_alikes_request_during_a_read_shows_only_the_newer_groups(
+def test_a_check_asked_during_a_check_shows_only_the_newer_groups(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gate = threading.Event()
     window = _window(qtbot, tmp_path)
-    build_page(window, Workspace.DUPLICATES)
+    folder = tmp_path / "Music"
+    groups = [[folder / name / "a.mp3", folder / name / "b.mp3"] for name in ("One", "Two")]
+    seed_look_alikes(window._session_factory, groups)
     controller = window.look_alikes_controller
-    reads = _record_threads(monkeypatch, DuplicateAnalysisService, "list_groups", gate)
-    shown: list[tuple[int, bool]] = []
-    real_show = controller._show_duplicate_groups
+    reads = _record_threads(monkeypatch, DuplicateAnalysisService, "list_look_alikes", gate)
+    page = check_look_alikes(window)
+    shown: list[int] = []
+    real_show = page.show_checked
     monkeypatch.setattr(
-        controller,
-        "_show_duplicate_groups",
-        lambda total, groups: shown.append(controller._duplicate_sort) or real_show(total, groups),
+        page,
+        "show_checked",
+        lambda found, *facts: shown.append(len(found)) or real_show(found, *facts),
     )
-
-    window.duplicates_workspace.show_look_alikes(True)
     qtbot.waitUntil(lambda: bool(reads), timeout=_WAIT_MS)
-    controller._sort_duplicate_groups(3, False)  # a new order while the first read runs
+    page.cards.cards["folder"].button.click()
+    page.folder_field.setText(str(folder / "Two"))
+    controller.check()  # another scope while the first check runs
     gate.set()
-    qtbot.waitUntil(
-        lambda: len(reads) >= 2 and not controller._look_alikes_runner.busy, timeout=_WAIT_MS
-    )
+    qtbot.waitUntil(lambda: bool(shown) and not controller._checks.busy, timeout=_WAIT_MS)
     qtbot.wait(50)
 
-    assert shown == [(3, False)]
+    assert shown == [1] and page.model.rowCount() == 1
 
 
 def test_a_failed_look_alikes_read_says_so(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(_service: object, **_options: object) -> object:
+    def fail(_service: object, *_args: object) -> object:
         raise RuntimeError("synthetic read failure")
 
-    monkeypatch.setattr(DuplicateAnalysisService, "list_groups", fail)
+    monkeypatch.setattr(DuplicateAnalysisService, "list_look_alikes", fail)
     window = _window(qtbot, tmp_path)
-    build_page(window, Workspace.DUPLICATES)
-
-    window.duplicates_workspace.show_look_alikes(True)
-    label = window.look_alikes_controller.duplicate_status_label
-    qtbot.waitUntil(lambda: "could not be read" in label.text(), timeout=_WAIT_MS)
-    assert "synthetic read failure" in label.toolTip()
+    page = check_look_alikes(window)
+    qtbot.waitUntil(lambda: "synthetic read failure" in said(page), timeout=_WAIT_MS)
+    assert not page.checked and page.run.kind == ""
 
 
-def test_an_operation_message_shown_during_a_read_stays_over_the_groups(
+def test_a_result_shown_during_a_read_stays_over_the_groups(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gate = threading.Event()
     window = _window(qtbot, tmp_path)
-    build_page(window, Workspace.DUPLICATES)
+    folder = tmp_path / "Music"
+    seed_look_alikes(window._session_factory, [[folder / "a.mp3", folder / "b.mp3"]])
     controller = window.look_alikes_controller
-    reads = _record_threads(monkeypatch, DuplicateAnalysisService, "list_groups", gate)
-
-    window.duplicates_workspace.show_look_alikes(True)
+    page = check_look_alikes(window, qtbot)
+    reads = _record_threads(monkeypatch, DuplicateAnalysisService, "read_look_alikes", gate)
+    controller._read_again(page.model.listed())
     qtbot.waitUntil(lambda: bool(reads), timeout=_WAIT_MS)
-    controller.set_duplicate_operation_status("Moved track.mp3 to the Windows Recycle Bin")
+    controller._say("Moved 1 copy to the recovery folder", "ok")
     gate.set()
-    qtbot.waitUntil(lambda: not controller._look_alikes_runner.busy, timeout=_WAIT_MS)
+    qtbot.waitUntil(lambda: not controller._reads.busy, timeout=_WAIT_MS)
     qtbot.wait(50)
 
-    assert controller.duplicate_status_label.text() == "Moved track.mp3 to the Windows Recycle Bin"
+    assert said(page) == "Moved 1 copy to the recovery folder"
 
 
 # --- the rejected-key banner -----------------------------------------------------------------
@@ -343,9 +340,10 @@ def test_a_row_builds_its_tracks_when_first_expanded(qtbot: Any) -> None:
     assert row.findChildren(QLabel, "activityTrack") == []  # nothing built while folded
     row.set_expanded(True)
     assert _track_labels(row) == [
-        "Track 0 — tags written",
-        "Track 1 — tags written",
-        "Track 2 — tags written",
+        # 0.9.10: with where the file is, because two songs can have the same name.
+        "Track 0 — tags written\nC:/M/0/0",
+        "Track 1 — tags written\nC:/M/0/1",
+        "Track 2 — tags written\nC:/M/0/2",
     ]
     row.set_expanded(False)
     row.set_expanded(True)

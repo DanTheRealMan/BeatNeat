@@ -56,6 +56,17 @@ class GenreHierarchy:
         identifier = self._unique_ids.get(genre_key(value))
         return self._names.get(identifier) if identifier is not None else None
 
+    def branches(self, value: str) -> set[str]:
+        """The selectable branches containing one genre, including itself."""
+        key = self._unique_ids.get(genre_key(value))
+        if key is None:
+            return set()
+        return {
+            self._names[item]
+            for item in (key, *self._ancestors[key])
+            if genre_key(self._names[item]) in self._unique_ids
+        }
+
     def is_strict_ancestor(self, ancestor: str, descendant: str) -> bool:
         """Whether two unambiguous canonical labels have a strict ancestry relation."""
         ancestor_id = self._unique_ids.get(genre_key(ancestor))

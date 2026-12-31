@@ -13,6 +13,7 @@ from beatneat.automation.mcp_server import create_mcp_server
 from beatneat.automation.service import AutomationService
 from beatneat.cli import main
 from beatneat.config import AppPaths
+from beatneat.providers import outgoing
 from beatneat.providers.http import HttpResponse
 
 # The Windows asyncio event loop uses a temporary loopback socket pair.
@@ -62,7 +63,7 @@ def test_saved_credential_result_matches_across_http_mcp_and_cli(
             return HttpResponse(200, {}, json.dumps(body).encode())
 
     monkeypatch.setattr(credential_test, "SecureCredentialResolver", FakeStore)
-    monkeypatch.setattr(credential_test, "UrllibTransport", FakeTransport)
+    monkeypatch.setattr(outgoing, "UrllibTransport", FakeTransport)
     arguments = {"provider": provider}
     service = AutomationService.open(paths)
     try:

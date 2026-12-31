@@ -93,12 +93,19 @@ have them:
 `preview_genre_repair(every_row=True)` is for this page only too. Its `samples` then hold every
 track, so the question can name them all when no backup is kept.
 
+For individual exclusions, the desktop reads each selected group from the retained plan
+and passes the remaining paths to the same preview. An incomplete selection stops before
+confirmation. Each successful batch reports its first three songs, the write time and
+`written_genres` by record ID. The page displays these values over the original plan
+until the batch is undone or a new check replaces the plan.
+
 **The all-clear.** The page says "Every genre already follows the rules" only when
 `genre_repair_text.all_clear(plan)` holds: tracks were looked at and `left_open(plan)` has none.
 The two numbers are those of the shared tool page, from the plan's `stats` and `groups`:
 
 - not checked: `files_unread` (`unread_files`), `read_required` (only the first genre is known),
-  `not_reached` after Cancel, and 1 when MusicBrainz did not answer (`mirror_lookup_failures`);
+  `out_of_reach_count` (the last scan could not reach them), `not_reached` after Cancel, and 1 when
+  MusicBrainz did not answer (`mirror_lookup_failures`);
 - can't be put right here: `missing_left_out` (left out by a setting), `unwritable` (the genre
   order) and the group `left_alone`.
 

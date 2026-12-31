@@ -286,6 +286,7 @@ class ArtworkMutationExecutor:
         authorization: ArtworkMutationAuthorization | None = None,
         cover_marker: Mapping[str, object] | None = None,
         reviewed_cover_evidence: Mapping[str, object] | None = None,
+        selection_id: str | None = None,
         operation_id: str | None = None,
         expected_source: SourceIdentity | None = None,
         trim_final_frame: bool = False,
@@ -378,6 +379,7 @@ class ArtworkMutationExecutor:
             authorization=authorization,
             cover_marker=cover_marker,
             reviewed_cover_evidence=reviewed_cover_evidence,
+            selection_id=selection_id,
         )
         try:
             self._event_store.require_apply_authority(event_payload)
@@ -434,6 +436,7 @@ class ArtworkMutationExecutor:
                     authorization=authorization,
                     cover_marker=cover_marker,
                     reviewed_cover_evidence=reviewed_cover_evidence,
+                    selection_id=selection_id,
                 )
                 if trim_final_frame:
                     event_payload["truncated_frame_trimmed"] = True
@@ -544,6 +547,7 @@ class ArtworkMutationExecutor:
                                 authorization=authorization,
                                 cover_marker=cover_marker,
                                 reviewed_cover_evidence=reviewed_cover_evidence,
+                                selection_id=selection_id,
                             ),
                         )
                     raise ArtworkMutationError(
@@ -566,6 +570,7 @@ class ArtworkMutationExecutor:
                             authorization=authorization,
                             cover_marker=cover_marker,
                             reviewed_cover_evidence=reviewed_cover_evidence,
+                            selection_id=selection_id,
                         ),
                     )
                     _restore_backup(
@@ -586,6 +591,7 @@ class ArtworkMutationExecutor:
                                 authorization=authorization,
                                 cover_marker=cover_marker,
                                 reviewed_cover_evidence=reviewed_cover_evidence,
+                                selection_id=selection_id,
                             ),
                         )
                         terminal_recorded = True
@@ -616,6 +622,7 @@ class ArtworkMutationExecutor:
                         authorization=authorization,
                         cover_marker=cover_marker,
                         reviewed_cover_evidence=reviewed_cover_evidence,
+                        selection_id=selection_id,
                     ),
                 )
                 _discard_stage(staged_path, stage_object, after)
@@ -633,6 +640,7 @@ class ArtworkMutationExecutor:
                         authorization=authorization,
                         cover_marker=cover_marker,
                         reviewed_cover_evidence=reviewed_cover_evidence,
+                        selection_id=selection_id,
                     ),
                 )
             if isinstance(exc, ArtworkMutationError):
@@ -1301,6 +1309,7 @@ def _event_payload(
     authorization: ArtworkMutationAuthorization | None = None,
     cover_marker: Mapping[str, object] | None = None,
     reviewed_cover_evidence: Mapping[str, object] | None = None,
+    selection_id: str | None = None,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "schema_version": 2,
@@ -1314,6 +1323,8 @@ def _event_payload(
         "review_candidate_id": None if authorization is None else authorization.review_candidate_id,
         "apply_authorized": None if authorization is None else authorization.apply_authorized,
     }
+    if selection_id is not None:
+        payload["selection_id"] = selection_id
     if cover_marker is not None:
         # 0.7.86: only a marked cover's events carry the key; other journals are unchanged.
         payload["cover_marker"] = dict(cover_marker)

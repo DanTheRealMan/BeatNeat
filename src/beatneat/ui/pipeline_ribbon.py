@@ -499,7 +499,7 @@ class PipelineRibbon(QFrame):
         if counts.indexed == 0 and counts.scope_items == 0:
             return "add_folder", "Add folder", "Choose a read-only scan scope."
         if counts.indexed == 0:
-            return "scan", "Scan scope", "Inventory the selected scope."
+            return "scan", "Scan scope", "Read the files in the chosen folders."
         if counts.not_fingerprinted:
             return (
                 "filter_not_fingerprinted",

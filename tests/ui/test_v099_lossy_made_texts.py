@@ -1,11 +1,13 @@
-"""A copy made from a lossy file says so in the cards, the ranking table and the reason."""
+"""A copy made from a lossy file says so in the cards, the steps and the reason."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import pytest
+from tests.duplicate_group_fixtures import SETTINGS, Copy, audited
 
 from beatneat.domain.audio_quality import LossyOrigin, QualitySettings
 from beatneat.domain.duplicate_albums import album_criterion_label
@@ -18,7 +20,7 @@ from beatneat.domain.duplicate_copies import (
 )
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui import duplicate_ranking_text as words
-from beatneat.ui.duplicate_explanations import comparison_reason
+from beatneat.ui.duplicate_why import ahead_sentence, why_view
 from beatneat.ui.duplicates_presenter import quality_text
 
 MADE = "D:/Music/A/Low Tide.flac"
@@ -65,8 +67,12 @@ def test_the_copy_and_the_reason_name_the_source(model: Any) -> None:
     assert "lossless" not in quality_text(made).casefold()
     assert "made from" not in quality_text(real)
     assert "made from an MP3 file" in reason
-    shown = comparison_reason({"kept_because": reason, "members": members}, reason)
-    assert "made from an MP3 file" in shown
+    copies = [Copy(MADE, kbps=900, origin=LossyOrigin("mp3", 320.0)), Copy(REAL, kbps=900)]
+    settings = replace(SETTINGS, quality=QualitySettings(model=model), keep_per_format_class=False)
+    (shown,) = why_view(audited(copies, settings=settings)).removed
+    assert shown.reason == (
+        "Made from an MP3 file, so it counts as one. The FLAC you keep is truly lossless."
+    )
 
 
 def test_every_origin_phrase_is_translated() -> None:
@@ -77,7 +83,7 @@ def test_every_origin_phrase_is_translated() -> None:
             shown = words.origin_text(f"FLAC {phrase}")
             assert shown.startswith("FLAC ") and phrase not in shown
             assert "made from" not in shown and "file" not in shown, shown
-            value = words.step_value({"criterion": "origin"}, phrase[0].upper() + phrase[1:])
+            value = words.step_value({"id": "origin"}, phrase[0].upper() + phrase[1:])
             assert phrase[1:] not in value
 
 
@@ -89,10 +95,9 @@ def test_a_file_from_nothing_lossy_keeps_its_words() -> None:
 
 def test_the_step_for_the_audio_that_reaches_higher_is_translated() -> None:
     label = criterion_label("reach")
-    step = {"id": "reach", "label": "Audio reaches higher"}
     assert album_criterion_label("reach") == label
-    assert (words.step_label(step), words.decision_fact("reach", label)) == (step["label"], label)
+    english = ahead_sentence("reach")
+    assert english == "It has more high tones."
     with using_catalog(load_catalog("pseudo")):
-        assert words.step_label(step) != step["label"]
-        assert words.decision_fact("reach", label) != label
-        assert words.step_value(step, "16.5 kHz") == "16.5 kHz"
+        assert ahead_sentence("reach") != english
+        assert words.step_value({"id": "reach"}, "16.5 kHz") == "16.5 kHz"

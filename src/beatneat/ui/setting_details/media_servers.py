@@ -296,9 +296,8 @@ DETAILS.update(
             ),
             options=(
                 level(
-                    "Field names",
-                    "Comma-separated names of fields you made in JRiver, each named once, at "
-                    "most 16.",
+                    "One field name per line",
+                    "Names of fields you made in JRiver, each named once, at most 16.",
                 ),
                 level("Empty (default)", "No own field is carried."),
             ),
@@ -308,7 +307,7 @@ DETAILS.update(
                 "says which names JRiver refused, and why."
             ),
             when_to_change=(
-                "Name the fields you made in JRiver's Manage Library Fields, separated by commas."
+                "Name the fields you made in JRiver's Manage Library Fields, one per line."
             ),
             safety=(
                 "A name JRiver's field list lacks, a field JRiver saves in file tags (or doesn't "
@@ -346,7 +345,7 @@ DETAILS.update(
             ),
             when_to_change="Choose Keep to tidy JRiver's library yourself.",
             safety=(
-                "Removed only when the copy went to managed recovery, its file is no longer at "
+                "Removed only when the copy went to the recovery folder, its file is no longer at "
                 "that path, its history was carried and verified, the entry still holds what the "
                 "preview saw, and no static playlist holds it. Its values are backed up first; "
                 "Undo, once the copy is restored, gives JRiver's new entry that history again."

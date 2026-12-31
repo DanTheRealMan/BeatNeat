@@ -14,6 +14,7 @@ from beatneat.application.recovery_capacity import RecoveryCapacityError, recove
 from beatneat.application.recovery_root_names import suggested_folder
 from beatneat.application.volume_reachability import volume_roots
 from beatneat.config import UserSettings
+from beatneat.ui.notices import show_notice
 from beatneat.ui.window_text import format_bytes
 
 
@@ -74,9 +75,9 @@ def choose_recovery_location(
 ) -> RecoveryLocationChoice | None:
     """Return the location the user explicitly chose. An empty folder means Recycle Bin."""
 
-    dialog = QMessageBox(parent)
+    dialog = show_notice("box", parent)
     dialog.setWindowTitle("Choose where removed files go")
-    dialog.setText("Choose a recovery folder to restore verified removal batches from History.")
+    dialog.setText("Choose a recovery folder to restore verified removal batches from Activity.")
     suggested = suggest_recovery_folder(paths, roots)
     suggested_button = None
     notes = [capacity_rule]
@@ -116,7 +117,10 @@ def choose_recovery_location(
             folder = Path(selected)
             if recovery_folder_outside_library(folder, roots):
                 return RecoveryLocationChoice(folder)
-            QMessageBox.warning(
-                parent, "Choose a separate folder", "Choose a recovery folder outside the Library."
+            show_notice(
+                "warning",
+                parent,
+                "Choose a separate folder",
+                "Choose a recovery folder outside the Library.",
             )
     return None

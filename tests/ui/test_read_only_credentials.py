@@ -26,12 +26,11 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QInputDialog, QLabel, QMessageBox, QPushButton
 from sqlalchemy import event
 
-from beatneat.application import credential_test
 from beatneat.application.media_server_settings import MediaServerConnection
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.writer_lease import WriterLease
-from beatneat.providers import acoustid
+from beatneat.providers import acoustid, outgoing
 from beatneat.providers.credentials import SecureCredentialResolver
 from beatneat.providers.http import HttpResponse
 from beatneat.ui.assistant_settings import AssistantSettingsGroup
@@ -262,7 +261,7 @@ def test_test_key_is_immediate_read_only_and_cancellable(
                     stopped.wait(0.02)
             return HttpResponse(200, {}, b'{"login":"synthetic-listener"}')
 
-    monkeypatch.setattr(credential_test, "UrllibTransport", lambda **_kwargs: FakeTransport())
+    monkeypatch.setattr(outgoing, "UrllibTransport", lambda **_kwargs: FakeTransport())
     button_name = "githubTokenStatusLabelTestButton"
     button = window.findChild(QPushButton, button_name)
     assert button is not None and not button.isEnabled()

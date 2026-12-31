@@ -228,7 +228,7 @@ _RULES: Final = Template(
         border: 2px solid $focus;
         padding: 0px;
     }
-    QLabel#toolPageMessage {
+    QLabel#toolPageFileNames, QLabel#toolPageMessage {
         color: $text;
         background: transparent;
         font-family: $family_text;

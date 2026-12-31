@@ -166,6 +166,20 @@ def test_a_stopped_playlist_keeps_its_tick_only_when_nothing_was_removed(
     apply(qtbot, page, ["10"])
     assert _ticks(page) == ([] if removed else ["10"])
     assert page.why_unticked("10") == (msg.PLEX_REPEATS_STOPPED() if removed else "")
+    if removed:
+        assert not page.apply_button.isEnabled()
+        page._fill_table()
+        assert not _ticks(page)
+        page.set_filter_values({"find": "Harbor"})
+        assert not _ticks(page)
+        page.set_filter_values({"find": ""})
+        assert not _ticks(page)
+        assert page.select_key("10")
+        assert _ticks(page) == ["10"]
+        page.table.selectRow(1)
+        assert _ticks(page) == ["20"]
+        page.table.selectRow(0)
+        assert _ticks(page) == ["10"]
 
 
 # The Undo that is true now ------------------------------------------------------------------------

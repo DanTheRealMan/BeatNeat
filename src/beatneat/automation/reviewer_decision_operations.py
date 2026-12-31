@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from beatneat.application.review_warnings import approval_warnings
 from beatneat.automation.serialization import document
 from beatneat.automation.standing_decision_contract import (
     StandingBatchPreview,
@@ -406,6 +407,15 @@ class ReviewerDecisionOperations:
                     raise ValueError("The selected proposal has no MusicBrainz release.")
                 if request.kind == "candidate":
                     recording_id = musicbrainz_release_or_none(candidate.provider_recording_id)
+            if request.kind == "candidate" and len(request.tracks) > 1:
+                row = reviews.get_queue_item(path)
+                if (
+                    row is None
+                    or row.top_candidate_id != candidate.id
+                    or approval_warnings(row)
+                    or row.apply_undone
+                ):
+                    raise ValueError("Review this track on its own before approving it.")
             approved = reviews.get_approved_decision(path, selected.candidate_id)
             approval_id = None if approved is None else approved.id
             if (
@@ -735,6 +745,18 @@ class ReviewerDecisionOperations:
                 action = "already_approved"
             else:
                 action = "approve"
+            if action == "approve" and _session is None:
+                row = IdentificationReviewRepository(session).get_queue_item(path)
+                if row and (row.apply_undone or approval_warnings(row)):
+                    return {
+                        "inventory_record_id": inventory_record_id,
+                        "path": str(path),
+                        "decision_id": intent.id,
+                        "action": "not_approved",
+                        "approval_warnings": list(approval_warnings(row)),
+                        "message": " ".join(approval_warnings(row))
+                        or "This change was undone. Decide again in Review.",
+                    }
         result: dict[str, Any] = {
             "inventory_record_id": inventory_record_id,
             "path": str(path),

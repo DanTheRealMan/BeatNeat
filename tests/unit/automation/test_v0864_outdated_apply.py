@@ -59,7 +59,7 @@ def _receipts(service: AutomationService, source: Path) -> int:
 
 def _check_again(reason: str | None) -> None:
     assert reason is not None and reason.startswith("Check again first.")
-    assert "older version" in reason and "Check files again" in reason
+    assert "older version" in reason and "Integrity check" in reason
     assert "Damaged" not in reason and not any(code in reason for code in CODES)
 
 

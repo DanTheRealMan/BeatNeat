@@ -1,14 +1,41 @@
-"""Strict arguments for independently confirming a current local mood observation."""
+"""The arguments that read and confirm the saved local mood observations."""
 
 from __future__ import annotations
 
-from typing import Self
+from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from beatneat.domain.mood_measurements import EnergyChoice, ValenceChoice
 
 MOOD_REVIEW_LIST_LIMIT = 100
+MOST_READINGS: Final = 5_000
+
+# What is left to do for a track with a saved reading. Every track is in exactly one.
+type MoodGroup = Literal["suggested", "to_confirm", "confirmed", "unknown", "tagged"]
+
+
+class MoodReadingsQuery(BaseModel):
+    """The arguments of ``library.mood.readings``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str | None = Field(default=None, min_length=1, max_length=64)
+    group: MoodGroup | None = None
+    after: int = Field(default=0, ge=0, le=2**63 - 1)
+    limit: int = Field(default=500, ge=1, le=MOST_READINGS)
+    include_counts: bool = True
+
+
+class TagBatchWritesQuery(BaseModel):
+    """The arguments of ``library.mood.batch.writes`` and ``library.tempo_key.batch.writes``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str | None = Field(default=None, min_length=1, max_length=64)
+    limit: int = Field(default=10, ge=1, le=100)
+    # Only the batches with something left to undo.
+    standing: bool = False
 
 
 class MoodReviewList(BaseModel):
@@ -33,5 +60,5 @@ class MoodReviewConfirmation(MoodReviewTrack):
     @model_validator(mode="after")
     def has_choice(self) -> Self:
         if self.energy is None and self.valence is None:
-            raise ValueError("Choose Energy, Valence or both to confirm.")
+            raise ValueError("Choose Energy, Feel or both to confirm.")
         return self

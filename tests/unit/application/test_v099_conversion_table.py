@@ -7,6 +7,10 @@ write. A second conversion can have written the same bytes: no song's row then n
 file. Another song can have had the place of the new file, and a new name from BeatNeat: it is never
 called the new version. Another song can also have the place of an original that the conversion
 kept: Undo then leaves the new version alone.
+
+0.9.10: when BeatNeat renamed the new version, Undo asks for that change to be undone first, and
+then it gives the original back. A song that another program saved while its conversion ran stays,
+and the conversion ends as not done.
 """
 
 from __future__ import annotations
@@ -91,6 +95,7 @@ KEPT_OLD = (KEPT, OTHER, OTHER_RENAMED, SAVED_ANEW)
 OLD_EDITED, NEW_EDITED = ORIGINAL + b" with other tags", CONVERTED + b" with other tags"
 OTHER_SONG = b"x" * len(CONVERTED)
 MAY_BE = "The new version was not at its place, so it may be there under another name."
+FIRST = 'Undo the newer change first: BeatNeat renamed "Track.flac". It is now "{}".'
 _MARK = b" of song "
 
 
@@ -126,6 +131,28 @@ class Cell:
 
         copied = self.new in {"renamed by BeatNeat", MOVED}
         return self.new in FOUND and not (self.twin and copied)
+
+    def asks_first(self, way: str) -> bool:
+        """0.9.10: BeatNeat renamed what was at the place of the new file, whatever that file holds
+        now. Undo asks for that change to be undone first. Else the song would be there twice."""
+
+        if "BeatNeat" not in self.new or way not in {"Undo", AGAIN}:
+            return False
+        if self.kind == "leveling":  # one name: a file that is there now is answered for first
+            return self.old == "empty" or (self.old == "edited" and self.found)
+        if way == "Undo":
+            return True
+        if self.kind == "conversion":
+            return self.old != "original"  # else the start before has ended the Undo already
+        return self.found and self.old != "original"
+
+    @property
+    def named_after(self) -> bool:
+        """Whether an Undo that is done can name the new file: its bytes are in the same folder, and
+        no other conversion can have written that file."""
+
+        copied = self.new in {"renamed by BeatNeat", MOVED}
+        return self.new in {*FOUND, "renamed elsewhere"} and not (self.twin and copied)
 
     def holds(self, content: bytes) -> bytes:
         return content + _MARK + str(self.song).encode()
@@ -509,7 +536,7 @@ def _expected(
             return "COMMITTED", now
         if cell.found or cell.new == "edited":
             return "RECOVERY_REQUIRED", now  # the new version is the song
-        if cell.old == "edited" and retires:
+        if cell.old == "edited" and retires and not (cell.new == "hidden" and whole):
             return "RECOVERY_REQUIRED", now  # the edited original is the song
         if cell.old not in {"empty", KEPT} and (retires or cell.kept(folder)):
             return "FAILED", now
@@ -520,7 +547,7 @@ def _expected(
         return "RECOVERY_REQUIRED", now
     if cell.found and way == AGAIN and cell.old == "original":
         return "UNDONE", now  # the person put the original back, and the start ended it
-    if cell.found:
+    if cell.found or cell.asks_first(way):
         return ("COMMITTED" if way == "Undo" else "UNDO_FAILED"), now
     if cell.new == "edited" or (cell.old == "edited" and retires):
         return "UNDO_FAILED", now
@@ -543,6 +570,18 @@ _TRUE: tuple[tuple[str, Callable[[Path], bool]], ...] = (
         r'The new version is at its place, "([^"]+)"\.',
         lambda path: _read(path) == CONVERTED,
     ),
+    (
+        r'Undo the newer change first: BeatNeat renamed "Track\.flac"\. It is now "([^"]+)"\.',
+        Path.exists,
+    ),
+    (
+        r'The new version was not at its place\. It is now "([^"]+)" and stays there\.',
+        lambda path: _read(path) == CONVERTED,
+    ),
+    (
+        r'The file at "([^"]+)" was changed or replaced after the (?:conversion|leveling) began\.',
+        lambda path: _read(path) in (OLD_EDITED, OTHER_SONG),
+    ),
     (r'The original is at its place, "([^"]+)"\.', lambda path: _read(path) == ORIGINAL),
     (r'The original is no longer at its place, "([^"]+)",', lambda path: not path.exists()),
     (r'To undo the conversion, copy it to "([^"]+)" first\.', lambda path: not path.exists()),
@@ -556,7 +595,7 @@ _TRUE: tuple[tuple[str, Callable[[Path], bool]], ...] = (
     (r'A copy of the new version is at "([^"]+)"\.', lambda path: _read(path) == CONVERTED),
     (
         # With one name for both, nobody can know which of the two was changed.
-        r'The song at "([^"]+)" was changed since the conversion, so it stays\.',
+        r'The song at "([^"]+)" was changed since the (?:conversion|leveling), so it stays\.',
         lambda path: _read(path) in (OLD_EDITED, NEW_EDITED),
     ),
     (
@@ -604,9 +643,14 @@ def _must_say(cell: Cell, way: str, folder: str, state: str, table: Table) -> li
 
     backup, retires = table.backup(cell), cell.kind != "conversion that keeps the original"
     parts = []
-    if cell.found and state not in {"FAILED", "UNDONE"}:
+    waits = state not in {"FAILED", "UNDONE"}
+    if waits and cell.asks_first(way):
+        return [FIRST.format(cell.renamed)]
+    if cell.found and waits:
         parts.append(f'The new version is now "{cell.renamed}".')
-    if state in {"FAILED", "UNDONE"} and cell.new not in {"at its place", "hidden"}:
+    if state == "UNDONE" and cell.named_after:
+        parts.append(f'It is now "{cell.renamed}" and stays there.')
+    elif not waits and cell.new not in {"at its place", "hidden"}:
         parts.append(MAY_BE)
     now = cell.files()
     if not retires and cell.source.name not in now and state in {"FAILED", "UNDONE"}:
@@ -677,6 +721,7 @@ def test_every_corner_ends_by_the_rules_and_says_what_is_true(
 
     assert {cell.name: (table.entry(cell).state, cell.files()) for cell in table.cells} == wanted
     _no_song_is_lost(table, songs)
+    assert _without_the_original(table, folder) == []
     if folder == "drive away":
         assert all("drive" in said for said in refused.values())
         assert len(refused) == (len(table.cells) if way.startswith("Undo") else 0)
@@ -706,6 +751,8 @@ def test_every_corner_ends_by_the_rules_and_says_what_is_true(
             assert {CONVERTED, NEW_EDITED} & set(files.values()), cell.name
         if folder in {"damaged copy", "no copy"} or kind == "conversion that keeps the original":
             continue
+        if cell.asks_first("Undo") and table.entry(cell).state in {"COMMITTED", "UNDO_FAILED"}:
+            continue  # that change is undone first (the next test does it)
         if cell.old != "edited" and not (cell.found or cell.new == "edited"):
             assert files[cell.source.name] == ORIGINAL, (cell.name, table.entry(cell).message)
             assert table.entry(cell).state in {"FAILED", "UNDONE"}, cell.name
@@ -728,6 +775,20 @@ def test_the_original_is_back_when_the_person_does_what_the_row_says(
     # that was deleted is copied back.
     table.bring_back()
     kept = kind == "conversion that keeps the original"
+    # 0.9.10: a song that another program saved meanwhile stays, and its conversion has ended.
+    stopped = way in {"a start after a conversion", "Undo of a stopped conversion"}
+    saved = [
+        cell
+        for cell in table.cells
+        if (cell.old, cell.new) == ("edited", "hidden") and stopped and not kept
+        if folder == "whole copy"
+    ]
+    for cell in saved:
+        said = table.entry(cell).message
+        assert table.entry(cell).state == "FAILED" and not cell.left_over(), said
+        assert cell.files() == {cell.source.name: OLD_EDITED}, said
+        assert f'The original is in recovery at "{table.backup(cell)}".' in said
+        assert _read(table.backup(cell)) == ORIGINAL
     for cell in table.cells:
         for path in {cell.target} if kept else {cell.source, cell.target}:
             if path.exists() and _read(path) in (OLD_EDITED, NEW_EDITED):
@@ -742,10 +803,24 @@ def test_the_original_is_back_when_the_person_does_what_the_row_says(
     promised = [
         cell.name
         for cell in table.cells
-        if cell.new == "hidden" and kind != "conversion that keeps the original"
+        if cell.new == "hidden" and not kept and cell not in saved
         if _read(cell.source) != ORIGINAL
     ]
     assert promised == []  # "the next start of BeatNeat then puts the original back"
+    refused = table.undo()
+
+    # 0.9.10: BeatNeat's own Rename is undone first, as Undo says. The other song that had the name
+    # for a while then goes elsewhere, and an edited new version, too.
+    first = {cell.number for cell in table.cells if FIRST[:30] in refused.get(cell.number, "")}
+    assert way != "Undo" or first
+    for cell in table.cells:
+        if cell.number in first:
+            assert FIRST.format(cell.renamed) in refused[cell.number]
+            table._rename(cell.renamed, cell.target)
+            if _read(cell.target) != CONVERTED:
+                cell.target.rename(cell.folder / "Mine too.flac")
+            if kept and not cell.source.exists():  # as the next answer says
+                shutil.copy2(table.backup(cell), cell.source)
     refused = table.undo()
 
     # Some of them ended with the first start already.
@@ -753,6 +828,7 @@ def test_the_original_is_back_when_the_person_does_what_the_row_says(
     # With one name for both, the original is back at the place of the new version. That ends it.
     back = {cell.number for cell in table.cells if (kind, cell.old) == ("leveling", "original")}
     renamed = {cell.number for cell in table.cells if cell.found} - ended - back
+    renamed -= first  # its rename was undone, so this Undo went through
     assert renamed <= set(refused) <= ended | renamed, refused
     for cell in table.cells:
         if cell.number in renamed:
@@ -760,8 +836,26 @@ def test_the_original_is_back_when_the_person_does_what_the_row_says(
             continue
         assert table.entry(cell).state in {"FAILED", "UNDONE"}, cell.name
         assert not cell.left_over(), cell.name
-        if kind != "conversion that keeps the original":
+        if not kept and cell not in saved:
             assert _read(cell.source) == ORIGINAL, cell.name
+
+
+def _without_the_original(table: Table, folder: str) -> list[str]:
+    """The songs whose original is nowhere whole: neither at a place of its own nor in the recovery
+    folder, wherever that is now. A copy that somebody damaged or deleted is not BeatNeat's."""
+
+    missing = []
+    for cell in table.cells:
+        backup = table.backup(cell)
+        places = [cell.source, cell.original_now, backup]
+        for left, to in table.moved:
+            if backup.is_relative_to(left):
+                places.append(to / backup.relative_to(left))
+        if folder in {"damaged copy", "no copy"} and cell.old != "original":
+            continue
+        if not any(place.is_file() and _read(place) == ORIGINAL for place in places):
+            missing.append(cell.name)
+    return missing
 
 
 def _no_song_is_lost(table: Table, before: dict[str, int]) -> None:
@@ -790,7 +884,8 @@ def _rows_are_true(table: Table, way: str, folder: str, refused: dict[int, str])
         untrue = _untrue(said) + _untrue(entry.message)
         ours = (cell.folder, table.root)
         for path in map(Path, re.findall(r'"([^"]+)"', f"{said} {entry.message}")):
-            if not any(path.is_relative_to(place) for place in ours):
+            place = cell.folder / path  # a name without a folder is one of this folder
+            if not any(place.is_relative_to(each) for each in ours):
                 untrue.append(f"another song's: {path}")
         if way.startswith("Undo") and entry.state == "FAILED":
             said = f"{said} {conversions.taken_back(entry)}"
@@ -804,7 +899,7 @@ def _rows_are_true(table: Table, way: str, folder: str, refused: dict[int, str])
     assert wrong == {}
 
     kept = {
-        entry.operation_ids[0]: "originals kept in managed recovery" in entry.detail
+        entry.operation_ids[0]: "originals kept in the recovery folder" in entry.detail
         for entry in read_activity(table.factory).entries
         if entry.journal == "format_conversion"
     }
@@ -942,11 +1037,13 @@ def test_a_song_that_had_its_name_for_a_while_is_not_the_new_version(
     said += [table.entry(cell).message, *refused.values()]
 
     assert not any(str(other) in words for words in said), said
-    if then == "there":
-        assert f'The new version is now "{cell.renamed}".' in refused[cell.number]
+    if then in {"there", "edited"} and (then == "there" or table.entry(cell).state != "UNDONE"):
+        assert FIRST.format(cell.renamed) in refused[cell.number]
         assert cell.files() == files
     else:
-        assert table.entry(cell).state == "UNDONE" and MAY_BE in table.entry(cell).message
+        where = f'It is now "{cell.folder / "Mine.flac"}" and stays there.'
+        assert table.entry(cell).state == "UNDONE"
+        assert (where if then == "renamed elsewhere" else MAY_BE) in table.entry(cell).message
         back = {} if kind == "conversion that keeps the original" else {cell.source.name: ORIGINAL}
         assert cell.files() == {**files, **back}
 
@@ -986,9 +1083,8 @@ def test_undo_waits_while_a_file_that_beatneat_renamed_cannot_be_read(
         assert table.entry(cell) == before
         said = table.undo().get(cell.number, "")
         assert table.entry(cell) == before
-    if why == "locked":
-        waits = f'The file at "{cell.renamed}" could not be read now. Another program may use it.'
-        assert (waits if before.state != "STAGED" else "Not finished") in said
+    if why == "locked":  # no file has to be read to know that BeatNeat renamed it
+        assert (FIRST.format(cell.renamed) if cell.asks_first(way) else "Not finished") in said
         assert "new version is" not in said
     else:
         assert "drive" in said
@@ -996,13 +1092,25 @@ def test_undo_waits_while_a_file_that_beatneat_renamed_cannot_be_read(
     assert cell.files() == files
 
     refused = table.undo()
-    if whose == "the new version":
+    if cell.asks_first(way):
+        assert FIRST.format(cell.renamed) in refused[cell.number]
+        assert cell.files() == files and table.entry(cell).state == before.state
+        table._rename(cell.renamed, cell.target)
+        if whose == "another song":
+            cell.target.rename(cell.renamed)  # by hand: BeatNeat did nothing with it then
+        elif kind == "conversion that keeps the original":  # it is not at its place any more
+            assert f'copy it to "{cell.source}" first' in table.undo()[cell.number]
+            shutil.copy2(table.backup(cell), cell.source)
+        refused = table.undo()
+        assert refused == {} and table.entry(cell).state == "UNDONE"
+    elif whose == "the new version":
         assert f'The new version is now "{cell.renamed}".' in refused[cell.number]
         assert cell.files() == files
         return
     assert table.entry(cell).state in {"UNDONE", "FAILED"}
-    assert MAY_BE in table.entry(cell).message and str(cell.renamed) not in str(refused)
-    assert files.items() <= cell.files().items()
+    if whose == "another song":
+        assert MAY_BE in table.entry(cell).message and str(cell.renamed) not in str(refused)
+        assert files.items() <= cell.files().items()
     assert kind == "conversion that keeps the original" or _read(cell.source) == ORIGINAL
 
 

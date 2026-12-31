@@ -1,7 +1,7 @@
 """0.8.61: recovery entries past their intent that later writes superseded are closed.
 
 Two production entries (read-only facts, 2026-09-06) stayed "Recovery required" in Activity with
-only Open in Review, showing "Transaction recovery needs attention" and no way to fix it:
+only Open in Review, showing "Interrupted changes need attention" and no way to fix it:
 
 * a tag Apply that renamed "066 - Easybeats - Friday On My Mind.mp3" to "The Easybeats - Friday on
   My Mind.mp3" stopped after PROMOTION_INTENT. The new name never appeared; a later committed tag

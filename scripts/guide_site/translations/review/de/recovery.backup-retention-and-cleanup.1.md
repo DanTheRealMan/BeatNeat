@@ -57,10 +57,10 @@ er länger. Für 241.000 Transaktionen dauerte das Lesen des Transaktionsprotoko
 20 Sekunden. Für die Prüfung einer Seite mit bis zu 10.000 Ordnern kamen auf einem lokalen
 Datenträger einige Sekunden hinzu, auf einer Netzwerkfreigabe mehr.
 
-- **Pausieren** hält nach dem Einlesen des Protokolls vor dem nächsten Sicherungsordner
+- **Pausieren** hält nach dem Einlesen des Protokolls vor dem nächsten Satz Sicherungen
   an. BeatNeat speichert auf dem Datenträger, welche Ordner geprüft wurden und welche
   noch ausstehen, auch wenn Sie BeatNeat schließen. Die Aktivitätsleiste zeigt den
-  pausierten Probelauf mit „N von M Sicherungsordner erledigt“ an.
+  pausierten Probelauf mit „N von M Wiederherstellungsordner erledigt“ an.
 - **Fortsetzen** liest das Protokoll erneut ein, damit der Plan aktuell ist, und prüft
   nur die übrigen Ordner. Über **Sicherungen zur Bereinigung prüfen…**
   haben Sie die Wahl zwischen **Bei N von M fortsetzen** und **Von vorn
@@ -68,9 +68,9 @@ Datenträger einige Sekunden hinzu, auf einer Netzwerkfreigabe mehr.
   müssen Sie ihn weiterhin bestätigen.
 - **Abbrechen…** fragt zuerst nach und verwirft dann die Liste der bereits geprüften
   Ordner. Der Probelauf ändert nichts. Sie brauchen also nichts rückgängig zu machen.
-- Hat sich seit der Pause der Sicherungsordner oder die Einstellung **Aufbewahrungsfrist in Tagen**
+- Hat sich seit der Pause der Wiederherstellungsordner oder die Einstellung **Aufbewahrungsfrist in Tagen**
   geändert, zeigt „Fortsetzen“ einen Hinweis und der
-  Probelauf bleibt pausiert. Mit **Von vorn beginnen** prüfen Sie erneut mit der neuen
+  Probelauf bleibt pausiert. Mit **Neu beginnen** prüfen Sie erneut mit der neuen
   Einstellung.
 
 Ist die Aufbewahrungsfrist für keine Sicherung abgelaufen, unterscheidet die Statusmeldung

@@ -26,11 +26,12 @@ job. Before 0.8.36 only the automation service could restore it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from PySide6.QtCore import QThread, QTimer, Slot
+from PySide6.QtCore import QThread, Slot
 
 from beatneat.application.home_overview import RecentChange, plural
 from beatneat.application.job_checkpoints import JobCheckpoint
@@ -44,20 +45,28 @@ from beatneat.automation.desktop_server import (
     DesktopServer,
     DesktopServerUnavailable,
 )
+from beatneat.db.activity_repository import ActivityRepository
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.background_workers import FilePreflightWorker, ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
+from beatneat.ui.path_words import path_end
 from beatneat.ui.playlist_file_confirmation import (
     choose_playlist_removal,
     playlist_removal_arguments,
     playlist_removal_dialog_fields,
     playlist_removal_rows,
 )
+from beatneat.ui.playlists_left_words import (
+    playlists_left_words,
+    playlists_waiting_words,
+    removal_left_words,
+)
+from beatneat.ui.restored_songs_words import kept_copies_keep_values, restored_songs_words
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
-from beatneat.ui.window_text import format_bytes, safe_status_error
+from beatneat.ui.window_text import folder_and_name, format_bytes, safe_status_error
 from beatneat.ui.worker_delivery import JobDelivery
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
@@ -94,6 +103,50 @@ def read_restorable_removals(
         return (), {}
     store = DuplicateRecoveryEventStore(session_factory)
     return asked, store.restorable_library_removals(asked, include_duplicates=True)
+
+
+@dataclass(frozen=True, slots=True)
+class NotRestored:
+    """0.9.10: a file that a restore can't or didn't bring back, and why."""
+
+    operation_id: str
+    path: str
+    why: str
+
+
+# How many files a sentence names before it only counts them.
+_NAMED: Final = 3
+
+
+def not_back_words(left: Sequence[NotRestored]) -> str:
+    """0.9.10: the files that did not come back, the first ones with their reasons."""
+
+    named = [
+        msg.LOOK_ALIKES_NOT_BACK(name=folder_and_name(each.path), why=each.why)
+        for each in left[:_NAMED]
+    ]
+    if len(left) > _NAMED:
+        named.append(msg.LOOK_ALIKES_NOT_BACK_MORE(n=len(left) - _NAMED))
+    return f"{msg.LOOK_ALIKES_NOT_BACK_CARD(n=len(left))} {'; '.join(named)}."
+
+
+def _not_restorable(preview: Mapping[str, Any]) -> tuple[NotRestored, ...]:
+    """What the restore's preview says can't come back. A copy that is back already is not one."""
+
+    paths = preview.get("asked_paths") or {}
+    left: list[NotRestored] = []
+    for name in ("refused", "standing_refusals", "recycle_bin", "folder_art"):
+        for item in preview.get(name) or ():
+            operation = str(item.get("operation_id") or item.get("item") or "")
+            why = (
+                msg.LOOK_ALIKES_RECOVERY_AWAY()
+                if item.get("recovery_away")
+                else msg.LOOK_ALIKES_RECOVERY_GONE()
+                if item.get("code") == "recovery_missing"
+                else safe_status_error(str(item.get("message") or "")).rstrip(". ")
+            )
+            left.append(NotRestored(operation, str(item.get("path") or paths.get(operation)), why))
+    return tuple(left)
 
 
 class LibraryDeleteController(JobController):
@@ -146,6 +199,7 @@ class LibraryDeleteController(JobController):
         # as Home's and Activity's reads found them in the journal (operation id -> file).
         self._restorable: dict[str, Path] = {}
         self._restore_operations: tuple[str, ...] = ()
+        self._restore_left: tuple[NotRestored, ...] = ()
         self._restoring_duplicates = False
         self._library_delete_paths: tuple[Path, ...] = ()
         self._library_delete_result: object | None = None
@@ -268,7 +322,9 @@ class LibraryDeleteController(JobController):
     ) -> tuple[DesktopServer, dict[str, Any]]:
         server = self._server or self._window.writer_lease_controller.connect_tool_server()
         if server is None:
-            raise DesktopServerUnavailable("The database writer changed. Open a fresh preview.")
+            raise DesktopServerUnavailable(
+                "The write access changed meanwhile. Open a fresh preview."
+            )
         return server, server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
 
     @Slot()
@@ -306,14 +362,6 @@ class LibraryDeleteController(JobController):
                 warning=True,
             )
             return
-        if len(paths) > 256:
-            self._clear_library_delete_context()
-            self._window._show_notice_box(
-                "Too many files selected",
-                "Recoverable Delete accepts at most 256 exact files per confirmed batch.",
-                warning=True,
-            )
-            return
         if self._window._safe_mode:
             self._clear_library_delete_context()
             self._window._show_notice_box(
@@ -324,14 +372,14 @@ class LibraryDeleteController(JobController):
             self._clear_library_delete_context()
             self._window._show_notice_box(
                 "Delete waiting",
-                "One selected file is actively being processed. Select disjoint files or retry "
-                "after that file completes.",
+                "BeatNeat is working on one of these files. Wait until it is done, or select "
+                "other files.",
                 warning=True,
             )
             return
         if self.job.thread is not None:
             self._clear_library_delete_context()
-            self._window.status_label.setText("A recoverable Delete operation is already active")
+            self._window.status_label.setText(msg.DELETE_BUSY())
             return
         if reason := self._window.track_menu_controller.server_change_blocker("files"):
             self._clear_library_delete_context()
@@ -354,8 +402,7 @@ class LibraryDeleteController(JobController):
         self._paused_removal = None
         self._start_removal_preview(self._library_delete_paths)
         self._window.status_label.setText(
-            f"Preparing recoverable Delete preview for {plural(len(paths), 'file')}…"
-            + (f" · {SERVER_MODE_LABEL}" if remote else "")
+            msg.DELETE_CHECKING(n=len(paths)) + (f" · {SERVER_MODE_LABEL}" if remote else "")
         )
 
     def _clear_library_delete_context(self) -> None:
@@ -387,9 +434,19 @@ class LibraryDeleteController(JobController):
         delivery.succeeded.connect(self._capture_library_delete_result)
         delivery.failed.connect(self._capture_library_delete_error)
         delivery.released.connect(self._on_library_delete_thread_finished)
+        delivery.released.connect(self._close_if_asked)
         thread_lifetime.start_worker(self.job.thread, self.job.worker)
         self._window.library_actions_controller.update_library_actions()
         self._window.review_selection_controller.update_file_write_actions()
+
+    @Slot()
+    def _close_if_asked(self) -> None:
+        """0.9.10: closing waited for this job, as its status line said, so the window closes now.
+        It stayed open, and the wish was left for whatever job ended next."""
+
+        if self._window._close_after_scan and not self.job.active():
+            self._window._close_after_scan = False
+            self._window.close()
 
     @Slot(object)
     def _capture_library_delete_result(self, result: object) -> None:
@@ -417,7 +474,7 @@ class LibraryDeleteController(JobController):
             self._library_delete_result = None
             self._library_delete_error = None
             self._clear_library_delete_context()
-            self._window.status_label.setText("Recoverable Delete cancelled · nothing was moved")
+            self._window.status_label.setText(msg.DELETE_CANCELLED())
             self._window.library_actions_controller.update_library_actions()
             self._window.review_selection_controller.update_file_write_actions()
             return
@@ -443,15 +500,12 @@ class LibraryDeleteController(JobController):
             if phase == "execute":
                 self.durable.finished()
             self._window.status_label.setText(
-                "Check Activity for the server's removal result."
-                if self._using_server and phase == "execute"
-                else "Recoverable Delete paused · the files left could not be checked; "
-                "Continue checks them again"
+                msg.DELETE_LEFT_UNCHECKED()
                 if held
                 # 0.9.9: a move that broke off may have moved files already.
                 else msg.TOOL_DELETE_UNFINISHED()
                 if phase == "execute"
-                else "Recoverable Delete failed closed · files unchanged"
+                else msg.DELETE_NOT_STARTED()
             )
             self._window._show_operation_warning("Delete failed", safe_status_error(error))
             self._window.library_actions_controller.update_library_actions()
@@ -470,18 +524,15 @@ class LibraryDeleteController(JobController):
                     self.job.state = "idle"
                     self._clear_library_delete_context()
                     self._window.status_label.setText(
-                        "Removal still paused · nothing moved"
+                        msg.DELETE_STILL_PAUSED()
                         if self._hold_continuing()
-                        else "Removal cancelled"
+                        else msg.DELETE_CANCELLED()
                     )
                     return
-                QTimer.singleShot(
-                    0, lambda: self._start_removal_preview(paths, playlist_choice=choice)
-                )
+                self._start_removal_preview(paths, playlist_choice=choice)
                 return
             count = int(result.get("file_count", len(paths)))
             byte_count = int(result.get("total_bytes", 0))
-            noun = f"{count:,} file{'' if count == 1 else 's'}"
             destinations = result.get("removal_destinations", {})
             recovery_root = result.get("recovery_root")
             confirmed_members = {
@@ -492,31 +543,35 @@ class LibraryDeleteController(JobController):
                 )
                 for item in result.get("members", ())
             }
-            title = f"Remove {noun}"
+            title = msg.DELETE_TITLE(n=count)
             companions = [
                 item
                 for item in result.get("companions", [])
                 if isinstance(item, dict) and isinstance(item.get("path"), str)
             ]
             companion_refusal = result.get("companion_refusal")
+            companions_go = (
+                msg.DELETE_COMPANION_STAYS(reason=companion_refusal)
+                if companion_refusal
+                else msg.FOLDER_ART_RECOVERY()
+                if item.get("destination") == "managed_recovery"
+                else msg.DUP_CONFIRM_BACKUP(trash=msg.FOLDER_ART_BIN())
+                for item in companions
+            )
             companion_rows = tuple(
                 ChangeRow(
                     Path(item["path"]).name,
-                    "Companion file",
-                    item["path"],
-                    (
-                        f"Stays in place. {companion_refusal}"
-                        if companion_refusal
-                        else (
-                            "Verified managed recovery"
-                            if item.get("destination") == "managed_recovery"
-                            else "Recycle Bin with verified backup"
-                        )
-                    ),
+                    msg.DUP_CONFIRM_COMPANION(),
+                    path_end(item["path"]),
+                    goes_to,
+                    tooltip=f"{item['path']} \u2192 {goes_to}",
                 )
-                for item in companions
+                for item, goes_to in zip(companions, companions_go, strict=True)
             )
             playlist_rows = playlist_removal_rows(result)
+            in_bin = [destinations.get(str(path)) == "windows_recycle_bin" for path in paths]
+            # A companion file has a copy in the recovery folder wherever it goes.
+            recovers = not all(in_bin) or bool(companions and not companion_refusal)
             # 0.8.5: the one write confirmation, with the remove button.
             capacity = result.get("recovery_capacity")
             if isinstance(capacity, dict) and not capacity.get("allowed", True):
@@ -528,40 +583,50 @@ class LibraryDeleteController(JobController):
                 )
                 return
             # 0.8.62: a Continue asks for the confirmation again (it never renews one silently).
+            proposals = int(result.get("proposals_removed") or 0)
             confirmed = confirm_write(
                 self._window,
                 WriteConfirmationSpec(
                     title=title,
-                    eyebrow="Recoverable removal",
+                    eyebrow=msg.DUP_CONFIRM_FALLBACK(),
                     kind="remove",
                     summary=(
-                        f"{noun} ({format_bytes(byte_count)}) leave the Library for the "
-                        "destinations listed below."
-                        f" {msg.SCOPE_RESCAN()}"
+                        msg.DELETE_SUMMARY(n=count, size=format_bytes(byte_count))
+                        + (" " + msg.DUP_REVIEW_BEFORE(n=proposals) if proposals else "")
+                        + f" {msg.SCOPE_RESCAN()}"
                     ),
                     rows=tuple(
                         ChangeRow(
                             path.name,
-                            "Location",
-                            str(path.parent),
-                            "Windows Recycle Bin"
-                            if destinations.get(str(path)) == "windows_recycle_bin"
-                            else "Recovery folder",
+                            msg.DUP_RESTORE_LOCATION(),
+                            path_end(path.parent),
+                            goes_to,
+                            tooltip=f"{path} \u2192 {goes_to}",
                         )
-                        for path in paths
+                        for path, goes_to in zip(
+                            paths,
+                            (
+                                msg.FOLDER_ART_BIN() if binned else msg.FOLDER_ART_RECOVERY()
+                                for binned in in_bin
+                            ),
+                            strict=True,
+                        )
                     )
                     + companion_rows
                     + playlist_rows,
                     **playlist_removal_dialog_fields(result),
-                    unchanged=("every other file", "tags", "settings"),
+                    unchanged=(msg.DUP_RESTORE_OTHER(),),
                     steps=(
-                        "Check each file is exactly as it was in the preview.",
-                        "Verify each managed recovery copy before removing its source.",
-                        "Record each move so it can be restored.",
+                        msg.AUDIO_REPAIR_COMPARE(),
+                        *((msg.LOOK_ALIKES_STEP_RECOVERY(),) if recovers else ()),
+                        *((msg.LOOK_ALIKES_STEP_BIN(),) if any(in_bin) else ()),
+                        msg.LOOK_ALIKES_STEP_RECORD(),
                     ),
-                    reversibility=(
-                        "Use History to undo the managed recovery batch. Use Windows to "
-                        "restore any file sent to the Recycle Bin."
+                    reversibility=" ".join(
+                        (
+                            *((msg.DELETE_UNDO_RECOVERY(),) if recovers else ()),
+                            *((msg.DELETE_UNDO_BIN(),) if any(in_bin) else ()),
+                        )
                     ),
                     confirm_label=title,
                 ),
@@ -571,9 +636,7 @@ class LibraryDeleteController(JobController):
                 self._clear_library_delete_context()
                 # 0.8.62: a Continue whose new confirmation is declined stays paused.
                 self._window.status_label.setText(
-                    "Recoverable Delete still paused · the files left were not moved"
-                    if self._hold_continuing()
-                    else "Recoverable Delete cancelled · files unchanged"
+                    msg.DELETE_STILL_PAUSED() if self._hold_continuing() else msg.DELETE_CANCELLED()
                 )
                 self._window.library_actions_controller.update_library_actions()
                 self._window.review_selection_controller.update_file_write_actions()
@@ -599,9 +662,7 @@ class LibraryDeleteController(JobController):
                 )
                 if paths != current:
                     self._clear_library_delete_context()
-                    self._window.status_label.setText(
-                        "The selection changed. Preview removal again."
-                    )
+                    self._window.status_label.setText("The selection changed. Choose Delete again.")
                     return
             self._library_delete_confirmed = confirmed_members
             self._library_delete_recovery_root = recovery_root
@@ -648,14 +709,11 @@ class LibraryDeleteController(JobController):
                     **options,
                 )
 
-            def start_execute() -> None:
-                self._run_library_delete_worker("execute", execute)
-                self.job.cancellation = token
-
-            QTimer.singleShot(0, start_execute)
-            self._window.status_label.setText(
-                f"Moving {plural(count, 'file')} to recoverable storage…"
-            )
+            # 0.9.10: at once. Later (a timer) left an instant without a thread, in which a
+            # second click started another run beside this one and the window could close.
+            self._window.status_label.setText(msg.DELETE_MOVING(n=count))
+            self._run_library_delete_worker("execute", execute)
+            self.job.cancellation = token
             return
 
         completed = int(result.get("completed_count", 0))
@@ -738,15 +796,18 @@ class LibraryDeleteController(JobController):
             if activity is not None:
                 activity.mark_stale()
         self._window.status_label.setText(
-            f"Recoverable Delete cancelled · {completed:,} moved · {len(left):,} not moved · "
-            "the files moved stay recoverable"
+            msg.DELETE_STOPPED(moved=completed, left=len(left))
             if cancelled and left
-            else f"Recoverable Delete paused · {completed:,} moved · {len(left):,} left · "
-            "Continue moves them"
+            else msg.DELETE_PAUSED(moved=completed, left=len(left))
             if left
-            else f"Recoverable Delete complete · {completed:,} moved · {failed:,} failed"
+            else msg.DELETE_FINISHED(moved=completed, failed=failed)
         )
-        if failed or companion_failures:
+        if proposals := int(result.get("proposals_removed") or 0):
+            self._window.status_label.setText(
+                self._window.status_label.text() + " " + msg.DUP_REVIEW_AFTER(n=proposals)
+            )
+        playlists = removal_left_words(result.get("completed", ()) or ())
+        if failed or companion_failures or playlists:
             details = result.get("failed", [])
             companion_summary = (
                 "\n\nCompanion files needing attention: "
@@ -757,7 +818,10 @@ class LibraryDeleteController(JobController):
             self._window._show_operation_warning(
                 "Delete completed with issues",
                 f"{plural(completed, 'file')} moved; {failed:,} remained unchanged.\n\n"
-                f"{safe_status_error(str(details))}{companion_summary}",
+                + "\n\n".join(
+                    filter(None, (safe_status_error(str(details)) if details else "", playlists))
+                )
+                + companion_summary,
             )
         self._clear_library_delete_context()
         self._window.library_actions_controller.update_library_actions()
@@ -828,25 +892,50 @@ class LibraryDeleteController(JobController):
         self._using_server = window.database_writer_state != "ready"
         self._server = None
         self._paused_run_id = None
+        self._restore_left = ()
         operations = list(operation_ids)
-        if self._using_server:
-            self._run_library_delete_worker(
-                "restore_preview",
-                lambda: self._server_preview(
+        asked = dict(zip(operations, map(str, self._library_delete_paths), strict=True))
+        service = None if self._using_server else window._automation_service_for_window()
+
+        def preview() -> object:
+            result = (
+                self._server_preview(
                     "library.recovery.restore.preview", {"operation_ids": operations}
-                ),
+                )
+                if service is None
+                else service.preview_recovery_restore(operation_ids=operations)
             )
-        else:
-            service = window._automation_service_for_window()
-            self._run_library_delete_worker(
-                "restore_preview",
-                lambda: service.preview_recovery_restore(operation_ids=operations),
-            )
+            if not isinstance(result, dict):
+                return result
+            with window._session_factory() as session:
+                labels = ActivityRepository(session).removal_details(operations)
+            return {
+                **result,
+                "asked_paths": asked,
+                "song_labels": {
+                    operation: " · ".join(filter(None, item["removed_song"]))
+                    for operation, item in labels.items()
+                    if item["path"] == asked.get(operation)
+                },
+            }
+
+        self._run_library_delete_worker("restore_preview", preview)
         window.status_label.setText("Checking the recovery copies…")
 
-    def _end_restore(self, status: str) -> None:
+    def _end_restore(
+        self, status: str, *, playlists: str = "", carry_stays: bool = False, in_plex: str = ""
+    ) -> None:
+        # 0.9.10: whatever ended it, the page that shows these copies says what is not back.
+        self._window.look_alikes_controller.restore_ended(
+            self._restore_operations,
+            self._restore_left,
+            playlists=playlists,
+            carry_stays=carry_stays,
+            in_plex=in_plex,
+        )
         self.job.label = _MOVE_LABEL
         self._restore_operations = ()
+        self._restore_left = ()
         self._restoring_duplicates = False
         self._window.status_label.setText(status)
         self._window.library_actions_controller.update_library_actions()
@@ -859,12 +948,19 @@ class LibraryDeleteController(JobController):
             self.job.state = "running"  # the preview is the job's first step
         if error is not None or not isinstance(result, dict):
             self.job.state = "idle" if phase == "restore_preview" else self.job.state
+            why = safe_status_error(error or "The restore returned no usable result.")
+            known = {each.operation_id for each in self._restore_left}
+            self._restore_left += tuple(
+                NotRestored(operation, str(self._restorable.get(operation, "")), why.rstrip(". "))
+                for operation in self._restore_operations
+                if operation not in known
+            )
             self._end_restore(
                 "Check Activity for the server's restore result."
                 if self._using_server and phase == "restore"
                 else msg.TOOL_RESTORE_UNFINISHED()
                 if phase == "restore"
-                else "Restore failed closed · files unchanged"
+                else "Restore could not start. No file was changed."
             )
             window._show_operation_warning(
                 "Restore failed",
@@ -891,15 +987,39 @@ class LibraryDeleteController(JobController):
         window.job_surface_controller.refresh_job_drawer()
         count = len(restored)
         noun = f"{count:,} file{'' if count == 1 else 's'}"
+        self._restore_left += tuple(
+            NotRestored(
+                str(item.get("operation_id", "")),
+                str(item.get("path", "")),
+                safe_status_error(str(item.get("message", ""))).rstrip(". "),
+            )
+            for item in failed
+        )
+        not_back = len(self._restore_left)
+        carry_stays = kept_copies_keep_values(result)
+        playlists, in_plex = playlists_left_words(restored), restored_songs_words(result)
         self._end_restore(
             f"Restored {noun} from the recovery folder · each copy verified"
-            + (f" · {len(failed):,} not restored" if failed else "")
+            + (f" · {not_back:,} not restored" if not_back else ""),
+            playlists=playlists,
+            carry_stays=carry_stays,
+            in_plex=in_plex,
         )
         if count:
             window.shell.announce(
                 f"Restored {noun}.",
-                "Each file came back from the recovery folder, byte for byte the copy that was "
-                "removed.",
+                " ".join(
+                    filter(
+                        None,
+                        (
+                            "Each file came back from the recovery folder, byte for byte the "
+                            "copy that was removed.",
+                            playlists,
+                            msg.LOOK_ALIKES_CARRY_STAYS() if carry_stays else "",
+                            in_plex,
+                        ),
+                    )
+                ),
                 view=window.shell.view_history("operations"),
             )
         window.report_media_server_refresh(result.get("media_server_refresh"))
@@ -923,9 +1043,16 @@ class LibraryDeleteController(JobController):
             item for item in preview.get("restorable", ()) or () if isinstance(item, dict)
         ]
         confirmation_id = preview.get("confirmation_id")
+        self._restore_left = _not_restorable(preview)
         for item in preview.get("already_restored", ()) or ():
             if isinstance(item, dict):
                 self._managed_removals.pop(str(item.get("operation_id", "")), None)
+        if waiting := preview.get("playlists_waiting"):
+            self.job.state = "idle"
+            words = playlists_waiting_words(waiting)
+            self._end_restore(msg.LOOK_ALIKES_NONE_BACK(), playlists=words)
+            window._show_operation_warning(msg.LOOK_ALIKES_NONE_BACK().rstrip("."), words)
+            return
         if not restorable or not isinstance(confirmation_id, str):
             self.job.state = "idle"
             reason = (
@@ -935,7 +1062,13 @@ class LibraryDeleteController(JobController):
                 if preview.get("recycle_bin")
                 else "not restorable: its recovery copy is missing or changed"
             )
-            self._end_restore(f"Nothing restored · the removal is {reason}")
+            unfinished = any(
+                item.get("carry_unfinished") for item in preview.get("already_restored", ()) or ()
+            )
+            self._end_restore(
+                f"Nothing restored · the removal is {reason}"
+                + (f" · {msg.LOOK_ALIKES_CARRY_UNFINISHED()}" if unfinished else "")
+            )
             return
         count = len(restorable)
         noun = f"{count:,} file{'' if count == 1 else 's'}"
@@ -954,10 +1087,19 @@ class LibraryDeleteController(JobController):
                 ),
                 rows=tuple(
                     ChangeRow(
-                        Path(str(item.get("path", ""))).name,
+                        " · ".join(
+                            filter(
+                                None,
+                                (
+                                    preview.get("song_labels", {}).get(item.get("operation_id")),
+                                    Path(str(item.get("path", ""))).name,
+                                ),
+                            )
+                        ),
                         "Location",
                         "Recovery folder",
-                        str(Path(str(item.get("path", ""))).parent),
+                        path_end(Path(str(item.get("path", ""))).parent),
+                        tooltip=str(item.get("path", "")),
                     )
                     for item in restorable
                 )
@@ -977,11 +1119,21 @@ class LibraryDeleteController(JobController):
                 steps=(
                     "Check each recovery copy is exactly the copy that was removed.",
                     "Copy it back to its folder and verify it there.",
+                    *((msg.DUP_RESTORE_PLEX_STEP(),) if window._user_settings.plex_enabled else ()),
                     "Record each restore in Activity.",
+                ),
+                problems=tuple(
+                    filter(
+                        None,
+                        (
+                            not_back_words(self._restore_left) if self._restore_left else "",
+                            playlists_left_words(restorable),
+                        ),
+                    )
                 ),
                 reversibility="Preview another removal from Library.",
                 confirm_label=title,
-            ),
+            ).for_files((item.get("path") for item in restorable), undo=True),
         )
         if not confirmed:
             self.job.state = "idle"
@@ -1016,12 +1168,9 @@ class LibraryDeleteController(JobController):
                 progress=lambda done, total, _path: relay.report(done, total),
             )
 
-        def start_execute() -> None:
-            self._run_library_delete_worker("restore", execute)
-            self.job.cancellation = token
-
-        QTimer.singleShot(0, start_execute)
         window.status_label.setText(f"Restoring {noun} from the recovery folder…")
+        self._run_library_delete_worker("restore", execute)  # at once, as a removal
+        self.job.cancellation = token
 
 
 def _server_control(token: ScanCancellationToken) -> str | None:

@@ -30,14 +30,14 @@ dauert die Vorschau für eine Seite mit bis zu 10.000 Transaktionen auf einem lo
 Datenträger über eine Minute, das Entfernen von 30.000 Dateien etwa 15 Sekunden.
 Auf einer Netzwerkfreigabe dauert beides länger.
 
-- **Pausieren** hält die Vorschau vor dem nächsten Sicherungsordner an. Beim Entfernen
+- **Pausieren** hält die Vorschau vor dem nächsten Satz Sicherungen an. Beim Entfernen
   pausiert der Auftrag zwischen den Sicherungen zweier Transaktionen. Was bereits
   entfernt wurde, bleibt entfernt. BeatNeat speichert auf dem Datenträger, was noch
   aussteht, auch wenn Sie BeatNeat schließen. Die Aktivitätsleiste zeigt den pausierten
   Auftrag zum Beispiel mit „N von M Dateien erledigt“ an.
 - **Fortsetzen** prüft die übrigen Sicherungen erneut. Dasselbe gilt, wenn Sie über
   **Alle Sicherungen löschen…** zwischen **Bei N von M fortsetzen**
-  und **Von vorn beginnen** wählen und den Auftrag fortsetzen. Haben Sie das Entfernen
+  und **Neu beginnen** wählen und den Auftrag fortsetzen. Haben Sie das Entfernen
   pausiert, müssen Sie anschließend genau diese Sicherungen erneut bestätigen. Eine
   Bestätigung wird niemals wiederverwendet. Lehnen Sie ab, bleibt der Auftrag pausiert.
 - **Abbrechen…** fragt zuerst nach und verwirft den Rest des Auftrags. Bereits entfernte
@@ -49,7 +49,7 @@ Zeile „Unvollständige Kopien“ entfernt unvollständige Kopien, die
 BeatNeat bei der Wiederherstellung beim Start beiseitegelegt hat. Sie stammen aus
 Vorgängen, die beim Anwenden, beim Schreiben eines Covers oder beim Rückgängigmachen
 unterbrochen wurden, bevor eine Datei am Ziel bereitgestellt wurde. Die Kopien liegen
-im Unterordner `interrupted-stage` des Sicherungsordners. Weder „Alle Sicherungen löschen…“
+im Unterordner `interrupted-stage` des Wiederherstellungsordners. Weder „Alle Sicherungen löschen…“
 noch die Bereinigung nach Aufbewahrungsfrist erfasst ihn.
 
 - **Vorschau** zeigt, wie viele Ordner, Dateien und Bytes entfernt werden

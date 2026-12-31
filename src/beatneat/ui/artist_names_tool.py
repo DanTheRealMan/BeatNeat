@@ -28,15 +28,18 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Final
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
 
 from beatneat.application.move_warnings import warning_lines
+from beatneat.db.left_out_files import GONE
 from beatneat.domain.artist_names import artist_spelling_key, has_lookalikes
 from beatneat.messages import Catalog, Message, display_number, using_catalog
 from beatneat.ui import review_messages as words
+from beatneat.ui import run_capacity
 from beatneat.ui.album_picture_undo import PictureControls
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.playlist_file_confirmation import playlist_change_rows
+from beatneat.ui.playlists_left_words import playlists_left_words
 from beatneat.ui.plex_details import unchanged
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_adapters_tags import repair_undo_spec
@@ -55,6 +58,7 @@ from beatneat.ui.tool_model import (
     ApplyOutcome,
     AuditOutcome,
     Change,
+    NextStep,
     PreviewOutcome,
     ToolAction,
     ToolFilter,
@@ -62,6 +66,7 @@ from beatneat.ui.tool_model import (
     ToolRow,
     Why,
 )
+from beatneat.ui.whole_check_tool import library_coverage, with_gone
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 from beatneat.ui.write_results import failed_unchanged, files_in_doubt
 
@@ -90,6 +95,7 @@ _CHIPS: Final[tuple[tuple[str, Message], ...]] = (
 # Who chose a spelling, and what that says about it. The two services keep their names.
 _SOURCES: Final[dict[str, tuple[Message | str, Message]]] = {
     "user_override": (words.ARTIST_NAMES_YOU, words.ARTIST_NAMES_WHY_YOU),
+    "preferred": (words.ARTIST_NAMES_PREFERRED, words.ARTIST_NAMES_WHY_PREFERRED),
     "alphabet": (words.ARTIST_NAMES_ALPHABET, words.ARTIST_NAMES_WHY_ALPHABET),
     "plex": ("Plex", words.ARTIST_NAMES_WHY_PLEX),
     "musicbrainz": ("MusicBrainz", words.ARTIST_NAMES_WHY_MUSICBRAINZ),
@@ -129,6 +135,7 @@ MAX_IDENTITIES: Final = 64
 # The files a check left out, in the service's names, and how the page names them.
 _NOT_COMPARED: Final[dict[str, Message]] = {
     "files_unread": words.ARTIST_NAMES_UNREAD,
+    "out_of_reach_count": words.TAGS_NOT_AT_SCAN,
     "manual_lane_rows_excluded": words.ARTIST_NAMES_INTAKE,
     "files_with_several_artists": words.ARTIST_NAMES_SEVERAL,
 }
@@ -219,9 +226,38 @@ class Artist:
         )
 
     def can_use(self, name: str) -> bool:
-        """Whether ``name`` is a spelling of this artist (what ``.overrides.set`` accepts)."""
+        """Whether ``name`` is a spelling of this artist (what ``.overrides.set`` accepts):
+        also the other name of a pair in the preferred spellings (0.9.10)."""
 
-        return artist_spelling_key(name) == self.key and not has_lookalikes(name)
+        if any(s.get("value") == name for s in entries(self.item.get("spellings"))):
+            return True
+        if self.aliases and any(
+            v.get("class") == "review" and v.get("value") == name
+            for v in entries(self.item.get("variants"))
+        ):
+            return True
+        keys = {f"k:{self.key}", *(self.item.get("one_artist") or ())}
+        return f"k:{artist_spelling_key(name)}" in keys and not has_lookalikes(name)
+
+    @property
+    def preferred(self) -> str:
+        """The spelling the preferred spellings in the settings give this artist, or ""."""
+
+        return str(self.item.get("preferred_spelling") or "")
+
+    @property
+    def source(self) -> str:
+        """Who chose the spelling in use (a key of ``_SOURCES``)."""
+
+        if self.picked or (self.preferred and self.item.get("own_pick")):
+            return "user_override"
+        return "preferred" if self.preferred else str(self.item.get("canonical_source") or "")
+
+    @property
+    def not_preferred(self) -> bool:
+        """Your choice is another spelling than the preferred spellings give."""
+
+        return self.source == "user_override" and self.preferred not in ("", self.used)
 
     def files(self, spelling: str) -> int:
         return int(self._counts(spelling).get("files") or 0)
@@ -267,7 +303,11 @@ class Artist:
         and moves none, so the chip under the pointer stays where it is."""
 
         sources: dict[str, list[str]] = {}
-        for source, name in mapping(self.item.get("alternatives")).items():
+        for entry in self.plex_artists:
+            if title := str(entry.get("title") or ""):
+                sources[title] = ["Plex"]
+        alternatives = {**mapping(self.item.get("alternatives")), "preferred": self.preferred}
+        for source, name in alternatives.items():
             label = _SOURCES.get(str(source).partition(":")[0])
             # A name MusicBrainz or Plex uses for another identity is no spelling of this one.
             if name and label is not None and self.can_use(str(name)):
@@ -275,14 +315,19 @@ class Artist:
                 if (text := _shown(label[0])) not in known:
                     known.append(text)
         listed = [str(entry.get("value")) for entry in entries(self.item.get("spellings"))]
+        review = {
+            str(entry["value"]): int(entry.get("files") or 0)
+            for entry in entries(self.item.get("variants"))
+            if entry.get("class") == "review" and entry.get("value")
+        }
         names = dict.fromkeys(
-            name for name in (self.canonical, *listed, *sources, self.picked) if name
+            name for name in (self.canonical, *listed, *sources, *review, self.picked) if name
         )
         waits = "" if self.choosable else HELD if self.held else self.group
         found = [
             Spelling(
                 name,
-                self.files(name),
+                self.files(name) or review.get(name, 0),
                 used=name == self.used,
                 usable=not waits and (name == self.canonical or self.can_use(name)),
                 sources=tuple(sources.get(name, ())),
@@ -297,7 +342,7 @@ class Artist:
 def artist_of(row: ToolRow | None) -> Artist | None:
     payload = None if row is None else row.payload
     if not isinstance(payload, Artist):
-        return None
+        return None  # also an artist that is right, or a typed name that no file has (0.9.10)
     if row is not None and row.left_out and payload.choosable:
         # The page left it out after a write that did not finish it (``tool_recheck.unsure``).
         return replace(payload, held=True)
@@ -313,7 +358,7 @@ def _has_choice(row: ToolRow) -> bool:
 
     artist = artist_of(row)
     return artist is not None and (
-        artist.item.get("canonical_source") == "user_override" or row.key in artist.saved
+        replace(artist, picked="").source == "user_override" or row.key in artist.saved
     )
 
 
@@ -321,7 +366,11 @@ def _in_chip(row: ToolRow, value: str) -> bool:
     artist = artist_of(row)
     if artist is None:
         return False
-    return artist.group == value or (value == READY and artist.group == ONLY_PLEX)
+    if value == READY:
+        return artist.group in {READY, ONLY_PLEX} and artist.choosable
+    if value == CHOICE:
+        return artist.group == CHOICE or (artist.group == ALIAS and artist.choosable)
+    return artist.group == value
 
 
 def _group(item: Mapping[str, Any], *, aliases: bool) -> str:
@@ -349,7 +398,7 @@ def _aliases(query: Mapping[str, Any] | None) -> bool:
 
 
 def _merges_plex(query: Mapping[str, Any] | None) -> bool:
-    return bool(mapping(query).get("plex", True))
+    return bool(mapping(query).get("plex", False))
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,10 +411,15 @@ class Checked:
     part: bool = False
     # Different artists that are kept apart are listed.
     apart: bool = False
+    # Some files, or Plex, could not be compared.
+    open: bool = False
+    needs_lookup: int = 0
 
     def nothing_found(self, *, left_open: bool = False) -> str:
         if not self.files:
             return words.ARTIST_NAMES_NO_FILES()
+        if self.needs_lookup:
+            return words.ARTIST_NAMES_LOOKUP_NEEDED(n=self.needs_lookup)
         if self.part:
             return words.ARTIST_NAMES_NONE_LOOKED()
         if left_open or self.apart:
@@ -483,7 +537,8 @@ class ArtistNamesTool:
     key = "artist_names"
     name = "Artist names"
     page_style = "scope"
-    touches = ("files", "plex", "undo")
+    tool_touches: tuple[Touch, ...] = ("files", "plex", "undo")
+    touches: tuple[Touch, ...] = ("files", "undo")
     subtitle = words.ARTIST_NAMES_SUBTITLE.text
     description = words.ARTIST_NAMES_START.text
     start_text = words.ARTIST_NAMES_START.text
@@ -549,7 +604,7 @@ class ArtistNamesTool:
             "plex",
             words.ARTIST_NAMES_PLEX.text,
             words.ARTIST_NAMES_PLEX_TIP.text,
-            default=True,
+            default=False,
             apply_only=True,
         ),
     )
@@ -590,8 +645,12 @@ class ArtistNamesTool:
         # The spellings picked on the page and not saved yet, by identity. They survive the check
         # after a write (which may have planned only a part) and end with the page.
         self.picks: dict[str, str] = {}
+        self._merged: set[str] = set()
         # Those that the last plan saved already.
         self._saved: dict[str, str] = {}
+        # 0.9.10: a row's artist whose saved pick is the other name of its pair has that name's
+        # identity from then on, until the next check.
+        self._moved: dict[str, str] = {}
         # The last check asked Plex and got no answer.
         self._plex_silent = False
         # What the last check read of the backup setting.
@@ -646,10 +705,16 @@ class ArtistNamesTool:
     def build_picture_panel(self, page: ToolRunPage) -> ArtistNamesPanel:
         from beatneat.ui.artist_names_panel import ArtistNamesPanel
 
-        self.picks, self._saved, self.checked = {}, {}, Checked()
+        self.picks, self._saved, self._moved, self.checked = {}, {}, {}, Checked()
         return ArtistNamesPanel(page, self)
 
     # Scope and check ---------------------------------------------------------------------------
+
+    @staticmethod
+    def coverage(service: Any, _query: Mapping[str, Any]) -> str:
+        """Before the check: the files of the Library that it will not compare."""
+
+        return library_coverage(service)
 
     def audit(
         self,
@@ -661,18 +726,18 @@ class ArtistNamesTool:
     ) -> AuditOutcome:
         values = mapping(query)
         artist_class = values.get("artist_class")
-        steps = (
-            words.ARTIST_NAMES_STEP_FILES(),
-            words.ARTIST_NAMES_STEP_PLEX(),
-            words.ARTIST_NAMES_STEP_MUSICBRAINZ(),
-            words.ARTIST_NAMES_STEP_COMPARE(),
-        )
+        steps = {
+            "library": words.ARTIST_NAMES_STEP_FILES(),
+            "plex": words.ARTIST_NAMES_STEP_PLEX(),
+            "musicbrainz": words.ARTIST_NAMES_STEP_MUSICBRAINZ(),
+            "model": words.ARTIST_NAMES_STEP_COMPARE(),
+        }
 
-        def report(done: int, total: int | None, _text: str) -> None:
-            # The service names the part it has read; the page says what is being read.
-            progress(done, total or 0, steps[min(done, len(steps) - 1)])
+        def report(done: int, total: int | None, step: str) -> None:
+            # The service counts the songs over the whole check and names the part it reads.
+            progress(done, total or 0, steps.get(step, steps["library"]))
 
-        progress(0, len(steps), steps[0])
+        progress(0, 0, steps["library"])
         # 0.8.35 (part QB): the model is a large, long-lived build (gui_thread_priority).
         with long_lived_build():
             result = mapping(
@@ -688,13 +753,21 @@ class ArtistNamesTool:
             )
         items = entries(result.get("items"))
         self._saved = {}
+        for key in self._moved:
+            self.picks.pop(key, None)  # saved, and its row has the other identity now
+        self._moved = {}
         self._undo = keeps_originals(service)
         aliases = _aliases(query)
         merges = _merges_plex(query)
         rows = tuple(self._row(item, aliases, merges) for item in items)
-        found = self.found_in(rows)
+        found, listed = self.found_in(rows), len(rows)
+        typed = " ".join(str(values.get("query") or "").split())
         summary = mapping(result.get("filtered_summary") or result.get("summary"))
-        files = int(summary.get("files_with_auto_or_featured_change") or 0)
+        files = sum(
+            artist.to_change()
+            for row in rows
+            if (artist := artist_of(row)) and artist.choosable and artist.used
+        )
         sources = mapping(result.get("sources"))
         plex = str(mapping(sources.get("plex")).get("status") or "")
         self._plex_silent = plex == "error"
@@ -702,39 +775,91 @@ class ArtistNamesTool:
             **({_PLEX: 1} if self._plex_silent else {}),
             **{name: count for name in _NOT_COMPARED if (count := int(sources.get(name) or 0))},
         }
+        if typed:
+            left_out = any(name in unread for name in _NOT_COMPARED)
+            rows += _answers(service, typed, rows, is_cancelled, left_out=left_out)
         # The service counts a file with several artists as one it read.
         several = unread.get("files_with_several_artists", 0)
         read = int(sources.get("library_rows") or 0) - several
         read_text = words.ARTIST_NAMES_READ_PLEX if plex == "read" else words.ARTIST_NAMES_READ
         note = [words.ARTIST_NAMES_FILES(n=files)] if found else []
         note.append(read_text(n=read))
-        note += [counted(self.reason_words[name], count) for name, count in unread.items()]
-        if stay := len(rows) - found:
-            note.append(words.ARTIST_NAMES_STAY(n=stay))
+        part = bool(artist_class or typed)
+        # A named check without a match already explains the Plex failure in its heading.
+        note += [
+            counted(self.reason_words[name], count)
+            for name, count in unread.items()
+            if name != _PLEX or found or not part
+        ]
+        if stay := listed - found:
+            note.append(
+                words.ARTIST_NAMES_STAY(n=stay) + ("." if sources.get("gone_count") else "")
+            )
         self.checked = Checked(
             read,
-            part=bool(artist_class or str(values.get("query") or "").strip()),
+            part=part,
             apart=any(_in_chip(row, SEPARATE) for row in rows),
+            open=bool(unread),
+            needs_lookup=sum(
+                mapping(item.get("alphabet")).get("status") == "needs_lookup" for item in items
+            ),
         )
         if found and not self._undo:
             note.append(words.APPLY_BACKUP_NO_UNDO())
+        if typed:
+            note.insert(0, words.TOOL_ANSWERS_NAMES(n=1))
         with using_catalog(Catalog("en")):  # the saved record of the last check
             headline = self.found_text(found)
         stays = sum(row.unsolved for row in rows)
         return AuditOutcome(
             rows=rows,
             headline=headline,
-            read_note=" · ".join(note),
+            read_note=with_gone(" · ".join(note), {GONE: sources.get("gone_count")}),
             found=found,
             read=read + sum(unread.values()),
             total=read + sum(unread.values()),
             lines=_audit_lines(result, summary, found),
             unread_reasons=unread,
             unsolved_reasons={_STAYS: stays} if stays else {},
+            named=bool(typed),
+            names=int(bool(typed)),
         )
 
     def found_in(self, rows: Sequence[ToolRow]) -> int:
-        return sum(not (_in_chip(row, SEPARATE) or _in_chip(row, NOTHING)) for row in rows)
+        return sum(
+            not (row.answer or _in_chip(row, SEPARATE) or _in_chip(row, NOTHING)) for row in rows
+        )
+
+    def answers_text(self, rows: Sequence[ToolRow], counts: Mapping[str, int]) -> str:
+        """How the artists of a typed name came out. An artist is only called right when every
+        file was compared, and none is when Plex didn't answer: the heading says that instead."""
+
+        del counts
+        if self._plex_silent:
+            return ""
+        right = [row for row in rows if row.answer == "right"]
+        other = sum(row.answer == "other" for row in rows)
+        if [row.answer for row in rows] in (["absent"], ["other"]):
+            return _absent_text(rows[0])
+        if not (right or other):
+            return ""
+        if len(rows) == 1:
+            one = words.ARTIST_NAMES_ONE_SEEN if self.checked.open else words.TOOL_ANSWERS_ONE_RIGHT
+            return one(name=right[0].cells[0])
+        parts = (
+            (self.found_in(rows), words.ARTIST_NAMES_FOUND),
+            (sum(_in_chip(row, SEPARATE) for row in rows), words.ARTIST_NAMES_N_APART),
+            (sum(row.unsolved for row in rows), words.TOOL_PAGE_UNSOLVED),
+            (other, words.ARTIST_NAMES_N_OTHER),
+            (
+                len(right),
+                words.ARTIST_NAMES_N_SEEN if self.checked.open else words.TOOL_ANSWERS_N_RIGHT,
+            ),
+        )
+        return words.TOOL_ANSWERS_SUM(
+            checked=words.PLEX_ARTISTS_CHECKED(n=len(rows)),
+            parts=", ".join(message(n=n) for n, message in parts if n),
+        )
 
     def found_text(self, found: int) -> str:
         return words.ARTIST_NAMES_FOUND(n=found) if found else self.checked.nothing_found()
@@ -744,6 +869,8 @@ class ArtistNamesTool:
 
         if found:
             return words.ARTIST_NAMES_FOUND(n=found)
+        if self.checked.part and self._plex_silent:
+            return words.ARTIST_NAMES_PLEX_ERROR()
         return self.checked.nothing_found(left_open=True)
 
     # Results -----------------------------------------------------------------------------------
@@ -761,7 +888,7 @@ class ArtistNamesTool:
             saved=self._saved,
         )
         pick = self.picks.get(str(item.get("identity_id")), "")
-        if pick and pick != artist.canonical and artist.choosable:
+        if pick and pick != artist.canonical and artist.choosable and artist.can_use(pick):
             artist = replace(artist, picked=pick)
         return artist_row(artist)
 
@@ -797,7 +924,7 @@ class ArtistNamesTool:
 
         artist = artist_of(row)
         if artist is None:
-            return Why(title=row.cells[0])
+            return _why_answer(row)
         item = artist.item
         alphabet = mapping(item.get("alphabet"))
         blocking = int(mapping(alphabet.get("blocking")).get("files") or 0)
@@ -857,15 +984,25 @@ class ArtistNamesTool:
     def choose(self, service: Any, row: ToolRow, value: str) -> str:
         """Save a spelling as the person's own choice: a decision that writes no file."""
 
-        service.set_artist_name_override(value, identity_id=row.key)
+        saved = mapping(
+            service.set_artist_name_override(value, identity_id=self._moved.get(row.key, row.key))
+        )
+        self._moved.pop(row.key, None)
+        if (now := str(saved.get("identity_id") or row.key)) != row.key:
+            self._moved[row.key] = now
         _drop_kept_model()
         return words.ARTIST_NAMES_SAVED(name=value)
 
-    @staticmethod
-    def _request(rows: Sequence[ToolRow], query: Mapping[str, Any] | None) -> dict[str, Any]:
+    def _as_shown(self, document: Any) -> Any:
+        """A plan or a result with the artists under the identities of their rows."""
+
+        rows = {now: key for key, now in self._moved.items()}
+        return _with_identities(document, rows) if rows else document
+
+    def _request(self, rows: Sequence[ToolRow], query: Mapping[str, Any] | None) -> dict[str, Any]:
         plex = _merges_plex(query)
         return {
-            "identity_ids": [row.key for row in rows],
+            "identity_ids": [self._moved.get(row.key, row.key) for row in rows],
             "classes": ["auto", "featured", *(["review"] if _aliases(query) else [])],
             "synchronize_plex": plex,
             "merge_plex_artists": plex,
@@ -894,7 +1031,7 @@ class ArtistNamesTool:
         while True:
             request = self._request(planned, query)
             with long_lived_build():  # the model again when a choice was saved or it is old
-                preview = mapping(service.preview_artist_name_unify(**request))
+                preview = mapping(self._as_shown(service.preview_artist_name_unify(**request)))
             plans = {
                 row.key: planned_for(artist, preview)
                 for row in planned
@@ -915,7 +1052,7 @@ class ArtistNamesTool:
             f"  not unified: {item.get('path') or item.get('identity_id')} · {item.get('message')}"
             for item in refused[:50]
         )
-        if not (files or merges) or not preview.get("confirmation_id"):
+        if not (files or merges) or not run_capacity.token(preview):
             message = words.ARTIST_NAMES_NO_FILE()
             if refused:
                 message = words.ARTIST_NAMES_NOTHING_LEFT(n=len(refused))
@@ -936,13 +1073,13 @@ class ArtistNamesTool:
             notes.insert(0, self._left_out(len(left_out)))
         spec = replace(spec, problems=(*notes, *spec.problems))
         return PreviewOutcome(
-            spec,
+            run_capacity.recovery_question(spec, preview),
             len(files) or len(merges),
             spec.summary,
             context={
                 "only_plex": not files,
                 "request": request,
-                "confirmation_id": str(preview["confirmation_id"]),
+                "confirmation_id": str(run_capacity.token(preview)),
                 "whole": _planned_whole(planned, preview),
                 "merges": merges,
                 "artists": _planned_files(planned, files),
@@ -1106,10 +1243,12 @@ class ArtistNamesTool:
         context = mapping(preview.context)
         try:
             result = mapping(
-                service.execute_artist_name_unify(
-                    confirmation_id=str(context["confirmation_id"]),
-                    progress=progress,
-                    **dict(mapping(context.get("request"))),
+                self._as_shown(
+                    service.execute_artist_name_unify(
+                        confirmation_id=str(context["confirmation_id"]),
+                        progress=progress,
+                        **dict(mapping(context.get("request"))),
+                    )
                 )
             )
         finally:
@@ -1126,6 +1265,8 @@ class ArtistNamesTool:
             message = [words.ARTIST_NAMES_DONE_ONLY_PLEX(n=merged)]
         elif merged:
             message.append(words.ARTIST_NAMES_DONE_PLEX(n=merged))
+            if files and result.get("backup_retained", 1) and result.get("operation_id"):
+                self._merged.add(str(result["operation_id"]))
         problems = []
         if doubt := files_in_doubt(result):
             problems.append(words.TOOL_FILES_IN_DOUBT(n=doubt))
@@ -1198,6 +1339,15 @@ class ArtistNamesTool:
                 message += " " + words.TOOL_ADAPTER_UNDO_LEFT(n=len(left), reason=why)
             else:  # an older server names the parts of the run, not their files
                 message = words.TAGS_UNDO_PARTLY(n=restored, why=why)
+        if operation_id in self._merged:
+            plex = words.ARTIST_NAMES_MERGED_STILL()
+            if partly:
+                message = f"{plex} {message}"
+            else:
+                message += f" {plex}"
+                self._merged.discard(operation_id)
+        if playlists := playlists_left_words([result]):
+            message += f" {playlists}"
         return ActionOutcome(
             message,
             (
@@ -1220,7 +1370,8 @@ class ArtistNamesTool:
             return alphabet_lookup_preview(service)
         if key == "remove_choice" and rows:
             row = rows[0]
-            service.remove_artist_name_override(row.key)
+            service.remove_artist_name_override(self._moved.get(row.key, row.key))
+            self._moved.pop(row.key, None)
             _drop_kept_model()
             self.picks.pop(row.key, None)
             self._saved.pop(row.key, None)
@@ -1277,6 +1428,7 @@ class ArtistNamesTool:
             None,
             count=int(result.get("looked_up") or 0),
             problems=tuple(alphabet_lines(result)),
+            reaudit=bool(result.get("looked_up")),
         )
 
 
@@ -1451,6 +1603,17 @@ def _not_joined(left: Sequence[Mapping[str, Any]]) -> list[str]:
     return lines
 
 
+def _with_identities(value: Any, names: Mapping[str, str]) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: names.get(one, one)
+            if key == "identity_id" and isinstance(one, str)
+            else _with_identities(one, names)
+            for key, one in value.items()
+        }
+    return [_with_identities(one, names) for one in value] if isinstance(value, list) else value
+
+
 def finished_artists(context: Mapping[str, Any], result: Mapping[str, Any]) -> tuple[str, ...]:
     """The artists this write finished: every file of theirs is written, and Plex merged all of
     their duplicates."""
@@ -1482,9 +1645,10 @@ def artist_row(artist: Artist) -> ToolRow:
         waits, why = True, _waiting(artist)[0]()
     elif artist.group == ALIAS and not artist.picked:
         waits, why = True, words.ARTIST_NAMES_WAIT_ALIAS()
-    source = "user_override" if artist.picked else str(artist.item.get("canonical_source") or "")
-    label = _SOURCES.get(source)
+    label = _SOURCES.get(artist.source)
     chosen_by = [_shown(label[0])] if label is not None else []
+    if artist.not_preferred:
+        chosen_by = [words.ARTIST_NAMES_WHY_YOU_FIRST(name=artist.preferred)]
     if artist.merges:
         chosen_by.append(words.ARTIST_NAMES_MERGES())
     files = display_number(artist.to_change()) if artist.choosable and artist.used else ""
@@ -1505,6 +1669,87 @@ def artist_row(artist: Artist) -> ToolRow:
     )
 
 
+def _answers(
+    service: Any,
+    typed: str,
+    rows: Sequence[ToolRow],
+    is_cancelled: Callable[[], bool],
+    *,
+    left_out: bool = False,
+) -> tuple[ToolRow, ...]:
+    """What the check doesn't list of a typed name: the artists that are right, those with other
+    differences than the kind looked for, or that no file has the name. With ``left_out`` files,
+    one of those can still have it."""
+
+    listed = frozenset(row.key for row in rows)
+    found = mapping(
+        service._artist_names().looked_up(typed, listed=listed, is_cancelled=is_cancelled)
+    )
+
+    def lines(key: str, text: Message, answer: Literal["right", "other"]) -> list[ToolRow]:
+        return [
+            ToolRow(
+                key=str(artist.get("identity_id")),
+                cells=(str(artist.get("name")), "", text()),
+                why="",
+                selectable=False,
+                payload={"files": int(artist.get("files") or 0)},
+                answer=answer,
+            )
+            for artist in entries(found.get(key))
+        ]
+
+    answers = [
+        *lines("other", words.ARTIST_NAMES_OTHER, "other"),
+        *lines("right", words.ARTIST_NAMES_ONE_WAY, "right"),
+    ]
+    if rows or answers:
+        return tuple(answers)
+    near = [str(name) for name in found.get("near") or ()]
+    like = words.ARTIST_NAMES_NEAR(names=", ".join(near)) if near else ""
+    absent = words.ARTIST_NAMES_ABSENT_SEEN_SHORT if left_out else words.ARTIST_NAMES_ABSENT_SHORT
+    return (
+        ToolRow(
+            key=f"name:{typed.casefold()}",
+            cells=(typed, "", like or absent()),
+            why="",
+            selectable=False,
+            payload={"near": near, "left_out": left_out},
+            answer="absent",
+        ),
+    )
+
+
+def _absent_text(row: ToolRow) -> str:
+    if row.answer == "other":
+        said = words.ARTIST_NAMES_OTHER_KIND
+    elif mapping(row.payload).get("left_out"):
+        said = words.ARTIST_NAMES_ABSENT_SEEN
+    else:
+        said = words.ARTIST_NAMES_ABSENT
+    return said(name=row.cells[0])
+
+
+def _why_answer(row: ToolRow) -> Why:
+    """The detail pane of an artist that is right, or of a typed name that isn't listed."""
+
+    payload, name = mapping(row.payload), row.cells[0]
+    if row.answer == "right":
+        files = int(payload.get("files") or 0)
+        return Why(title=name, text=words.ARTIST_NAMES_ALL_ALIKE(n=files) if files else "")
+    if row.answer == "other":
+        every = NextStep(
+            words.TOOL_ANSWERS_CHECK(name=name), check={"query": name, "artist_class": None}
+        )
+        return Why(title=name, text=_absent_text(row), steps=(every,))
+    near = [str(one) for one in payload.get("near") or ()]
+    said = [_absent_text(row)]
+    if near:
+        said.append(words.ARTIST_NAMES_NEAR(names=", ".join(near)))
+    steps = (NextStep(words.TOOL_ANSWERS_CHECK(name=one), check={"query": one}) for one in near)
+    return Why(title=name, text="\n\n".join(said), steps=tuple(steps))
+
+
 def _waiting(artist: Artist) -> tuple[Message, Message]:
     known = (_REASONS.get(str(code)) for code in artist.item.get("reasons") or ())
     return next(
@@ -1520,6 +1765,8 @@ def _reason(artist: Artist) -> str:
         return words.ARTIST_NAMES_WHY_HELD()
     if not artist.choosable:
         return _LEFT_OUT[artist.group][1]()
+    if artist.not_preferred:
+        return words.ARTIST_NAMES_WHY_YOU_FIRST(name=artist.preferred)
     if artist.picked:
         return words.ARTIST_NAMES_WHY_YOU()
     if artist.group == ONLY_PLEX:
@@ -1528,7 +1775,7 @@ def _reason(artist: Artist) -> str:
         return _waiting(artist)[1]()
     if artist.group == ALIAS:
         return words.ARTIST_NAMES_WHY_ALIAS()
-    source = _SOURCES.get(str(artist.item.get("canonical_source")))
+    source = _SOURCES.get(artist.source)
     return source[1]() if source is not None else ""
 
 
@@ -1542,7 +1789,7 @@ def _other_changes(artist: Artist) -> tuple[tuple[tuple[str, Change], ...], tupl
     for variant in entries(artist.item.get("variants")):
         kind, value = str(variant.get("class")), str(variant.get("value") or "")
         target = str(variant.get("target") or "")
-        if kind == "review" and artist.aliases and artist.used:
+        if kind == "review" and artist.aliases and artist.used and value != artist.used:
             changes.setdefault(
                 value, (words.ARTIST_NAMES_ALIAS_CHANGE(), Change(value, artist.used))
             )
@@ -1574,7 +1821,7 @@ def _in_plex(artist: Artist) -> str:
     return text(names=names)
 
 
-# The page's record of each step ("Show each step") -----------------------------------------------
+# The page's record of each step ("Show every step") -----------------------------------------------
 
 
 def _audit_lines(
@@ -1732,9 +1979,10 @@ def alphabet_lookup_preview(service: Any) -> PreviewOutcome:
         rows=(),
         steps=(
             "BeatNeat asks MusicBrainz for each artist's names, one request per artist.",
-            "Then audit again and preview the names in Artist names. No file changes now.",
+            words.ARTIST_NAMES_LOOKUP_NOTE(),
         ),
         kind="change",
+        eyebrow=words.TOOL_PAGE_READS(),
         reversibility="Nothing in your files or in Plex changes.",
     )
     return PreviewOutcome(spec, missing, str(result.get("message") or ""), confirmation, lines)

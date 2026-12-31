@@ -26,6 +26,7 @@ from urllib.parse import urlencode
 
 from beatneat import __version__
 from beatneat.domain.lyrics import lyric_text, timed_lyric_text
+from beatneat.domain.outgoing_text import song_fact
 from beatneat.providers.cache import ProviderCache
 from beatneat.providers.http import (
     HttpRequest,
@@ -130,7 +131,7 @@ def _clean(value: object) -> str | None:
     text = " ".join(value.split())
     if not text or len(text) > _MAX_TEXT or any(ord(ch) < 32 for ch in text):
         return None
-    return text
+    return song_fact(text)
 
 
 def _record(payload: Mapping[str, object]) -> LyricsRecord | None:

@@ -51,13 +51,19 @@ _T = datetime(2026, 11, 1, tzinfo=UTC)
 
 
 def _old_reset(factory: SessionFactory, path: Path) -> None:
-    """What every write did before the fix: the identification state back to not_started."""
+    """What every write did before the fix: the identification state back to not_started, and
+    the research no longer the song's own."""
 
     with factory.begin() as session:
         session.execute(
             update(InventoryRecordModel)
             .where(InventoryRecordModel.path == str(path))
-            .values(identification_state="not_started", identified_at=None)
+            .values(
+                identification_state="not_started",
+                identified_at=None,
+                current_identification_run_id=None,
+                candidate_count=0,
+            )
         )
 
 
@@ -82,9 +88,16 @@ def _written(tmp_path: Path, *, fingerprint: str | None = _FINGERPRINT) -> tuple
     with factory.begin() as session:
         IdentificationReviewRepository(session).approve_candidate(source, candidate_id)
     target = _apply(factory, tmp_path, source, candidate_id)
+    _old_reset(factory, target)
     if fingerprint is not None:
         _fingerprint(factory, target, fingerprint)
-    _old_reset(factory, target)
+    else:
+        with factory.begin() as session:
+            session.execute(
+                update(InventoryRecordModel)
+                .where(InventoryRecordModel.path == str(target))
+                .values(fingerprint_state="not_started", current_fingerprint_id=None)
+            )
     return factory, target
 
 

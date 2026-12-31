@@ -169,14 +169,16 @@ def test_the_wait_goes_on_while_plex_still_indexes_the_batch(tmp_path: Path) -> 
 
 
 def test_without_progress_the_wait_keeps_its_bound(tmp_path: Path) -> None:
-    # Plex never indexes anything: no progress, so no extension and the old fallbacks.
-    _p, result, _plex, _requests = _run(
+    # With chosen fields, a stalled scan still stays within the two reviewed folders.
+    _p, result, _plex, requests = _run(
         tmp_path, "stuck", folders=(1, 2), hints=True, scan_request_seconds=10_000.0
     )
 
     assert result["scan_wait_extended_count"] == 0
     assert 300 <= result["scan_wait_seconds"] < 1_000
-    assert result["library_scan_fallback_count"] == 1
+    assert result["library_scan_fallback_count"] == 0
+    assert requests["scan_request"] == 2
+    assert any(item["path"] == "Plex library scan" for item in result["failed_items"])
     assert result["verification"]["counts"]["not_in_plex"] == 3
 
 

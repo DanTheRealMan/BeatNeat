@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from beatneat import __version__
 from beatneat.application.backup_retention import BackupRetentionError
@@ -45,6 +45,7 @@ from beatneat.domain.garbled_letters import (
     LetterBatchRequest,
     LetterExecuteRequest,
 )
+from beatneat.domain.leveling_preview import LevelingPreview
 from beatneat.domain.local_lyrics import (
     ConfirmLyricsRequest,
     CopyLyricsRequest,
@@ -52,7 +53,13 @@ from beatneat.domain.local_lyrics import (
     LocalLyricsTrack,
     UndoLyricsRequest,
 )
-from beatneat.domain.mood_review import MoodReviewConfirmation, MoodReviewList, MoodReviewTrack
+from beatneat.domain.mood_review import (
+    MoodReadingsQuery,
+    MoodReviewConfirmation,
+    MoodReviewList,
+    MoodReviewTrack,
+    TagBatchWritesQuery,
+)
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
 from beatneat.domain.rename_batch_requests import (
     RenameBatchExecuteRequest,
@@ -60,6 +67,7 @@ from beatneat.domain.rename_batch_requests import (
     RenameBatchPreviewRequest,
 )
 from beatneat.domain.representative_cover import RepresentativeKind
+from beatneat.domain.tempo_key_choice import ExistingValue, MeasuredTag
 from beatneat.domain.track_list import TrackListPreviewRequest
 from beatneat.installation_guard import (
     InstallationChangedError,
@@ -75,7 +83,7 @@ from .browser_review.broker import native_request_refusal
 from .conductor_research import ConductorResearchRequest
 from .desktop_server import DESKTOP_WRITER_HEADER, PREVIOUS_WRITER_HEADER, held_server_binding
 from .desktop_versions import COMPATIBLE_READS, DESKTOP_VERSION_HEADER, version_refusal
-from .format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS, FormatConversionRequest
+from .format_conversion_operations import FormatConversionRequest
 from .interface_map import route_operation
 from .lanes import LaneUnavailableError
 from .lyrics_batch import (
@@ -248,10 +256,11 @@ _WRITE_NOW_HELP = (
 
 
 class BulkApplyRequest(BaseModel):
-    """``review.apply.bulk_preview``: 2-256 approved selections."""
+    """``review.apply.bulk_preview``: two or more approved selections."""
 
     model_config = ConfigDict(extra="forbid")
-    selections: list[dict[str, str]] = Field(min_length=2, max_length=256)
+    selections: list[dict[str, str]] = Field(min_length=2)
+    use_history: bool = Field(default=False, strict=True)
     navidrome_write_now: bool = Field(default=False, strict=True, description=_WRITE_NOW_HELP)
 
 
@@ -262,9 +271,9 @@ class BulkApplyExecuteRequest(BulkApplyRequest):
     source_removal_confirmation_id: str | None = Field(default=None, max_length=128)
     playlist_exception_confirmation_id: str | None = Field(default=None, max_length=128)
     # 0.8.65 review: the preview's saved covers this Apply may write.
-    saved_cover_decisions: list[str] | None = Field(default=None, max_length=256)
+    saved_cover_decisions: list[str] | None = None
     # 0.8.65 verification: the preview's saved covers Keep this cover withdrew at the click.
-    withdraw_saved_cover_decisions: list[str] | None = Field(default=None, max_length=256)
+    withdraw_saved_cover_decisions: list[str] | None = None
     # 0.8.67: what happens to the files when Navidrome hasn't read their new tags.
     navidrome_unread: Literal["leave", "move"] | None = None
 
@@ -312,7 +321,7 @@ class ReviewRejectBatchRequest(BaseModel):
     """``review.reject.batch`` (0.8.62): Keep selected as is, in one transaction."""
 
     model_config = ConfigDict(extra="forbid")
-    selections: list[ReviewRejectBatchSelection] = Field(min_length=1, max_length=50)
+    selections: list[ReviewRejectBatchSelection] = Field(min_length=1)
     reason: str = Field(min_length=1, max_length=500)
 
 
@@ -371,7 +380,7 @@ class ApproveAsIsRequest(BaseModel):
     """``review.approve_as_is`` (0.8.65 verification): one track, or several."""
 
     model_config = ConfigDict(extra="forbid")
-    selections: list[dict[str, str]] = Field(min_length=1, max_length=10_000)
+    selections: list[dict[str, str]] = Field(min_length=1)
 
 
 class SavedCoverSaveRequest(BaseModel):
@@ -695,7 +704,26 @@ class TempoKeyBatchResultsRequest(BaseModel):
 class TempoKeyBatchPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     run_id: str = Field(min_length=1)
-    paths: list[str] = Field(min_length=1, max_length=MAX_EXPLICIT_SCOPE_TRACKS)
+    paths: list[str] = Field(min_length=1)
+    tags: list[MeasuredTag] | None = Field(default=None, min_length=1)
+    existing: ExistingValue | None = None
+
+
+class MoodBatchPreviewRequest(BaseModel):
+    """``library.mood.batch.preview``: from the saved readings, or from one measurement."""
+
+    model_config = ConfigDict(extra="forbid")
+    run_id: str | None = Field(default=None, min_length=1, max_length=64)
+    paths: list[str] = Field(min_length=1)
+
+
+class TagBatchUndoRequest(BaseModel):
+    """``library.mood.batch.undo`` and ``library.tempo_key.batch.undo``: the run that wrote the
+    tags, or some of its receipts."""
+
+    model_config = ConfigDict(extra="forbid")
+    run_id: str | None = Field(default=None, min_length=1, max_length=64)
+    operation_ids: list[str] | None = Field(default=None, min_length=1)
 
 
 class TempoKeyBatchExecuteRequest(BaseModel):
@@ -785,6 +813,11 @@ class RecoveryResolveUndoRequest(BaseModel):
     operation_id: str = Field(min_length=1, max_length=64)
 
 
+class SelectedFilesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paths: list[Path] = Field(min_length=1)
+
+
 class PathsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paths: list[Path] = Field(min_length=1, max_length=256)
@@ -792,7 +825,7 @@ class PathsRequest(BaseModel):
 
 class TruncatedFrameRepairRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=256)
+    paths: list[Path] = Field(min_length=1)
     preview_id: str = Field(min_length=1, max_length=128)
 
 
@@ -808,8 +841,7 @@ class LevelingScopeRequest(BaseModel):
     request: LevelingRequest
 
 
-class LevelingPreviewRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class LevelingPreviewRequest(LevelingPreview):
     measurement_run_id: str = Field(min_length=32, max_length=32)
 
 
@@ -856,7 +888,7 @@ class AudioRepairUndoRequest(BaseModel):
 
 class LibraryProcessRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=100_000)
+    paths: list[Path] = Field(min_length=1)
     # v0.7.3: wait through a shared provider cooldown instead of deferring the rest.
     wait_for_provider_recovery: bool = True
     provider_recovery_seconds: float = Field(default=300.0, ge=0, le=1800)
@@ -888,7 +920,7 @@ class SourceRecoveryReviewRequest(BaseModel):
 
 class FullAutoPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=256)
+    paths: list[Path] = Field(min_length=1)
     naming_template: str | None = Field(default=None, min_length=1, max_length=500)
     path_update_mode: Literal["standardized", "keep_current"] | None = None
     # Reviewed covers: path -> {"provider_key", "image_id"} (optionally with the reviewed
@@ -896,7 +928,7 @@ class FullAutoPreviewRequest(BaseModel):
     # (0.7.52, optionally with "sha256"; "image_url" also with "provider_key") or
     # {"keep_current": true}. Since 0.7.64 a reviewed cover is embedded on a kept album with a
     # cover too, and one that is not embedded is reported (artwork_choice_not_applied).
-    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None, max_length=256)
+    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None)
 
 
 class FullAutoRequest(FullAutoPreviewRequest):
@@ -911,10 +943,10 @@ class FullAutoPlanRequest(BaseModel):
     """``library.full_auto.plan``: Full Auto's dry-run plan, written nowhere."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=1000)
+    paths: list[Path] = Field(min_length=1)
     naming_template: str | None = Field(default=None, min_length=1, max_length=500)
     path_update_mode: Literal["standardized", "keep_current"] | None = None
-    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None, max_length=1000)
+    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None)
 
 
 class TranchePreviewRequest(BaseModel):
@@ -1024,7 +1056,7 @@ class FilenameRenameRequest(FilenameRenamePreviewRequest):
 
 class LibraryDeletePreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=256)
+    paths: list[Path] = Field(min_length=1)
     playlist_removal_choice: PlaylistRemovalChoice | None = None
 
 
@@ -1311,11 +1343,11 @@ class FingerprintMissingRequest(BaseModel):
     """``library.fingerprint.missing``: the library's missing fingerprints."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=200_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     roots: list[Path] | None = Field(default=None, min_length=1, max_length=256)
     skip_folders: list[str] | None = Field(default=None, max_length=64)
     include_failed: bool = False
-    limit: int | None = Field(default=None, ge=1, le=1_000_000)
+    limit: int | None = Field(default=None, ge=1)
     count_only: bool = False
     # 0.7.97 part A (P3-10): the stale-fingerprint refresh run.
     deferred_stale: bool = False
@@ -1375,7 +1407,7 @@ class ContentMismatchAuditRequest(BaseModel):
     """``library.content_mismatch.audit``: another format under a file's name."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=200_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     roots: list[Path] | None = Field(default=None, min_length=1, max_length=256)
     limit: int = Field(default=200, ge=1, le=5_000)
     offset: int = Field(default=0, ge=0)
@@ -1402,7 +1434,7 @@ class ApprovalDivergenceAuditRequest(BaseModel):
     """``review.approval_divergence.audit`` (0.8.x, unreleased; part C)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=5_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     classes: (
         list[Literal["genuine", "legitimate", "punctuation_only", "unclear", "owner_values"]] | None
     ) = Field(default=None, min_length=1, max_length=5)
@@ -1527,12 +1559,11 @@ class RiffWrappedMp3JournalRequest(BaseModel):
 
 
 class AudioRepairPreviewRequest(BaseModel):
-    """``audio.repair_duration_header.preview``, ``audio.rebuild_flac.preview`` and
-    ``audio.replace_from_backup.preview`` (0.8.x, part D); ``audio.repair_mp4_container.preview``
-    (0.8.63)."""
+    """``audio.repair_duration_header.preview`` and ``audio.replace_from_backup.preview`` (0.8.x,
+    part D); ``audio.repair_mp4_container.preview`` (0.8.63)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=256)
+    paths: list[Path] = Field(min_length=1)
 
 
 class AudioRepairExecuteRequest(AudioRepairPreviewRequest):
@@ -1547,6 +1578,34 @@ class DurationHeaderPreviewRequest(AudioRepairPreviewRequest):
 
 class DurationHeaderExecuteRequest(DurationHeaderPreviewRequest):
     confirmation_id: str = Field(min_length=1, max_length=128)
+
+
+class FlacRebuildPreviewRequest(AudioRepairPreviewRequest):
+    """``audio.rebuild_flac.preview``: ``accept_possible_loss`` names only songs whose possible
+    audio loss the person accepted one by one."""
+
+    accept_possible_loss: list[Path] | None = Field(default=None, max_length=256)
+
+
+class FlacRebuildExecuteRequest(FlacRebuildPreviewRequest):
+    confirmation_id: str = Field(min_length=1, max_length=128)
+
+
+class RepairFilesPreviewRequest(FlacRebuildPreviewRequest):
+    """``audio.repair_files.preview``, with the same ``accept_possible_loss``."""
+
+    paths: list[Path] = Field(min_length=1)
+    accept_possible_loss: list[Path] | None = None
+    repairs: list[str] | None = Field(default=None, min_length=1, max_length=4)
+
+
+class RepairFilesExecuteRequest(RepairFilesPreviewRequest):
+    confirmation_id: str = Field(min_length=1, max_length=128)
+
+
+class RepairFilesUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation_ids: list[str] = Field(min_length=1)
 
 
 class AudioTrimRequest(BaseModel):
@@ -1568,7 +1627,7 @@ class AudioTrimPreviewRequest(BaseModel):
     """``audio.trim.preview``."""
 
     model_config = ConfigDict(extra="forbid")
-    requests: list[AudioTrimRequest] = Field(min_length=1, max_length=256)
+    requests: list[AudioTrimRequest] = Field(min_length=1)
 
 
 class AudioTrimExecuteRequest(AudioTrimPreviewRequest):
@@ -1599,6 +1658,7 @@ class AudioRepairJournalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     run_id: str | None = Field(default=None, min_length=32, max_length=32)
     limit: int = Field(default=200, ge=1, le=5_000)
+    before: int | None = Field(default=None, ge=1, le=2**63 - 1)
 
 
 class PlexPostersAuditRequest(BaseModel):
@@ -1651,7 +1711,7 @@ class ApprovedContradictionsAuditRequest(BaseModel):
     of the same recording."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=5_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     limit: int = Field(default=500, ge=1, le=5_000)
     offset: int = Field(default=0, ge=0)
 
@@ -1661,7 +1721,7 @@ class ApprovedPlaceholdersAuditRequest(BaseModel):
     ([Standalone Recordings], an empty album, 1970-01-01)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=5_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     limit: int = Field(default=500, ge=1, le=5_000)
     offset: int = Field(default=0, ge=0)
 
@@ -1671,7 +1731,7 @@ class DeepResearchRequest(BaseModel):
     ``deep_research_complete_deferred`` for this call (omitted: the setting)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=256)
+    paths: list[Path] = Field(min_length=1)
     complete_deferred: bool | None = None
 
 
@@ -1680,7 +1740,7 @@ class DeepResearchDeferredRequest(BaseModel):
     reason."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=5_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     limit: int = Field(default=500, ge=1, le=5_000)
     offset: int = Field(default=0, ge=0)
 
@@ -1689,8 +1749,8 @@ class AiEvidenceRunRequest(BaseModel):
     """``library.ai_research_report.run`` and ``library.cover_reading.run`` (0.8.37 part AI)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=10_000)
-    limit: int | None = Field(default=None, ge=1, le=100_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
+    limit: int | None = Field(default=None, ge=1)
     refresh: bool = False
     count_only: bool = False
 
@@ -1713,7 +1773,7 @@ class SpellingSplitsAuditRequest(BaseModel):
     from Plex's only by spelling."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=5_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     source: Literal["auto", "stored", "live"] = "auto"
     limit: int = Field(default=500, ge=1, le=5_000)
     offset: int = Field(default=0, ge=0)
@@ -1769,6 +1829,8 @@ class CoverOnlyBatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     albums: list[CoverOnlyBatchItem] = Field(min_length=1, max_length=500)
+    raise_limits: bool = Field(default=False, strict=True)
+    selection_id: str | None = None
     # 0.9.9: omitted, Settings decide; true also updates Plex when Settings leave it alone.
     synchronize_plex: bool | None = None
 
@@ -1792,31 +1854,40 @@ class PlexCompareRequest(BaseModel):
     """``plex.compare`` (no confirmation_id, which it never reads)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=100_000)
+    paths: list[Path] = Field(min_length=1, max_length=1_000_000)
 
 
-class PlexSyncPreviewRequest(PlexCompareRequest):
+class PlexSyncFiles(PlexCompareRequest):
     """``plex.sync.preview``: the files and the scan scope."""
 
-    scan_roots: list[Path] | None = Field(default=None, min_length=1, max_length=100_000)
+    scan_roots: list[Path] | None = Field(default=None, min_length=1, max_length=1_000_000)
     scan_required: bool = True
 
 
-class PlexSyncScopeRequest(PlexSyncPreviewRequest):
+class PlexSyncPreviewRequest(PlexSyncFiles):
+    refresh_catalog: bool = False
+
+
+class PlexSyncScopeRequest(PlexSyncFiles):
     """``plex.sync.execute``: the preview's scope, its confirmation and the fields to sync."""
 
     confirmation_id: str | None = Field(default=None, max_length=128)
     fields: list[str] | None = Field(default=None, min_length=1, max_length=6)
+    leave_out: dict[str, list[str]] | None = Field(default=None, min_length=1, max_length=1_000_000)
 
 
-def _plex_sync_arguments(request: PlexSyncPreviewRequest) -> dict[str, Any]:
+def _plex_sync_arguments(request: PlexSyncFiles) -> dict[str, Any]:
     arguments: dict[str, Any] = {
         "paths": [str(path) for path in request.paths],
         "scan_required": request.scan_required,
     }
+    if isinstance(request, PlexSyncPreviewRequest) and request.refresh_catalog:
+        arguments["refresh_catalog"] = True
     fields = getattr(request, "fields", None)
     if fields is not None:
         arguments["fields"] = list(fields)
+    if (leave_out := getattr(request, "leave_out", None)) is not None:
+        arguments["leave_out"] = leave_out
     if request.scan_roots is not None:
         arguments["scan_roots"] = [str(path) for path in request.scan_roots]
     return arguments
@@ -1843,13 +1914,14 @@ class PlexFolderSyncPreviewRequest(BaseModel):
 
 class PlexFolderSyncRequest(PlexFolderSyncPreviewRequest):
     confirmation_id: str | None = Field(default=None, max_length=128)
+    leave_out: dict[str, list[str]] | None = Field(default=None, min_length=1, max_length=1_000_000)
 
 
 class FolderArtAuditRequest(BaseModel):
     """Exact folders (or files), recursive roots, or neither for the whole library."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=10_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     roots: list[Path] | None = Field(default=None, min_length=1, max_length=100)
     excluded_roots: list[Path] = Field(default_factory=list, max_length=100)
     classification: Literal["all", "mixed_album", "single_album", "eligible"] = "all"
@@ -1859,7 +1931,7 @@ class FolderArtAuditRequest(BaseModel):
 
 class FolderArtQuarantinePreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    folders: list[Path] = Field(min_length=1, max_length=256)
+    folders: list[Path] = Field(min_length=1)
     excluded_roots: list[Path] = Field(default_factory=list, max_length=100)
 
 
@@ -1874,7 +1946,7 @@ class FolderArtRestoreRequest(BaseModel):
 
 class PlexFolderArtRepairPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    folders: list[Path] = Field(min_length=1, max_length=256)
+    folders: list[Path] = Field(min_length=1)
 
 
 class PlexFolderArtRepairRequest(PlexFolderArtRepairPreviewRequest):
@@ -1898,7 +1970,7 @@ class PlexAlbumDuplicateAuditRequest(BaseModel):
 
 class PlexAlbumConsolidationPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    group_ids: list[str] = Field(min_length=1, max_length=256)
+    group_ids: list[str] = Field(min_length=1)
     # 0.7.97 part B: same_folder merges same-folder parts only.
     scope: Literal["group", "same_folder"] = "group"
 
@@ -2128,7 +2200,7 @@ class GenreLossAuditRequest(BaseModel):
     """``library.genres.loss_audit`` (0.8.37 part QX)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=100_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     kinds: list[Literal["collapsed", "replaced"]] | None = Field(
         default=None, min_length=1, max_length=2
     )
@@ -2282,7 +2354,7 @@ class GenreRepairPlanRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     plan_id: str | None = Field(default=None, min_length=32, max_length=64)
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=100_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     reasons: list[_GenreReason] | None = Field(default=None, min_length=1, max_length=9)
     sources: list[_GenreSource] | None = Field(default=None, min_length=1, max_length=9)
     limit: int = Field(default=200, ge=1, le=1_000)
@@ -2311,12 +2383,12 @@ class GenreRepairPreviewRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     plan_id: str | None = Field(default=None, min_length=32, max_length=64)
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=100_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     reasons: list[_GenreReason] | None = Field(default=None, min_length=1, max_length=8)
     sources: list[_GenreSource] | None = Field(default=None, min_length=1, max_length=8)
     limit: int | None = Field(default=None, ge=1, le=1_000_000)
     # 0.8.36 part LM: the pre-review's picks (record id -> the genres to write).
-    genre_choices: dict[str, list[str]] | None = Field(default=None, max_length=100_000)
+    genre_choices: dict[str, list[str]] | None = Field(default=None)
     discogs_style: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
@@ -2347,7 +2419,7 @@ class GenresReadRequest(BaseModel):
     """``library.genres.read`` (0.8.36 part LM): every genre of the files read before it."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=100_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     limit: int | None = Field(default=None, ge=1, le=10_000_000)
     workers: int | None = Field(default=None, ge=1, le=16)
     count_only: bool = False
@@ -2374,7 +2446,7 @@ class MixedCoversPlanRequest(BaseModel):
     """``library.albums.mixed_covers.plan``: the named albums, or every Mixed covers album."""
 
     model_config = ConfigDict(extra="forbid")
-    keys: list[str] | None = Field(default=None, min_length=1, max_length=500)
+    keys: list[str] | None = Field(default=None, min_length=1)
     status: Literal["all", "offered", "needs_choice", "skipped"] = "all"
     limit: int = Field(default=50, ge=1, le=500)
     offset: int = Field(default=0, ge=0, le=10_000_000)
@@ -2385,8 +2457,8 @@ class MixedCoversPreviewRequest(BaseModel):
     picked for each tied album (``choices``: album key -> the candidate's SHA-256)."""
 
     model_config = ConfigDict(extra="forbid")
-    keys: list[str] = Field(min_length=1, max_length=500)
-    choices: dict[str, str] | None = Field(default=None, max_length=500)
+    keys: list[str] = Field(min_length=1)
+    choices: dict[str, str] | None = Field(default=None)
 
 
 class MixedCoversExecuteRequest(BaseModel):
@@ -2395,10 +2467,10 @@ class MixedCoversExecuteRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     confirmation_id: str = Field(min_length=1, max_length=128)
-    record_ids: list[int] | None = Field(default=None, max_length=5_000)
+    record_ids: list[int] | None = Field(default=None)
     synchronize_plex: bool = True
-    keys: list[str] | None = Field(default=None, min_length=1, max_length=500)
-    choices: dict[str, str] | None = Field(default=None, max_length=500)
+    keys: list[str] | None = Field(default=None, min_length=1)
+    choices: dict[str, str] | None = Field(default=None)
 
 
 # 0.8.4 part C: library statistics snapshots (library.statistics.*).
@@ -2594,7 +2666,7 @@ class ReleaseIdAuditRequest(BaseModel):
     """One page of written files (or every one streamed to a report)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     folder: str | None = Field(default=None, min_length=1, max_length=32_767)
     statuses: list[ReleaseIdStatus] | None = Field(default=None, min_length=1, max_length=8)
     limit: int = Field(default=200, ge=1, le=1_000)
@@ -2639,7 +2711,7 @@ class IdentificationRepairPreviewRequest(BaseModel):
     """0.8.13 (part X): the rows whose reset identification state a repair derives."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=100_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     reasons: list[IdentificationRepairReason] | None = Field(
         default=None, min_length=1, max_length=11
     )
@@ -2649,7 +2721,7 @@ class IdentificationRepairPreviewRequest(BaseModel):
 class IdentificationRepairRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmation_id: str = Field(min_length=64, max_length=64)
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=100_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     reasons: list[IdentificationRepairReason] | None = Field(
         default=None, min_length=1, max_length=11
     )
@@ -2664,7 +2736,7 @@ class CreditsAuditRequest(BaseModel):
     """One page of written files (or every one streamed to a report)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     statuses: list[CreditStatus] | None = Field(default=None, min_length=1, max_length=6)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
@@ -2701,7 +2773,7 @@ class StaleFramesAuditRequest(BaseModel):
     """Written albums' stale compilation frames."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     statuses: (
         list[
             Literal["stale", "aligned", "various_artists_album", "unreadable", "unsupported_format"]
@@ -2716,7 +2788,7 @@ class TrackTotalsAuditRequest(BaseModel):
     """Track numbers and totals larger than the album's track count."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
 
@@ -2725,7 +2797,7 @@ class TitleRepeatsAuditRequest(BaseModel):
     """Repeated titles inside one album or show (the repeated-title rule)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
 
@@ -2746,14 +2818,14 @@ class StaleFramesRewriteExecuteRequest(StaleFramesRewritePreviewRequest):
 
 class StaleFramesRewriteUndoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    operation_ids: list[str] = Field(min_length=1, max_length=1_000)
+    operation_ids: list[str] = Field(min_length=1)
 
 
 class ContentClassesAuditRequest(BaseModel):
     """Non-music content's classes (read-only)."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=5_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     folders: list[str] | None = Field(default=None, min_length=1, max_length=64)
     classes: list[str] | None = Field(default=None, min_length=1, max_length=11)
     include_music: bool = False
@@ -2767,8 +2839,8 @@ class ContentClassesGroupingsRequest(BaseModel):
     """The values rows of non-music content."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=5_000)
-    rows: list[dict[str, Any]] | None = Field(default=None, min_length=1, max_length=5_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
+    rows: list[dict[str, Any]] | None = Field(default=None, min_length=1)
     source_years: dict[str, int] | None = None
     lookup_source_years: bool = False
     signal_limit: int = Field(default=50, ge=0, le=2_000)
@@ -2778,7 +2850,7 @@ class CommentFramesAuditRequest(BaseModel):
     """Written files that hold a frame copied from the ID3v1 comment."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     statuses: list[CommentFrameStatus] | None = Field(default=None, min_length=1, max_length=6)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
@@ -2808,7 +2880,7 @@ class DuplicateCopiesAuditRequest(BaseModel):
     """Groups of files that are copies of one recording."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    paths: list[str] | None = Field(default=None, min_length=1)
     statuses: list[DuplicateCopiesStatus] | None = Field(default=None, min_length=1, max_length=3)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
@@ -2816,10 +2888,10 @@ class DuplicateCopiesAuditRequest(BaseModel):
     patterns: Literal["compare", "saved", "checkpoint"] | None = None
     pattern: str | None = None
     search: str = Field(default="", max_length=160)
-    subsets: list[Literal["lossless", "many_copies", "skipped", "plex"]] = Field(
-        default_factory=list, max_length=4
+    subsets: list[Literal["lossless", "many_copies", "skipped", "plex", "removable", "kept"]] = (
+        Field(default_factory=list, max_length=6)
     )
-    skipped_groups: list[str] = Field(default_factory=list, max_length=10_000)
+    skipped_groups: list[str] = Field(default_factory=list)
     # 0.8.61: a paused comparison continues; ``stop`` is a deprecated alias of ``pause``.
     from_checkpoint: Literal["auto", "continue", "start_over"] = "auto"
     max_groups: int | None = Field(default=None, ge=1)
@@ -2877,7 +2949,7 @@ class DuplicateVerifyPathsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     fingerprint_digest: str | None = Field(default=None, max_length=64)
-    paths: list[str] | None = Field(default=None, min_length=2, max_length=256)
+    paths: list[str] | None = Field(default=None, min_length=2)
 
 
 class DuplicateCopiesRestoreRequest(BaseModel):
@@ -2950,10 +3022,10 @@ AudioQualityScope = Literal["duplicate_candidates", "library", "past_removals"]
 
 
 class AudioQualityAnalyzeRequest(BaseModel):
-    """``library.audio_quality.analyze``: 1-256 audio files analysed now."""
+    """``library.audio_quality.analyze``: Selected audio files analysed now."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=256)
+    paths: list[Path] = Field(min_length=1)
     reanalyze: bool = False
     decode: bool | None = None
 
@@ -2963,12 +3035,12 @@ class AudioQualityMissingRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     scope: AudioQualityScope = "duplicate_candidates"
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=200_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     roots: list[Path] | None = Field(default=None, min_length=1, max_length=256)
     skip_folders: list[str] | None = Field(default=None, max_length=64)
     include_failed: bool = False
     reanalyze: bool = False
-    limit: int | None = Field(default=None, ge=1, le=1_000_000)
+    limit: int | None = Field(default=None, ge=1)
     count_only: bool = False
 
 
@@ -2978,10 +3050,10 @@ DecodeVerdict = Literal["verified", "attention", "damaged", "undecodable", "deco
 
 
 class DecodeVerifyCheckRequest(BaseModel):
-    """``library.decode_verify.check``: 1-256 Library files verified now by a full decode."""
+    """``library.decode_verify.check``: Selected Library files verified now by a full decode."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] = Field(min_length=1, max_length=256)
+    paths: list[Path] = Field(min_length=1)
     reverify: bool = False
 
 
@@ -2992,10 +3064,10 @@ class DecodeVerifyAuditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: DecodeVerifyMode = "missing"
     since: str | None = Field(default=None, min_length=4, max_length=40)
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=200_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     roots: list[Path] | None = Field(default=None, min_length=1, max_length=256)
     include_failed: bool = False
-    limit: int | None = Field(default=None, ge=1, le=1_000_000)
+    limit: int | None = Field(default=None, ge=1)
     count_only: bool = False
     # 0.8.64: files read at once by mode stream_only.
     workers: int | None = Field(default=None, ge=1, le=8)
@@ -3055,6 +3127,8 @@ class DecodeVerifyFindingsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     statuses: list[DecodeVerdict] | None = Field(default=None, min_length=1, max_length=5)
+    paths: list[Path] | None = Field(default=None, min_length=1)
+    include_summary: bool = True
     limit: int = Field(default=100, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
 
@@ -3089,24 +3163,41 @@ class ChangedFilesResultsRequest(BaseModel):
     outcome: str | None = None
 
 
+class ChangedFilesUndoPreviewRequest(BaseModel):
+    """``library.changed_files.undo.preview`` (0.9.10): one decision's run, or its numbers."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    run_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    decisions: list[int] | None = Field(default=None, min_length=1, max_length=500)
+
+
+class ChangedFilesUndoExecuteRequest(ChangedFilesUndoPreviewRequest):
+    """``library.changed_files.undo.execute``: the same choice with its confirmation."""
+
+    confirmation_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class IntegrityRecheckRequest(BaseModel):
     """``library.integrity_recheck.run`` (0.8.63): the files an older version of the integrity
-    audit checked, audited again."""
+    audit checked, audited again. 0.9.10: also those never checked, or all of them."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=200_000)
-    limit: int | None = Field(default=None, ge=1, le=1_000_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
+    limit: int | None = Field(default=None, ge=1)
     count_only: bool = False
+    which: Literal["outdated", "never_checked", "all"] = "outdated"
+    folder: Path | None = None
+    checked_before: AwareDatetime | None = None
 
 
 class CoverFactsReadRequest(BaseModel):
     """``library.cover_facts.read``: the Library files without current cover facts."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=200_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     reread: bool = False
     include_unreadable: bool = False
-    limit: int | None = Field(default=None, ge=1, le=1_000_000)
+    limit: int | None = Field(default=None, ge=1)
     workers: int | None = Field(default=None, ge=1, le=4)
     count_only: bool = False
 
@@ -3115,10 +3206,10 @@ class CoverFactsStartRequest(BaseModel):
     """``library.cover_facts.start``: the read as an operation run."""
 
     model_config = ConfigDict(extra="forbid")
-    paths: list[Path] | None = Field(default=None, min_length=1, max_length=200_000)
+    paths: list[Path] | None = Field(default=None, min_length=1)
     reread: bool = False
     include_unreadable: bool = False
-    limit: int | None = Field(default=None, ge=1, le=1_000_000)
+    limit: int | None = Field(default=None, ge=1)
     workers: int | None = Field(default=None, ge=1, le=4)
 
 
@@ -3283,15 +3374,15 @@ class PlexVariousArtistsSplitsAuditRequest(BaseModel):
 
 class PlexVariousArtistsSplitsRepairPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    folders: list[str] | None = Field(default=None, min_length=1, max_length=10_000)
-    limit: int | None = Field(default=None, ge=1, le=100_000)
+    folders: list[str] | None = Field(default=None, min_length=1)
+    limit: int | None = Field(default=None, ge=1)
     refresh: bool = False
     compilation_reads: int = Field(default=5_000, ge=0, le=100_000)
 
 
 class PlexVariousArtistsSplitsRepairRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] = Field(min_length=1, max_length=100_000)
+    paths: list[str] = Field(min_length=1)
     confirmation_id: str = Field(min_length=1, max_length=128)
 
 
@@ -3426,7 +3517,7 @@ class PlannedBatch(BaseModel):
 
 class DuplicateCopiesBatchesPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] | None = Field(default=None, min_length=2, max_length=100_000)
+    paths: list[str] | None = Field(default=None, min_length=2)
     pattern: str | None = None
     pilot: bool = True
     comparison_id: str | None = None
@@ -3439,33 +3530,33 @@ class DuplicateCopiesBatchesPreviewRequest(BaseModel):
 
 class DuplicateCopiesBatchesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    batches: list[PlannedBatch] = Field(min_length=1, max_length=10_000)
+    batches: list[PlannedBatch] = Field(min_length=1)
     confirmation_id: str = Field(min_length=1, max_length=128)
     synchronize_plex: bool = True
 
 
 class FullAutoBatchesPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    paths: list[str] = Field(min_length=1, max_length=100_000)
+    paths: list[str] = Field(min_length=1)
     naming_template: str | None = Field(default=None, min_length=1, max_length=500)
     path_update_mode: Literal["standardized", "keep_current"] | None = None
-    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None, max_length=100_000)
+    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None)
     retry_refused: bool = False
 
 
 class FullAutoBatchesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    batches: list[PlannedBatch] = Field(min_length=1, max_length=10_000)
+    batches: list[PlannedBatch] = Field(min_length=1)
     confirmation_id: str = Field(min_length=1, max_length=128)
     naming_template: str | None = Field(default=None, min_length=1, max_length=500)
     path_update_mode: Literal["standardized", "keep_current"] | None = None
-    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None, max_length=100_000)
+    artwork_choices: dict[str, dict[str, Any]] | None = Field(default=None)
 
 
 class RecoveryRestorePreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    run_ids: list[str] | None = Field(default=None, min_length=1, max_length=256)
-    operation_ids: list[str] | None = Field(default=None, min_length=1, max_length=100_000)
+    run_ids: list[str] | None = Field(default=None, min_length=1)
+    operation_ids: list[str] | None = Field(default=None, min_length=1)
     undo_metadata_carry: bool = True
     synchronize_plex: bool | None = None
     retry_refused: bool = False
@@ -3473,6 +3564,24 @@ class RecoveryRestorePreviewRequest(BaseModel):
 
 class RecoveryRestoreRequest(RecoveryRestorePreviewRequest):
     confirmation_id: str = Field(min_length=1, max_length=128)
+
+
+class RecoveryRestoreUndoPreviewRequest(BaseModel):
+    """The restore to undo; without an id, the newest one that has an Undo."""
+
+    model_config = ConfigDict(extra="forbid")
+    restore_run_id: str | None = Field(default=None, min_length=32, max_length=32)
+    synchronize_plex: bool | None = None
+
+
+class RecoveryRestoreUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    restore_run_id: str = Field(min_length=32, max_length=32)
+    confirmation_id: str = Field(min_length=1, max_length=128)
+    playlist_exception_confirmation_id: str | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+    synchronize_plex: bool | None = None
 
 
 def _operation_arguments(request: BaseModel) -> dict[str, Any]:
@@ -3514,9 +3623,10 @@ class PlexPlaylistCarryPreviewRequest(BaseModel):
     """Open carries to run (default all), successors to name, carries to dismiss."""
 
     model_config = ConfigDict(extra="forbid")
-    carry_ids: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
-    successors: dict[str, str] | None = Field(default=None, max_length=1_000)
-    dismiss: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    carry_ids: list[str] | None = Field(default=None, min_length=1)
+    successors: dict[str, str] | None = None
+    dismiss: list[str] | None = Field(default=None, min_length=1)
+    settle: Literal["restore", "leave", "undo"] | None = None
 
 
 class PlexPlaylistCarryRequest(PlexPlaylistCarryPreviewRequest):
@@ -4386,7 +4496,7 @@ def create_api_app(
         return service.resume_job(job_id)
 
     @app.post("/v1/library/fingerprint", tags=["library"], dependencies=[secured])
-    def fingerprint(request: PathsRequest) -> dict[str, Any]:
+    def fingerprint(request: SelectedFilesRequest) -> dict[str, Any]:
         return service.fingerprint(request.paths)
 
     @app.post("/v1/library/fingerprint/missing", tags=["library"], dependencies=[secured])
@@ -4420,7 +4530,7 @@ def create_api_app(
 
     @app.post("/v1/library/audio-quality/analyze", tags=["library"], dependencies=[secured])
     def audio_quality_analyze(request: AudioQualityAnalyzeRequest) -> dict[str, Any]:
-        """Analyse 1-256 audio files now and store their audio-quality profiles."""
+        """Analyse selected audio files now and store their audio-quality profiles."""
 
         return _refusals_as_400(
             lambda: service.invoke("library.audio_quality.analyze", _operation_arguments(request))
@@ -4515,6 +4625,41 @@ def create_api_app(
         """Read a page of measured values and allowed suggestions from a run."""
         return _refusals_as_400(
             lambda: service.invoke("library.mood.batch.results", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/mood/readings", tags=["library"], dependencies=[secured])
+    def mood_readings(request: MoodReadingsQuery) -> dict[str, Any]:
+        """Read the saved mood readings in large pages, grouped by what is left to do."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.mood.readings", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/mood/batch/preview", tags=["library"], dependencies=[secured])
+    def mood_batch_preview(request: MoodBatchPreviewRequest) -> dict[str, Any]:
+        """Preview the suggested mood tags for selected songs with a saved reading."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.mood.batch.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/mood/batch/execute", tags=["library"], dependencies=[secured])
+    def mood_batch_execute(request: TempoKeyBatchExecuteRequest) -> dict[str, Any]:
+        """Write the mood tags of the confirmed preview as one run."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.mood.batch.execute", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/mood/batch/writes", tags=["library"], dependencies=[secured])
+    def mood_batch_writes(request: TagBatchWritesQuery) -> dict[str, Any]:
+        """List the last batches of mood tags and what of them can still be undone."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.mood.batch.writes", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/mood/batch/undo", tags=["library"], dependencies=[secured])
+    def mood_batch_undo(request: TagBatchUndoRequest) -> dict[str, Any]:
+        """Undo the mood tags one run wrote, or some of its songs, newest first, as a run."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.mood.batch.undo", _operation_arguments(request))
         )
 
     @app.post("/v1/review/mood/list", tags=["review"], dependencies=[secured])
@@ -4748,10 +4893,25 @@ def create_api_app(
             lambda: service.invoke("library.tempo_key.batch.execute", _operation_arguments(request))
         )
 
+    @app.post("/v1/library/tempo-key/batch/writes", tags=["library"], dependencies=[secured])
+    def tempo_key_batch_writes(request: TagBatchWritesQuery) -> dict[str, Any]:
+        """List the last batches of BPM and key tags and what of them can still be undone."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.tempo_key.batch.writes", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/tempo-key/batch/undo", tags=["library"], dependencies=[secured])
+    def tempo_key_batch_undo(request: TagBatchUndoRequest) -> dict[str, Any]:
+        """Undo the BPM and key tags one run wrote, or some of its songs, newest first, as a
+        run."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.tempo_key.batch.undo", _operation_arguments(request))
+        )
+
     # 0.8.37 (part RP): the full-decode verification audit.
     @app.post("/v1/library/decode-verify/check", tags=["library"], dependencies=[secured])
     def decode_verify_check(request: DecodeVerifyCheckRequest) -> dict[str, Any]:
-        """Verify 1-256 Library files now by a full decode and store the results (files are only
+        """Verify selected Library files now by a full decode and store the results (files are only
         read)."""
 
         return _refusals_as_400(
@@ -4813,7 +4973,9 @@ def create_api_app(
     def library_leveling_preview(request: LevelingPreviewRequest) -> dict[str, Any]:
         """Return the exact changes and one-use confirmation for a completed measurement."""
         return _refusals_as_400(
-            lambda: service.invoke("library.leveling.preview", _operation_arguments(request))
+            lambda: service.invoke(
+                "library.leveling.preview", request.model_dump(mode="json", exclude_none=True)
+            )
         )
 
     @app.post("/v1/library/leveling/execute", tags=["library"], dependencies=[secured])
@@ -4939,11 +5101,32 @@ def create_api_app(
             lambda: service.invoke("library.changed_files.results", _operation_arguments(request))
         )
 
+    @app.post("/v1/library/changed-files/undo/preview", tags=["library"], dependencies=[secured])
+    def changed_files_undo_preview(request: ChangedFilesUndoPreviewRequest) -> dict[str, Any]:
+        """The Undo of a decision to use present files from now on (reads the database only)."""
+
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.changed_files.undo.preview", _operation_arguments(request)
+            )
+        )
+
+    @app.post("/v1/library/changed-files/undo/execute", tags=["library"], dependencies=[secured])
+    def changed_files_undo_execute(request: ChangedFilesUndoExecuteRequest) -> dict[str, Any]:
+        """Bring the previewed files' earlier records back (never changes a media file)."""
+
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.changed_files.undo.execute", _operation_arguments(request)
+            )
+        )
+
     # 0.8.63: the files an older version of the integrity audit checked.
     @app.post("/v1/library/integrity-recheck/run", tags=["library"], dependencies=[secured])
     def integrity_recheck_run(request: IntegrityRecheckRequest) -> dict[str, Any]:
         """Audit again the Library files whose saved integrity verdict is from an older audit
-        version (writes the saved findings; reads media only); best as an operation run."""
+        version, or (``which``) those never checked or all of them, of one ``folder`` if given
+        (writes the saved findings; reads media only); best as an operation run."""
 
         return _refusals_as_400(
             lambda: service.invoke("library.integrity_recheck.run", _operation_arguments(request))
@@ -4988,7 +5171,7 @@ def create_api_app(
         )
 
     @app.post("/v1/library/identify", tags=["library"], dependencies=[secured])
-    def identify(request: PathsRequest) -> dict[str, Any]:
+    def identify(request: SelectedFilesRequest) -> dict[str, Any]:
         return service.identify(request.paths)
 
     @app.get("/v1/library/provider-retries", tags=["library"], dependencies=[secured])
@@ -5127,7 +5310,7 @@ def create_api_app(
         return service.invoke("library.ai_evidence.spend", {})
 
     @app.post("/v1/library/integrity-audit", tags=["library"], dependencies=[secured])
-    def integrity_audit(request: PathsRequest) -> dict[str, Any]:
+    def integrity_audit(request: SelectedFilesRequest) -> dict[str, Any]:
         """Run separate bounded integrity checks; scanning alone does not prove integrity."""
 
         return service.integrity_audit(request.paths)
@@ -5458,7 +5641,7 @@ def create_api_app(
         )
 
     @app.post("/v1/audio/repair-truncated-frames/preview", tags=["library"], dependencies=[secured])
-    def repair_truncated_frames_preview(request: PathsRequest) -> dict[str, Any]:
+    def repair_truncated_frames_preview(request: AudioRepairPreviewRequest) -> dict[str, Any]:
         """List sources ending in a truncated final MPEG frame; binds a preview_id."""
 
         return service.preview_truncated_frame_repair(request.paths)
@@ -5497,7 +5680,7 @@ def create_api_app(
         )
 
     @app.post("/v1/audio/rebuild-flac/preview", tags=["library"], dependencies=[secured])
-    def audio_rebuild_flac_preview(request: AudioRepairPreviewRequest) -> dict[str, Any]:
+    def audio_rebuild_flac_preview(request: FlacRebuildPreviewRequest) -> dict[str, Any]:
         """Read-only: which FLACs fail their checks, with the samples the decoder drops."""
 
         return _refusals_as_400(
@@ -5505,7 +5688,7 @@ def create_api_app(
         )
 
     @app.post("/v1/audio/rebuild-flac/execute", tags=["library"], dependencies=[secured])
-    def audio_rebuild_flac_execute(request: AudioRepairExecuteRequest) -> dict[str, Any]:
+    def audio_rebuild_flac_execute(request: FlacRebuildExecuteRequest) -> dict[str, Any]:
         """Rebuild the previewed FLACs (same audio and tags; the original to recovery)."""
 
         return _refusals_as_400(
@@ -5552,6 +5735,30 @@ def create_api_app(
             lambda: service.invoke(
                 "audio.repair_mp4_container.execute", _operation_arguments(request)
             )
+        )
+
+    @app.post("/v1/audio/repair-files/preview", tags=["library"], dependencies=[secured])
+    def audio_repair_files_preview(request: RepairFilesPreviewRequest) -> dict[str, Any]:
+        """Read-only: every audio repair the songs need, in the order they would run."""
+
+        return _refusals_as_400(
+            lambda: service.invoke("audio.repair_files.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/audio/repair-files/execute", tags=["library"], dependencies=[secured])
+    def audio_repair_files_execute(request: RepairFilesExecuteRequest) -> dict[str, Any]:
+        """Repair the previewed songs; each repair keeps its own backup and receipt."""
+
+        return _refusals_as_400(
+            lambda: service.invoke("audio.repair_files.execute", _operation_arguments(request))
+        )
+
+    @app.post("/v1/audio/repair-files/undo", tags=["library"], dependencies=[secured])
+    def audio_repair_files_undo(request: RepairFilesUndoRequest) -> dict[str, Any]:
+        """Undo the named repairs, newest first, each from its own receipt."""
+
+        return _refusals_as_400(
+            lambda: service.invoke("audio.repair_files.undo", _operation_arguments(request))
         )
 
     # 0.9.1: silence or another song's audio cut off a song's start or end.
@@ -6853,6 +7060,8 @@ def create_api_app(
         return _refusals_as_400(
             lambda: service.execute_cover_only_batch(
                 [item.model_dump() for item in request.albums],
+                raise_limits=request.raise_limits,
+                selection_id=request.selection_id,
                 synchronize_plex=request.synchronize_plex,
                 transport="http",
             )
@@ -6992,7 +7201,7 @@ def create_api_app(
 
     @app.post("/v1/duplicates/verify", tags=["duplicates"], dependencies=[secured])
     def duplicates_verify_paths(request: DuplicateVerifyPathsRequest) -> dict[str, Any]:
-        """0.8.10: the exact bytes of 2-256 named Library files (or of a group)."""
+        """0.8.10: the exact bytes of two or more named Library files (or of a group)."""
 
         return _refusals_as_400(
             lambda: service.verify_duplicates(
@@ -7780,7 +7989,7 @@ def create_api_app(
 
     @app.post("/v1/plex/sync/execute", tags=["plex"], dependencies=[secured])
     def plex_sync_execute(request: PlexSyncScopeRequest) -> dict[str, Any]:
-        """Direct-update matched tracks; scan/retry unmatched tracks and report progress."""
+        """Send the confirmed changes. Use album_merge in leave_out to keep an album split."""
 
         if request.confirmation_id is None:
             raise HTTPException(status_code=400, detail="confirmation_id is required.")
@@ -7797,13 +8006,17 @@ def create_api_app(
 
     @app.post("/v1/plex/folder-sync/execute", tags=["plex"], dependencies=[secured])
     def plex_folder_sync_execute(request: PlexFolderSyncRequest) -> dict[str, Any]:
-        """Execute one confirmed root-deduplicated folder synchronization."""
+        """Sync confirmed folders. Use album_merge in leave_out to keep an album split."""
 
         if request.confirmation_id is None:
             raise HTTPException(status_code=400, detail="confirmation_id is required.")
-        return service.execute_plex_folder_sync(
-            request.roots, confirmation_id=request.confirmation_id
-        )
+        arguments: dict[str, Any] = {
+            "roots": [str(root) for root in request.roots],
+            "confirmation_id": request.confirmation_id,
+        }
+        if request.leave_out is not None:
+            arguments["leave_out"] = request.leave_out
+        return service.invoke("plex.folder_sync.execute", arguments)
 
     # 0.7.43: folder-level album art in mixed-album folders.
     @app.post("/v1/library/folder-art/audit", tags=["library"], dependencies=[secured])
@@ -9390,6 +9603,29 @@ def create_api_app(
             )
         )
 
+    # 0.9.10: the Undo of a restore.
+    @app.post("/v1/library/recovery/restore/undo/preview", tags=["library"], dependencies=[secured])
+    def recovery_restore_undo_preview(
+        request: RecoveryRestoreUndoPreviewRequest,
+    ) -> dict[str, Any]:
+        """Plan the Undo of one restore: what goes back, what stays and why (read-only)."""
+
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.recovery.restore.undo.preview", _operation_arguments(request)
+            )
+        )
+
+    @app.post("/v1/library/recovery/restore/undo/execute", tags=["library"], dependencies=[secured])
+    def recovery_restore_undo_execute(request: RecoveryRestoreUndoRequest) -> dict[str, Any]:
+        """Undo a confirmed restore: songs, playlists, ratings and Plex as they were before."""
+
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.recovery.restore.undo.execute", _operation_arguments(request)
+            )
+        )
+
     # 0.7.47: play a library track on this PC; links that open a track in Plex.
     @app.post("/v1/library/play", tags=["library"], dependencies=[secured])
     def library_play(request: LibraryPlayRequest) -> dict[str, Any]:
@@ -9458,7 +9694,10 @@ def create_api_app(
         """Bind open carries, named successors and dismissals into a confirmation id."""
 
         return service.preview_plex_playlist_carry(
-            carry_ids=request.carry_ids, successors=request.successors, dismiss=request.dismiss
+            carry_ids=request.carry_ids,
+            successors=request.successors,
+            dismiss=request.dismiss,
+            settle=request.settle,
         )
 
     @app.post("/v1/plex/playlists/carry/execute", tags=["plex"], dependencies=[secured])
@@ -9472,6 +9711,7 @@ def create_api_app(
             carry_ids=request.carry_ids,
             successors=request.successors,
             dismiss=request.dismiss,
+            settle=request.settle,
         )
 
     # 0.8.x (unreleased): Plex ratings and plays follow renamed files.

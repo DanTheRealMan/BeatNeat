@@ -39,6 +39,7 @@ from beatneat.db.inventory_scope import (
     UNREACHABLE_AT_SCAN_REASON,
     normalize_path,
 )
+from beatneat.db.left_out_files import left_out_scope
 from beatneat.db.models import (
     InventoryRecordModel,
     MeasurementDecoderEvidenceModel,
@@ -453,49 +454,55 @@ MEASURABLE_SUFFIXES: Final = tuple(
 )
 
 
-def library_tracks(roots: Sequence[Path]) -> ColumnElement[bool]:
+def library_tracks(session: Session, roots: Sequence[Path] | None = None) -> ColumnElement[bool]:
     """The Library's measurable tracks (the batch measurement's library candidates: available,
-    not hidden, a format that can hold the tags, under a saved Library folder)."""
+    not hidden, a format that can hold the tags, in the saved Library folders or in ``roots``)."""
+
+    mine = left_out_scope(session) if roots is None else (tracks_under(roots),)
+    return and_(InventoryRecordModel.status != "unavailable", measurable_format(), *mine)
+
+
+def measurable_format() -> ColumnElement[bool]:
+    """A track's file has a format that can hold the tags (:data:`MEASURABLE_SUFFIXES`)."""
+
+    column = func.lower(InventoryRecordModel.filename)
+    return or_(*(column.endswith(suffix, autoescape=True) for suffix in MEASURABLE_SUFFIXES))
+
+
+def tracks_under(roots: Sequence[Path]) -> ColumnElement[bool]:
+    """The tracks of these Library folders in every format, available or not, but not hidden."""
 
     model = InventoryRecordModel
-    column = func.lower(model.filename)
-    suffixes = or_(*(column.endswith(suffix, autoescape=True) for suffix in MEASURABLE_SUFFIXES))
     under = []
     for root in roots:
         prefix = normalize_path(root).rstrip("\\/") + os.sep
         limit = prefix[:-1] + chr(ord(os.sep) + 1)
         under.append(and_(model.normalized_path >= prefix, model.normalized_path < limit))
-    return and_(
-        model.status != "unavailable",
-        ~model.filename.startswith(".", autoescape=True),
-        suffixes,
-        or_(*under) if under else false(),
-    )
+    return and_(~model.filename.startswith(".", autoescape=True), or_(*under) if under else false())
 
 
 def progress(
     session: Session,
-    roots: Sequence[Path],
+    roots: Sequence[Path] | None,
     kinds: Sequence[MeasurementKind],
     *,
     current_tempo_rule: bool = False,
 ) -> MeasurementProgress:
     """How many Library tracks there are and how many have a current measurement of every one
-    of ``kinds`` (an index-only read of the inventory and the measurements)."""
+    of ``kinds`` (an index-only read of the inventory and the measurements). ``roots`` None: the
+    saved Library folders."""
 
     wanted = tuple(dict.fromkeys(kinds))
     track = InventoryRecordModel
+    mine = library_tracks(session, roots)
     if not wanted:
-        total = session.scalar(select(func.count()).select_from(track).where(library_tracks(roots)))
+        total = session.scalar(select(func.count()).select_from(track).where(mine))
         return MeasurementProgress(int(total or 0), 0)
     states = [
         _measurement_state(track, kind, current_tempo_rule=current_tempo_rule) for kind in wanted
     ]
     counts = session.execute(
-        select(*states, func.count())
-        .select_from(track)
-        .where(library_tracks(roots))
-        .group_by(*states)
+        select(*states, func.count()).select_from(track).where(mine).group_by(*states)
     )
     total = measured = blocked = 0
     reasons: dict[str, int] = {}
@@ -530,5 +537,6 @@ __all__ = [
     "measured_tempo_key",
     "progress",
     "recordable",
+    "tracks_under",
     "unmeasured",
 ]

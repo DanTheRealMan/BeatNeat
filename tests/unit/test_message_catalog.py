@@ -92,6 +92,34 @@ def test_expansion_keeps_a_supplied_value_exact() -> None:
         )
 
 
+def test_every_message_of_the_program_reaches_the_translations() -> None:
+    """A file of messages that the catalogue does not read stays English in every language, and
+    nothing else says so."""
+
+    import ast
+    from pathlib import Path
+
+    from scripts.message_catalog import extract
+
+    known, unread = set(extract(everything=True)), []
+    source = Path(__file__).resolve().parents[2] / "src"
+    for path in source.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "Message(" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "Message"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value not in known
+            ):
+                unread.append(f"{path.name}: {node.args[0].value}")
+    assert not unread
+
+
 @pytest.mark.parametrize("language", ["en", "de", "fr", "es", "pseudo"])
 def test_every_named_field_can_be_supplied_to_the_renderer(language: str) -> None:
     from beatneat.messages import Message, load_catalog, using_catalog

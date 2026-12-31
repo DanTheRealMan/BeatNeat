@@ -14,7 +14,7 @@ Während der Suche zeigt die Fortschrittszeile unter „Prüfen“ die geprüfte
 - Mit **Once when BeatNeat opens (Einmal beim Öffnen von BeatNeat)** prüft BeatNeat einmal nach dem Start und einmal nach jedem abgeschlossenen Scan.
 - Mit **Only after scans and when asked (Nur nach Scans und auf Anforderung)** prüft BeatNeat nach abgeschlossenen Scans und wenn Sie **Check for new playlists now (Jetzt nach neuen Wiedergabelisten suchen)** wählen.
 
-Außer bei **Before each Apply (Vor jedem Anwenden)** prüft BeatNeat beim Anwenden nur die Ordner der zu verschiebenden Titel. Dazu gehören der jeweilige Ordner des Titels und alle übergeordneten Ordner bis hinauf zum Bibliotheksordner. Für die übrigen Ordner verwendet BeatNeat die letzte vollständige Prüfung. Die Vorschau zeigt, wie lange sie zurückliegt („Wiedergabelisten zuletzt vor 2 Stunden geprüft“).
+Außer bei **Before each Apply (Vor jedem Anwenden)** prüft BeatNeat beim Anwenden nur die Ordner der zu verschiebenden Titel. Dazu gehören der jeweilige Ordner des Titels und alle übergeordneten Ordner bis hinauf zum Bibliotheksordner. Für die übrigen Ordner verwendet BeatNeat die letzte vollständige Prüfung. Die Vorschau zeigt, wie lange sie zurückliegt („Wiedergabelisten zuletzt vor 2 Stunden geprüft“). Eine Wiedergabeliste, die BeatNeat seitdem selbst geändert hat, wird erneut gelesen, wo immer sie liegt.
 
 - Liegt die letzte Prüfung mehr als 24 Stunden zurück oder gab es noch keine, prüft BeatNeat vor dem Anwenden alle Ordner.
 - Gibt es bereits eine frühere Prüfung, bietet die Fortschrittszeile unter „Prüfen“ währenddessen **Skip (Überspringen)** an („Wiedergabelisten mit Stand von 14:05 Uhr verwenden“). Unter „Aktivität“ vermerkt der Eintrag zum Anwenden, dass Sie die Prüfung übersprungen haben.

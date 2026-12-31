@@ -79,6 +79,7 @@ from beatneat.application.upgrade_reservation import desktop_update_pending
 from beatneat.automation.server_restart import EARLY_EXIT_SECONDS
 from beatneat.config import AppPaths, UserSettings
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
+from beatneat.db.interrupted_upgrade import InterruptedUpgradeError
 from beatneat.db.settings_repository import (
     CommittedScreenChoices,
     UserSettingsRepository,
@@ -103,8 +104,13 @@ from beatneat.ui.appearance import install_window_appearance, keyed_window_style
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND, DesktopWriter, read_only_notice
 from beatneat.ui.desktop_writer import unclosed_changes_message as unclosed_changes_message
 from beatneat.ui.fonts import register_bundled_fonts
-from beatneat.ui.gui_thread_priority import freeze_start_up_objects, track_gui_activity
+from beatneat.ui.gui_thread_priority import (
+    collections_in_the_event_loop,
+    freeze_start_up_objects,
+    track_gui_activity,
+)
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.notices import show_notice
 from beatneat.ui.startup_launch import (
     configure_windows_app_identity as configure_windows_app_identity,
 )
@@ -379,6 +385,16 @@ def start_navidrome_scans(session_factory: Any, *, safe_mode: bool) -> Any | Non
     return navidrome
 
 
+def follow_restored_songs(window: Any, *, safe_mode: bool) -> Any | None:
+    """0.9.10: restored songs that still wait for their stars and plays in Plex
+    (``automation/restored_songs_plex``), while this desktop writes."""
+
+    factory = getattr(window, "_create_ui_automation_service", None)
+    if safe_mode or not callable(factory):
+        return None
+    return factory()._restored_songs().start()
+
+
 def create_desktop_writer(engine: Any, *, recover: Callable[[], int]) -> DesktopWriter:
     """The desktop's writer lease (0.7.80); its heartbeat never takes the lease, only renews it."""
 
@@ -460,10 +476,9 @@ def show_migration_refused(refused: MigrationRefusedError) -> int:
         head=refused.head,
     )
     _print_refusal(str(refused))
-    from PySide6.QtWidgets import QMessageBox
 
     application = QApplication.instance() or QApplication(sys.argv)
-    QMessageBox.critical(None, MIGRATION_REFUSED_TITLE, str(refused))
+    show_notice("critical", None, MIGRATION_REFUSED_TITLE, str(refused))
     del application
     return 1
 
@@ -961,7 +976,8 @@ def _show_newer_library() -> None:
     guide = (
         "https://github.com/DanTheRealMan/beatneat/blob/master/docs/beatneat-upgrade.md#going-back"
     )
-    dialog = QMessageBox(
+    dialog = show_notice(
+        "box",
         QMessageBox.Icon.Warning,
         APP_NAME,
         words.DIALOG_NEWER_LIBRARY(),
@@ -970,13 +986,12 @@ def _show_newer_library() -> None:
     back = dialog.addButton(words.DIALOG_GOING_BACK(), QMessageBox.ButtonRole.ActionRole)
     dialog.exec()
     if dialog.clickedButton() is back and not QDesktopServices.openUrl(QUrl(guide)):
-        QMessageBox.information(None, words.DIALOG_GOING_BACK(), guide)
+        show_notice("information", None, words.DIALOG_GOING_BACK(), guide)
 
 
 def _show_startup_error(step: StartupStep, explanation: str) -> None:
-    from PySide6.QtWidgets import QMessageBox
 
-    QMessageBox.critical(None, APP_NAME, f"Startup stopped.\n{step.value}\n{explanation}")
+    show_notice("critical", None, APP_NAME, f"Startup stopped.\n{step.value}\n{explanation}")
 
 
 def _startup_log_path(paths: AppPaths, crash_store: CrashReportStore) -> Path | None:
@@ -1029,18 +1044,19 @@ def launch_app(*, paths: AppPaths | None = None, safe_mode: bool = False) -> int
             partial(_startup_installation_is_current, check_current_installation),
             partial(_startup_installation_is_current, check_published_installation),
         )
-        if early is None:
+        with collections_in_the_event_loop(app):
+            if early is None:
+                return _start_desktop(
+                    app, application_icon, paths, safe_mode=safe_mode, admission=admission
+                )
             return _start_desktop(
-                app, application_icon, paths, safe_mode=safe_mode, admission=admission
+                app,
+                application_icon,
+                paths,
+                safe_mode=safe_mode,
+                admission=admission,
+                presenter=early.presenter,
             )
-        return _start_desktop(
-            app,
-            application_icon,
-            paths,
-            safe_mode=safe_mode,
-            admission=admission,
-            presenter=early.presenter,
-        )
     finally:
         restore_timer()
         walk_recovery_folders_in_child_process(False)
@@ -1160,7 +1176,11 @@ def _handle_startup_failure(
             "Close that process and retry. Read-only mode also needs an up-to-date database."
         )
     else:
-        explanation = "Check the log for details and retry when the problem has been resolved."
+        explanation = (
+            str(error)
+            if isinstance(error, InterruptedUpgradeError)
+            else "Check the log for details and retry when the problem has been resolved."
+        )
         with suppress(OSError):
             crash_store.record_exception(
                 type(error), error.__traceback__, thread_name="desktop startup", safe_mode=safe_mode
@@ -1263,6 +1283,7 @@ def _run_desktop(
     overnight: Any | None = None
     playlist_tags: Any | None = None
     navidrome: Any | None = None
+    restored_songs: Any | None = None
     review_check: ReviewIndexMaintenance | None = None
     stop_tracking: Callable[[], None] = _nothing
     try:
@@ -1352,6 +1373,7 @@ def _run_desktop(
         # 0.9.7: the background read of BPM, key and mood tags no scan has read yet.
         playlist_tags = start_playlist_tag_catch_up(window, writer, safe_mode=safe_mode)
         navidrome = start_navidrome_scans(session_factory, safe_mode=safe_mode)
+        restored_songs = follow_restored_songs(window, safe_mode=safe_mode)
         if isinstance(window, QObject):
             review_check = _start_review_index_check(
                 window, paths, writer, session_factory, startup_health_notice, show_startup_notice
@@ -1382,6 +1404,8 @@ def _run_desktop(
             playlist_tags.stop()
         if navidrome is not None:
             navidrome.stop()
+        if restored_songs is not None:
+            restored_songs.stop()
         # The close retry is queued by MainWindow and only awaited after the event loop.
         try:
             layout_retry = getattr(window, "_layout_close_retry", None)

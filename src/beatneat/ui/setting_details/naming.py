@@ -341,7 +341,7 @@ DETAILS: dict[str, SettingDetails] = {
             "restricted. The renderer shortens a standardized path to fit beside its library "
             "root; write readiness refuses a file before a batch starts (`not_writable_path`, "
             "cause `path_too_long`) when a path its write would create is too long: the new name "
-            "and folders, the staged copy, the backup folder and backup, and the rollback and "
+            "and folders, the staged copy, the recovery folder and backup, and the rollback and "
             "Undo copies. Review Apply, Full Auto, the artist-name unification, the "
             "release-identity, credits and comment-frame repairs and the carry of reviewed values "
             "onto a kept duplicate copy read it in every interface, and the executors check again "

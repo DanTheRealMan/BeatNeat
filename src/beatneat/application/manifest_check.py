@@ -14,6 +14,11 @@ compares it with the previous one, entry by entry:
 * a file whose size or SHA-256 **changed**: recorded (an app write, conversion or repair) or a
   ``changed`` finding.
 
+A record explains a file only while it is as the app left it (0.9.10, the rules of the backup
+comparison: ``backup_comparison.unaccounted``). A song written once and cut short later is
+``changed``; so is one that was moved and damaged there, and a duplicate whose kept copy is
+damaged is ``missing``.
+
 Audio files only become ``missing`` or ``changed`` findings; any file (``library_manifest_scope``)
 becomes a ``zero_length`` one. The first check has no previous manifest: it records the baseline
 and reports the files that are empty now. Each check keeps its manifest and a report
@@ -34,8 +39,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from beatneat.application import library_manifest
+from beatneat.application.backup_comparison import Copy, ListedFile, PresentNow, unaccounted
 from beatneat.application.backup_comparison import wanted as audio_file
-from beatneat.application.library_history import LibraryHistory, path_key
+from beatneat.application.library_history import LibraryHistory, Trail, path_key
 from beatneat.application.library_manifest import ManifestEntry
 
 REPORT_KIND: Final = "mp3-cleaner-manifest-check"
@@ -96,17 +102,43 @@ def diff(
     previous: Sequence[ManifestEntry] | None,
     current: Sequence[ManifestEntry],
     history: LibraryHistory,
+    checked_at: str = "",
 ) -> tuple[list[dict[str, Any]], Counter[str]]:
-    """The findings and the counted outcomes of one check (see the module)."""
+    """The findings and the counted outcomes of one check (see the module). ``checked_at``: when
+    ``previous`` was read. The song that had a path then is followed, not the path."""
 
     counts: Counter[str] = Counter()
     findings: list[dict[str, Any]] = []
     now = {_key(entry): entry for entry in current}
     before = {} if previous is None else {_key(entry): entry for entry in previous}
-    present_keys = {path_key(_path(entry)) for entry in current}
+    present_now = {path_key(_path(entry)): entry for entry in current}
+    # Paths that belong to another song now: the one that was there is followed below.
+    replaced: set[str] = set()
 
     def present(key: str) -> bool:
-        return key in present_keys
+        return key in present_now
+
+    def whole(trail: Trail, copy_size: int | None, digest_then: str | None = None) -> bool:
+        """The present file at the end of ``trail`` is as the app left it, and the app's writes
+        began with the file of the previous check (``digest_then``)."""
+
+        entry = present_now[trail.last]
+        if entry.size == 0:
+            return copy_size == 0
+        file = ListedFile(entry.relative, entry.size, entry.mtime_ns)
+        known = entry.sha256
+        digest: Callable[[], str | None] | None = None if known is None else (lambda: known)
+        copy = Copy(copy_size)
+        if trail.unsure or unaccounted(trail, file, copy, history, digest) is not None:
+            return False
+        if known is None or digest_then is None or known == digest_then:
+            return True
+        hashes = [
+            value
+            for step in history.steps(trail)
+            for value in (step.before_sha256, step.after_sha256)
+        ]
+        return not all(hashes) or digest_then in hashes  # older writes have no hashes
 
     for key, entry in now.items():
         earlier = before.get(key)
@@ -140,7 +172,12 @@ def diff(
         if not changed:
             counts["unchanged"] += 1
             continue
-        if history.written_any([path_key(path)]):
+        trail = history.trail_at(path_key(path), present, checked_at)
+        if trail.record is not None and not (trail.here and trail.last == path_key(path)):
+            replaced.add(key)
+            continue
+        written = history.written_any([path_key(path)])
+        if written and whole(trail, earlier.size, earlier.sha256):
             counts["written_by_app"] += 1
             continue
         if not audio_file(entry.relative):
@@ -154,19 +191,47 @@ def diff(
                 "size": entry.size,
                 "previous_size": earlier.size,
                 "since_previous": True,
-                "note": "Changed since the previous check, and no write is recorded",
+                "note": (
+                    "Changed again after BeatNeat's last recorded write"
+                    if written
+                    else "Changed since the previous check, and no write is recorded"
+                ),
             }
         )
     for key, earlier in before.items():
-        if key in now:
+        if key in now and key not in replaced:
             continue
         path = _path(earlier)
-        chain = history.chain(path_key(path), present)
-        if len(chain) > 1 and present(chain[-1]):
-            counts["moved_by_app"] += 1
+        trail = history.trail_at(path_key(path), present, checked_at)
+        if trail.here:
+            moved = present_now[trail.last]
+            if (
+                not audio_file(earlier.relative)
+                or (moved.size == earlier.size and moved.sha256 == earlier.sha256)
+                or whole(trail, earlier.size, earlier.sha256)
+            ):
+                counts["moved_by_app"] += 1
+                continue
+            if moved.size == 0:
+                continue  # listed above as an empty file, at the path it has now
+            counts["changed"] += 1
+            findings.append(
+                {
+                    "kind": "changed",
+                    "path": _path(moved),
+                    "size": moved.size,
+                    "previous_size": earlier.size,
+                    "since_previous": True,
+                    "note": "BeatNeat moved this file, and it changed after that",
+                }
+            )
             continue
-        removal = history.removal_of(chain)
-        if removal is not None:
+        removal = trail.removal
+        kept = None
+        if removal is not None and removal.reason == "duplicate" and removal.kept_path:
+            _removal, kept = history.kept_copies(removal, present)[-1]
+        lost = kept is not None and not (kept.here and whole(kept, None))
+        if removal is not None and not lost:
             counts[f"removed_by_app_{removal.reason}"] += 1
             continue
         if not audio_file(earlier.relative):
@@ -180,7 +245,13 @@ def diff(
                 "size": None,
                 "previous_size": earlier.size,
                 "since_previous": True,
-                "note": "Gone since the previous check, and no move or removal is recorded",
+                "note": (
+                    "Removed as a duplicate, but the copy it kept is gone or damaged"
+                    if lost
+                    else "Gone since the previous check, and another song has its name now"
+                    if trail.taken
+                    else "Gone since the previous check, and no move or removal is recorded"
+                ),
             }
         )
     findings.sort(key=lambda item: (FINDING_KINDS.index(item["kind"]), item["path"].casefold()))
@@ -264,11 +335,13 @@ def run_check(
         }
     _header, current, _summary = library_manifest.read_manifest(Path(str(summary["path"])))
     previous: list[ManifestEntry] | None = None
+    checked_at = ""
     if previous_path is not None:
-        _old_header, previous, _old_summary = library_manifest.read_manifest(previous_path)
+        old_header, previous, _old_summary = library_manifest.read_manifest(previous_path)
+        checked_at = str(old_header.get("created_at") or "")
     if progress is not None:
         progress(len(current), len(current), "Comparing with the previous check")
-    findings, counts = diff(previous, current, history_loader())
+    findings, counts = diff(previous, current, history_loader(), checked_at)
     report = {
         **base,
         "status": "completed",
@@ -288,6 +361,45 @@ def run_check(
     report["report"] = str(target)
     _prune(folder)
     return report
+
+
+def still_true(
+    finding: Mapping[str, Any], history: LibraryHistory, *, copy_size: int | None = None
+) -> dict[str, Any] | None:
+    """A finding of an earlier check as the file is now (None: it is settled). ``copy_size``:
+    the size of its backup copy, when there is one."""
+
+    path = Path(str(finding["path"]))
+    key = path_key(str(path))
+    found = {**finding, "size": None}
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        if finding.get("kind") == "missing":
+            return found
+        # It was there at the check. A move or removal by the app since then explains it.
+        trail = history.trail_at(key, PresentNow(history, [str(path)]))
+        explained = trail.here or trail.removal is not None
+        return None if explained else {**found, "kind": "missing"}
+    except OSError:
+        return dict(finding)
+    size = info.st_size
+    found["size"] = size
+    if size == 0:
+        return {**found, "kind": "zero_length"}
+    before, reported = finding.get("previous_size"), finding.get("size")
+    if finding.get("kind") == "changed" and size == reported:
+        return found  # still as the check found it
+    if size in (before, copy_size):
+        return None  # the song is back
+    if history.written_any([key]):
+        file = ListedFile(path.name, size, info.st_mtime_ns)
+        trail = Trail((key,), here=True, record=history.record_of(key))
+        if unaccounted(trail, file, Copy(before or copy_size), history, None) is None:
+            return None
+    if not before and copy_size is None:
+        return None  # it has bytes now, and nothing is known to compare them with
+    return {**found, "kind": "changed"}
 
 
 def findings_by_path(report: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -315,4 +427,5 @@ __all__ = [
     "latest_report",
     "reports",
     "run_check",
+    "still_true",
 ]

@@ -16,6 +16,7 @@ from tests.ui.plex_http_library import plex_library
 from beatneat.application.playlist_recipe_query import order_stays, random_playlist_order
 from beatneat.application.plex_playlist_selection import select_playlist_tracks
 from beatneat.automation.service import AutomationService
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
 
@@ -70,7 +71,10 @@ def test_only_the_songs_that_stay_count_for_a_new_order() -> None:
 def library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[AutomationService, Path]]:
-    service, _plex = plex_library(tmp_path, monkeypatch, songs=60)
+    # A POSIX inventory keeps the case of its root, including a runner's temporary folder.
+    base = tmp_path / "MixedCase"
+    base.mkdir()
+    service, _plex = plex_library(base, monkeypatch, songs=60)
     with closing(service):
         yield service, service._configured_plex()[2].windows_root
 
@@ -96,7 +100,7 @@ def test_a_rule_playlist_keeps_its_order_through_changes_of_the_library(library:
         row = session.query(song).filter(song.title == "Song 7").one()
         # Renamed, moved, tagged anew and read again: still the same song.
         moved = Path(root) / "Elsewhere" / "Renamed.mp3"
-        row.path, row.normalized_path = str(moved), str(moved).casefold()
+        row.path, row.normalized_path = str(moved), normalize_path(moved)
         row.filename, row.artist, row.size_bytes = moved.name, "Quiet Harbor", 4_100_000
         session.execute(delete(song).where(song.title.in_(("Song 20", "Song 33"))))
         session.execute(update(song).where(song.title == "Song 41").values(genre="Folk"))
@@ -105,7 +109,7 @@ def test_a_rule_playlist_keeps_its_order_through_changes_of_the_library(library:
             [
                 {
                     "path": str(Path(root) / f"New {number}.mp3"),
-                    "normalized_path": str(Path(root) / f"New {number}.mp3").casefold(),
+                    "normalized_path": normalize_path(Path(root) / f"New {number}.mp3"),
                     "filename": f"New {number}.mp3",
                     "size_bytes": 1,
                     "modified_time_ns": 1,

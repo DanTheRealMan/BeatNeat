@@ -273,7 +273,10 @@ def test_a_refused_clean_says_why_and_offers_a_new_check(
         {"status": "completed", "result": {"status": "refused", "message": why}},
     )
     qtbot.waitUntil(lambda: _message(page) == why)
+    # The page checks once by itself when the job ends. The reason stays until the person's check.
+    idle(qtbot, page)
     before = len(service.called(CHECK))
+    assert before == 2 and _message(page) == why
     _ways(page)["Check again"].click()
     idle(qtbot, page, lambda: len(service.called(CHECK)) == before + 1)
     qtbot.wait(60)

@@ -86,7 +86,7 @@ def test_loudness_displays_the_exact_preview_before_a_write(
 def test_audio_progress_uses_home_counts_without_changing_the_english_line() -> None:
     from beatneat.ui.loudness_dialog import run_line
 
-    assert run_line(12, 100, unit="files") == "12 of 100 files done · 12% · Estimating…"
+    assert run_line(12, 100, unit="files") == "12 of 100 files done · 12% · Working out the time"
     with using_catalog(load_catalog("de")):
         assert "Dateien" in run_line(12, 100, unit="files")
         assert "tracks" not in run_line(25, 180, unit="tracks", eta_seconds=82)
@@ -96,62 +96,12 @@ def test_audio_progress_uses_home_counts_without_changing_the_english_line() -> 
         assert run_line(12, None, unit="tracks", running=False) == ""
 
 
-def test_leveling_localizes_the_worker_preview_but_sends_the_same_request(
-    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from types import SimpleNamespace
-
-    from PySide6.QtCore import Qt
-    from tests.ui.test_audio_leveling_page import _Service, expected_request
-
-    from beatneat.ui import audio_leveling_page as leveling
-
-    service = _Service(tmp_path / "One.mp3")
-    confirmations = []
-    layouts = {}
-
-    def remember(_table: Any, _factory: Any, key: str, **options: Any) -> None:
-        layouts[key] = options.get("column_ids")
-
-    monkeypatch.setattr(leveling, "remember_table_layout", remember)
-    with using_catalog(load_catalog("de")):
-        page = leveling.AudioLevelingPage(
-            lambda: service, confirm=lambda _page, spec: confirmations.append(spec) or False
-        )
-        qtbot.addWidget(page)
-        try:
-            page.open_selection(
-                (service.source,), SimpleNamespace(default_library_location=""), audit_on_open=True
-            )
-            page.show()
-            qtbot.waitUntil(lambda: page.next_button.isEnabled() and page._potential == 2)
-            assert page.method.currentText() == "Nur Tags"
-            assert page.method.currentData() == "tags"
-            assert layouts["audio-leveling-receipts"] == ("Track", "Result", "Details")
-            assert service.calls == [
-                ("library.leveling.plan", {"request": expected_request(service.source)})
-            ]
-            page.next_button.click()
-            qtbot.waitUntil(lambda: page._run.get("status") == "completed")
-            page.next_button.click()
-            qtbot.waitUntil(page.write_button.isEnabled)
-            model = page.preview_table.model()
-            assert model.headerData(0, Qt.Orientation.Horizontal) == "Titel"
-            assert model.index(0, 1).data() == "+2,10 dB"
-            assert model.index(0, 5).data() == "Bereit"
-            page.write_button.click()
-            assert confirmations[0].rows[0].after == "+2,10 dB"
-            assert confirmations[0].rows[0].track == service.source.name
-            assert not any(call[0].endswith(".execute") for call in service.calls)
-        finally:
-            page.shutdown()
-
-
 @pytest.mark.parametrize("replace", [False, True])
 def test_conversions_use_the_reviewed_location_even_when_the_labels_collide(
     qtbot: QtBot, replace: bool
 ) -> None:
-    from beatneat.ui.format_conversion_page import FormatConversionPage, _preview_row
+    from beatneat.ui.format_conversion_files import plan_row, why
+    from beatneat.ui.format_conversion_page import FormatConversionPage
 
     confirmations = []
     with using_catalog(load_catalog("fr")):
@@ -173,7 +123,8 @@ def test_conversions_use_the_reviewed_location_even_when_the_labels_collide(
                 "sidecars": ["Info.txt"],
                 "notice": "Keep {album}",
             }
-            page._preview = {
+            page._rows, page._plan_key = (plan_row(item, ("Cover.jpg",)),), page._key()
+            page._plan_result = {
                 "confirmation_id": "a" * 64,
                 "location": "replace" if replace else "beside",
                 "items": [item],
@@ -186,74 +137,8 @@ def test_conversions_use_the_reviewed_location_even_when_the_labels_collide(
             assert spec.rows[0].after == target
             if not replace:
                 assert source in spec.rows[0].tooltip
-            note = _preview_row(item, ("Cover.jpg",))[-1]
-            assert "Keep {album}" in note and "Info.txt" in note and "Cover.jpg" in note
-            assert "Copies " not in note and "Leaves these files" not in note
-        finally:
-            page.shutdown()
-
-
-def test_measurements_display_local_numbers_but_keep_tag_values_and_row_paths(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from beatneat.ui import tempo_key_page as tempo
-
-    monkeypatch.setattr(tempo, "addon_available", lambda _: True)
-    with using_catalog(load_catalog("es")):
-        page = tempo.TempoKeyPage(lambda: None)
-        qtbot.addWidget(page)
-        try:
-            assert page.heading.text() == "BPM y tonalidad"
-            item = {
-                "path": "BPM {n}.mp3",
-                "status": "measured",
-                "bpm": 128.5,
-                "bpm_agreements": 2,
-                "windows_read": 3,
-                "retained_initial_key": "Fm",
-                "tag_comparison": {
-                    "measurement_revision": "key",
-                    "proposed": {"bpm": "128.5"},
-                },
-            }
-            page._show_results({"total": 1, "items": [item], "suggestion_count": 1})
-            assert page.results.item(0, 1).text() == "128,5 (2 de 3)"
-            assert "sin confirmar" in page.results.item(0, 2).text()
-            assert "anterior" in page.results.item(0, 2).toolTip()
-            page.results.selectRow(0)
-            assert page._results["items"][0] == item
-            (row,) = tempo._change_rows(
-                {"path": item["path"], "current": {}, "proposed": {"bpm": "128.5"}}
-            )
-            assert row.after == "128.5" and row.track == item["path"]
-        finally:
-            page.shutdown()
-
-
-def test_mood_help_keeps_external_evaluation_text_and_missing_addon_guards(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from beatneat.ui import tempo_key_page as tempo
-
-    monkeypatch.setattr(tempo, "mood_addon_available", lambda: False)
-    with using_catalog(load_catalog("de")):
-        page = tempo.TempoKeyPage(lambda: None, mood=True)
-        qtbot.addWidget(page)
-        try:
-            assert not page.count_button.isEnabled()
-            assert "Mood analysis" not in page.status.text()
-            text = tempo._evaluation_text(
-                {
-                    "summary": "Custom {n} evidence",
-                    "accuracy": 0.825,
-                    "correct": 33,
-                    "accepted": 40,
-                    "coverage": 0.4,
-                    "held_out": 100,
-                }
-            )
-            assert text.startswith("Custom {n} evidence\n")
-            assert "82,5" in text and "40,0" in text and "DEAM" in text
+            facts = [value for _name, value in why(page._rows[0]).facts]
+            assert {"Keep {album}", "Info.txt", "Cover.jpg"} <= set(facts)
         finally:
             page.shutdown()
 
@@ -305,9 +190,9 @@ def test_trim_filter_count_refresh_and_exact_confirmation_use_original_song(
             page._show_counts({"reasons": {"silence": 4}, "confidences": {"check": 1}})
             assert page.reason.itemText(index) == "Silencio (4)"
             assert page.reason.itemData(index) == "silence"
-            page._rows.replace([song])
-            assert page._rows.text_for_paint(0, 4) == "Compruébalo"
+            assert page.chips.buttons["check"].text().startswith("Compruébalo")
             preview = trimmer.preview([song["request"]])
+            page._marks.add(song)
             page._ask({**preview, "songs": [song]})
             (spec,) = confirmations
             assert "1 canción" in spec.title and "12,5" in spec.summary

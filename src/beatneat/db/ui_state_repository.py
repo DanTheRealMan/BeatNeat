@@ -24,6 +24,9 @@ size. An incompatible column set resets the column preferences and keeps a valid
 Since 0.8.67 a new library remembers that the first start's guide is still to come
 (``ui-first-start-v1``: waiting, then finished); an older library has no such row.
 
+Since 0.9.10 the Mood tool remembers which of its two views the person uses
+(``ui-mood-view-v1``: the list or the map, and whether the map is shown as its table).
+
 All are per-user interface state, not settings: settings profiles do not carry them and no
 operation reads them.
 """
@@ -395,11 +398,13 @@ class FirstStartRepository:
 
 @dataclass(frozen=True, slots=True)
 class AssistantPrivacyConsent:
-    """The provider and privacy level whose privacy choice the user confirmed, and when."""
+    """The provider and privacy level whose privacy choice the user confirmed, when, and for which
+    address (0.9.10; empty in one kept before)."""
 
     provider: str
     privacy: str
     confirmed_at: str = ""
+    address: str = ""
 
     def __post_init__(self) -> None:
         if not _is_short_identifier(self.provider) or not _is_short_identifier(self.privacy):
@@ -426,6 +431,7 @@ class AssistantPrivacyRepository:
                 provider=document["provider"],
                 privacy=document["privacy"],
                 confirmed_at=str(document.get("confirmed_at", "")),
+                address=str(document.get("address", "")),
             )
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
@@ -445,6 +451,7 @@ class AssistantPrivacyRepository:
                 "provider": consent.provider,
                 "privacy": consent.privacy,
                 "confirmed_at": consent.confirmed_at or now.isoformat(),
+                "address": consent.address,
             },
             separators=(",", ":"),
             sort_keys=True,
@@ -748,6 +755,8 @@ class DuplicatesViewState:
     horizontal: tuple[int, ...] = ()
     vertical: tuple[int, ...] = ()
     hidden_columns: frozenset[int] | None = None
+    # 0.9.10: every step of the comparison shows under "Why this copy is kept".
+    steps_open: bool = False
 
 
 def decode_duplicates_view(document: object, *, column_count: int) -> DuplicatesViewState:
@@ -764,6 +773,7 @@ def decode_duplicates_view(document: object, *, column_count: int) -> Duplicates
             if isinstance(hidden, list)
             else None
         ),
+        steps_open=document.get("steps_open") is True,
     )
 
 
@@ -784,6 +794,7 @@ def encode_duplicates_view(state: DuplicatesViewState) -> dict[str, object]:
         "hidden_columns": sorted(state.hidden_columns)
         if state.hidden_columns is not None
         else None,
+        "steps_open": state.steps_open,
     }
 
 
@@ -1330,6 +1341,57 @@ class HomeInterfaceStateRepository:
                 "dismissed_runs": list(kept_dismissed_runs(state.dismissed_runs)),
             },
             separators=(",", ":"),
+        )
+        model.updated_at = datetime.now(UTC)
+
+
+MOOD_VIEW_KEY = "ui-mood-view-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class MoodViewState:
+    """How the person last looked at the Mood tool (0.9.10): the list or the map, and the map as a
+    picture or as its table."""
+
+    view: Literal["list", "map"] = "list"
+    as_table: bool = False
+
+
+class MoodViewRepository:
+    """Read and write the remembered view of the Mood tool (one small document)."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def _row(self) -> AppSettingModel | None:
+        return self._session.scalar(
+            select(AppSettingModel).where(AppSettingModel.key == MOOD_VIEW_KEY)
+        )
+
+    def load(self) -> MoodViewState:
+        """The remembered view; a missing or malformed document reads as the list."""
+
+        model = self._row()
+        try:
+            document = json.loads(model.value) if model is not None else None
+        except (TypeError, json.JSONDecodeError):
+            document = None
+        if not isinstance(document, dict):
+            return MoodViewState()
+        return MoodViewState(
+            view="map" if document.get("view") == "map" else "list",
+            as_table=document.get("as_table") is True,
+        )
+
+    def save(self, state: MoodViewState) -> None:
+        """Upsert the view (the caller commits)."""
+
+        model = self._row()
+        if model is None:
+            model = AppSettingModel(key=MOOD_VIEW_KEY)
+            self._session.add(model)
+        model.value = json.dumps(
+            {"view": state.view, "as_table": state.as_table}, separators=(",", ":")
         )
         model.updated_at = datetime.now(UTC)
 

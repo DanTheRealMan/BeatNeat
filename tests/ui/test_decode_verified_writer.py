@@ -44,7 +44,14 @@ class _DecodeDesktop:
     writes: list[str]
     findings: list[int]
 
+    def clear_selection(self) -> None:
+        # The initial Library refresh selects the first track during fixture setup.
+        # Clear it at the point of opening so we include the previously checked song.
+        self.window.library_page.inventory_table.clearSelection()
+        assert self.window.tools_wiring._selected_audio_scope() == ((), 0)
+
     def open_tool(self, qtbot: Any) -> DecodeVerifyPage:
+        self.clear_selection()
         self.window.tools_wiring.open_tool_window("decode_verify")
         dialog = self.window.shell._decode_page
         assert dialog is not None, self.window.status_label.text()
@@ -211,6 +218,7 @@ def test_tools_checks_with_the_held_writer_and_controls_the_same_durable_run(
 ) -> None:
     dialog = held_decode.open_tool(qtbot)
     original = [path.read_bytes() for path in held_decode.files]
+    assert dialog.mode.value() == "missing"
     assert held_decode.findings == [1]
     assert dialog.table.rowCount() == 1
     assert dialog.table.item(0, 0).text() == held_decode.files[1].name
@@ -251,6 +259,7 @@ def test_home_refuses_unverified_writer_and_continue_never_falls_back(
     qtbot: Any, held_decode: _DecodeDesktop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = held_decode.window
+    held_decode.clear_selection()
     with monkeypatch.context() as unavailable:
         unavailable.setattr(window.writer_lease_controller, "tool_server_holder", lambda: None)
         window.tools_wiring.open_tool_window("decode_verify")
@@ -260,6 +269,7 @@ def test_home_refuses_unverified_writer_and_continue_never_falls_back(
         window.shell.open_decode_verify()
         dialog = window.shell._decode_page
         assert dialog is not None
+        assert dialog.mode.value() == "missing"
         qtbot.waitUntil(lambda: not dialog._reader.busy, timeout=8000)
         assert "Check the server" in dialog.coverage.text()
         assert "Take over writing" not in dialog.coverage.text()

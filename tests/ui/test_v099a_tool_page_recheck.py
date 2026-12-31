@@ -404,7 +404,7 @@ class _Options(_CardTool):
     )
     actions = (
         ToolAction("merge", "Merge", "Writes.", writes=True, on_checked=True),
-        ToolAction("journal", "Show the journal", "Reads.", reads_only=True),
+        ToolAction("journal", "Show earlier changes", "Reads.", reads_only=True),
     )
 
 
@@ -830,16 +830,16 @@ def test_the_keyboard_goes_to_cancel_and_back_to_apply(qtbot: Any, ending: str) 
     assert _focus() is page.apply_button and len(_ticks(page)) == 4
 
 
-def test_a_mouse_click_on_apply_does_not_pull_the_focus_out_of_the_list(qtbot: Any) -> None:
+def test_after_a_no_a_mouse_click_on_apply_leaves_the_focus_there_too(qtbot: Any) -> None:
     service = _Service()
     page, _specs = open_page(qtbot, service, _Again(), confirm=lambda _spec: False)
     audit(qtbot, page, 5)
     page.activateWindow()
     qtbot.waitUntil(page.isActiveWindow)
     page.table.setFocus()
-    page.apply_button.click()
+    qtbot.mouseClick(page.apply_button, Qt.MouseButton.LeftButton)
     idle(qtbot, page)
-    assert _focus() is page.table
+    assert _focus() is page.apply_button and len(_ticks(page)) == 4
 
 
 # The list of tools -----------------------------------------------------------------------------

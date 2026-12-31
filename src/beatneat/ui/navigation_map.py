@@ -90,7 +90,7 @@ NAV_ENTRIES: Final[tuple[NavEntry, ...]] = (
         "Library",
         "Library",
         "library",
-        "Open scan scope, inventory, and pipeline actions.",
+        ("Open Library: your folders, your tracks and what BeatNeat can do with them."),
         "libraryNavItem",
     ),
     NavEntry(
@@ -114,7 +114,7 @@ NAV_ENTRIES: Final[tuple[NavEntry, ...]] = (
         "Tools",
         "Tools",
         "tools",
-        "Maintenance tools for your files and Plex: audit, review, preview, apply, undo.",
+        ("Maintenance tools for your files and Plex: check, review, apply, undo."),
         "toolsNavItem",
     ),
     NavEntry(

@@ -8,7 +8,7 @@ before 0.8.36 keep NULL there and show their first genre only. This read fills t
 * **What it reads:** each selected file's genre tag only (ID3 TCON, Vorbis GENRE, MP4 ``©gen``,
   WMA ``WM/Genre``, APEv2 Genre), with Mutagen, never the audio and never a write. The values are
   split as every reader splits them (``domain/genre_values.split_genre_values``).
-* **Which rows:** current rows (``status`` ok) whose ``genres`` is NULL, oldest first, or the
+* **Which rows:** the library's rows (``status`` ok) whose ``genres`` is NULL, oldest first, or the
   given paths; ``limit`` bounds a pilot.
 * **Where it stores:** ``genres`` only, and only while the row still has the size and
   modification time the read saw (a file that changed meanwhile is left for the next scan).
@@ -33,6 +33,7 @@ from typing import Any, Final, cast
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.db.inventory_scope import library_sql
 from beatneat.domain.genre_values import genres_document, split_genre_values
 
 BATCH: Final = 500
@@ -85,11 +86,13 @@ def read_file_genres(path: Path) -> tuple[str, ...]:
 
 
 def missing_count(session: Session) -> int:
-    """How many current rows have no genres read yet."""
+    """How many of the library's rows have no genres read yet."""
 
+    library, values = library_sql(session)
     return int(
         session.execute(
-            text("SELECT count(*) FROM inventory_records WHERE status = 'ok' AND genres IS NULL")
+            text(f"SELECT count(*) FROM ({_SELECT} AND {library})"),  # nosec B608 # bound values
+            values,
         ).scalar_one()
     )
 
@@ -112,8 +115,10 @@ def read_genres(
     with session_factory() as session:
         rows: list[Any]
         if paths is None:
-            statement = _SELECT + " ORDER BY id" + ("" if limit is None else f" LIMIT {int(limit)}")
-            rows = list(session.execute(text(statement)))
+            library, values = library_sql(session)
+            most = "" if limit is None else f" LIMIT {int(limit)}"
+            statement = f"{_SELECT} AND {library} ORDER BY id{most}"
+            rows = list(session.execute(text(statement), values))
         else:
             keys = sorted({os.path.normcase(os.path.abspath(path)) for path in paths})
             rows = []
