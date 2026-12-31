@@ -189,7 +189,8 @@ def test_a_cover_left_in_a_mixed_folder_gets_one_warning_when_it_goes_later(tmp_
         statement, parameters = queries[0]
         assert isinstance(parameters, tuple)
         with engine.connect() as connection:
-            plan = connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)
+            # Read to the end: an open read would keep this connection's view of the library.
+            plan = connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters).all()
             assert any("ix_inventory_path_history_path" in row[3] for row in plan)
         done = library.rename(later)
         assert len(done["changes"]) == 2
