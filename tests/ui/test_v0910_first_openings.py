@@ -4,6 +4,7 @@ are loaded one in each turn of the event loop once the window shows, not all at 
 from __future__ import annotations
 
 import ast
+import importlib
 import inspect
 import json
 import subprocess
@@ -17,7 +18,7 @@ from typing import Any
 import pytest
 from tests.ui.test_v0833b_responsive_shell import _window
 
-from beatneat.ui import lazy_pages
+from beatneat.ui import lazy_pages, tool_preferences
 from beatneat.ui.look_alikes_controller import LookAlikesController
 from beatneat.ui.main_window import MainWindow
 
@@ -150,3 +151,32 @@ def test_the_modules_are_loaded_one_a_turn_once_the_window_shows(
     lazy.load_ahead()
     qtbot.waitUntil(lambda: not lazy._load_timer.isActive())  # type: ignore[union-attr]
     assert len(loaded) == 3
+
+
+# Which tool a page belongs to, asked in a process that has opened no tool yet.
+_PAGE_KEY = """
+import json, sys
+from beatneat.ui.tool_preferences import page_key
+before = set(sys.modules)
+page_key(object())
+print(json.dumps(sorted(set(sys.modules) - before)))
+"""
+
+
+def test_asking_which_tool_a_page_belongs_to_loads_no_other_tool() -> None:
+    """0.9.12: the first own page that opened loaded eleven other tools for its settings line."""
+
+    answer = subprocess.run(
+        [sys.executable, "-c", _PAGE_KEY], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert json.loads(answer.stdout.splitlines()[-1]) == []
+
+
+@pytest.mark.parametrize(("name", "key"), tool_preferences._PAGE_KEYS.items())
+def test_every_page_named_for_its_settings_is_a_page_of_the_program(name: str, key: str) -> None:
+    module, _, kind = name.rpartition(".")
+    page = getattr(importlib.import_module(module), kind)
+    assert f"{page.__module__}.{page.__qualname__}" == name
+    # A page of a kind derived from it belongs to the same tool.
+    for each in (page, type("Derived", (page,), {})):
+        assert tool_preferences.page_key(each.__new__(each)) == key

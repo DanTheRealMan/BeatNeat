@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, get_args
+from typing import Any, Final, get_args
 
 from beatneat.config import UserSettings
 from beatneat.providers.media_server_http import MediaServerKind
@@ -163,32 +163,28 @@ def adapter_fields(adapter: Any) -> tuple[str, ...]:
     return FIELDS.get(adapter.key, ())
 
 
-def page_key(page: Any) -> str:
-    from beatneat.ui.changed_files_page import ChangedFilesPage
-    from beatneat.ui.cover_facts_dialog import CoverFactsPage
-    from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
-    from beatneat.ui.genres_page import GenresPage
-    from beatneat.ui.integrity_check_page import IntegrityCheckPage
-    from beatneat.ui.look_alikes_page import LookAlikesPage
-    from beatneat.ui.musicbrainz_recheck_page import MusicBrainzRecheckPage
-    from beatneat.ui.playlists_page import PlaylistsPage
-    from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
-    from beatneat.ui.plex_sync_form import PlexSyncForm
-    from beatneat.ui.research_page import ResearchPage
+# The tools with a page of their own. Their classes are named here, not imported: loading eleven
+# modules for this one question took a third of the Sound workshop's first opening.
+_PAGE_KEYS: Final = {
+    "beatneat.ui.changed_files_page.ChangedFilesPage": "changed_files",
+    "beatneat.ui.cover_facts_dialog.CoverFactsPage": "cover_facts",
+    "beatneat.ui.decode_verify_dialog.DecodeVerifyPage": "decode_verify",
+    "beatneat.ui.genres_page.GenresPage": "genres",
+    "beatneat.ui.integrity_check_page.IntegrityCheckPage": "integrity",
+    "beatneat.ui.look_alikes_page.LookAlikesPage": "look_alikes",
+    "beatneat.ui.musicbrainz_recheck_page.MusicBrainzRecheckPage": "musicbrainz_recheck",
+    "beatneat.ui.research_page.ResearchPage": "research",
+    "beatneat.ui.plex_sync_form.PlexSyncForm": "plex_sync",
+    "beatneat.ui.plex_sidecars_page.PlexSidecarsPage": "plex_sidecars",
+    "beatneat.ui.playlists_page.PlaylistsPage": "playlists",
+}
 
-    for kind, key in (
-        (ChangedFilesPage, "changed_files"),
-        (CoverFactsPage, "cover_facts"),
-        (DecodeVerifyPage, "decode_verify"),
-        (GenresPage, "genres"),
-        (IntegrityCheckPage, "integrity"),
-        (LookAlikesPage, "look_alikes"),
-        (MusicBrainzRecheckPage, "musicbrainz_recheck"),
-        (ResearchPage, "research"),
-        (PlexSyncForm, "plex_sync"),
-        (PlexSidecarsPage, "plex_sidecars"),
-        (PlaylistsPage, "playlists"),
-    ):
-        if isinstance(page, kind):
+
+def page_key(page: Any) -> str:
+    """The tool that ``page`` belongs to. It loads no module."""
+
+    for kind in type(page).__mro__:
+        key = _PAGE_KEYS.get(f"{kind.__module__}.{kind.__qualname__}")
+        if key is not None:
             return key
     return str(getattr(page, "key", ""))
