@@ -39,6 +39,8 @@ from beatneat.platform_paths import AppPaths
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.closing import accepted
+from beatneat.ui.messages_pages import PROGRAM_DOWNLOAD_SIZE
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.window_text import breakable_at_separators
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
@@ -140,7 +142,7 @@ class ProgramDownloadDialog(QDialog):
             )
         )
         details.addWidget(
-            _label(f"{pin.size / 1_000_000:.1f} MB ({pin.size:,} bytes) · Licence {pin.license}")
+            _label(PROGRAM_DOWNLOAD_SIZE(size=storage_size(pin.size), licence=pin.license))
         )
         source = _label(breakable_at_separators(pin.url))
         source.setAccessibleName(f"Download from {pin.url}")

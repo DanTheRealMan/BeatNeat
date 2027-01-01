@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Full Auto and tranche operations](full-auto-and-tranche-operations.md) · Next: [History operations](history-operations.md)
 
-The 88 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 91 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -35,12 +35,15 @@ The 88 operations of this area, generated from the code like the rest of the [op
 | [`library.playlists.read`](#op-library-playlists-read) | read-only | yes | — | Read one playlist as it is now. |
 | [`library.playlists.arrange.preview`](#op-library-playlists-arrange-preview) | writes database | yes | — | Preview a new order for 1 to 100 playlists. |
 | [`library.playlists.arrange.execute`](#op-library-playlists-arrange-execute) | writes media and database | yes | `preview_id` | Make the previewed changes, one playlist after the other. |
-| [`library.playlists.arrange.undo`](#op-library-playlists-arrange-undo) | writes media and database | yes | `operation_id` | Put the old order of an arranged playlist back, or remove the copy it made. |
+| [`library.playlists.arrange.undo`](#op-library-playlists-arrange-undo) | writes media and database | yes | `operation_id` | Put the old order of an arranged playlist back, or take back the copy it made. |
 | [`library.playlists.arrange.resolve`](#op-library-playlists-arrange-resolve) | writes media and database | yes | `operation_id` | Decide about a change of a playlist that stopped before it was finished. |
 | [`library.playlists.arrange.changes`](#op-library-playlists-arrange-changes) | read-only |  | — | List the arranged playlists' changes: every unfinished one first, then the newest. |
-| [`library.playlists.export.targets`](#op-library-playlists-export-targets) | read-only |  | — | List where a playlist can go: `formats` of a file, and `targets` from Settings (`program`: `kodi` or `navidrome`, `device`, `folder`, and `blocked`: null, or what is missing). |
-| [`library.playlists.export.preview`](#op-library-playlists-export-preview) | writes database | yes | — | Preview a playlist as a file for another program. |
-| [`library.playlists.export.execute`](#op-library-playlists-export-execute) | writes media and database | yes | `preview_id` | Write the previewed file, read it back and compare every song. |
+| [`library.playlists.export.targets`](#op-library-playlists-export-targets) | read-only |  | — | List where a playlist can go: `formats` of a file, and `targets` from Settings (`program`: `kodi`, `navidrome` or `jriver`, `device`, `folder`, and `blocked`: null, or what is missing). |
+| [`library.playlists.export.preview`](#op-library-playlists-export-preview) | writes database | yes | — | Preview a playlist as a file or a playlist for another program. |
+| [`library.playlists.export.execute`](#op-library-playlists-export-execute) | writes media and database | yes | `preview_id` | Write the previewed file or fill the playlist in JRiver, read it back and compare every song. |
+| [`library.playlists.copies.list`](#op-library-playlists-copies-list) | read-only |  | — | List the copies of playlists that BeatNeat made for Kodi, Navidrome and JRiver, and which are renewed every night. |
+| [`library.playlists.copies.set`](#op-library-playlists-copies-set) | writes database |  | — | Choose whether a copy is renewed every night. |
+| [`library.playlists.copies.renew`](#op-library-playlists-copies-renew) | writes media and database | yes | — | Renew the copies with `every_night` now, one after the other, as BeatNeat does every night. |
 | [`review.candidates.list`](#op-review-candidates-list) | read-only |  | — | List the research candidates of one track. |
 | [`review.dossier.get`](#op-review-dossier-get) | read-only |  | — | Read one candidate's evidence dossier. |
 | [`review.recognition.get`](#op-review-recognition-get) | read-only |  | — | Read saved AudD recognition evidence for one indexed track. |
@@ -643,7 +646,7 @@ Also restores Kodi saved playlist repairs.
 
 <a id="op-library-playlists-arrange-undo"></a>
 <details>
-<summary><code>library.playlists.arrange.undo</code>: Put the old order of an arranged playlist back, or remove the copy it made.</summary>
+<summary><code>library.playlists.arrange.undo</code>: Put the old order of an arranged playlist back, or take back the copy it made.</summary>
 
 - **Arguments:** `change_id`. `change_id`.
 - **Result:** `status` (`applied`, `undone`, `kept`, `interrupted`, `stopped` or `refused`),
@@ -681,8 +684,9 @@ Also restores Kodi saved playlist repairs.
 <summary><code>library.playlists.arrange.changes</code>: List the arranged playlists' changes: every unfinished one first, then the newest.</summary>
 
 - **Arguments:** *`limit`*. optional `limit` (1 to 500, default 50).
-- **Result:** `changes` (`change_id`, `playlist`, `name`, `copy_name`, `state`: `open`, `done`,
-  `undone` or `closed`, `changed_at`, `message` and `choices`).
+- **Result:** `changes` (`change_id`, `playlist`, `name`, `copy_name`, `copy_program`: `jriver` for
+  a copy that is a playlist in JRiver, else null, `state`: `open`, `done`, `undone` or `closed`,
+  `changed_at`, `message` and `choices`).
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_playlists_arrange_changes` · HTTP `GET
@@ -693,7 +697,7 @@ Also restores Kodi saved playlist repairs.
 
 <a id="op-library-playlists-export-targets"></a>
 <details>
-<summary><code>library.playlists.export.targets</code>: List where a playlist can go: <code>formats</code> of a file, and <code>targets</code> from Settings (<code>program</code>: <code>kodi</code> or <code>navidrome</code>, <code>device</code>, <code>folder</code>, and <code>blocked</code>: null, or what is missing).</summary>
+<summary><code>library.playlists.export.targets</code>: List where a playlist can go: <code>formats</code> of a file, and <code>targets</code> from Settings (<code>program</code>: <code>kodi</code>, <code>navidrome</code> or <code>jriver</code>, <code>device</code>, <code>folder</code>, and <code>blocked</code>: null, or what is missing).</summary>
 
 - **Arguments:** none.
 - **Safety:** read-only.
@@ -706,22 +710,26 @@ Also restores Kodi saved playlist repairs.
 
 <a id="op-library-playlists-export-preview"></a>
 <details>
-<summary><code>library.playlists.export.preview</code>: Preview a playlist as a file for another program.</summary>
+<summary><code>library.playlists.export.preview</code>: Preview a playlist as a file or a playlist for another program.</summary>
 
 - **Arguments:** `playlist`, *`device`*, *`digest`*, *`folder`*, *`format`*, *`keep_missing`*,
   *`name`*, *`order`*, *`path`*, *`program`*. `playlist` from `library.playlists.list` and
   `program`. `file` (default) needs `path`, a full file name that ends in the `format`: `m3u8`
   (default), `m3u`, `pls`, `xspf` or `csv`. `kodi` writes an M3U8 file to the playlist folder of
   `device`, with the paths Kodi uses. `navidrome` writes one to the music `folder` from Settings
-  (default: the one with most of the songs). Both take an optional `name`. `missing` lists
-  unavailable mapped files. Leave them out by default or use `keep_missing` to retain their paths.
-  Optional: `digest` of a reading, and `order`: its entry IDs in the order to write.
-- **Result:** `status` (`ready`, `unchanged` or `blocked`), `path`, `written`, `left_out` (each song
-  the file can't name: `place`, `entry`, `title`, `artist`, `reason` and `message`), `warnings` (the
-  same fields for included songs that lose their times, playback options or title letters),
-  `titles_changed` (how many titles have a letter that Windows-1252 `m3u` can't write), `replaces`
-  (the file there now, or null), `message`, `blocked` and a one-hour `confirmation_id` when ready.
-- **Safety:** stores a preview without writing a file.
+  (default: the one with most of the songs). Both take an optional `name`. `jriver` writes no file:
+  it fills the ordinary playlist with this `name` in JRiver, which must be empty or still hold
+  BeatNeat's own copy of the same playlist. `missing` lists unavailable mapped files. Leave them out
+  by default or use `keep_missing` to retain their paths. Optional: `digest` of a reading, and
+  `order`: its entry IDs in the order to write.
+- **Result:** `status` (`ready`, `unchanged` or `blocked`), `path`, `copy_name` (the playlist in
+  JRiver), `written`, `left_out` (each song the file can't name: `place`, `entry`, `title`,
+  `artist`, `reason` and `message`), `warnings` (the same fields for included songs that lose their
+  times, playback options or title letters), `titles_changed` (how many titles have a letter that
+  Windows-1252 `m3u` can't write), `replaces` (the file or the copy there now, or null),
+  `waiting_song` (a warning when Plex may be missing a song that a nightly copy would wait for),
+  `message`, `blocked` and a one-hour `confirmation_id` when ready.
+- **Safety:** stores a preview without writing a file or changing JRiver.
 - **Effect:** writes database; uses the network.
 - **Interfaces:** MCP `library_playlists_export_preview` · HTTP `POST
   /v1/library/playlists/export/preview` · terminal `automation call
@@ -731,24 +739,87 @@ Also restores Kodi saved playlist repairs.
 
 <a id="op-library-playlists-export-execute"></a>
 <details>
-<summary><code>library.playlists.export.execute</code>: Write the previewed file, read it back and compare every song.</summary>
+<summary><code>library.playlists.export.execute</code>: Write the previewed file or fill the playlist in JRiver, read it back and compare every song.</summary>
 
 - **Arguments:** `confirmation_id`, *`replace`*. `confirmation_id` from
-  `library.playlists.export.preview`, and `replace` as true when the preview says that a file is
-  replaced.
-- **Result:** `status` (`applied`, `refused`, `stopped` or `interrupted`), `path`, `written`,
-  `left_out` (each song the file can't name: `place`, `entry`, `title`, `artist`, `reason` and
-  `message`), `warnings` (the same fields for included songs that lose their times, playback options
-  or title letters), `message`, `help`, and for replacements and copies to Kodi or Navidrome the
-  `change_id` for `library.playlists.arrange.undo`.
-- **Safety:** refuses when the playlist or the file changed since the preview, and never writes half
-  a file. A replaced file is kept in the recovery folder. For Kodi and Navidrome it replaces only a
-  copy of the same playlist. The file does not follow later changes.
+  `library.playlists.export.preview`, and `replace` as true when the preview says that a file or a
+  copy is replaced.
+- **Result:** `status` (`applied`, `refused`, `stopped` or `interrupted`), `path`, `copy_name`,
+  `written`, `left_out` (each song the file can't name: `place`, `entry`, `title`, `artist`,
+  `reason` and `message`), `warnings` (the same fields for included songs that lose their times,
+  playback options or title letters), `message`, `help`, and for a replaced file and copies to Kodi,
+  Navidrome or JRiver the `change_id` for `library.playlists.arrange.undo`.
+- **Safety:** refuses when the playlist, the file or JRiver's playlist changed since the preview,
+  and never writes half a file. A replaced file is kept in the recovery folder. For Kodi, Navidrome
+  and JRiver it replaces only a copy of the same playlist. When JRiver stops answering halfway,
+  `library.playlists.arrange.resolve` continues or puts the old list back. The file does not follow
+  later changes.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `preview_id`.
 - **Interfaces:** MCP `library_playlists_export_execute` · HTTP `POST
   /v1/library/playlists/export/execute` · terminal `automation call
   library.playlists.export.execute`.
+
+</details>
+
+<a id="op-library-playlists-copies-list"></a>
+<details>
+<summary><code>library.playlists.copies.list</code>: List the copies of playlists that BeatNeat made for Kodi, Navidrome and JRiver, and which are renewed every night.</summary>
+
+- **Arguments:** none.
+- **Result:** `copies` (`copy_id`, `program` (`kodi`, `navidrome` or `jriver`), `device`, `folder`,
+  `name`, `path` (null in JRiver), `playlist`, `playlist_name`, `written_at`, `change_id`,
+  `every_night`, `by_app` (an AI app chose that), `blocked` (null, or why Settings keep it from
+  being renewed: `code`, `reason` and `help`), `open` (null, or the change that stopped while it was
+  writing this copy, with its `choices` for `library.playlists.arrange.resolve`) and `last` (null,
+  or how its last renewal ended: `status`, `at`, `code`, `message`, `help`, `change_id`, `written`
+  and `left_out`, the numbers of songs, and `songs`, the first few that aren't in the copy)),
+  `schedule` (`start` and `end` of the overnight hours in Settings), `next_at` (null when no copy is
+  ticked), `last_run` (null, or `at` and how many copies ended as `renewed`, `current`, `left`,
+  `kept` and `failed`) and `unreadable` (true when BeatNeat could not read every choice; those
+  copies aren't renewed until the person chooses them again).
+- **Safety:** read-only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_playlists_copies_list` · HTTP `GET /v1/library/playlists/copies/list`
+  · terminal `automation call library.playlists.copies.list`.
+
+</details>
+
+<a id="op-library-playlists-copies-set"></a>
+<details>
+<summary><code>library.playlists.copies.set</code>: Choose whether a copy is renewed every night.</summary>
+
+It is off at first.
+
+- **Arguments:** `copy_id`, `every_night`. `copy_id` from `library.playlists.copies.list` and
+  `every_night`.
+- **Result:** the copy as in the list.
+- **Safety:** saves the choice; no playlist changes now. From then on BeatNeat renews the copy in
+  the overnight hours without another question, each time with an Undo. The choice ends when the
+  only copy is undone, and an AI app's choice when the person takes back its right to apply changes.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_playlists_copies_set` · HTTP `POST /v1/library/playlists/copies/set`
+  · terminal `automation call library.playlists.copies.set`.
+
+</details>
+
+<a id="op-library-playlists-copies-renew"></a>
+<details>
+<summary><code>library.playlists.copies.renew</code>: Renew the copies with <code>every_night</code> now, one after the other, as BeatNeat does every night.</summary>
+
+- **Arguments:** *`copies`*. optional `copies` (some of their `copy_id`s).
+- **Result:** `copies` as in the list, each with its `last.status`: `renewed`, `current` (nothing to
+  do), `left` (somebody changed the copy or took it away), `kept` (the playlist is empty, gone or
+  can't be read, something doesn't answer, or songs can't be found) or `failed` (a write stopped
+  halfway); `counts`, `total` and `stopped`.
+- **Safety:** replaces only what BeatNeat wrote there itself, reads each copy back, and never makes
+  one that is gone. It takes no song out of a copy because it isn't found. While BeatNeat still has
+  to put a song back into the playlist in Plex, the copy stays (`code` `waiting_song`;
+  `song_overdue` after 7 days). Undo each renewal with `library.playlists.arrange.undo` and its
+  `last.change_id`; one that was undone waits until its playlist changes.
+- **Effect:** writes media and database; uses the network.
+- **Interfaces:** MCP `library_playlists_copies_renew` · HTTP `POST
+  /v1/library/playlists/copies/renew` · terminal `automation call library.playlists.copies.renew`.
 
 </details>
 

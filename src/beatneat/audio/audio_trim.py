@@ -8,6 +8,7 @@ it and proves it:
   hides the rest. Nothing is encoded again.
 * **FLAC** (``audio/flac_trim``): cut to the sample and encoded again without loss.
 * **WAV and AIFF** (``audio/pcm_trim``): the sample data is cut, every other chunk stays.
+* The chapter marks move with the music (0.9.12).
 * Every other format is refused: not supported yet.
 
 **The proof.** The original is decoded once from its start to its end: it must decode without a
@@ -26,12 +27,14 @@ import hashlib
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
 
 from mutagen.id3 import ID3UnsupportedVersionError
 
 from beatneat.audio import flac_trim, mp3_trim, pcm_trim, tag_preservation, trim_tags
+from beatneat.audio.chapters import read_chapters, require_chapters
 from beatneat.audio.decoded_audio import (
     DecodedAudio,
     DecodeUnavailableError,
@@ -43,8 +46,9 @@ from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.lossless_codec import CompletedRun, run_streaming
 from beatneat.audio.mpeg_stream_continuity import stream_continuity
 from beatneat.audio.song_sound import FLAC_DAMAGED
-from beatneat.audio.trim_tags import TagChange, TimedTagError
+from beatneat.audio.trim_tags import MoveChapters, TagChange, TimedTagError
 from beatneat.domain.audio_trim import TrimRequest
+from beatneat.domain.chapters import CUT_UNREADABLE, Chapter, after_cut, cut_texts
 from beatneat.media_reads import read_song_bytes
 
 type TrimFormat = Literal["mp3", "flac", "wav", "aiff"]
@@ -87,6 +91,9 @@ class TrimPlan:
     tag_changes: tuple[TagChange, ...]
     notes: tuple[str, ...]
     keep_artist_list_version: bool = False
+    # The chapter marks of the new file, and what the cut did to those of the song.
+    chapters: tuple[Chapter, ...] = ()
+    chapter_notes: tuple[str, ...] = ()
 
     @property
     def kept_seconds(self) -> float:
@@ -106,7 +113,7 @@ class TrimPlan:
             "cut": dict(self.method),
             "tag_changes": [change.document() for change in self.tag_changes],
             **({"keep_artist_list_version": True} if self.keep_artist_list_version else {}),
-            "notes": list(self.notes),
+            "notes": [*self.notes, *self.chapter_notes],
         }
 
 
@@ -145,6 +152,7 @@ def _plan(
     if request.kept_samples < MINIMUM_KEPT_SECONDS * request.sample_rate:
         raise AudioTrimError("Less than a second would be left.", code="too_short")
     seconds = request.kept_samples / request.sample_rate
+    move = _move(request)
     try:
         source = _read(path, kind, request)
     except (mp3_trim.Mp3TrimError, flac_trim.FlacTrimError, pcm_trim.PcmTrimError) as error:
@@ -158,14 +166,21 @@ def _plan(
             notes += trim_tags.require_no_moved_times(
                 snapshot, cuts_start=request.cuts_start, kept_seconds=seconds
             )
-        changes = trim_tags.plan_changes(items, round(seconds * 1000))
+        changes = trim_tags.plan_changes(items, round(seconds * 1000), chapters=True)
+        try:
+            moved = move(read_chapters(path))
+        except ValueError as error:
+            raise AudioTrimError(CUT_UNREADABLE, code="chapters") from error
         trim_tags.rehearse(
             path,
             path.suffix.casefold(),
             changes,
             round(seconds * 1000),
             keep_artist_list_version=keep_artist_list_version,
+            move=move,
         )
+    except AudioTrimError:
+        raise
     except TimedTagError as error:
         raise AudioTrimError(str(error), code=error.code) from error
     except OSError:
@@ -192,6 +207,20 @@ def _plan(
         tag_changes=(*changes, *source.extra_changes),
         keep_artist_list_version=keep_artist_list_version,
         notes=tuple(dict.fromkeys((*notes, *source.notes))),
+        chapters=moved.chapters,
+        chapter_notes=tuple(cut_texts(moved)),
+    )
+
+
+def _move(request: TrimRequest) -> MoveChapters:
+    """What the cut does to the chapter marks of the song."""
+
+    rate = request.sample_rate
+    return partial(
+        after_cut,
+        from_ms=request.keep_from * 1000 / rate,
+        to_ms=request.keep_to * 1000 / rate,
+        length_ms=request.total_samples * 1000 / rate,
     )
 
 
@@ -305,7 +334,7 @@ def write_trimmed(
         _write(path, staged, source, request, plan, ffmpeg, compression_level, is_cancelled)
         result = _decode(staged, source, ffmpeg, None, is_cancelled)
         difference = _compare(path, staged, source, request, reference, result, ffmpeg)
-        _require_tags_kept(path, staged, plan)
+        _require_tags_kept(path, staged, request, plan)
     except (mp3_trim.Mp3TrimError, flac_trim.FlacTrimError, pcm_trim.PcmTrimError) as error:
         staged.unlink(missing_ok=True)
         raise AudioTrimError(str(error), code=error.code) from error
@@ -378,6 +407,7 @@ def _write(
         plan.tag_changes,
         plan.kept_milliseconds,
         keep_artist_list_version=plan.keep_artist_list_version,
+        move=_move(request),
     )
     if audio is not None:
         _require_frames(staged, audio)
@@ -415,10 +445,14 @@ def _require_chunks(
         )
 
 
-def _require_tags_kept(path: Path, staged: Path, plan: TrimPlan) -> None:
+def _require_tags_kept(path: Path, staged: Path, request: TrimRequest, plan: TrimPlan) -> None:
     suffix = path.suffix.casefold()
+    try:
+        require_chapters(staged, plan.chapters)
+    except ValueError as error:
+        raise AudioTrimError(str(error), code="tags_not_preserved") from error
     if suffix == ".flac":
-        trim_tags.require_same_blocks(path, staged, plan.tag_changes)
+        trim_tags.require_same_blocks(path, staged, plan.tag_changes, _move(request))
         return
     scope = trim_tags.scope_of(plan.tag_changes)
     after = tag_preservation.capture(staged, suffix)

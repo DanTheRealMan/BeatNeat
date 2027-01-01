@@ -3210,10 +3210,7 @@ class LibraryPage(WindowController):
         pipeline_counts = read.counts
         pipeline_summary = pipeline_counts.summary
         total = pipeline_summary.total
-        not_fingerprinted = max(
-            0,
-            total - pipeline_summary.fingerprint_ready - pipeline_summary.fingerprint_attention,
-        )
+        not_fingerprinted = pipeline_counts.not_fingerprinted
         ready_to_identify = pipeline_counts.ready_to_identify
         identified = pipeline_counts.identified
         # Inventory may retain historical ``required`` flags whose current candidate is no
@@ -3245,7 +3242,7 @@ class LibraryPage(WindowController):
             indexed=total,
             not_fingerprinted=not_fingerprinted,
             ready_to_identify=ready_to_identify,
-            awaiting_review=awaiting_review,
+            awaiting_review=self._window.review_queue_controller.to_decide_count(),
             approved=pipeline_summary.approved,
             scope_items=read.root_count + len(self._window.scan_controller._selected_scope_files),
             applied=pipeline_summary.applied,

@@ -18,6 +18,7 @@ from sqlalchemy import select
 from beatneat.application.plex_album_covers import AlbumCover, album_cover
 from beatneat.application.plex_integration import PlexClient, PlexIntegrationError, PlexTrack
 from beatneat.automation.plex_sync_members import SyncMembers
+from beatneat.db.folded_text import folded_name
 from beatneat.db.inventory_scope import library_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.folder_trust import trusted_folder
@@ -168,7 +169,7 @@ def _document(found: AlbumCover, record: Any, files: int) -> dict[str, Any]:
 
 
 def _words(value: str | None) -> str:
-    return " ".join((value or "").split()).casefold()
+    return folded_name(value or "")
 
 
 def _group(record: Any, track: PlexTrack) -> _Group:

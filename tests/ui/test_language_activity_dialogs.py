@@ -88,7 +88,7 @@ def test_sidecar_comparison_keeps_verified_choices_and_times(qtbot: Any, lang: s
         assert dialog.keep_button.text() != original["choices"][0]["label"]
         assert dialog.restore_button.text() != original["choices"][1]["label"]
         labels = "\n".join(label.text() for label in dialog.findChildren(QLabel))
-        assert QLocale(lang).toString(12345) in labels
+        assert QLocale(lang).toString(12.3, "f", 1) + " KB" in labels
         assert "1 bytes" not in labels and "folder.jpg" in labels
         assert original["target"] in labels and original["recovery_folder"] in labels
         assert dialog.details.toPlainText() == original["details"]
@@ -109,7 +109,7 @@ def test_sidecar_one_byte(qtbot: Any) -> None:
     dialog = SidecarSettlementDialog(None, checked_preview(_entry(), preview))
     qtbot.addWidget(dialog)
     labels = "\n".join(label.text() for label in dialog.findChildren(QLabel))
-    assert "1 byte · " in labels and "2,048 bytes · " in labels
+    assert "1 byte · " in labels and "2.05 KB · " in labels
 
 
 @pytest.mark.parametrize("lang", ["de", "fr", "es"])

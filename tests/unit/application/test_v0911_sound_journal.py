@@ -529,6 +529,7 @@ def test_undo_takes_a_copy_that_took_over_a_correction(
     shelf: Shelf, monkeypatch: pytest.MonkeyPatch, then: str
 ) -> None:
     shelf.write()
+    first = capture_file_identity(shelf.target), shelf.target.stat().st_ino
     update, better = "f" * 32, shelf.content + b" with other tags"
     work = shelf.journaled.begin_copy_tags(
         capture_file_identity(shelf.target),
@@ -548,10 +549,13 @@ def test_undo_takes_a_copy_that_took_over_a_correction(
     if then == "update undone":
         shelf.journaled.undo(update)
         better = shelf.content
+    # Linux can give the file its old number again. Then it is the first copy itself.
+    there = capture_file_identity(shelf.target), shelf.target.stat().st_ino
+    followed = None if there == first else update
     _dies(monkeypatch, "taken away", False, shelf.undo)
     shelf.start()
 
     assert shelf.entry().state == "UNDONE" and shelf.in_the_car() == {}
-    assert shelf.entry().outcome["followed"] == update
+    assert shelf.entry().outcome.get("followed") == followed
     kept = Path(shelf.entry().started["backup"]).with_name("converted.flac")
     assert kept.read_bytes() == better

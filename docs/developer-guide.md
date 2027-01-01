@@ -162,13 +162,13 @@ Then:
 
 | Item | Value | Where it comes from |
 |---|---|---|
-| Package version | `0.9.11` | `pyproject.toml`, `src/beatneat/__init__.py` |
+| Package version | `0.9.12` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
 | Schema head | `0206_plex_field_locks` (173 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
 | Settings-profile schema | `mp3-cleaner-settings-profile-v118` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 653 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 656 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -292,7 +292,7 @@ explicit scope -> discovery -> tag and audio inspection -> Chromaprint fingerpri
 ## Repository map
 
 ```text
-.github/workflows/ci.yml        pinned CI with twelve test shards, quality gates, artifact verification
+.github/workflows/ci.yml        pinned CI with 15 public or 12 private test groups, quality gates and artifact verification
 .github/ci-test-durations.json  per-test timings that balance the shards
 AGENTS.md                       entry point for AI coding agents
 CONTRIBUTING.md                 contribution workflow
@@ -903,6 +903,15 @@ without dates cannot establish that a provider is away.
 - Never auto-delete duplicates, silently prune transaction backups, auto-apply provider results or
   upload full audio. Removals use verified managed recovery under the recovery folder by default.
   The local destination setting can use the Windows Recycle Bin.
+- On Linux and macOS, `application/recovery_retirement.py` moves a file into a private folder and
+  checks it there. The caller's check runs before the move and after it, and the second one gets
+  the file that goes. Where the drive can't prove by a lasting number that it is the file from
+  before, open it again by its new name. After a plain move, and without such a number, its bytes
+  also have to equal those from before the move. Each whole read of a song on a share takes many
+  seconds, so what the caller's check has just read counts (`Opened.seen`), and only a check that
+  read nothing leaves that to the retirement. An earlier reading never counts after the move.
+  A file already in a recovery or conversion work folder isn't moved, so it is checked once. Recheck
+  the folder's identity and permissions and the surviving copy before removing the held file.
 - Provider networking stays HTTPS-only, fail-closed, bounded, redirect-validated, public-address
   classified and address-pinned with hostname/TLS verification, independent of ambient proxies.
 
@@ -1190,7 +1199,11 @@ Follow an existing family such as `library.riff_wrapped_mp3.*` or `library.mp2_i
 The format conversion preview is assembled in `application.format_conversion_preview`. It
 matches scope rows to exact file identities, proposed destinations, companion copy plans and a
 recovery capacity assessment for Replace. Its audio plan records encoder input rate, decoded
-rate, effective PCM depth and container depth separately. `audio.format_conversion_codec`
+rate, effective PCM depth and container depth separately. Both previews use the chapter facts from
+`read_conversion_tags`. After any cut, `domain.chapters.preview_chapters` counts stored pictures and
+checks the 28-bit ID3 tag size and 32-bit M4A track duration at the output rate. The Sound workshop
+uses these counts for the new file size and the drive check. The bitrate describes the audio.
+`audio.format_conversion_codec`
 builds bounded FFmpeg arguments for an owned stage and its independent PCM reference. An active
 lossless cap uses the transformed audio as that reference. Its filters come from
 `audio.sound_filters`, which the Sound workshop shares: soxr where this FFmpeg has it, and dither
@@ -1698,6 +1711,13 @@ display text. Keep the original diagnostic in the support log. Integrity check a
 `RepairFiles.fitting_repairs` for read-only advice on its results worker. Pass the matching
 paths to Repair files. That tool still builds its own preview and requires confirmation.
 
+Hidden songs is an explicit Repair files choice. Its worker uses Windows directory entries
+for the initial check and reads file contents only for matches. Keep it out of Apply and the
+Integrity check defaults. The audio repair journal records the
+identity before and after the mark change. No backup copy is made. Recovery and Undo dispatch this kind separately
+because no audio was staged or replaced. Both bind to the song's bytes and never to the file
+number or its times, which change when the song is renamed or restored.
+
 Leveling review keeps summaries between passes. It fetches original loudness histograms
 in batches of up to 256 source keys, streaming one song at a time for the exact calculation.
 A selected preview still validates the full measurement scope and album membership.
@@ -1895,7 +1915,8 @@ chooses, even after a restart or file Undo. For Move and Remove, recovery accept
 the checkpoint or its exact one-request result.
 
 `plex.playlists.carry.list` returns `recoveries`. Pass one ID in `carry_ids` and `settle`
-(`restore`, `leave` or `undo`) to carry preview and execute. Confirmation binds the journal
+(`restore`, `leave` or `undo`) to carry preview and execute. A row with `waiting` stands for that
+many songs of one playlist, and `leave` closes them all. Confirmation binds the journal
 heads and, for writes, the server and current order. Larger snapshots span multiple events
 in one transaction. Undo requires the verified restored order and records its own change.
 An interrupted update of an existing saved playlist also offers these choices while removing
@@ -1905,7 +1926,9 @@ songs. The recipe's own Keep confirmation remains separate.
 
 The optional playlist rule `bpm_variants` matches the original, half or double BPM
 within the same bounds. The shared recipe model omits it when false so existing saved
-recipes, previews and Undo still compare equal on all interfaces.
+recipes, previews and Undo still compare equal on all interfaces. When the limits match no
+song and every tag was read, the preview counts again with `bpm_variants` on and returns
+`half_double_tempo_matches` if that finds any. It never changes the rule.
 
 `automation/plex_playlist_recipes.py` previews a saved recipe by `recipe_id` and issues its
 one-use confirmation. Given `recipe`, it plans the same report from the unsaved document and

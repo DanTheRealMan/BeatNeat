@@ -12,17 +12,26 @@ import shutil
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Final
 
 from beatneat.application.sound_choice import lufs_of
 from beatneat.application.sound_marks import mark_file, mark_tags
+from beatneat.application.sound_readings import cut_chapters
 from beatneat.application.sound_rows import SoundWork
-from beatneat.audio.chapters import read_chapters, write_chapters
+from beatneat.audio.chapters import carry_chapters
 from beatneat.audio.format_conversion_tags import read_conversion_tags, write_conversion_tags
 from beatneat.audio.loudness import LoudnessMeasurement, combine_loudness
 from beatneat.audio.whole_tags import carry_whole_tags, loudness_of, set_loudness
 from beatneat.db.inventory_scope import normalize_path
+from beatneat.domain.chapters import (
+    CUT_UNREADABLE,
+    UNREADABLE,
+    cut_texts,
+    lost_count,
+    lost_text,
+)
 from beatneat.domain.loudness import (
     ALBUM_GAIN,
     ALBUM_MEMBERSHIP,
@@ -142,21 +151,28 @@ class SongMaker:
         plan: SongPlan,
         proof: SoundProof,
         album: AlbumLoudness | None = None,
-    ) -> None:
+    ) -> tuple[str, ...]:
         """Every tag of the song, with loudness tags of the new sound and a note of what was done.
-        The old loudness tags never stay on changed sound."""
+        The old loudness tags never stay on changed sound. Chapter marks move with a cut, and the
+        answer says what became of those that could not stay as they were."""
 
         target, record = plan.audio.target, self._record_of(plan)
+        cut = partial(cut_chapters, plan=plan) if plan.does(StepKind.CUT) else None
         if source.suffix.casefold() == stage.suffix.casefold():
             seconds = proof.samples / plan.audio.sample_rate_hz
             values = self._loudness(plan, proof, album, had=bool(loudness_of(source)))
             carry_whole_tags(source, stage, milliseconds=round(seconds * 1_000))
             set_loudness(stage, loudness_of(source) if values is None else values)
-            if chapters := read_chapters(source) if source.suffix.casefold() == ".m4a" else ():
-                write_chapters(stage, chapters)  # an M4A file keeps them beside its tags
+            moved = carry_chapters(source, stage, cut)
             mark_file(stage, record)
-            return
+            return tuple(cut_texts(moved))
         tags = read_conversion_tags(source, target)
+        said = [lost_text(count) for count in map(lost_count, tags.unmapped) if count]
+        if cut is not None:
+            if UNREADABLE in tags.unmapped:
+                raise ValueError(CUT_UNREADABLE)
+            moved = cut(tags.chapters)
+            tags, said = replace(tags, chapters=moved.chapters), [*said, *cut_texts(moved)]
         values = self._loudness(plan, proof, album, had=bool(tags.loudness))
         write_conversion_tags(
             stage,
@@ -165,6 +181,7 @@ class SongMaker:
             cover_max_dimension=self.cover_max_dimension or None,
             loudness=None if values is None else {key: (one,) for key, one in values.items()},
         )
+        return tuple(said)
 
     def recheck(self, stage: Path, proof: SoundProof) -> None:
         """The last look at the finished file: with its tags it still holds the proven sound."""

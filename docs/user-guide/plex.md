@@ -73,16 +73,27 @@ For these two, it is the only way:
 - **A playlist that a saved rule fills:** the next update of the rule would undo your order. You can
   also change the order in the rule, under **Build**.
 
-### A playlist as a file, or in Kodi and Navidrome
+### A playlist as a file, or in another program
 
 Open a playlist and look in **More**:
 
 - **Save as a file…** writes M3U8, M3U, PLS, XSPF or CSV.
-- **Copy to Kodi or Navidrome…** writes a playlist file where the other program finds it. Navidrome
-  shows it after its next scan. [Set the program up](media-servers.md) first.
+- **Copy to another program…** takes it to Kodi, Navidrome or JRiver.
+  [Set the program up](media-servers.md) first.
+
+| Program | What BeatNeat does there |
+|---|---|
+| **Kodi** | Writes a playlist file to the device's playlist folder. |
+| **Navidrome** | Writes a playlist file to the music folder. Navidrome shows it after its next scan. |
+| **JRiver** | Fills a playlist that is already there and empty. Make it in JRiver first, with the name of the copy. |
 
 Both ask whether to use the new order or the order as it is now. They name every song that can't go
-along, with the reason. The file does not follow later changes, so save it again after one.
+along, with the reason. A file does not follow later changes, so save it again after one.
+BeatNeat can [renew a copy every night](#renew-a-copy-every-night).
+
+BeatNeat replaces only a copy that it made itself from the same playlist, and only if nobody
+changed it since. It never changes a Smartlist in JRiver. **Undo** gives the old copy back, or takes
+a new one away.
 
 If you replace an existing file, BeatNeat saves and checks a copy first. Choose **Undo** in
 **Playlists > History** to restore it. If another program has changed the file, Undo leaves it alone.
@@ -103,12 +114,61 @@ paths that are too long to read back, songs M3U can't include and titles that lo
 
 M3U8 and M3U files keep the titles and numeric VLC start and stop times. Choose a player that
 understands those times. Other playback options stay in the original playlist. PLS, XSPF, CSV
-and copies for Kodi or Navidrome lose the times. The preview names the entries that would play
+and copies for other programs lose the times. The preview names the entries that would play
 the whole recording.
 
 For a table in Excel, use **Data > From Text/CSV**, select **UTF-8** and choose **Comma** as the
 delimiter. Import the columns as text. BeatNeat quotes each field and guards a formula at the
 start of a cell. A semicolon inside a title belongs to the title.
+
+### Renew a copy every night
+
+**Copies** at the top of the page lists the copies in Kodi, Navidrome and JRiver. Choose one and tick
+**Renew this copy every night**. It is off at first.
+
+- **When:** in the overnight hours of **Settings > Audio and formats > Analysis**, like the nightly
+  check of Plex. BeatNeat or its server must be running then. The page shows the last time and the
+  next one.
+- **What:** if the playlist changed, BeatNeat writes the copy again. Each renewal is in
+  [Activity](activity-undo-and-recovery.md) with its Undo. After an Undo, the copy waits until the
+  playlist changes again.
+- **If somebody changed the copy** in the other program, or took it away, BeatNeat leaves it alone.
+- **If something is missing,** the old copy stays. For example, the playlist is empty, a drive is off
+  or the other program doesn't answer. BeatNeat tries up to three times a night.
+- **If songs can't be found,** the old copy stays too, and the page names them. A night takes a song
+  out of the copy only when you took it out of the playlist.
+
+After a **Rename**, the other programs learn the new file names later than BeatNeat. The next try
+after that renews the copy.
+
+- **A playlist in Plex:** Plex takes renamed, converted and removed files out of its playlists, and
+  BeatNeat [puts the songs back](#playlists-when-files-move). The copy waits until that is done. Sync
+  with Plex to have it sooner.
+- **A playlist file** needs nothing from Plex.
+- **A copy in JRiver:** send JRiver the waiting changes.
+
+You can copy the playlist yourself at any time. If BeatNeat is still putting a song back in Plex,
+the preview warns you. Copying now uses the list as it is, so the song may be missing. BeatNeat
+keeps trying to put it back, and nightly copies still wait.
+
+**If a song isn't back in Plex after 7 days,** the page says that this needs your attention. Sync with
+Plex first. If that doesn't help, open **Build**. Each row covers entries recorded together. Check
+the files in the question, especially if you changed Plex servers or renamed a playlist.
+**Leave it as it is** stops BeatNeat from putting those entries back. This choice cannot be undone.
+Plex stays as it is. Once no other songs are waiting, the next copy may lose those songs.
+
+The page says why a copy was not renewed. Activity says it once for each new reason.
+
+- **The program is switched off,** or has another address in **Settings**: the copy stays in the list
+  with that reason. Its tick stays, and it goes on when the program is back.
+- **BeatNeat was stopped while it wrote a copy:** the list says so. Choose **Continue** or
+  **Put the old order back…** there.
+- **An AI app** can choose a copy only while you
+  [let it apply changes](../automation/safety-model.md#connected-ai-apps-look-and-prepare). When you
+  take that back, its choices end. Yours stay.
+- **BeatNeat can't read a choice any more:** it doesn't renew that copy. The page and Activity say so.
+  Choose it again.
+- **Undo of an older night** works only after you undo the newer ones.
 
 ### When a change stops in the middle
 
@@ -338,9 +398,10 @@ A track without a BPM, key or mood tag uses BeatNeat's own measurement, when the
 a measurement.
 
 An older BPM rule may miss songs after a new measurement. For example, a song you
-count at 180 BPM may now show 90. Open the BPM rule and choose **Include half and
-double tempo** to try both counts in the preview. This leaves the measured tempo
-and the sort order alone. Saved rules keep their original limits until you edit them.
+count at 180 BPM may now show 90. When the rule finds nothing, the preview tells you how many
+songs would match at half or double the tempo. Open the BPM rule and tick **Count half and
+double tempo too** to add them. This leaves the measured tempo and the sort order alone. It is off
+in new and saved rules until you tick it.
 
 Until every track that could match is read, the preview counts the tracks still waiting, and the
 playlist cannot be changed. To read them at once, choose **Read BPM, key and mood tags** beside
@@ -1132,6 +1193,9 @@ Open **Playlists** to choose. You can also do this if a retry makes no progress.
 Choose **Bring back the list as it was before** to replace the current order, including later
 edits, with the saved copy. You can undo that restore here while the restored list is unchanged.
 Choose **Leave it as it is** to close the change without editing Plex.
+
+The same page lists a playlist when a song has waited more than 7 days and holds up a
+[nightly copy](#renew-a-copy-every-night).
 
 Entries that could not be placed yet are listed by `plex.playlists.carry.list` (*waiting* for
 Plex, *failed*, or *needs successor* when a Library Delete named no file to take the removed file's

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui import review_messages as msg
+from beatneat.ui.review_confidence import review_confidence_tone as review_confidence_tone
 from beatneat.ui.widget_paint import widget_painter
 
 
@@ -266,18 +267,6 @@ class InteractiveArtworkLabel(QLabel):
             event.accept()
             return
         super().keyPressEvent(event)
-
-
-def review_confidence_tone(score: float | None) -> str | None:
-    """Map Review confidence to the documented strong/medium/low row tone."""
-
-    if score is None:
-        return None
-    if score >= 0.80:
-        return "success"
-    if score >= 0.55:
-        return "attention"
-    return "failure"
 
 
 def set_counted_progress(bar: QProgressBar, done: int, total: int | None, *, live: bool) -> None:

@@ -220,7 +220,7 @@ def test_a_lane_conflict_is_refused_on_http_and_mcp(service: AutomationService) 
             assert detail["conflicts"][0]["operation"] == "library.full_auto.execute"
             assert response.headers["Retry-After"] == "30"
         # The disjoint call is admitted (and refused by its own validation: unknown path).
-        assert disjoint.status_code == 400 and "Unknown inventory path" in disjoint.text
+        assert disjoint.status_code == 400 and "is not in the Library" in disjoint.text
         assert busy["lanes"]["write"]["busy"] is True
         assert busy["operations"][0]["lane"] == "write"
         # Submitting a run is in no lane: the run's own operation queues for its lane.

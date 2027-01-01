@@ -11,6 +11,7 @@ from pathlib import PureWindowsPath
 from threading import Event, Lock
 from typing import Any
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLineEdit
 from sqlalchemy import select
 
@@ -44,6 +45,7 @@ from beatneat.ui.local_choices import (
 _PAGE = 256
 _LIMIT = 10
 _LONG_LIMIT = 40
+_RELEASE_BATCH = 4096
 type Group = dict[str, tuple[str, int]]
 type Ranked = Names[tuple[str, str, int]]
 
@@ -61,6 +63,21 @@ class Index:
     groups: list[Ranked]
     tracks: list[tuple[str, str, str]]
     albums: dict[str, Album]
+
+    def release(self) -> None:
+        """Drop a detached index in small batches so changing pages stays responsive."""
+        for names in self.groups:
+            if len(names.rows) > _RELEASE_BATCH and names.let_go(_RELEASE_BATCH):
+                QTimer.singleShot(0, self.release)
+                return
+        if len(self.tracks) > _RELEASE_BATCH:
+            del self.tracks[-_RELEASE_BATCH:]
+            QTimer.singleShot(0, self.release)
+            return
+        if len(self.albums) > _RELEASE_BATCH:
+            for _ in range(_RELEASE_BATCH):
+                self.albums.popitem()
+            QTimer.singleShot(0, self.release)
 
 
 def _rank(group: Group) -> Ranked:
@@ -320,6 +337,18 @@ def inventory_picker(
     cache: dict[tuple[int, InventoryFilter], Index] = {}
     lock = Lock()
 
+    def hidden() -> None:
+        # A full path and title index can retain hundreds of thousands of strings. Swap
+        # generations without waiting for the worker. A late read can only fill the old one.
+        nonlocal cache
+        old, cache = cache, {}
+        if old and lock.acquire(blocking=False):
+            try:
+                _, index = old.popitem()
+            finally:
+                lock.release()
+            index.release()
+
     def bounds() -> tuple[int, int]:
         return part_at_cursor(edit) if multi else (0, len(edit.text()))
 
@@ -336,10 +365,11 @@ def inventory_picker(
         key = scope()
         by = artist()
         labels = _labels()
+        visible = cache
 
         def read(stop: Event) -> list[Choice]:
             with lock:
-                data = cache.get(key)
+                data = visible.get(key)
                 if data is None:
                     db = factory if factory is not None else sessions() if sessions else None
                     if db is None:
@@ -347,9 +377,9 @@ def inventory_picker(
                     data = _read_index(db, key[1], field, stop, spellings)
                     if stop.is_set():
                         return []
-                    cache.clear()
-                    cache[key] = data
-            return results(data, field, query, by, labels)
+                    visible.clear()
+                    visible[key] = data
+                return results(data, field, query, by, labels)
 
         return read
 
@@ -361,6 +391,7 @@ def inventory_picker(
         scope=scope,
         delay=75,
         reuse_read=True,
+        on_hide=hidden,
     )
 
 

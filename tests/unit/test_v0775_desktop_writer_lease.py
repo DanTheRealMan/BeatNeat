@@ -45,6 +45,7 @@ from beatneat.db.writer_lease import (
     WriterRecoveringError,
 )
 from beatneat.domain.scope import OperationScope, ScanRoot
+from beatneat.filesystem import work_folder_notes
 from beatneat.ui import app as app_module
 from beatneat.ui.desktop_writer import (
     DESKTOP_WRITER_KIND,
@@ -499,6 +500,29 @@ def test_shared_recovery_keeps_the_desktop_warning_for_each_unclosed_name_once(
             create_session_factory(engine), harness.paths, warn_unclosed=received.append
         )
         assert received == [("song.mp3", "next.mp3")]
+    finally:
+        engine.dispose()
+
+
+def test_the_start_names_a_hidden_folder_that_it_cannot_settle(harness: _Harness) -> None:
+    """0.9.12: once. The next start keeps still about it."""
+
+    folder = harness.paths.data_dir / "Music" / f".beatneat-recovery-{'a' * 32}"
+    folder.mkdir(parents=True)
+    (folder / "Song.mp3").write_bytes(b"a song")
+    received: list[tuple[str, ...]] = []
+    engine = create_database(harness.database)
+    try:
+        for _start in range(2):
+            app_module.run_startup_recovery(
+                create_session_factory(engine), harness.paths, warn_folders=received.append
+            )
+            work_folder_notes.found(folder)  # by a scan
+        app_module.run_startup_recovery(
+            create_session_factory(engine), harness.paths, warn_folders=received.append
+        )
+        assert received == [(str(folder),)]
+        assert (folder / "Song.mp3").read_bytes() == b"a song"
     finally:
         engine.dispose()
 

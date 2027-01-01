@@ -3086,8 +3086,8 @@ TOOL_MEASURE_UNDO_STOPPED = Message(
 TOOL_MEASURE_UNDO_LEFT = Message(
     "tools.measure.undo_left",
     "{n} file stays as it is: {detail}",
-    "Card after Undo, with the reason of the first file.",
-    plural="{n} files stay as they are. The first one: {detail}",
+    "Card after Undo, with the reason; for several files each name with its reason.",
+    plural="{n} files stay as they are. {detail}",
     fields={"n": "number", "detail": "text"},
 )
 TOOL_MEASURE_BACKUPS = Message(
@@ -4167,6 +4167,70 @@ SOUND_SAID_CHANNELS = Message(
     "Sound workshop. Why a song can't be done, such as one with 5.1 sound as MP3. The quoted words "
     "are the name of a step.",
     fields={"format": "text", "most": "text", "channels": "text"},
+)
+_SOUND_MARKS = (
+    "Sound workshop. A note on a song, before and after the new file is written. Chapter marks are "
+    "the places in a long song or a book to which a player can jump. "
+)
+SOUND_SAID_MARKS_PICTURES = Message(
+    "tools.sound.said_marks_pictures",
+    "The chapter pictures make the new file about {n} MB larger, "
+    "because an MP3 keeps a copy for each chapter.",
+    _SOUND_MARKS + "How much extra space the copies take, in megabytes.",
+    fields={"n": "text"},
+)
+SOUND_SAID_MARKS_FULL = Message(
+    "tools.sound.said_marks_full",
+    "The chapter pictures take up more room than an MP3 can hold.",
+    _SOUND_MARKS + "Why this song can't be saved as MP3.",
+)
+SOUND_SAID_MARKS_LATE = Message(
+    "tools.sound.said_marks_late",
+    "A chapter mark comes too late for an M4A file.",
+    _SOUND_MARKS + "Why this song can't be saved as AAC or ALAC.",
+)
+SOUND_SAID_MARKS_LOST = Message(
+    "tools.sound.said_marks_lost",
+    "{n} chapter mark can't be kept in this format.",
+    _SOUND_MARKS + "The new format, such as WAV, has no place for them.",
+    plural="The {n} chapter marks can't be kept in this format.",
+    fields={"n": "number"},
+)
+SOUND_SAID_MARKS_CUT = Message(
+    "tools.sound.said_marks_cut",
+    "{n} chapter mark begins or ends at the cut now.",
+    _SOUND_MARKS + "Silence was cut off the song, and a part of these chapters with it.",
+    plural="{n} chapter marks begin or end at the cut now.",
+    fields={"n": "number"},
+)
+SOUND_SAID_MARKS_GONE = Message(
+    "tools.sound.said_marks_gone",
+    "{n} chapter mark lies in the part that is cut away and goes with it.",
+    _SOUND_MARKS + "Silence was cut off the song, and these whole chapters with it.",
+    plural="{n} chapter marks lie in the part that is cut away and go with it.",
+    fields={"n": "number"},
+)
+TRIM_MARKS = Message(
+    "tools.trim.marks",
+    "Chapter marks",
+    "Trim song starts and ends. A row of the question before a song is cut. The next column says "
+    "that they move with the music.",
+)
+TRIM_MARKS_MOVED = Message(
+    "tools.trim.marks_moved",
+    "Move with the music",
+    "Trim song starts and ends. What happens to the chapter marks of a song that is cut.",
+)
+SOUND_SAID_MARKS_UNREADABLE = Message(
+    "tools.sound.said_marks_unreadable",
+    "Its chapter marks can't be read, so they can't move with the cut.",
+    _SOUND_MARKS + "Why a song that would be cut is left as it is.",
+)
+SOUND_SAID_ODD = Message(
+    "tools.sound.said_odd",
+    "Something in this song can't be written, so the song stays as it is.",
+    "Sound workshop and Convert songs. Why one song of a run was not written: its tags hold a "
+    "value that no format foresees.",
 )
 
 SOUND_RECIPE = Message(
@@ -6170,6 +6234,77 @@ REPAIR_FILES_MP4S_TIP = Message(
     "tools.repair_files.mp4s_tip",
     "A size that still counts a removed video is corrected.",
     "Repair files, tooltip of a check box.",
+)
+REPAIR_FILES_HIDDEN_INCOMPLETE = Message(
+    "tools.repair_files.hidden_incomplete",
+    "Some songs still need checking.",
+    "Repair files, incomplete check.",
+)
+REPAIR_FILES_HIDDEN = Message(
+    "tools.repair_files.hidden",
+    "Hidden songs",
+    "Hidden songs, hidden.",
+)
+REPAIR_FILES_HIDDEN_TIP = Message(
+    "tools.repair_files.hidden_tip",
+    "Check for the Windows Hidden mark. Choose each song to make visible.",
+    "Hidden songs, hidden tip.",
+)
+REPAIR_FILES_HIDDEN_NOW = Message(
+    "tools.repair_files.hidden_now",
+    "Hidden",
+    "Hidden songs, hidden now.",
+)
+REPAIR_FILES_HIDDEN_AFTER = Message(
+    "tools.repair_files.hidden_after",
+    "Visible",
+    "Hidden songs, hidden after.",
+)
+REPAIR_FILES_HIDDEN_KNOWN = Message(
+    "tools.repair_files.hidden_known",
+    "BeatNeat changed this song on {day}.",
+    "Hidden songs, hidden known.",
+    fields={"day": "text"},
+)
+REPAIR_FILES_HIDDEN_UNKNOWN = Message(
+    "tools.repair_files.hidden_unknown",
+    "BeatNeat can't tell what hid this song.",
+    "Hidden songs, hidden unknown.",
+)
+REPAIR_FILES_HIDDEN_GROUP = Message(
+    "tools.repair_files.hidden_group",
+    "Hidden by name or folder",
+    "Hidden songs, hidden group.",
+)
+REPAIR_FILES_HIDDEN_PLACE = Message(
+    "tools.repair_files.hidden_place",
+    "A name starts with a dot or a folder is hidden. The song stays as it is.",
+    "Hidden songs, hidden place.",
+)
+REPAIR_FILES_HIDDEN_SYSTEM = Message(
+    "tools.repair_files.hidden_system",
+    "Windows marks this as a system file. BeatNeat leaves it alone.",
+    "Hidden songs, hidden system.",
+)
+REPAIR_FILES_HIDDEN_ONLINE = Message(
+    "tools.repair_files.hidden_online",
+    "This song is only online. BeatNeat leaves it alone.",
+    "Hidden songs, a song that a cloud drive has not downloaded.",
+)
+REPAIR_FILES_HIDDEN_CHANGE = Message(
+    "tools.repair_files.hidden_change",
+    "Only the Hidden mark goes. The song itself is not touched. Undo puts the mark back.",
+    "Hidden songs, hidden change.",
+)
+REPAIR_FILES_HIDDEN_WINDOWS = Message(
+    "tools.repair_files.hidden_windows",
+    "Only Windows uses the Hidden mark on songs.",
+    "Hidden songs, hidden windows.",
+)
+REPAIR_FILES_HIDDEN_FOLDER = Message(
+    "tools.repair_files.hidden_folder",
+    "Choose a folder or selected songs to check for hidden songs.",
+    "Hidden songs, hidden folder.",
 )
 REPAIR_FILES_SHOW = Message(
     "tools.repair_files.show",

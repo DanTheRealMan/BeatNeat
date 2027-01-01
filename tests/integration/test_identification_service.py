@@ -1519,9 +1519,9 @@ def test_malformed_release_date_is_terminal_before_any_durable_write(tmp_path: P
                 "inventory_records.id = identification_runs.inventory_record_id"
             )
         ).all()
-        musicbrainz_payloads = session.execute(
+        musicbrainz_payloads = session.scalars(
             text("select payload from provider_results where provider = 'musicbrainz'")
-        ).scalars()
+        ).all()
 
     assert outcome.disposition == "failed_terminal"
     assert credential not in " ".join(

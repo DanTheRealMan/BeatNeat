@@ -39,7 +39,9 @@ ejecución grande nunca oculta las anteriores.
 
 - **Estado de ánimo, y BPM y tonalidad.** Un solo **Deshacer** en la fila revierte todo lo que sigue aplicado. Los detalles muestran las canciones en grupos de 50. Usa **Canciones siguientes** o **Canciones anteriores** para ver más. La lista aparte de opciones para deshacer individualmente abarca el grupo actual de hasta 1000 archivos.
 - **Nivelar el volumen y Conversión de formato.** La fila no ofrece **Deshacer** para toda la
-  ejecución. Los detalles muestran todos los archivos, cada uno con su propio **Deshacer**. Para
+  ejecución. Los detalles muestran todos los archivos, cada uno con su propio **Deshacer**.
+  Si varios archivos empezaron a la vez, mantienen el orden en que BeatNeat los registró,
+  incluso al cambiar de página. Para
   revertir de una vez todo lo que aplicaste en Nivelar el volumen, usa **Deshacer…** en su página
   antes de cerrar BeatNeat.
 

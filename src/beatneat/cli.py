@@ -193,7 +193,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="invoke any catalog operation with a JSON object",
         description=(
             "Changes go to the local API server when it holds writing for this library. "
-            "Use absolute paths in the JSON. The terminal handles input and output files."
+            "Use absolute paths in the JSON. The terminal handles input and output files. "
+            "Filtered saved results from library.duplicates.audit add matching_groups to each "
+            "summary.patterns entry alongside groups and removable_groups for the whole entry. "
+            "matching_skipped counts skipped groups within the chosen pattern and filters "
+            "before paging."
         ),
     )
     call.add_argument("operation", help="stable dotted operation name")
@@ -1443,7 +1447,7 @@ def _run_automation(args: argparse.Namespace) -> int:
                         return 0
                     freeze_start_up_objects()
                     if args.transport == "stdio":
-                        server.run(transport="stdio")
+                        _serve_stdio(lambda: server.run(transport="stdio"), server_writer, service)
                     else:
                         server.run(transport="streamable-http", host=args.host, port=args.port)
             finally:
@@ -1928,6 +1932,36 @@ def _give_writing_back(lease: Any, service: Any) -> None:
     service.engine.dispose()
 
 
+def _serve_stdio(serve: Callable[[], None], lease: Any, service: Any) -> None:
+    """Keep the main thread available for Ctrl+C while a client holds its input pipe open.
+
+    The transport may wait indefinitely for a blocking stdin read, even during cancellation.
+    Keep that wait off the signal-handling thread. A normal EOF or exception still follows
+    the caller's regular cleanup path.
+    """
+    from concurrent.futures import Future
+
+    finished: Future[None] = Future()
+
+    def run() -> None:
+        try:
+            serve()
+        except BaseException as exc:
+            finished.set_exception(exc)
+        else:
+            finished.set_result(None)
+
+    worker = Thread(target=run, name="beatneat-stdio", daemon=True)
+    worker.start()
+    try:
+        while worker.is_alive():
+            # Windows delivers the Python signal handler between bounded waits.
+            worker.join(timeout=0.1)
+        finished.result()
+    except KeyboardInterrupt:
+        _exit_drained_process(lease, service, wait_seconds=SIGNAL_WAIT_SECONDS)
+
+
 def _exit_drained_process(lease: Any, service: Any, *, wait_seconds: float | None = None) -> None:
     """End a drained MCP server: close the database, release the lease, exit (0.7.69).
     0.9.11: a stop signal too, with less time (``wait_seconds``)."""
@@ -1981,7 +2015,7 @@ def _run_playback_mcp(args: argparse.Namespace) -> int:
     try:
         with _watch_read_only_mcp(service.activity, service):
             if args.transport == "stdio":
-                server.run(transport="stdio")
+                _serve_stdio(lambda: server.run(transport="stdio"), None, service)
             else:
                 server.run(transport="streamable-http", host=args.host, port=args.port)
     finally:
@@ -2034,11 +2068,15 @@ def _run_client_mcp(args: argparse.Namespace) -> int:
         reconfigure(encoding="utf-8")
     activity = ActivityRegistry()
     with _watch_read_only_mcp(activity, None):
-        serve(
-            client,
-            sys.stdin,
-            sys.stdout,
-            request_context=lambda: activity.track("MCP playback request", transport="mcp"),
+        _serve_stdio(
+            lambda: serve(
+                client,
+                sys.stdin,
+                sys.stdout,
+                request_context=lambda: activity.track("MCP playback request", transport="mcp"),
+            ),
+            None,
+            None,
         )
     return 0
 
@@ -2330,6 +2368,23 @@ def _recover_server(service: Any, label: str, step: Callable[[int, str], None]) 
                 "offers to the nearest choice (see Activity)",
                 file=sys.stderr,
             )
+    # 0.9.12: the desktop shows this once; a server without one names it in its log.
+    try:
+        from beatneat.db.settings_repository import UserSettingsRepository
+
+        with service.session_factory() as session:
+            unread = UserSettingsRepository(session).unread()
+    except Exception as error:  # a note must never keep the server from starting
+        report["settings_unread_error"] = type(error).__name__
+    else:
+        if unread is not None:
+            report["settings_unread"] = list(unread.names)
+            what = ", ".join(unread.names[:20]) or "the saved settings"
+            print(
+                f"{label}: this version can't read all of what is saved for {what!a}. It uses "
+                "the default or a more careful choice; what is saved stays",
+                file=sys.stderr,
+            )
     # 0.8.65 verification: the saved covers an Apply's confirmation listed and that were held
     # or failed are written after recovery, by a run of their own
     # (``_start_saved_cover_catch_up``), never in here: writes are refused until recovery ends.
@@ -2388,6 +2443,17 @@ def _print_recovery_summary(label: str, summary: Any) -> None:
         # 0.9.2: files that didn't follow their album. Activity says why.
         print(
             f"{label}: {len(left)} file(s) stay in an old album folder; see Activity",
+            file=sys.stderr,
+        )
+    if returned := getattr(summary, "held_files_returned", 0):
+        print(
+            f"{label}: put back {returned} file(s) that an interrupted removal held",
+            file=sys.stderr,
+        )
+    for place in getattr(summary, "hidden_folders_left", ()):
+        # 0.9.12: named once. Nobody can prove whose files are in there.
+        print(
+            f"{label}: an interrupted change left files in {place!a}; they stay, see Activity",
             file=sys.stderr,
         )
     if summary.file_examined:

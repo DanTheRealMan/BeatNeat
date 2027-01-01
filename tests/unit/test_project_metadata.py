@@ -6,6 +6,7 @@ import tomllib
 from pathlib import Path
 
 import yaml
+from tests.ci_matrix import ci_rows
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -215,7 +216,7 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     # 0.7.95: the test processes skip fsync on the shared runner disk (libeatmydata).
     assert "apt-get install -y -qq --no-install-recommends eatmydata" in workflow
     assert "$env:LD_PRELOAD = $eatmydata.FullName" in workflow
-    assert '"--ci-shard-count=${{ matrix.shard_count }}",' in workflow
+    assert '"--ci-shard-count=$($selection.shard_count)",' in workflow
     assert '"--ci-shard-durations=.github/ci-test-durations.json"' in workflow
     assert yaml.safe_load(workflow)["jobs"]["quality"]["needs"] == CI_SHARD_JOBS
     assert 'Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"' in workflow
@@ -230,7 +231,11 @@ def test_only_the_private_push_can_split_qt_and_the_other_matrices_stay_serial()
     for name in CI_SHARD_JOBS:
         split = name == "test-shards"
         assert jobs[name]["runs-on"] == (SPLIT_RUNNER if split else CI_RUNS_ON)
-        special = DUAL + " && 6 || " if split else ""
+        special = (
+            "github.event.repository.visibility == 'public' && 9 || " + DUAL + " && 6 || "
+            if split
+            else ""
+        )
         assert jobs[name]["strategy"]["max-parallel"] == (
             "${{ " + special + CI_PRIVATE + " && 1 || 8 }}"
         )
@@ -241,9 +246,9 @@ def test_only_the_private_push_can_split_qt_and_the_other_matrices_stay_serial()
             "format('single-{0}-{1}', github.run_id, matrix.shard) }}",
             "queue": "max",
         }
-    entries = jobs["test-shards"]["strategy"]["matrix"]["include"]
+    entries = ci_rows(jobs["test-shards"])
     for job in CI_SHARD_JOBS:
-        for row in jobs[job]["strategy"]["matrix"]["include"]:
+        for row in ci_rows(jobs[job]):
             assert type(row["remote"]) is bool and type(row["second"]) is bool
             if job != "test-shards":
                 assert not row["remote"] and not row["second"]
@@ -274,9 +279,13 @@ def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them
         "test-stateful": ["stateful-1", "stateful-2"],
     }
     base = jobs["test-shards"]
+    assert [row["shard"] for row in ci_rows(base, "public")] == [
+        "integration",
+        *(f"qt-{i}" for i in range(1, 9)),
+    ]
     for name, expected in groups.items():
         job = jobs[name]
-        assert [entry["shard"] for entry in job["strategy"]["matrix"]["include"]] == expected
+        assert [entry["shard"] for entry in ci_rows(job)] == expected
         assert job["strategy"]["fail-fast"] is False
         assert job["needs"] == (
             ["already-tested", "test-unit"] if name == "test-stateful" else "already-tested"
@@ -306,13 +315,13 @@ def test_ci_passes_the_selected_file_list_to_every_worker_or_stops_before_pytest
         < step.index("Set-Content test-files.txt")
     )
     assert step.index('"@test-files.txt"') < step.index("uv run pytest @common")
-    assert '"--ci-shard-index=${{ matrix.shard_index }}"' in step
+    assert '"--ci-shard-index=$($selection.shard_index)"' in step
     assert "COVERAGE_FILE: .coverage.${{ matrix.shard }}" in workflow
     jobs = yaml.safe_load(workflow)["jobs"]
     parallel = [
         entry
         for name in CI_SHARD_JOBS
-        for entry in jobs[name]["strategy"]["matrix"]["include"]
+        for entry in ci_rows(jobs[name])
         if entry["lane"].startswith("parallel-")
     ]
     assert {entry["shard"]: entry["workers"] for entry in parallel} == {
@@ -322,21 +331,22 @@ def test_ci_passes_the_selected_file_list_to_every_worker_or_stops_before_pytest
         "unit-rest": 3,
         "integration": 2,
     }
-    # 0.9.2: only the automation part splits its cases again (two halves by recorded times).
-    assert {
-        s["shard"]: (s["shard_index"], s["shard_count"])
-        for s in parallel
-        if (s["shard_index"], s["shard_count"]) != (0, 1)
-    } == {"unit-automation-1": (0, 2), "unit-automation-2": (1, 2)}
-    # Every matrix entry is the plan's shard of that name: lane, workers, case index and count.
-    from scripts.ci_test_plan import TEST_SHARDS
+    # Only the planner determines case indices and counts, including automation's two halves.
+    assert '--layout "$env:CI_LAYOUT" --selection' in step
+    assert "$files = @($selection.files)" in step
+    from scripts.ci_test_plan import shards_for_layout
 
-    entries = [
-        entry for name in CI_SHARD_JOBS for entry in jobs[name]["strategy"]["matrix"]["include"]
-    ]
-    assert sorted(
-        (e["shard"], e["lane"], e["workers"], e["shard_index"], e["shard_count"]) for e in entries
-    ) == sorted((s.name, s.lane, s.workers, s.shard_index, s.shard_count) for s in TEST_SHARDS)
+    for layout in ("private", "public"):
+        entries = [e for name in CI_SHARD_JOBS for e in ci_rows(jobs[name], layout)]
+        parts = shards_for_layout(layout)
+        assert sorted((e["shard"], e["lane"], e["workers"]) for e in entries) == sorted(
+            (s.name, s.lane, s.workers) for s in parts
+        )
+        assert {
+            s.name: (s.shard_index, s.shard_count)
+            for s in parts
+            if s.lane.startswith("parallel-") and (s.shard_index, s.shard_count) != (0, 1)
+        } == {"unit-automation-1": (0, 2), "unit-automation-2": (1, 2)}
     assert "uv sync --frozen --all-groups --extra plugins" in workflow
     tools = _ci_step(workflow, "Install MKVToolNix (the Matroska tool checks)")
     assert "if: matrix.shard == 'unit'" in tools
@@ -566,12 +576,8 @@ def test_ci_hands_shard_evidence_through_the_runners_shared_volume() -> None:
     every_lane = _ci_step(workflow, "Every lane's evidence is here")
     combine = _ci_step(workflow, "Combine and enforce coverage")
     assert "if: steps.evidence.outputs.missing != ''" in download
-    assert 'throw "Missing shard evidence' in every_lane
-    assert '@("junit-$lane.xml", ".coverage.$lane")' in every_lane
-    assert "foreach ($lane in $lanes)" in every_lane
-    assert "scripts/ci_test_plan.py --check-shards @lanes" in every_lane
-    assert "$pairs.Count -ne 2 * $lanes.Count" in every_lane
-    assert "Get-Item -Force $path).Length" in every_lane
+    assert 'scripts.ci_shard_evidence check $testEvidence --layout "$env:CI_LAYOUT"' in every_lane
+    assert "if ($LASTEXITCODE -ne 0)" in every_lane
     assert combine.count("if ($LASTEXITCODE -ne 0)") == 3
     positions = [workflow.index(step) for step in (collect, download, every_lane, combine)]
     assert positions == sorted(positions)
@@ -584,24 +590,14 @@ def test_ci_hands_shard_evidence_through_the_runners_shared_volume() -> None:
     assert "AddDays(-7)" in keep_combined  # the volume keeps a week of runs
     assert "if: steps.keep_combined.outputs.volume != 'true'" in upload_combined
 
-    # The quality job finds the lanes by this pattern; it must see exactly the matrix's shards.
-    pattern = re.compile(r"^\s+- shard: (\S+)\s*$", re.MULTILINE)
-    assert r"'^\s+- shard: (\S+)\s*$'" in collect
-    assert r"'^\s+- shard: (\S+)\s*$'" in every_lane
-    assert pattern.findall(workflow) == [
-        "integration",
-        "qt-1",
-        "qt-2",
-        "qt-3",
-        "qt-4",
-        "qt-5",
-        "unit",
-        "unit-automation-1",
-        "unit-automation-2",
-        "unit-rest",
-        "stateful-1",
-        "stateful-2",
-    ]
+    assert 'scripts/ci_test_plan.py --layout "$env:CI_LAYOUT" --list-shards' in collect
+    assert "if ($LASTEXITCODE -ne 0" in collect
+    assert "Select-String -Path .github/workflows/ci.yml" not in workflow
+    assert yaml.safe_load(workflow)["env"]["CI_LAYOUT"] == (
+        "${{ github.event.repository.visibility == 'public' && 'public' || 'private' }}"
+    )
+    assert "format('test-evidence-{0}', matrix.shard)" in workflow
+    assert "'test-evidence-*'" in download
 
 
 def test_ci_keeps_the_same_primary_pool_for_reruns() -> None:
@@ -689,6 +685,11 @@ def test_ci_skips_a_default_branch_push_of_a_commit_already_tested_on_another_br
     assert "$_.head_branch -ne $env:GITHUB_REF_NAME" in body
     assert '$_.event -in @("push", "workflow_dispatch")' in body
     assert '$_.conclusion -eq "success"' in body
+    # A pass from the other layout or with a missing group must run again.
+    assert '$env:CI_LAYOUT -eq "public"' in body
+    assert '"/jobs?per_page=100"' in body
+    assert "Compare-Object" in body
+    assert "Combined coverage, quality, security, and artifacts" in body
     # A failed check never skips anything.
     assert '$tested = "false"' in body
     assert "} catch {" in body

@@ -16,6 +16,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import re
 import shutil
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -332,7 +333,10 @@ def test_an_os_error_is_recorded_with_its_errno_message_and_path(
         assert os_error["name_utf8_bytes"] == utf8_length(manifest.staging_path.name)
     detail = raised.value.detail
     assert detail is not None and detail["os_error"]["path_role"] == "staged_copy"
-    assert "staged copy" in str(raised.value) and "No space left" in str(raised.value)
+    # The journal keeps what the system said. The person reads which drive is full.
+    said = str(raised.value)
+    assert re.match(r"(Drive [A-Z]:|The drive for the destination folder) is full\. ", said), said
+    assert said.endswith(" Nothing changed.")
     assert manifest.source.path.read_bytes() == original
 
 

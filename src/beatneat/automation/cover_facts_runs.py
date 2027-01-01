@@ -52,7 +52,6 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -60,11 +59,7 @@ from sqlalchemy import and_, literal, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.album_index import is_compilation_album
-from beatneat.application.cover_fact_reader import (
-    changed_between,
-    file_identity,
-    read_cover_facts,
-)
+from beatneat.application.cover_fact_reader import read_cover_facts
 from beatneat.application.cover_facts import (
     FACTS_TABLE,
     UNREADABLE_STATUSES,
@@ -75,8 +70,13 @@ from beatneat.application.cover_facts import (
     summarize_album_covers,
 )
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.inspection_worker import CoverOutcome as _Outcome
+from beatneat.application.inspection_worker import ReadTarget
+from beatneat.application.inspection_worker import read_in_worker as _read_in_worker
+from beatneat.application.inspection_worker import read_one as _read_one
 from beatneat.application.parallel_work import configured_worker_processes, ordered_map
 from beatneat.db.cover_facts_repository import CoverFactsStore, FactEntry
+from beatneat.db.folded_text import NAME_SEPARATOR, folded_name
 from beatneat.db.inventory_selection import InventorySelection, SelectionCancelled
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
@@ -100,16 +100,6 @@ SUMMARY_FILTERS: Final = ("all", "attention", "mixed", "small")
 ACTIVITY_NAME: Final = "Reading cover facts"
 
 type Progress = Callable[[int, int, str], None]
-
-
-@dataclass(frozen=True, slots=True)
-class ReadTarget:
-    """One Library file to read: its record and the identity the inventory holds."""
-
-    record_id: int
-    path: str
-    size_bytes: int
-    modified_time_ns: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,51 +192,6 @@ def select_targets(
 
 
 # One file's outcome: (target, facts or None, the identity read, why not stored).
-type _Outcome = tuple[ReadTarget, CoverFacts | None, tuple[int, int] | None, str | None]
-
-
-def _read_one(
-    target: ReadTarget,
-    reader: Callable[[str], CoverFacts],
-    cancelled: Callable[[], bool],
-    hold: Callable[[], bool] | None = None,
-) -> _Outcome:
-    # A paused read holds here, before the next file (the files being read finish first).
-    if cancelled() or (hold is not None and not hold()):
-        return target, None, None, "not_processed"
-    before = file_identity(target.path)
-    if before is None:
-        return target, None, None, "unavailable"
-    if before[:2] != (target.size_bytes, target.modified_time_ns):
-        # The file changed since the scan recorded it: its facts would not be current for the
-        # inventory's row (nothing is stored until a scan records the change).
-        return target, None, None, "changed_since_scan"
-    try:
-        facts = reader(target.path)
-    except OSError:
-        return target, None, None, "unavailable"
-    except Exception as error:  # one file's surprise is its outcome, never the job's end
-        return target, None, None, f"{type(error).__name__}: {error}"[:300]
-    if changed_between(before, file_identity(target.path)):
-        return target, None, None, "changed_during_read"
-    return target, facts, (before[0], before[1]), None
-
-
-def _not_cancelled() -> bool:
-    return False
-
-
-def _module_reader(path: str) -> CoverFacts:
-    """This module's ``read_cover_facts``, looked up when called."""
-
-    return read_cover_facts(path)
-
-
-# 0.8.36 (part RC): one file read in a worker process of the shared pool (a cancel or a pause is
-# honoured between files by the caller, which stops taking the outcomes).
-_read_in_worker: Final = partial(_read_one, reader=_module_reader, cancelled=_not_cancelled)
-
-
 def _chunks(targets: Sequence[ReadTarget]) -> Iterator[Sequence[ReadTarget]]:
     for start in range(0, len(targets), CHUNK):
         yield targets[start : start + CHUNK]
@@ -518,7 +463,7 @@ def library_albums(factory: sessionmaker[Session]) -> dict[str, _Album]:
         if not title:
             continue
         owner = " ".join(str(album_artist or artist or "").split())
-        key = f"{owner.casefold()}\x1f{title.casefold()}"
+        key = f"{folded_name(owner)}{NAME_SEPARATOR}{folded_name(title)}"
         entry = albums.get(key)
         if entry is None:
             entry = albums[key] = _Album(Counter(), Counter(), [])

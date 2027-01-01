@@ -89,7 +89,7 @@ _RUN_EVENTS: Final = text(
 ).bindparams(bindparam("runs", expanding=True))
 _RUN_SOURCES: Final = text(
     "SELECT source_path, occurred_at FROM format_conversion_events "
-    "WHERE run_id = :run AND event_index = 1 ORDER BY sequence"
+    "WHERE run_id = :run AND event_index = 1 ORDER BY occurred_at, sequence"
 ).columns(occurred_at=DateTime())
 _RUN_NOT_SETTLED: Final = (
     text(

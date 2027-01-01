@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 
 from beatneat import APP_NAME
 from beatneat.application.backup_retention import (
@@ -237,7 +238,7 @@ def test_a_refused_settings_save_changes_nothing_and_says_why(
     _read_only(window)
 
     # The fake lease leaves the engine unguarded; this is the refusal the guard raises.
-    def refused_save(_repository: object, _settings: UserSettings) -> None:
+    def refused_save(*_arguments: object, **_options: object) -> None:
         raise WriterLeaseUnavailableError("Another BeatNeat process holds the lease: " + SERVER)
 
     monkeypatch.setattr(UserSettingsRepository, "save", refused_save)
@@ -353,7 +354,7 @@ def test_a_refused_theme_switch_shows_the_saved_theme_again(
     window, _factory = _window(qtbot, tmp_path, theme="midnight")
     _read_only(window)
 
-    def refused_save(_repository: object, _settings: UserSettings) -> None:
+    def refused_save(*_arguments: object, **_options: object) -> None:
         raise WriterLeaseUnavailableError("Another BeatNeat process holds the lease: " + SERVER)
 
     monkeypatch.setattr(UserSettingsRepository, "save", refused_save)
@@ -368,6 +369,24 @@ def test_a_refused_theme_switch_shows_the_saved_theme_again(
     banner = window.banners.banner("writer")
     assert banner is not None and banner.objectName() == "readOnlyStartupNotice"
     assert SERVER in banner.text()
+
+
+def test_a_theme_that_could_not_be_saved_is_not_shown(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.12: also when another program keeps the library locked, not only without the lease."""
+    window, _factory = _window(qtbot, tmp_path, theme="midnight")
+
+    def busy(*_arguments: object, **_options: object) -> None:
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(UserSettingsRepository, "save", busy)
+    switch = window.top_bar.theme_switch
+    with qtbot.captureExceptions() as raised:
+        switch.setCurrentIndex(switch.findData("light"))
+
+    assert [kind for kind, _error, _trace in raised] == [OperationalError]  # reported as before
+    assert switch.currentData() == window._user_settings.theme == "midnight"
 
 
 @pytest.mark.parametrize("in_background", [False, True], ids=["synchronous", "application"])
@@ -600,6 +619,7 @@ def test_home_follows_delayed_start_and_delivers_warning_once(
 
     def recover() -> int:
         writer.warn_unclosed(("First.mp3",))
+        writer.warn_folders(("Album/.convert-1",))
         return jobs
 
     writer = DesktopWriter(
@@ -617,9 +637,13 @@ def test_home_follows_delayed_start_and_delivers_warning_once(
     _flush(qtbot)
     assert line.isHidden() and resumed == ([jobs] if jobs else [])
     assert len(notices) == 1 and "First.mp3" in notices[0]
+    folders = window.banners.banner("hiddenFolders")  # it has a button, the way to Activity
+    assert folders is not None and ".convert-1" in folders.text()
+    folders.dismiss()
     window._database_writer_changed.emit()
     _flush(qtbot)
     assert line.isHidden() and len(notices) == 1
+    assert window.banners.banner("hiddenFolders") is None
     assert resumed == ([jobs] if jobs else [])
     assert inspected == ([] if jobs else [True])
 

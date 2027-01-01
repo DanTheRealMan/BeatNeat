@@ -1481,6 +1481,7 @@ def assess_recovery_capacity_for(
     if response == "current":
         return check
     from beatneat.ui import messages_write_safety as words
+    from beatneat.ui.storage_sizes import storage_size
 
     if (
         check.allowed
@@ -1494,8 +1495,8 @@ def assess_recovery_capacity_for(
     values = {item.name: getattr(check, item.name) for item in fields(check)}
     reason = words.ROOM_NEEDED(
         count=f"{planned_file_count:,}",
-        needed=f"{planned_bytes:,}",
-        free=f"{check.disk_free_bytes:,}",
+        needed=storage_size(planned_bytes),
+        free=storage_size(check.disk_free_bytes),
     )
     action = {
         "pause": words.ROOM_RETRY,

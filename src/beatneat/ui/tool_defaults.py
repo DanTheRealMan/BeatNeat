@@ -17,7 +17,9 @@ def folder_recursive(settings: UserSettings) -> bool:
 def repair_checks(settings: UserSettings) -> tuple[str, ...]:
     from beatneat.ui.repair_files_tool import KINDS
 
-    return tuple(kind for kind in KINDS if getattr(settings, "tool_check_" + kind))
+    return tuple(
+        kind for kind in (*KINDS, "hidden_songs") if getattr(settings, "tool_check_" + kind, False)
+    )
 
 
 class ToolDefaults:

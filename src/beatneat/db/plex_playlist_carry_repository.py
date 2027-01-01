@@ -266,10 +266,11 @@ class PlexPlaylistCarryStore:
         events = self.events(carry_id)
         return fold_carry(events) if events else None
 
-    def open_carries(self) -> tuple[PlexPlaylistCarry, ...]:
-        """Every carry whose latest event is CAPTURED, RETARGETED or FAILED, oldest first."""
+    def open_carries(self, playlist_key: str | None = None) -> tuple[PlexPlaylistCarry, ...]:
+        """Every carry whose latest event is CAPTURED, RETARGETED or FAILED, oldest first.
+        ``playlist_key``: only those of one playlist."""
 
-        return self._carries_with_heads(OPEN_EVENTS, limit=None)
+        return self._carries_with_heads(OPEN_EVENTS, limit=None, playlist_key=playlist_key)
 
     def captured(
         self, *, sources: Iterable[str] = (), batch_id: str | None = None
@@ -328,23 +329,32 @@ class PlexPlaylistCarryStore:
         return carries
 
     def _carries_with_heads(
-        self, heads: Iterable[str], *, limit: int | None, newest_first: bool = False
+        self,
+        heads: Iterable[str],
+        *,
+        limit: int | None,
+        newest_first: bool = False,
+        playlist_key: str | None = None,
     ) -> tuple[PlexPlaylistCarry, ...]:
         placeholders = ",".join(f"'{head}'" for head in sorted(heads) if head in EVENT_TYPES)
         order = "DESC" if newest_first else "ASC"
         bound = "LIMIT :limit" if limit is not None else ""
+        only = "head.playlist_key = :playlist_key AND " if playlist_key is not None else ""
         with self._session_factory() as session:
             identifiers = [
                 str(row[0])
                 for row in session.execute(
                     text(
                         "SELECT head.carry_id FROM plex_playlist_carry_events head "
-                        "WHERE head.event_index = (SELECT MAX(event_index) FROM "
+                        f"WHERE {only}head.event_index = (SELECT MAX(event_index) FROM "
                         "plex_playlist_carry_events other WHERE other.carry_id = head.carry_id) "
                         f"AND head.event_type IN ({placeholders}) "  # nosec B608
                         f"ORDER BY head.sequence {order} {bound}"
                     ),
-                    {"limit": limit},
+                    {
+                        **({} if limit is None else {"limit": limit}),
+                        **({} if playlist_key is None else {"playlist_key": playlist_key}),
+                    },
                 ).all()
             ]
         return self.carries(identifiers)

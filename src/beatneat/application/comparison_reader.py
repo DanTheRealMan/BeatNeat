@@ -26,6 +26,8 @@ POLL: Final = 0.05
 _READER: Final = threading.Lock()
 # Duplicates' MPEG version 1 includes APE. Keep our definition independent.
 _MPEG_SOUND_VERSION: Final = 1001
+# Legacy M4A binds sample tables and playback edits; never exchange this with mdat-only checks.
+LEGACY_M4A_VERSION: Final = 1002
 
 
 def sound_version(path: str) -> int:
@@ -47,6 +49,7 @@ class Read:
     problem: str | None = None
     exhausted: bool = False
     duplicates_audio: bytes | None = None
+    legacy_m4a: bool = False
 
 
 def _identity(found: os.stat_result) -> tuple[int, ...]:
@@ -344,6 +347,7 @@ class _Stream(io.RawIOBase):
 
 class _AudioPath(Path):
     blocks: _Blocks
+    legacy_m4a: bool = False
 
     def open(self, *args: Any, **kwargs: Any) -> Any:
         if (args[0] if args else kwargs.get("mode", "r")) != "rb":
@@ -363,6 +367,12 @@ class _AudioPath(Path):
 
                 with self.open("rb") as stream:
                     if not readable_mp4_audio_header(stream, self.blocks.size):
+                        if self.suffix.lower() == ".m4a" and self.blocks.block(0)[4:8] != b"ftyp":
+                            from beatneat.audio.legacy_m4a import legacy_audio_digest
+
+                            result = legacy_audio_digest(stream, self.blocks.size)
+                            self.legacy_m4a = result is not None
+                            return result
                         return None
             return media_audio_payload_digest(self)
         except (ID3WriteError, OSError, ValueError, OverflowError):
@@ -438,6 +448,7 @@ def _read(path: Path, audio: bool, pace: Pace) -> Read:
             whole,
             payload,
             duplicates_audio=source.blocks.duplicates_audio,
+            legacy_m4a=source.legacy_m4a,
         )
     except _Rewritten:
         raise

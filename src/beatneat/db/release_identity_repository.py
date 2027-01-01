@@ -25,6 +25,7 @@ from beatneat.audio.id3_writer import ManagedID3Values
 from beatneat.db.models import InventoryRecordModel, ReviewDecisionModel
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.identification import RELEASE_IDS_PROVIDER
+from beatneat.domain.not_in_library import not_in_library
 
 RELEASE_IDS_CANDIDATE_PREFIX: Final = "release-ids:"
 
@@ -53,7 +54,7 @@ def record_release_ids_decision(
         )
     )
     if inventory is None:
-        raise ValueError(f"Unknown inventory path: {path}")
+        raise ValueError(not_in_library(path))
     if not values.title or not values.artist:
         raise ValueError("A release-identity repair needs the file's title and artist.")
     candidate = candidate_id or f"{RELEASE_IDS_CANDIDATE_PREFIX}{uuid.uuid4()}"

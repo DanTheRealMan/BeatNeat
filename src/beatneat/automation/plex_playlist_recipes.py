@@ -927,6 +927,7 @@ class PlexPlaylistRecipes:
                 "skipped": skipped,
                 "match_count": selection.match_count,
                 "kept_count": len(after),
+                **selection.tempo_offer(),
                 **ordering,
             },
         )

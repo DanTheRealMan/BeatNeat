@@ -14,6 +14,7 @@ row and its reason). An entry that is not a file path has no path in Activity.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
@@ -29,6 +30,7 @@ KIND: Final = "tool_run"
 # character a library path uses in practice; a path holding one is shown as written.
 _ENTRY: Final = " ‖ "
 _REASON: Final = " ⇒ "
+_QUOTED: Final = "recovery-path-json="
 _MESSAGE_LIMIT: Final = 4_000
 _MAX_LISTED: Final = 40
 
@@ -137,6 +139,81 @@ def record_summary(
         if listed
         else f"{line}."
     )
+    return _append_summary(session_factory, tool, title, message, fence)
+
+
+def _place_text(label: str, detail: str) -> str:
+    """Quote separators, whitespace and undecodable filename bytes before SQLite sees them."""
+    item = f"{label}{_REASON}{detail}"
+    if (
+        " ".join(item.split()) != item
+        or "‖" in label + detail
+        or "⇒" in label + detail
+        or any("\ud800" <= char <= "\udfff" for char in item)
+    ):
+        return _QUOTED + json.dumps([label, detail], separators=(",", ":")).replace(" ", r"\u0020")
+    return item
+
+
+def record_places(
+    session_factory: sessionmaker[Session],
+    *,
+    tool: str,
+    title: str,
+    summary: str,
+    entries: Sequence[tuple[str, str]],
+) -> set[int]:
+    """Page exact recovery paths across Activity rows. Only acknowledge completed rows."""
+    recorded: set[int] = set()
+    page: list[str] = []
+    indices: list[int] = []
+    length = 0
+
+    def finish() -> None:
+        if page and _append_summary(
+            session_factory, tool, title, summary + ": " + _ENTRY.join(page), None
+        ):
+            recorded.update(indices)
+
+    capacity = _MESSAGE_LIMIT - len(summary) - 2
+    for index, (label, detail) in enumerate(entries):
+        # Workflow messages collapse whitespace. Escape just the exceptional paths and decode
+        # them when the row opens, including names containing the Activity separators.
+        item = _place_text(label, detail)
+        if length + len(item) > capacity:
+            finish()
+            page, indices, length = [], [], 0
+        if len(item) > capacity:
+            # One unusually long path. Keep every part, even when a page fails to save.
+            # JSON can need two six-character escapes per character.
+            size = (capacity - 64) // (12 if item.startswith(_QUOTED) else 1)
+            parts = [detail[n : n + size] for n in range(0, len(detail), size)]
+            if all(
+                _append_summary(
+                    session_factory,
+                    tool,
+                    title,
+                    f"{summary}: " + _place_text(f"{n}/{len(parts)}", part),
+                    None,
+                )
+                for n, part in enumerate(parts, 1)
+            ):
+                recorded.add(index)
+            continue
+        page.append(item)
+        indices.append(index)
+        length += len(item) + len(_ENTRY)
+    finish()
+    return recorded
+
+
+def _append_summary(
+    session_factory: sessionmaker[Session],
+    tool: str,
+    title: str,
+    message: str,
+    fence: Callable[[Session], bool] | None,
+) -> str | None:
     operation_id = uuid4().hex
     store = WorkflowActivityEventStore(session_factory)
     try:
@@ -182,6 +259,14 @@ def left_out_tracks(message: str) -> tuple[tuple[str, str, str | None], ...]:
         return ()
     tracks: list[tuple[str, str, str | None]] = []
     for entry in body.split(_ENTRY.strip()):
+        if entry.strip().startswith(_QUOTED):
+            try:
+                pair = json.loads(entry.strip().removeprefix(_QUOTED))
+            except (ValueError, RecursionError):
+                pair = None
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) for v in pair):
+                tracks.append((pair[0], pair[1], None))
+                continue
         path, found, reason = entry.strip().partition(_REASON.strip())
         if not found:
             if entry.strip():
@@ -203,6 +288,7 @@ __all__ = [
     "left_out_files",
     "left_out_tracks",
     "record_left_out",
+    "record_places",
     "record_summary",
     "summary_line",
 ]

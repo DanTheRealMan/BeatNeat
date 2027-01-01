@@ -22,6 +22,7 @@ from typing import Any, Final
 from beatneat.ai_app_choice import starting_point
 from beatneat.application.job_progress import ScopeProgress, eta_text
 from beatneat.application.recovery_root_names import suggested_folder
+from beatneat.domain.byte_sizes import size_text
 from beatneat.installer import (
     DEFAULT_DOWNLOAD_RETENTION_DAYS,
     MAX_DOWNLOAD_RETENTION_DAYS,
@@ -1322,7 +1323,7 @@ def _offer_saved_download(
             return EXIT_OK
         remaining = preview.total - preview.saved
         detail = (
-            f"{preview.saved:,} bytes saved · {remaining:,} bytes left "
+            f"{size_text(preview.saved)} saved · {size_text(remaining)} left "
             f"· {preview.saved / preview.total:.0%}"
         )
         if not preview.saved:
@@ -1356,7 +1357,7 @@ def _offer_saved_download(
             return EXIT_OK
         freed = discard_saved_download(root, assets, preview)
         console.status(
-            "pass", "Discarded the saved Mood model download", f"{freed:,} bytes cleared"
+            "pass", "Discarded the saved Mood model download", f"{size_text(freed)} cleared"
         )
         return EXIT_OK
     except (OSError, LayoutError, ValueError) as error:

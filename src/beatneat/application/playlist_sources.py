@@ -222,7 +222,18 @@ class PlexPlaylistSource:
             plan_digest(["plex", client.server_url, key, found.title, identity]),
             len(items),
             _plex_block(found, rules),
+            origin=found.guid or "",
         )
+
+    def server(self) -> str:
+        """0.9.12: what tells this Plex server from another ("": it doesn't say)."""
+
+        try:
+            _settings, client, _mapper = self.connect()
+            found = str(client.status().machine_identifier)
+        except (PlexIntegrationError, OSError, ValueError):
+            return ""
+        return "" if found == "unknown" else found
 
     def _entries(
         self, items: Sequence[PlexPlaylistItem], mapper: PlexPathMapper

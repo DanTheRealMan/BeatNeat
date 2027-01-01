@@ -877,6 +877,12 @@ SCHEDULE_SOUND_CHECK = Message(
     "Settings, read-only overview.",
     fields={"state": "text"},
 )
+COPIES_CHECK = Message(
+    "settings.overview.copies_check",
+    "Desktop or server · renew the playlist copies you chose between {start} and {end}",
+    "Settings, read-only overview.",
+    fields={"start": "text", "end": "text"},
+)
 TAG_CHECK = Message(
     "settings.overview.tag_check",
     "Desktop or server · check for missing playlist tags every 5 minutes",

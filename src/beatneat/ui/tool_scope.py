@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QButtonGroup, QFrame, QLabel, QRadioButton, QVBoxL
 from beatneat.messages import display_number
 from beatneat.ui import review_messages as labels
 from beatneat.ui.focus_order import one_tab_stop
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.wrapping_row import EqualColumnsLayout
 
@@ -43,8 +44,8 @@ class _Card(QFrame):
         self.note.setObjectName("toolPageScopeNote")
         self.note.setTextFormat(Qt.TextFormat.PlainText)
         self.note.setWordWrap(True)
-        self.note.setVisible(bool(choice.note))
         column.addWidget(self.note)
+        show_part(self.note, bool(choice.note))
         column.addStretch(1)
         self.button.toggled.connect(self._show_chosen)
         self.set_count(None)
@@ -106,7 +107,7 @@ class ScopeCards(QWidget):
             self._layout.addWidget(card)
             self.cards[choice.value] = card
         self._one_stop()
-        self.setVisible(bool(self.cards))
+        show_part(self, bool(self.cards))
 
     def _one_stop(self) -> None:
         one_tab_stop(card.button for card in self.cards.values())
@@ -174,7 +175,7 @@ class CoverageLine(QLabel):
     def show_text(self, text: str) -> None:
         self.setText(text)
         self.setAccessibleName(text)
-        self.setVisible(bool(text))
+        show_part(self, bool(text))
 
 
 __all__ = ["CoverageLine", "ScopeCards", "ScopeChoice"]

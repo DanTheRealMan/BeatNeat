@@ -1229,7 +1229,7 @@ or the Delete key removes it. BeatNeat always puts them in the order that is bes
 
 | Step | What it does |
 |---|---|
-| **Cut silence** | Takes long silence away at the start and the end. Silence inside a song stays. |
+| **Cut silence** | Takes long silence away at the start and the end. Silence inside a song stays. Chapter marks move with the music. |
 | **Mono or stereo** | Mixes a song down to fewer channels. BeatNeat holds it back if the mix loses most of the sound. |
 | **Take away rumble** | Takes away what is below 20 or 35 Hz, such as the rumble of a record player. |
 | **Tone** | Less bass, warmer, clearer, or your own curve. Changes at the same frequency and width add up before the song is changed. |
@@ -1244,6 +1244,10 @@ count. The readings overlap. If there are too few, the range is unknown and the 
 With an older FFmpeg, such as 4.4, **Lift quiet parts** and **Peak limit** have to know which
 loudspeakers the channels of a song belong to, when it has more than two. Most songs say so. The
 others stay as they are. Before the check, the page says how many songs have more than two channels.
+
+The two channels of a few songs are marked as those behind you or at your sides. A new FLAC or WAV
+file marks them the same way. The other formats can't, so there they are ordinary left and right.
+The sample to listen to always plays them from the front.
 
 Each step has a mark. **Keeps the sound**: the music stays exactly the same. **Changes the sound**:
 it doesn't. **Adds new sound**: the new file holds sound that was never recorded. The same mark
@@ -1286,6 +1290,10 @@ the workshop with their step chosen.
 5. **Undo…** takes the new files away, or brings the originals back. Folders that BeatNeat made for
    the new files go too when they are empty. A song that has no Undo is
    never ticked by itself, and the question says so.
+
+**Chapter marks** stay in the new file. When silence is cut, they move with the music, and the song's
+note says how many begin or end at the cut, or go with it. A format without chapters, such as WAV,
+says so before you save: *The 14 chapter marks can't be kept in this format.*
 
 The page says **Nothing found** only when every song was checked. Songs on a drive that can't be
 reached, songs that can't be read and a check that was stopped are always named.
@@ -1685,6 +1693,9 @@ If your library is empty, choose **Add folder** to pick your music folder. Scan 
 | **Couldn't read** | The file could not be read, changed during the check or could not be compared by sound. Try again when it is available and no one is changing it. |
 | **All** | Every checked file, also those an earlier version listed without a record. |
 
+- **Older M4A files.** Some lack a file type header. BeatNeat can still compare the sound
+  when it can account for every sample of one AAC-LC track. Otherwise it compares the whole
+  file only. A sound check does not mean that BeatNeat can edit the file.
 - **The answer is for the folders you chose.** For one folder, the line below it starts with
   **Only** and the folder. Files that were not checked on one day show the first and the last day.
 - **No file changed by itself** needs a check of all these folders that ran to its end, and an
@@ -1970,8 +1981,8 @@ it, then scan its folder.
 
 ## Repair files
 
-Open **Tools > File health and recovery > Repair files** to fix damage that stops players or tag writes. One
-check looks for four repairs:
+Open **Tools > File health and recovery > Repair files**. The first four checks look for audio
+damage. **Hidden songs** is off until you choose it.
 
 | Repair | What was wrong | What changes |
 |---|---|---|
@@ -1979,6 +1990,25 @@ check looks for four repairs:
 | **Wrong MP3 lengths** | Players show the wrong length. | The playing time is corrected. The [details](scanning-and-the-library.md#repairing-damaged-audio-losslessly) list the rarer cases. |
 | **FLAC files** | A forgotten padding block, or frames that fail their check. | The padding joins the tags, or the file is encoded again without loss. |
 | **Wrong MP4 sizes** | The file still counts a video that was taken out. | Only that size. |
+| **Hidden songs** | Windows hides a song from Explorer or a player. | Only the Hidden mark. |
+
+**Finding hidden songs on Windows.** Select songs or choose a folder. Leave the folder box
+empty to check all your library folders. Tick **Hidden songs** and start the check. You can
+cancel and continue later. BeatNeat checks only songs it knows. A date is the last day on which
+BeatNeat changed or renamed this song, as far as its records show. It does not tell you who hid
+it.
+
+Tick each song you want to see again. **Tick all** leaves these songs out. A name starting
+with a dot or a hidden folder can hide a song on the share itself. Those songs are listed
+separately and left alone, as are Windows system files, links, and songs that are only online.
+Review the changes and confirm once. BeatNeat clears the mark on the same file. The song itself
+isn't touched, so it needs no backup copy. Check again for any audio repairs.
+
+**Undo** here or in **Activity** puts the mark back, also after BeatNeat renamed the song. When the
+song's tags or audio changed since, undo that change first.
+
+In Settings, **Check for hidden songs** controls whether the box starts ticked. It never
+starts a check on its own. Only Windows uses the Hidden mark on songs.
 
 It works on [the new tool page](#the-new-tool-page):
 
@@ -2011,7 +2041,7 @@ out:
 those files. A file you tick there stays visible so you can change your mind. The question
 before the repair marks each of these files again.
 
-- Every repair keeps the tags, covers and ratings. The new file is checked before it takes the old
+- Every audio repair keeps the tags, covers and ratings. The new file is checked before it takes the old
   one's place, and the original is kept in the recovery folder.
 - A file with two repairs gets both, one after the other. If you cancel in between, the first one
   stays, the result says so, and **Undo** still puts the original back.
@@ -2052,16 +2082,19 @@ M4A, Ogg, Opus, WMA and the other formats are not supported yet.
   - loudness values (ReplayGain), iTunes Sound Check and Windows Media Player's volume values;
   - an AcoustID fingerprint stored in the tags. The AcoustID itself stays.
 - A length stored in the tags is set to the new length.
+- Chapter marks move with the music. The preview says how many begin or end at the cut, or go with
+  it.
 - The preview lists each of these. Measure the album's loudness again afterwards if you use it.
 
 **When a file is left alone**
 
 | The file has | Why |
 |---|---|
-| Chapters, a cue sheet or cue points | Their times would point to the wrong moment. This includes a `.cue` file beside the song that names it, also as `Song.wav` when the song is now `Song.mp3`. |
+| A cue sheet or cue points | Their times would point to the wrong moment. This includes a `.cue` file beside the song that names it, also as `Song.wav` when the song is now `Song.mp3`. |
 | Cue points or a beat grid from Serato, Traktor or another DJ program | The same. BeatNeat does not move them. |
 | Markers, loops, labels or timers in a WAV or AIFF | The same. |
 | Synchronized lyrics, in the tags or an `.lrc` file | The same. They may stay when only the end is cut and every line is still inside. |
+| Chapter marks that can't be read | They couldn't move with the music. |
 | Damage | Repair or replace it first. A cover with a problem is no damage to the audio: it stays as it is. |
 | Tags that cannot be read or changed safely | Nothing in them may be lost without saying so. |
 | Changed since the cut was planned | Look for the cut again. |
@@ -2580,6 +2613,9 @@ the program writes their results itself, in order. On a 146,000-track library th
 audit took 17 s instead of 68 s; a first scan of 31,000 new files 142 s instead of 249 s, and a
 rescan 13 s instead of 31 s. Both settings describe this computer and are not exported with a
 settings profile.
+
+Helpers start as work arrives. After five minutes without work they close to free memory.
+They start again when needed, including for the background server and the command line.
 
 Choose **Compare workloads** under **Library and scanning > Work at once**. **Own values**
 keeps your choices, including any unsaved edits. Compare these limits before saving.

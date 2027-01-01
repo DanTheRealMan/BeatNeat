@@ -487,7 +487,7 @@ class Mp2InMp3Operations(MediaRepairs):
 
         return self._undo(conversion_ids, run_id)
 
-    def _undo_done(self, entry: JournalEntry, backup: Path) -> dict[str, Any]:
+    def _undo_done(self, entry: JournalEntry, backup: Path | None) -> dict[str, Any]:
         forward = forward_of(entry)
         if forward["state"] != "RENAMED":
             return super()._undo_done(entry, backup)

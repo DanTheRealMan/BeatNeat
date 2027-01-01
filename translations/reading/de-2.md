@@ -180,7 +180,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2763 | The background server may have gone on. Look in Activity. | Der Hintergrundserver hat vielleicht weitergemacht. Sehen Sie unter „Aktivität“ nach. |
 | 2775 | Each group of changes needs its own preview and confirmation. | Jede Gruppe von Änderungen erfordert eine eigene Vorschau und Bestätigung. |
 | 2778 | Not known if it was changed. Look in Activity. | Es ist nicht bekannt, ob dieser Titel geändert wurde. Sehen Sie unter „Aktivität“ nach. |
-| 2779 | 1 · {n} file stays as it is: {detail}<br>2 · {n} files stay as they are. The first one: {detail} | 1 · {n} Datei bleibt, wie sie ist: {detail}<br>2 · {n} Dateien bleiben, wie sie sind. Die erste: {detail} |
+| 2779 | 1 · {n} file stays as it is: {detail}<br>2 · {n} files stay as they are. {detail} | 1 · {n} Datei bleibt, wie sie ist: {detail}<br>2 · {n} Dateien bleiben, wie sie sind. {detail} |
 | 2780 | 1 · Cancelled. {n} change stays. Undo goes on with it.<br>2 · Cancelled. {n} changes stay. Undo goes on with them. | 1 · Abgebrochen. {n} Änderung bleibt bestehen. „Rückgängig machen“ macht damit weiter.<br>2 · Abgebrochen. {n} Änderungen bleiben bestehen. „Rückgängig machen“ macht damit weiter. |
 | 2781 | 1 · {n} file gets back exactly what it held before.<br>2 · {n} files get back exactly what they held before. | 1 · {n} Datei erhält genau das zurück, was sie vorher enthielt.<br>2 · {n} Dateien erhalten genau das zurück, was sie vorher enthielten. |
 | 2782 | You can undo this change in Activity. | Diese Änderung können Sie unter „Aktivität“ rückgängig machen. |

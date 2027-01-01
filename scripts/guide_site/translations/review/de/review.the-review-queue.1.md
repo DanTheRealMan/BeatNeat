@@ -12,7 +12,7 @@ Wenn Sie unter **Offen** einen Vorschlag freigeben, wechselt er zu **Freigegeben
 
 Auch wenn die Tags schon übereinstimmen, können Sie das Lied bestätigen. Klicken Sie erneut auf **Offen**, um alle Vorschläge zu sehen. Wählen Sie das Lied mit **Stimmt bereits überein** und dann **Unverändert freigeben**. So speichern Sie die Entscheidung, ohne die Datei zu ändern.
 
-„Überspringen“ verschiebt einen Vorschlag für diese Sitzung von **Offen** nach **Übersprungen**. „Rückgängig“ stellt einen geschriebenen Vorschlag mit der Ortszeit der Wiederherstellung wieder auf **Offen**. Die alte Freigabe ist verbraucht. Wählen Sie **Mehr** und recherchieren Sie den Titel erneut, um einen neuen Vorschlag zu erhalten.
+**Zu prüfen** zählt in der Bibliothek die Titel unter **Offen** und öffnet diese Liste ohne vorherige Suche oder Filter. „Überspringen“ verschiebt einen Vorschlag für diese Sitzung von **Offen** nach **Übersprungen**. Beide Zahlen sinken um eins. „Rückgängig“ stellt einen geschriebenen Vorschlag mit der Ortszeit der Wiederherstellung wieder auf **Offen**. Die alte Freigabe ist verbraucht. Wählen Sie **Mehr** und recherchieren Sie den Titel erneut, um einen neuen Vorschlag zu erhalten.
 
 Unter „Prüfen“ finden Sie links die Filter, in der Mitte die Liste der Vorschläge und
 rechts den ausgewählten Vorschlag mit den möglichen Entscheidungen. Freigegebene

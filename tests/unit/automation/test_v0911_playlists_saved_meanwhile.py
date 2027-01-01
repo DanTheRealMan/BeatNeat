@@ -474,7 +474,8 @@ def test_a_rename_that_fails_while_a_player_saves_goes_back(
         with monkeypatch.context() as scoped:
             _saves_and_fails(scoped, album.saved)
             if mode == "undo":
-                with pytest.raises(FilenameRenameError, match="failed safely"):
+                said = "Nothing was undone. The drive refused the playlist."
+                with pytest.raises(FilenameRenameError, match=said):
                     album.undo()
             else:
                 album.rename()  # it names the album that failed

@@ -171,7 +171,14 @@ def test_retirement_rechecks_the_private_copy_without_file_numbers(
             self.name = path
 
         def stat(self) -> os.stat_result:
-            return self.name.lstat()
+            if os.name != "nt":
+                return self.name.lstat()
+            # Windows lstat has the creation time, fstat the change time. POSIX agrees.
+            opened = self.open_read()
+            try:
+                return os.fstat(opened)
+            finally:
+                os.close(opened)
 
         def open_read(self) -> exact.Opened:
             # POSIX lets a program unlink or rename a file that is open.

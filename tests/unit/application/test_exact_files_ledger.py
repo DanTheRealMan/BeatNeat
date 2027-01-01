@@ -180,7 +180,7 @@ _FRESH_NUMBERS = {
         "A recorded number. The removal then looks again.",
     ),
     ("recovery_retirement", "_bound"): (1, "A folder. A drive keeps its number."),
-    ("recovery_retirement", "_private_folder"): (1, "A folder. A drive keeps its number."),
+    ("recovery_retirement", "_made"): (1, "A folder. A drive keeps its number."),
 }
 
 

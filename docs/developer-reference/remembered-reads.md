@@ -28,7 +28,8 @@
   (`fill_groups`), not from the newest journal heads that they read.
 - **Remembered counts.** `BulkWriteRuns.fill_groups` counts a run again only after its journal got
   another entry for it. `format_conversion_repository.larger_runs` does the same for Audio leveling
-  and Format conversion. So opening Home counts nothing twice.
+  and Format conversion. Activity and Home break ties between rows by row key. Within a conversion
+  run, details and folder counts break ties between start times by journal sequence.
 - **Downgrade** drops the table; an older server undoes one chunk at a time.
 
 </details>

@@ -18,6 +18,7 @@ Every test uses the synthetic UAT sandbox (one owned MP3, offline synthetic rese
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -40,6 +41,7 @@ from beatneat.application.uat_seed import (
 from beatneat.audio.media import inspect_media
 from beatneat.automation.service import AutomationService, _FullAutoExpectedOutcome
 from beatneat.db.models import (
+    AppSettingModel,
     FingerprintModel,
     IdentificationCandidateModel,
     InventoryRecordModel,
@@ -54,6 +56,7 @@ from beatneat.db.reviewer_decision_repository import (
     KEPT_AS_REVIEWED_REASON,
     ReviewerDecisionRepository,
 )
+from beatneat.db.settings_repository import USER_SETTINGS_KEY
 
 RELEASE = "87654321-4321-4321-8321-cba987654321"  # the synthetic research's release
 OTHER_RELEASE = "11111111-2222-4333-8444-555555555555"
@@ -465,7 +468,7 @@ def test_a_former_path_resolves_to_the_renamed_file(
             modified_time_ns=stat.st_mtime_ns,
         )
     # Before 0.7.70: "Unknown inventory path" (#981).
-    with pytest.raises(ValueError, match="Unknown inventory path"):
+    with pytest.raises(ValueError, match="is not in the Library"):
         service.get_inventory(old)
     resolved = service.resolve_library_paths([old, new, tmp_path / "never.mp3"])
     assert [item.get("followed") for item in resolved["items"]] == [True, False, None]
@@ -529,6 +532,32 @@ def test_full_auto_writes_nothing_for_a_kept_or_held_track(
     assert item["requires_attention"] is False and item["applied"] is False
     assert item["reviewer_decision"]["kind"] == kind
     assert run["result"][count] == 1
+    assert seeded.source_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("kind", "outcome"), [("keep", "reviewer_kept"), ("hold", "reviewer_hold")]
+)
+def test_full_auto_follows_a_decision_while_its_setting_cannot_be_read(
+    service: AutomationService,
+    seeded: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    outcome: str,
+) -> None:
+    """0.9.12: a damaged setting never costs a person's decision."""
+
+    before = seeded.source_path.read_bytes()
+    service.record_reviewer_decision(seeded.source_path, kind=kind, note="Reviewed.")
+    service.update_settings({"theme": "light"})
+    with service.session_factory.begin() as session:
+        row = session.get_one(AppSettingModel, USER_SETTINGS_KEY)
+        saved = json.loads(row.value)
+        row.value = json.dumps({**saved, "reviewer_decisions_in_full_auto": "later"})
+
+    item = _run_full_auto(service, seeded, monkeypatch)["item"]
+
+    assert (item["outcome"], item["applied"]) == (outcome, False), item
     assert seeded.source_path.read_bytes() == before
 
 

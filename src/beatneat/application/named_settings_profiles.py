@@ -46,6 +46,7 @@ class NamedProfileLoadPreview:
     changes: tuple[SettingsProfileChange, ...]
     confirmation_id: str
     warnings: tuple[str, ...] = ()
+    musicbrainz_left_off: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +212,12 @@ class NamedSettingsProfiles:
     ) -> NamedProfileLoadPreview:
         with self._session_factory() as session:
             source = current if current is not None else UserSettingsRepository(session).load()
-            return self._preview(NamedProfileRepository(session), name, source)
+            return self._preview(
+                NamedProfileRepository(session),
+                name,
+                source,
+                mirror_unread=UserSettingsRepository(session).mirror_unread(),
+            )
 
     def load(self, name: str, confirmation: str) -> NamedProfileLoadPreview:
         with self._session_factory.begin() as session:
@@ -221,7 +227,7 @@ class NamedSettingsProfiles:
             # setting another client saves at the same moment is not undone by the load.
             settings.lock_for_update()
             current = settings.load()
-            preview = self._preview(profiles, name, current)
+            preview = self._preview(profiles, name, current, mirror_unread=settings.mirror_unread())
             if confirmation != preview.confirmation_id:
                 raise SettingsProfileError(
                     "The settings changed. Preview loading the profile again."
@@ -238,10 +244,16 @@ class NamedSettingsProfiles:
 
     @staticmethod
     def _preview(
-        profiles: NamedProfileRepository, name: str, current: UserSettings
+        profiles: NamedProfileRepository,
+        name: str,
+        current: UserSettings,
+        *,
+        mirror_unread: bool,
     ) -> NamedProfileLoadPreview:
         profile, payload = profiles.get(name)
-        checked = SettingsProfileService().preview_document(payload, current)
+        checked = SettingsProfileService().preview_document(
+            payload, current, mirror_unread=mirror_unread
+        )
         active = profiles.active()
         intent = {
             "operation": "load-named-settings-profile",
@@ -253,7 +265,12 @@ class NamedSettingsProfiles:
         }
         confirmation = hashlib.sha256(json.dumps(intent, sort_keys=True).encode()).hexdigest()
         return NamedProfileLoadPreview(
-            profile, checked.settings, checked.changes, confirmation, checked.warnings
+            profile,
+            checked.settings,
+            checked.changes,
+            confirmation,
+            checked.warnings,
+            checked.musicbrainz_left_off,
         )
 
 

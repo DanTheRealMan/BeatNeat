@@ -63,7 +63,7 @@ from beatneat.application.update_check import (
     parse_release_version,
 )
 from beatneat.application.update_state import UpdateStateFile
-from beatneat.db.saved_settings import read_saved_settings_document
+from beatneat.db.saved_settings import saved_settings_text
 from beatneat.providers.http import (
     ProviderHttpError,
     ProviderResponseError,
@@ -588,7 +588,12 @@ def _saved_settings_document(database_path: Path) -> dict[str, Any] | None:
     database or the settings are absent or unreadable. 0.8.64: read by ``db/saved_settings``,
     which the start-up window uses before the program has loaded."""
 
-    return read_saved_settings_document(database_path)
+    from beatneat.db.unread_settings import readable_settings
+
+    raw = saved_settings_text(database_path)
+    if raw is None:
+        return None
+    return readable_settings(raw).settings().model_dump(mode="json")
 
 
 def saved_settings_document(database_path: Path) -> dict[str, Any] | None:

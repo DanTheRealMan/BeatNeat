@@ -334,6 +334,25 @@ The duration header repair (`audio.repair_duration_header.execute`), the FLAC re
 FLAC repair and the MP4 size repair from one preview. It has no way of its own to change a file. Each
 repair is the one described on this page, with its own checks, backup, receipt and Undo.
 
+The optional **Hidden songs** check on Windows treats a hidden song separately:
+
+- **The date** describes a previous change or rename of the same bytes at the same path. It cannot
+  say who hid them. A song without a date can have been changed all the same.
+- **The repair** holds the file open, so that nobody can write to it. It compares the file number,
+  size, times, access rules and Windows marks with the preview. Then it writes the old marks into
+  the journal and removes the Hidden mark through the open file. Every other mark, every time and
+  the bytes stay. The file system's own change time moves, as with any change.
+- **No backup copy** is made, because no byte of the song changes. The journal has everything that
+  Undo needs. So this check also works without a backup folder.
+- **What it leaves alone:** a link, a second name of a file (hard link), a System mark, a hidden
+  folder, a dot name, a song that a cloud drive keeps only online, and a file that cannot be
+  identified. It does not open an online song, because that would download it.
+- **After a stop** the next start looks at the song. If the mark is gone, the repair counts as done
+  and has its Undo. If the mark is still there, nothing changed.
+- **Undo** finds the song by its bytes, also after BeatNeat renamed it, and puts back only the Hidden
+  mark. A newer time, access rule or other mark stays. If the
+  bytes changed, Undo says so and changes nothing.
+
 - **The order** is the one Apply uses. Only an MP3 can need two repairs. The preview plans the second
   one on a temporary copy that already has the first one. Before it runs, the real file is looked at
   again: it must hold exactly the bytes the first repair left, and the repair must be the confirmed

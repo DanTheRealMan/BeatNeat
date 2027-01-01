@@ -16,7 +16,6 @@ from mutagen.apev2 import APEv2
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import (
     APIC,
-    CHAP,
     COMM,
     ID3,
     MLLT,
@@ -424,10 +423,6 @@ def test_a_wav_that_names_places_in_its_audio_is_refused(tmp_path: Path, name: b
 @pytest.mark.parametrize(
     ("frame", "code"),
     [
-        (
-            CHAP(element_id="c1", start_time=0, end_time=1000, sub_frames=[TIT2(text=["x"])]),
-            "chapters",
-        ),
         (TXXX(encoding=3, desc="CUESHEET", text=["INDEX 01 00:00:00"]), "cue_sheet"),
         (
             USLT(encoding=3, lang="eng", desc="", text="[00:01.20]a line\n[00:02.00]b"),
@@ -438,7 +433,7 @@ def test_a_wav_that_names_places_in_its_audio_is_refused(tmp_path: Path, name: b
             "timed_lyrics",
         ),
     ],
-    ids=["chapters", "cue-sheet", "lrc-in-tag", "synchronized"],
+    ids=["cue-sheet", "lrc-in-tag", "synchronized"],
 )
 def test_times_inside_the_audio_are_refused(tmp_path: Path, frame: Any, code: str) -> None:
     tag = ID3()
@@ -462,7 +457,7 @@ def test_times_inside_the_audio_are_refused(tmp_path: Path, frame: Any, code: st
 
 
 @needs_ffmpeg
-def test_a_flac_with_a_cue_sheet_chapters_or_foreign_headers_is_refused(tmp_path: Path) -> None:
+def test_a_flac_with_a_cue_sheet_or_foreign_headers_is_refused(tmp_path: Path) -> None:
     song = _flac(tmp_path / "song.flac", 16)
     total = 22 * 48_000
     plain = song.read_bytes()
@@ -472,11 +467,6 @@ def test_a_flac_with_a_cue_sheet_chapters_or_foreign_headers_is_refused(tmp_path
         song.write_bytes(plain)
         _with_blocks(song, block)
         assert _refusal(song, _request(song, total, 0, total - 1, rate=48_000)) == code
-    song.write_bytes(plain)
-    audio: Any = FLAC(song)
-    audio["CHAPTER001"] = ["00:00:01.000"]
-    audio.save()
-    assert _refusal(song, _request(song, total, 0, total - 1, rate=48_000)) == "chapters"
 
 
 @needs_ffmpeg

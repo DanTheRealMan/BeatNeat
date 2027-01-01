@@ -22,7 +22,6 @@ player decodes an APE file. A running instance holds the virtual environment's
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -31,7 +30,7 @@ from typing import Annotated, Any, Final, Literal
 
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
-from pydantic import Field, StrictBool, ValidationError
+from pydantic import Field, StrictBool
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -56,6 +55,7 @@ from beatneat.db import sqlite_library
 from beatneat.db.models import AppSettingModel
 from beatneat.db.settings_repository import USER_SETTINGS_KEY
 from beatneat.db.sqlite_uri import sqlite_file_uri
+from beatneat.db.unread_settings import readable_settings
 
 PLAYBACK_ONLY_TOOLS: Final[tuple[str, ...]] = (
     "library_play",
@@ -109,7 +109,9 @@ class ReadOnlySessionFactory:
         with self._lock:
             if self._factory is None:
                 self._engine = read_only_database_engine(self._database_path)
-                self._factory = sessionmaker(bind=self._engine, future=True)
+                from beatneat.db.engine import LibrarySession
+
+                self._factory = sessionmaker(bind=self._engine, class_=LibrarySession, future=True)
             return self._factory()
 
     def dispose(self) -> None:
@@ -121,19 +123,12 @@ class ReadOnlySessionFactory:
 
 
 def load_settings(session: Session) -> UserSettings:
-    """The saved settings; fields a newer version added are ignored rather than refused."""
+    """The saved settings; what this version can't read gives way (``db/unread_settings``)."""
 
     raw = session.scalar(
         select(AppSettingModel.value).where(AppSettingModel.key == USER_SETTINGS_KEY)
     )
-    if raw is None:
-        return UserSettings()
-    try:
-        return UserSettings.model_validate_json(raw)
-    except ValidationError:
-        document = json.loads(raw)
-        known = {key: value for key, value in document.items() if key in UserSettings.model_fields}
-        return UserSettings.model_validate_json(json.dumps(known))
+    return readable_settings(raw).settings()
 
 
 class PlaybackOnlyService:

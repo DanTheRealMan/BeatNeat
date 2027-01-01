@@ -101,6 +101,7 @@ from beatneat.domain.plex_playlist_change import (
     target,
     unconfirmed_add,
 )
+from beatneat.messages import Catalog
 from beatneat.ui.messages_pages import (
     DUP_RESTORE_PLEX_PLACE,
     DUP_RESTORE_PLEX_VERIFIED,
@@ -110,6 +111,7 @@ from beatneat.ui.messages_tools_plex import (
     PLAYLIST_ADD_UNCONFIRMED,
     PLAYLIST_BRING_BACK,
     PLAYLIST_LEAVE,
+    PLAYLIST_LEAVE_WAITING,
     PLAYLIST_TRANSFER,
 )
 
@@ -621,7 +623,9 @@ class PlexPlaylistOperations:
         for return_id, (carry, path) in returns.items():
             events += _return_events(carry, path, return_id, run_id, proofs.get(str(path)) or {})
         if events:
-            self._append(events)
+            # A return can start a new wait. Serialize it with the final check of a nightly copy.
+            with _APPLY_LOCK:
+                self._append(events)
         return sum(event.event_type == "CAPTURED" for event in events)
 
     def _append(
@@ -1328,7 +1332,8 @@ class PlexPlaylistOperations:
     def recovery_rows(self) -> list[dict[str, Any]]:
         """Rows on the Playlists page, including recent settlements that can be undone."""
         store = self._store()
-        pending = [c for c in store.open_carries() if c.outcome.get("place")]
+        still_open = store.open_carries()
+        pending = [c for c in still_open if c.outcome.get("place")]
         recent = [
             c
             for c in store.list_recent(limit=50, states=["ABANDONED"])
@@ -1350,9 +1355,63 @@ class PlexPlaylistOperations:
             for c in [*pending, *recent]
             if c.open or _undo_id(c) not in used
         ]
+        rows.extend(
+            {
+                "carry_id": waiting[0].carry_id,
+                "name": waiting[0].membership.playlist_title,
+                "position": waiting[0].membership.position,
+                "unconfirmed_add": False,
+                "choices": ["leave"],
+                "waiting": len(waiting),
+            }
+            for key in self._followed_playlists()
+            for waiting in self._waiting_long(still_open, key)
+        )
         if self._settlements:
             rows.extend(self._settlements.rows())
         return rows
+
+    def _followed_playlists(self) -> list[str]:
+        """0.9.12: the Plex playlists whose copies the person wants renewed every night."""
+
+        from beatneat.application.playlist_contract import PlaylistRef
+        from beatneat.application.playlist_copy_state import CopiesStore
+
+        found: dict[str, None] = {}
+        try:
+            ticked = CopiesStore(self._service.session_factory).load().ticked
+        except SQLAlchemyError:
+            return []  # the other rows don't need it
+        for tick in ticked.values():
+            with suppress(KeyError, TypeError, ValueError):
+                playlist = PlaylistRef.parse(tick.copy["playlist"])
+                if playlist.program == "plex":
+                    found[playlist.key] = None
+        return list(found)
+
+    @staticmethod
+    def _waiting_long(
+        still_open: Sequence[PlexPlaylistCarry], playlist_key: str
+    ) -> list[list[PlexPlaylistCarry]]:
+        """0.9.12: songs that never came back into this playlist. A nightly copy waits for them, so
+        the person can end that. Only a single capture identifies one list: different Plex servers
+        can have the same number and title. A note without a batch stands alone."""
+
+        from beatneat.application.plex_playlist_waits import comes_back, waits_long
+
+        now = datetime.now(UTC)
+        groups: dict[tuple[str, str], list[PlexPlaylistCarry]] = {}
+        for carry in still_open:
+            if (
+                carry.playlist_key == playlist_key
+                and carry.open
+                and not carry.outcome.get("place")
+                and comes_back(carry)
+                and waits_long(carry, now)
+            ):
+                key = (carry.membership.playlist_title, carry.batch_id or carry.carry_id)
+                groups.setdefault(key, []).append(carry)
+        return list(groups.values())
 
     def _settle(
         self,
@@ -1377,8 +1436,18 @@ class PlexPlaylistOperations:
         carry = store.carry(ids[0])
         if carry is None and self._settlements:
             return self._settlements.choose(self, ids[0], settle, confirm)
-        if not carry or not (place := carry.outcome.get("place")):
+        if not carry:
             raise ValueError(problem)
+        place, waiting = carry.outcome.get("place") or {}, []
+        if not place:
+            if settle == "leave" and carry.playlist_key in self._followed_playlists():
+                still_open = store.open_carries(carry.playlist_key)
+                for group in self._waiting_long(still_open, carry.playlist_key):
+                    if carry in group:
+                        waiting = group
+                        break
+            if not waiting:
+                raise ValueError(problem)
         undo = settle == "undo"
         if undo:
             if not carry.outcome.get("undo_order") or store.carry(_undo_id(carry)):
@@ -1386,8 +1455,8 @@ class PlexPlaylistOperations:
         elif not carry.open:
             raise ValueError(problem)
         linked = store.carry(_return_id(carry))
-        closing = [carry]
-        if linked and linked.open and linked.restored:
+        closing = waiting or [carry]
+        if not waiting and linked and linked.open and linked.restored:
             closing.append(linked)
         preview: dict[str, Any] = {
             "settle": settle,
@@ -1396,6 +1465,12 @@ class PlexPlaylistOperations:
             "playlist_key": carry.playlist_key,
             "closing": {c.carry_id: c.event_count for c in closing},
         }
+        if waiting:
+            preview.update(
+                waiting=len(waiting),
+                entries=[c.source_path for c in waiting],
+                message=Catalog("en").render(PLAYLIST_LEAVE_WAITING, n=len(waiting)),
+            )
         if settle != "leave":
             _, client, _ = self._service._configured_plex()
             machine = client.status().machine_identifier
@@ -1479,7 +1554,11 @@ class PlexPlaylistOperations:
                 for row in closing
             ]
         )
-        return {"status": "settled", "settle": settle, "carry_ids": list(ids)}
+        return {
+            "status": "settled",
+            "settle": settle,
+            "carry_ids": [c.carry_id for c in closing] if waiting else list(ids),
+        }
 
     def preview_run(
         self,
@@ -1585,7 +1664,9 @@ class PlexPlaylistOperations:
                     )
                 to_carry.append(carry.carry_id)
         if events:
-            store.append_many(events)
+            # Naming a replacement for a deleted song also starts a wait.
+            with _APPLY_LOCK:
+                store.append_many(events)
         result = (
             self.apply(carry_ids=to_carry, record_missing=True)
             if to_carry

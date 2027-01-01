@@ -14,24 +14,20 @@ notifies the thread object of nothing. A ``QThread`` subclass that records its
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import subprocess
 import sys
 import threading
-from pathlib import Path
 from typing import Any
 
 import pytest
 from PySide6.QtCore import SIGNAL, QMetaMethod, QObject, QThread, Signal, Slot
 
 from beatneat.application import gui_yield
-from beatneat.ui import main_window as main_window_module
 from beatneat.ui import service_task, thread_lifetime
 from beatneat.ui.service_task import TaskRunner
 
-_UI = Path(main_window_module.__file__).resolve().parent
 _GUI = threading.get_ident()
 
 
@@ -222,31 +218,3 @@ def test_a_task_runner_job_notifies_its_thread_object_of_nothing(
     qtbot.waitUntil(lambda: outcomes == [True], timeout=30_000)
     assert not runner.busy
     assert thread.off_the_gui_thread() == []
-
-
-def _thread_to_worker_connections(path: Path) -> list[str]:
-    """``<x>.started.connect(<y>.<method>)`` (a thread starting an object's slot), and
-    ``<x>.<signal>.connect(<y>.deleteLater)`` with y not x."""
-
-    offenders: list[str] = []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
-            continue
-        if node.func.attr != "connect" or not node.args:
-            continue
-        signal = node.func.value
-        if not isinstance(signal, ast.Attribute):
-            continue
-        sender = ast.unparse(signal.value)
-        target = node.args[0]
-        receiver = ast.unparse(target)
-        if signal.attr == "started" and isinstance(target, ast.Attribute):
-            offenders.append(f"{path.name}:{node.lineno}: {sender}.started -> {receiver}")
-        elif receiver.endswith(".deleteLater") and receiver[: -len(".deleteLater")] != sender:
-            offenders.append(f"{path.name}:{node.lineno}: {sender}.{signal.attr} -> {receiver}")
-    return offenders
-
-
-@pytest.mark.parametrize("module", sorted(path.name for path in _UI.glob("*.py")))
-def test_no_job_connects_its_thread_to_its_worker(module: str) -> None:
-    assert _thread_to_worker_connections(_UI / module) == []

@@ -1553,7 +1553,8 @@ moves and give them to its successor.
 - **Arguments:** *`limit`*, *`states`*. `states`, `limit`.
 - **Result:** the open carries, labelled `waiting` (for Plex), `failed` or `needs_successor` (a
   removed file without a named successor), and the most recent carries. `recoveries` lists choices
-  for interrupted playlists and recent restores.
+  for interrupted playlists, for songs that hold up a nightly copy for more than 7 days (`waiting`
+  counts entries recorded together) and for recent restores.
 - **Safety:** read-only.
 - **Settings:** `plex_playlist_carry` (default true).
 - **Effect:** read-only.
@@ -1569,7 +1570,8 @@ moves and give them to its successor.
 - **Arguments:** *`carry_ids`*, *`dismiss`*, *`settle`*, *`successors`*. `carry_ids` (default all
   open carries); `successors` (removed source path to an existing file); `dismiss` (carry ids to
   drop). For a recovery, supply only one ID in `carry_ids` and `settle` (`restore` the saved list,
-  `leave` the current list or `undo` a restore).
+  `leave` the current list or `undo` a restore). For an overdue group, `waiting` counts the entries,
+  `entries` lists their original files and `closing` names every affected ID.
 - **Result:** the planned changes and `confirmation_id`.
 - **Safety:** read-only. Restore and Undo read the live Plex playlist.
 - **Effect:** preview; uses the network.
@@ -1584,8 +1586,9 @@ moves and give them to its successor.
 
 - **Arguments:** `confirmation_id`, *`carry_ids`*, *`dismiss`*, *`settle`*, *`successors`*.
   `confirmation_id`, `carry_ids`, `successors`, `dismiss`, `settle` (same as preview). Leave closes
-  the row without editing Plex. Restore replaces the current list with the saved copy, including
-  repeats. Undo requires the verified restored order.
+  the row without editing Plex. For an overdue group it gives up every previewed entry without Undo
+  and returns their `carry_ids`. A nightly copy can then lose those songs. Restore replaces the
+  current list with the saved copy, including repeats. Undo requires the verified restored order.
 - **Result:** per carry its outcome.
 - **Safety:** writes Plex playlists and the journal; uses the network; smart playlists and media
   files are not changed.
@@ -1918,13 +1921,15 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 - **Result:** both orders, `match_count` for all confirmed matches, `kept_count` for proposed
   tracks, unindexed count and a confirmation ID when a saved recipe is ready. Unsaved rules return
   `unsaved` and never a confirmation ID: save the recipe and preview it again to apply it.
-  Key-and-energy order also shows musical key, BPM, eligible Energy, a transition summary and a tag
-  read offer when key or BPM is unavailable. Plex previews list skipped songs and distinguish
-  missing from ambiguous matches. Set review_existing on the recipe to review a chosen static
-  playlist from Plex. Large changes use checked parts and can be stopped between parts and undone.
-  For an existing playlist in random order, `new_random_order` tells whether the songs that stay
-  change places. File previews include the exact M3U path and expire after 20 minutes. Plex previews
-  expire after one hour.
+  `half_double_tempo_matches`: the rule's BPM limits match no song, and this many would match with
+  `rule.bpm_variants` on (it counts half and double the tempo too; off unless you set it). Offer
+  that; nothing turns it on by itself. Key-and-energy order also shows musical key, BPM, eligible
+  Energy, a transition summary and a tag read offer when key or BPM is unavailable. Plex previews
+  list skipped songs and distinguish missing from ambiguous matches. Set review_existing on the
+  recipe to review a chosen static playlist from Plex. Large changes use checked parts and can be
+  stopped between parts and undone. For an existing playlist in random order, `new_random_order`
+  tells whether the songs that stay change places. File previews include the exact M3U path and
+  expire after 20 minutes. Plex previews expire after one hour.
 - **Safety:** reads the target and stores the latest confirmation in the app database; a preview of
   unsaved rules stores nothing.
 - **Settings:** `plex_playlist_refresh_existing`, `mood_playlist_include_low_confidence`.

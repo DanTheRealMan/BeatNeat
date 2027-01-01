@@ -22,6 +22,7 @@ from beatneat.ui import messages_duplicates as msg
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.local_choices import Choice, PageChoices, Read, Suggestions
 from beatneat.ui.page_controls import PageControls
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import save_list_preferences
 from beatneat.ui.write_access_question import SameClick
@@ -61,6 +62,7 @@ class DuplicateExclusionsDialog(QDialog):
         self.search = QLineEdit(self)
         self.search.setPlaceholderText(msg.DUP_FIND_PAIR())
         self.search.setAccessibleName(msg.DUP_FIND_PAIR())
+        enable_search_clear(self.search)
         self._finder = Suggestions(
             self.search, self._find, self._jump, delay=75, reuse_read=True, existing=True
         )

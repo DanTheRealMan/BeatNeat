@@ -31,6 +31,7 @@ from typing import Any, Final
 from urllib.parse import quote, urlsplit
 
 from beatneat import __version__
+from beatneat.application.system_errors import names_a_file
 from beatneat.automation.access import (
     CONNECTION_SCHEMA,
     connection_file_path,
@@ -767,9 +768,16 @@ class DesktopServer(RunsClient):
         said = error.get("message") if isinstance(error, dict) else None
         target = getattr(self, "_target", None)
         message = _safe_refusal_text(said, target.token if target is not None else "")
-        if message is None and identified_review:
-            # A Review refusal names the file it is about.
+        if message is None and (identified_review or names_a_file(said)):
+            # A Review refusal names the file it is about. 0.9.12: so do two whole sentences.
             message = _review_refusal_text(said)
+        renaming = detail.get("error") if isinstance(detail, dict) else None
+        if isinstance(renaming, str) and renaming.startswith("filename_rename_"):
+            # 0.9.12: it names the song that stopped it, so its words may hold a path.
+            from beatneat.application.filename_rename import FilenameRenameError
+
+            if words := _review_refusal_text(said):
+                raise FilenameRenameError(words, code=renaming)
         if status == "refused" or _older_server_refusal(run):
             # 0.8.60: the server's operation refused it before any work, as this window's own
             # call would have: the refusal itself, not "the run ended with status failed". A

@@ -264,6 +264,14 @@ def test_to_review_opens_the_proposals_it_counted(qtbot: Any, tmp_path: Path) ->
         assert window._review_state_filter == "decide"
         assert window.review_page.review_model.rowCount() == 1
         assert queue.review_rail_counts()["state:decide"] == 1
+    _select_rows(window, [0])
+    queue.skip_selected_proposals()
+    assert queue.review_rail_counts()["state:skipped"] == 1
+    assert line.counts["to_review"] == queue.review_rail_counts()["state:decide"] == 0
+    queue.show_whole_state("skipped")
+    assert window.review_page.review_model.rowCount() == 1
+    assert queue._take_skip_back(())
+    assert line.counts["to_review"] == queue.review_rail_counts()["state:decide"] == 1
     window.close()
 
 

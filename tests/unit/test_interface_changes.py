@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
-from scripts.interface_changes import REFERENCE, read_operations, table
+from scripts.interface_changes import _ACCEPTED, REFERENCE, read_operations, table
 
 from beatneat.automation.service import _CAPABILITIES
 
@@ -76,3 +77,13 @@ def test_the_script_reads_every_operation_of_the_reference() -> None:
     assert set(found) == {item.name for item in _CAPABILITIES}
     clean = found["media_servers.kodi.clean"]
     assert (clean.needed, clean.optional) == ({"confirmation_id"}, {"deleted_folders"})
+
+
+def test_a_long_broken_list_of_arguments_is_refused_at_once() -> None:
+    """Every name could be taken in two ways once: 30 of them kept the script busy for minutes."""
+
+    assert _ACCEPTED.match("`needed`, *`optional`*.")
+    began = time.perf_counter()
+    assert _ACCEPTED.match("`0`" * 5_000) is None
+    assert _ACCEPTED.match("`0`, " * 5_000) is None
+    assert time.perf_counter() - began < 1

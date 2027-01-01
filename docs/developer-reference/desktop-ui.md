@@ -1966,6 +1966,11 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   chunks are in flight (two per worker by default; work that reads the network share passes
   `window=processes` so no more than that many files are read at once). With one process, fewer
   than `MINIMUM_ITEMS` items or a pool that cannot start, the caller does the work.
+- The process limit is a ceiling. The shared, whole-read, genre, browser Review and mood
+  pools start processes on demand. Each pool retires after five minutes with no callers and
+  no outstanding futures. The timer checks the deadline under the same lock as acquisition,
+  then joins the idle processes on its own thread. A new request can start a fresh pool.
+  A late result from an earlier pool cannot release a caller in its replacement.
 - If a worker exits unexpectedly during submission or delivery, `ordered_map` retires the
   broken pool. It keeps completed chunks, including results waiting for an earlier chunk, and
   retries only unfinished work in a fresh pool once per call. A stop ends the read and a closed

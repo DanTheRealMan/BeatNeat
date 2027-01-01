@@ -433,6 +433,7 @@ tool_check_final_frames                          damaged       E
 tool_check_duration_header                       damaged       E
 tool_check_flac_rebuild                          damaged       E
 tool_check_mp4_container                         damaged       E
+tool_check_hidden_songs                          damaged       E
 tool_trim_seconds                                trim          E
 duplicate_copies_compare_after_scan              duplicates    E
 duplicate_copies_remember_exclusions            duplicates    E
@@ -2019,7 +2020,7 @@ unsupported | alert | Unsupported and empty files
 sources | shield | Damaged sources
     : Real containers, RIFF wrappers and replacement copies.
     tool_check_final_frames tool_check_duration_header
-    tool_check_flac_rebuild tool_check_mp4_container
+    tool_check_flac_rebuild tool_check_mp4_container tool_check_hidden_songs
     damaged_source_container riff_wrapped_mp3_repair replacement_copy_search
 decode | wave | Full decode check
     : How strictly a full decode judges, and its pace.

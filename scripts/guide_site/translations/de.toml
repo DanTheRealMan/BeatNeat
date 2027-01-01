@@ -13,12 +13,14 @@ den Albuminterpreten auswählt. Siehe [Regeln zur Albumauswahl](album-choice-rul
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "021b630e1900a877ccd2f32f1df1fa16ecde4b7cade346fe534cdee30239b8ef"
+source_sha256 = "c2a461dff85c6c0f9359b1c4914d84d5e13a0c8f3ac9c873f4d0d77a9ccde73e"
 approved = false
 text = '''
 # Aktivität, Rückgängig machen und Wiederherstellung
 
 **[Benutzerhandbuch](../user-guide.md)** · Zurück: [Duplikate](duplicates.md) · Weiter: [Werkzeuge](tools.md)
+
+In der Vorschau von Sicherungen und Dateien sehen Sie größere Dateigrößen in KB, MB oder GB. Beim Prüfen einer Kopie vergleicht BeatNeat weiterhin die genaue Anzahl der Bytes.
 
 Unter „Aktivität“ können Sie eine Änderung prüfen oder rückgängig machen. Mit der
 Standardeinstellung **Vollständige Dateisicherung · Empfohlen** bleiben die Originale erhalten,
@@ -33,6 +35,11 @@ entscheiden Sie auch bei vollständiger Sicherung gesondert über die Kopien. Si
 den Vorgang für jedes Album einzeln rückgängig machen. In einer Wiedergabeliste, die
 sich mehrere Alben teilen, stellt das nur die Zeilen dieses Albums wieder her. Zeigt die
 Vorschau eine Verschiebung ohne Kopie, muss der Titel dazu am neuen Pfad unverändert sein.
+
+Lässt sich eine Umbenennung nicht rückgängig machen, nennt BeatNeat jeden Titel und jedes Ordnerbild,
+an dem es liegt, und den Grund. Das Album bleibt dann, wie es ist. Haben Sie mehrere Alben auf
+einmal umbenannt, setzt BeatNeat alle Alben zurück, bei denen es möglich ist, und nennt die übrigen.
+Beheben Sie die genannte Ursache, und versuchen Sie es dann erneut.
 
 Beim Rückgängigmachen entscheidet BeatNeat über jede Wiedergabelistendatei einzeln:
 
@@ -71,7 +78,7 @@ flowchart LR
 '''
 
 [sections."recovery.when-a-drive-is-unavailable"]
-source_sha256 = "24e73a237aff84b1097cf70705092ee9fe962f55acd86b6a07d94dff95f92b08"
+source_sha256 = "28737ec5b5115a5e7c7ab162c6862a8ab6f706fb95d605e0d9d967dfc17b1fb9"
 approved = false
 text = '''
 ## Wenn ein Laufwerk nicht verfügbar ist
@@ -83,6 +90,14 @@ die laufenden Prüfungen dieses Servers an. Ist eine ganze Prüfung fehlgeschlag
 folgen Sie dem Hinweis **Starten Sie den Server neu**, um sie zu wiederholen.
 Hat die Desktop-App die Prüfung ausgeführt, starten Sie BeatNeat neu.
 Sobald die Prüfung erfolgreich ist, verschwindet der Hinweis von selbst.
+
+Wird ein Laufwerk beim Kopieren voll, nennt BeatNeat das Laufwerk oder den Ordner
+und den freien Speicherplatz. Wenn die Mindestgröße der Kopie bekannt ist, steht sie
+ebenfalls dort. Eine neue Aufnahme oder ein anderes Format kann mehr oder weniger
+Platz brauchen als das Original. Wenn laut Meldung nichts geändert wurde, geben Sie
+dort Platz frei und prüfen Sie die Vorschau erneut. Unter „Aktivität“ sehen Sie, welche
+Titel einer Gruppe bereits fertig sind. Kann eine unfertige Datei zurückgeblieben sein,
+sagt die Meldung, wo. Prüfen Sie sie, bevor Sie sie löschen.
 
 Bei der Wiederherstellung kann es vorkommen, dass ein Laufwerk nicht mehr antwortet,
 ein anderes Programm eine Datei sperrt oder die Bibliothek gerade belegt ist. Die
@@ -277,7 +292,7 @@ es erneut versuchen.
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "7894cba6c23c34274cdfed37e130f6b7be6f066fa9d336783f0934dca2896806"
+source_sha256 = "22170e8aa681af2278c12ed2519eaefe413901551f214622f2e63e7f8035adc3"
 approved = false
 parts = 2
 continued_list = false
@@ -352,7 +367,7 @@ Bild wieder erscheint, lassen Sie Kodi den Ordner neu einlesen.
 '''
 
 [sections."recovery.changes-in-other-programs"]
-source_sha256 = "beb85988efc67576b94d42bd561b8b8ddc1959fd7c6ca2fe3495ad8cb1e7b6d1"
+source_sha256 = "a2f50f79586f46e99b3771ecc34e068502dd7f7c5923687ceab278b9ed31bfed"
 approved = false
 text = '''
 ### Änderungen in anderen Programmen
@@ -371,6 +386,11 @@ bleiben, wie sie sind:
 | *12 Freigaben wiederhergestellt* | Sie sind wieder als verwendet markiert. |
 
 - Sie machen die Änderung genauso rückgängig wie im Werkzeug, mit derselben Bestätigung.
+- Haben Sie zweimal in dieselbe Wiedergabelistendatei exportiert, machen Sie zuerst den letzten
+  Export rückgängig. „Aktivität“ prüft, ob die Wiederherstellungskopie vorhanden ist und die
+  richtige Größe hat. Auf der Seite „Wiedergabelisten“ merkt sich **Verlauf** geprüfte Kopien,
+  bis Sie BeatNeat schließen.
+  Beim Rückgängigmachen wird der Inhalt beider Dateien immer erneut geprüft.
 - Was sich seitdem in Plex oder JRiver geändert hat, bleibt, wie es ist. Die Zeile oder die Meldung
   weist darauf hin.
 - **Das Rückgängigmachen ist noch nicht abgeschlossen** bedeutet, dass ein Teil noch aussteht. Wählen
@@ -434,7 +454,7 @@ zu aktualisieren.
 '''
 
 [sections."recovery.recovery-attention"]
-source_sha256 = "2de6eb5a4ea176ad61114f7c81c1c40a2aae3bd345692e5c424ef1fa7a9cb9ac"
+source_sha256 = "18284878c1de60387956800676a5b0c1607422413ffc927efccabb2184887f3e"
 approved = false
 text = '''
 ## Wiederherstellung
@@ -488,7 +508,10 @@ geändert. Wählen Sie eine oder mehrere Zeilen aus, um die verfügbaren Möglic
 - **Bestand abgleichen** prüft eine bereits dauerhaft gespeicherte Datei erneut und
   schließt nur den Abgleich mit „Bibliothek“ und „Prüfen“ ab. Dabei werden keinerlei
   Mediendaten geschrieben. Ein Scan macht dasselbe für die Titel, die er liest, auch
-  wenn Sie die Freigabe inzwischen zurückgenommen haben. Hat ein anderes Programm die
+  wenn Sie die Freigabe inzwischen zurückgenommen haben. Wurde der Titel beim Schreiben
+  umbenannt, bleibt der Vorschlag unter dem neuen Namen zur Prüfung offen. Haben Sie den
+  Titel ungeklärt gelassen, bleibt es dabei. Auch die Begründung bleibt erhalten.
+  Hat ein anderes Programm die
   Datei nach BeatNeat geändert, zeigt der Scan die Datei so, wie sie jetzt ist. Der
   Eintrag wird abgeschlossen. **Rückgängig machen** ist dafür nicht verfügbar.
 - **In „Prüfen“ öffnen** leitet alle verfügbaren betroffenen Pfade an „Prüfen“ weiter.
@@ -560,7 +583,7 @@ führt die markierten Einträge unter `marked_resolved` auf.
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "4cddf39ed22f4811b48d8127c8108e4ff0586d692843ffe160f02f126a1e3db9"
+source_sha256 = "3d1df0c44eed8922e2b99e11d1643003e0f08491412b4bb850f7bbec0edf4f06"
 approved = false
 parts = 2
 continued_list = true
@@ -865,7 +888,7 @@ Sie dort die Bibliothek, bevor Sie es erneut über die andere App versuchen.
 '''
 
 [sections."upgrade.going-back"]
-source_sha256 = "c45f0a65145069a882a13a1b9934f11f0bde35023911bf781ef2099be7978614"
+source_sha256 = "c7f185ea1a93fc74029f07d6ae93b611b6e22bb4b78f75cea8aaba63b94b7951"
 approved = false
 text = '''
 ## Zur vorherigen Version zurückkehren
@@ -901,7 +924,11 @@ verwendet haben, wählen Sie bei „Zur vorherigen Version zurückkehren“ [Zur
 Damit kehren Sie zur vorherigen Version zurück. Hat das Update auch die Datenbank
 aktualisiert, wird dabei die vor dem Update angelegte Sicherung wiederhergestellt.
 
-Wenn eine gespeicherte Einstellung aus einer neueren Version stammt, überspringt BeatNeat sie und weist Sie darauf hin. Die Einstellung bleibt für später erhalten. Die übrigen Einstellungen gelten weiterhin. Ein ungültiger Wert für eine bekannte Einstellung verhindert weiterhin den Start.
+Stammt eine gespeicherte Einstellung aus einer neueren Version oder ist sie beschädigt, startet BeatNeat trotzdem. Es nennt die Einstellung einmal und macht so weiter:
+
+- Die übrigen Einstellungen gelten wie bisher.
+- Für diese eine Einstellung gilt der Standard. Bei Einstellungen, die Ihre Dateien, Sicherungen, Ihr Geld oder Ihre Konten schützen, gilt stattdessen die vorsichtigste Wahl.
+- Die Einstellungen zeigen, wo bis zu Ihrer nächsten Wahl die vorsichtige Option gilt. Ändern Sie eine Liste mit unlesbaren Einträgen, bleibt die alte Liste getrennt in der Datenbank erhalten. Nur die angezeigte Liste gilt. Andere unlesbare Werte bleiben bis zur Änderung erhalten.
 
 Unter Windows bietet die Desktop-App vor der Aktualisierung eine geprüfte Sicherung an. Das gilt auch beim Start aus dem Quellcode. Schlägt die Aktualisierung fehl, finden Sie den Namen der Sicherung in der Startmeldung. Es zeigt den Speicherort an. Die Datei `inventory-before-upgrade-….sqlite3` liegt neben Ihrer Bibliothek. Die frühere Version ist für die neuere Bibliothek nicht ausgelegt und kann diese Sicherung nicht über die eigenen Einstellungen wiederherstellen. Stellen Sie die Sicherung von Hand wieder her.
 
@@ -1318,7 +1345,7 @@ TCOM, die Produzentenrolle in TIPL/IPLS und TPUB.
 '''
 
 [sections."review.the-review-queue"]
-source_sha256 = "b321c25641d372ad42e0fbb95aebef91d399f0732fe3167c790fe15aea2f9538"
+source_sha256 = "05bebda1814ac264724ac07bae716190d24f49e5a75db47f53b79b1ef52d6710"
 approved = false
 parts = 2
 continued_list = true
@@ -2656,7 +2683,7 @@ Die Anmeldung im Browser erfolgt ausschließlich über BeatNeat. Der Browser erh
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "cd5ee68933b5069c2e88a24688068ffbfd406dc5db0746e415aa870c0fc5e8b8"
+source_sha256 = "13a60e1d773ae64b52bf3536bd5bd16f3dde2ba4a5d090e103dca5a358a7375a"
 approved = false
 text = '''
 ## Formatkonvertierung
@@ -2700,7 +2727,9 @@ BeatNeat vergleicht zeitlichen Verlauf und Klang jedes Lautsprechers mit dem Ori
 
 Für die Konvertierung müssen Sie unter **Einstellungen > Sicherungen und Wiederherstellung** einen Wiederherstellungsordner festlegen. Vor der endgültigen Ablage dekodiert BeatNeat jede Ausgabedatei vollständig. Bei verlustfreien Kopien prüft es, ob die PCM-Daten exakt mit denen der Quelle oder der Referenz mit begrenzter Abtastrate oder Bittiefe übereinstimmen. Bei verlustbehafteten Ausgaben prüft es die dekodierte Spieldauer, vergleicht den Klang von Anfang bis Ende mit dem des Titels und prüft einen akustischen Fingerabdruck des gesamten Titels. BeatNeat [vergleicht den Pegel mit dem Lied](../data-safety/audio-repairs-and-conversions.md#how-a-new-file-is-checked-against-its-song) auch für jede halbe Sekunde. FLAC- und WavPack-Dateien mit falscher eigener Prüfsumme nennt BeatNeat und konvertiert sie nicht. Beim Export nach Interpret und Album stammen die Ordnernamen aus den verfügbaren Tags des Titels. Bereits vorhandene Zieldateien bleiben unangetastet. BeatNeat überspringt WavPack-Dateien im Hybridmodus sowie WavPack-Dateien mit einer `.wvc`-Korrekturdatei. Die Wiederherstellungskopie einer Konvertierung enthält eine Audiodatei.
 
-BeatNeat übernimmt Tags, Liedtexte, Kapitel und das Frontcover in jedes Format, das sie aufnehmen kann. Dazu gehören Sortiernamen, BPM, Tonart, Stimmung, ISRC, Textdichter, Remixer, Gruppierung, Copyright und das ursprüngliche Datum. Die Liste nennt jedes Tag, das im neuen Format fehlt. WAV und AIFF haben keinen Platz für Kapitel. In einer M4A-Datei kann ein Kapitelname 255 Byte lang sein, und Links fallen weg.
+BeatNeat übernimmt Tags, Liedtexte, Kapitel und das Frontcover in jedes Format, das sie aufnehmen kann. Dazu gehören Sortiernamen, BPM, Tonart, Stimmung, ISRC, Textdichter, Remixer, Gruppierung, Copyright und das ursprüngliche Datum. Die Liste nennt jedes Tag, das im neuen Format fehlt.
+
+Kapitelmarken behalten Anfang, Ende, Reihenfolge, Namen und Bilder, wo das neue Format Platz für sie hat. WAV und AIFF haben keinen, und die Liste sagt, wie viele verloren gehen. Welches Format was aufnimmt, steht unter [Kapitelmarken](../business-logic/lossless-conversion-and-file-formats.md#chapter-marks).
 
 Die maximale Covergröße in den **Einstellungen** ändert nur das Bild in der neuen Datei. Kommen die neuen Dateien in einen anderen Ordner, werden die Liedtexte im Format `.lrc` und die gemeinsamen Albumbilder mitkopiert. Beim Rückgängigmachen entfernt BeatNeat die neue Datei und diese Kopien wieder. Wurde das Original ersetzt, stellt BeatNeat es wieder her. Prüfen Sie erneut, wenn sich Pfade oder Dateien geändert haben.
 
@@ -2722,7 +2751,7 @@ Legen Sie vor Beginn unter **Einstellungen > Sicherungen und Wiederherstellung**
 '''
 
 [sections."review.convert-wav-and-shn-files-to-flac"]
-source_sha256 = "e51d11a3021af29c8fb93fb1133f9d5bca916a2572a211b4c7adf06c2a0c87ae"
+source_sha256 = "b248d13a848a345bfb8a6808435ab54298d550fa14446b45bb8568d3b78c6b0a"
 approved = false
 text = '''
 ### WAV- und SHN-Dateien in FLAC konvertieren
@@ -2734,6 +2763,11 @@ Ist für **WAV files in Full Auto and processing (WAV-Dateien in der Vollautomat
 Sehen Sie sich vor dem Speichern jeden Titel der Liste an. Sie nennt die Tags und das Frontcover, die BeatNeat kopieren kann, und zeigt, was im Original bleibt. Hat eine WAV-Datei beispielsweise zwei Titelangaben, übernimmt BeatNeat den ID3-Titel. In der Liste sehen Sie beide Werte. Ein INFO-Kommentar füllt ein leeres Kommentarfeld aus. Eine Datumsangabe wie „70s“ bleibt im Original. Den Titel können Sie ohne diese Angabe dennoch konvertieren.
 
 Bei Shorten liest BeatNeat ein angehängtes APEv2- oder ID3-Tag. Eine separate `.tag`-Datei erscheint zusammen mit den anderen Begleitdateien. Sie bleibt an ihrem Speicherort. BeatNeat ordnet sie keinem Titel auf Verdacht zu. Lassen Sie Navidrome nach dem Ersetzen zuerst den neuen Pfad einlesen, bevor Sie Tags ändern.
+
+**Rückgängig machen** stellt das Original wieder her und verschiebt die FLAC-Datei in den Wiederherstellungsordner. Die Wiedergabelisten, in denen die FLAC-Datei stand, nennen wieder das Original.
+
+- Hat ein anderes Programm die FLAC-Datei umbenannt oder gelöscht, kommt das Original trotzdem zurück. BeatNeat nennt die FLAC-Datei und ihren früheren Ort, weil sie dort unter einem anderen Namen liegen kann.
+- Fehlt das Original im Wiederherstellungsordner, nennt BeatNeat es und ändert nichts. Legen Sie es dorthin zurück, und versuchen Sie es dann erneut.
 
 **Pausieren und Fortsetzen** gehen wie bei jedem Format:
 

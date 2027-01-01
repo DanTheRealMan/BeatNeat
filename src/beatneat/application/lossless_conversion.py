@@ -51,6 +51,7 @@ from mutagen import MutagenError
 from beatneat import platform_paths
 from beatneat.application import exact_files, navidrome_moves
 from beatneat.application import recovery_availability as availability
+from beatneat.application.apply_companions import _clear_own_copy
 from beatneat.application.companion_files import CompanionFileError
 from beatneat.application.duplicate_recycle import (
     DuplicateRecycleError,
@@ -99,6 +100,7 @@ from beatneat.application.playlists_left import (
 )
 from beatneat.application.restored_file import kept_copy_notice, release_recovery_copy
 from beatneat.application.song_turns import SongInUse, song_turn
+from beatneat.application.system_errors import converted_file_missed, original_missing
 from beatneat.audio.flac_media import flac_audio_payload_digest, stage_flac_metadata_copy
 from beatneat.audio.format_conversion_tags import (
     ConversionTags,
@@ -1465,10 +1467,14 @@ class LosslessConversionService:
                         undo=True,
                     )
                     # A missing output on the first try is different from one we moved
-                    # ourselves. A retry must still prove any earlier recovery copy.
+                    # ourselves. A retry must still prove any earlier recovery copy. 0.9.12: when
+                    # there is none, another program took the FLAC after the try that stopped.
                     absent = not flac_present and (
                         not earlier.edits
                         or _details(events, "UNDO_STARTED").get("flac_absent") is True
+                        or not _exists(
+                            _playlist_undo_output(recovery_directory, operation_id, target)
+                        )
                     )
                     discard_prepared_playlist_swaps(forward, operation_id)
                     note_undo_copies(self._store.session_factory, operation_id)
@@ -1592,7 +1598,7 @@ class LosslessConversionService:
                 filter(
                     None,
                     (
-                        f"The conversion was undone. {_FLAC_MISSED}"
+                        f"The conversion was undone. {_flac_missed(target)}"
                         if missed
                         else "The conversion was undone, and the FLAC is in recovery.",
                         notice or _BACK,
@@ -1604,7 +1610,7 @@ class LosslessConversionService:
         )
         discard_prepared_playlist_swaps(prepared, operation_id)
         return {
-            **({"new_file_missed": True, "new_file_note": _FLAC_MISSED} if missed else {}),
+            **({"new_file_missed": True, "new_file_note": _flac_missed(target)} if missed else {}),
             "operation_id": operation_id,
             "path": str(source),
             "target_path": str(target),
@@ -2082,7 +2088,7 @@ class _InterruptedConversionRecovery:
         backup = _playlist_undo_output(root, operation_id, target)
         if _exists(target):
             return None if head.event_type != "FLAC_RECOVERED" else "recovery_required"
-        absent = _details(events, "UNDO_STARTED").get("flac_absent") is True
+        absent = _details(events, "UNDO_STARTED").get("flac_absent") is True or not _exists(backup)
         if absent and head.event_type == "UNDO_STARTED" and not _exists(source):
             return None  # the original still needs restoring, offer a retry
         if not _same_sha256(source, str(started["playlist_source_sha256"])):
@@ -2096,7 +2102,7 @@ class _InterruptedConversionRecovery:
                 operation_id=operation_id,
                 event_type="FLAC_RECOVERED",
                 source_path=source,
-                message=_FLAC_MISSED
+                message=_flac_missed(target)
                 if absent
                 else "Recovery found the exact converted audio in managed recovery.",
                 details={"recovery_path": None if absent else str(backup)},
@@ -2126,7 +2132,7 @@ class _InterruptedConversionRecovery:
                         "Conversion recovery restored the original audio and playlist."
                         if swaps
                         else "Conversion recovery restored the original audio.",
-                        _FLAC_MISSED if absent else "",
+                        _flac_missed(target) if absent else "",
                         _recorded_copy_notice(source, events),
                         playlists_left_sentences(swaps.named),
                     ),
@@ -2403,10 +2409,17 @@ def _retire_playlist_conversion_output(
         raise ValueError("The converted audio changed before conversion Undo.")
     attributes = checked_source_status(target)
     if _exists(expected):
-        if not _same_sha256(expected, digest):
+        if _same_sha256(expected, digest):
+            _remove_verified_source(target, identity, attributes, operation_id=operation_id)
+            return expected
+        # 0.9.12: the program ended in the middle of the copy. Its exact beginning may go.
+        _clear_own_copy(expected, identity, intact=target)
+        if _exists(expected):
             raise ValueError("The converted audio's Undo recovery file changed.")
-        _remove_verified_source(target, identity, attributes, operation_id=operation_id)
-        return expected
+    # An earlier try made the copy's folder and stopped before the copy, on a full drive for
+    # example. The copy goes only into a new folder. (One with a file in it stays.)
+    with suppress(OSError):
+        expected.parent.rmdir()
 
     def require_copy(path: Path, sha: str) -> None:
         if path != expected or sha != digest:
@@ -2449,6 +2462,9 @@ def _undo_preconditions(
                 "restored over it."
             )
         return flac_present, False
+    if not _exists(recovery_path):
+        # 0.9.12: before, the words were the system's own, with a number.
+        raise ValueError(original_missing(str(recovery_path), target.name))
     if _stable_identity(recovery_path)[2] != recovery_sha256:
         raise ValueError("The original's recovery copy no longer matches its verified receipt.")
     return flac_present, True
@@ -2594,8 +2610,12 @@ def _restore_from_recovery(
 
 
 _BACK = "The original is back."
+
+
 # 0.9.10: an Undo that did not find the FLAC, although nothing of BeatNeat had taken it away.
-_FLAC_MISSED: Final = "The FLAC was not at its place, so it may be there under another name."
+def _flac_missed(target: Path) -> str:
+    """0.9.12: which file it was and where, so the person can look for it."""
+    return converted_file_missed(str(target))
 
 
 def _original_content(recovered: Mapping[str, Any]) -> exact_files.Content:

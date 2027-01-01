@@ -59,6 +59,7 @@ from beatneat.automation.media_repairs import (
 )
 from beatneat.automation.recovery_transaction import discard, hidden_name, not_registered, words
 from beatneat.db.media_repair_journal import AUDIO_REPAIR_SPEC
+from beatneat.db.plex_repair_journal import JournalEntry
 from beatneat.db.repositories import normalize_path
 from beatneat.db.trimmed_audio import (
     TrimmedAudio,
@@ -142,6 +143,25 @@ class AudioRepairOperations(MediaRepairs):
     STAGE = "repair"
     BOUND = ("kind", "action", "plan")
     PARKED = ("repaired_recovery_path", "repaired_sha256")
+
+    def _settle_from_journal(self, entry: JournalEntry, *, asked: bool = False) -> dict[str, Any]:
+        from beatneat.automation import hidden_repair
+
+        if entry.started.get("kind") == hidden_repair.KIND:
+            return hidden_repair.settle(self, entry)
+        return super()._settle_from_journal(entry, asked=asked)
+
+    def _undo_copies(self, entry: JournalEntry) -> bool:
+        from beatneat.automation import hidden_repair
+
+        return entry.started.get("kind") != hidden_repair.KIND
+
+    def _undo_done(self, entry: JournalEntry, backup: Path | None) -> dict[str, Any]:
+        from beatneat.automation import hidden_repair
+
+        if entry.started.get("kind") == hidden_repair.KIND:
+            return hidden_repair.undo(self, entry)
+        return super()._undo_done(entry, backup)
 
     # -- shared ----------------------------------------------------------------------------------
 

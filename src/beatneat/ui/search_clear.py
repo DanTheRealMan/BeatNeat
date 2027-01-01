@@ -18,8 +18,21 @@ class _ClearSearch(QObject):
     def __init__(self, edit: QLineEdit, busy: Callable[[], bool]) -> None:
         super().__init__(edit)
         self.busy = busy
+        self.hint = CLEAR_SEARCH()
+        self.say(edit)
+
+    def say(self, edit: QLineEdit) -> None:
+        """The key, after what the page says about the field."""
+
+        if self.hint not in (tip := edit.toolTip()):
+            edit.setToolTip(f"{tip} {self.hint}".strip())
+        if self.hint not in (words := edit.accessibleDescription()):
+            edit.setAccessibleDescription(f"{words} {self.hint}".strip())
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ToolTipChange and isinstance(watched, QLineEdit):
+            self.say(watched)  # 0.9.12: a page that sets its own words later kept the key secret
+            return False
         if (
             event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
             and isinstance(event, QKeyEvent)
@@ -36,10 +49,12 @@ class _ClearSearch(QObject):
         return False
 
 
-def enable_search_clear(edit: QLineEdit, *, busy: Callable[[], bool] = lambda: False) -> None:
-    """Leave Escape to the dialog once the field is empty."""
-    edit.setClearButtonEnabled(True)
-    hint = CLEAR_SEARCH()
-    edit.setAccessibleDescription(" ".join(filter(None, (edit.accessibleDescription(), hint))))
-    edit.setToolTip(" ".join(filter(None, (edit.toolTip(), hint))))
+def enable_search_clear(
+    edit: QLineEdit, *, busy: Callable[[], bool] = lambda: False, button: bool = True
+) -> None:
+    """Leave Escape to the dialog once the field is empty. ``button`` is off for a field too
+    narrow for it. A field that suggests names calls this before its ``Suggestions``: Escape
+    closes the open list first."""
+    if button:
+        edit.setClearButtonEnabled(True)
     edit.installEventFilter(_ClearSearch(edit, busy))

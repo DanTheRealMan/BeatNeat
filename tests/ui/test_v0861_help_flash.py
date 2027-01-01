@@ -17,7 +17,14 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QPushButton, QTreeWidgetItem
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QPushButton,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 from tests.ui.window_flashes import recording_window_shows
 
 from beatneat.db.engine import create_database, create_session_factory
@@ -30,6 +37,8 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.settings_layout import GROUP_KEYS, SUBGROUPS
 from beatneat.ui.settings_subgroups import SubgroupHeading
 from beatneat.ui.toast import CompletionMessage, Toast
+from beatneat.ui.tool_catalog import TOOL_ALIASES, TOOLS_BY_KEY
+from beatneat.ui.tool_chips import CountChip, CountChips
 
 
 @pytest.fixture
@@ -107,6 +116,57 @@ def test_opening_every_settings_group_shows_no_window_of_its_own(
             QApplication.processEvents()
     assert recorder.shown == []
     assert all(group.attached for group in settings._groups)  # each group was built
+
+
+def test_the_start_the_loading_ahead_and_every_tool_show_no_window_of_their_own(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.12: the chips of the Sound workshop did while it was loaded ahead. Each flashed on the
+    screen and took the keyboard focus from the list that the person was working in."""
+
+    monkeypatch.setattr(QDialog, "exec", lambda box: pytest.fail(f"A window: {box.windowTitle()}"))
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    with recording_window_shows() as recorder:
+        window = MainWindow(factory, defer_startup_work=True)
+        qtbot.addWidget(window)
+        window.resize(1400, 900)
+        assert recorder.shown == []
+        window.show()
+        qtbot.waitExposed(window)
+        window.activateWindow()
+        window.lazy_pages.load_ahead()
+        qtbot.waitUntil(lambda: window.lazy_pages._sound_ready, timeout=60_000)
+        assert recorder.shown == ["MainWindow"]
+        assert window.isActiveWindow()
+        window.navigation_controller.go_to_workspace(Workspace.TOOLS)
+        flashed: dict[str, list[str]] = {}
+        for key in (*TOOLS_BY_KEY, *TOOL_ALIASES):
+            window.tools_workspace.open_tool(key)
+            QApplication.processEvents()
+            if own := recorder.shown[1:]:
+                flashed[key] = own
+                del recorder.shown[1:]
+        assert flashed == {}
+        window.close()
+
+
+def test_a_part_without_a_page_waits_for_it(qtbot: Any) -> None:
+    page = QWidget()
+    qtbot.addWidget(page)
+    layout = QVBoxLayout(page)
+    empty, chips = CountChips(), CountChips([CountChip("all", "All")])
+    with recording_window_shows(page) as recorder:
+        empty.set_chips([CountChip("all", "All")])  # hidden while it had nothing to show
+        layout.addWidget(empty)
+        layout.addWidget(chips)
+        page.show()
+        QApplication.processEvents()
+        assert empty.isVisible() and chips.isVisible()
+        chips.set_chips([])
+        assert not chips.isVisible()
+        chips.set_chips([CountChip("all", "All")])
+        assert chips.isVisible()
+    assert recorder.shown == []
 
 
 def test_widgets_shown_from_the_start_have_their_parent_first(qtbot: Any) -> None:

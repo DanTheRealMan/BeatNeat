@@ -58,7 +58,11 @@ class PlaylistRule(BaseModel):
     decade: int | None = Field(default=None, ge=1000, le=9990, multiple_of=10)
     bpm_min: float | None = Field(default=None, gt=0, le=999)
     bpm_max: float | None = Field(default=None, gt=0, le=999)
-    bpm_variants: bool = Field(default=False, strict=True)
+    bpm_variants: bool = Field(
+        default=False,
+        strict=True,
+        description="Count half and double the tempo too, against the same BPM limits.",
+    )
     musical_key: PlaylistText | None = None
     mood: PlaylistText | None = None
     energy: EnergyChoice | None = None

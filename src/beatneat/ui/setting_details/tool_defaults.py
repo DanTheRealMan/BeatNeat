@@ -51,6 +51,7 @@ ROWS = (
     Row("tool_check_duration_header", w.TOOL_PREF_REPAIR),
     Row("tool_check_flac_rebuild", w.TOOL_PREF_REPAIR),
     Row("tool_check_mp4_container", w.TOOL_PREF_REPAIR),
+    Row("tool_check_hidden_songs", w.TOOL_PREF_HIDDEN_SONGS),
     Row(
         "tool_trim_seconds",
         w.TOOL_PREF_TRIM,
@@ -79,6 +80,7 @@ def details(row: Row, translated: bool = True) -> SettingDetails:
 
     use = cast(Message, getattr(w, "TOOL_USE_" + row.field.removeprefix("tool_").upper()))
     start = {
+        "tool_check_hidden_songs": w.TOOL_START_HIDDEN_SONGS,
         "tool_sync_compare": w.TOOL_START_SYNC,
         "tool_playlist_order": w.TOOL_START_ORDER,
         "tool_deep_after": w.TOOL_START_DEEP,

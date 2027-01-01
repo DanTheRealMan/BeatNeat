@@ -22,13 +22,7 @@ from mutagen.mp4 import MP4
 from PIL import Image, ImageChops, ImageStat
 
 from beatneat.audio import wav_media
-from beatneat.audio.chapters import (
-    VORBIS_CHAPTER,
-    chapter_track,
-    of_mp4,
-    put_in_tags,
-    write_mp4,
-)
+from beatneat.audio.chapters import VORBIS_CHAPTER, put_in_tags
 from beatneat.audio.format_conversion_tags import (
     _ALSO,
     _ID3,
@@ -44,6 +38,7 @@ from beatneat.audio.format_conversion_tags import (
     read_conversion_tags,
 )
 from beatneat.audio.id3_reader import EmbeddedArtworkPreview, EmbeddedPictureRefused
+from beatneat.audio.mp4_chapters import read_mp4_chapters, write_mp4_chapters
 from beatneat.audio.release_identity import (
     apply_id3_musicbrainz,
     apply_mp4_musicbrainz,
@@ -51,6 +46,7 @@ from beatneat.audio.release_identity import (
     field_of_key,
 )
 from beatneat.audio.trim_tags import _TIMED, _dj_data, last_lyric_time, stale_value
+from beatneat.domain.chapters import UNREADABLE, Chapter, ChapterForm, as_held, same_marks
 from beatneat.domain.format_conversion import ConversionTarget
 from beatneat.domain.release_identity import MusicBrainzTags
 from beatneat.domain.sound_note import NOTE_FIELD
@@ -143,15 +139,15 @@ def follow_tags(
         except OSError as error:
             raise TagsNotFollowed("The original's cover can't be read.") from error
         _take_fields(media, system, replace(merged, cover=cover), chapters=not cut)
-    chapters = of_mp4(media) if isinstance(media, MP4) else ()
+    chapters = _mp4_chapters(copy) if isinstance(media, MP4) else ()
     wanted = chapters
     if isinstance(media, MP4) and not cut:
-        wanted, _left = _mp4_chapters(original, target)
-        if not wanted and keep_own:
-            wanted = chapters
+        theirs = _chapters_for_mp4(original, target)
+        if theirs or (theirs is not None and not keep_own):
+            wanted = theirs
     info = _wav_info(original, copy)
     changed = _names(before, _state(media, system))
-    if [it.shown for it in wanted] != [it.shown for it in chapters]:
+    if not same_marks(chapters, wanted):
         changed = (*changed, "chapters")
     if info is not None:
         changed = (*changed, "RIFF INFO")
@@ -160,7 +156,7 @@ def follow_tags(
         return result
     media.save()
     if "chapters" in changed and isinstance(media, MP4):
-        write_mp4(copy, wanted)
+        write_mp4_chapters(copy, wanted)
     if info is not None:
         wav_media.mirror_info(copy, info, wav_media.INFO_FIELD_NAMES)
     again = follow_tags(
@@ -177,11 +173,25 @@ def follow_tags(
     return result
 
 
-def _mp4_chapters(original: Path, target: ConversionTarget) -> tuple[Any, tuple[str, ...]]:
-    media = MutagenFile(original)
-    if isinstance(media, MP4):
-        return of_mp4(media), ("Chapters (kept in a chapter track)",) * chapter_track(original)
-    return read_conversion_tags(original, target).chapters, ()
+def _mp4_chapters(copy: Path) -> tuple[Chapter, ...]:
+    try:
+        return read_mp4_chapters(copy).chapters
+    except ValueError as error:
+        raise TagsNotFollowed("The chapters of the copy can't be read.") from error
+
+
+def _chapters_for_mp4(original: Path, target: ConversionTarget) -> tuple[Chapter, ...] | None:
+    """The original's chapters as an MP4 copy holds them. None: they can't be read."""
+
+    if original.suffix.casefold() != ".m4a":
+        planned = read_conversion_tags(original, target)
+        return None if UNREADABLE in planned.unmapped else planned.chapters
+    try:
+        found = read_mp4_chapters(original).chapters
+        length = cast(Any, MP4)(original).info.length
+        return as_held(found, ChapterForm.MP4, round(length * 1000))[0]
+    except ValueError:
+        return None
 
 
 def _wav_info(original: Path, copy: Path) -> dict[str, str] | None:
@@ -394,7 +404,7 @@ def _take_fields(
         cast(Any, media).clear_pictures()
     elif _PICTURE in tags:
         del tags[_PICTURE]
-    if chapters and system != "mp4":
+    if chapters and system != "mp4" and UNREADABLE not in planned.unmapped:
         put_in_tags(tags, planned.chapters, length_ms=round(media.info.length * 1000))
 
 

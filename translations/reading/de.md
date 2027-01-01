@@ -1088,18 +1088,18 @@ Diese Liste hat 2 Teile. So finden Sie eine Satznummer:
 | 3264 | 1 · Kodi forgot {n} picture<br>2 · Kodi forgot {n} pictures | 1 · Kodi hat {n} Bild vergessen<br>2 · Kodi hat {n} Bilder vergessen |
 | 3265 | 1 · Gave back {n} approval<br>2 · Gave back {n} approvals | 1 · {n} Freigabe wiederhergestellt<br>2 · {n} Freigaben wiederhergestellt |
 
-## 2. Übrige Texte nach Seite (13803)
+## 2. Übrige Texte nach Seite (14018)
 
 | Seite | Anzahl |
 | --- | ---: |
-| [Start](../de.po) | 666 |
+| [Start](../de.po) | 672 |
 | [Prüfen](../de.po) | 1216 |
 | [Bibliothek](../de.po) | 1140 |
-| [Duplikate](../de.po) | 934 |
-| [Aktivität](../de.po) | 734 |
-| [Werkzeuge](../de.po) | 6291 |
-| [Analysen](../de.po) | 1245 |
-| [Einstellungen](../de.po) | 900 |
+| [Duplikate](../de.po) | 936 |
+| [Aktivität](../de.po) | 764 |
+| [Werkzeuge](../de.po) | 6450 |
+| [Analysen](../de.po) | 1246 |
+| [Einstellungen](../de.po) | 917 |
 | [Einrichtung](../de.po) | 319 |
 | [Vollautomatik](../de.po) | 132 |
 | [Eingang](../de.po) | 2 |

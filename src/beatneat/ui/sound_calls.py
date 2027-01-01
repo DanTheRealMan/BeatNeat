@@ -98,6 +98,8 @@ class SoundRow:
     steps: tuple[DoneStep, ...] = ()
     left_out: tuple[LeftStep, ...] = ()
     notes: tuple[str, ...] = ()
+    # What the write said of this song, such as chapter marks that went with the cut.
+    written_notes: tuple[str, ...] = ()
     before: SoundFacts = field(default_factory=SoundFacts)
     after: SoundFacts = field(default_factory=SoundFacts)
     attenuation_db: float = 0
@@ -228,7 +230,7 @@ def read_row(item: Document) -> SoundRow:
     if status not in STATES:
         raise ValueError(f"unknown state of a song: {status}")
     can_undo = bool(item.get("can_undo"))
-    notes = [str(note) for note in item.get("notes") or ()]
+    notes = [said_by_service(str(note)) for note in item.get("notes") or ()]
     missed = _number(item, "missed_target_lufs")
     if missed is not None and notes:
         notes[-1] = labels.SOUND_MISSED(level=f"{missed:.1f}")

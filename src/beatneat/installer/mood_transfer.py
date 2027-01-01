@@ -11,6 +11,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from beatneat.domain.byte_sizes import size_text
 from beatneat.installer.layout import atomic_write_text
 
 ATTEMPT_PREFIX = ".mp3c-mood-attempt-"
@@ -26,7 +27,10 @@ class ModelProgress:
     seconds: float
 
     def detail(self) -> str:
-        text = f"Mood models: {self.done:,} of {self.total:,} bytes · {self.done / self.total:.0%}"
+        text = (
+            f"Mood models: {size_text(self.done)} of {size_text(self.total)}"
+            f" · {self.done / self.total:.0%}"
+        )
         if self.done and not self.new_bytes:
             text += " · continuing with saved bytes"
         if self.new_bytes > 0 and self.seconds >= 0.5 and self.done < self.total:

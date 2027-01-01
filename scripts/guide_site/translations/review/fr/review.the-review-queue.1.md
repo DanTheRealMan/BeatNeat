@@ -12,7 +12,7 @@ Quand vous approuvez une proposition dans **À décider**, elle passe dans **App
 
 Même si les tags correspondent déjà, vous pouvez confirmer le morceau. Cliquez à nouveau sur **À décider** pour voir toutes les propositions. Sélectionnez le morceau marqué **Déjà identique**, puis **Approuver tel quel**. Votre décision est enregistrée sans modifier le fichier.
 
-Passer déplace une proposition de **À décider** vers **Passées** pour cette session. L’annulation remet une proposition écrite dans **À décider** avec l’heure locale de l’annulation. L’ancienne approbation est consommée. Choisissez **Plus** et relancez la recherche du morceau pour obtenir une nouvelle proposition.
+Dans la bibliothèque, **À vérifier** compte les morceaux de la liste **À décider** et ouvre cette liste sans la recherche ni les filtres précédents. Passer déplace une proposition de **À décider** vers **Passées** pour cette session et la retire des deux décomptes. L’annulation remet une proposition écrite dans **À décider** avec l’heure locale de l’annulation. L’ancienne approbation est consommée. Choisissez **Plus** et relancez la recherche du morceau pour obtenir une nouvelle proposition.
 
 L’espace Vérification présente, de gauche à droite, les filtres, la liste des propositions et
 la proposition sélectionnée avec les décisions à prendre. Une barre ambrée en bas de la fenêtre

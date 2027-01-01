@@ -31,11 +31,22 @@
   dossier de récupération, avec un fichier `receipt.json` qui en explique la provenance.
   Retirez ce sous-dossier quand vous n’en avez plus besoin.
 - Sous Linux et macOS, BeatNeat revérifie toute copie restante dans un dossier privé avant de
-  la retirer. Si un autre fichier prend l’ancien nom, BeatNeat n’y touche pas. Conservez tout
-  dossier masqué `.beatneat-recovery-…` situé à côté de ce fichier jusqu’à ce que vous ayez
-  vérifié les deux fichiers. Si la remise en place s’est interrompue en cours de route, le
-  fichier portant l’ancien nom peut être incomplet. Si le lecteur ne permet pas de créer un
-  dossier privé, examinez la modification interrompue dans **Activité**.
+  la retirer. Si un autre fichier prend l’ancien nom, BeatNeat n’y touche pas. Si BeatNeat
+  s’arrête entre-temps, le démarrage suivant rend à la copie son ancien nom ou termine le
+  retrait. Si le lecteur ne permet pas de créer un dossier privé, examinez la modification
+  interrompue dans **Activité**.
+  Dans un dossier Windows partagé avec un conteneur Linux, BeatNeat doit parfois fermer le
+  fichier et le rouvrir après l’avoir déplacé. BeatNeat vérifie qu’il s’agit du même fichier
+  et que son contenu est identique. Si le disque ne permet pas d’identifier le fichier,
+  BeatNeat le laisse en place.
+- **Fichiers dans un dossier masqué.** Quand rien ne prouve à qui sont les fichiers d’un dossier
+  `.beatneat-recovery-…` ou `.convert-…`, BeatNeat les y laisse. Le démarrage suivant nomme ce
+  dossier une fois. **Activité** indique tous les emplacements, y compris les dossiers non
+  vérifiés et les fichiers remis en place ou mis de côté. Si une copie doit rester sur place,
+  BeatNeat la laisse dans le même dossier au prochain démarrage. Rebranchez les disques et vérifiez
+  l’espace du dossier de récupération. L’analyse retrouve aussi les anciens dossiers.
+  Comparez les fichiers à vos morceaux avant tout déplacement ou suppression.
+  Un fichier à son ancien emplacement peut être incomplet.
 - Si les octets d’un fichier ne correspondent ni à l’écriture approuvée ni à l’original,
   ce fichier reste à l’état **Récupération requise**.
 

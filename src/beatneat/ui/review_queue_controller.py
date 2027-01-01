@@ -1336,6 +1336,10 @@ class ReviewQueueController(WindowController):
         )
 
     def _after_skip(self, skipped: int) -> None:
+        # A skip changes only the session's decision list. No inventory or album read.
+        count = self.to_decide_count()
+        self._window.library_page.library_pipeline_counts.set_review_count(count)
+        self._window.home_workspace.set_review_decide_count(count)
         if self._window._review_state_filter in {"skipped", "decide"}:
             self._apply_review_filter()
         else:
@@ -1644,6 +1648,18 @@ class ReviewQueueController(WindowController):
             tuple(self._window.scan_controller.roots_from_model()),
             tuple(self._window.scan_controller._selected_scope_files),
         )
+
+    def to_decide_count(self) -> int:
+        """Library opens the whole To decide list, clearing earlier filters."""
+        index = self.review_queue_index()
+        if not self._skipped_ids:
+            return index.counts["decide"]
+        spec = _ReviewFilter("decide", (), skipped=frozenset(self._skipped_ids))
+        return query_bits(
+            self._facets_for(index),
+            ReviewQuery("decide"),
+            _review_dynamic(index, spec, None),
+        ).bit_count()
 
     def awaiting_review_count(self, roots: Sequence[ScanRoot], files: Sequence[Path]) -> int:
         """In-scope proposals that wait for a reviewer's decision (Approve All, the summary)."""

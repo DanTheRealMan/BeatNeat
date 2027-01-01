@@ -33,6 +33,7 @@ def test_home_uses_review_batch_in_either_refresh_order(qtbot):
     queue = ReviewQueueController(window)
     window.review_queue_controller = queue
     queue.awaiting_review_count = Mock(return_value=0)
+    queue.to_decide_count = Mock(return_value=0)
     queue.show_review_rail_count_for_scope = Mock()
     page = Mock(_window=window)
     page.library_pipeline_counts.buttons = {"scanned": Mock()}
@@ -52,7 +53,9 @@ def test_home_uses_review_batch_in_either_refresh_order(qtbot):
         scope_files=(),
         root_count=0,
         matroska_names=0,
-        counts=SimpleNamespace(summary=summary, ready_to_identify=0, identified=453),
+        counts=SimpleNamespace(
+            summary=summary, not_fingerprinted=0, ready_to_identify=0, identified=453
+        ),
     )
     LibraryPage._show_summary(page, read)
     assert home._decision_counts == (0, 0)

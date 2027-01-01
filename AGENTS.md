@@ -27,7 +27,7 @@ without finding it in this tree.
 
 | Item | Value | Check it in |
 |---|---|---|
-| Version | `0.9.11` | `pyproject.toml` |
+| Version | `0.9.12` | `pyproject.toml` |
 | Platform | Windows desktop; Python 3.12 or newer (CI uses 3.12.10) | `pyproject.toml`, `ci.yml` |
 | Tooling | `uv` 0.12.1 with the committed `uv.lock` | `ci.yml` |
 | Schema head | `0206_plex_field_locks` (173 revisions) | `src/beatneat/db/migrations/versions/` |

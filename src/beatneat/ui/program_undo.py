@@ -53,6 +53,8 @@ def undo_question(change: ProgramChange) -> WriteConfirmationSpec:
             f"{display_date(when.date())}, {display_time(when)}",
             ((name, places, not places) for name, places in change.items),
         )
+    if change.source == "jriver_copy":
+        return jriver_copy_question(change.name)
     if change.source == "plex_repeats":
         return repeats_question(change.name)
     if change.source == "approval_restore":
@@ -87,6 +89,21 @@ def jriver_question(when: str, playlists: Iterable[tuple[str, int, bool]]) -> Wr
         steps=(msg.TOOL_JRIVER_UNDO_READ(), msg.TOOL_JRIVER_UNDO_REBUILD()),
         unchanged=(msg.TOOL_JRIVER_MEDIA(), "Smartlists"),
         confirm_label=msg.TOOL_JRIVER_UNDO_CONFIRM(),
+    )
+
+
+def jriver_copy_question(name: str) -> WriteConfirmationSpec:
+    """0.9.12: the old list of a playlist that BeatNeat filled in JRiver comes back."""
+
+    return WriteConfirmationSpec(
+        title=msg.JRIVER_COPY_UNDO(),
+        eyebrow=msg.TOOL_JRIVER_CHANGES(),
+        kind="change",
+        summary=name,
+        rows=(),
+        steps=(msg.TOOL_JRIVER_UNDO_READ(), msg.TOOL_JRIVER_UNDO_REBUILD()),
+        unchanged=(msg.TOOL_JRIVER_MEDIA(), "Smartlists"),
+        confirm_label=msg.JRIVER_COPY_UNDO(),
     )
 
 
@@ -164,8 +181,11 @@ def undo_answer(change: ProgramChange, result: Mapping[str, Any]) -> UndoAnswer:
         return UndoAnswer(text, "open" if left else "done")
     if change.source == "plex_removed_copies":
         return _entries_answer(result)
-    if change.source == "plex_arranged":
-        words = " ".join(str(result[part]) for part in ("message", "help") if result.get(part))
+    if change.source in {"plex_arranged", "jriver_copy"}:
+        from beatneat.ui.playlist_arrange_model import playlist_words
+
+        said = (playlist_words(str(result.get(part) or "")) for part in ("message", "help"))
+        words = " ".join(part for part in said if part)
         return UndoAnswer(words, "done" if result.get("status") == "undone" else "open")
     if change.made_file and result.get("file_path"):
         return UndoAnswer(msg.PLAYLIST_FILE_REMOVED())
@@ -249,6 +269,7 @@ __all__ = [
     "approvals_answer",
     "approvals_question",
     "jriver_answer",
+    "jriver_copy_question",
     "jriver_question",
     "jriver_restored",
     "playlist_answer",

@@ -163,6 +163,9 @@ _INVOKE: Final = frozenset(
         "library.playlists.export.targets",
         "library.playlists.export.preview",
         "library.playlists.export.execute",
+        "library.playlists.copies.list",
+        "library.playlists.copies.set",
+        "library.playlists.copies.renew",
         "media_servers.kodi.clean.preview",
         "media_servers.kodi.covers.preview",
         "media_servers.jriver.playlists.repair.preview",
@@ -279,6 +282,7 @@ _PLAYLIST_ARRANGE_RUNS: Final = frozenset(
         "library.playlists.arrange.resolve",
         "library.playlists.export.preview",
         "library.playlists.export.execute",
+        "library.playlists.copies.renew",
     }
 )
 

@@ -709,7 +709,7 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 | [Tags and names](business-logic/settings/names.md) | 90 | What can change in tags, file and folder names, credits and genres. |
 | [Covers and art](business-logic/settings/covers.md) | 78 | Where covers come from and when they can be written into a file. |
 | [Duplicates](business-logic/settings/duplicates.md) | 66 | How copies are compared, which copy is kept and what moves to it. |
-| [Audio and formats](business-logic/settings/audio.md) | 66 | Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or unsupported files. |
+| [Audio and formats](business-logic/settings/audio.md) | 67 | Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or unsupported files. |
 | [Plex and media servers](business-logic/settings/plex.md) | 111 | Connections to Plex and other media servers, and what a sync changes there. |
 | [AI providers](business-logic/settings/ai.md) | 31 | The Assistant, the AI apps that may use BeatNeat, and AI evidence. |
 | [Automation](business-logic/settings/automation.md) | 63 | Full Auto, batches and runs, and access for the API, MCP and command line. |

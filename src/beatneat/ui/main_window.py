@@ -1726,6 +1726,9 @@ class MainWindow(QMainWindow):
         # 0.9.11: the look for new songs of the Sound workshop too.
         self.__dict__["_sound_new_songs_stopped"] = True
         new_songs = self.__dict__.get("_sound_new_songs_monitor")
+        # 0.9.12: and the look for the nightly playlist copies.
+        self.__dict__["_playlist_copies_stopped"] = True
+        copies = self.__dict__.get("_playlist_copies_monitor")
         choice = self._user_settings.server_job_on_window_close
         managers = self.local_run_managers().managers()
         # 0.9.11: writing is given back only once no change of this window runs any more.
@@ -1739,6 +1742,8 @@ class MainWindow(QMainWindow):
                 playlist_tags.stop(timeout=2.0)
             if new_songs is not None:
                 new_songs.stop(timeout=2.0)
+            if copies is not None:
+                copies.stop(timeout=2.0)
             return apply_close_policy(choice, managers, writer=writer, deadline=deadline)
 
         report = wait_for_pause(
@@ -2405,6 +2410,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_components_shut_down", False):
             return
         self._components_shut_down = True
+        self.lazy_pages.stop_building()
         # A closed window can outlive its database until Qt delivers deferred deletes.
         self._live_list_refresh_timer.stop()
         self._live_list_refresh_paths.clear()
@@ -3196,6 +3202,9 @@ class MainWindow(QMainWindow):
                 self._session_factory, tab_id, filters, shared=shared
             ),
             read_options=lambda: filter_options(self._session_factory, shared=shared),
+            filtered_options=lambda filters, choices: filter_options(
+                self._session_factory, filters=filters, choices=choices
+            ),
             shared=shared,
             background=lambda: bool(getattr(self, "_defer_startup_work", False)),
             # 0.8.58: the accuracy report's tab (ui/accuracy_controller.py).
@@ -3312,6 +3321,10 @@ class MainWindow(QMainWindow):
             database=database_path_of(self._session_factory),
         )
         self.settings_workspace = workspace
+        if not self._safe_mode:
+            with self._session_factory() as session:
+                if unread := UserSettingsRepository(session).unread():
+                    workspace.show_unread_choices(unread.choices())
         # 0.8.35 (part QA): the desktop adds a group's Advanced info buttons a form per turn.
         workspace.progressive_info = bool(self._defer_startup_work)
         self.settings_save_status = workspace.save_status

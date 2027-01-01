@@ -113,22 +113,25 @@ def reading_seconds(session: Session, tracks: int) -> float | None:
     None when no run tells. A run's time holds its other work too, so one that read far fewer
     tracks would say much too much."""
 
-    for result, segments in session.execute(_PACE):
-        saved = _document(result)
-        stage = next((item for item in saved.get("items", ()) if item["tool"] == _READS), None)
-        if stage is None or stage.get("status") in {"unavailable", "disabled"}:
-            continue  # a stage that could not finish counts its tracks as done all the same
-        done = saved.get("checkpoint", {}).get("done", {}).get(_READS)
-        last = _document(segments)
-        seconds = last[-1].get("run_active_seconds") if isinstance(last, list) and last else None
-        if (
-            isinstance(done, int)
-            and done >= _PACE_TRACKS
-            and done * _PACE_REACH >= tracks > 0
-            and isinstance(seconds, (int, float))
-            and seconds > 0
-        ):
-            return float(seconds) / done * tracks
+    with session.execute(_PACE) as rows:
+        for result, segments in rows:
+            saved = _document(result)
+            stage = next((item for item in saved.get("items", ()) if item["tool"] == _READS), None)
+            if stage is None or stage.get("status") in {"unavailable", "disabled"}:
+                continue  # a stage that could not finish counts its tracks as done all the same
+            done = saved.get("checkpoint", {}).get("done", {}).get(_READS)
+            last = _document(segments)
+            seconds = (
+                last[-1].get("run_active_seconds") if isinstance(last, list) and last else None
+            )
+            if (
+                isinstance(done, int)
+                and done >= _PACE_TRACKS
+                and done * _PACE_REACH >= tracks > 0
+                and isinstance(seconds, (int, float))
+                and seconds > 0
+            ):
+                return float(seconds) / done * tracks
     return None
 
 

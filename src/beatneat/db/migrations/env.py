@@ -50,6 +50,7 @@ def run_migrations_online() -> None:
         # 0.7.95: the process's SQLite library (db/sqlite_library).
         sqlite_library.activate(sqlite_library.folder_of_database(url))
         options["module"] = sqlite_library.dbapi()
+        options["connect_args"] = {"factory": sqlite_library.connection_factory(options["module"])}
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",

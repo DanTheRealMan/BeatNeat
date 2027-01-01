@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -248,7 +249,8 @@ def test_a_file_that_could_not_be_saved_can_be_saved_with_a_second_click(
             window.write_button.click()
             qtbot.waitUntil(lambda: window._refused is not None, timeout=20_000)
         settled(window)
-        assert card.text() == "The disk is full. Nothing was written."
+        full_drive = r"(Drive [A-Z]:|The drive for the destination folder) is full\. "
+        assert re.match(full_drive, card.text()) and card.text().endswith(" Nothing changed.")
         assert window.outcome.isVisible() and list(folder.iterdir()) == []
         window.write_button.click()
         settled(window)

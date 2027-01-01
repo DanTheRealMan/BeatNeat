@@ -82,6 +82,7 @@ from beatneat.db.analytics_expressions import known_year as release_year_express
 from beatneat.db.audit_currency_sql import effective_state_expression
 from beatneat.db.compressed_text import journal_document_sql
 from beatneat.db.engine import SessionFactory
+from beatneat.db.folded_text import text_key
 from beatneat.db.inventory_scope import library_filter
 from beatneat.db.library_statistics_repository import (
     TRIGGERS,
@@ -580,7 +581,7 @@ def _genres(session: Session, library: Any) -> dict[str, Any]:
     """Tracks by genre, and albums by their most common genre (a genre before none)."""
 
     c = library.c
-    genre_key = c.genre.collate("NOCASE")
+    genre_key = text_key(c.genre)
     track_rows = session.execute(
         select(func.min(c.genre), func.count())
         .select_from(library)
@@ -624,7 +625,7 @@ def _genres(session: Session, library: Any) -> dict[str, Any]:
     album_rows = session.execute(
         select(func.min(ranked.c.genre), func.count())
         .where(ranked.c.rank == 1)
-        .group_by(ranked.c.genre.collate("NOCASE"))
+        .group_by(text_key(ranked.c.genre))
         .order_by(func.count().desc(), func.min(ranked.c.genre))
     ).all()
     albums_none = sum(int(count) for genre, count in album_rows if genre is None)

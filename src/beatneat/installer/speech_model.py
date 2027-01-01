@@ -14,6 +14,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Final
 
+from beatneat.domain.byte_sizes import size_text
 from beatneat.installer.layout import atomic_write_text
 
 STAGE_PREFIX: Final = ".mp3c-speech-"
@@ -204,7 +205,7 @@ def read_progress(stage: Path) -> tuple[int, int, float] | None:
 
 def describe_progress(model: str, done: int, total: int, seconds: float) -> str:
     """Report model bytes and an ETA based on this download's throughput."""
-    completed = f"{done:,} of {total:,} bytes ({done / total:.0%})"
+    completed = f"{size_text(done)} of {size_text(total)} ({done / total:.0%})"
     if done == total:
         return f"{model} model: {completed}. Verifying download."
     if done == 0 or seconds < 1.0:

@@ -22,6 +22,7 @@ from beatneat.ui.playlist_arrange_model import (
     playlist_words,
     song_name,
 )
+from beatneat.ui.program_undo import jriver_copy_question
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 type Tone = Literal["neutral", "ok", "danger"]
@@ -156,6 +157,8 @@ def settle_question(change: Mapping[str, Any], choice: str) -> WriteConfirmation
             kind="change",
             eyebrow=eyebrow,
         )
+    if change.get("copy_program") == "jriver":
+        return jriver_copy_question(name)
     if copied:
         return WriteConfirmationSpec(
             title=words.LISTS_ASK_REMOVE_TITLE(name=name),
@@ -208,6 +211,8 @@ def _line(row: Mapping[str, Any]) -> str:
         done = words.LISTS_DONE_COPY if row.get("copy_name") else words.LISTS_DONE
         return f"{done(name=name)} {said}".strip()
     if status == "undone":
+        if row.get("copy_program") == "jriver":
+            return words.LISTS_UNDONE_JRIVER(name=name)
         if row.get("copy_name"):
             return words.LISTS_UNDONE_COPY(name=name)
         return f"{words.LISTS_UNDONE(name=name)} {said}".strip()

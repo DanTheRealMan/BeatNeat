@@ -113,6 +113,7 @@ from beatneat.db.genre_history_expressions import (
 from beatneat.db.inventory_scope import scope_expressions
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.settings_repository import USER_SETTINGS_KEY
+from beatneat.db.unread_settings import readable_settings
 from beatneat.domain.analytics import AnalyticsFilters, junk_genres_of
 from beatneat.domain.genre_marks import (
     ArtistMatching,
@@ -301,7 +302,7 @@ _rules_lock = threading.Lock()
 
 def read_rules(session: Session) -> CubeRules:
     """The rules the saved settings name. The settings document is read as text (one row) and
-    parsed only when it changed: a figure read does not pay for loading every setting."""
+    parsed only when it changed."""
 
     raw = session.execute(
         text("SELECT value FROM app_settings WHERE key = :key"), {"key": USER_SETTINGS_KEY}
@@ -313,14 +314,10 @@ def read_rules(session: Session) -> CubeRules:
         return found
     settings: object = None
     if text_value is not None:
-        try:
-            document = json.loads(text_value)
-        except ValueError:
-            document = None
-        if isinstance(document, dict):
-            settings = SimpleNamespace(
-                **{name: document[name] for name in _RULE_SETTINGS if name in document}
-            )
+        document = json.loads(readable_settings(text_value).text or "{}")
+        settings = SimpleNamespace(
+            **{name: document[name] for name in _RULE_SETTINGS if name in document}
+        )
     found = rules_from_settings(settings, junk_genres_of(settings))
     with _rules_lock:
         if len(_rules_cache) >= _RULES_KEPT:

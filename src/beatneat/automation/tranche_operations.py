@@ -120,6 +120,7 @@ from beatneat.db.tranche_repository import (
     utc_now,
 )
 from beatneat.domain.metadata import normalize_position
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.scope import OperationScope
 from beatneat.domain.transient_errors import is_transient_error, is_transient_message
 from beatneat.media_reads import read_slot
@@ -524,7 +525,7 @@ class TrancheOperations:
                     item["decision"] = decision
                     resolved = resolve_inventory_path(session, Path(path).expanduser().absolute())
                     if resolved is None:
-                        raise ValueError(f"Unknown inventory path: {path}")
+                        raise ValueError(not_in_library(path))
                     record = session.get(InventoryRecordModel, resolved.inventory_record_id)
                     if record is None or record.status == "unavailable":
                         raise ValueError("the track is not available; rescan it.")

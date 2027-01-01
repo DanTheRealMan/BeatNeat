@@ -216,8 +216,11 @@ class _InterruptedCarry(PlaylistService):
         ]
 
     def _preview(self, arguments: Any) -> Any:
+        waiting = self.listing["recoveries"][0].get("waiting")
         return {
             **arguments,
+            "waiting": waiting,
+            "entries": ["first.mp3", "second.mp3"] if waiting else [],
             "confirmation_id": "checked",
             "name": "Mix",
             "before": [1],
@@ -242,6 +245,24 @@ def test_interrupted_add_leads_to_the_choices_instead_of_offering_undo_again(qtb
     assert page.recovery_row.currentData()["carry_id"] == broken["id"]
     assert not asked and not service.named(".undo")
     assert not service.named("carry.execute")
+
+
+def test_songs_that_never_came_back_can_be_given_up(qtbot: QtBot) -> None:
+    """0.9.12: nothing stopped halfway, so there is no older list to bring back."""
+
+    service = _InterruptedCarry()
+    row = service.listing["recoveries"][0]
+    row |= {"choices": ["leave"], "unconfirmed_add": False, "waiting": 2}
+    page, asked = playlist_page(qtbot, service)
+    assert "“Mix” has waited more than 7 days for 2 entries" in page.recovery_label.text()
+    assert page.recovery.isVisibleTo(page) and not page.bring_back.isVisibleTo(page)
+    page.leave.click()
+    settle(qtbot, page)
+    assert len(asked) == 1 and len(service.named("carry.execute")) == 1
+    assert "2 entries" in asked[0].summary and "nightly" in asked[0].summary
+    assert asked[0].no_undo and "cannot be undone" in asked[0].summary
+    assert [change.track for change in asked[0].rows] == ["first.mp3", "second.mp3"]
+    assert not page.recovery.isVisibleTo(page)
 
 
 @pytest.mark.parametrize("choice", ["restore", "leave"])

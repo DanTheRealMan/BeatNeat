@@ -26,6 +26,7 @@ from beatneat.audio.id3_writer import ManagedID3Values
 from beatneat.db.models import InventoryRecordModel, ReviewDecisionModel
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.identification import DUPLICATE_COPIES_PROVIDER
+from beatneat.domain.not_in_library import not_in_library
 
 DUPLICATE_COPIES_CANDIDATE_PREFIX: Final = "duplicate-copies:"
 
@@ -55,7 +56,7 @@ def record_duplicate_carry_decision(
         )
     )
     if inventory is None:
-        raise ValueError(f"Unknown inventory path: {path}")
+        raise ValueError(not_in_library(path))
     if not values.title or not values.artist:
         raise ValueError("A metadata carry needs a title and an artist.")
     candidate = candidate_id or f"{DUPLICATE_COPIES_CANDIDATE_PREFIX}{uuid.uuid4()}"

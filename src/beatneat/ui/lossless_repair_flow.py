@@ -29,6 +29,7 @@ from typing import Any, Final
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
 from beatneat.ui.audio_progress import number_text
+from beatneat.ui.storage_sizes import storage_size, two_sizes
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 
@@ -256,7 +257,9 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                             name,
                             words.AUDIO_REPAIR_VBRI(),
                             words.AUDIO_REPAIR_EXISTING(),
-                            words.AUDIO_REPAIR_COUNTS(frames=plan["frames"], size=plan["bytes"]),
+                            words.AUDIO_REPAIR_COUNTS(
+                                frames=plan["frames"], size=storage_size(plan["bytes"])
+                            ),
                             str(item["path"]),
                         )
                     )
@@ -310,12 +313,15 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                 )
             )
         elif kind == "mp4_container":
+            declared, actual = two_sizes(
+                int(plan.get("declared_bytes") or 0), int(plan.get("corrected_bytes") or 0)
+            )
             rows.append(
                 ChangeRow(
                     name,
                     words.AUDIO_REPAIR_SIZE(),
-                    words.AUDIO_REPAIR_DECLARED(n=int(plan.get("declared_bytes") or 0)),
-                    words.AUDIO_REPAIR_ACTUAL(n=int(plan.get("corrected_bytes") or 0)),
+                    words.AUDIO_REPAIR_DECLARED(size=declared),
+                    words.AUDIO_REPAIR_ACTUAL(size=actual),
                     str(item["path"]),
                 )
             )

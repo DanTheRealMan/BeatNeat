@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
@@ -88,6 +89,18 @@ LOADED_AHEAD: Final = (
 )
 
 
+def _load_tool_modules() -> None:
+    """Import only. The window thread still constructs every widget."""
+    for name in (
+        "beatneat.ui.playlists_page",
+        "beatneat.ui.sound_steps",
+        "beatneat.ui.sound_workshop",
+        "beatneat.automation.sound_listening",
+        "beatneat.ui.addon_setup",
+    ):
+        importlib.import_module(name)
+
+
 def placeholder_name(workspace: Workspace) -> str:
     """The object name of ``workspace``'s placeholder (``lazyDuplicatesPage``)."""
 
@@ -112,6 +125,9 @@ class LazyPages(WindowController):
         self._prebuild_timer: QTimer | None = None
         self._load_timer: QTimer | None = None
         self._to_load = list(LOADED_AHEAD)
+        self._stopped = False
+        self._tool_imports: threading.Thread | None = None
+        self._sound_ready = False
 
     def placeholder(self, workspace: Workspace, build: Callable[[], QWidget]) -> QWidget:
         """The empty page the stack holds at ``workspace``'s index until ``build`` runs."""
@@ -175,11 +191,29 @@ class LazyPages(WindowController):
     # 0.9.10: how long after one module of a lazy page the next one is loaded.
     LOAD_INTERVAL_MS = 15
 
+    def stop_building(self) -> None:
+        """Build no page any more: the window has begun to close."""
+
+        self._stopped = True
+        for timer in (self._load_timer, self._prebuild_timer):
+            if timer is not None:
+                timer.stop()
+
+    def shutdown(self) -> None:
+        """Finish the imports before Qt releases the window (with the other controllers)."""
+
+        self.stop_building()
+        if self._tool_imports is not None:
+            # This worker only imports modules. It never waits on the GUI thread.
+            self._tool_imports.join()
+
     def load_ahead(self) -> None:
         """Load the modules of the lazy pages, one in each turn, once the window shows (the
         desktop calls it when the window is built; the start itself takes no longer). A page
         opened before that is done loads the rest itself. Nothing on the screen changes."""
 
+        if self._stopped:
+            return
         if self._load_timer is None:
             timer = QTimer(self)
             timer.setInterval(self.LOAD_INTERVAL_MS)
@@ -188,13 +222,35 @@ class LazyPages(WindowController):
         self._load_timer.start()
 
     def _load_next(self) -> None:
+        if self._stopped:
+            return
         if not self._window.isVisible() or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
             return  # the next tick looks again
+        if self._window._defer_startup_work and self._tool_imports is None:
+            self._tool_imports = threading.Thread(
+                target=_load_tool_modules, name="tool-imports", daemon=False
+            )
+            self._tool_imports.start()
         while self._to_load:
             name = self._to_load.pop(0)
             if name not in sys.modules:
                 importlib.import_module(name)
                 return
+        if self._tool_imports is not None and not self._sound_ready:
+            # An initial Library read can last minutes. Neither step needs its results.
+            if (
+                self._tool_imports.is_alive()
+                or QApplication.activePopupWidget()
+                or QApplication.activeModalWidget()
+            ):
+                return
+            if not self.is_built(Workspace.TOOLS):
+                self.ensure(Workspace.TOOLS)
+                return
+            from beatneat.ui.tools_open_audio import prepare_sound_steps
+
+            self._sound_ready = True
+            prepare_sound_steps(self._window.tools_wiring)
         if self._load_timer is not None:
             self._load_timer.stop()
 
@@ -211,6 +267,8 @@ class LazyPages(WindowController):
         The start-up stays as fast as before (nothing is built there).
         """
 
+        if self._stopped:
+            return
         if self._prebuild_timer is None:
             timer = QTimer(self)
             timer.setInterval(self.PREBUILD_INTERVAL_MS)
@@ -219,6 +277,8 @@ class LazyPages(WindowController):
         self._prebuild_timer.start()
 
     def _prebuild_next(self) -> None:
+        if self._stopped:
+            return
         pending = self.pending()
         if not pending:
             if self._prebuild_timer is not None:

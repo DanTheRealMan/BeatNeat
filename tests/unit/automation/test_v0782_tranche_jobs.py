@@ -323,7 +323,7 @@ def test_problems_refuse_the_document(library: Library) -> None:
     assert "release_id" in problems[0]
     assert "decision must be one of" in problems[1]
     assert "same track as item 0" in problems[2]
-    assert "Unknown inventory path" in problems[3]
+    assert "is not in the Library" in problems[3]
     assert preview["confirmation_id"] is None
     with pytest.raises(ValueError, match="has problems"):
         library.service.execute_tranche(items, confirmation_id="x")

@@ -40,7 +40,8 @@ a 10 000. Une grande exécution ne masque jamais les précédentes.
 - **Ambiance, BPM et tonalité.** L’unique bouton **Annuler la modification…** de la ligne annule tout ce qui est encore en place. Les détails présentent les morceaux par groupes de 50. Utilisez **Morceaux suivants** ou **Morceaux précédents** pour en voir davantage. La liste séparée des annulations individuelles couvre le groupe actuel de 1 000 fichiers au maximum.
 - **Normalisation du volume et Conversion de format.** La ligne n’a pas de bouton
   **Annuler la modification…** pour toute l’exécution. Ses détails énumèrent tous les fichiers, chacun
-  avec son propre bouton **Annuler pour…**. Pour
+  avec son propre bouton **Annuler pour…**. Les fichiers dont le traitement a commencé au même
+  moment restent dans l’ordre où BeatNeat les a enregistrés, même en changeant de page. Pour
   annuler d’un coup toute une normalisation, utilisez **Annuler la modification…** sur la page de
   l’outil avant de fermer BeatNeat.
 

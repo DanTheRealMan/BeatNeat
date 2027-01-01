@@ -71,12 +71,14 @@ from beatneat.installation_guard import (
 )
 from beatneat.logging import diagnostic_event
 from beatneat.ui import desktop_end
+from beatneat.ui import messages_pages as texts
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import WriterOffer, read_only_reason
 from beatneat.ui.desktop_writer import (
     DESKTOP_WRITER_KIND,
     DesktopWriter,
     album_files_left_message,
+    hidden_folders_message,
     unclosed_changes_message,
 )
 from beatneat.ui.home_recovery import ServerRecovery, failed_checks_line, server_recovery
@@ -1263,6 +1265,23 @@ class WriterLeaseController(WindowController):
         if left := getattr(writer, "album_files_left", ()):
             self._window.show_startup_health_notice(
                 "Some files didn't follow their album", album_files_left_message(left)
+            )
+        if places := getattr(writer, "hidden_folders_left", ()):
+            from beatneat.ui.shell_banners import BannerAction
+
+            self._window.banners.problem(
+                texts.HIDDEN_FOLDERS(),
+                hidden_folders_message(places),
+                key="hiddenFolders",
+                name="startupNoticeBanner",
+                health_notice=True,
+                actions=(
+                    BannerAction(
+                        texts.FOLDERS_ACTIVITY(),
+                        self._window.job_surface_controller.open_activity_from_strip,
+                        "openFolderActivity",
+                    ),
+                ),
             )
         self._window.home_workspace.refresh_requested.emit()
         self._window.status_label.setText(words.WINDOW_CAN_CHANGE())

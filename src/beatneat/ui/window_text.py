@@ -25,6 +25,7 @@ from beatneat.domain.pipeline import (
 )
 from beatneat.messages import display_date, display_number, display_time, viewing_draft
 from beatneat.ui import messages_progress as timing
+from beatneat.ui.system_error_words import plain_words
 
 
 def folder_art_attention_notice(attention: object) -> str | None:
@@ -135,7 +136,7 @@ def safe_status_error(message: str, *, limit: int = 500) -> str:
     ``limit`` (0.8.62): a stopped Apply's plain sentence names the file, the reason and the
     next step, and keeps them all (1,200 characters).
     """
-    sanitized = message.strip()
+    sanitized = plain_words(message.strip())
     patterns = (
         r"(?i)(api[_-]?key\s*[:=]\s*)\S+",
         r"(?i)(token\s*[:=]\s*)\S+",
@@ -146,6 +147,10 @@ def safe_status_error(message: str, *, limit: int = 500) -> str:
         sanitized = re.sub(pattern, r"\1[redacted]", sanitized)
     if not sanitized:
         sanitized = "The scan worker failed without an error message."
+    if viewing_draft():
+        from beatneat.ui.write_space_words import space_words
+
+        sanitized = space_words(sanitized)
     return sanitized[:limit]
 
 

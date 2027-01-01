@@ -153,7 +153,12 @@ def _around_next_revision(scripts: str, stamp: str) -> tuple[_Schema, _Schema]:
     config.set_main_option("script_location", scripts)
     config.attributes["foreign_key_check"] = "caller"
     steps = list(ScriptDirectory.from_config(config).iterate_revisions("heads", stamp))
-    engine = create_engine("sqlite://", module=sqlite_library.dbapi())
+    module = sqlite_library.dbapi()
+    engine = create_engine(
+        "sqlite://",
+        module=module,
+        connect_args={"factory": sqlite_library.connection_factory(module)},
+    )
     try:
         with engine.connect() as connection:
             config.attributes["connection"] = connection

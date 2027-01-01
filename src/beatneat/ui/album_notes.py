@@ -11,12 +11,20 @@ from beatneat.application.folder_image_owners import RecoveredCover
 from beatneat.application.folder_rest_plan import StayingFiles
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
+from beatneat.ui.system_error_words import plain_words
 
 _RELEASE_NOTES = {
     "too_long": words.JOINALBUM_LONG_EDITION,
     "path_limit": words.JOINALBUM_PATH_LIMIT,
     "disputed": words.JOINALBUM_DISPUTED,
 }
+# A Rename's Undo that several files stopped, and one that stopped at a file (0.9.12).
+_UNDO_ALSO = re.compile(
+    r"(?P<first>.+) Undo would also stop at (?P<n>[0-9,]+) more files?: (?P<files>.+)\."
+)
+_UNDO_STOPPED = re.compile(
+    r'Nothing was undone\. "(?P<file>[^"]+)" could not get its earlier name back\. (?P<reason>.+)'
+)
 
 
 def year_note(value: AlbumYear) -> str:
@@ -143,12 +151,24 @@ def rename_failure(detail: str) -> str:
         words.RENAME_UNDO_BACKUP,
     ):
         before, after = message.text.split("{file}")
-        if detail.startswith(before) and detail.endswith(after):
-            return message(file=detail[len(before) : -len(after)])
+        file = detail[len(before) : -len(after)]
+        if detail.startswith(before) and detail.endswith(after) and '"' not in file:
+            return message(file=file)
+    if also := _UNDO_ALSO.fullmatch(detail):
+        others = words.RENAME_UNDO_ALSO(n=int(also["n"].replace(",", "")), files=also["files"])
+        return f"{rename_failure(also['first'])} {others}"
+    if stopped := _UNDO_STOPPED.fullmatch(detail):
+        back = words.RENAME_UNDO_STOPPED(file=stopped["file"])
+        return f"{back} {plain_words(stopped['reason'])}"
     recovery = words.RENAME_RECOVERY
     if detail == recovery.text or detail.startswith(recovery.text + " "):
         return recovery() + detail[len(recovery.text) :]
-    for message in (words.JOINALBUM_CHANGED, words.JOINALBUM_RESTORED):
+    for message in (
+        words.JOINALBUM_CHANGED,
+        words.JOINALBUM_RESTORED,
+        words.RENAME_UNDO_TWICE,
+        words.RENAME_UNDO_UNFINISHED,
+    ):
         if detail == message.text:
             return message()
     match = re.match(r"These ([1-9][0-9]{0,2}) ", detail)

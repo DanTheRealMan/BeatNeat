@@ -135,6 +135,7 @@ from beatneat.ui.desktop_writer import lease_refusal
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.image_decode import decode_image, encode_image
 from beatneat.ui.messages_review import RUN_HISTORY_UNDO
+from beatneat.ui.messages_tools_shared import WRITE_STOPPED, WRITE_STOPPED_CHECK
 from beatneat.ui.notices import show_notice
 from beatneat.ui.review_items import require_reviewer_artwork_file_unchanged
 from beatneat.ui.review_records import (
@@ -2535,7 +2536,7 @@ class ArtworkApplyController(JobController):
         if not undone:
             self.mutation_job.notify_failure(self._window)
         self._window.review_page.cover_art_metadata_status.setText(
-            detail if undone else f"Artwork transaction refused - {detail[:180]}"
+            detail if undone else f"{WRITE_STOPPED()} · {detail[:180]}"
         )
         self._window.review_page.cover_art_metadata_status.setToolTip(detail)
         if saved_covers:
@@ -2553,8 +2554,7 @@ class ArtworkApplyController(JobController):
             self._window._artwork_workflow_operation_id = None
         if not undone:
             self._window._show_operation_warning(
-                "Artwork transaction failed",
-                f"The artwork was not changed, or a committed write requires recovery.\n\n{detail}",
+                WRITE_STOPPED(), f"{detail}\n\n{WRITE_STOPPED_CHECK()}"
             )
         self._window.history_controller.reload_artwork_transaction_history()
         if self._window._pending_review_continuation is not None:

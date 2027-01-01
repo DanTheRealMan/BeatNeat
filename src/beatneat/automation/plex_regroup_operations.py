@@ -95,6 +95,7 @@ from beatneat.db.plex_repair_journal import (
     RepairJournal,
     validate_hex_id,
 )
+from beatneat.domain.not_in_library import NO_RECORD
 from beatneat.domain.plex_album_duplicates import album_title_identity, artist_identity_key
 
 if TYPE_CHECKING:
@@ -1119,7 +1120,7 @@ class PlexRegroupOperations:
         else:
             entries = []
         if not entries:
-            raise ValueError("No such regroup in the journal.")
+            raise ValueError(NO_RECORD)
         settings, client, _mapper = self._service._configured_plex()
         library_key = str(settings.plex_library_key)
         results: list[dict[str, Any]] = []

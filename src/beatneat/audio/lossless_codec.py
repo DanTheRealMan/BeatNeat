@@ -17,6 +17,7 @@ unencoded samples) and Vorbis comments, and a WAV file's ``LIST/INFO`` tags.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import struct
@@ -94,6 +95,9 @@ class AudioStreamFacts:
     duration_seconds: float | None
     format_name: str | None
     channel_layout: str | None = None
+    # How long the sound itself is. ``duration_seconds`` is the whole file, in which another track,
+    # such as the names of chapters, can end later.
+    stream_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +127,15 @@ class CompletedRun:
     stderr: str
     timed_out: bool = False
     cancelled: bool = False
+
+
+def check_encoder_space(returncode: int, stderr: str) -> None:
+    """Preserve FFmpeg's write error without forwarding its command, paths or diagnostics."""
+    if returncode and any(
+        line.casefold().endswith((": no space left on device", ": disk quota exceeded"))
+        for line in stderr.splitlines()
+    ):
+        raise OSError(errno.ENOSPC, "No space left on device")
 
 
 class StreamingRunner(Protocol):
@@ -334,7 +347,7 @@ class FfmpegCodec:
             "a:0",
             "-show_entries",
             "stream=codec_name,sample_fmt,sample_rate,channels,channel_layout,bits_per_sample,"
-            "bits_per_raw_sample:format=duration,format_name",
+            "bits_per_raw_sample,duration:format=duration,format_name",
             "-of",
             "json",
             str(path),
@@ -644,11 +657,6 @@ def _stream_facts(payload: object) -> AudioStreamFacts:
     channels = _int(stream.get("channels"))
     if not codec_name or not sample_rate or not channels:
         raise LosslessDecodeError("ffprobe could not read the audio stream's format.")
-    duration = format_mapping.get("duration")
-    try:
-        duration_seconds = None if duration is None else float(duration)
-    except (TypeError, ValueError):
-        duration_seconds = None
     format_name = format_mapping.get("format_name")
     sample_format = stream.get("sample_fmt")
     return AudioStreamFacts(
@@ -657,10 +665,18 @@ def _stream_facts(payload: object) -> AudioStreamFacts:
         sample_rate=sample_rate,
         channels=channels,
         bits_per_sample=raw_bits or None,
-        duration_seconds=duration_seconds,
+        duration_seconds=_seconds(format_mapping.get("duration")),
         format_name=str(format_name) if format_name else None,
         channel_layout=str(stream.get("channel_layout") or "") or None,
+        stream_seconds=_seconds(stream.get("duration")),
     )
+
+
+def _seconds(value: object) -> float | None:
+    try:
+        return None if value is None else float(str(value))
+    except ValueError:
+        return None
 
 
 def _int(value: object) -> int:

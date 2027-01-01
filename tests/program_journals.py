@@ -163,6 +163,42 @@ def jriver_repair(
     return repair, append
 
 
+def jriver_copy(
+    factory: Factory, name: str = "Car", songs: int = 4
+) -> tuple[str, Callable[[Sequence[Step]], None]]:
+    """0.9.12: a playlist copied to JRiver, with its ID and what appends more steps."""
+
+    change, scope = uuid4().hex, server_scope("jriver", "http://server.test")
+    started = {
+        "server": "jriver",
+        "kind": "playlist_copy",
+        "playlist": "plex:101",
+        "name": "Drive",
+        "copy_name": name,
+        "playlist_id": 7,
+        "songs": songs,
+        "receipts": [],
+        "changes": [],
+    }
+    journal = MediaServerFollowUpJournal(factory)
+    journal.start(scope, "Synthetic change.", started, follow_up_id=change)
+
+    def append(more: Sequence[Step]) -> None:
+        for state, details in more:
+            journal.append(change, scope, state, "Synthetic step.", details)
+
+    after = {"after": {"sha256": "b" * 64, "count": str(songs)}}
+    append(
+        [
+            ("PREVIEWED", {"confirmation_id": change, "lines": [{"n": 0}], "library": "Main"}),
+            ("ENTRY_BACKUP", {"n": 0, "key": 7, "values": {"sha256": "a" * 64}}),
+            ("ENTRY_APPLIED", {"n": 0, "key": 7, **after}),
+            ("COMPLETED", {}),
+        ]
+    )
+    return change, append
+
+
 def undo_repair(count: int = 1, *, skipped: int = 0) -> list[Step]:
     return [
         ("UNDO_STARTED", {}),

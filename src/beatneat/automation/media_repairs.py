@@ -106,6 +106,7 @@ from beatneat.db.plex_repair_journal import (
     validate_hex_id,
 )
 from beatneat.db.trimmed_audio import as_it_was
+from beatneat.domain.not_in_library import NO_RECORD
 from beatneat.platform_paths import managed_path
 
 if TYPE_CHECKING:
@@ -228,9 +229,16 @@ class MediaRepairs:
 
     @contextmanager
     def _working(
-        self, item: Mapping[str, Any], *, run: str, backup: Path, message: str, **details: Any
+        self,
+        item: Mapping[str, Any],
+        *,
+        run: str,
+        backup: Path | None,
+        message: str,
+        **details: Any,
     ) -> Iterator[JournalEntry]:
-        """A new entry at ``STARTED``. Nobody else touches it before this block ends."""
+        """A new entry at ``STARTED``. Nobody else touches it before this block ends. ``backup``:
+        None for a repair that makes no copy."""
 
         identifier, path, now = uuid.uuid4().hex, str(item["path"]), datetime.now(UTC)
         started = {
@@ -238,7 +246,7 @@ class MediaRepairs:
             "size_bytes": item["size_bytes"],
             "modified_time_ns": item["modified_time_ns"],
             "sha256": item["sha256"],
-            "recovery_root": str(backup / self.NAMESPACE),
+            "recovery_root": None if backup is None else str(backup / self.NAMESPACE),
             "program": this_program(self._service.session_factory),
             # What the Library knew of the file: its decisions are bound to it.
             "recorded_snapshot": self.library_snapshot(Path(path)),
@@ -866,7 +874,8 @@ class MediaRepairs:
         known = bool(held)
         if entry.state == "ORIGINAL_RECOVERED":
             details = {**entry.outcome, **details}
-            known = known or (copy is not None and availability.drives_answer(copy))
+            # A repair without a copy has only the song's own place to ask.
+            known = known or availability.drives_answer(copy or Path(entry.scope))
         if entry.outcome.get("library_behind"):
             known = False  # only the Library is missing, and the entry says so
         if known and (message != entry.message or details != entry.outcome):
@@ -906,9 +915,9 @@ class MediaRepairs:
             found = [journal.entry(value) for value in identifiers or ()]
             entries = [entry for entry in found if entry is not None]
         if not entries:
-            raise ValueError(f"No such {self.WHAT} in the journal.")
-        backup = self._backup()
-        if backup is None:  # an unset folder is never the current folder
+            raise ValueError(NO_RECORD)
+        backup = self._backup()  # an unset folder is never the current folder
+        if backup is None and any(map(self._undo_copies, entries)):
             raise ValueError("Choose a backup folder in Settings first.")
         results: list[dict[str, Any]] = []
         stopped = False
@@ -932,7 +941,12 @@ class MediaRepairs:
             **({"cancelled": True} if stopped else {}),
         }
 
-    def _undo_in_turn(self, entry: JournalEntry, backup: Path) -> dict[str, Any]:
+    def _undo_copies(self, entry: JournalEntry) -> bool:
+        """Whether its Undo copies the repaired file to the backup folder first."""
+
+        return True
+
+    def _undo_in_turn(self, entry: JournalEntry, backup: Path | None) -> dict[str, Any]:
         result: dict[str, Any] = {
             "state": entry.state,
             "error": _STILL_WORKING,
@@ -974,7 +988,7 @@ class MediaRepairs:
         finally:
             turn.lock.release()
 
-    def _undo_entry(self, entry: JournalEntry, backup: Path) -> dict[str, Any]:
+    def _undo_entry(self, entry: JournalEntry, backup: Path | None) -> dict[str, Any]:
         resumed = {}
         if entry.state in _UNFINISHED:
             resumed = {"resumed": True}
@@ -989,7 +1003,7 @@ class MediaRepairs:
             return {"state": entry.state, "message": entry.message}
         return {**self._undo_done(entry, backup), **resumed}
 
-    def _undo_done(self, entry: JournalEntry, backup: Path) -> dict[str, Any]:
+    def _undo_done(self, entry: JournalEntry, backup: Path | None) -> dict[str, Any]:
         """Undo a finished repair, or go on with an Undo that stopped."""
 
         forward, outcome, original = forward_of(entry), entry.outcome, str(entry.started["sha256"])
@@ -1033,6 +1047,8 @@ class MediaRepairs:
             if where == "old":
                 if is_write_protected(place):
                     raise OSError(_PROTECTED.format("undo"))
+                if backup is None:  # narrowed: ``_undo`` asked for one
+                    raise OSError("Choose a backup folder in Settings first.")
                 # Of an Undo that stopped before its swap: its copy can be half written.
                 discard(swap.incoming, None, left)
                 discard_new(swap, left)

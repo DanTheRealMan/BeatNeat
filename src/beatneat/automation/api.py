@@ -39,6 +39,7 @@ from beatneat.automation.media_server_operations import MAX_REFRESH_RECEIPTS
 from beatneat.automation.playlist_arrange_http import add_playlist_arrange_routes
 from beatneat.automation.playlist_check_http import add_playlist_check_routes
 from beatneat.automation.playlist_export_operations import add_playlist_export_routes
+from beatneat.automation.playlist_nightly_operations import add_playlist_nightly_routes
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.album_details import AlbumDetailsExecuteRequest, AlbumDetailsPreviewRequest
 from beatneat.domain.credential_test import (
@@ -1637,7 +1638,7 @@ class RepairFilesPreviewRequest(FlacRebuildPreviewRequest):
 
     paths: list[Path] = Field(min_length=1)
     accept_possible_loss: list[Path] | None = None
-    repairs: list[str] | None = Field(default=None, min_length=1, max_length=4)
+    repairs: list[str] | None = Field(default=None, min_length=1, max_length=5)
 
 
 class RepairFilesExecuteRequest(RepairFilesPreviewRequest):
@@ -8793,6 +8794,9 @@ def create_api_app(
     add_playlist_export_routes(
         app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
     )
+    add_playlist_nightly_routes(
+        app, service, dependencies=[secured], refusals_as_400=_refusals_as_400
+    )
 
     @app.post("/v1/library/manifest/export", tags=["library"], dependencies=[secured])
     def library_manifest_export(request: LibraryManifestExportRequest) -> dict[str, Any]:
@@ -9280,7 +9284,10 @@ def create_api_app(
     def duplicate_copies_audit(request: DuplicateCopiesAuditRequest) -> dict[str, Any]:
         """Read-only: proven copies of one recording, the kept copy and why (whole albums are
         kept together, setting Retain full albums: duplicate_copies_keep_whole_albums;
-        album_units, kept_paths, kept_because / removed_because), other versions."""
+        album_units, kept_paths, kept_because / removed_because), other versions.
+        Filtered saved results add matching_groups to each summary.patterns entry alongside
+        whole groups and removable_groups. matching_skipped counts skipped groups within
+        the selected pattern and filters before paging."""
 
         return _refusals_as_400(
             lambda: service.audit_duplicate_copies(

@@ -173,7 +173,8 @@ def test_every_format_can_be_empty_and_every_reason_has_words() -> None:
     for file_format in PLAYLIST_FORMATS:
         export = playlist_export([], file_format)
         assert export.written == 0 and export.data
-    assert set(LEFT_OUT_REASONS) == {"no_file", "outside", "characters", "encoding", "too_long"}
+    in_files = {"no_file", "outside", "characters", "encoding", "too_long"}
+    assert set(LEFT_OUT_REASONS) == in_files | {"not_listed", "listed_twice"}  # by JRiver
     with pytest.raises(ValueError, match="Choose M3U8"):
         playlist_export([], "wpl")  # type: ignore[arg-type]
 

@@ -52,6 +52,7 @@ from beatneat.application.settings_profile import (
     LASTFM_DESKTOP_CONFIRMATION,
     SettingsProfileError,
     SettingsProfileService,
+    turns_public_lookups_on,
 )
 from beatneat.config import UserSettings, browser_apply_requires_risk_confirmation
 from beatneat.db import sqlite_library
@@ -73,6 +74,7 @@ from beatneat.ui.action_availability import waits_for
 from beatneat.ui.appearance import apply_window_appearance
 from beatneat.ui.charts import TABLE_ROW_HEIGHT_PROPERTY
 from beatneat.ui.curation_rule_0790_settings import PREFERRED_SPELLINGS_FIELD
+from beatneat.ui.messages_pages import PROFILE_EXPORT_SIZE, PROFILE_MIRROR
 from beatneat.ui.motion import apply_reduced_motion
 from beatneat.ui.naming_errors import naming_error_text
 from beatneat.ui.navigation_map import Workspace
@@ -87,6 +89,7 @@ from beatneat.ui.review_items import (
 )
 from beatneat.ui.settings_tracking import SettingsInputError, problem_text, setting_topic
 from beatneat.ui.settings_workspace import clear_invalid, mark_invalid, read_only_status
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.theme import table_row_height
 from beatneat.ui.update_checks import schedule_text
 from beatneat.ui.window_controller import WindowController
@@ -189,8 +192,7 @@ class SettingsForm(WindowController):
             )
             return
         controls.settings_profile_status.setText(
-            f"Portable profile exported · {receipt.setting_count} preferences · "
-            f"{receipt.byte_count:,} bytes · no credentials or machine paths"
+            PROFILE_EXPORT_SIZE(count=receipt.setting_count, size=storage_size(receipt.byte_count))
         )
 
     @Slot()
@@ -215,7 +217,11 @@ class SettingsForm(WindowController):
         if draft is None:
             return
         try:
-            preview = SettingsProfileService().preview_import(Path(selected), draft)
+            preview = SettingsProfileService().preview_import(
+                Path(selected),
+                draft,
+                mirror_unread=self._window.settings_workspace.mirror_unread,
+            )
         except (OSError, SettingsProfileError):
             controls.settings_profile_status.setText(
                 "Profile import refused · the file is invalid, indirect, or incompatible"
@@ -447,6 +453,7 @@ class SettingsForm(WindowController):
 
         self._clear_invalid_settings()
         self._window.named_profiles.discard()
+        self._window.settings_workspace.confirmed_choices.clear()
         self._set_settings_controls(self._window._user_settings)
         self._window.settings_change_tracker.refresh()
         self.set_settings_save_status(
@@ -525,8 +532,24 @@ class SettingsForm(WindowController):
         if current is None:
             return
         self._window.named_profiles.use_starting_profile()
-        self._set_settings_controls(apply_preset(current, key))
+        updated, held = self._keep_lookups_private(current, apply_preset(current, key))
+        self._set_settings_controls(updated)
         self._window.settings_change_tracker.refresh()
+        if held:
+            self.set_settings_save_status(PROFILE_MIRROR(), tone="neutral")
+
+    def _keep_lookups_private(
+        self, current: UserSettings, updated: UserSettings
+    ) -> tuple[UserSettings, bool]:
+        """0.9.12: while the saved mirror address can't be read, neither a profile nor Reset
+        turns MusicBrainz on. Only the switch itself chooses the public service."""
+
+        if not (
+            self._window.settings_workspace.mirror_unread
+            and turns_public_lookups_on(current, updated)
+        ):
+            return updated, False
+        return updated.model_copy(update={"musicbrainz_enabled": False}), True
 
     def stage_write_safety(self, draft: UserSettings, key: str) -> None:
         """Edit only the groups in the preview, keeping deferred editors deferred."""
@@ -570,14 +593,19 @@ class SettingsForm(WindowController):
         skipped_covers = updated.lastfm_enabled and not current.lastfm_enabled
         if skipped_covers:
             updated = updated.model_copy(update={"lastfm_enabled": False})
+        updated, held = self._keep_lookups_private(current, updated)
         self._set_settings_controls(updated)
         self._window.settings_change_tracker.refresh()
         if skipped_covers:
             self.set_settings_save_status(
                 "Last.fm covers stayed off. Use desktop Settings.",
                 tone="neutral",
-                detail=LASTFM_DESKTOP_CONFIRMATION,
+                detail=" ".join(
+                    [LASTFM_DESKTOP_CONFIRMATION, *([PROFILE_MIRROR()] if held else [])]
+                ),
             )
+        elif held:
+            self.set_settings_save_status(PROFILE_MIRROR(), tone="neutral")
 
     def save_show_advanced(self, shown: bool) -> None:
         """Always show advanced saves the moment it is switched (Safe Mode: this session)."""
@@ -624,13 +652,18 @@ class SettingsForm(WindowController):
             repository.lock_for_update()
             committed = repository.read()
             merge = repository.save_changes(
-                window._settings_base, edited.model_copy(update=behind) if behind else edited
+                window._settings_base,
+                edited.model_copy(update=behind) if behind else edited,
+                chosen=frozenset(changes),
             )
             # 0.9.10: checked on what this save really leaves, as every other save is.
             check = rule_conflicts.check_update(committed, merge.settings)
             if check.refused:
                 raise ValueError(check.refusal_message())
+            unread = repository.unread()
             session.commit()
+        if hasattr(window, "settings_workspace"):
+            window.settings_workspace.show_unread_choices(unread.choices() if unread else {})
         window._user_settings = merge.settings
         if (
             "artwork_selection" in changes
@@ -711,7 +744,11 @@ class SettingsForm(WindowController):
             return []
         try:
             with window._session_factory() as session:
-                committed = UserSettingsRepository(session).read()
+                repository = UserSettingsRepository(session)
+                committed = repository.read()
+                unread = repository.unread()
+            if hasattr(window, "settings_workspace"):
+                window.settings_workspace.show_unread_choices(unread.choices() if unread else {})
         except (SQLAlchemyError, ValueError) as exc:
             diagnostic_event("settings_refresh_failed", error=type(exc).__name__)
             return []
@@ -1224,6 +1261,7 @@ class SettingsForm(WindowController):
             settings,
             previous_cache_ttl=previous_cache_ttl,
             status="Saved just now",
+            from_controls=True,
         ):
             self._window.scan_controller.refresh_library_coverage()
 
@@ -1381,6 +1419,7 @@ class SettingsForm(WindowController):
         *,
         previous_cache_ttl: int | None,
         status: str,
+        from_controls: bool = False,
     ) -> bool:
         """Persist validated preferences and apply their session-visible effects.
 
@@ -1487,7 +1526,18 @@ class SettingsForm(WindowController):
                         tone="neutral",
                     )
                     return False
-                repository.save(saved)
+                chosen: set[str] = set()
+                if from_controls:
+                    chosen.update(window.settings_workspace.confirmed_choices)
+                if (
+                    "musicbrainz_enabled" in merge.changed
+                    and settings.musicbrainz_enabled
+                    and settings.musicbrainz_mirror_url is None
+                ):
+                    # The switch here, or the one in the setup guide.
+                    chosen.add("musicbrainz_mirror_url")
+                repository.save(saved, chosen=frozenset(chosen.difference(merge.kept)))
+                unread = repository.unread()
                 window.named_profiles.persist_selection(session)
                 verified_signature = window._plex_configuration_signature(saved)
                 verification_matches = window._plex_verified_configuration == verified_signature
@@ -1508,6 +1558,9 @@ class SettingsForm(WindowController):
             )
             return False
         window.named_profiles.saved_selection()
+        if from_controls:
+            window.settings_workspace.confirmed_choices.clear()
+        window.settings_workspace.show_unread_choices(unread.choices() if unread else {})
         if not verification_matches:
             window._plex_verified_configuration = None
         changed = sorted(

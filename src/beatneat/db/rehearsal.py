@@ -138,6 +138,7 @@ def _rehearsal_engine(engine: Engine) -> Engine:
             # 0.7.95: the same SQLite library as the engine it rehearses.
             module=sqlite_library.dbapi(),
             connect_args={
+                "factory": sqlite_library.connection_factory(sqlite_library.dbapi()),
                 "check_same_thread": False,
                 "timeout": _BUSY_TIMEOUT_MILLISECONDS / 1_000,
             },

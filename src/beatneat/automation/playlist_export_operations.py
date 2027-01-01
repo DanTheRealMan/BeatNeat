@@ -1,8 +1,8 @@
 """``library.playlists.export.*``: a playlist as a file for another program (0.9.11).
 
 They check the arguments of the generic call and hand over to
-``application/playlist_copies.PlaylistCopies``. The routes and tools are here too. A copy for Kodi
-or Navidrome is a change with an Undo: ``library.playlists.arrange.undo`` and ``.changes``.
+``application/playlist_copies.PlaylistCopies``. The routes and tools are here too. A copy for Kodi,
+Navidrome or JRiver is a change with an Undo: ``library.playlists.arrange.undo`` and ``.changes``.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from beatneat.automation.playlist_arrange_operations import (
     _texts,
     playlist_arranger,
     playlist_file_settings,
+    playlist_jriver,
 )
 
 if TYPE_CHECKING:
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
 
     from beatneat.automation.service import AutomationService
 
-type _Program = Literal["file", "kodi", "navidrome"]
+type _Program = Literal["file", "kodi", "navidrome", "jriver"]
 type _Format = Literal["m3u8", "m3u", "pls", "xspf", "csv"]
 
 _LEFT_OUT: Final = (
@@ -48,39 +49,46 @@ PLAYLIST_EXPORT_CATALOG: Final[tuple[tuple[str, str, dict[str, Any]], ...]] = (
     (
         "library.playlists.export.targets",
         "List where a playlist can go: `formats` of a file, and `targets` from Settings "
-        "(`program`: `kodi` or `navidrome`, `device`, `folder`, and `blocked`: null, or what is "
-        "missing). Safety: read-only.",
+        "(`program`: `kodi`, `navidrome` or `jriver`, `device`, `folder`, and `blocked`: null, or "
+        "what is missing). Safety: read-only.",
         {},
     ),
     (
         "library.playlists.export.preview",
-        "Preview a playlist as a file for another program. Arguments: `playlist` from "
-        "`library.playlists.list` and `program`. `file` (default) needs `path`, a full file name "
-        "that ends in the `format`: `m3u8` (default), `m3u`, `pls`, `xspf` or `csv`. `kodi` "
+        "Preview a playlist as a file or a playlist for another program. Arguments: `playlist` "
+        "from `library.playlists.list` and `program`. `file` (default) needs `path`, a full file "
+        "name that ends in the `format`: `m3u8` (default), `m3u`, `pls`, `xspf` or `csv`. `kodi` "
         "writes an M3U8 file to the playlist folder of `device`, with the paths Kodi uses. "
         "`navidrome` writes one to the music `folder` from Settings (default: the one with most "
-        "of the songs). Both take an optional `name`. "
+        "of the songs). Both take an optional `name`. `jriver` writes no file: it fills the "
+        "ordinary playlist with this `name` in JRiver, which must be empty or still hold "
+        "BeatNeat's own copy of the same playlist. "
         "`missing` lists unavailable mapped files. "
         "Leave them out by default or use `keep_missing` to retain their paths. "
         "Optional: `digest` of a reading, and "
         "`order`: its entry IDs in the order to write. Result: `status` (`ready`, `unchanged` or "
-        f"`blocked`), `path`, `written`, {_LEFT_OUT}, `titles_changed` (how many titles have a "
-        "letter that Windows-1252 `m3u` can't write), `replaces` (the file there now, or null), "
+        f"`blocked`), `path`, `copy_name` (the playlist in JRiver), `written`, {_LEFT_OUT}, "
+        "`titles_changed` (how many titles have a letter that Windows-1252 `m3u` can't write), "
+        "`replaces` (the file or the copy there now, or null), `waiting_song` (a warning when "
+        "Plex may be missing a song that a nightly copy would wait for), "
         "`message`, `blocked` and a one-hour `confirmation_id` when ready. Safety: stores a "
-        "preview without writing a file.",
+        "preview without writing a file or changing JRiver.",
         {"mutates_database": True, "uses_network": True},
     ),
     (
         "library.playlists.export.execute",
-        "Write the previewed file, read it back and compare every song. Arguments: "
+        "Write the previewed file or fill the playlist in JRiver, read it back and compare every "
+        "song. Arguments: "
         "`confirmation_id` from `library.playlists.export.preview`, and `replace` as true when "
-        "the preview says that a file is replaced. Result: `status` (`applied`, `refused`, "
-        f"`stopped` or `interrupted`), `path`, `written`, {_LEFT_OUT}, `message`, `help`, and "
-        "for replacements and copies to Kodi or Navidrome the `change_id` for "
-        "`library.playlists.arrange.undo`. Safety: "
-        "refuses when the playlist or the file changed since the preview, and never writes half "
-        "a file. A replaced file is kept in the recovery folder. For Kodi and Navidrome it "
-        "replaces only a copy of the same playlist. The file does not follow later changes.",
+        "the preview says that a file or a copy is replaced. Result: `status` (`applied`, "
+        f"`refused`, `stopped` or `interrupted`), `path`, `copy_name`, `written`, {_LEFT_OUT}, "
+        "`message`, `help`, and for a replaced file and copies to Kodi, Navidrome or JRiver the "
+        "`change_id` for `library.playlists.arrange.undo`. Safety: "
+        "refuses when the playlist, the file or JRiver's playlist changed since the preview, and "
+        "never writes half a file. A replaced file is kept in the recovery folder. For Kodi, "
+        "Navidrome and JRiver it replaces only a copy of the same playlist. When JRiver stops "
+        "answering halfway, `library.playlists.arrange.resolve` continues or puts the old list "
+        "back. The file does not follow later changes.",
         {
             "mutates_media": True,
             "mutates_database": True,
@@ -93,12 +101,20 @@ PLAYLIST_EXPORT_CATALOG: Final[tuple[tuple[str, str, dict[str, Any]], ...]] = (
 
 def playlist_copies(service: AutomationService, operation: str) -> PlaylistCopies:
     from beatneat.application.playlist_file_writer import PlaylistFiles
+    from beatneat.application.playlist_sources import PlexPlaylistSource
     from beatneat.db.m3u_previews import SavedArrangements
 
     arranger, factory = playlist_arranger(service, operation), service.session_factory
     files = PlaylistFiles(factory, playlist_file_settings(service))
     previews = SavedArrangements(factory, "export")
-    return PlaylistCopies(arranger.reading, files, previews, arranger.writing)
+    return PlaylistCopies(
+        arranger.reading,
+        files,
+        previews,
+        arranger.writing,
+        playlist_jriver(service),
+        PlexPlaylistSource(factory, service._configured_plex).server,
+    )
 
 
 # ---- the calls ----------------------------------------------------------------------------------
@@ -132,8 +148,12 @@ def export_preview(
 def export_execute(
     copies: PlaylistCopies, values: Mapping[str, Any], hooks: Mapping[str, Any]
 ) -> Document:
+    from beatneat.application.playlist_nightly_copies import NightlyCopies
+
+    confirmation = _required_string(values, "confirmation_id")
+    NightlyCopies(copies).tidy()
     return copies.execute(
-        _required_string(values, "confirmation_id"),
+        confirmation,
         replace_file=_flag(values, "replace"),
         controls=PlaylistControls(**hooks),
     )
@@ -185,17 +205,18 @@ def add_playlist_export_routes(
 
     @app.get("/v1/library/playlists/export/targets", tags=["library"], dependencies=dependencies)
     def library_playlists_export_targets() -> dict[str, Any]:
-        """The kinds of file, the Kodi devices and Navidrome's folders."""
+        """The kinds of file, the Kodi devices, Navidrome's folders and JRiver."""
         return run("library.playlists.export.targets")
 
     @app.post("/v1/library/playlists/export/preview", tags=["library"], dependencies=dependencies)
     def library_playlists_export_preview(request: PlaylistExportPreviewRequest) -> dict[str, Any]:
-        """Preview a playlist as a file for another program."""
+        """Preview a playlist as a file or a playlist for another program."""
         return run("library.playlists.export.preview", request)
 
     @app.post("/v1/library/playlists/export/execute", tags=["library"], dependencies=dependencies)
     def library_playlists_export_execute(request: PlaylistExportExecuteRequest) -> dict[str, Any]:
-        """Write the previewed file, read it back and compare every song."""
+        """Write the previewed file or fill JRiver's playlist, read it back and compare every
+        song."""
         return run("library.playlists.export.execute", request)
 
 
@@ -210,7 +231,8 @@ def add_playlist_export_tools(server: MCPServer, service: Any, present: Callable
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_playlists_export_targets() -> dict[str, Any]:
-        """The kinds of file a playlist can become, the Kodi devices and Navidrome's folders."""
+        """The kinds of file a playlist can become, the Kodi devices, Navidrome's folders and
+        JRiver."""
         return invoke("library.playlists.export.targets", {})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
@@ -227,7 +249,9 @@ def add_playlist_export_tools(server: MCPServer, service: Any, present: Callable
         keep_missing: bool = False,
     ) -> dict[str, Any]:
         """Preview a playlist as a file for another program: an M3U8, M3U, PLS, XSPF or CSV file
-        at `path`, or a copy for Kodi or Navidrome. Names every song that is left out."""
+        at `path`, or a copy for Kodi, Navidrome or JRiver (which fills an empty playlist with this
+        `name`). Names every song that is left out. Show any `waiting_song` warning before
+        copying the current Plex playlist."""
         return invoke(
             "library.playlists.export.preview",
             present(
@@ -252,8 +276,8 @@ def add_playlist_export_tools(server: MCPServer, service: Any, present: Callable
     def library_playlists_export_execute(
         confirmation_id: str, replace: bool = False
     ) -> dict[str, Any]:
-        """Write the previewed file, read it back and compare every song. `replace`: the person
-        agreed that the file the preview names is replaced."""
+        """Write the previewed file or fill JRiver's playlist, read it back and compare every song.
+        `replace`: the person agreed that what the preview names in `replaces` is replaced."""
         return invoke(
             "library.playlists.export.execute",
             present(confirmation_id=confirmation_id, replace=replace),

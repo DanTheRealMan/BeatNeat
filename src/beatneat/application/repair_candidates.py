@@ -8,16 +8,22 @@ fixes, or those of one folder. Only the database is read, never a file.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import ColumnElement, case, false, func, or_, select
+from sqlalchemy import ColumnElement, case, false, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from beatneat.audio.media import MP4_MEDIA_SUFFIXES
 from beatneat.db.audit_currency_sql import current_audit_expression
 from beatneat.db.engine import SessionFactory
-from beatneat.db.inventory_scope import library_files, normalize_path, scope_expressions
+from beatneat.db.inventory_scope import (
+    library_files,
+    library_filter,
+    normalize_path,
+    scope_expressions,
+)
 from beatneat.db.left_out_files import left_out_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.apply_damage import PLANNED_REPAIRS
@@ -35,6 +41,8 @@ _NAMES_AT_ONCE: Final = 500
 
 
 def _fits(kinds: Collection[str]) -> ColumnElement[bool]:
+    if "hidden_songs" in kinds:
+        return true()
     suffixes = sorted({suffix for kind in kinds for suffix in _SUFFIXES[kind]})
     name = func.lower(InventoryRecordModel.filename)
     return or_(*(name.like(f"%{suffix}") for suffix in suffixes))
@@ -59,6 +67,33 @@ def _flagged(kinds: Collection[str]) -> tuple[ColumnElement[bool], ...]:
     )
 
 
+def _hidden_scope(session: Session, folder: Path | None) -> list[ColumnElement[bool]]:
+    """Include dot names for this read-only listing, never outside the saved roots."""
+    roots = library_filter(session)
+    if not roots.scope_roots:
+        return [false()]
+    where = scope_expressions(replace(roots, include_unavailable=True))
+    where.append(InventoryRecordModel.status.not_in(("missing", "unavailable")))
+    if folder is not None:
+        where += scope_expressions(
+            replace(
+                roots, scope_roots=(ScanRoot(folder, recursive=True),), include_unavailable=True
+            )
+        )
+    return where
+
+
+def hidden_candidates(factory: SessionFactory, paths: Iterable[Path]) -> dict[str, Path]:
+    """Only the names of songs still in scope. Avoid loading whole inventory records."""
+    model = InventoryRecordModel
+    with factory() as session:
+        query = select(model.normalized_path, model.path).where(
+            *_hidden_scope(session, None),
+            model.normalized_path.in_([normalize_path(path) for path in paths]),
+        )
+        return {key: Path(path) for key, path in session.execute(query)}
+
+
 def _below(session: Session, folder: Path | None) -> list[ColumnElement[bool]]:
     # A file too damaged to be read at the last scan belongs here too.
     scope = list(library_files(session))
@@ -71,7 +106,8 @@ def _below(session: Session, folder: Path | None) -> list[ColumnElement[bool]]:
 def _where(
     session: Session, kinds: Collection[str], flagged: bool, folder: Path | None
 ) -> list[ColumnElement[bool]]:
-    return [*_below(session, folder), *(_flagged(kinds) if flagged else ()), _fits(kinds)]
+    scope = _hidden_scope if "hidden_songs" in kinds else _below
+    return [*scope(session, folder), *(_flagged(kinds) if flagged else ()), _fits(kinds)]
 
 
 def repair_candidates(
@@ -114,7 +150,8 @@ def count_by_fit(
     fits = func.count(case((_fits(kinds) if kinds else false(), 1)))
     with factory() as session:
         statement = select(func.count(), fits).select_from(InventoryRecordModel)
-        every, fitting = session.execute(statement.where(*_below(session, folder))).one()
+        scope = _hidden_scope if "hidden_songs" in kinds else _below
+        every, fitting = session.execute(statement.where(*scope(session, folder))).one()
     return int(fitting), int(every) - int(fitting)
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from time import perf_counter, time
@@ -224,7 +225,13 @@ def test_a_full_disk_changes_nothing(
     monkeypatch.setattr(plex_nfo_transactions, "_write_new", full)
     result = _undo(service, change) if undo else _apply(service, row)
     monkeypatch.undo()
-    assert result["status"] == "refused" and "The disk is full." in result["message"]
+    # A write names the drive. An Undo has no size to tell, so it only says why it stopped.
+    full_drive = (
+        r"The disk is full\."
+        if undo
+        else r"(Drive [A-Z]:|The drive for the \w+ folder) is full\. .*Nothing changed\."
+    )
+    assert result["status"] == "refused" and re.match(full_drive, result["message"]), result
     assert drive.read_bytes() == (NEW if undo else OLD) and _left_behind(drive) == []
     if undo:
         assert result["choices"] == ["undo"]
@@ -255,6 +262,30 @@ def _ends_at(monkeypatch: pytest.MonkeyPatch, place: int) -> Callable[[], int]:
     return lambda: seen["steps"]
 
 
+def _unrecorded_work_file(service: AutomationService, change: str) -> dict[Path, bytes]:
+    """Only the gap between creating a file and recording its ID leaves an unproved copy."""
+    events = PlaylistFileTransactions(service.session_factory).store.transaction(change)
+    if not events or events[-1].phase not in {"INTENT_RECORDED", "UNDO_INTENT"}:
+        return {}
+    intent = events[-1]
+    plan = PlaylistFilePlan.deserialize(intent.plan_document)
+    if intent.phase == "UNDO_INTENT":
+        path, expected = plex_nfo_transactions._undo_stage_path(plan, intent), OLD
+    else:
+        path, expected = plex_nfo_transactions._stage_path(plan, change, "stage"), NEW
+    if not path.exists():
+        return {}
+    assert path.read_bytes() == expected
+    return {path: expected}
+
+
+def _check_work_files(drive: Path, unrecorded: dict[Path, bytes]) -> None:
+    spare = [drive.with_name(name) for name in _left_behind(drive)]
+    assert {item: item.read_bytes() for item in spare} == unrecorded
+    for item in spare:
+        item.unlink()
+
+
 @pytest.mark.parametrize("undo", [False, True])
 def test_wherever_the_program_ends_the_file_is_the_old_or_the_new_one(
     service: AutomationService, drive: Path, monkeypatch: pytest.MonkeyPatch, undo: bool
@@ -281,14 +312,10 @@ def test_wherever_the_program_ends_the_file_is_the_old_or_the_new_one(
                 block = _preview(service, drive)["blocked"]
                 assert (block["code"], block["change_id"]) == ("open_change", change)
             assert known[change]["choices"] == ["continue"]
+        unrecorded = _unrecorded_work_file(service, change)
         recover_media_transactions(service.session_factory)
         assert drive.read_bytes() in {OLD, NEW}
-        # An Undo that ended before it recorded its copy leaves that copy, as every sidecar's does.
-        spare = [drive.with_name(name) for name in _left_behind(drive)]
-        assert all(undo and "restore" in item.name for item in spare)
-        for item in spare:
-            assert OLD.startswith(item.read_bytes())
-            item.unlink()
+        _check_work_files(drive, unrecorded)
         after = {item["change_id"]: item for item in _changes(service)}.get(change)
         side = {None: OLD, "closed": OLD, "done": NEW, "undone": OLD}
         state = None if after is None else after["state"]
@@ -402,6 +429,7 @@ def test_a_version_saved_after_the_program_ended_stays(
                 break
             except Crash:
                 pass
+        unrecorded = _unrecorded_work_file(service, change)
         drive.write_bytes(THEIRS)
         if earlier:
             with monkeypatch.context() as patch:
@@ -417,9 +445,7 @@ def test_a_version_saved_after_the_program_ended_stays(
             ended += 1
             kept = _kept_copy(service, change)
             assert kept is None or kept.read_bytes() == OLD
-        for spare in _left_behind(drive):
-            assert "restore" in spare or OLD.startswith(drive.with_name(spare).read_bytes())
-            drive.with_name(spare).unlink()
+        _check_work_files(drive, unrecorded)
         _can_be_arranged(service, drive)
     else:
         pytest.fail("The change never came to its end.")

@@ -1374,6 +1374,7 @@ class FilenameRenameService:
                 payload=payload,
             )
         restored: list[CompanionMove] = []
+        moving: RenameMove | None = None
         playlist_swaps = PlaylistSwaps()
         playlists_started = False
         try:
@@ -1396,6 +1397,7 @@ class FilenameRenameService:
                 for item in moves:
                     if isinstance(item, ExportMove) and item.export_id in gone:
                         continue
+                    moving = item
                     reverse = (
                         _retire_album_copy(
                             item, platform_paths.managed_path(plan.backup_root), undo_id
@@ -1413,6 +1415,7 @@ class FilenameRenameService:
                     event_type="MEMBER_RESTORED",
                     payload={**payload, "member_index": len(plan.members) - reverse_index - 1},
                 )
+            moving = None
             if plan.playlist_edits:
                 playlists_started = True
                 settled = publish_filename_playlists(
@@ -1459,14 +1462,14 @@ class FilenameRenameService:
                 )
             if recovered:
                 discard_prepared_playlist_swaps(playlist_swaps, undo_id)
-            if recovered and isinstance(exc, FilenameRenameError):
+            if recovered and moving is None and isinstance(exc, FilenameRenameError):
                 raise
             raise FilenameRenameError(
-                "Filename Undo failed safely."
+                _not_undone(exc, moving)
                 if recovered
                 else f"The Undo of the Rename {_WAITS}"
                 if waits
-                else "Filename Undo requires recovery; transaction evidence was preserved.",
+                else RENAME_RECOVERY,
                 code=(
                     "filename_rename_rolled_back"
                     if recovered
@@ -1499,54 +1502,58 @@ class FilenameRenameService:
             except MetadataMutationError as exc:
                 raise FilenameRenameError(str(exc)) from exc
         _check_returning_covers(plan, roles_only=True)
+        # 0.9.12: every file that stops the Undo, so the person can see to them all at once.
+        stops: list[tuple[Path, str]] = []
         for item, backup in zip(
             plan.moves,
             (*committed.backup_paths, *committed.companion_backup_paths),
             strict=True,
         ):
-            if isinstance(item, ExportMove):
-                if not _matches(platform_paths.managed_path(backup), item.source):
-                    raise FilenameRenameError(
-                        f"The verified backup for {item.target_path} changed."
-                    )
-                if item.export_id in gone:
-                    continue
-                try:
-                    item.check(item.target_path)
-                except (OSError, CompanionFileError, MetadataMutationError) as exc:
-                    raise FilenameRenameError(
-                        f"Check the exported lyrics at {item.target_path}."
-                    ) from exc
-            if (
-                (not isinstance(item, CompanionMove) or not item.copy)
-                and path_present(item.source.path)
-                and _path_key(item.source.path) != _path_key(item.target_path)
-            ):
-                raise FilenameRenameError(
-                    f'Undo refused. The original name is in use for "{item.target_path}".'
-                )
-            if not _matches(item.target_path, item.source):
-                if isinstance(item, FilenameRenameMember):
-                    from beatneat.application.external_edits import external_edit
-
-                    with self._session_factory() as session:
-                        settings = UserSettingsRepository(session).load()
-                    external_edit(
-                        settings,
-                        self._session_factory,
-                        item.target_path,
-                        item.source.size_bytes,
-                        item.source.modified_time_ns,
-                        item.source.sha256_hex,
-                    )
-                raise FilenameRenameError(
-                    f'Undo refused. The renamed file changed or is missing. "{item.target_path}"'
-                )
-            if not _matches(platform_paths.managed_path(backup), item.source):
-                raise FilenameRenameError(
-                    f'Undo refused. The backup changed or is missing for "{item.target_path}".'
-                )
+            if (reason := self._undo_stop(item, backup, gone)) is not None:
+                stops.append((item.target_path, reason))
+        if stops:
+            raise FilenameRenameError(_undo_refusal(stops))
         return gone, self._undo_playlists_left(committed)
+
+    def _undo_stop(self, item: RenameMove, backup: Path, gone: frozenset[str]) -> str | None:
+        """Why this file can't get its old name back, or None."""
+
+        target = item.target_path
+        lost_backup = f'Undo refused. The backup changed or is missing for "{target}".'
+        changed = f'Undo refused. The renamed file changed or is missing. "{target}"'
+        if isinstance(item, ExportMove):
+            if not _matches(platform_paths.managed_path(backup), item.source):
+                return lost_backup
+            if item.export_id in gone:
+                return None
+            try:
+                item.check(target)
+            except (OSError, CompanionFileError, MetadataMutationError):
+                return changed
+        if (
+            (not isinstance(item, CompanionMove) or not item.copy)
+            and path_present(item.source.path)
+            and _path_key(item.source.path) != _path_key(target)
+        ):
+            return f'Undo refused. The original name is in use for "{target}".'
+        if not _matches(target, item.source):
+            if isinstance(item, FilenameRenameMember):
+                from beatneat.application.external_edits import external_edit
+
+                with self._session_factory() as session:
+                    settings = UserSettingsRepository(session).load()
+                external_edit(
+                    settings,
+                    self._session_factory,
+                    target,
+                    item.source.size_bytes,
+                    item.source.modified_time_ns,
+                    item.source.sha256_hex,
+                )
+            return changed
+        if not _matches(platform_paths.managed_path(backup), item.source):
+            return lost_backup
+        return None
 
     def _undo_playlists_left(self, committed: FilenameRenameReceipt) -> tuple[PlaylistLeft, ...]:
         """0.9.10: the playlists that an Undo leaves as they are now. It refuses when one can't be
@@ -1581,7 +1588,7 @@ class FilenameRenameService:
         """Name edited or missing exports before the person confirms the song's return."""
         receipt = self.committed_receipt(operation_id)
         if "COMMITTED" in self._events.undo_heads(operation_id):
-            raise FilenameRenameError("This Rename has already been undone.")
+            raise FilenameRenameError("Undo refused. This Rename has already been undone.")
         moves = receipt.plan.companion_moves
         receipt = replace(
             receipt,
@@ -1606,7 +1613,10 @@ class FilenameRenameService:
 
         events = self._events.load_transaction(operation_id)
         if not events or events[-1].event_type != "COMMITTED":
-            raise FilenameRenameError("Filename Undo requires a committed rename transaction.")
+            raise FilenameRenameError(
+                "Undo refused. This Rename did not finish, so it has no Undo. Refresh Activity to "
+                "see where its files are."
+            )
         if (
             events[-1].transaction_kind != ("filename_undo" if undo_of else "filename_apply")
             or events[-1].parent_operation_id != undo_of
@@ -1786,7 +1796,7 @@ class FilenameRenameService:
                     exact_files.keep_visibility(source, visibility)
                 except (OSError, MetadataMutationError) as recovery_exc:
                     raise FilenameRenameError(
-                        "The staged filename change requires recovery.",
+                        "The file is still under a temporary name.",
                         code="filename_rename_recovery_required",
                     ) from recovery_exc
                 raise
@@ -1833,9 +1843,7 @@ class FilenameRenameService:
                 raise FilenameRenameError("The authorized source removal did not complete.")
         except Exception as exc:
             if promoted:
-                message = (
-                    "A target was published before its move failed. Recovery evidence was kept."
-                )
+                message = "The file is at its new place, and its old place could not be cleared."
                 if isinstance(exc.__cause__, exact_files.Changed) and _matches(target, before):
                     message = f'{exc} The file from before is at "{target}".'
                 raise FilenameRenameError(
@@ -2235,7 +2243,7 @@ def _publish_album_copy(
                 promoted = exact_files.matches_name(target, proof, exact_files.content(move.source))
         if promoted:
             raise FilenameRenameError(
-                "The published image copy requires recovery.",
+                "BeatNeat could not check the copied album picture.",
                 code="filename_rename_recovery_required",
             ) from exc
         if proof is not None:
@@ -2245,7 +2253,7 @@ def _publish_album_copy(
                     _remove_verified_source(stage, before, proof, operation_id=operation_id)
         if path_present(stage):
             raise FilenameRenameError(
-                "The prepared image copy requires recovery.",
+                "BeatNeat could not check the copied album picture.",
                 code="filename_rename_recovery_required",
             ) from exc
         raise
@@ -2284,6 +2292,33 @@ def recovery_places(plan: FilenameRenamePlan) -> tuple[list[Path], list[Path]]:
     ]
     paths = [plan.backup_root, *folders, *(edit.path for edit in plan.playlist_edits)]
     return paths, folders
+
+
+def _undo_refusal(stops: Sequence[tuple[Path, str]]) -> str:
+    """The first file with its reason, and the names of the others. The desktop shows these
+    sentences in its language (``ui/album_notes.rename_failure``)."""
+
+    others = [path.name for path, _reason in stops[1:]]
+    if not others:
+        return stops[0][1]
+    files = ", ".join(f'"{name}"' for name in others[:3]) + (", …" if len(others) > 3 else "")
+    noun = "file" if len(others) == 1 else "files"
+    return f"{stops[0][1]} Undo would also stop at {len(others):,} more {noun}: {files}."
+
+
+def _not_undone(exc: Exception, item: RenameMove | None) -> str:
+    """0.9.12: an Undo that put every file back names the one it stopped at, and why."""
+
+    from beatneat.application.apply_failure_text import failure_reason
+    from beatneat.application.system_errors import plain_reason
+
+    reason = plain_reason(exc)
+    if reason is None:
+        clause = failure_reason(exc)
+        reason = f"{clause[:1].upper()}{clause[1:]}."
+    if item is None:
+        return f"Nothing was undone. {reason}"
+    return f'Nothing was undone. "{item.target_path}" could not get its earlier name back. {reason}'
 
 
 def _requires_recovery(exc: Exception) -> bool:
@@ -2877,6 +2912,7 @@ def _remove_verified_source(
     operation_id: str,
     protect_streams: bool = False,
     keep: exact_files.Held | None = None,
+    release: Callable[[], None] | None = None,
 ) -> None:
     """Remove the approved file object without selecting a replacement by pathname."""
 
@@ -2888,6 +2924,7 @@ def _remove_verified_source(
             modified=before.modified_time_ns,
             protect_streams=protect_streams,
             keep=keep,
+            release=release,
         )
     except exact_files.Changed as exc:
         raise FilenameRenameError(str(exc)) from exc

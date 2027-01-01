@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -110,7 +111,9 @@ def _songs(base: Path) -> list[dict[str, Any]]:
                 artwork_count=cover,
                 status=pick.choice(("ok",) * 6 + ("error", "unavailable", "missing")),
                 metadata_state=pick.choice(("read",) * 7 + ("failed", "pending")),
-                fingerprint_state=pick.choice(("ready", "not_started", "queued", "failed")),
+                fingerprint_state=pick.choice(
+                    ("ready", "not_started", "queued", "running", "failed", "too_short")
+                ),
                 identification_state=pick.choice(
                     ("identified", "identified", "unresolved", "not_started", "failed")
                 ),
@@ -145,12 +148,12 @@ def _year(row: dict[str, Any]) -> int | None:
 
 def _genres(row: dict[str, Any]) -> set[str]:
     named = json.loads(row["genres"]) if row["genres"] not in (None, "[]") else [row["genre"]]
-    folded = {_ascii_lower((name or "").strip()) for name in named}
+    folded = {_genre_key((name or "").strip()) for name in named}
     return folded - {"", "badmusic"}
 
 
-def _ascii_lower(name: str) -> str:
-    return "".join(letter.lower() if letter.isascii() else letter for letter in name)
+def _genre_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def _name(text: str | None) -> str:
@@ -220,7 +223,7 @@ ORACLE: Final[dict[str, Callable[[dict[str, Any], str], bool]]] = {
         value == ("unknown" if (year := _year(row)) is None else str(year // 10 * 10))
     ),
     "year": lambda row, value: value == ("unknown" if _year(row) is None else str(_year(row))),
-    "genre": lambda row, value: _ascii_lower(value) in _genres(row) if value else not _genres(row),
+    "genre": lambda row, value: _genre_key(value) in _genres(row) if value else not _genres(row),
     "artist": lambda row, value: _name(row["artist"]) == value,
     "identification": lambda row, value: row["identification_state"] == value,
     "fingerprint": lambda row, value: row["fingerprint_state"] == value,
@@ -378,6 +381,22 @@ def test_the_filter_row_says_what_each_choice_keeps(
         assert (said, _opened(engine, AnalyticsSlice(filters))) == (kept, kept), name
 
 
+def test_each_menu_counts_inside_the_other_choices(
+    library: tuple[Engine, Path, list[dict[str, Any]]],
+) -> None:
+    engine, base, _songs = library
+    factory = create_session_factory(engine)
+    whole = filter_options(factory)
+    for chosen in _filters(base).values():
+        options = filter_options(factory, filters=chosen)
+        assert dict(options.folders).keys() == dict(whole.folders).keys()
+        assert dict(options.genres).keys() == dict(whole.genres).keys()
+        for path, count in options.folders:
+            assert count == _opened(engine, AnalyticsSlice(replace(chosen, folders=(path,))))
+        for genre, count in (*options.genres, ("", options.no_genre)):
+            assert count == _opened(engine, AnalyticsSlice(replace(chosen, genres=(genre,))))
+
+
 def test_the_shares_and_formats_on_home_open_the_songs_they_counted(
     library: tuple[Engine, Path, list[dict[str, Any]]],
 ) -> None:
@@ -412,7 +431,9 @@ ELSEWHERE: Final = {
 _STATE_MEANS: Final[dict[str, Callable[[dict[str, Any]], bool]]] = {
     "all": lambda row: True,
     "review_required": lambda row: row["review_state"] == "required",
-    "not_fingerprinted": lambda row: row["fingerprint_state"] == "not_started",
+    "not_fingerprinted": lambda row: (
+        row["fingerprint_state"] in ("not_started", "queued", "running")
+    ),
     "fingerprinted": lambda row: row["fingerprint_state"] == "ready",
     "ready_to_identify": lambda row: (
         (row["fingerprint_state"], row["identification_state"]) == ("ready", "not_started")
@@ -465,12 +486,12 @@ def _choices() -> list[tuple[str, dict[str, Any], Callable[[dict[str, Any]], boo
         found.append(
             ("year", {"browse": {"year": year}}, lambda row, wanted=year: _year(row) == wanted)
         )
-    for genre in ("ROCK", "électro", "50% off_beat", "Pop"):
+    for genre in ("ROCK", "électro", "e\u0301lectro", "50% off_beat", "Pop"):
         found.append(
             (
                 "genre",
                 {"browse": {"genre": genre}},
-                lambda row, wanted=genre: _ascii_lower(wanted) in _genres(row),
+                lambda row, wanted=genre: _genre_key(wanted) in _genres(row),
             )
         )
     for text in ("beyoncé", "strasse", "une été", "song 1", "100%", "g_1"):
@@ -504,6 +525,21 @@ def _with(base: InventoryFilter, *changes: dict[str, Any]) -> InventoryFilter:
         browse |= change.get("browse", {})
         fields |= {key: value for key, value in change.items() if key != "browse"}
     return replace(base, browse=LibraryBrowse(**browse), **fields)
+
+
+def test_home_and_library_count_the_same_unfinished_fingerprints(
+    library: tuple[Engine, Path, list[dict[str, Any]]],
+) -> None:
+    engine, _, songs = library
+    with create_session_factory(engine)() as session:
+        repository, base = InventoryRepository(session), library_filter(session)
+        for scope in (base, replace(base, text="Song")):
+            pipeline = repository.pipeline_counts(inventory_filter=scope)
+            chosen = replace(scope, pipeline="not_fingerprinted")
+            assert pipeline.not_fingerprinted == repository.count(inventory_filter=chosen)
+        assert repository.count(
+            inventory_filter=replace(base, pipeline="not_fingerprinted")
+        ) == sum(_STATE_MEANS["not_fingerprinted"](song) for song in songs)
 
 
 def test_every_library_filter_alone_and_with_every_other_lists_the_songs_it_names(

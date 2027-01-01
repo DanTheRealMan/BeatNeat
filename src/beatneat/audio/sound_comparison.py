@@ -31,6 +31,7 @@ from beatneat.audio.sound_filters import (
     COUNTED,
     SoundGraph,
     louder,
+    ordinary_names,
     part_of,
     resampled,
     whole_file,
@@ -77,6 +78,8 @@ class _Together:
             work.append("pan=stereo|c0=c0|c1=c0")  # one channel plays from both loudspeakers
         elif channels != self.channels:
             work.append(mixed_down(self.speakers, channels, self.channels))
+        elif names := ordinary_names(self.speakers):
+            work.append(names)  # those behind or at the side are heard from the front
         if graph.sample_rate_hz != self.rate:
             work.append(resampled(self.rate, self.resampler))
         work += [f"apad=whole_len={self.samples}", f"atrim=end_sample={self.samples}"]

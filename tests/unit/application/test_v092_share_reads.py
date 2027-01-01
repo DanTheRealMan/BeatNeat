@@ -277,3 +277,68 @@ def test_a_move_by_hard_link_reads_only_what_decides(
         reads = (_bytes_read() - started) / data[0]
     assert not source.exists() and target.stat().st_size == data[0]
     assert reads <= (2 if drive == "lasting numbers" else 4) + 0.2, f"read {reads:.1f} times"
+
+
+def _only_plain_moves(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some shares and merged drives can only rename a file over whatever has the name."""
+
+    def refuse(*_args: object, **_options: object) -> None:
+        raise OSError(errno.EINVAL, "no exclusive rename")
+
+    monkeypatch.setattr(no_replace, "move_posix", refuse)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Windows always has an exclusive rename.")
+@pytest.mark.parametrize("place", ["library", "work folder"])
+@pytest.mark.parametrize("moves", ["exclusive", "plain"])
+@pytest.mark.parametrize(
+    "drive", ["lasting numbers", "no number", "a new number at every look", "renumbers on rename"]
+)
+def test_a_removal_reads_a_song_before_its_last_look_and_at_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drive: str, moves: str, place: str
+) -> None:
+    """A hidden work folder needs no move, so the last look is the only one. Without a number the
+    copy that stays is read once more as well, right before the other one goes."""
+
+    folder = tmp_path / (f".convert-{'b' * 32}" if place == "work folder" else "Music")
+    folder.mkdir(mode=0o700)
+    path, kept = folder / "song.mp3", tmp_path / "kept.mp3"
+    _grow(path)
+    kept.write_bytes(path.read_bytes())
+    data = path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest()
+    time.sleep(0.05)
+    if moves == "plain":
+        _only_plain_moves(monkeypatch)
+    with _drive(monkeypatch, drive), exact_files.hold(kept, data) as keep:
+        started = _bytes_read()
+        exact_files.retire(path, data, keep=keep)
+        reads = (_bytes_read() - started) / data[0]
+    assert not path.exists() and kept.stat().st_size == data[0]
+    allowed = 2 if place == "library" else 1
+    if drive in {"no number", "a new number at every look"}:
+        allowed += 1
+    assert reads <= allowed + 0.2, f"read {reads:.1f} times"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Windows always has an exclusive rename.")
+@pytest.mark.parametrize(
+    "drive", ["lasting numbers", "no number", "a new number at every look", "renumbers on rename"]
+)
+def test_a_finished_song_leaves_its_work_folder_with_two_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drive: str
+) -> None:
+    """On a drive that moves files by hard link: once to open it, once before the old name goes.
+    Without a number the new name is read twice as well, as after any move by link."""
+
+    folder = tmp_path / f".convert-{'b' * 32}"
+    folder.mkdir(mode=0o700)
+    source, target = folder / "song.mp3", tmp_path / "song.mp3"
+    _grow(source)
+    data = source.stat().st_size, hashlib.sha256(source.read_bytes()).hexdigest()
+    _only_plain_moves(monkeypatch)
+    with _drive(monkeypatch, drive):
+        started = _bytes_read()
+        exact_files.move(source, target, data)
+        reads = (_bytes_read() - started) / data[0]
+    assert not source.exists() and target.stat().st_size == data[0]
+    assert reads <= (2 if drive == "lasting numbers" else 4) + 0.2, f"read {reads:.1f} times"

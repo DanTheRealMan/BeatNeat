@@ -206,6 +206,19 @@ def open_sound_workshop(
     )
 
 
+def prepare_sound_steps(wiring: ToolsWiring) -> None:
+    """Build the hidden controls in an idle turn. Selection and reads wait for the click."""
+    workspace = wiring._window.tools_workspace
+    if workspace._sound_workshop is None and not workspace._closed:
+        shop = _sound_workshop(wiring)
+        page = shop.steps
+        # Hidden in so many words: Qt shows a child that nobody hid together with its parent, and
+        # the workshop lay over the list of tools until it got its place among the pages.
+        page.hide()
+        page.setParent(workspace.pages)
+        page.add_scope(shop.head)
+
+
 def _sound_workshop(wiring: ToolsWiring) -> SoundWorkshop:
     """The window's workshop. Its pages are built when their steps are first chosen."""
 

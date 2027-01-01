@@ -137,6 +137,7 @@ from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
 from beatneat.db.recording_notice import FullAutoRecordingNotice
 from beatneat.db.repositories import RETIRED_PATH_KEY_MARKER, normalize_path
 from beatneat.domain import duplicate_albums as albums
+from beatneat.domain.not_in_library import says_not_in_library
 from beatneat.domain.transient_errors import is_transient_message
 from beatneat.platform_paths import managed_path
 
@@ -3437,7 +3438,7 @@ def _refusal_status(error: ValueError) -> str:
         "changed since" in text_value
         or "does not match" in text_value
         or "nothing to remove" in text_value
-        or "unknown inventory path" in text_value
+        or says_not_in_library(str(error))
     ):
         return "batch_changed"
     return "batch_refused"

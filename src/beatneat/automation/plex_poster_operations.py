@@ -93,6 +93,7 @@ from beatneat.db.plex_repair_journal import (
     RepairJournal,
     validate_hex_id,
 )
+from beatneat.domain.not_in_library import NO_RECORD
 from beatneat.domain.placeholder_tags import FileTags, library_containers, misidentified_reasons
 
 if TYPE_CHECKING:
@@ -1357,7 +1358,7 @@ class PlexPosterOperations:
         elif run_id is not None:
             entries = list(journal.run_entries(run_id))
         if not entries:
-            raise ValueError("No such poster repair in the journal.")
+            raise ValueError(NO_RECORD)
         settings, client, _mapper = self._service._configured_plex()
         results: list[dict[str, Any]] = []
         for entry in entries:

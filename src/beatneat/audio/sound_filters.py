@@ -99,7 +99,16 @@ def usual_names(target: ConversionTarget, speakers: tuple[str, ...]) -> str:
     """What one or two channels from the back or the side need in a format that has only ordinary
     mono and stereo. Empty: nothing. FFmpeg would mix them or refuse them."""
 
-    layout = ordinary_layout(target, speakers)
+    return ordinary_names(speakers) if ordinary_layout(target, speakers) else ""
+
+
+def ordinary_names(speakers: tuple[str, ...]) -> str:
+    """Call one or two channels from the back or the side ordinary mono or stereo. Their samples
+    stay the same. Empty: nothing to do.
+
+    FFmpeg mixes channels by their places, and it can't mix these. Neither can fpcalc."""
+
+    layout = {1: "mono", 2: "stereo"}.get(len(speakers))
     return _called(layout, len(speakers)) if layout else ""
 
 

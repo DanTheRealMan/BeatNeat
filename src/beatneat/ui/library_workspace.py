@@ -618,6 +618,7 @@ def _track_text_facet(name: str, label: str, tooltip: str, width: int) -> QLineE
     edit.setPlaceholderText(label)
     edit.setToolTip(tooltip)
     edit.setFixedWidth(max(width, edit.fontMetrics().horizontalAdvance(label) + 24))
+    enable_search_clear(edit, button=False)
     return edit
 
 
@@ -971,9 +972,16 @@ class PipelineCountsLine(QFrame):
             "to_review": counts.awaiting_review,
         }
         self.counts = values
+        self._show_counts()
+
+    def set_review_count(self, count: int) -> None:
+        self.counts["to_review"] = count
+        self._show_counts()
+
+    def _show_counts(self) -> None:
         for key, caption, tooltip in PIPELINE_COUNTS:
             button = self.buttons[key]
-            text = caption(n=values[key])
+            text = caption(n=self.counts[key])
             button.setText(text)
             button.setAccessibleName(f"{text}. {tooltip()}")
 

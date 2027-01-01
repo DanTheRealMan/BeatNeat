@@ -32,6 +32,7 @@ from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import MaintenanceWorker
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
+from beatneat.ui.messages_pages import PROFILE_MIRROR
 from beatneat.ui.naming_errors import profile_naming_error
 from beatneat.ui.settings_marks import NAMED_PROFILE_CHANGE, PendingChange
 from beatneat.ui.window_controller import WindowController
@@ -325,11 +326,13 @@ class NamedProfilesController(WindowController):
                 dialog.accept()
             else:
                 dialog.show_comparison(value.preview.profile.name, current, value.baseline[1])
-                if value.preview.warnings:
+                if value.baseline[1].lastfm_enabled and not current.lastfm_enabled:
                     dialog.status.setText(
                         dialog.status.text()
                         + " Loading this profile will leave Last.fm covers off."
                     )
+                if value.preview.musicbrainz_left_off:
+                    dialog.status.setText(dialog.status.text() + " " + PROFILE_MIRROR())
 
         self._run(read, ready)
 

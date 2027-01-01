@@ -219,19 +219,22 @@ compilation album is held back (`carry` with `held` `carry_held_compilation`, `h
   characters, title and artist word prefixes), `subsets` (`lossless`, `many_copies`, `skipped`,
   `plex`, `removable` for groups with copies to remove, `kept` for the rest), and `skipped_groups`
   (current review session IDs for the Skipped subset). Filters combine and `matching` counts all
-  qualifying groups before paging. A `compare` keeps a checkpoint and pauses at a group boundary
-  when `max_groups` more groups are compared or when asked (Pause in the window, closing it, or
-  `patterns` = `checkpoint` with `control` = `pause`; `stop` is a deprecated alias);
-  `from_checkpoint` = `auto` (the default: continue a paused comparison that can continue, else
-  begin at the first group), `continue` (refused with the plain reason when it can't) or
-  `start_over`; the result's `paused` and `checkpoint` (`groups_done`, `groups_total`, `percent`,
-  `paused` or `interrupted`, `can_continue`, `cannot_continue` and `reason`, `continued_from`,
-  `set_aside`, `checkpoint_id`: which comparison it is, `segment_id`: the segment that wrote its
-  last line) say where it stands, and a continued comparison gives the result an uninterrupted one
-  gives. `patterns` = `checkpoint` reads the paused comparison; `control` = `cancel` discards its
-  progress. A `control` is bound to the comparison running then and answered with `outcome` and a
-  plain `message`: `requested`, `cancelled`, `already_cancelling` (Cancel wins over a later Pause),
-  `already_completed` (too late: every group was compared) or `already_finished` (none runs).
+  qualifying groups before paging. With filters each entry in `summary.patterns` keeps `groups` and
+  `removable_groups` for the whole comparison and adds `matching_groups` for that pattern.
+  `matching_skipped` counts skipped groups in the chosen pattern and filters before paging. A
+  `compare` keeps a checkpoint and pauses at a group boundary when `max_groups` more groups are
+  compared or when asked (Pause in the window, closing it, or `patterns` = `checkpoint` with
+  `control` = `pause`; `stop` is a deprecated alias); `from_checkpoint` = `auto` (the default:
+  continue a paused comparison that can continue, else begin at the first group), `continue`
+  (refused with the plain reason when it can't) or `start_over`; the result's `paused` and
+  `checkpoint` (`groups_done`, `groups_total`, `percent`, `paused` or `interrupted`, `can_continue`,
+  `cannot_continue` and `reason`, `continued_from`, `set_aside`, `checkpoint_id`: which comparison
+  it is, `segment_id`: the segment that wrote its last line) say where it stands, and a continued
+  comparison gives the result an uninterrupted one gives. `patterns` = `checkpoint` reads the paused
+  comparison; `control` = `cancel` discards its progress. A `control` is bound to the comparison
+  running then and answered with `outcome` and a plain `message`: `requested`, `cancelled`,
+  `already_cancelling` (Cancel wins over a later Pause), `already_completed` (too late: every group
+  was compared) or `already_finished` (none runs).
 - **Result:** the groups with their proof, kept and removed copies, `pattern`, `decided_by`
   (possibly `album`), the exact `deciding_stage` for each ranked copy, `decided_against` (a third
   copy that was better there when the kept one wasn't), a comparison's `ranking` (its `rounds` with

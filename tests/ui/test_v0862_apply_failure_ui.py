@@ -115,7 +115,7 @@ def test_an_unexplained_failure_keeps_the_careful_wording(qtbot: object, tmp_pat
     banner = window.banners.banner("problem:Bulk Apply stopped")
     assert banner is not None and banner.title() == "Bulk Apply stopped"
     assert banner.text() == (
-        "No MP3 was changed, or a committed write requires recovery.\n\ndatabase is locked"
+        "database is locked\n\nCheck Activity to see which files changed before you try again."
     )
 
 

@@ -98,8 +98,8 @@
     "sha256": "5d1f05a0ed85317c8cc43e7809e884e00442ea08b729377f8143ad3626d89107"
   },
   "src/beatneat/ui/artwork_apply_controller.py": {
-    "literal": 31,
-    "sha256": "ee1ad960fc22b93f4633c4b186afae9a6a4fbe85e68cb3c92985275eea1c04af"
+    "literal": 30,
+    "sha256": "4f6517167eec489ab49328576d2d2f11d8711227f087a75ef5d26891a00e30de"
   },
   "src/beatneat/ui/artwork_lookup_controller.py": {
     "literal": 46,
@@ -285,8 +285,8 @@
     "sha256": "1e53965ba737d7995e6572d5b209d44199707ab88803fa51b7664cccbc95becc"
   },
   "src/beatneat/ui/full_auto_controller.py": {
-    "literal": 52,
-    "sha256": "0a64fd9486b6ffed8dcff236fb22ec1e4574aeef6490ddf0f725ad524032348a"
+    "literal": 51,
+    "sha256": "4d21ff95ea9e309bf164cd91d29fa30bd27d9b574c835e9c332e15df499fe171"
   },
   "src/beatneat/ui/full_auto_panel.py": {
     "choice": 1,
@@ -436,8 +436,8 @@
     "sha256": "432d0ebc232b070edf059275e2a56f580b58dcbacde987905314d93ddd4eed75"
   },
   "src/beatneat/ui/maintenance_controller.py": {
-    "literal": 42,
-    "sha256": "cabc1ab1e0d4b888ae119e6c7c14746827df3abc3b8136454d03de8d21d48f93"
+    "literal": 40,
+    "sha256": "72aafc75134da4d2c79a8631cc89fe53f00fa2f89ed6834356492c160c945b6a"
   },
   "src/beatneat/ui/measuring_page.py": {
     "choice": 2,
@@ -540,8 +540,8 @@
     "sha256": "386db6ad841a72e988d42e7e0b7af0e34d993e9241f0ae48ec42bca0a852e058"
   },
   "src/beatneat/ui/playlist_copy_dialog.py": {
-    "choice": 1,
-    "sha256": "780a0e171146dae68800842e7b879bc518bc7a3c213e576aab8256dd5e2918d2"
+    "choice": 3,
+    "sha256": "a9ecad0a5227542a2aa9676087fb49c39f7d7b5811f7a628c5c4587cccb62389"
   },
   "src/beatneat/ui/playlist_file_confirmation.py": {
     "literal": 3,
@@ -673,7 +673,7 @@
   "src/beatneat/ui/review_apply_controller.py": {
     "choice": 1,
     "literal": 59,
-    "sha256": "0334bb1fe5407b00a822218e7a76219ac1fe1b6d2f0aba402be3f719e0117abc"
+    "sha256": "b815273a8b6178ec6f4056337fcf2a1a19341bf490ed7e30daa3a9aff4e7a510"
   },
   "src/beatneat/ui/review_approvals_controller.py": {
     "literal": 20,
@@ -810,8 +810,8 @@
     "sha256": "2460dc88ba88de90766941b2683a77d0e70f38ffb91c4acad5a6dfcccb2c5b21"
   },
   "src/beatneat/ui/settings_form.py": {
-    "literal": 9,
-    "sha256": "b44837c2e84b062a06bf88cdad165741dec57b777f3420bb56d745a01e1384a2"
+    "literal": 8,
+    "sha256": "0a20962b1f8ed54beb6889f11a2373f3a629260ec988d799e1265e2835d78806"
   },
   "src/beatneat/ui/settings_inspector.py": {
     "literal": 8,

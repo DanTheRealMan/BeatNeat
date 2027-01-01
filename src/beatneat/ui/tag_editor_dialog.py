@@ -94,6 +94,7 @@ from beatneat.ui.tag_name_pattern_panel import TagNamePatternPanel
 from beatneat.ui.tag_preview_choice import TagPreviewChoice
 from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
+from beatneat.ui.write_space_words import space_words
 
 if TYPE_CHECKING:
     from beatneat.ui.tool_server_service import ToolService
@@ -1035,7 +1036,7 @@ class TagEditorDialog(QDialog):
 
     @Slot(str, str)
     def _run_failed(self, _phase: str, message: str) -> None:
-        self.run_text.setText(message)
+        self.run_text.setText(space_words(message))
         if (control := self._pending_control) is not None:
             self._pending_control = None
             self._control(control)
@@ -1086,7 +1087,9 @@ class TagEditorDialog(QDialog):
             else:
                 error = cast(_Document, document.get("error") or {})
                 self.run_text.setText(
-                    str(error.get("message") or f"The tag edit ended: {status or 'unknown'}.")
+                    space_words(
+                        str(error.get("message") or f"The tag edit ended: {status or 'unknown'}.")
+                    )
                 )
         self._refresh_controls()
 

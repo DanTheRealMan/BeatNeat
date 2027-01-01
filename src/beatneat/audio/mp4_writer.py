@@ -25,6 +25,7 @@ from beatneat.audio.id3_writer import (
     several_genres_read_back,
     staging_os_error,
 )
+from beatneat.audio.mp4_chapters import CHAPTER_BOX_MARK
 from beatneat.audio.mp4_reader import (
     inspect_mp4,
     metadata_from_mp4_tags,
@@ -285,7 +286,10 @@ def require_mp4_writable(path: Path) -> None:
 
 @read_slot()
 def mp4_media_payload_digest(path: Path) -> bytes:
-    """Hash every top-level ISO-BMFF ``mdat`` payload, excluding mutable metadata boxes."""
+    """Hash every top-level ISO-BMFF ``mdat`` payload, excluding mutable metadata boxes.
+
+    0.9.12: the names and pictures of chapters are metadata too. BeatNeat keeps those it writes in
+    a box of their own, which begins with ``CHAPTER_BOX_MARK`` and holds no sound."""
 
     digest = hashlib.sha256()
     boxes = 0
@@ -296,7 +300,8 @@ def mp4_media_payload_digest(path: Path) -> bytes:
             while position < file_size:
                 size, box_type, header_size = _read_box_header(stream, position, file_size)
                 payload_size = size - header_size
-                if box_type == b"mdat":
+                if box_type == b"mdat" and stream.read(len(CHAPTER_BOX_MARK)) != CHAPTER_BOX_MARK:
+                    stream.seek(position + header_size)
                     boxes += 1
                     digest.update(struct.pack(">Q", payload_size))
                     _hash_bytes(stream, digest, payload_size)

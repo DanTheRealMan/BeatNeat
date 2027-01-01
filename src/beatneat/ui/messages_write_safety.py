@@ -916,7 +916,7 @@ BATCH_CHOICES = {
 }
 ROOM_NEEDED = Message(
     "settings.writes.room_needed",
-    "Recovery needs {count} copies ({needed} bytes). The drive has {free} bytes available.",
+    "Recovery needs {count} copies ({needed}). The drive has {free} available.",
     "Settings, Recovery space.",
     fields={"count": "text", "needed": "text", "free": "text"},
 )

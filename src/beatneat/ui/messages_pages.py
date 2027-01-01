@@ -13,6 +13,127 @@ from __future__ import annotations
 from beatneat.messages import Message
 from beatneat.ui.messages_tools_shared import DurationMessage
 
+BACKUP_INCOMPLETE_TITLE = Message(
+    "settings.backup.incomplete_title",
+    "Incomplete backup",
+    "Settings. Review an incomplete backup before removal.",
+)
+BACKUP_INCOMPLETE_DETAIL = Message(
+    "settings.backup.incomplete_detail",
+    "{size} in {n} file",
+    "Settings. Size and number of files in the incomplete backup.",
+    plural="{size} in {n} files",
+    fields={"size": "text", "n": "number"},
+)
+BACKUP_INCOMPLETE_NOTE = Message(
+    "settings.backup.incomplete_note",
+    "Back up first stopped before this copy was ready. Removing this folder leaves "
+    "your library, music and completed backups in place.",
+    "Settings. What happens when removing an incomplete backup.",
+)
+BACKUP_VERIFIED_SIZE = Message(
+    "settings.backup.verified_size",
+    "Database backup verified · {size} · SHA-256 {digest}…",
+    "Settings. The beginning of the verified backup's checksum.",
+    fields={"size": "text", "digest": "text"},
+)
+PROFILE_EXPORT_SIZE = Message(
+    "settings.profile.export_size",
+    "Portable profile exported · {count} preferences · {size} · no credentials or machine paths",
+    "Settings. A profile exported without private information.",
+    fields={"count": "number", "size": "text"},
+)
+PROGRAM_DOWNLOAD_SIZE = Message(
+    "settings.program.download_size",
+    "{size} · Licence {licence}",
+    "Settings. Size and licence of a program offered for download.",
+    fields={"size": "text", "licence": "text"},
+)
+UNREAD_CAREFUL = Message(
+    "settings.unread.careful",
+    "BeatNeat couldn't read this setting. It uses the careful choice until you choose again.",
+    "Settings. Explanation below a saved choice.",
+)
+UNREAD_DEFAULT = Message(
+    "settings.unread.default",
+    "BeatNeat couldn't read this setting. It uses the default until you choose again.",
+    "Settings. Explanation below a saved choice.",
+)
+UNREAD_PART = Message(
+    "settings.unread.part",
+    "BeatNeat kept the parts it couldn't read and uses only the parts it knows.",
+    "Settings. Explanation below a saved choice.",
+)
+PROFILE_MIRROR = Message(
+    "settings.unread.profile_mirror",
+    "MusicBrainz stays off because BeatNeat couldn't read the mirror address. "
+    "Turn it on to use the public service.",
+    "Settings. A loaded profile or Reset would have turned MusicBrainz on.",
+)
+UNREAD_MIRROR = Message(
+    "settings.unread.mirror",
+    "MusicBrainz stayed off because BeatNeat couldn't read the mirror address. "
+    "To use the public service, turn MusicBrainz on and send an empty mirror address "
+    "in the same request.",
+    "Settings. Answer to a request from a connected app.",
+)
+UNREAD_LIST = Message(
+    "settings.unread.list",
+    "BeatNeat kept the old list separately, including entries it couldn't read. "
+    "Only the list shown here is in use.",
+    "Settings. Explanation below a saved choice.",
+)
+FOLDERS_MORE = Message(
+    "startup.folders_more",
+    "{n} more in Activity",
+    "Startup. Check the places listed in Activity.",
+    fields={"n": "number"},
+)
+FOLDERS_ACTIVITY = Message(
+    "startup.folders_activity",
+    "Open Activity",
+    "Startup. Check the places listed in Activity.",
+)
+RECOVERY_ACCESS = Message(
+    "recovery.hidden.access",
+    "BeatNeat couldn't access this place. It will try again.",
+    "Activity. Recovery after a stopped change.",
+)
+RECOVERY_SPACE = Message(
+    "recovery.hidden.space",
+    "Check the recovery folder and its free space. BeatNeat will try again.",
+    "Activity. Recovery after a stopped change.",
+)
+RECOVERY_COMPARE = Message(
+    "recovery.hidden.compare",
+    "Compare the files with your songs before moving or deleting anything.",
+    "Activity. Recovery after a stopped change.",
+)
+RECOVERY_FOLDERS = Message(
+    "recovery.hidden.check",
+    "Hidden folders to check",
+    "Activity. Recovery after a stopped change.",
+)
+RECOVERY_BACK = Message(
+    "recovery.hidden.returned",
+    "Songs back in place after a stopped change",
+    "Activity. Recovery after a stopped change.",
+)
+RECOVERY_ORIGINAL = Message(
+    "recovery.hidden.original",
+    "Songs in their original places",
+    "Activity. Recovery after a stopped change.",
+)
+RECOVERY_ASIDE = Message(
+    "recovery.hidden.aside",
+    "Unfinished files set aside",
+    "Activity. Recovery after a stopped change.",
+)
+RECOVERY_DESTINATION = Message(
+    "recovery.hidden.destination",
+    "Files in the recovery folder",
+    "Activity. Recovery after a stopped change.",
+)
 SAVED_CHOICES = Message(
     "startup.saved_choices",
     "Saved preferences",
@@ -20,9 +141,40 @@ SAVED_CHOICES = Message(
 )
 UNKNOWN_CHOICES = Message(
     "startup.unknown_choices",
-    "This version skipped preferences it doesn't recognize. "
-    "They're still saved for a version that can use them.",
-    "Startup, unknown saved preferences.",
+    "This version doesn't know everything that is saved for: {names}. It leaves out what it "
+    "doesn't know. What is saved stays for a version that knows it.",
+    "Startup, saved settings a newer version wrote. The names of the settings, with commas.",
+    fields={"names": "text"},
+)
+HIDDEN_FOLDERS = Message(
+    "startup.hidden_folders",
+    "Files in a hidden folder",
+    "Startup notice title. An earlier run stopped in the middle of a change to files.",
+)
+HIDDEN_FOLDERS_LEFT = Message(
+    "startup.hidden_folders_left",
+    "BeatNeat stopped in the middle of a change and left {n} hidden folder. "
+    "Activity lists the places to check. Compare the files with your songs "
+    "before moving or deleting anything. {places}",
+    "Startup. The places of the folders, with commas. Activity lists them too.",
+    plural="BeatNeat stopped in the middle of a change and left {n} hidden folders. "
+    "Activity lists the places to check. Compare the files with your songs "
+    "before moving or deleting anything. {places}",
+    fields={"n": "number", "places": "text"},
+)
+REPLACED_CHOICES = Message(
+    "startup.replaced_choices",
+    "BeatNeat can't read what is saved for: {names}. For now it uses the default or a more "
+    "careful choice. What is saved stays until you choose another value in Settings.",
+    "Startup, saved settings with a value this version can't read. Their names, with commas.",
+    fields={"names": "text"},
+)
+UNREADABLE_SETTINGS = Message(
+    "startup.unreadable_settings",
+    "BeatNeat can't read your saved settings. For now it uses the defaults, and the most careful "
+    "choices for writing, backups and online services. Check them in Settings. The old text "
+    "stays in your library's database.",
+    "Startup, the whole saved settings text is damaged.",
 )
 UPGRADE_COPY = Message(
     "startup.upgrade_copy",

@@ -65,6 +65,8 @@ _VBR_HEADER_MARKERS = (b"Xing", b"Info", b"VBRI")
 # first sample description, never media data, and stops after this many boxes or tracks.
 _MP4_BOX_LIMIT = 2_048
 _MP4_TRACK_LIMIT = 64
+# Still pictures, as an enhanced podcast has them beside its chapters.
+_MP4_PICTURES = frozenset({b"jpeg", b"png "})
 _MP4_VIDEO_CODECS = {
     b"avc1": "H.264",
     b"avc3": "H.264",
@@ -1144,8 +1146,10 @@ class _Mp4Layout:
     """What a bounded MP4 box walk saw (0.7.40): the tracks and a top-level box past the end.
 
     ``tracks`` holds each track's handler type (``soun``, ``vide`` ...) and the type of its first
-    sample description (``mp4a``, ``avc1`` ...). ``truncated`` is the first top-level box whose
-    declared size runs past the end of the file: ``(type, declared size, bytes present)``.
+    sample description (``mp4a``, ``avc1`` ...). The pictures of chapters are no video (0.9.12): a
+    track of JPEG or PNG pictures that an audio track names as its chapters has the type ``chap``.
+    ``truncated`` is the first top-level box whose declared size runs past the end of the file:
+    ``(type, declared size, bytes present)``.
     """
 
     tracks: tuple[tuple[bytes, bytes | None], ...] = ()
@@ -1202,6 +1206,23 @@ class _Mp4BoxWalk:
         return None
 
 
+def _mp4_track_number(walk: _Mp4BoxWalk, tkhd: tuple[int, int] | None) -> int:
+    if tkhd is None or tkhd[1] - tkhd[0] < 24:
+        return 0
+    head = walk.read(tkhd[0], 24)
+    return int(struct.unpack_from(">I", head, 20 if head[0] == 1 else 12)[0])
+
+
+def _mp4_chapter_tracks(walk: _Mp4BoxWalk, start: int, end: int) -> tuple[int, ...]:
+    """The numbers of the tracks that an audio track names as its chapters."""
+
+    chap = walk.child(b"chap", start, end)
+    if chap is None:
+        return ()
+    count = min((chap[1] - chap[0]) // 4, _MP4_TRACK_LIMIT)
+    return struct.unpack(f">{count}I", walk.read(chap[0], count * 4))
+
+
 def _mp4_layout(handle: BinaryIO, file_size: int) -> _Mp4Layout:
     """Walk the MP4 boxes (headers only) for the track kinds and a truncated top-level box.
 
@@ -1212,6 +1233,8 @@ def _mp4_layout(handle: BinaryIO, file_size: int) -> _Mp4Layout:
 
     walk = _Mp4BoxWalk(handle)
     tracks: list[tuple[bytes, bytes | None]] = []
+    numbers: list[int] = []
+    chapters: set[int] = set()
     try:
         top = walk.children(0, file_size, top_level=True)
         moov = next(((start, end) for kind, start, end in top if kind == b"moov"), None)
@@ -1219,7 +1242,8 @@ def _mp4_layout(handle: BinaryIO, file_size: int) -> _Mp4Layout:
             for kind, start, end in walk.children(*moov):
                 if kind != b"trak" or len(tracks) >= _MP4_TRACK_LIMIT:
                     continue
-                mdia = walk.child(b"mdia", start, end)
+                parts = {name: (first, last) for name, first, last in walk.children(start, end)}
+                mdia = parts.get(b"mdia")
                 if mdia is None:
                     continue
                 handler: bytes | None = None
@@ -1238,8 +1262,17 @@ def _mp4_layout(handle: BinaryIO, file_size: int) -> _Mp4Layout:
                                 sample_entry = entry[12:16]
                 if handler is not None:
                     tracks.append((handler, sample_entry))
+                    numbers.append(_mp4_track_number(walk, parts.get(b"tkhd")))
+                    if handler == b"soun" and b"tref" in parts:
+                        chapters.update(_mp4_chapter_tracks(walk, *parts[b"tref"]))
     except (OSError, struct.error):
         pass
+    tracks = [
+        (b"chap", entry)
+        if handler == b"vide" and entry in _MP4_PICTURES and number in chapters
+        else (handler, entry)
+        for (handler, entry), number in zip(tracks, numbers, strict=False)
+    ] + tracks[len(numbers) :]
     return _Mp4Layout(tracks=tuple(tracks), truncated=walk.truncated, bytes_read=walk.bytes_read)
 
 

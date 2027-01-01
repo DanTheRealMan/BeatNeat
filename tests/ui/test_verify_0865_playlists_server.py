@@ -145,14 +145,37 @@ def test_create_undo_and_delete_from_a_read_only_desktop(
     assert not plex.lists
 
 
-def _slow_selection(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[float]:
-    """The server's whole Review queue read takes ``seconds`` (30.7 s was measured for 150,000
-    pending tracks); nothing else changes."""
+def _slow_selection(monkeypatch: pytest.MonkeyPatch, *, during_apply: bool = False) -> list[float]:
+    """Keep a real over-30-second read for both the live preview and the confirmed write."""
 
-    read, finished = plex_playlist_recipes.select_playlist_tracks, []
+    read = plex_playlist_recipes.select_playlist_tracks
+    finished: list[float] = []
+    reading, polled = Event(), Event()
+    if during_apply:
+        # Apply first rechecks the preview on the server. Hold that read until the
+        # desktop actually follows the running job. A single blocking call cannot do this.
+        get = DesktopServer.get
+
+        def observe(server: DesktopServer, run_id: str, **kwargs: Any) -> dict[str, Any]:
+            run = get(server, run_id, **kwargs)
+            if (
+                reading.is_set()
+                and run.get("operation") == "plex.playlists.recipes.preview"
+                and run.get("status") == "running"
+            ):
+                polled.set()
+            return run
+
+        monkeypatch.setattr(DesktopServer, "get", observe)
 
     def slow(*args: Any, **kwargs: Any) -> Any:
-        time.sleep(seconds)
+        if during_apply and not finished:
+            reading.set()
+            if not polled.wait(12):
+                raise AssertionError("The desktop did not follow the running preview.")
+        elif len(finished) == (1 if during_apply else 0):
+            # A later refresh of the page isn't part of the action under test.
+            time.sleep(33)
         try:
             return read(*args, **kwargs)
         finally:
@@ -169,14 +192,14 @@ def test_a_long_review_preview_reaches_the_read_only_desktop(
     playlist_models: list[tuple[Any, Path]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A Review filter over a large queue takes longer than the desktop's 30 s request limit.
+    """A local Review preview must survive a read longer than the usual 30 s request limit.
     The owner must still get the preview; otherwise no Review playlist can ever be applied."""
 
     window = verified_menu_window
     plex, path = playlist_models[0]
     dialog = _open(qtbot, window, monkeypatch, "review", plex, path)
     _save(qtbot, dialog)
-    finished = _slow_selection(monkeypatch, 33)
+    finished = _slow_selection(monkeypatch)
     dialog.summary.check_button.click()
     qtbot.waitUntil(lambda: bool(finished), timeout=60_000)
     _settled(qtbot, dialog)
@@ -190,22 +213,22 @@ def test_a_long_review_execute_reports_its_result(
     playlist_models: list[tuple[Any, Path]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The confirmed write goes on in the server after the desktop gave up waiting. The window
-    must report the playlist it made, not a failure."""
+    """The desktop must follow the recheck and report the result of the long server write."""
 
     window = verified_menu_window
     plex, path = playlist_models[0]
     dialog = _open(qtbot, window, monkeypatch, "review", plex, path)
     _save(qtbot, dialog)
     assert dialog.apply_button.isEnabled(), dialog.bar.why_label.text()
-    finished = _slow_selection(monkeypatch, 33)
+    finished = _slow_selection(monkeypatch, during_apply=True)
     dialog._confirm = lambda _parent, _spec: True
     dialog.apply_button.click()
-    # The recipe is previewed again on the server before the change: two long reads.
+    # The recheck and the confirmed write must both finish before the window reports success.
     qtbot.waitUntil(lambda: dialog._runner.phase != "execute", timeout=110_000)
     status, at_return = _said(dialog), bool(plex.lists)
+    assert finished, "The desktop did not follow the running preview."
     qtbot.waitUntil(lambda: bool(finished) and bool(plex.lists), timeout=30_000)
-    qtbot.wait(500)
+    assert len(finished) >= 2
     print(
         "status:",
         status,

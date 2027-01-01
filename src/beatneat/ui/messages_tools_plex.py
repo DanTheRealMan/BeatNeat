@@ -3828,13 +3828,15 @@ PLEX_PLAYLISTS_LEFT = Message(
 )
 PLAYLIST_BPM_VARIANTS = Message(
     "tools.plex_playlists.bpm_variants",
-    "Include half and double tempo",
+    "Count half and double tempo too",
     "Playlists, BPM rule option.",
 )
 PLAYLIST_BPM_HINT = Message(
-    "tools.plex_playlists.bpm_hint",
-    "Try including half and double tempo in the BPM rule.",
-    "Playlists, no songs matched the BPM rule.",
+    "tools.plex_playlists.bpm_found",
+    "{n} song matches with “{choice}” in the BPM rule.",
+    "Playlists, no song matched the BPM rule. {choice} is the option in that rule.",
+    plural="{n} songs match with “{choice}” in the BPM rule.",
+    fields={"n": "number", "choice": "text"},
 )
 
 PLEX_PLAYLISTS_BPM_ORDER = Message(
@@ -4000,6 +4002,23 @@ PLAYLIST_CARRY_INTERRUPTED = Message(
     "Plex playlists, resolving an interrupted change.",
     fields={"name": "text", "position": "text"},
 )
+PLAYLIST_STILL_WAITING = Message(
+    "tools.plex_playlists.still_waiting",
+    "“{name}” has waited more than 7 days for {n} entry. Choose what to do with this playlist.",
+    "Plex playlists, a song that BeatNeat could not put back.",
+    plural="“{name}” has waited more than 7 days for {n} entries. Choose what to do with this "
+    "playlist.",
+    fields={"name": "text", "n": "number"},
+)
+PLAYLIST_LEAVE_WAITING = Message(
+    "tools.plex_playlists.leave_waiting",
+    "Stop trying to put {n} entry back? Plex stays as it is. A nightly copy may lose this song. "
+    "This choice cannot be undone.",
+    "Plex playlists, giving up on overdue entries from one change.",
+    plural="Stop trying to put {n} entries back? Plex stays as it is. A nightly copy may lose "
+    "these songs. This choice cannot be undone.",
+    fields={"n": "number"},
+)
 PLAYLIST_UNDO_RESTORE = Message(
     "tools.plex_playlists.undo_restore",
     "Undo the restore of “{name}”",
@@ -4116,6 +4135,11 @@ PLEX_PLAYLISTS_DID_FILE = Message(
     "tools.plex_playlists.did_file",
     "Playlist file written",
     "Plex playlists, what a change did.",
+)
+ACTIVITY_PLAYLIST_COPY_UNAVAILABLE = Message(
+    "activity.playlist_copy_unavailable",
+    "Can't undo. The recovery copy is missing, unreadable or the wrong size",
+    "Activity, why a playlist file cannot be restored.",
 )
 ACTIVITY_PLAYLIST_LEFT = Message(
     "activity.playlist_left",
@@ -4820,7 +4844,7 @@ LISTS_FILE_ACTION = Message(
 )
 LISTS_PROGRAM_ACTION = Message(
     "tools.playlists.program_action",
-    "Copy to Kodi or Navidrome…",
+    "Copy to another program…",
     "Playlists page. Menu entry.",
 )
 LISTS_CHANGE_BUTTON_ONE = Message(
@@ -5685,6 +5709,25 @@ LISTS_HELP_WAITING = Message(
     "Sync with Plex first. Then preview again.",
     "Playlists page. What helps, after the reason.",
 )
+LISTS_HELP_SONG_WAITS = Message(
+    "tools.playlists.help_song_waits",
+    "Sync with Plex. BeatNeat then renews the copy. To copy the playlist as it is now, copy it "
+    "again yourself.",
+    "Playlists page, view Copies. What helps, after the reason that a song still has to go back "
+    "into the playlist.",
+)
+LISTS_BLOCK_SONG_OVERDUE = Message(
+    "tools.playlists.block_song_overdue",
+    "BeatNeat could not put a song back into this playlist after its file moved. This needs "
+    "your attention.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_SONG_OVERDUE = Message(
+    "tools.playlists.help_song_overdue",
+    "Sync with Plex. If that doesn't help, choose what to do with this playlist under Build on "
+    "the Playlists page. BeatNeat then renews the copy again.",
+    "Playlists page. What helps, after the reason. Build is the page's switch at the top.",
+)
 LISTS_ASK_OLDER = Message(
     "tools.playlists.ask_older",
     "An older Undo of these playlists may have to wait or stop working. How this is done "
@@ -5790,12 +5833,12 @@ LISTS_EXPORT_UNDO_LIMIT = Message(
 )
 LISTS_COPY_UNDO = Message(
     "tools.playlists.copy_undo",
-    "Undo is in Activity.",
-    "Playlists page. After the copy was written.",
+    "Undo is in Activity. Under Copies you can let BeatNeat renew this copy every night.",
+    "Playlists page. After the copy was written. Copies is the name of a view.",
 )
 LISTS_COPY_LOST = Message(
     "tools.playlists.copy_lost",
-    "BeatNeat lost the answer, so the file may be there or not. Look for it before you use it.",
+    "BeatNeat lost the answer, so the copy may be there or not. Look for it before you use it.",
     "Playlists page. When the server did not answer.",
 )
 LISTS_COPY_NAMED = Message(
@@ -6003,7 +6046,7 @@ LISTS_COPY_WRITE = Message(
 )
 LISTS_COPY_NONE = Message(
     "tools.playlists.copy_none",
-    "Set up Kodi or Navidrome in Settings first.",
+    "Set up Kodi, Navidrome or JRiver in Settings first.",
     "Playlists page. When no other program is set up.",
 )
 LISTS_COPY_SETTINGS = Message(
@@ -6047,6 +6090,12 @@ LISTS_COPY_CHECK = Message(
     "Playlists page. Some songs change in this copy.",
     fields={"done": "number", "total": "number"},
 )
+LISTS_COPY_WAITING = Message(
+    "tools.playlists.copy_waiting",
+    "A song may be missing while BeatNeat puts it back in Plex. A nightly copy waits. "
+    "Copying now uses the playlist as it is.",
+    "Playlists page, warning before copying a playlist that Plex has yet to finish.",
+)
 LISTS_COPY_WHOLE_FILE = Message(
     "tools.playlists.copy_whole_file",
     "This copy plays the whole file instead of the selected part.",
@@ -6083,6 +6132,629 @@ LISTS_COPY_CLOSE = Message(
     "tools.playlists.copy_close",
     "Close",
     "Playlists page. Button.",
+)
+LISTS_BLOCK_COPY_MISSING = Message(
+    "tools.playlists.block_copy_missing",
+    'JRiver has no playlist with the name "{name}".',
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_HELP_COPY_MISSING = Message(
+    "tools.playlists.help_copy_missing",
+    "Make an empty playlist with this name in JRiver, then check again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_SMART = Message(
+    "tools.playlists.block_copy_smart",
+    'JRiver has a Smartlist or a group with the name "{name}". BeatNeat never changes one.',
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_HELP_COPY_SMART = Message(
+    "tools.playlists.help_copy_smart",
+    "Choose the name of an ordinary playlist.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_SEVERAL = Message(
+    "tools.playlists.block_copy_several",
+    'JRiver has more than one playlist with the name "{name}".',
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_HELP_COPY_SEVERAL = Message(
+    "tools.playlists.help_copy_several",
+    "Choose another name, or rename one of them in JRiver.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_OTHER = Message(
+    "tools.playlists.block_copy_other",
+    'The playlist "{name}" in JRiver holds something else than BeatNeat put there for this '
+    "playlist, so BeatNeat leaves it alone.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_HELP_COPY_OTHER = Message(
+    "tools.playlists.help_copy_other",
+    "Choose another name, or empty that playlist in JRiver first.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_SAME = Message(
+    "tools.playlists.block_copy_same",
+    'The playlist "{name}" in JRiver already has these songs in this order.',
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_BLOCK_NO_ANSWER = Message(
+    "tools.playlists.block_no_answer",
+    "{program} didn't answer.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"program": "text"},
+)
+LISTS_HELP_NO_ANSWER = Message(
+    "tools.playlists.help_no_answer",
+    "Check that it is running, then try again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_JRIVER = Message(
+    "tools.playlists.block_jriver",
+    "{detail}",
+    "Playlists page. Why JRiver takes no copy: only the reason itself, a whole sentence.",
+    fields={"detail": "text"},
+)
+LISTS_HELP_JRIVER = Message(
+    "tools.playlists.help_jriver",
+    "Check JRiver in Settings, then try again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_JRIVER_READ_ONLY = Message(
+    "tools.playlists.jriver_read_only",
+    "JRiver lets BeatNeat read only. Enter a JRiver user who may change things.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_JRIVER_NOT_TESTED = Message(
+    "tools.playlists.jriver_not_tested",
+    "BeatNeat's playlist copies are not tested with this version of JRiver yet.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_JRIVER_SIGN_IN = Message(
+    "tools.playlists.jriver_sign_in",
+    "JRiver refused the user name or the password.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_JRIVER_NO_SIGN_IN = Message(
+    "tools.playlists.jriver_no_sign_in",
+    "BeatNeat has no user name and password for JRiver.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_JRIVER_SAME_NAMES = Message(
+    "tools.playlists.jriver_same_names",
+    "JRiver has two libraries with one name, so BeatNeat can't tell them apart.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_JRIVER_OTHER_LIBRARY = Message(
+    "tools.playlists.jriver_other_library",
+    "JRiver has another library open now.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_JRIVER_COPIED = Message(
+    "tools.playlists.jriver_copied",
+    'Copied {n} song to "{name}" in JRiver.',
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+    plural='Copied {n} songs to "{name}" in JRiver.',
+    fields={"n": "number", "name": "text"},
+)
+LISTS_JRIVER_NOTHING = Message(
+    "tools.playlists.jriver_nothing",
+    "Nothing was changed in JRiver.",
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+)
+LISTS_JRIVER_BACK = Message(
+    "tools.playlists.jriver_back",
+    'The old list of "{name}" in JRiver is back.',
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_JRIVER_CHANGED = Message(
+    "tools.playlists.jriver_changed",
+    "This playlist was changed in JRiver since. It was left alone.",
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+)
+LISTS_JRIVER_STOPPED = Message(
+    "tools.playlists.jriver_stopped",
+    'BeatNeat stopped while it was filling "{name}" in JRiver.',
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_JRIVER_STOPPED_IN = Message(
+    "tools.playlists.jriver_stopped_in",
+    'BeatNeat stopped while it was filling "{name}" in JRiver. Songs can be missing there.',
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_JRIVER_UNDO_STOPPED = Message(
+    "tools.playlists.jriver_undo_stopped",
+    'The Undo of "{name}" in JRiver stopped. Songs can be missing there.',
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_JRIVER_NOT_KEPT = Message(
+    "tools.playlists.jriver_not_kept",
+    'JRiver did not keep every song in "{name}".',
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_JRIVER_NOT_FILLED = Message(
+    "tools.playlists.jriver_not_filled",
+    'Stopped. "{name}" in JRiver was not changed.',
+    "Playlists page. What became of a copy in JRiver. Same words as the server's.",
+    fields={"name": "text"},
+)
+LISTS_JRIVER_GO_ON = Message(
+    "tools.playlists.jriver_go_on",
+    "Continue it or put the old list back under History on the Playlists page.",
+    "Playlists page. After a copy to JRiver that stopped halfway. Same words as the server's.",
+)
+LISTS_LEFT_NOT_LISTED = Message(
+    "tools.playlists.left_not_listed",
+    "JRiver doesn't list this file. Import it in JRiver first.",
+    "Playlists page. Why a song stays behind. Same words as the server's.",
+)
+LISTS_LEFT_TWICE = Message(
+    "tools.playlists.left_twice",
+    "JRiver lists this file twice. Remove one of the two entries in JRiver.",
+    "Playlists page. Why a song stays behind. Same words as the server's.",
+)
+LISTS_COPY_FILLS = Message(
+    "tools.playlists.copy_fills",
+    "Goes into the playlist {name} in JRiver",
+    "Playlists page. Where the copy goes, when the program is JRiver.",
+    fields={"name": "text"},
+)
+LISTS_HISTORY_JRIVER = Message(
+    "tools.playlists.history_jriver",
+    "Copy in JRiver: {name}",
+    "Playlists page. In the column What. {name} is the playlist's name in JRiver.",
+    fields={"name": "text"},
+)
+LISTS_UNDONE_JRIVER = Message(
+    "tools.playlists.undone_jriver",
+    "{name} in JRiver has its old list again.",
+    "Playlists page. After Undo of a copy to JRiver.",
+    fields={"name": "text"},
+)
+LISTS_BLOCK_NOT_OURS = Message(
+    "tools.playlists.block_not_ours",
+    "There already is a file with this name. BeatNeat did not write it for this playlist, "
+    "or it changed since then, so BeatNeat never replaces it.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_NOT_OURS = Message(
+    "tools.playlists.help_not_ours",
+    "Choose another name for the copy.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_SOURCE_EMPTY = Message(
+    "tools.playlists.block_source_empty",
+    "The playlist has no songs now, so its copy stays as it was.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_SOURCE_EMPTY = Message(
+    "tools.playlists.help_source_empty",
+    "BeatNeat renews the copy when the playlist has songs again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_SONGS_AWAY = Message(
+    "tools.playlists.block_songs_away",
+    "{folder} doesn't answer. Songs of this playlist that are there: {count}. The copy "
+    "stays as it was.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"folder": "text", "count": "text"},
+)
+LISTS_HELP_SONGS_AWAY = Message(
+    "tools.playlists.help_songs_away",
+    "Turn on the drive or the share. BeatNeat then tries again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_CHANGED = Message(
+    "tools.playlists.block_copy_changed",
+    'Somebody changed the copy "{name}" in {program}, so BeatNeat leaves it alone.',
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text", "program": "text"},
+)
+LISTS_HELP_COPY_CHANGED = Message(
+    "tools.playlists.help_copy_changed",
+    "Copy the playlist again under another name to renew that copy instead.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_GONE = Message(
+    "tools.playlists.block_copy_gone",
+    'The copy "{name}" is no longer in {program}. BeatNeat does not make it again by itself.',
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"name": "text", "program": "text"},
+)
+LISTS_HELP_COPY_GONE = Message(
+    "tools.playlists.help_copy_gone",
+    "Copy the playlist again if you want it back.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_MOVED = Message(
+    "tools.playlists.block_copy_moved",
+    "{program} now has another playlist folder in Settings, so BeatNeat leaves this copy alone.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"program": "text"},
+)
+LISTS_HELP_COPY_MOVED = Message(
+    "tools.playlists.help_copy_moved",
+    "Copy the playlist again, then renew the new copy.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_UNDONE = Message(
+    "tools.playlists.block_copy_undone",
+    "You undid the last renewal. BeatNeat renews this copy again when the playlist changes.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_BLOCK_NONE_LISTED = Message(
+    "tools.playlists.block_none_listed",
+    "JRiver lists none of these songs.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_NONE_LISTED = Message(
+    "tools.playlists.help_none_listed",
+    "Import the files in JRiver first. After a Rename, send it the waiting changes.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_SONGS_MISSING = Message(
+    "tools.playlists.block_songs_missing",
+    "Songs of this playlist that BeatNeat can't find now: {count}. The copy stays as it was.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"count": "text"},
+)
+LISTS_HELP_SONGS_MISSING = Message(
+    "tools.playlists.help_songs_missing",
+    "Check that the files are there. After a Rename, let Plex scan its library. BeatNeat then "
+    "tries again. To go without these songs, copy the playlist again yourself.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_HELP_FILES_MISSING = Message(
+    "tools.playlists.help_files_missing",
+    "Check that the files are there. BeatNeat then tries again. To go without these songs, copy "
+    "the playlist again yourself.",
+    "Playlists page. What helps, after the reason. For a playlist in a file.",
+)
+LISTS_BLOCK_SONGS_NOT_LISTED = Message(
+    "tools.playlists.block_songs_not_listed",
+    "Songs of this playlist that JRiver doesn't list now: {count}. The copy stays as it was.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"count": "text"},
+)
+LISTS_HELP_SONGS_NOT_LISTED = Message(
+    "tools.playlists.help_songs_not_listed",
+    "After a Rename, send JRiver the waiting changes. Import new files there. BeatNeat then "
+    "tries again. To go without these songs, copy the playlist again yourself.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_OFF = Message(
+    "tools.playlists.block_copy_off",
+    "{program} is switched off in Settings, so BeatNeat doesn't renew this copy.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"program": "text"},
+)
+LISTS_HELP_COPY_OFF = Message(
+    "tools.playlists.help_copy_off",
+    "Turn it on in Settings. BeatNeat then renews the copy again.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_COPY_ELSEWHERE = Message(
+    "tools.playlists.block_copy_elsewhere",
+    "{program} now has another address in Settings. This copy is at the old one.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+    fields={"program": "text"},
+)
+LISTS_HELP_COPY_ELSEWHERE = Message(
+    "tools.playlists.help_copy_elsewhere",
+    "Enter the old address again, or copy the playlist again and renew the new copy.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_BLOCK_OTHER_PLAYLIST = Message(
+    "tools.playlists.block_other_playlist",
+    "Plex now has another playlist under this number, so BeatNeat leaves the copy alone.",
+    "Playlists page. Why a playlist or a program needs you. Same words as the server's.",
+)
+LISTS_HELP_OTHER_PLAYLIST = Message(
+    "tools.playlists.help_other_playlist",
+    "This happens with another Plex server or a new library. Copy the playlist again there.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_HELP_REFUSED = Message(
+    "tools.playlists.help_refused",
+    "Nothing was written.",
+    "Playlists page. What helps, after the reason.",
+)
+LISTS_SAYS_GONE_ENTRY = Message(
+    "tools.playlists.says_gone_entry",
+    "A song of the old list is gone from JRiver, so the list can't come back as it was. The "
+    "playlist was left alone.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+)
+LISTS_SAYS_COPY_AGAIN = Message(
+    "tools.playlists.says_copy_again",
+    "BeatNeat wrote this copy again since. Undo the newer change first, then this one.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+)
+LISTS_SAYS_FILE_AGAIN = Message(
+    "tools.playlists.says_file_again",
+    "BeatNeat wrote this file again since. Undo the newer change first, then this one.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+)
+LISTS_SAYS_NOTHING_DONE = Message(
+    "tools.playlists.says_nothing_done",
+    "Stopped. Nothing was changed in JRiver.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+)
+LISTS_SAYS_DISK_FULL = Message(
+    "tools.playlists.says_disk_full",
+    "The disk is full.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+)
+LISTS_SAYS_OLD_PREVIEW = Message(
+    "tools.playlists.says_old_preview",
+    "This preview was replaced, used or expired. Preview the playlist again.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+)
+LISTS_SAYS_OTHER_SONGS = Message(
+    "tools.playlists.says_other_songs",
+    "BeatNeat read the new file and found other songs, so it can't write this kind of file. "
+    "Choose M3U8.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+)
+LISTS_SAYS_NO_FOLDER = Message(
+    "tools.playlists.says_no_folder",
+    "The folder {folder} is not there.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"folder": "text"},
+)
+LISTS_SAYS_NO_FILE = Message(
+    "tools.playlists.says_no_file",
+    "{file} is not an ordinary file.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"file": "text"},
+)
+LISTS_SAYS_TOO_LARGE = Message(
+    "tools.playlists.says_too_large",
+    "{file} is too large to be a playlist.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"file": "text"},
+)
+LISTS_SAYS_NOT_WRITTEN = Message(
+    "tools.playlists.says_not_written",
+    "{file} could not be written.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"file": "text"},
+)
+LISTS_SAYS_IS_THERE = Message(
+    "tools.playlists.says_is_there",
+    "There now is a file with the name {file}.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"file": "text"},
+)
+LISTS_SAYS_FILE_CHANGED = Message(
+    "tools.playlists.says_file_changed",
+    "{file} changed after the preview. Preview again.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"file": "text"},
+)
+LISTS_SAYS_NOT_KEPT = Message(
+    "tools.playlists.says_not_kept",
+    "{file} could not be kept, so it was not replaced.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"file": "text"},
+)
+LISTS_SAYS_UNDO_CHANGED = Message(
+    "tools.playlists.says_undo_changed",
+    "{file} changed after BeatNeat wrote it. Undo left it alone.",
+    "Playlists page. Why something could not be written or undone. Same words as the server's.",
+    fields={"file": "text"},
+)
+LISTS_COPIES_SONGS = Message(
+    "tools.playlists.copies_songs",
+    "Songs: {names}.",
+    "Playlists page, view Copies. The songs that aren't in the copy, by name.",
+    fields={"names": "text"},
+)
+LISTS_COPIES_SONGS_MORE = Message(
+    "tools.playlists.copies_songs_more",
+    "Songs: {names} and more.",
+    "Playlists page, view Copies. The first of the songs that aren't in the copy, by name.",
+    fields={"names": "text"},
+)
+LISTS_COPIES_BY_APP = Message(
+    "tools.playlists.copies_by_app",
+    "An AI app chose the nightly renewal.",
+    "Playlists page, view Copies. About the chosen copy.",
+)
+LISTS_COPIES = Message(
+    "tools.playlists.copies",
+    "Copies",
+    "Playlists page, view Copies. The switch to it.",
+)
+LISTS_COPIES_LIST = Message(
+    "tools.playlists.copies_list",
+    "Copies in other programs",
+    "Playlists page, view Copies. The name of the table.",
+)
+LISTS_COPIES_COPY = Message(
+    "tools.playlists.copies_copy",
+    "Copy",
+    "Playlists page, view Copies. Column: a noun, the copy and its program.",
+)
+LISTS_COPIES_NIGHT = Message(
+    "tools.playlists.copies_night",
+    "Every night",
+    "Playlists page, view Copies. Column: whether the copy is renewed every night.",
+)
+LISTS_COPIES_LAST = Message(
+    "tools.playlists.copies_last",
+    "Last renewal",
+    "Playlists page, view Copies. Column.",
+)
+LISTS_COPIES_ON = Message(
+    "tools.playlists.copies_on",
+    "On",
+    "Playlists page, view Copies. In the column Every night.",
+)
+LISTS_COPIES_OFF = Message(
+    "tools.playlists.copies_off",
+    "Off",
+    "Playlists page, view Copies. In the column Every night.",
+)
+LISTS_COPIES_IN = Message(
+    "tools.playlists.copies_in",
+    "{name} in {program}",
+    "Playlists page, view Copies. A copy and the program it is in.",
+    fields={"name": "text", "program": "text"},
+)
+LISTS_COPIES_TICK = Message(
+    "tools.playlists.copies_tick",
+    "Renew this copy every night",
+    "Playlists page, view Copies. A checkbox for the chosen copy.",
+)
+LISTS_COPIES_ABOUT = Message(
+    "tools.playlists.copies_about",
+    "Between {start} and {end} BeatNeat can renew the copies you choose, when their "
+    "playlists changed. BeatNeat must be running then. It only replaces what it wrote there "
+    "itself.",
+    "Playlists page, view Copies. What it is about. The times are from Settings.",
+    fields={"start": "text", "end": "text"},
+)
+LISTS_COPIES_NEXT = Message(
+    "tools.playlists.copies_next",
+    "Next time: {when}.",
+    "Playlists page, view Copies. When BeatNeat renews copies next.",
+    fields={"when": "text"},
+)
+LISTS_COPIES_RAN = Message(
+    "tools.playlists.copies_ran",
+    "Last time: {when}.",
+    "Playlists page, view Copies. When BeatNeat last renewed copies.",
+    fields={"when": "text"},
+)
+LISTS_COPIES_NO_TIME = Message(
+    "tools.playlists.copies_no_time",
+    "No copy was renewed yet.",
+    "Playlists page, view Copies. Before the first night.",
+)
+LISTS_COPIES_NONE_ON = Message(
+    "tools.playlists.copies_none_on",
+    "No copy is renewed every night now.",
+    "Playlists page, view Copies. When no copy is chosen for it.",
+)
+LISTS_COPIES_COUNT_RENEWED = Message(
+    "tools.playlists.copies_count_renewed",
+    "{n} copy renewed.",
+    "Playlists page, view Copies. What the last night did.",
+    plural="{n} copies renewed.",
+    fields={"n": "number"},
+)
+LISTS_COPIES_COUNT_SAME = Message(
+    "tools.playlists.copies_count_same",
+    "{n} copy needed nothing.",
+    "Playlists page, view Copies. What the last night did.",
+    plural="{n} copies needed nothing.",
+    fields={"n": "number"},
+)
+LISTS_COPIES_COUNT_STAYED = Message(
+    "tools.playlists.copies_count_stayed",
+    "{n} copy was not renewed.",
+    "Playlists page, view Copies. What the last night did.",
+    plural="{n} copies were not renewed.",
+    fields={"n": "number"},
+)
+LISTS_COPIES_RENEWED = Message(
+    "tools.playlists.copies_renewed",
+    "Renewed",
+    "Playlists page, view Copies. In the column Last renewal.",
+)
+LISTS_COPIES_SAME = Message(
+    "tools.playlists.copies_same",
+    "Nothing to do",
+    "Playlists page, view Copies. In the column Last renewal: the copy already had the same songs.",
+)
+LISTS_COPIES_LEFT = Message(
+    "tools.playlists.copies_left",
+    "Left alone",
+    "Playlists page, view Copies. In the column Last renewal: the copy was changed or taken away.",
+)
+LISTS_COPIES_KEPT = Message(
+    "tools.playlists.copies_kept",
+    "Not renewed",
+    "Playlists page, view Copies. In the column Last renewal: the old copy stayed.",
+)
+LISTS_COPIES_FAILED = Message(
+    "tools.playlists.copies_failed",
+    "Stopped halfway",
+    "Playlists page, view Copies. In the column Last renewal.",
+)
+LISTS_COPIES_WITH = Message(
+    "tools.playlists.copies_with",
+    "Renewed with {n} song.",
+    "Playlists page, view Copies. About the chosen copy.",
+    plural="Renewed with {n} songs.",
+    fields={"n": "number"},
+)
+LISTS_COPIES_WITHOUT = Message(
+    "tools.playlists.copies_without",
+    "{n} song could not go along.",
+    "Playlists page, view Copies. About the chosen copy.",
+    plural="{n} songs could not go along.",
+    fields={"n": "number"},
+)
+LISTS_COPIES_CURRENT = Message(
+    "tools.playlists.copies_current",
+    "The copy already has these songs in this order.",
+    "Playlists page, view Copies. About the chosen copy.",
+)
+LISTS_COPIES_UNDO = Message(
+    "tools.playlists.copies_undo",
+    "You can undo it in Activity.",
+    "Playlists page, view Copies. After a renewal.",
+)
+LISTS_COPIES_WRITTEN = Message(
+    "tools.playlists.copies_written",
+    "Written {when}.",
+    "Playlists page, view Copies. About the chosen copy, before its first renewal.",
+    fields={"when": "text"},
+)
+LISTS_COPIES_PICK = Message(
+    "tools.playlists.copies_pick",
+    "Choose a copy to see more about it.",
+    "Playlists page, view Copies. When no copy is chosen.",
+)
+LISTS_COPIES_EMPTY = Message(
+    "tools.playlists.copies_empty",
+    "There are no copies yet. Open a playlist under Arrange, then choose More and Copy to "
+    "another program.",
+    "Playlists page, view Copies. The empty table.",
+)
+LISTS_COPIES_LOST = Message(
+    "tools.playlists.copies_lost",
+    "BeatNeat could not read for every copy whether you want it renewed every night. Those copies "
+    "stay as they are. Look at the list and choose them again.",
+    "Playlists page, view Copies. Above the table. Same words as the server's.",
+)
+LISTS_COPIES_NOT_READ = Message(
+    "tools.playlists.copies_not_read",
+    "The copies could not be read.",
+    "Playlists page, view Copies. Instead of the table.",
+)
+LISTS_COPIES_READING = Message(
+    "tools.playlists.copies_reading",
+    "Looking at the copies",
+    "Playlists page, view Copies. While it reads.",
+)
+LISTS_COPIES_SAVING = Message(
+    "tools.playlists.copies_saving",
+    "Saving your choice",
+    "Playlists page, view Copies. After the checkbox was clicked.",
 )
 
 # Plex playlist repeats ---------------------------------------------------------------------------

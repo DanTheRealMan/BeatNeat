@@ -378,6 +378,7 @@ def test_a_read_only_window_asks_at_the_click_before_it_plans(qtbot: Any) -> Non
 def test_the_repeated_click_acts_only_on_the_same_ticks(qtbot: Any) -> None:
     service = _Service()
     page, blocker, confirmed = _guarded(qtbot, service)
+    page.table.clearSelection()  # a list that gets the focus selects its first row
     page.set_checked(["track 0001"])
     page.apply_button.click()
     # The window compares what was clicked when it asked with what is there once it writes.

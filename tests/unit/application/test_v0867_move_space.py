@@ -123,7 +123,8 @@ def test_extra_backup_counts_saved_work_and_checks_the_right_drive(
     remaining = 23 if step in {"preflight", "probe"} else size * 2
 
     def space(folder):
-        assert folder == copies
+        # The database copy also asks for its own unfinished folder, on the same drive.
+        assert copies in (folder, folder.parent)
         return SimpleNamespace(free=remaining)
 
     def sqlite_full(*args, **kwargs):

@@ -76,15 +76,12 @@ class ConversionTarget(StrEnum):
 
 
 def ordinary_layout(target: ConversionTarget, speakers: tuple[str, ...]) -> str | None:
-    """The explicit output mask when the encoder must relabel unusual mono or stereo."""
-    if target in {
-        ConversionTarget.ALAC,
-        ConversionTarget.MP3,
-        ConversionTarget.AAC,
-        ConversionTarget.OPUS,
-    }:
-        return {1: "mono", 2: "stereo"}.get(len(speakers))
-    return None
+    """What a format calls one or two channels from the back or the side when it has no name for
+    them. FLAC and WAV have one."""
+
+    if target in {ConversionTarget.FLAC, ConversionTarget.WAV}:
+        return None
+    return {1: "mono", 2: "stereo"}.get(len(speakers))
 
 
 class Mp3Preset(StrEnum):

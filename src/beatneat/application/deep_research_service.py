@@ -397,6 +397,7 @@ from beatneat.domain.identification import (
     EvidenceItem,
     ResearchSummaryKind,
 )
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.outgoing_text import is_private, song_fact
 from beatneat.domain.pipeline import FingerprintState
 from beatneat.domain.review_dates import (
@@ -2737,7 +2738,7 @@ class DeepResearchService:
             ):
                 inventory = InventoryRepository(session).get_by_path(path)
             if inventory is None:
-                raise ValueError(f"Unknown inventory path: {path}")
+                raise ValueError(not_in_library(path))
             if inventory.current_fingerprint_id is None:
                 raise CurrentFingerprintRequired(
                     "Deep Research requires a current fingerprint for duration proof."

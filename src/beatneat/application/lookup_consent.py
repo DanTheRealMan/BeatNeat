@@ -22,6 +22,7 @@ from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
 from beatneat.db.models import AppSettingModel
 from beatneat.db.settings_repository import USER_SETTINGS_KEY, UserSettingsRepository
+from beatneat.db.unread_settings import readable_settings
 from beatneat.providers.http import ObservedCancellation, ProviderHttpError
 from beatneat.providers.outgoing import Consent, NotSentError
 
@@ -78,6 +79,9 @@ def saved_settings(
                 select(AppSettingModel.value).where(AppSettingModel.key == USER_SETTINGS_KEY)
             )
             if text != saved.text:
+                unread = readable_settings(text).problem
+                if unread is not None and unread.document:
+                    raise ValueError(UNREADABLE)  # nobody can tell what may be sent
                 # Parsed from this very text: a save may come between two readings.
                 saved.settings = (
                     None if text is None else UserSettingsRepository(session).parse(text)

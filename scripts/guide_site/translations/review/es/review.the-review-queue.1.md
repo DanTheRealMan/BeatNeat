@@ -12,7 +12,7 @@ Cuando apruebas una propuesta en **Pendientes**, pasa a **Aprobadas** a la esper
 
 Aunque las etiquetas ya coincidan, puedes confirmar la canción. Pulsa de nuevo **Pendientes** para ver todas las propuestas, selecciona la canción marcada **Ya coincide** y elige **Aprobar tal cual**. Se registra tu decisión sin cambiar el archivo.
 
-Omitir mueve una propuesta de **Pendientes** a **Omitidas** durante esta sesión. Deshacer devuelve una propuesta escrita a **Pendientes** con la hora local en que se deshizo. La aprobación anterior ya se usó. Elige **Más** y vuelve a investigar la pista para obtener otra propuesta.
+En la biblioteca, **Por revisar** cuenta las canciones de **Pendientes** y abre esa lista sin la búsqueda ni los filtros anteriores. Omitir mueve una propuesta de **Pendientes** a **Omitidas** durante esta sesión y la descuenta de ambos totales. Deshacer devuelve una propuesta escrita a **Pendientes** con la hora local en que se deshizo. La aprobación anterior ya se usó. Elige **Más** y vuelve a investigar la pista para obtener otra propuesta.
 
 En Revisión encontrarás, de izquierda a derecha, los filtros, la lista de propuestas y
 la propuesta seleccionada con las opciones para decidir. Los cambios aprobados esperan

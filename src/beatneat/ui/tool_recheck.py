@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from beatneat.messages import Catalog, using_catalog
 from beatneat.ui import messages_tools_tags as words
 from beatneat.ui import review_messages as labels
+from beatneat.ui.system_error_words import plain_words
 from beatneat.ui.tool_list_facts import ListFacts
 from beatneat.ui.tool_model import ApplyOutcome, PreviewOutcome, ToolFilter, ToolRow
 from beatneat.ui.write_confirmation import ChangeRow
@@ -182,7 +183,7 @@ def why_unticked(row: ToolRow, outcome: ApplyOutcome, *, read: bool, done: bool,
     """Why a row that a write took came back without its tick (``read``: it was read again)."""
 
     if reason := outcome.left_out.get(row.key):
-        return str(reason)
+        return plain_words(str(reason))
     if not read:
         return labels.TOOL_PAGE_MAY_BE_DONE()
     if done:

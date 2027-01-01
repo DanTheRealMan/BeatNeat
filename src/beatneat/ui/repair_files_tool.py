@@ -105,14 +105,16 @@ _NAMES: Final[dict[str, Message]] = {
     "duration_header": words.REPAIR_FILES_HEADER,
     "flac_rebuild": words.REPAIR_FILES_FLAC,
     "mp4_container": words.REPAIR_FILES_MP4,
+    "hidden_songs": words.REPAIR_FILES_HIDDEN,
 }
 _CHECKS: Final[dict[str, tuple[Message, Message]]] = {
     "final_frames": (words.REPAIR_FILES_FRAMES, words.REPAIR_FILES_FRAMES_TIP),
     "duration_header": (words.REPAIR_FILES_HEADERS, words.REPAIR_FILES_HEADERS_TIP),
     "flac_rebuild": (words.REPAIR_FILES_FLACS, words.REPAIR_FILES_FLACS_TIP),
     "mp4_container": (words.REPAIR_FILES_MP4S, words.REPAIR_FILES_MP4S_TIP),
+    "hidden_songs": (words.REPAIR_FILES_HIDDEN, words.REPAIR_FILES_HIDDEN_TIP),
 }
-KINDS: Final = tuple(_CHECKS)
+KINDS: Final = tuple(kind for kind in _CHECKS if kind != "hidden_songs")
 # One confirmation holds this many files (``automation/repair_files.py``).
 _CARDS: Final[tuple[tuple[str, Message, Message], ...]] = (
     (SELECTED, words.REPAIR_FILES_SELECTED, words.REPAIR_FILES_SELECTED_NOTE),
@@ -125,6 +127,8 @@ _CHIPS: Final[tuple[tuple[str, Message], ...]] = (
     ("final_frames", words.REPAIR_FILES_FRAME),
     ("flac_rebuild", words.REPAIR_FILES_FLAC),
     ("mp4_container", words.REPAIR_FILES_MP4),
+    ("hidden_songs", words.REPAIR_FILES_HIDDEN),
+    ("hidden_by_name", words.REPAIR_FILES_HIDDEN_GROUP),
     (_CHOICE, words.REPAIR_FILES_CHOICE),
     (_CANNOT, words.REPAIR_FILES_CANNOT),
     (_UNREAD, words.REPAIR_FILES_UNREAD),
@@ -149,6 +153,9 @@ _REASONS: Final[dict[str, Message]] = {
     "not_a_regular_file": words.REPAIR_FILES_REASON_FRAME,
     "preview_copy_failed": words.REPAIR_FILES_REASON_COPY,
     "not_in_library": words.REPAIR_FILES_REASON_GONE,
+    "hidden_by_name": words.REPAIR_FILES_HIDDEN_PLACE,
+    "system_file": words.REPAIR_FILES_HIDDEN_SYSTEM,
+    "online_only": words.REPAIR_FILES_HIDDEN_ONLINE,
 }
 # Damage that only another copy of the song can make good.
 _NEEDS_COPY: Final = frozenset(
@@ -175,6 +182,8 @@ class Look:
     def in_chip(self, value: str) -> bool:
         if value == _REPAIR:
             return bool(self.kinds)
+        if value == "hidden_by_name":
+            return self.item.get("reason") == value
         return value == self.status or value in self.kinds
 
     @property
@@ -219,6 +228,7 @@ class _Plan:
 class _Receipt:
     operation_id: str
     path: str
+    hidden: bool = False
 
 
 class _Stop:
@@ -250,7 +260,7 @@ def seen(item: Item) -> Look:
         if any(str(step.get("reason")) in _NOT_LOOKED_AT for step in steps):
             return Look(item, _UNREAD, kinds)
         return Look(item, _CANNOT if status == "refused" else _FINE, kinds)
-    choice = status == "needs_choice" or "final_frames" in kinds
+    choice = status == "needs_choice" or bool(kinds & {"final_frames", "hidden_songs"})
     return Look(item, _CHOICE if choice else _REPAIR, kinds)
 
 
@@ -306,10 +316,26 @@ def _header_changes(step: Item) -> list[tuple[str, Change]]:
     return found
 
 
+def _history(step: Item) -> str:
+    day = step.get("changed_on")
+    return (
+        words.REPAIR_FILES_HIDDEN_KNOWN(day=str(day))
+        if day
+        else words.REPAIR_FILES_HIDDEN_UNKNOWN()
+    )
+
+
 def _changes(step: Item) -> list[tuple[str, Change]]:
     kind = str(step["kind"])
     if kind == "duration_header":
         return _header_changes(step)
+    if kind == "hidden_songs":
+        return [
+            (
+                _NAMES[kind](),
+                Change(words.REPAIR_FILES_HIDDEN_NOW(), words.REPAIR_FILES_HIDDEN_AFTER()),
+            )
+        ]
     if kind == "final_frames":
         now, after = SOUND_MISSING, words.REPAIR_FILES_FRAME_AFTER
     elif kind == "mp4_container":
@@ -328,6 +354,8 @@ def _why_step(step: Item) -> list[str]:
     texts: list[str] = []
     if kind == "final_frames":
         texts.append(words.REPAIR_FILES_WHY_FRAME())
+    elif kind == "hidden_songs":
+        texts.extend((_history(step), words.REPAIR_FILES_HIDDEN_CHANGE()))
     elif kind == "mp4_container":
         texts.append(words.REPAIR_FILES_WHY_MP4())
     elif kind == "duration_header":
@@ -464,6 +492,7 @@ class RepairFilesTool:
         # How many of them it looked at so far, and how many files of the scope no chosen repair
         # fits: those were left out before the start.
         self._looked_at = self._others_left = self._away = 0
+        self._windows_only = False
         self._stopped = False  # the last check did not reach its end
         self._hopeless = False  # it found a file that can't be repaired
         # The receipts of the last Apply that Undo still takes, and the name the page has for it.
@@ -503,7 +532,9 @@ class RepairFilesTool:
     # Scope -------------------------------------------------------------------------------------
 
     def _kinds(self, query: Item) -> tuple[str, ...]:
-        kinds = tuple(kind for kind in KINDS if query.get(kind))
+        kinds = tuple(kind for kind in _CHECKS if query.get(kind))
+        if "hidden_songs" in kinds and query.get("scope") == FLAGGED and os.name == "nt":
+            raise ValueError(words.REPAIR_FILES_HIDDEN_FOLDER())
         if not kinds:
             raise ValueError(words.REPAIR_FILES_NO_KIND())
         return kinds
@@ -538,6 +569,8 @@ class RepairFilesTool:
             kinds = self._kinds(query)
         except ValueError as error:
             return str(error)
+        if kinds == ("hidden_songs",) and os.name != "nt":
+            return words.REPAIR_FILES_HIDDEN_WINDOWS()
         if query.get("scope") == SELECTED:
             if reason := self._incomplete_selection():
                 return reason
@@ -606,6 +639,11 @@ class RepairFilesTool:
     ) -> AuditOutcome:
         query = mapping(query)
         kinds = self._kinds(query)
+        from beatneat.application import hidden_songs
+
+        self._windows_only = kinds == ("hidden_songs",) and not hidden_songs.WINDOWS
+        if self._windows_only:
+            return AuditOutcome((), words.REPAIR_FILES_HIDDEN_WINDOWS.text, "", 0)
         if not offset:
             # Continue walks this same list, whatever the Library does meanwhile.
             self._list = self._files(service, query, kinds)
@@ -647,7 +685,13 @@ class RepairFilesTool:
         outcome = AuditOutcome(
             rows=tuple(rows),
             # The saved record of the check. It stays in English.
-            headline=f"{plural(found, 'file')} to repair" if found else "Nothing to repair",
+            headline=f"{plural(found, 'file')} to repair"
+            if found
+            else (
+                words.REPAIR_FILES_HIDDEN_INCOMPLETE.text
+                if stopped or reasons or self._hopeless
+                else "Nothing to repair"
+            ),
             read_note=words.REPAIR_FILES_READ(n=self._looked_at),
             found=found,
             cancelled=stopped,
@@ -712,6 +756,8 @@ class RepairFilesTool:
         return sum(_in_chip(row, _REPAIR) for row in rows)
 
     def found_text(self, found: int) -> str:
+        if self._windows_only:
+            return words.REPAIR_FILES_HIDDEN_WINDOWS()
         if found:
             return words.REPAIR_FILES_FOUND(n=found)
         if not self._looked_at:
@@ -743,6 +789,9 @@ class RepairFilesTool:
         item, planned = look.item, _planned(look.item)
         texts = [text for step in planned for text in _why_step(step)]
         refused = _refused(item)
+        # A hidden song that stays as it is was not read, so nothing is known of its past.
+        read = [step for step in refused if step["kind"] == "hidden_songs" and step.get("plan")]
+        texts.extend(map(_history, read))
         texts += [
             words.REPAIR_FILES_WHY_CANNOT(repair=_NAMES[kind](), reason=_reason(step))
             if (kind := str(step["kind"])) in _NAMES
@@ -752,7 +801,7 @@ class RepairFilesTool:
         note = ""
         if any(step.get("reason") in _NEEDS_COPY for step in refused):
             note = words.REPAIR_FILES_NOTE_COPY()
-        elif planned:
+        elif planned and "hidden_songs" not in look.kinds:
             note = words.REPAIR_FILES_NOTE_UNDO()
         if not texts:
             skipped = item.get("status") == "skipped"
@@ -904,10 +953,15 @@ class RepairFilesTool:
             notes.append(SOUND_MISSING())
         if capacity.get("low_disk_warning"):
             notes.append(words.TOOL_ADAPTER_LOW_CAPACITY(detail=detail))
+        hidden = [step["kind"] == "hidden_songs" for item in items for step in _planned(item)]
+        if any(hidden) and not all(hidden):
+            notes.append(words.REPAIR_FILES_HIDDEN_CHANGE())
         title = words.REPAIR_FILES_TITLE(n=len(items))
         spec = WriteConfirmationSpec(
             title=title,
-            summary=words.REPAIR_FILES_CONFIRM(),
+            summary=words.REPAIR_FILES_HIDDEN_CHANGE()
+            if all(hidden)
+            else words.REPAIR_FILES_CONFIRM(),
             rows=tuple(
                 ChangeRow(
                     self._labels.get(str(item["path"]), _name(item["path"])),
@@ -920,7 +974,9 @@ class RepairFilesTool:
                 for step in _planned(item)
                 for name, change in _changes(step)
             ),
-            steps=(
+            steps=(words.AUDIO_REPAIR_COMPARE(),)
+            if all(hidden)
+            else (
                 words.AUDIO_REPAIR_COMPARE(),
                 words.AUDIO_REPAIR_VERIFY(),
                 words.AUDIO_REPAIR_RECOVERY(),
@@ -1108,16 +1164,25 @@ class RepairFilesTool:
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         del outcome
         paths = self.undo_paths()
+        marks = {Path(r.path) for r in self._receipts if r.hidden}
         title = words.REPAIR_FILES_UNDO_TITLE(n=len(paths))
+        from beatneat.ui import messages_activity as activity
+
         return WriteConfirmationSpec(
             title=title,
-            summary=words.REPAIR_FILES_UNDO_TEXT(),
+            summary=activity.HIDDEN_UNDO()
+            if marks and len(marks) == len(paths)
+            else words.REPAIR_FILES_UNDO_TEXT(),
             rows=tuple(
                 ChangeRow(
                     self._labels.get(str(path), path.name),
-                    words.AUDIO_REPAIR_AUDIO(),
-                    words.REPAIR_FILES_UNDO_NOW(),
-                    words.REPAIR_FILES_UNDO_AFTER(),
+                    words.REPAIR_FILES_HIDDEN() if path in marks else words.AUDIO_REPAIR_AUDIO(),
+                    words.REPAIR_FILES_HIDDEN_AFTER()
+                    if path in marks
+                    else words.REPAIR_FILES_UNDO_NOW(),
+                    words.REPAIR_FILES_HIDDEN_NOW()
+                    if path in marks
+                    else words.REPAIR_FILES_UNDO_AFTER(),
                     str(path),
                 )
                 for path in paths
@@ -1333,12 +1398,16 @@ def _row(look: Look, labels: Mapping[str, str]) -> ToolRow:
         repairs = ", ".join(_NAMES[str(step["kind"])]() for step in _planned(item))
         change = changes[0]
         shown = change.text()
+        if "hidden_songs" in look.kinds:
+            shown += " · " + _history(_planned(item)[0])
     elif look.status == _UNREAD:
         repairs = words.REPAIR_FILES_UNREAD()
         left_out = shown = _why_unread(item)
     elif look.status == _CANNOT:
         repairs = words.REPAIR_FILES_CANNOT()
         left_out = shown = _sentence(_reason(_refused(item)[0]))
+        if item.get("reason") == "hidden_by_name":
+            repairs = words.REPAIR_FILES_HIDDEN_GROUP()
     else:
         repairs, shown = "", words.REPAIR_FILES_FINE()
     return ToolRow(
@@ -1372,13 +1441,15 @@ def _left_out_lines(changed: Iterable[Path], gone: Iterable[Path]) -> tuple[str,
 
 def _receipts(files: Sequence[Item], undo: Item) -> tuple[_Receipt, ...]:
     paths = {
-        str(step["operation_id"]): str(item["path"])
+        str(step["operation_id"]): _Receipt(
+            str(step["operation_id"]), str(item["path"]), step.get("kind") == "hidden_songs"
+        )
         for item in files
         for step in entries(item.get("repairs"))
         if step.get("operation_id")
     }
     return tuple(
-        _Receipt(str(operation), paths[str(operation)])
+        paths[str(operation)]
         for operation in undo.get("operation_ids") or ()
         if str(operation) in paths
     )

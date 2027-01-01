@@ -312,6 +312,10 @@ class JRiverError(MediaServerRequestError):
     """A refusal or invalid answer from Media Network, in plain words."""
 
 
+class JRiverListedTwice(JRiverError):
+    """JRiver lists one file under two entries, so neither can stand for it (0.9.12)."""
+
+
 class JRiverTokenRefused(JRiverError):
     """JRiver refused the token of a change; the client logged in again. The caller reads the
     entry again and decides (a change is never resent blindly)."""
@@ -1148,7 +1152,7 @@ class JRiverClient:
             if (entry.filename.casefold() if fold else entry.filename) == wanted
         ]
         if len(matches) > 1:
-            raise JRiverError("JRiver lists one file under two entries.")
+            raise JRiverListedTwice("JRiver lists one file under two entries.")
         return matches[0] if matches else None
 
     def entry(self, key: int, extra: Sequence[str] = ()) -> JRiverEntry | None:

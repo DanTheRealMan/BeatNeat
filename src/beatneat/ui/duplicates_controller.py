@@ -1979,9 +1979,7 @@ class DuplicatesController(QObject):
         requested_pattern = self._pattern
         filters = self._workspace.patterns
         requested_search, requested_subsets = filters.selected_filters()
-        skipped_groups = (
-            tuple(sorted(self._skipped_groups)) if "skipped" in requested_subsets else ()
-        )
+        skipped_groups = tuple(self._skipped_groups) if saved else ()
         persistent = self._hooks.persistent_compare
         page_size = self._saved_page_size if persistent else AUDIT_PAGE
         cancel = self._cancel
@@ -2272,6 +2270,9 @@ class DuplicatesController(QObject):
             self._pattern,
             pilot_count=self._hooks.pilot_groups(),
             stale=bool(document.get("stale")),
+        )
+        self._workspace.patterns.set_skipped_count(
+            len(self._skipped_groups), matching=document.get("matching_skipped")
         )
         self._workspace.patterns.set_filter_results(snapshot, matching)
         observed = document.get("plex_facts_observed_at")
@@ -3023,7 +3024,7 @@ class DuplicatesController(QObject):
             action = "previous"
         if action == "back":
             self._leave_step()
-            if "skipped" in self._workspace.patterns.selected_filters()[1]:
+            if self._workspace.patterns.has_filters() or self._pattern is not None:
                 self._read_saved_filters()
             return
         if action in {"previous", "next"}:

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
@@ -227,7 +228,7 @@ def _written_since(session: Session, model: _Journal, after: int) -> Iterator[di
         yield json.loads(document)
 
 
-def moved_paths_since(factory: SessionFactory, observed: ScanSnapshot) -> Iterator[str]:
+def moved_paths_since(factory: SessionFactory, observed: ScanSnapshot) -> Generator[str]:
     """Read the indexed journal tails once, independent of selection size."""
     with factory() as session:
         for paths in _moves(session, observed, incoming=False):
@@ -238,7 +239,8 @@ def moved_since(
     factory: SessionFactory, observed: ScanSnapshot, same: Callable[[str], bool]
 ) -> bool:
     """Whether one of these files moved after the positions Navidrome last read."""
-    return any(same(path) for path in moved_paths_since(factory, observed))
+    with closing(moved_paths_since(factory, observed)) as paths:
+        return any(same(path) for path in paths)
 
 
 def tagged_since(

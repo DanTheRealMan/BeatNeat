@@ -20,6 +20,7 @@ class FakeCopies:
     REASONS: ClassVar = {
         "no_file": "BeatNeat knows no file for this song.",
         "outside": "Its file is outside the folders the other program knows.",
+        "not_listed": "JRiver doesn't list this file. Import it in JRiver first.",
     }
 
     def __init__(self, server: FakePlaylistServer) -> None:
@@ -38,19 +39,43 @@ class FakeCopies:
                 },
             },
             {"program": "navidrome", "device": None, "folder": "D:\\Music", "blocked": None},
+            {"program": "jriver", "device": None, "folder": None, "blocked": None},
         ]
         self.no_file: set[str] = set()
         self.outside: set[str] = set()
+        self.not_listed: set[str] = set()
+        # The playlists of JRiver with what they hold.
+        self.jriver: dict[str, list[str]] = {}
         self.there: set[str] = set()
         self.files: dict[str, list[str]] = {}
         # What the next write answers instead: a status with its message.
         self.ends: tuple[str, str] | None = None
         self._looked: dict[str, dict[str, Any]] = {}
+        # The copies that BeatNeat made before, and how the last night went.
+        self.nights: list[dict[str, Any]] = []
+        self.last_run: dict[str, Any] | None = None
+        self.unreadable = False  # choices of the person that could not be read
 
     def invoke(self, step: str, values: dict[str, Any]) -> dict[str, Any]:
         if step == "targets":
             return {"formats": ["m3u8", "m3u", "pls", "xspf", "csv"], "targets": self.targets}
         return self._preview(values) if step == "preview" else self._execute(values)
+
+    def nightly(self, step: str, values: dict[str, Any]) -> dict[str, Any]:
+        """The answers of ``library.playlists.copies.list`` and ``.set``."""
+
+        if step == "list":
+            on = any(row["every_night"] for row in self.nights)
+            return {
+                "copies": [dict(row) for row in self.nights],
+                "unreadable": self.unreadable,
+                "schedule": {"start": "02:00", "end": "06:30"},
+                "next_at": "2026-12-25T02:00:00+00:00" if on else None,
+                "last_run": self.last_run,
+            }
+        (row,) = [row for row in self.nights if row["copy_id"] == values["copy_id"]]
+        row["every_night"], self.unreadable = values["every_night"], False
+        return dict(row)
 
     def _preview(self, values: dict[str, Any]) -> dict[str, Any]:
         read = self.server.invoke(
@@ -62,6 +87,7 @@ class FakeCopies:
             "program": values["program"],
             "format": values.get("format", "m3u8"),
             "path": None,
+            "copy_name": None,
             "written": 0,
             "left_out": [],
             "replaces": None,
@@ -82,16 +108,20 @@ class FakeCopies:
                 continue
             said = {key: entry[key] for key in ("entry", "title", "artist")}
             left.append({**said, "place": place, "reason": reason, "message": self.REASONS[reason]})
-        folder = values.get("folder") or "K:\\Lists"
-        path = values.get("path") or f"{folder}\\{values['name']}.m3u8"
+        found = {**row, "written": len(written), "left_out": left}
+        if values["program"] == "jriver":
+            name = values["name"]
+            if name not in self.jriver:
+                missing = blocked("copy_missing", name=name).document()
+                return {**row, "status": "blocked", "blocked": missing}
+            there = self.jriver[name]
+            found |= {"copy_name": name, "replaces": {"songs": len(there)} if there else None}
+        else:
+            folder = values.get("folder") or "K:\\Lists"
+            path = values.get("path") or f"{folder}\\{values['name']}.m3u8"
+            replaces = {"size_bytes": 9, "changed_at": ""} if path in self.there else None
+            found |= {"path": path, "replaces": replaces}
         key = f"{len(self._looked):032x}-look"
-        found = {
-            **row,
-            "path": path,
-            "written": len(written),
-            "left_out": left,
-            "replaces": {"size_bytes": 9, "changed_at": ""} if path in self.there else None,
-        }
         self._looked[key] = {**found, "songs": written}
         return {**found, "status": "ready", "blocked": None, "confirmation_id": key}
 
@@ -103,7 +133,10 @@ class FakeCopies:
         if self.ends is not None:
             status, message = self.ends
             return {**looked, "status": status, "message": message, "help": ""}
-        self.files[looked["path"]] = songs
+        if looked["program"] == "jriver":
+            self.jriver[looked["copy_name"]] = songs
+        else:
+            self.files[looked["path"]] = songs
         return {**looked, "status": "applied", "message": "Written.", "help": ""}
 
 
@@ -142,6 +175,10 @@ class PageService:
             if f"export.{step}" in self.errors:
                 raise self.errors[f"export.{step}"]
             return self.copies.invoke(step, arguments)
+        if ".copies." in operation:
+            if f"copies.{step}" in self.errors:
+                raise self.errors[f"copies.{step}"]
+            return (self.copies or FakeCopies(self.server)).nightly(step, arguments)
         if step in self.errors:
             raise self.errors[step]
         if operation == "library.playlists.check.status":

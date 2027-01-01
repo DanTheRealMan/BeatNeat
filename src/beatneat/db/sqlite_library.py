@@ -51,6 +51,7 @@ import contextlib
 import importlib
 import importlib.metadata
 import json
+import logging
 import os
 import re
 import sqlite3 as _python_sqlite3
@@ -60,10 +61,12 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Final, Literal, cast
 from urllib.parse import unquote, urlsplit
+from weakref import ref
 
 from beatneat.environment_names import environment_value
 
@@ -780,6 +783,103 @@ def file_of_database(database: object) -> Path | None:
     return Path(database)
 
 
+_LOGGER = logging.getLogger(__name__)
+_LEFT = "Another thread still reads from this connection. It is not used again."
+
+
+@cache
+def connection_factory(module: Any) -> type[Any]:
+    """Use the selected driver's native connection and track its live cursors.
+
+    A rollback alone need not finish a SELECT. In WAL mode even a partially read
+    query plan can keep a snapshot that the next borrower cannot upgrade to a write.
+    Keep no cursor alive for cleanup, and leave iteration and fetching to SQLite.
+
+    Closing a cursor or rolling back while another thread takes a row can end or freeze the
+    whole process. So the thread that makes a cursor owns that read. A connection that another
+    thread gives back meanwhile is left to its reader: nobody else uses it, and SQLite closes it,
+    without its uncommitted changes, when the reader drops it.
+
+    Never give an open result to another thread: hand over a finished list. The maker still
+    counts as its reader here, so closing the session during that read can end the process.
+    Noting who takes each row would cost a call for every row of every loop.
+    """
+
+    class Connection(module.Connection):  # type: ignore[misc]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            owners: dict[ref[Any], int] = {}
+            self._owners = owners
+            self._forget = lambda gone: owners.pop(gone, None)
+            self._left = False
+
+        def _left_to_a_reader(self) -> bool:
+            if self._owners and not self._left:
+                # Only the numbers: a kept frame of this call would hold itself and all it uses.
+                here, running = threading.get_ident(), set(sys._current_frames())
+                self._left = any(
+                    owner != here and owner in running and known() is not None
+                    for known, owner in self._owners.copy().items()
+                )
+                if self._left:
+                    _LOGGER.warning(_LEFT, stack_info=True)
+            return self._left
+
+        def _track(self, cursor: Any) -> Any:
+            self._owners[ref(cursor, self._forget)] = threading.get_ident()
+            return cursor
+
+        def cursor(self, *args: Any, **kwargs: Any) -> Any:
+            if self._left:
+                raise module.ProgrammingError(_LEFT)
+            return self._track(super().cursor(*args, **kwargs))
+
+        # The native shortcuts can allocate a cursor without calling self.cursor().
+        def execute(self, *args: Any, **kwargs: Any) -> Any:
+            return self._track(super().execute(*args, **kwargs))
+
+        def executemany(self, *args: Any, **kwargs: Any) -> Any:
+            return self._track(super().executemany(*args, **kwargs))
+
+        def executescript(self, *args: Any, **kwargs: Any) -> Any:
+            return self._track(super().executescript(*args, **kwargs))
+
+        def commit(self) -> None:
+            if self._left:
+                raise module.ProgrammingError(_LEFT)
+            super().commit()
+
+        def rollback(self) -> None:
+            if not self._left_to_a_reader():
+                super().rollback()
+
+        def finish_reads(self) -> bool:
+            """Close the cursors, or leave them all when another thread still reads here."""
+            if self._left_to_a_reader():
+                return False
+            for known in self._owners.copy():
+                if (cursor := known()) is not None:
+                    cursor.close()
+                self._owners.pop(known, None)
+            return True
+
+        def close(self) -> None:
+            finished = True
+            try:
+                finished = self.finish_reads()
+            finally:
+                if finished:
+                    super().close()
+
+    return Connection
+
+
+def reset_reads(connection: Any, record: Any, _state: object) -> None:
+    """SQLAlchemy pool reset hook. A failure here invalidates the connection."""
+    if not connection.finish_reads() and record is not None:
+        record.invalidate()
+
+
 def connect(
     database: str | os.PathLike[str],
     *,
@@ -797,7 +897,9 @@ def connect(
             activate(library_folder if library_folder is not None else folder_of_database(database))
     from beatneat.db.review_spelling_index import register_spelling_index_functions
 
-    connection = cast(_python_sqlite3.Connection, dbapi().connect(database, **kwargs))
+    module = dbapi()
+    kwargs.setdefault("factory", connection_factory(module))
+    connection = cast(_python_sqlite3.Connection, module.connect(database, **kwargs))
     register_spelling_index_functions(connection)
     return connection
 

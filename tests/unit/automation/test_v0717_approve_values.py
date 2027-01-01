@@ -173,7 +173,7 @@ def test_approve_values_validates_note_values_formats_and_locks(tmp_path: Path) 
             service.approve_values(
                 path, album="Album", track_number=4, track_total=2, evidence_note=NOTE
             )
-        with pytest.raises(ValueError, match="Unknown inventory path"):
+        with pytest.raises(ValueError, match="is not in the Library"):
             service.approve_values(path.with_name("missing.mp3"), album="A", evidence_note=NOTE)
         with pytest.raises(ValueError, match="must be text"):
             service.approve_values(path, album=7, evidence_note=NOTE)  # type: ignore[arg-type]

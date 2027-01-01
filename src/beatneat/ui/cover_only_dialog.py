@@ -53,6 +53,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit, credit_links, preview_source
 from beatneat.ui.messages_review import RUN_HISTORY_UNDO
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_confirmation import ChangeRow, ConfirmationCredit, WriteConfirmationSpec
 
@@ -804,7 +805,7 @@ class CoverSourcePicker(QWidget):
                     words.COVERS_PICKER_INFO(
                         size=_size(image.image.width, image.image.height),
                         kind=image.image.content_type,
-                        n=len(image.image.data),
+                        storage=storage_size(len(image.image.data)),
                     )
                 )
                 self.file_info.setProperty("tone", None)

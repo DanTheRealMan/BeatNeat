@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import textwrap
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,74 @@ def test_a_first_opening_finds_its_modules_loaded_a_few_at_a_time() -> None:
     assert pages <= start.union(*steps)
     assert all(steps), "a module of the list is loaded already: it needs no step of its own"
     assert max(map(len, steps)) <= 4
+
+
+def test_the_workshop_and_playlists_load_on_a_worker_after_show(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = _window(qtbot, tmp_path)
+    seen = {}
+    pages = {"beatneat.ui.sound_steps", "beatneat.ui.sound_workshop", "beatneat.ui.playlists_page"}
+    original = lazy_pages.importlib.import_module
+
+    def load(name, *args, **kwargs):
+        module = original(name, *args, **kwargs)
+        if name in pages:
+            seen[name] = threading.current_thread()
+        return module
+
+    monkeypatch.setattr(lazy_pages.importlib, "import_module", load)
+    window.lazy_pages.load_ahead()
+    window.lazy_pages._load_next()
+    assert not seen
+    window.show()
+    qtbot.waitUntil(lambda: seen.keys() == pages, timeout=10000)
+    assert all(thread is not threading.main_thread() for thread in seen.values())
+    qtbot.waitUntil(lambda: window.lazy_pages._sound_ready, timeout=10000)
+    assert not window.tools_workspace._sound_steps_page.isVisible()
+    window.tools_wiring.open_tool("sound_workshop")
+    assert window.tools_workspace._sound_steps_page.isVisible()
+    assert window.tools_wiring._playlists_page is None
+
+
+def test_closing_the_window_waits_for_the_tool_imports(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def importing() -> None:
+        entered.set()
+        if release.wait(10):
+            finished.set()
+
+    monkeypatch.setattr(lazy_pages, "_load_tool_modules", importing)
+    window = _window(qtbot, tmp_path)
+    window.show()
+    pages = window.lazy_pages
+    pages.load_ahead()
+    pages._load_next()
+    assert entered.wait(5)
+    thread = pages._tool_imports
+    assert thread is not None
+    join = thread.join
+
+    def release_at_join(*args, **kwargs):
+        release.set()
+        return join(*args, **kwargs)
+
+    monkeypatch.setattr(thread, "join", release_at_join)
+    try:
+        assert window.close()
+        assert finished.is_set() and not thread.is_alive()
+        assert not thread.daemon
+        # Delayed startup callbacks may arrive while the closed window awaits deletion.
+        pages.load_ahead()
+        pages.prebuild_after_start_up()
+        assert not pages._load_timer.isActive()
+        assert pages._prebuild_timer is None or not pages._prebuild_timer.isActive()
+    finally:
+        release.set()
+        join(5)
 
 
 def test_the_modules_are_loaded_one_a_turn_once_the_window_shows(

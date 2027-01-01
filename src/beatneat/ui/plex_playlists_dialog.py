@@ -670,7 +670,10 @@ class PlexPlaylistsDialog(ToolShell):
         ):
             return
         title = self.leave.text() if choice == "leave" else self.bring_back.text()
-        if choice == "leave":
+        waiting = preview.get("waiting")
+        if waiting:
+            summary = words.PLAYLIST_LEAVE_WAITING(n=waiting)
+        elif choice == "leave":
             summary = words.PLAYLIST_LEAVE_WARNING()
         elif choice == "undo":
             summary = words.PLAYLIST_UNDO_WARNING(before=str(len(preview["before"])))
@@ -682,9 +685,13 @@ class PlexPlaylistsDialog(ToolShell):
             title=title,
             summary=summary,
             scope=preview["name"],
-            rows=(),
+            rows=tuple(
+                ChangeRow(entry, preview["name"], None, title)
+                for entry in preview.get("entries", ())
+            ),
             steps=(),
             kind="change",
+            no_undo=choice == "leave",
             can_undo=choice == "restore",
         )
         if (
@@ -885,7 +892,9 @@ class PlexPlaylistsDialog(ToolShell):
             self.recovery_row.clear()
             for row in result.get("recoveries", ()):
                 label = (
-                    words.PLAYLIST_UNDO_RESTORE(name=row["name"])
+                    words.PLAYLIST_STILL_WAITING(name=row["name"], n=row["waiting"])
+                    if row.get("waiting")
+                    else words.PLAYLIST_UNDO_RESTORE(name=row["name"])
                     if "undo" in row["choices"]
                     else words.PLAYLIST_CARRY_INTERRUPTED(
                         name=row["name"], position=str(row["position"])
@@ -2521,12 +2530,11 @@ class PlexPlaylistsDialog(ToolShell):
         parts: list[str] = []
         if (
             self.source.value() == RULES
-            and report.get("match_count") == 0
-            and not report.get("unindexed")
+            and (others := int(report.get("half_double_tempo_matches") or 0))
             and "bpm" in self.rules.shown
             and not self.rules.bpm_variants.isChecked()
         ):
-            parts.append(words.PLAYLIST_BPM_HINT())
+            parts.append(words.PLAYLIST_BPM_HINT(n=others, choice=words.PLAYLIST_BPM_VARIANTS()))
         good = len(report.get("after", ()))
         if skipped := report.get("skipped"):
             head = [words.PLAYLIST_SKIPPED(good=f"{good:,}", other=f"{len(skipped):,}")]

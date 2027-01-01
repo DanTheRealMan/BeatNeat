@@ -1399,7 +1399,7 @@ def test_the_carry_decision_records_only_a_valid_duplicate_carry(tmp_path: Path)
         )
         batch = str(uuid.uuid4())
         with service.session_factory.begin() as session:
-            with pytest.raises(ValueError, match="Unknown inventory"):
+            with pytest.raises(ValueError, match="is not in the Library"):
                 record_duplicate_carry_decision(
                     session, path=tmp_path / "missing.mp3", values=values, batch_id=batch
                 )

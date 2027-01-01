@@ -1,4 +1,4 @@
-"""0.9.11 proof: the new calls with a Library of 300,000 songs.
+"""0.9.11 proof: the new pages and calls with a Library of 300,000 songs.
 
 Nothing may hold the window's thread for more than 0.25 s, and no call may need memory without
 bounds. A heartbeat measures how long the window could not answer, also while another thread holds
@@ -23,12 +23,14 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QEventLoop, QTimer
-from sqlalchemy import text
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLineEdit
+from sqlalchemy import event, text
 from tests.performance import analytics_scale_library as scale
 
 from beatneat.application.playlist_index import playlist_index_for
 from beatneat.automation.service import AutomationService
-from beatneat.config import AppPaths
+from beatneat.config import AppPaths, UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import ScanRoot
@@ -36,6 +38,8 @@ from beatneat.domain.sound_chain import from_document, to_document
 from beatneat.ui import local_lookups, local_suggestions
 from beatneat.ui.app import GUI_SWITCH_INTERVAL_SECONDS
 from beatneat.ui.gui_thread_priority import collections_in_the_event_loop
+from beatneat.ui.main_window import MainWindow
+from beatneat.ui.navigation_map import Workspace
 
 pytestmark = pytest.mark.performance
 SONGS = 300_000
@@ -401,3 +405,101 @@ def test_the_suggestions_of_a_large_library_leave_the_window_its_turns(
         _measured(field, read)
     finally:
         engine.dispose()
+
+
+# ---- the window --------------------------------------------------------------------------------
+@pytest.fixture
+def window(base: Path, qtbot: Any) -> Iterator[MainWindow]:
+    engine = create_database(AppPaths.from_base(base).database_path)
+    made = MainWindow(
+        create_session_factory(engine), user_settings=UserSettings(), defer_startup_work=True
+    )
+    made.resize(1280, 860)
+    made.show()
+    qtbot.waitExposed(made)
+    _turns(1_000)
+    try:
+        yield made
+    finally:
+        made.close()
+        made.deleteLater()
+        _turns(200)
+        engine.dispose()
+
+
+@pytest.fixture
+def slow_reads(window: MainWindow) -> Iterator[list[tuple[float, str]]]:
+    """Reads of the database on the window's own thread, and how long they took."""
+
+    found: list[tuple[float, str]] = []
+    engine = window._session_factory.kw["bind"]
+    here = threading.get_ident()
+    began: list[float] = []
+
+    def before(*_how: Any) -> None:
+        if threading.get_ident() == here:
+            began.append(time.perf_counter())
+
+    def after(_connection: Any, _cursor: Any, statement: str, *_how: Any) -> None:
+        if threading.get_ident() == here and began:
+            found.append((time.perf_counter() - began.pop(), statement[:300]))
+
+    event.listen(engine, "before_cursor_execute", before)
+    event.listen(engine, "after_cursor_execute", after)
+    yield found
+    event.remove(engine, "before_cursor_execute", before)
+    event.remove(engine, "after_cursor_execute", after)
+
+
+def _tool(key: str) -> Callable[[MainWindow], None]:
+    def show(window: MainWindow) -> None:
+        window.navigation.setCurrentRow(Workspace.TOOLS)
+        window.tools_wiring.open_tool(key)
+
+    return show
+
+
+def _page(row: Workspace) -> Callable[[MainWindow], None]:
+    return lambda window: window.navigation.setCurrentRow(row)
+
+
+def _types(window: MainWindow) -> None:
+    window.navigation.setCurrentRow(Workspace.LIBRARY)
+    _turns(500)
+    box: QLineEdit = window.library_page.inventory_search_box
+    box.setFocus()
+    for letter in "artist 001":
+        QTest.keyClicks(box, letter)
+        _turns(30)
+
+
+PAGES = {
+    "tools": _page(Workspace.TOOLS),
+    "settings": _page(Workspace.SETTINGS),
+    "playlists": _tool("playlists"),
+    "sound workshop": _tool("sound_workshop"),
+    "library search": _types,
+}
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_a_new_page_opens_without_a_freeze(
+    window: MainWindow, slow_reads: list[tuple[float, str]], name: str
+) -> None:
+    """The first opening is the one a person waits for: it also loads the page's own parts."""
+
+    longest, hardest = [], []
+    for _round in range(ROUNDS):
+        window.navigation.setCurrentRow(Workspace.HOME)
+        _turns(500)
+        with Beats() as beats:
+            PAGES[name](window)
+            beats.beat()
+            _turns(4_000)
+        longest.append(round(beats.longest, 3))
+        hardest.append(round(beats.hardest, 3))
+    slow = sorted(slow_reads, reverse=True)[:3]
+    print(name, longest, hardest, slow)
+    assert not slow or slow[0][0] < LONGEST, slow
+    assert min(longest) < LONGEST, longest
+    assert hardest[0] < LONGEST, (hardest, longest)

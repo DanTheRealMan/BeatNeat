@@ -111,16 +111,16 @@ def for_read(session: Session, key: str) -> Document:
 def albums(
     session: Session, key: str, header: Document, start: int, stop: int
 ) -> Iterator[tuple[int, Document]]:
-    rows = session.connection().exec_driver_sql(
+    with session.connection().exec_driver_sql(
         "SELECT ordinal,document FROM rename_batch_albums WHERE preview_id=? "
         "AND ordinal>=? AND ordinal<? ORDER BY ordinal",
         (key, start, stop),
-    )
-    for expected in range(start, stop):
-        row = rows.fetchone()
-        if row is None or row[0] != expected or digest(row[1]) != header["pages"][expected][0]:
-            raise ValueError(STALE)
-        yield expected, json.loads(row[1])
+    ) as rows:
+        for expected in range(start, stop):
+            row = rows.fetchone()
+            if row is None or row[0] != expected or digest(row[1]) != header["pages"][expected][0]:
+                raise ValueError(STALE)
+            yield expected, json.loads(row[1])
 
 
 def _belongs(session: Session, run: str, owner: str) -> bool:
@@ -277,12 +277,14 @@ def move_for(factory: SessionFactory, operation_id: str) -> Document | None:
 
 def last_speed(factory: SessionFactory, roots: str) -> int | None:
     """Use only the effective throughput of a recent normal run on these roots."""
-    with factory() as session:
-        rows = session.connection().exec_driver_sql(
+    with (
+        factory() as session,
+        session.connection().exec_driver_sql(
             "SELECT result_document FROM operation_runs WHERE operation=? "
             "AND status='completed' ORDER BY finished_at DESC LIMIT 32",
             ("library.rename.batch.execute",),
-        )
+        ) as rows,
+    ):
         for (document,) in rows:
             result = json.loads(document or "{}")
             if not result or result.get("storage") != roots or result.get("keep_copies"):

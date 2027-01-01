@@ -2,7 +2,7 @@
 
 The error comes where a real drive gives it, in the write itself, after BeatNeat looked for free
 space and found enough. The original stays as it was, nothing half written lies about, and the next
-try works. The answer for tags and playlist files says that the disk is full."""
+try works. The answer says where the space ran out and how much the copy needs."""
 
 from __future__ import annotations
 
@@ -13,10 +13,12 @@ import io
 import json
 import os
 import re
+import shutil
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -41,11 +43,14 @@ from beatneat.config import AppPaths
 from beatneat.db import sqlite_library
 from beatneat.db.repositories import RootRepository
 from beatneat.domain.scope import ScanRoot
+from beatneat.filesystem import file_identity
 
 FULL = "No space left on device"
 # "Check the folder permissions and free space" leaves the person to find out which.
 SAYS_FULL = re.compile(
-    r"(disk|drive) is full|no space left|(not enough|too little) space", re.IGNORECASE
+    r"(disk|drive)( [a-z]:| for the \w+ folder)? is full|no space left"
+    r"|(not enough|too little) space",
+    re.IGNORECASE,
 )
 
 
@@ -403,10 +408,53 @@ def test_the_original_stays_and_the_next_try_works(
     assert case.done(), said
 
 
-@pytest.mark.parametrize(
-    ("name", "drive"), [place for place in PLACES if place[0] in {"tags", "playlist"}]
-)
-def test_the_answer_names_the_full_disk(disk: FullDisk, case: Case, name: str, drive: str) -> None:
+@pytest.mark.parametrize(("name", "drive"), PLACES)
+def test_the_answer_names_the_full_disk(
+    disk: FullDisk, case: Case, name: str, drive: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usage = shutil.disk_usage
+
+    def remaining(folder: Path) -> Any:
+        actual = usage(folder)
+        if disk.refused and disk.holds(folder):
+            return SimpleNamespace(total=actual.total, used=actual.total - 1234, free=1234)
+        return actual
+
+    monkeypatch.setattr(shutil, "disk_usage", remaining)
     disk.fills(case.drives[drive])
     said = case.tries()
-    assert (name, drive) in SPARED or SAYS_FULL.search(said), said
+    assert disk.refused
+    assert SAYS_FULL.search(said), said
+    assert "damaged tag" not in said
+    assert "1.23 KB free" in said
+    assert "Nothing changed." in said
+    if letter := case.drives[drive].drive:
+        assert f"Drive {letter} is full." in said
+    if (name, drive) not in {("conversion", "music"), ("sound", "music")}:
+        assert re.search(r"needs at least [1-9][0-9.,]* (bytes|[KMG]B)\.", said), said
+
+
+@pytest.mark.parametrize(("name", "drive"), [("playlist", "out"), ("playlist", "recovery")])
+def test_a_playlist_file_that_nothing_proves_stays_and_is_named(
+    disk: FullDisk, case: Case, name: str, drive: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drive like FAT, a share or a Windows folder in a container: the empty file stays."""
+
+    monkeypatch.setattr(file_identity, "supported", lambda _volume: False)
+    before = case.keeps()
+    disk.fills(case.drives[drive])
+    said = case.tries()
+    assert disk.refused and not case.done(), said
+    text = said.replace('\\"', '"').replace("\\\\", "\\")  # as the answer had it before JSON
+    found = re.search(r'An unfinished file may be left at "(.+?)"\. Check it before', text)
+    assert found, said
+    left = Path(found[1])
+    assert left.is_relative_to(case.drives[drive]) and left.read_bytes() == b""
+    disk.has_room_again()
+    case.recover()
+    assert left.exists()
+    said = case.tries()
+    assert case.done(), said
+    assert left.exists() and before.items() - case.keeps().items() <= {
+        item for item in before.items() if item[0].endswith("Car.m3u8")
+    }

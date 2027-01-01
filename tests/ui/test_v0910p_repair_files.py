@@ -176,7 +176,7 @@ def test_the_repairs_not_ticked_are_not_looked_for(
     assert outcome.counts["duration_header"] == 0
     # The other kinds of files were not looked at, and the page doesn't call them fine.
     assert (outcome.counts["fine"], outcome.counts["unread"]) == (1, 3)
-    assert [option.default for option in tool.options] == [True, False, False, False]
+    assert [option.default for option in tool.options] == [True, False, False, False, False]
     with pytest.raises(ValueError, match="at least one repair"):
         tool.audit(service, lambda *_: None, lambda: False, query={"scope": PLACE})
 

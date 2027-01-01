@@ -273,7 +273,7 @@ def test_undo_takes_trims_only(library: Library) -> None:
     service, song = library
     with pytest.raises(ValueError, match="Name repair_ids"):
         service.invoke("audio.trim.undo", {})
-    with pytest.raises(ValueError, match="No such trim"):
+    with pytest.raises(ValueError, match="has no record of this change"):
         service.invoke("audio.trim.undo", {"run_id": "0" * 32})
     plain = song.with_name("Headerless.mp3")
     plain.write_bytes(dh.vbr_frames())
@@ -282,7 +282,7 @@ def test_undo_takes_trims_only(library: Library) -> None:
     repaired = service.execute_duration_header_repair(
         [plain], confirmation_id=preview["confirmation_id"]
     )
-    with pytest.raises(ValueError, match="No such trim"):
+    with pytest.raises(ValueError, match="has no record of this change"):
         service.invoke("audio.trim.undo", {"run_id": repaired["run_id"]})
     # Activity's Undo of any lossless repair takes a trim too.
     original = song.read_bytes()

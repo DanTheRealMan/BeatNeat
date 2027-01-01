@@ -7,6 +7,7 @@ import os
 import stat
 import threading
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -63,13 +64,14 @@ from beatneat.db.audit_currency_sql import (
     outdated_audit_expression,
 )
 from beatneat.db.custom_tag_values import CustomTagSnapshot, store_custom_tag_snapshots
-from beatneat.db.folded_text import contains_text, folded_text, text_key
+from beatneat.db.folded_text import contains_text, credit_key, folded_text, text_key, written_ways
 from beatneat.db.identification_carry import SETTLED_IDENTIFICATION_STATES, is_carried
 from beatneat.db.inventory_scope import (
     MISSING_FROM_SCAN_REASON,
     UNREACHABLE_AT_SCAN_REASON,
     library_files,
     library_filter,
+    of_album,
     scope_expressions,
 )
 from beatneat.db.inventory_scope import normalize_path as normalize_path
@@ -99,6 +101,7 @@ from beatneat.domain.library import (
     LibraryTrackViewCounts,
 )
 from beatneat.domain.musicbrainz_recheck import RECHECK_PROVIDER
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.pipeline import (
     LOOKING_UP,
     RECORDING_CHECK_REASONS,
@@ -298,6 +301,7 @@ class InventoryPipelineCounts:
     ready_to_identify: int = 0
     # Identified (the State filter's "Identified").
     identified: int = 0
+    not_fingerprinted: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -484,6 +488,16 @@ def _pipeline_counts_key(
     return (inventory_filter, generations)
 
 
+def _unfinished_fingerprint() -> ColumnElement[bool]:
+    return InventoryRecordModel.fingerprint_state.in_(
+        (
+            FingerprintState.NOT_STARTED.value,
+            FingerprintState.QUEUED.value,
+            FingerprintState.RUNNING.value,
+        )
+    )
+
+
 def pipeline_outcome(session: Session) -> ColumnElement[str]:
     """How far a song is, as a column: every song has exactly one of these."""
 
@@ -515,13 +529,7 @@ def pipeline_outcome(session: Session) -> ColumnElement[str]:
         InventoryRecordModel.metadata_state.in_(
             (MetadataState.PENDING.value, MetadataState.READING.value)
         ),
-        InventoryRecordModel.fingerprint_state.in_(
-            (
-                FingerprintState.NOT_STARTED.value,
-                FingerprintState.QUEUED.value,
-                FingerprintState.RUNNING.value,
-            )
-        ),
+        _unfinished_fingerprint(),
         InventoryRecordModel.identification_state.in_(
             (
                 IdentificationState.NOT_STARTED.value,
@@ -1485,6 +1493,7 @@ class InventoryRepository:
         status: str,
         verified_previous: tuple[int, int] | None = None,
         hashes: tuple[str, str] | None = None,
+        keep_review: bool = False,
     ) -> InventoryRecord:
         """Move one known inventory identity without creating an obsolete-path ghost row.
 
@@ -1512,11 +1521,21 @@ class InventoryRepository:
         )
         _remember_path_left(self._session, model, target_normalized, reason="apply")
         if same_audio:
-            self._project_tag_write(model, size_bytes, modified_time_ns, hashes, target=target_path)
-            # Apply consumed its own approval. It did not change the recording.
-            model.candidate_count = 0
-            model.review_state = ReviewState.NOT_READY.value
-            model.unresolved_reason = None
+            current = self._project_tag_write(
+                model, size_bytes, modified_time_ns, hashes, target=target_path
+            )
+            # A later withdrawal or rejection belongs to this recording, even across
+            # a rename and its Undo. Never transfer an approval or revive stale research.
+            if not (keep_review and current) or model.review_state == ReviewState.NOT_READY.value:
+                model.candidate_count = 0
+                model.review_state = ReviewState.NOT_READY.value
+                model.unresolved_reason = None
+            elif model.review_state == ReviewState.APPROVED.value:
+                # Approved again before the Library caught up: the approval was for the values
+                # before this change. Ask again, as for a song that kept its name.
+                from beatneat.db.proposal_continuity import reopen
+
+                reopen(self._session, model)
             model.playlist_audio_ready = False
         else:
             model.path = str(target_path)
@@ -1640,6 +1659,7 @@ class InventoryRepository:
         status: str,
         verified_previous: tuple[int, int] | None = None,
         hashes: tuple[str, str] | None = None,
+        keep_review: bool = False,
     ) -> InventoryRecord:
         """Project a verified commit, absorbing only an unprocessed rescan observation.
 
@@ -1717,6 +1737,7 @@ class InventoryRepository:
             status=status,
             verified_previous=verified_previous,
             hashes=hashes,
+            keep_review=keep_review,
         )
 
     def get_by_ids(self, record_ids: Sequence[int]) -> dict[int, InventoryRecord]:
@@ -2024,7 +2045,8 @@ class InventoryRepository:
         return _inventory_record(model)
 
     def count_artist_spellings(self, *names: str) -> dict[str, int]:
-        """How many library files carry each exact artist credit (case-insensitive) (0.7.9)."""
+        """How many library files carry each exact artist credit, letter case and the ways to write
+        an accent aside (0.7.9)."""
 
         cleaned_names = list(
             dict.fromkeys(cleaned for name in names if (cleaned := (name or "").strip()))
@@ -2033,19 +2055,20 @@ class InventoryRepository:
             return {}
         # 0.7.94 (part A, F3): one query over the expression index ix_inventory_artist_lower
         # (migration 0075) instead of one full scan per name (2 x 264 ms in production).
-        lowered = list(dict.fromkeys(name.lower() for name in cleaned_names))
-        found = {
-            str(key): int(total)
-            for key, total in self._session.execute(
-                select(func.lower(InventoryRecordModel.artist), func.count())
-                .where(
-                    func.lower(InventoryRecordModel.artist).in_(lowered),
-                    *library_files(self._session, intake=True),
-                )
-                .group_by(func.lower(InventoryRecordModel.artist))
-            ).all()
-        }
-        return {name: found.get(name.lower(), 0) for name in cleaned_names}
+        # 0.9.12: that index knows the letters A to Z alone, so it is asked for each usual way to
+        # write a name, and the key they share adds them up.
+        lowered = sorted({way for name in cleaned_names for way in written_ways(name)})
+        found: Counter[str] = Counter()
+        for artist, total in self._session.execute(
+            select(InventoryRecordModel.artist, func.count())
+            .where(
+                func.lower(InventoryRecordModel.artist).in_(lowered),
+                *library_files(self._session, intake=True),
+            )
+            .group_by(InventoryRecordModel.artist)
+        ):
+            found[credit_key(artist or "")] += int(total)
+        return {name: found[credit_key(name)] for name in cleaned_names}
 
     def list_by_directory(self, directory: Path, *, limit: int = 500) -> list[InventoryRecord]:
         """Records directly inside one folder (not its subfolders), at most ``limit``."""
@@ -2406,6 +2429,7 @@ class InventoryRepository:
             outcome,
             func.count(InventoryRecordModel.id),
             tally(fingerprint_ready_condition),
+            tally(_unfinished_fingerprint()),
             tally(
                 InventoryRecordModel.fingerprint_state.in_(
                     (FingerprintState.BLOCKED.value, FingerprintState.FAILED.value)
@@ -2426,7 +2450,11 @@ class InventoryRepository:
             query = query.where(filter_expression)
         grouped: dict[str, int] = {}
         fingerprint_ready = fingerprint_attention = ready_to_identify = identified = 0
-        for name, count, ready, attention, ready_identify, done in self._session.execute(query):
+        unfinished = 0
+        for name, count, ready, waiting, attention, ready_identify, done in self._session.execute(
+            query
+        ):
+            unfinished += int(waiting or 0)
             grouped[str(name)] = int(count)
             fingerprint_ready += int(ready or 0)
             fingerprint_attention += int(attention or 0)
@@ -2446,7 +2474,10 @@ class InventoryRepository:
         if summary.accounted != summary.total:
             raise RuntimeError("Inventory pipeline summary did not reconcile to its scope total.")
         return InventoryPipelineCounts(
-            summary=summary, ready_to_identify=ready_to_identify, identified=identified
+            summary=summary,
+            ready_to_identify=ready_to_identify,
+            identified=identified,
+            not_fingerprinted=unfinished,
         )
 
     def list_page(
@@ -2742,7 +2773,7 @@ class InventoryRepository:
             select(InventoryRecordModel.path)
             .where(
                 *scope_expressions(companions or library_filter(self._session)),
-                text_key(func.trim(InventoryRecordModel.album)) == folded_text(album_value),
+                of_album(InventoryRecordModel, album_value),
                 text_key(func.trim(owner)) == folded_text(artist_value),
             )
             .order_by(InventoryRecordModel.id)
@@ -2837,7 +2868,7 @@ class InventoryRepository:
     def _require_inventory_model(self, path: Path) -> InventoryRecordModel:
         model = self._model_for(path)
         if model is None:
-            raise ValueError(f"Unknown inventory path: {path}")
+            raise ValueError(not_in_library(path))
         return model
 
     def _mark_fingerprint_terminal(
@@ -3571,7 +3602,7 @@ def _incomplete_album_need(
             func.count(track.track_number.distinct()) < func.max(track.track_total),
         )
     )
-    title = func.lower(nonempty(track.album))
+    title = text_key(nonempty(track.album))
     folder = album_folder_key(track)
     ambiguous = (
         select(title, folder)
@@ -3584,7 +3615,7 @@ def _incomplete_album_need(
         page = aliased(model)
         on_page = (page.id.in_(page_ids), _has_current_album_position(page))
         incomplete = incomplete.where(key.in_(select(album_key(page)).where(*on_page)))
-        page_folders = select(func.lower(nonempty(page.album)), album_folder_key(page)).where(
+        page_folders = select(text_key(nonempty(page.album)), album_folder_key(page)).where(
             *on_page
         )
         ambiguous = ambiguous.where(tuple_(title, folder).in_(page_folders))
@@ -3598,9 +3629,7 @@ def _incomplete_album_need(
             ),
             and_(
                 album_key(model).in_(incomplete),
-                tuple_(func.lower(nonempty(model.album)), album_folder_key(model)).not_in(
-                    ambiguous
-                ),
+                tuple_(text_key(nonempty(model.album)), album_folder_key(model)).not_in(ambiguous),
             ),
         ),
         else_=false(),
@@ -3706,9 +3735,7 @@ def _inventory_filter_expression(
             InventoryRecordModel.identification_state == IdentificationState.IDENTIFIED.value
         )
     elif inventory_filter.pipeline == "not_fingerprinted":
-        expressions.append(
-            InventoryRecordModel.fingerprint_state == FingerprintState.NOT_STARTED.value
-        )
+        expressions.append(_unfinished_fingerprint())
     elif inventory_filter.pipeline == "ready_to_identify":
         expressions.append(
             and_(

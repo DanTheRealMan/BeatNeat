@@ -67,6 +67,7 @@ COMPATIBLE_READS: Final = frozenset(
         "library.playlists.read",
         "library.playlists.arrange.changes",
         "library.playlists.export.targets",
+        "library.playlists.copies.list",
         "library.plugins.results",
         "library.musicbrainz_recheck.status",
         "library.lossy_origin.list",

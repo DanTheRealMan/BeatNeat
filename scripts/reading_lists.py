@@ -45,10 +45,10 @@ PAGES = {
         "Biblioteca",
     ),
     "duplicates look recover": ("Duplikate", "Doublons", "Duplicados"),
-    "activity undo jobs": ("Aktivität", "Activité", "Actividad"),
+    "activity undo jobs recovery system write": ("Aktivität", "Activité", "Actividad"),
     (
         "tools tools_tags tools_audio tools_plex decode decode_result "
-        "effect integrity_recheck changed_files "
+        "effect integrity_recheck changed_files write_space "
         "m3u playlists recipe recheck rename scope sync_dialog"
     ): (
         "Werkzeuge",

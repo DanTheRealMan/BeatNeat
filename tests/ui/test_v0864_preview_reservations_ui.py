@@ -168,7 +168,7 @@ def test_a_rename_that_stops_keeps_its_room_only_once_it_backs_up(
         lambda: bool(warned) and controller.mutation_job.thread is None, timeout=_WAIT_MS
     )
 
-    assert warned == ["Filename transaction failed"]
+    assert warned == ["Rename did not finish"]
     assert song.read_bytes() == before
     assert _held_files(backups) == (1 if backed_up else 0)
 

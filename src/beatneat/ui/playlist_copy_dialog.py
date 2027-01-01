@@ -1,4 +1,4 @@
-"""A playlist as a file, and as a copy in Kodi or Navidrome (0.9.11).
+"""A playlist as a file, and as a copy in Kodi, Navidrome (0.9.11) or JRiver (0.9.12).
 
 The window looks at every song by itself as soon as it knows where the playlist goes, and names
 each song that stays behind before anything is written. The one amber button writes exactly what
@@ -58,6 +58,8 @@ _REASONS: Final[Mapping[str, Message]] = {
     "characters": words.LISTS_LEFT_CHARACTERS,
     "encoding": words.LISTS_LEFT_ENCODING,
     "too_long": words.LISTS_LEFT_LONG,
+    "not_listed": words.LISTS_LEFT_NOT_LISTED,
+    "listed_twice": words.LISTS_LEFT_TWICE,
 }
 _WARNINGS: Final[Mapping[str, Message]] = {
     "whole_file": words.LISTS_COPY_WHOLE_FILE,
@@ -66,11 +68,14 @@ _WARNINGS: Final[Mapping[str, Message]] = {
 }
 _NEW, _NOW = "new", "now"
 _KODI: Final = "kodi"
+_JRIVER: Final = "jriver"
 
 
 def program_name(target: Mapping[str, Any], *, several: bool = False) -> str:
     """How a target is called: Kodi with its device, Navidrome with its folder if it has more."""
 
+    if target["program"] == _JRIVER:
+        return "JRiver"
     if target["program"] == _KODI:
         return words.LISTS_COPY_NAMED(program="Kodi", name=target["device"])
     if several:
@@ -221,10 +226,11 @@ class PlaylistCopyDialog(QDialog):
         self.format.currentIndexChanged.connect(self._format_changed)
 
     def _add_program_fields(self, column: QVBoxLayout) -> None:
-        several = sum(target["program"] != _KODI for target in self._targets) > 1
+        several = sum(target["program"] == "navidrome" for target in self._targets) > 1
         for number, target in enumerate(self._targets):
             self.program.addItem(program_name(target, several=several), number)
-        self.program.currentIndexChanged.connect(lambda _index: self._changed())
+        self._name_for_program()
+        self.program.currentIndexChanged.connect(self._program_changed)
         self.name.textChanged.connect(lambda _text: self._changed())
         parts = (
             _part(column, words.LISTS_COPY_PROGRAM(), self.program),
@@ -270,6 +276,18 @@ class PlaylistCopyDialog(QDialog):
             self.path.setText(str(path.with_suffix(f".{self.format.currentData()}")))
         self._changed(at_once=True)
 
+    def _program_changed(self) -> None:
+        self._name_for_program()
+        self._changed()
+
+    def _name_for_program(self) -> None:
+        """Until a person writes a name, it is the playlist's own: as it is for JRiver, and without
+        the characters no file name can hold for the others."""
+
+        chosen, name = self._chosen(), self._item.playlist.name
+        if chosen is not None and self.name.text() in {name, _file_name(name)}:
+            self.name.setText(name if chosen["program"] == _JRIVER else _file_name(name))
+
     def _target(self) -> Document | None:
         """Where the playlist goes, as the operation names it. None: something is missing."""
 
@@ -286,6 +304,8 @@ class PlaylistCopyDialog(QDialog):
         if chosen is None or chosen["blocked"] is not None or not self.name.text().strip():
             return None
         wanted: Document = {"program": chosen["program"], "name": self.name.text().strip()}
+        if chosen["program"] == _JRIVER:
+            return wanted
         where = "device" if chosen["program"] == _KODI else "folder"
         if self.missing_choice.value() == "keep":
             wanted["keep_missing"] = True
@@ -424,7 +444,11 @@ class PlaylistCopyDialog(QDialog):
             return
         self._show_count(looked)
         parts = []
-        if self._kind == "program":
+        if looked.get("waiting_song"):
+            parts.append(words.LISTS_COPY_WAITING())
+        if looked["program"] == _JRIVER:
+            parts.append(words.LISTS_COPY_FILLS(name=looked["copy_name"]))
+        elif self._kind == "program":
             parts.append(words.LISTS_COPY_GOES_TO(path=looked["path"]))
         if looked["replaces"] is not None:
             replace = words.LISTS_FILE_REPLACE if self._kind == "file" else words.LISTS_COPY_REPLACE
@@ -436,7 +460,8 @@ class PlaylistCopyDialog(QDialog):
     def _show_count(self, found: Mapping[str, Any]) -> None:
         done, left = int(found["written"]), found["left_out"]
         warnings = found.get("warnings", [])
-        if self._kind == "program" or found.get("missing"):
+        names_files = self._kind == "program" and found["program"] != _JRIVER
+        if names_files or found.get("missing"):
             self.status.setText(
                 words.LISTS_REFERENCES(written=str(done), total=str(done + len(left)))
             )
@@ -487,7 +512,7 @@ class PlaylistCopyDialog(QDialog):
         )
         lines = [done, words.LISTS_COPY_READ_BACK()]
         if self._kind == "program":
-            if written["program"] != _KODI:
+            if written["program"] == "navidrome":
                 lines.append(words.LISTS_COPY_SCAN())
             lines.append(words.LISTS_COPY_UNDO())
         elif written.get("change_id"):

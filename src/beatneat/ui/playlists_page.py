@@ -1,4 +1,4 @@
-"""The Playlists page: Arrange, Build and History on one page (0.9.11).
+"""The Playlists page: Arrange, Build, Copies and History on one page (0.9.11).
 
 Arrange picks playlists of any program and shows what three switches do to them: Remove repeats,
 Shuffle and Spread. The new order is worked out here while the switches move
@@ -6,8 +6,9 @@ Shuffle and Spread. The new order is worked out here while the switches move
 the server checks each playlist once more, the page compares the server's order with the one on
 screen, asks one question, and then says what the program that wrote has answered.
 
-Build is the recipe builder that was a page of its own (``PlexPlaylistsDialog``). History lists
-every change with what can still be done about it.
+Build is the recipe builder that was a page of its own (``PlexPlaylistsDialog``). Copies has the
+playlists that BeatNeat copied to other programs, and which it renews every night (0.9.12).
+History lists every change with what can still be done about it.
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ from beatneat.ui.playlist_arrange_questions import (
 )
 from beatneat.ui.playlist_board import ManyPlaylists, OnePlaylist
 from beatneat.ui.playlist_builder_parts import WarningRow
+from beatneat.ui.playlist_copies_view import NightlyCopiesView
 from beatneat.ui.playlist_copy_dialog import Kind, PlaylistCopyDialog, ask_copy_name
 from beatneat.ui.playlist_picker import PlaylistPicker, can_open, where_words
 from beatneat.ui.playlist_switches import SwitchPanel
@@ -77,6 +79,7 @@ if TYPE_CHECKING:
 
 ARRANGE: Final = "arrange"
 BUILD: Final = "build"
+COPIES: Final = "copies"
 HISTORY: Final = "history"
 _ARRANGED: Final = "arranged"
 _BUILT: Final = "built"
@@ -86,7 +89,7 @@ _NOTHING: Final = frozenset({"stopped", "refused"})
 # What only a setting can cure.
 _RECOVERY: Final = frozenset({"no_recovery_folder", "recovery_inside"})
 # A decision about an unfinished change need not wait for these.
-_LISTING: Final = frozenset({"opening", "list"})
+_LISTING: Final = frozenset({"opening", "list", "copies"})
 # What the switch to writing calls these steps (``write_blocker``).
 _ACTION: Final = "change playlists"
 MOST_AT_ONCE: Final = 100
@@ -257,6 +260,7 @@ class PlaylistsPage(ToolShell):
             (
                 (ARRANGE, words.LISTS_ARRANGE()),
                 (BUILD, menus.LIST_BUILD_UPDATE()),
+                (COPIES, words.LISTS_COPIES()),
                 (HISTORY, words.LISTS_HISTORY()),
             ),
         )
@@ -297,6 +301,9 @@ class PlaylistsPage(ToolShell):
         self._arrange_session = session_factory
         self.arranged = ArrangeHistory(session_factory)
         self.arranged.chosen.connect(self._decide)
+        self.copies = NightlyCopiesView(session_factory)
+        self.copies.chosen.connect(self._renew_every_night)
+        self.copies.decided.connect(self._decide)
         self.history_body = _HistoryBody(self.arranged)
         self.history_body.kind.chosen.connect(self._show_history_kind)
         self.set_body(self.picker)
@@ -383,7 +390,7 @@ class PlaylistsPage(ToolShell):
         self.on_write(self.copy_button, _ACTION, self._save_copy, self._shown_now)
         self.on_write(self.bar.undo_button, _ACTION, self._undo, self._shown_now)
 
-    # The three views ------------------------------------------------------------------------------
+    # The four views -------------------------------------------------------------------------------
     @property
     def view(self) -> str:
         return self.views.value()
@@ -395,7 +402,7 @@ class PlaylistsPage(ToolShell):
         if self._builder is None and self.build is not None:
             builder = self._builder = self.build()
             builder.header.hide()
-            # This page has the three views; the builder's own switch would be a second one.
+            # This page has the views; the builder's own switch would be a second one.
             builder.view.hide()
             builder.history_chosen.connect(self._builder_went_to)
             builder.settings_requested.connect(self.settings_requested)
@@ -428,6 +435,9 @@ class PlaylistsPage(ToolShell):
             self.builder._refresh_page()
         elif view == HISTORY:
             self._show_history_kind(self.history_body.kind.value())
+        elif view == COPIES and self._listed is not None:
+            # A night can have passed since the list was read.
+            self._start("copies", lambda client: client.copies())
         self.refresh()
 
     def _show_history_kind(self, kind: str) -> None:
@@ -856,6 +866,22 @@ class PlaylistsPage(ToolShell):
         self._ended = None
         self._done_change = None
 
+    def _renew_every_night(self, copy_id: str, on: bool) -> None:
+        """The person's choice for one copy. Until it is saved, the checkbox shows what is."""
+
+        if self._runner.busy or self.write_refused(
+            _ACTION,
+            lambda: self._renew_every_night(copy_id, on),
+            words.LISTS_COPIES_TICK(),
+            lambda: self.copies.current,
+        ):
+            self.copies.follow()
+            return
+        self.outcome.hide()
+        self._start(
+            "every_night", lambda client: client.renew_every_night(copy_id, on), writer=True
+        )
+
     def _export(self, kind: Kind) -> None:
         """The playlist as a file or in another program. The window asks and writes itself."""
 
@@ -899,6 +925,8 @@ class PlaylistsPage(ToolShell):
             self.read_list()
         elif phase == "list":
             self._take_list(result)
+        elif phase in {"copies", "every_night"}:
+            self.copies.show_copies(result)
         elif phase == "read":
             field, documents = result
             if not documents:
@@ -929,6 +957,8 @@ class PlaylistsPage(ToolShell):
             self.read_list()  # which says it when the changes can't be read
         elif phase == "list":
             self._list_problem = message
+        elif phase == "copies":
+            self.copies.show_copies(None, message)
         elif phase == "again":
             # The answer of the change stays on its card. What the page showed is out of date.
             self._list_problem = message
@@ -951,6 +981,7 @@ class PlaylistsPage(ToolShell):
             self._record_changes(listed.changes)
         else:
             self.arranged.show_changes(None, listed.changes_problem)
+        self.copies.show_copies(listed.copies, listed.copies_problem)
         self._show_problems(listed.problems)
         if not self._told_unfinished:
             self._tell_unfinished()
@@ -1079,6 +1110,7 @@ class PlaylistsPage(ToolShell):
         self.filters.setVisible(picking and listed is not None and bool(listed.problems))
         self._show_summary()
         self.arranged.set_ready(not busy)
+        self.copies.set_ready(not busy)
         if self._playlists:
             self.panel.set_ready(self._runner.phase not in _WRITES)
             self.one.set_locked(busy)
@@ -1090,6 +1122,8 @@ class PlaylistsPage(ToolShell):
         builder = self._builder
         if self.view == HISTORY:
             body: QWidget = self.history_body
+        elif self.view == COPIES:
+            body = self.copies
         elif self._shows_builder and builder is not None:
             body = builder
         else:
@@ -1120,7 +1154,7 @@ class PlaylistsPage(ToolShell):
             self.run_line.progress_bar.setRange(0, 0)
             return
         self.run_line.cancel_button.setEnabled(not self._stop.asked.is_set())
-        self.run_line.cancel_button.setVisible(phase != "journal")
+        self.run_line.cancel_button.setVisible(phase not in {"journal", "copies", "every_night"})
         names = [playlist.name for playlist in self._playlists]
         if phase == "execute":
             copied = self._copy_name
@@ -1147,6 +1181,10 @@ class PlaylistsPage(ToolShell):
             )
         elif phase == "read":
             title = _counted(words.LISTS_READING_ONE, words.LISTS_READING, self._reading)
+            self.run_line.set_step(title, self._told_to_wait, writes=False)
+        elif phase in {"copies", "every_night"}:
+            saving = phase == "every_night"
+            title = words.LISTS_COPIES_SAVING() if saving else words.LISTS_COPIES_READING()
             self.run_line.set_step(title, self._told_to_wait, writes=False)
         else:
             self.run_line.set_step(words.LISTS_READING_LIST(), self._told_to_wait, writes=False)

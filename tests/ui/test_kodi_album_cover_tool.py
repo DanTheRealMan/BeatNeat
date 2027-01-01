@@ -188,7 +188,7 @@ def test_replacing_one_cover_requires_both_pictures_and_explicit_consent(qtbot: 
     panel = WriteConfirmationPanel(preview.spec)
     qtbot.addWidget(panel)
     panel.show()
-    for kind, size in (("Current", "456"), ("New", "1,234")):
+    for kind, size in (("Current", "456 bytes"), ("New", "1.23 KB")):
         label = panel.findChild(QLabel, f"write{kind}Picture")
         assert label is not None and not label.pixmap().isNull()
         assert kind in label.accessibleName() and size in label.accessibleName()

@@ -267,13 +267,21 @@ class Banner(QFrame):
         self.text_label.setObjectName("shellBannerText")
         self.text_label.setWordWrap(True)
         self.text_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.text_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.text_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.text_label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         words.addWidget(self.text_label)
         self.more_label = QLabel()
         self.more_label.setObjectName("shellBannerMoreText")
         self.more_label.setWordWrap(True)
         self.more_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.more_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.more_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.more_label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.more_label.hide()
         words.addWidget(self.more_label)
         layout.addLayout(words, 0, 1)

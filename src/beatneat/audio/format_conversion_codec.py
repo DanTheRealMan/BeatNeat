@@ -49,6 +49,7 @@ from beatneat.audio.lossless_codec import (
     LosslessCodecCancelled,
     LosslessCodecError,
     StreamingRunner,
+    check_encoder_space,
     run_streaming,
 )
 from beatneat.audio.loudness import INTERPOLATE, PEAK_CLOCK
@@ -284,6 +285,7 @@ class FormatConversionCodec:
         if completed.timed_out:
             raise LosslessCodecError("FFmpeg did not finish within the conversion time limit.")
         if completed.returncode or completed.stderr:
+            check_encoder_space(completed.returncode, completed.stderr)
             raise LosslessCodecError("BeatNeat could not make the new file.")
 
     def verify(

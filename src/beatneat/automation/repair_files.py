@@ -1,6 +1,6 @@
-"""Repair files: the four existing audio repairs behind one preview, one confirmation and one Undo.
+"""Repair files: the four audio repairs and the opt-in Windows Hidden mark check.
 
-``audio.repair_files`` adds no way of its own to change a file. It looks at each song with the
+Hidden songs delegates to the in-place transaction in hidden_repair. For visible songs use the
 repairs that fit its format, in the order Apply uses (``REPAIR_ORDER``): the cut-short last frame
 and the playing-time header of an MP3, the FLAC repair, and the size field of an MP4. The older
 operations of the four stay as they are.
@@ -33,13 +33,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Final
 
-from beatneat.application import run_capacity
+from beatneat.application import hidden_songs, run_capacity
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.frame_trim_receipts import active_intent
 from beatneat.application.song_turns import song_key as _song
 from beatneat.application.truncated_frame_repair import locate_truncated_final_frame
 from beatneat.audio.media import MP4_MEDIA_SUFFIXES
-from beatneat.automation.apply_repairs import UNDO_OPERATIONS, _read_tail
+from beatneat.automation import hidden_repair
+from beatneat.automation.apply_repairs import UNDO_OPERATIONS as AUDIO_UNDO
+from beatneat.automation.apply_repairs import _read_tail
 from beatneat.automation.audio_repair_operations import accepted_paths, flac_may_lose_audio
 from beatneat.automation.media_repairs import _UNFINISHED, _one_at_a_time
 from beatneat.automation.recovery_transaction import is_write_protected, words
@@ -71,6 +73,17 @@ KINDS: Final[tuple[RepairKind, ...]] = tuple(
     kind for kind in REPAIR_ORDER if kind != "mp2_conversion"
 )
 
+# Hidden songs is deliberately absent from the audio defaults and Integrity check.
+_CHECKS: Final[tuple[str, ...]] = (*KINDS, hidden_repair.KIND)
+_LABELS: Final[dict[str, str]] = {
+    **dict(TOOL_NAMES.items()),
+    hidden_repair.KIND: hidden_repair.LABEL,
+}
+UNDO_OPERATIONS: Final[dict[str, str]] = {
+    **dict(AUDIO_UNDO.items()),
+    hidden_repair.KIND: "audio.lossless_repairs.undo",
+}
+
 # What an item of the older previews says of the file, not of the repair.
 _OF_THE_FILE: Final = ("size_bytes", "modified_time_ns", "sha256")
 _PROTECTED: Final = "This song is write-protected. Remove the protection, then check again."
@@ -100,7 +113,7 @@ class _Recorded:
     """One receipt of a repair, from either journal."""
 
     operation_id: str
-    kind: RepairKind
+    kind: str
     path: Path
     at: datetime
     undone: bool
@@ -168,7 +181,7 @@ def journaled_repairs(
                 _aware(entry.started_at),
             )
         )
-    return {repair.operation_id: repair for repair in found if repair.kind in KINDS}
+    return {repair.operation_id: repair for repair in found if repair.kind in _CHECKS}
 
 
 def repaired_since(
@@ -216,8 +229,8 @@ class RepairFiles:
         from beatneat.application.repair_candidates import still_in_library
 
         kinds = tuple(kind for kind in KINDS if kind in repairs)
-        if not kinds or not set(repairs) <= set(KINDS):
-            raise ValueError(f"Choose repairs from {', '.join(KINDS)}.")
+        if not repairs or not set(repairs) <= set(_CHECKS):
+            raise ValueError(f"Choose repairs from {', '.join(_CHECKS)}.")
         backup, ffmpeg = self._ops._backup(), self._ops._ffmpeg()
 
         def read(entry: tuple[Path, Any | None]) -> dict[str, Any]:
@@ -233,13 +246,24 @@ class RepairFiles:
             step = {"kind": "", "status": "refused", "reason": reason, "error": detail}
             return {"path": str(path), "status": "refused", "reason": reason, "repairs": [step]}
 
+        def look(some: Sequence[Path]) -> Iterator[dict[str, Any]]:
+            records = self._service._library_records(some, maximum=None)
+            return ordered_reads(
+                read, records, workers=workers, thread_name_prefix="repair-files", stop=is_cancelled
+            )
+
+        if hidden_repair.KIND in repairs:
+            yield from hidden_repair.check(
+                self._service.session_factory,
+                paths,
+                is_cancelled,
+                audio=look if kinds else None,
+            )
+            return
         for batch in batched(paths, 500):
             if is_cancelled():
                 break
-            records = self._service._library_records(batch, maximum=None)
-            yield from ordered_reads(
-                read, records, workers=workers, thread_name_prefix="repair-files", stop=is_cancelled
-            )
+            yield from look(batch)
 
     def preview(
         self,
@@ -249,32 +273,52 @@ class RepairFiles:
         accept_possible_loss: Sequence[Path] = (),
         is_cancelled: Cancelled | None = None,
         progress: Progress | None = None,
+        dated: bool = True,
     ) -> dict[str, Any]:
         """Each song's repairs in the order they run, bound into one confirmation. A cancelled
         look has no confirmation and says ``cancelled``. It reads each song whole, so it counts
-        them (0.9.10)."""
+        them (0.9.10). ``dated``: a hidden song's day is for a person to read. The confirmation
+        doesn't hold it."""
 
         kinds = KINDS if repairs is None else tuple(kind for kind in KINDS if kind in repairs)
-        if repairs is not None and (not repairs or not set(repairs) <= set(KINDS)):
-            raise ValueError(f"Choose repairs from {', '.join(KINDS)}.")
+        if repairs is not None and (not repairs or not set(repairs) <= set(_CHECKS)):
+            raise ValueError(f"Choose repairs from {', '.join(_CHECKS)}.")
+        hidden = repairs is not None and hidden_repair.KIND in repairs
         records = self._service._inventory_records([Path(path) for path in paths], maximum=None)
         files = [Path(record.path) for record in records]
         del records
         chosen = accepted_paths(accept_possible_loss, files)
         backup, ffmpeg = self._ops._backup(), self._ops._ffmpeg()
         items: list[dict[str, Any]] = []
+
+        def audio(path: Path) -> dict[str, Any]:
+            return self._file(path, kinds, backup, ffmpeg, accepted=normalize_path(path) in chosen)
+
+        marked = (
+            hidden_repair.check(
+                self._service.session_factory,
+                files,
+                is_cancelled or (lambda: False),
+                audio=(lambda some: map(audio, some)) if kinds else None,
+                dated=dated,
+            )
+            if hidden
+            else None
+        )
         for number, path in enumerate(files):
             if is_cancelled is not None and is_cancelled():
                 break
             if progress is not None:
                 progress(number, len(files), path.name)
-            accepted = normalize_path(path) in chosen
-            items.append(self._file(path, kinds, backup, ffmpeg, accepted=accepted))
+            item = next(marked, None) if marked is not None else audio(path)
+            if item is None:
+                break
+            items.append(item)
         if progress is not None and len(items) == len(files):
             progress(len(files), len(files), "done")
         settings = self._service._settings()
-        bound = {
-            "repairs": list(kinds),
+        bound: dict[str, Any] = {
+            "repairs": [*kinds, hidden_repair.KIND] if hidden else list(kinds),
             "flac_compression_level": settings.flac_compression_level,
             "backup_strategy": settings.backup_strategy,
             "backup_folder": None if backup is None else str(backup),
@@ -290,6 +334,11 @@ class RepairFiles:
 
         return {
             "items": items,
+            **(
+                {"message": hidden_repair.WINDOWS_ONLY}
+                if hidden and not hidden_songs.WINDOWS
+                else {}
+            ),
             "count": len(items),
             "ready_count": len(ready),
             "needs_choice_count": sum(item["status"] == "needs_choice" for item in items),
@@ -304,9 +353,9 @@ class RepairFiles:
         }
 
     def _room(self, ready: Sequence[Mapping[str, Any]], backup: Path | None) -> Any:
-        if not ready or backup is None:
-            return None
         count, size = _planned(ready)
+        if not count or backup is None:
+            return None
         return self._service._recovery_capacity(
             backup, planned_file_count=count, planned_bytes=size, reserve=False
         )
@@ -502,6 +551,7 @@ class RepairFiles:
             repairs=repairs,
             accept_possible_loss=accept_possible_loss,
             is_cancelled=is_cancelled,
+            dated=False,
         )
         if current.get("cancelled"):
             return _outcome([_not_started(str(path)) for path in paths], [])
@@ -510,22 +560,23 @@ class RepairFiles:
                 raise ValueError(ALREADY_RUNNING)
             ready = [item for item in current["items"] if item["status"] == "ready"]
             backup = self._ops._backup()
+            count, size = _planned(ready)
             # The receipts may have gone on since ``current`` was made.
             if (
                 not ready
-                or backup is None
+                or (count and backup is None)
                 or self._confirm(ready, current["settings"]) != confirmation_id
             ):
                 raise ValueError(
                     f"The songs, repairs or settings differ from the preview. {_AGAIN}"
                 )
-            count, size = _planned(ready)
-            with run_capacity.allowed_for_run(current["settings"].get("room")):
-                self._service._require_recovery_capacity(
-                    self._service._recovery_capacity(
-                        backup, planned_file_count=count, planned_bytes=size
+            if count and backup is not None:
+                with run_capacity.allowed_for_run(current["settings"].get("room")):
+                    self._service._require_recovery_capacity(
+                        self._service._recovery_capacity(
+                            backup, planned_file_count=count, planned_bytes=size
+                        )
                     )
-                )
             results: list[dict[str, Any]] = []
             for number, item in enumerate(ready):
                 if is_cancelled is not None and is_cancelled():
@@ -548,7 +599,7 @@ class RepairFiles:
         self,
         item: Mapping[str, Any],
         run: str,
-        backup: Path,
+        backup: Path | None,
         is_cancelled: Cancelled | None,
     ) -> dict[str, Any]:
         """The song's repairs in order. Each one is finished, with its own backup and receipt,
@@ -597,12 +648,21 @@ class RepairFiles:
         step: Mapping[str, Any],
         sha256: str,
         run: str,
-        backup: Path,
+        backup: Path | None,
     ) -> dict[str, Any]:
         """One repair through its existing transaction, on a file with exactly these bytes."""
 
         kind = str(step["kind"])
-        if kind == "final_frames":
+        if kind == hidden_repair.KIND:
+            planned = {**item, **step}
+            told = dict(
+                self._ops._alone(item, lambda: hidden_repair.repair(self._ops, planned, run))
+            )
+            told["operation_id"] = told.pop("repair_id", None)
+            told["state"] = _state(told["state"])
+        elif backup is None:  # the preview lets no other repair go on without one
+            raise OSError("There is no backup folder.")
+        elif kind == "final_frames":
             # The same turn and the same check for a protected file as the other repairs have.
             told = dict(
                 self._ops._alone({"path": str(path)}, lambda: self._trim(path, sha256, run))
@@ -722,7 +782,7 @@ class RepairFiles:
         if len(set(operation_ids)) != len(operation_ids):
             raise ValueError("Choose each repair only once.")
         recorded = [self._recorded(operation_id) for operation_id in operation_ids]
-        recorded.sort(key=lambda repair: (repair.at, KINDS.index(repair.kind)), reverse=True)
+        recorded.sort(key=lambda repair: (repair.at, _CHECKS.index(repair.kind)), reverse=True)
         results: list[dict[str, Any]] = []
         kept: set[str] = set()  # songs with a newer repair that could not be undone
         stopped = False
@@ -746,7 +806,7 @@ class RepairFiles:
                 {
                     "operation_id": repair.operation_id,
                     "kind": repair.kind,
-                    "label": TOOL_NAMES[repair.kind],
+                    "label": _LABELS[repair.kind],
                     "path": str(repair.path),
                     **told,
                 }
@@ -776,7 +836,7 @@ class RepairFiles:
         }
 
     def _recorded(self, operation_id: str) -> _Recorded:
-        """The receipt of one of the four repairs; anything else refuses the whole request."""
+        """The receipt of one of these repairs. Anything else refuses the whole request."""
 
         with self._service.session_factory() as session:
             trim: AudioRepairReceipt | None = AudioRepairRepository(session).get(operation_id)
@@ -787,7 +847,7 @@ class RepairFiles:
             return _Recorded(operation_id, "final_frames", trim.path, _aware(at), over)
         entry = self._ops._journal().entry(operation_id)
         kind = None if entry is None else entry.started.get("kind")
-        found = next((known for known in KINDS if known == kind), None)
+        found = next((known for known in _CHECKS if known == kind), None)
         if entry is None or found is None:
             raise ValueError("Choose only repairs that Repair files or one of its four parts made.")
         over = entry.state in {"UNDONE", "FAILED"}
@@ -821,9 +881,15 @@ def _ready(item: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _planned(ready: Iterable[Mapping[str, Any]]) -> tuple[int, int]:
-    """How many backup copies the repairs make, and their size: one for each repair."""
+    """How many backup copies the repairs make, and their size: one for each repair that writes a
+    new file. A hidden song stays the same file."""
 
-    sizes = [int(item["size_bytes"]) for item in ready for _step in _ready(item)]
+    sizes = [
+        int(item["size_bytes"])
+        for item in ready
+        for step in _ready(item)
+        if step["kind"] != hidden_repair.KIND
+    ]
     return len(sizes), sum(sizes)
 
 

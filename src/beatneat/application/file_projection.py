@@ -323,6 +323,7 @@ class FileProjectionService:
                             previous_identity.modified_time_ns,
                         ),
                         hashes=hashes,
+                        keep_review=independent and source_path != target_path,
                     )
                 except ValueError:
                     # The old record is gone, or a scan already made one with facts of its own.

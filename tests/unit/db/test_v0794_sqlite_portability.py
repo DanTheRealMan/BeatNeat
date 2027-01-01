@@ -309,25 +309,14 @@ def test_an_older_sqlite_gets_the_fallback_functions(monkeypatch: pytest.MonkeyP
 
 def test_the_ci_job_definitions_match_the_local_matrix_lanes() -> None:
     from scripts.run_test_matrix import TEST_SHARDS
+    from tests.ci_matrix import ci_rows
 
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     groups = [workflow["jobs"][name] for name in ("test-shards", "test-unit", "test-stateful")]
-    ci = [
-        (
-            entry["shard"],
-            entry["lane"],
-            entry["workers"],
-            entry["shard_index"],
-            entry["shard_count"],
-        )
-        for group in groups
-        for entry in group["strategy"]["matrix"]["include"]
-    ]
-    local = [
-        (shard.name, shard.lane, shard.workers, shard.shard_index, shard.shard_count)
-        for shard in TEST_SHARDS
-    ]
-    assert sorted(ci) == sorted(local)
+    # The private matrix and local runner share the same twelve groups. The common
+    # planner supplies case indices and counts for both from each group's name.
+    ci = [(e["shard"], e["lane"], e["workers"]) for group in groups for e in ci_rows(group)]
+    assert sorted(ci) == sorted((s.name, s.lane, s.workers) for s in TEST_SHARDS)
     assert len(ci) == len({entry[0] for entry in ci}) == 12
     for group in groups:
         assert any("sqlite3.sqlite_version" in str(step.get("run", "")) for step in group["steps"])

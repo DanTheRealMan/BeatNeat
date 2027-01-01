@@ -63,6 +63,7 @@ from beatneat.db.reviewer_decision_repository import (
 )
 from beatneat.domain.field_policies import FieldPolicies
 from beatneat.domain.identification import carries_exact_values
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.pipeline import RECORDING_CHECK_REASONS
 from beatneat.domain.review_dates import keep_finer_date
 
@@ -124,7 +125,7 @@ class ReviewerDecisionOperations:
     def _resolve(self, session: Any, path: Path) -> ResolvedInventoryPath:
         resolved = resolve_inventory_path(session, _absolute(path))
         if resolved is None:
-            raise ValueError(f"Unknown inventory path: {path}")
+            raise ValueError(not_in_library(path))
         return resolved
 
     # -- record -----------------------------------------------------------------------------

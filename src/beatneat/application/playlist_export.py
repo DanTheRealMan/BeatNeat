@@ -49,7 +49,9 @@ from beatneat.domain.playlist_files import (
 
 type PlaylistFormat = Literal["m3u8", "m3u", "pls", "xspf", "csv"]
 type Spelling = Callable[[str], str | None]
-type LeftOutReason = Literal["no_file", "outside", "characters", "encoding", "too_long"]
+type LeftOutReason = Literal[
+    "no_file", "outside", "characters", "encoding", "too_long", "not_listed", "listed_twice"
+]
 PLAYLIST_FORMATS: Final[tuple[PlaylistFormat, ...]] = get_args(PlaylistFormat.__value__)
 # What a person can do about a song that was left out, in the words of the page and the answers.
 LEFT_OUT_REASONS: Final[dict[LeftOutReason, str]] = {
@@ -58,6 +60,9 @@ LEFT_OUT_REASONS: Final[dict[LeftOutReason, str]] = {
     "characters": "Its file name holds a character this kind of playlist can't hold.",
     "encoding": "M3U can't write its file name. Choose M3U8.",
     "too_long": "The path is too long to read back. Use a shorter folder or file name.",
+    # 0.9.12: only a copy to JRiver, which holds its own entries and no file names.
+    "not_listed": "JRiver doesn't list this file. Import it in JRiver first.",
+    "listed_twice": "JRiver lists this file twice. Remove one of the two entries in JRiver.",
 }
 # A program that reads a table may stop at a longer cell, as Python's own reader does.
 _LONGEST_CELL: Final = 131_072

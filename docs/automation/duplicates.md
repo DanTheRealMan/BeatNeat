@@ -96,6 +96,10 @@ Search saved comparisons with `search` (case-insensitive title and artist word p
 `subsets` combines `lossless`, `many_copies` (six or more), `plex`, and `skipped`. Give the current
 review session's IDs in `skipped_groups` for that last subset. `matching` counts the filtered
 groups before paging. These filter arguments apply only to `patterns: "saved"`.
+In `automation call library.duplicates.audit`, HTTP and MCP, each filtered
+`summary.patterns` entry adds `matching_groups` for that entry under the search and subsets.
+`groups` and `removable_groups` still cover the whole comparison. `matching_skipped` counts
+the supplied skipped groups under the chosen pattern and filters, before paging.
 Paging uses `offset` and `limit` within that view. `stale` means the inventory, ranking
 settings or relevant data changed. Removal uses its own exact preview. Pattern comparisons
 cannot be combined with `paths`, `statuses` or `report`.

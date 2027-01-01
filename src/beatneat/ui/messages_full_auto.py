@@ -111,8 +111,8 @@ SKIP_REASON = Message(
 
 SPACE_PAUSE = Message(
     "full_auto.space_pause",
-    "Full Auto paused. The recovery folder needs {count} more copies ({needed} bytes). The "
-    "drive has {free} bytes free. Make room, then choose Continue to check again.",
+    "Full Auto paused. The recovery folder needs {count} more copies ({needed}). The "
+    "drive has {free} free. Make room, then choose Continue to check again.",
     "Full Auto recovery space check.",
     fields={"count": "text", "needed": "text", "free": "text"},
 )

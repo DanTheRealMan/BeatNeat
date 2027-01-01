@@ -384,7 +384,8 @@ def remove_verified_file_by_handle(
     """Delete only the opened file object accepted by ``verifier``.
 
     Windows disposition is applied to the handle itself. Linux and macOS move the name into a
-    private directory and check the same open descriptor again there. Unsupported platforms fail
+    private directory and check it there. A plain move requires reopening the same file and
+    matching its bytes to those read before the move. Unsupported platforms fail
     closed because verifying a library pathname and then unlinking it is inherently racy.
     ``release`` closes the caller's own handle of the file, where a drive needs that after the move.
 

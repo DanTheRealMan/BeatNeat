@@ -24,6 +24,7 @@ from beatneat.application.truncated_frame_repair import (
     TruncatedFrameRepairError,
     trim_truncated_final_frame_in_staged_copy,
 )
+from beatneat.application.write_space import drive_full, space_status
 from beatneat.audio.id3_writer import EmbeddedArtwork, replace_artwork_in_staged_copy
 from beatneat.audio.media import is_supported_media_path, media_format_for_path
 from beatneat.db.artwork_transaction_repository import (
@@ -433,6 +434,7 @@ class ArtworkMutationExecutor:
         )
         intent_recorded = self._event_store is not None
         source_descriptor = -1
+        saving = True
         try:
             source_descriptor = _open_stable_source_handle(source)
             if not _same_version(_identity_from_open_handle(source, source_descriptor), before):
@@ -443,6 +445,7 @@ class ArtworkMutationExecutor:
             landed = _copy_from_open_handle(source, source_descriptor, backup_path)
             if (landed or _identity(backup_path).data) != before.data:
                 raise ArtworkMutationError("The backup did not match the source byte-for-byte.")
+            saving = False
             _copy_from_open_handle(source, source_descriptor, staged_path)
             stage_object = staged_path.lstat()
             if trim_final_frame:
@@ -681,6 +684,11 @@ class ArtworkMutationExecutor:
                         selection_id=selection_id,
                     ),
                 )
+            if not promoted and after is None and drive_full(exc):
+                folder = backup_root if saving else staged_path.parent
+                raise ArtworkMutationError(
+                    space_status(folder, before.size_bytes, backup=saving)
+                ) from None
             if isinstance(exc, ArtworkMutationError):
                 raise
             raise ArtworkMutationError("The artwork transaction failed before commit.") from exc

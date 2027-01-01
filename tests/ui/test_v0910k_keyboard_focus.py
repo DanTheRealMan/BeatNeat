@@ -564,6 +564,8 @@ def test_the_search_of_the_settings_can_be_cleared_with_the_keyboard(
     children = QAccessible.queryAccessibleInterface(box)
     assert children.childCount() == 1  # not the magnifier, which only decorates
     qtbot.wait(300)  # the button fades in
+    _active(qtbot, window)
+    assert window.focusWidget() is box
     QTest.keyClick(box, Qt.Key.Key_Tab)
     clear = QApplication.focusWidget()
     assert clear is not None and clear.parentWidget() is box

@@ -20,6 +20,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final
 
@@ -51,11 +52,13 @@ from beatneat.application.playlist_file_updates import _saved_playlist_roots, pl
 from beatneat.application.playlist_recipe_files import (
     MAX_PLAYLIST_FILE_BYTES,
     SHORTEST_PLAYLIST_FILE,
+    NotOurFile,
     PlaylistFilePlan,
     PlaylistFileTransactions,
+    recovery_copy_facts,
 )
 from beatneat.application.playlist_sources import playlist_file_digest
-from beatneat.application.plex_nfo_transactions import _require_original_backup
+from beatneat.application.plex_nfo_transactions import _require_original_backup, active_backup_path
 from beatneat.application.removal_playlists import pending_playlist_removal
 from beatneat.application.streamed_payload import StreamedPayload, payload_identity
 from beatneat.db.engine import SessionFactory
@@ -87,6 +90,10 @@ _NOT_READ_BACK: Final = (
     "BeatNeat wrote {file}, but reading it back gave another order. Look at the file before you "
     "change it again."
 )
+_WRITTEN_AGAIN: Final = (
+    "BeatNeat wrote this file again since. Undo the newer change first, then this one."
+)
+_NEWER_CHANGES: Final = 500
 type _Check = Callable[[], None]
 
 
@@ -192,6 +199,8 @@ class PlaylistFiles:
             self.transactions.validate_preview(
                 plan, replace_existing=True, max_path=settings_max_path(settings)
             )
+        except NotOurFile as error:
+            raise refuse("not_ours") from error
         except (CompanionFileError, OSError, ValueError) as error:
             raise refuse("refused", detail=str(error)) from error
         return plan
@@ -255,6 +264,22 @@ _STATES: Final[dict[str, tuple[ChangeState, tuple[Choice, ...]]]] = {
 }
 
 
+@lru_cache(maxsize=512)
+def _checked_copy(
+    plan: PlaylistFilePlan, operation: str, facts: tuple[Path, int, int, int, int]
+) -> None:
+    """Remember successful History checks only, bound to the receipt and the file we read."""
+    saved = _require_original_backup(plan, operation)
+    if saved is None or facts != (
+        saved.identity.path,
+        saved.identity.size_bytes,
+        saved.identity.modified_time_ns,
+        saved.device,
+        saved.inode,
+    ):
+        raise CompanionFileError("The recovery copy of the old file could not be verified.")
+
+
 def playlist_file_change(event: PlexNfoEvent) -> ArrangeChange | None:
     """A change of the journal in the page's words (None: a saved rule's, or only a preview)."""
 
@@ -268,9 +293,14 @@ def playlist_file_change(event: PlexNfoEvent) -> ArrangeChange | None:
         state, choices = "closed", ()
     message = _words(event, plan, state)
     if "undo" in choices and plan.existing is not None:
-        try:
-            _require_original_backup(plan, event.operation_id)
-        except CompanionFileError:
+        path = active_backup_path(plan, plan.backup_path(event.operation_id, "original"))
+        facts = recovery_copy_facts(path, plan.existing.identity.size_bytes)
+        if facts is not None:
+            try:
+                _checked_copy(plan, event.operation_id, facts)
+            except CompanionFileError:
+                facts = None
+        if facts is None:
             choices = ()
             message = (
                 "The recovery copy of the old playlist is missing or has changed. "
@@ -439,6 +469,10 @@ class PlaylistFileWriter:
         if not controls.begin_write(f"Checking {file}."):
             return WriteResult("stopped", f"Stopped. {file} was not changed.", change_id)
         if choice == "undo":
+            if self._written_again(change_id, before.target):
+                change = self.change(change_id)
+                choices = () if change is None else change.choices
+                return WriteResult("refused", _WRITTEN_AGAIN, change_id, (), choices)
             try:
                 self.files.undo(change_id)
             except CompanionFileError as error:
@@ -462,9 +496,25 @@ class PlaylistFileWriter:
             change.choices,
         )
 
+    def _written_again(self, change_id: str, target: Path) -> bool:
+        """0.9.12: whether a newer change of BeatNeat stands in this file. Its Undo comes first."""
+
+        began = self.files.transactions.store.transaction(change_id)[0].sequence
+        for head in playlist_file_heads(self.factory, limit=_NEWER_CHANGES, target=target):
+            if head.sequence < began:
+                return False
+            stands = head.phase in {"COMMITTED", "UNDO_ABORTED"} and head.operation_id != change_id
+            if stands and OTHER_VERSION not in head.details:
+                first = self.files.transactions.store.transaction(head.operation_id)[0]
+                if first.sequence > began:
+                    return True
+        return False
+
     def _undo_refused(
         self, change_id: str, plan: PlaylistFilePlan, error: CompanionFileError
     ) -> WriteResult:
+        # The full check can detect damage hidden by an unchanged size and timestamp.
+        _checked_copy.cache_clear()
         head = self.files.head(change_id)
         change = playlist_file_change(head)
         choices = () if change is None else change.choices

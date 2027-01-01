@@ -10,9 +10,8 @@ from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
-from pydantic import ValidationError
 from sqlalchemy import Connection, Integer, String, cast, event, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, SessionTransaction
@@ -20,7 +19,6 @@ from sqlalchemy.orm import Session, SessionTransaction
 from beatneat.application.startup_timings import MAX_SCREEN_SEQUENCE, save_screen_hint
 from beatneat.config import (
     HOME_SECTION_LABELS,
-    RETIRED_SETTINGS,
     HomeSection,
     RetiredSettingValue,
     UserSettings,
@@ -31,9 +29,17 @@ from beatneat.db.compressed_text import set_compression_enabled
 from beatneat.db.models import AppSettingModel
 from beatneat.db.saved_settings import USER_SETTINGS_KEY as USER_SETTINGS_KEY
 from beatneat.db.sqlite_uri import sqlite_file_uri
+from beatneat.db.unread_settings import (
+    SAFE_VALUES,
+    UNREADABLE_DOCUMENT_KEY,
+    ReadableSettings,
+    UnreadSettings,
+    readable_settings,
+)
 from beatneat.domain.analytics import junk_genres_of
 from beatneat.platform_paths import DATABASE_FILE_NAME, managed_path
 
+_MARKS = "user-settings-unread-marks-v1"
 PLEX_VERIFICATION_KEY = "plex-verification-v1"
 # 0.8.62 hardening (T0976): Review in a browser's authorization revision (see
 # browser_review_sessions_end). It is not a setting: no profile, export or form carries it.
@@ -120,6 +126,18 @@ def merge_settings(
         before = getattr(base, field)
         mine = getattr(edited, field)
         theirs = getattr(committed, field)
+        if (
+            field == "musicbrainz_enabled"
+            and mine
+            and not before
+            and edited.musicbrainz_mirror_url
+            and edited.musicbrainz_mirror_url == base.musicbrainz_mirror_url
+            and not committed.musicbrainz_mirror_url
+        ):
+            # The address disappeared while the window was open. The person saw a
+            # private address, so this switch cannot authorise the public service.
+            kept.append(field)
+            continue
         if mine != before:
             changed.append(field)
             if theirs != before and theirs != mine:
@@ -155,22 +173,6 @@ def _managed_folders(
     return settings.model_copy(update=changes) if changes else settings
 
 
-def _saved_settings(document: str | None) -> tuple[UserSettings, bool]:
-    """Tolerate only unknown top-level preferences in the local saved document."""
-    if document is None:
-        return UserSettings(), False
-    try:
-        return UserSettings.model_validate_json(document, context="saved_settings"), False
-    except ValidationError as error:
-        errors = error.errors(include_input=False)
-        if any(e["type"] != "extra_forbidden" or len(e["loc"]) != 1 for e in errors):
-            raise
-        known = json.loads(document)
-        for entry in errors:
-            del known[entry["loc"][0]]
-        return UserSettings.model_validate_json(json.dumps(known), context="saved_settings"), True
-
-
 class UserSettingsRepository:
     """Read and write the single versioned operational settings document."""
 
@@ -202,9 +204,10 @@ class UserSettingsRepository:
 
     def parse(self, document: str | None) -> UserSettings:
         """The settings of one saved ``document`` (None: nothing is saved), as ``read`` returns
-        them. For a caller that has read the document itself (``application/lookup_consent``)."""
+        them. For a caller that has read the document itself (``application/lookup_consent``).
+        What this version can't read gives way (``db/unread_settings``)."""
 
-        settings, _ = _saved_settings(document)
+        settings = readable_settings(document).settings()
         # Earlier settings documents saved the full default order even without customization.
         if (
             tuple(settings.home_sections) == _LEGACY_HOME_SECTION_ORDER
@@ -212,6 +215,27 @@ class UserSettingsRepository:
         ):
             settings = settings.model_copy(update={"home_sections": list(HOME_SECTION_LABELS)})
         return _managed_folders(settings)
+
+    def unread(self) -> UnreadSettings | None:
+        """What the saved document holds that this version can't read (0.9.12)."""
+
+        document = self._session.scalar(
+            select(AppSettingModel.value).where(AppSettingModel.key == USER_SETTINGS_KEY)
+        )
+        problem = readable_settings(document).problem
+        marks = self._marks()
+        if not marks:
+            return problem
+        problem = problem or UnreadSettings()
+        return UnreadSettings(
+            unknown=problem.unknown,
+            replaced={
+                **{k: "careful" for k, v in marks.items() if v == "careful"},
+                **problem.replaced,
+            },
+            document=problem.document,
+            kept_lists=tuple(k for k, v in marks.items() if v == "list"),
+        )
 
     def lock_for_update(self) -> None:
         """Begin this session's write transaction before the document is read (0.8.64).
@@ -230,7 +254,13 @@ class UserSettingsRepository:
             .execution_options(synchronize_session=False)
         )
 
-    def save_changes(self, base: UserSettings | None, edited: UserSettings) -> SettingsMerge:
+    def save_changes(
+        self,
+        base: UserSettings | None,
+        edited: UserSettings,
+        *,
+        chosen: frozenset[str] = frozenset(),
+    ) -> SettingsMerge:
         """Save the fields ``edited`` changed from ``base`` onto the committed document (0.8.64).
 
         ``base`` is the copy the saving window last read or saved; ``None`` (settings the window
@@ -242,7 +272,7 @@ class UserSettingsRepository:
         self.lock_for_update()
         committed = self.read()
         merge = merge_settings(committed if base is None else base, edited, committed)
-        self.save(merge.settings)
+        self.save(merge.settings, chosen=chosen.difference(merge.kept))
         return merge
 
     def convert_retired_values(self) -> tuple[RetiredSettingValue, ...]:
@@ -269,7 +299,18 @@ class UserSettingsRepository:
         self.save(self.load())
         return retired
 
-    def save(self, settings: UserSettings) -> None:
+    def mirror_unread(self) -> bool:
+        """Whether the address of a private MusicBrainz mirror is saved and can't be read.
+
+        Until it is entered again, only the person's own switch may send lookups to the public
+        service. A profile holds no address (it belongs to one computer), so it can't decide.
+        """
+        problem = self.unread()
+        return problem is not None and (
+            bool(problem.document) or "musicbrainz_mirror_url" in problem.replaced
+        )
+
+    def save(self, settings: UserSettings, *, chosen: frozenset[str] = frozenset()) -> None:
         """Upsert validated settings without accepting raw credential fields.
 
         0.8.62 hardening (T0976): a save that ends Review in a browser's sessions (a changed
@@ -281,21 +322,26 @@ class UserSettingsRepository:
         0.8.64 (T1015c): once the save commits, the start-up window's hint beside the database
         follows it (:func:`_remember_screen_choices`). Its sequence is assigned in the same
         transaction. The timestamp can repeat or go backwards.
+
+        0.9.12: what this version could not read stays in the document as it was, unless
+        ``settings`` holds another choice for it (``db/unread_settings``).
         """
         model = self._session.scalar(
             select(AppSettingModel).where(AppSettingModel.key == USER_SETTINGS_KEY)
         )
-        stored = _stored_document(model)
+        readable = readable_settings(None if model is None else model.value)
+        kept = self._kept_as_saved(model, readable, settings, chosen)
+        # From here on the document as this version read it: what it could not read decided
+        # nothing.
+        stored = _json_object(readable.text)
         before = _browser_review_authority(stored)
         if model is None:
             model = AppSettingModel(key=USER_SETTINGS_KEY)
             self._session.add(model)
-        # Preserve newer choices in place, never expose them in profiles or live settings.
-        unknown = stored.keys() - UserSettings.model_fields.keys() - RETIRED_SETTINGS.keys()
         managed = _managed_folders(settings, stored=stored)
-        if unknown:
+        if kept:
             values = managed.model_dump(mode="json")
-            values.update({key: stored[key] for key in unknown})
+            values.update(kept)
             model.value = json.dumps(values, separators=(",", ":"))
         else:
             model.value = managed.model_dump_json()
@@ -366,6 +412,92 @@ class UserSettingsRepository:
         _apply_process_settings(settings)
         _remember_screen_choices(self._session, settings, stamp)
 
+    def _kept_as_saved(
+        self,
+        model: AppSettingModel | None,
+        readable: ReadableSettings,
+        settings: UserSettings,
+        chosen: frozenset[str],
+    ) -> dict[str, Any]:
+        """What the save leaves as it is saved now. A document that can't be read at all is
+        kept aside in a row of its own, because the save takes its place."""
+
+        problem = readable.problem
+        if model is None:
+            return {}
+        earlier = self._session.get(AppSettingModel, _MARKS)
+        if problem is None and earlier is None:
+            return {}
+        before = self.parse(model.value)
+        marks = {
+            key: kind
+            for key, kind in self._marks().items()
+            if key not in chosen and getattr(before, key) == getattr(settings, key)
+        }
+        kept = readable.kept(model.value, before, settings)
+        if problem and problem.document:
+            # The original text stays byte for byte in its own row. Other changes do not
+            # turn these stand-ins into choices, even after a second start.
+            self._archive(problem.document, model.value, model.updated_at)
+            marks = {
+                key: "careful"
+                for key in SAFE_VALUES
+                if key not in chosen and getattr(before, key) == getattr(settings, key)
+            }
+        elif problem:
+            for key in chosen:
+                kept.pop(key, None)
+            mirror = "musicbrainz_mirror_url"
+            if mirror in problem.replaced and mirror not in kept:
+                # Do not revive an enabled switch from behind a damaged address.
+                kept.pop("musicbrainz_enabled", None)
+            stored = json.loads(model.value, parse_constant=str)
+            for key in problem.names:
+                if key in kept:
+                    continue
+                original = getattr(before, key, None)
+                if key == mirror or (
+                    isinstance(original, list) and isinstance(stored.get(key), list)
+                ):
+                    self._archive(
+                        problem.unknown.get(key) or problem.replaced[key],
+                        json.dumps({key: stored[key]}),
+                        model.updated_at,
+                        key,
+                    )
+                    if key != mirror and original != getattr(settings, key):
+                        marks[key] = "list"
+        if marks or earlier is not None:
+            self._session.merge(
+                AppSettingModel(key=_MARKS, value=json.dumps(marks), updated_at=datetime.now(UTC))
+            )
+        return kept
+
+    def _archive(self, digest: str, raw: str, stamp: datetime, name: str = "") -> None:
+        self._session.merge(
+            AppSettingModel(
+                key=UNREADABLE_DOCUMENT_KEY + (name[:17] + "-" if name else "") + digest,
+                value=raw,
+                updated_at=stamp,
+            )
+        )
+
+    def _marks(self) -> dict[str, str]:
+        row = self._session.get(AppSettingModel, _MARKS)
+        if row is None:
+            return {}
+        try:
+            data = json.loads(row.value)
+        except (ValueError, RecursionError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            k: v
+            for k, v in data.items()
+            if k in UserSettings.model_fields and v in ("careful", "list")
+        }
+
     def _advance_browser_review_authorization(self, now: datetime) -> None:
         model = self._session.get(AppSettingModel, BROWSER_REVIEW_AUTHORIZATION_KEY)
         revision = load_browser_review_authorization(self._session) + 1
@@ -414,7 +546,8 @@ class CommittedScreenChoices:
     font_size: str
     stamp: str | None
     sequence: int | None
-    unknown_preferences: bool = dataclasses.field(default=False, compare=False)
+    # What the document holds that this version could not read (0.9.12).
+    unread: UnreadSettings | None = dataclasses.field(default=None, compare=False)
 
     def is_current(self, folder: Path) -> bool:
         """Check the active database under the publication lock, without waiting for a writer.
@@ -449,7 +582,8 @@ def committed_screen_choices(session: Session) -> CommittedScreenChoices:
 def _screen_choices(
     document: str | None = None, updated_at: str | None = None, counter: str | None = None
 ) -> CommittedScreenChoices:
-    settings, unknown = _saved_settings(document)
+    readable = readable_settings(document)
+    settings = readable.settings()
     stamp = screen_hint_stamp(datetime.fromisoformat(updated_at)) if updated_at else None
     # Before the first numbered save, the database can still reconcile its legacy hint.
     sequence: int | None = 0
@@ -470,7 +604,7 @@ def _screen_choices(
         str(settings.font_size),
         stamp,
         sequence,
-        unknown,
+        readable.problem,
     )
 
 
@@ -579,15 +713,10 @@ def _forget_screen_hint(session: Session, transaction: SessionTransaction) -> No
         session.info.pop(_SCREEN_HINT_KEY, None)
 
 
-def _stored_document(model: AppSettingModel | None) -> Mapping[str, object]:
-    """The stored settings document as JSON values (empty when none or unreadable)."""
+def _json_object(text: str | None) -> Mapping[str, object]:
+    """A settings document as JSON values (empty when nothing is saved)."""
 
-    if model is None:
-        return {}
-    try:
-        document = json.loads(model.value)
-    except (TypeError, ValueError):
-        return {}
+    document = None if text is None else json.loads(text)
     return document if isinstance(document, dict) else {}
 
 

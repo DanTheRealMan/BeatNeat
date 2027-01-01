@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Final, cast
@@ -18,18 +18,13 @@ from PIL import Image
 
 from beatneat.audio.chapters import (
     VORBIS_CHAPTER,
-    Chapter,
-    chapter_track,
-    for_mp4,
-    more_in_chapters,
-    of_mp4,
-    of_tags,
+    chapters_in,
     put_in_tags,
-    write_mp4,
 )
 from beatneat.audio.id3_reader import EmbeddedArtworkPreview
 from beatneat.audio.lossless_codec import read_wav_info_tags
 from beatneat.audio.media import read_media_embedded_front_cover
+from beatneat.audio.mp4_chapters import write_mp4_chapters
 from beatneat.audio.release_identity import (
     apply_id3_musicbrainz,
     apply_mp4_musicbrainz,
@@ -39,7 +34,18 @@ from beatneat.audio.release_identity import (
     musicbrainz_values_written,
 )
 from beatneat.audio.user_frames import id3_frames, mp4_frames, vorbis_frames
-from beatneat.domain.format_conversion import ConversionTarget
+from beatneat.domain.chapters import (
+    UNREADABLE,
+    Chapter,
+    ChapterForm,
+    ChapterPreview,
+    as_held,
+    mp4_picture_bytes,
+    not_kept,
+    preview_chapters,
+    same_marks,
+)
+from beatneat.domain.format_conversion import ConversionAudioPlan, ConversionTarget
 from beatneat.domain.loudness import managed_name
 from beatneat.domain.metadata import normalize_position
 from beatneat.domain.release_identity import MusicBrainzTags
@@ -212,7 +218,15 @@ _IGNORED_KEYS: Final = frozenset(
     }
 )
 _SINGLE_ID3: Final = {"comment", "lyrics"}
-_NO_CHAPTERS: Final = frozenset({ConversionTarget.WAV, ConversionTarget.AIFF})
+# How each format says its chapters. WAV and AIFF have no way that players know.
+_CHAPTER_FORMS: Final = {
+    ConversionTarget.MP3: ChapterForm.ID3,
+    ConversionTarget.FLAC: ChapterForm.COMMENTS,
+    ConversionTarget.OGG_VORBIS: ChapterForm.COMMENTS,
+    ConversionTarget.OPUS: ChapterForm.COMMENTS,
+    ConversionTarget.ALAC: ChapterForm.MP4,
+    ConversionTarget.AAC: ChapterForm.MP4,
+}
 _NUMERIC_MP4: Final = {"movement number", "track", "disc"}
 _MP4_MOST: Final = 65535
 _DATES: Final = {"date": "Invalid date", "original date": "Invalid original date"}
@@ -227,6 +241,20 @@ class ConversionTags:
     loudness: Fields
     # 0.9.11: as the target can hold them.
     chapters: tuple[Chapter, ...] = ()
+    source_picture_bytes: int = 0
+    length_ms: int = 0
+
+    def chapter_preview(
+        self, path: Path, audio: ConversionAudioPlan, *, length_ms: int | None = None
+    ) -> ChapterPreview:
+        return preview_chapters(
+            self.chapters,
+            _CHAPTER_FORMS.get(audio.target),
+            rate=audio.sample_rate_hz,
+            length_ms=self.length_ms if length_ms is None else length_ms,
+            from_mp3=path.suffix.casefold() == ".mp3",
+            source_picture_bytes=self.source_picture_bytes,
+        )
 
     def names(self) -> tuple[str, ...]:
         names = set(self.fields) | set(self.loudness)
@@ -327,35 +355,46 @@ def read_conversion_tags(
             fields["bpm"] = (str(round(bpm)),)
             if bpm != round(bpm):
                 unmapped.add("Decimals of the BPM")
-    chapters = _chapters(path, media, tags, target, unmapped)
+    chapters, source_pictures, length = _chapters(path, media, tags, target, unmapped)
     cover = _cover(path, tags)
-    return ConversionTags(fields, identifiers, cover, tuple(sorted(unmapped)), loudness, chapters)
+    return ConversionTags(
+        fields,
+        identifiers,
+        cover,
+        tuple(sorted(unmapped)),
+        loudness,
+        chapters,
+        source_pictures,
+        length,
+    )
 
 
 def _chapters(
     path: Path, media: Any, tags: Any, target: ConversionTarget, unmapped: set[str]
-) -> tuple[Chapter, ...]:
+) -> tuple[tuple[Chapter, ...], int, int]:
     """0.9.11: a file's chapters for ``target``, with what stays behind named in ``unmapped``."""
 
     if getattr(media, "cuesheet", None) is not None:
         unmapped.add("Cue sheet inside the file")
     try:
-        found = of_mp4(media) if isinstance(media, MP4) else () if tags is None else of_tags(tags)
+        in_file = chapters_in(path, media, tags)
     except ValueError:
-        unmapped.add("Chapters (their times can't be read)")
-        return ()
-    if not found and isinstance(media, MP4) and chapter_track(path):
-        unmapped.add("Chapters (kept in a chapter track)")
+        unmapped.add(UNREADABLE)
+        return (), 0, 0
     if getattr(tags, "has_chapters", False):
         unmapped.add("Chapters (BeatNeat doesn't read them in this format)")
-    if not found or target in _NO_CHAPTERS:
-        unmapped.update(("Chapters",) if found else ())
-        return ()
-    unmapped.update(more_in_chapters(tags))
-    if target in {ConversionTarget.ALAC, ConversionTarget.AAC}:
-        found, left = for_mp4(found)
-        unmapped.update(left)
-    return found
+    if not (found := in_file.chapters):
+        return (), 0, 0
+    # An estimate based on the original ALAC file already includes its picture track.
+    source_pictures = mp4_picture_bytes(found) if path.suffix.casefold() == ".m4a" else 0
+    if (form := _CHAPTER_FORMS.get(target)) is None:
+        unmapped.add(not_kept(len(found)))
+        return (), source_pictures, 0
+    info = getattr(media, "info", None)
+    length = None if info is None else round(info.length * 1000)
+    kept, left = as_held(found, form, length)
+    unmapped.update((*in_file.more, *left))
+    return kept, source_pictures, length or 0
 
 
 def _fill_from_info(info: Mapping[str, str], fields: Fields, unmapped: set[str]) -> None:
@@ -422,7 +461,10 @@ def write_conversion_tags(
         put_in_tags(tags, planned.chapters, length_ms=round(media.info.length * 1000))
     media.save()
     if planned.chapters and system == "mp4":
-        write_mp4(stage, planned.chapters)
+        # A cut can bring the end of the last one near to that of the song.
+        length = round(media.info.length * 1000)
+        held, _left = as_held(planned.chapters, ChapterForm.MP4, length)
+        planned = replace(planned, chapters=write_mp4_chapters(stage, held))
     _verify_tags(stage, planned, target, replaygain, cover)
 
 
@@ -449,7 +491,7 @@ def _verify_tags(
         raise ValueError("The converted tags did not read back as planned.")
     if not musicbrainz_values_written(MutagenFile(stage).tags, planned.musicbrainz):
         raise ValueError("The converted MusicBrainz identifiers did not read back.")
-    if [it.shown for it in observed.chapters] != [it.shown for it in planned.chapters]:
+    if not same_marks(observed.chapters, planned.chapters):
         raise ValueError("The converted chapters did not read back.")
     if observed.loudness != replaygain:
         raise ValueError("The converted loudness tags did not read back.")

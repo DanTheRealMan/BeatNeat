@@ -523,6 +523,28 @@ TOOL_CHECK_FLAC_REBUILD = Message(
     "Tools, tool check flac rebuild.",
 )
 
+TOOL_CHECK_HIDDEN_SONGS = Message(
+    "settings.tool_check_hidden_songs",
+    "Check for hidden songs",
+    "Hidden songs, tool check hidden songs.",
+)
+TOOL_USE_CHECK_HIDDEN_SONGS = Message(
+    "settings.tool_use_check_hidden_songs",
+    "Check songs for the Windows Hidden mark. When an album is in BeatNeat but a player or File "
+    "Explorer leaves some of its songs out, this check shows which ones are marked.",
+    "Hidden songs, tool use check hidden songs.",
+)
+TOOL_PREF_HIDDEN_SONGS = Message(
+    "settings.tool_pref_hidden_songs",
+    "Repair files looks for hidden songs only when you choose it. Only Windows uses this mark, so "
+    "the check finds nothing on other systems.",
+    "Hidden songs, tool pref hidden songs.",
+)
+TOOL_START_HIDDEN_SONGS = Message(
+    "settings.tool_start_hidden_songs",
+    "Off until you choose it. Each song waits for your choice.",
+    "Hidden songs, tool start hidden songs.",
+)
 TOOL_CHECK_MP4_CONTAINER = Message(
     "settings.tool_check_mp4_container", "Check MP4 containers", "Tools, tool check mp4 container."
 )
@@ -685,7 +707,7 @@ TOOL_PREF_SYNC = Message(
 
 TOOL_PREF_REPAIR = Message(
     "settings.tool_pref_repair",
-    "Repair files starts with all four checks. A shortcut for one problem still checks "
+    "Repair files starts with the four audio checks. A shortcut for one problem still checks "
     "only that problem.",
     "Tools, tool pref repair.",
 )
@@ -820,7 +842,7 @@ TOOL_START_DEPTH = Message(
 
 TOOL_START_REPAIR = Message(
     "settings.tool_start_repair",
-    "All four checks start on so a normal check can find different problems together.",
+    "The four audio checks start on. Hidden songs starts off.",
     "Tools, tool start repair.",
 )
 

@@ -149,6 +149,7 @@ def read_session_factory(database: Path | None, fallback: Callable[[], Session] 
 
     from beatneat.application.worker_reads import _connect
     from beatneat.db import sqlite_library
+    from beatneat.db.engine import LibrarySession
 
     path = str(Path(database))
     sqlite_library.activate(sqlite_library.folder_of_database(path))
@@ -170,8 +171,9 @@ def read_session_factory(database: Path | None, fallback: Callable[[], Session] 
         pool_timeout=POOL_WAIT_SECONDS,
         pool_pre_ping=False,
     )
+    event.listen(engine, "reset", sqlite_library.reset_reads)
     time_sql(engine)
-    return sessionmaker(bind=engine, expire_on_commit=False, future=True)
+    return sessionmaker(bind=engine, class_=LibrarySession, expire_on_commit=False, future=True)
 
 
 __all__ = [

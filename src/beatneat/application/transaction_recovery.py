@@ -53,6 +53,7 @@ from beatneat.application.frame_trim_receipts import (
     recover_pending_frame_trims,
 )
 from beatneat.application.interrupted_restores import recover_interrupted_restores
+from beatneat.application.left_folders import acknowledge, return_held_files, settle_left_folders
 from beatneat.application.lossless_conversion import (
     LosslessRecoverySummary,
     recover_interrupted_conversions,
@@ -67,12 +68,13 @@ from beatneat.application.removal_playlists import recover_pending_removal_playl
 from beatneat.application.sidecar_settlements import SidecarSettlements
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
-from beatneat.db.engine import SessionFactory
+from beatneat.db.engine import SessionFactory, database_path_of
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.identification_repository import IdentificationWorkRepository
 from beatneat.db.lossless_conversion_repository import LosslessConversionEventStore
 from beatneat.db.plex_arrange_journal import PlexArrangeJournal
 from beatneat.db.repositories import ScanJobRepository
+from beatneat.filesystem import work_folder_notes
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,11 +176,16 @@ class TransactionRecoverySummary:
     album_moves_examined: int = 0
     album_moves_waiting: tuple[str, ...] = ()
     album_moves_attention: tuple[str, ...] = ()
+    # 0.9.12: files that a stopped removal held in a hidden folder and that are back at their
+    # places, and the hidden folders this start left as they are (each is named once).
+    held_files_returned: int = 0
+    hidden_folders_left: tuple[str, ...] = ()
 
 
 # Each part of the recovery below, in its order, and what it is about. A part that is not here can't
 # start, so the number of steps that the start of BeatNeat shows is always right.
 MEDIA_RECOVERY_STEPS: Final[Mapping[str, str]] = {
+    "files held by an interrupted removal": "song",
     "interrupted cover writes": "picture",
     "the covers the library shows": "picture",
     "interrupted file changes": "song",
@@ -187,6 +194,7 @@ MEDIA_RECOVERY_STEPS: Final[Mapping[str, str]] = {
     "playlists affected by renaming": "playlist",
     "interrupted conversions to FLAC": "song",
     "other interrupted format conversions": "song",
+    "hidden folders of interrupted changes": "folder file",
     "interrupted companion file creation": "folder file",
     "interrupted companion file removals": "folder file",
     "playlists affected by removals": "playlist",
@@ -240,17 +248,24 @@ def recover_media_transactions(
     """
 
     checks = _RecoveryChecks(before_part)
+    # Only the program that writes this library runs this, before its first write.
+    work_folder_notes.keep_beside(database_path_of(session_factory))
     availability.allow_again()
-    with availability.settling, availability.recovery_run():
-        summary = _recover_media_transactions(
-            session_factory,
-            memo_path=memo_path,
-            checks=checks,
-            on_frame_trim_error=on_frame_trim_error,
-        )
-    if not collect_failures:
-        checks.raise_if_failed()
-    return summary
+    told: list[work_folder_notes.WorkFolderNote] = []
+    with work_folder_notes.settling():
+        with availability.settling, availability.recovery_run():
+            summary = _recover_media_transactions(
+                session_factory,
+                memo_path=memo_path,
+                checks=checks,
+                told=told,
+                on_frame_trim_error=on_frame_trim_error,
+            )
+        if not collect_failures:
+            checks.raise_if_failed()
+        if not checks.failures:
+            acknowledge(told)
+        return summary
 
 
 def _recover_media_transactions(
@@ -258,9 +273,13 @@ def _recover_media_transactions(
     *,
     memo_path: Path | None,
     checks: _RecoveryChecks,
+    told: list[work_folder_notes.WorkFolderNote],
     on_frame_trim_error: Callable[[Exception], None] | None,
 ) -> TransactionRecoverySummary:
     memo = None if memo_path is None else RecoveryMemo(memo_path)
+    held_files = 0
+    with checks.media_part("files held by an interrupted removal"):
+        held_files = return_held_files(session_factory)
     artwork_recovery = ArtworkRecoverySummary()
     with checks.media_part("interrupted cover writes"):
         artwork_recovery = recover_artwork_transactions(
@@ -291,6 +310,11 @@ def _recover_media_transactions(
     format_conversions = 0
     with checks.media_part("other interrupted format conversions"):
         format_conversions = FormatConversionTransactions(session_factory).recover_pending(memo)
+    folders_left: tuple[str, ...] = ()
+    with checks.media_part("hidden folders of interrupted changes"):
+        folders_left = settle_left_folders(
+            session_factory, FormatConversionTransactions(session_factory), told
+        )
     companions = 0
     with checks.media_part("interrupted companion file creation"):
         from beatneat.application.lyric_exports import LyricExports
@@ -389,6 +413,8 @@ def _recover_media_transactions(
         album_moves_examined=album_moves.examined,
         album_moves_waiting=album_moves.waiting,
         album_moves_attention=album_moves.attention,
+        held_files_returned=held_files,
+        hidden_folders_left=folders_left,
     )
 
 

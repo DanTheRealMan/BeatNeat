@@ -205,6 +205,7 @@ def _seed(factory: made.Factory, folder: Path, server: _Server) -> dict[str, str
     made.kodi_clean(factory)
     made.kodi_pictures(factory)
     repair, more = made.jriver_repair(factory, ["Road Songs", "Rain"])
+    copied, copied_more = made.jriver_copy(factory)
     playlist, imported = made.plex_playlist(factory), made.m3u_playlist(factory)
     arranged = made.plex_arranged(factory)
     repeats = made.plex_repeats(factory)
@@ -216,6 +217,11 @@ def _seed(factory: made.Factory, folder: Path, server: _Server) -> dict[str, str
             repair,
             {"status": "undone", "undone_count": 2},
             lambda: more(made.undo_repair(2)),
+        ),
+        "jriver_copy": (
+            copied,
+            {"status": "undone", "message": 'The old list of "Car" in JRiver is back.'},
+            lambda: copied_more(made.undo_repair()),
         ),
         "plex_playlist": (playlist(), {"status": "undone"}, lambda: playlist(*made.UNDONE)),
         "m3u_playlist": (imported(), {"status": "undone"}, lambda: imported(*made.UNDONE)),

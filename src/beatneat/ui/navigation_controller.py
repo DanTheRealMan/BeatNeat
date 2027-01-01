@@ -562,13 +562,16 @@ class NavigationController(WindowController):
             try:
                 # 0.8.64: only the theme is saved; settings saved elsewhere meanwhile are kept.
                 self._window.settings_form.save_setting_changes({"theme": theme})
-            except WriterLeaseUnavailableError as exc:
-                # 0.7.80: read-only (the writer lease): the switch shows the saved theme again.
+            except Exception as exc:
+                # 0.7.80: refused, such as read-only (the writer lease): the switch shows the
+                # saved theme again.
                 self._window.top_bar.theme_switch.blockSignals(True)
                 self._window.top_bar.theme_switch.setCurrentIndex(
                     self._window.top_bar.theme_switch.findData(self._window._user_settings.theme)
                 )
                 self._window.top_bar.theme_switch.blockSignals(False)
+                if not isinstance(exc, WriterLeaseUnavailableError):
+                    raise
                 self._window.writer_lease_controller.show_database_write_refused(str(exc))
                 return
         # 0.8.35 (part QA): the window's theme keys, restyled a turn at a time (the shown part

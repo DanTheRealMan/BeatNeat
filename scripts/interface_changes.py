@@ -31,7 +31,7 @@ _SEGMENT = re.compile(r"^- \*\*(\w+):\*\* (.*?)(?=^- \*\*|\Z)", re.S | re.M)
 # Settings have their own reference, and the other two hold names of operations and of routes.
 _ELSEWHERE = frozenset({"Settings", "Effect", "Interfaces"})
 # "`needed`, *`optional`*." opens the Arguments of every operation that takes any.
-_ACCEPTED = re.compile(r"(?:\*?`\w+`\*?(?:,\s+)?)+\.")
+_ACCEPTED = re.compile(r"\*?`\w+`\*?(?:,\s+\*?`\w+`\*?)*\.")
 _ARGUMENT = re.compile(r"(\*?)`(\w+)`")
 _NAME = re.compile(r"(?:`|<code>)([A-Za-z]\w*)(?:`|</code>)")
 

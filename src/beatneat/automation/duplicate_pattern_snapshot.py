@@ -146,7 +146,7 @@ class _FilterIndex:
         subsets: Sequence[str],
         skipped_groups: Sequence[str],
         plex_groups: frozenset[str],
-    ) -> list[int]:
+    ) -> set[int]:
         candidates = set(offsets)
         if search and not self.vocabulary:
             self.vocabulary = sorted(self.words)
@@ -167,7 +167,7 @@ class _FilterIndex:
                 )
             else:
                 candidates.intersection_update(self.subsets.get(subset, ()))
-        return sorted(candidates)
+        return candidates
 
 
 class ComparisonIndex:
@@ -347,14 +347,27 @@ def _read_page(
     plex_current = (
         plex.comparison_id == index["comparison_id"] and index["generation"] == generation
     )
-    if search or subsets:
-        offsets = _filters(stream, index, start=len(first), stop=index_at).matching(
-            offsets,
+    summary = deepcopy(index["summary"])
+    if search or subsets or skipped_groups:
+        filters = _filters(stream, index, start=len(first), stop=index_at)
+        # Every pattern is a choice, including when a different one is selected.
+        # Match the words and subsets once, before paging, without changing the saved totals.
+        matches = filters.matching(
+            index["offsets"],
             search,
             subsets,
             skipped_groups,
             plex.group_ids if plex_current else frozenset(),
         )
+        for entry in summary.get("patterns", ()):
+            entry["matching_groups"] = len(
+                matches.intersection(index["patterns"].get(entry["id"], ()))
+            )
+        offsets = [position for position in offsets if position in matches]
+        skipped = {filters.groups[group] for group in skipped_groups if group in filters.groups}
+        matching_skipped = len(skipped.intersection(offsets)) if skipped else 0
+    else:
+        matching_skipped = 0
     items = [
         _read_group(stream, position, start=len(first), stop=index_at)
         for position in offsets[offset : offset + limit]
@@ -370,7 +383,8 @@ def _read_page(
                 "comparison_id",
             )
         },
-        "summary": deepcopy(index["summary"]),
+        "summary": summary,
+        "matching_skipped": matching_skipped,
         "compared": True,
         "stale": index["generation"] != generation,
         "plex_facts_observed_at": plex.observed_at if plex_current else None,
@@ -422,6 +436,7 @@ def pattern_page(
             "items": [],
             "count": 0,
             "matching": 0,
+            "matching_skipped": 0,
             "next_offset": None,
         }
     return {

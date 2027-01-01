@@ -85,6 +85,7 @@ from beatneat.db.settings_repository import (
     committed_screen_choices,
 )
 from beatneat.db.ui_state_repository import FirstStartRepository
+from beatneat.db.unread_settings import UnreadSettings
 from beatneat.db.writer_lease import (
     MigrationRefusedError,
     WriterLease,
@@ -120,6 +121,7 @@ from beatneat.ui.startup_launch import (
 from beatneat.ui.startup_launch import load_application_icon as load_application_icon
 from beatneat.ui.startup_launch import read_startup_view, take_early_start
 from beatneat.ui.startup_screen import StartupPresenter, StartupView
+from beatneat.ui.unread_settings_notice import new_notice
 from beatneat.ui.window_build import WINDOW_PARTS, observe_window_build, window_part
 
 # 0.8.64: how long (s) a start waits for the window's first reads before it shows the window
@@ -147,6 +149,7 @@ def run_startup_recovery(
     warn_unclosed: Callable[[tuple[str, ...]], None] | None = None,
     warn_checks: Callable[[tuple[str, ...]], None] | None = None,
     warn_left: Callable[[tuple[str, ...]], None] | None = None,
+    warn_folders: Callable[[tuple[str, ...]], None] | None = None,
     report: Callable[[str], None] | None = None,
 ) -> int:
     """The desktop's startup recovery, run only while it holds the writer lease (0.7.80).
@@ -204,6 +207,8 @@ def run_startup_recovery(
             warn_unclosed(tuple(dict.fromkeys(failure.name for failure in summary.file_failures)))
         if summary.album_files_left and warn_left is not None:
             warn_left(summary.album_files_left)
+        if summary.hidden_folders_left and warn_folders is not None:
+            warn_folders(summary.hidden_folders_left)
     # 0.8.59: a saved choice a release retired is saved as its replacement once, with an
     # Activity row; every reader already sees the replacement, so a refusal changes nothing.
     part("settings from older versions")
@@ -380,11 +385,28 @@ def start_sound_new_songs(window: Any, writer: Any, *, safe_mode: bool) -> Any |
     the window is read-only or closing (closing stops it first, so a run the closing window
     pauses is continued by the program that writes next)."""
 
+    from beatneat.automation.sound_new_songs import start_monitor
+
+    return _start_look(window, writer, "sound_new_songs", start_monitor, safe_mode=safe_mode)
+
+
+def start_playlist_copies(window: Any, writer: Any, *, safe_mode: bool) -> Any | None:
+    """0.9.12: the nightly renewal of playlist copies in other programs, while this desktop holds
+    the writer (``automation/playlist_nightly_operations``), under the same rules."""
+
+    from beatneat.automation.playlist_nightly_operations import start_monitor
+
+    return _start_look(window, writer, "playlist_copies", start_monitor, safe_mode=safe_mode)
+
+
+def _start_look(
+    window: Any, writer: Any, name: str, start_monitor: Callable[..., Any], *, safe_mode: bool
+) -> Any | None:
+    """A look on a thread of its own, kept on the window as ``_{name}_monitor``."""
+
     factory = getattr(window, "_create_ui_automation_service", None)
     if safe_mode or not callable(factory):
         return None
-    from beatneat.automation.sound_new_songs import start_monitor
-
     held: dict[str, Any] = {}
 
     def service() -> Any:
@@ -397,17 +419,17 @@ def start_sound_new_songs(window: Any, writer: Any, *, safe_mode: bool) -> Any |
     def paused() -> bool:
         state = getattr(window, "__dict__", {})
         return getattr(writer, "state", None) != "ready" or any(
-            state.get(name) for name in ("_components_shut_down", "_sound_new_songs_stopped")
+            state.get(flag) for flag in ("_components_shut_down", f"_{name}_stopped")
         )
 
     monitor = start_monitor(
         service,
         transport="desktop",
         paused=paused,
-        report=lambda message: diagnostic_event("sound_new_songs", message=message),
+        report=lambda message: diagnostic_event(name, message=message),
     )
     with suppress(AttributeError, TypeError):
-        window.__dict__["_sound_new_songs_monitor"] = monitor
+        window.__dict__[f"_{name}_monitor"] = monitor
     return monitor
 
 
@@ -671,7 +693,8 @@ class _PreparedDesktop:
     recovery_notice: SessionRecoveryNotice
     # 0.8.65 (ASF3, H1): the files whose interrupted change this start could not close.
     unclosed_changes: tuple[str, ...] = ()
-    unknown_preferences: bool = False
+    # 0.9.12: saved settings this version could not read.
+    unread_settings: UnreadSettings | None = None
 
 
 def _startup_view(paths: AppPaths) -> StartupView:
@@ -685,7 +708,7 @@ def _startup_view(paths: AppPaths) -> StartupView:
 
 def _reconcile_screen_choices(
     presenter: StartupPresenter, data_dir: Path, session_factory: SessionFactory
-) -> bool:
+) -> UnreadSettings | None:
     """Once the database is open (after the restore and the compaction): the saved settings
     decide the start-up window from now on, and the copy beside the database follows them when
     it differs (0.8.64, T1015c; on the start's worker thread).
@@ -696,14 +719,14 @@ def _reconcile_screen_choices(
 
     committed = _committed_screen_choices(session_factory)
     if committed is None:
-        return False
+        return None
     _write_screen_choices(data_dir, committed, force=True)
     again = _committed_screen_choices(session_factory)
     if again is not None and again != committed:
         _write_screen_choices(data_dir, again, force=False)
         committed = again
     presenter.use_saved_choices(committed.startup_screen, committed.theme, committed.font_size)
-    return committed.unknown_preferences
+    return committed.unread
 
 
 def _committed_screen_choices(session_factory: SessionFactory) -> CommittedScreenChoices | None:
@@ -734,7 +757,7 @@ def _prepare_desktop(
     check_update: Callable[[], None],
     *,
     safe_mode: bool,
-    database_opened: Callable[[SessionFactory], bool | None] | None = None,
+    database_opened: Callable[[SessionFactory], UnreadSettings | None] | None = None,
 ) -> _PreparedDesktop:
     """Perform pre-window I/O in order, with no Qt widget work.
 
@@ -769,7 +792,7 @@ def _prepare_desktop(
 
             configure_layout_store(session_factory, paths.data_dir)
             settings = load_user_settings(session_factory)
-            unknown_preferences = bool(database_opened and database_opened(session_factory))
+            unread = None if database_opened is None else database_opened(session_factory)
             if safe_mode:
                 settings = settings.model_copy(
                     update={
@@ -807,6 +830,7 @@ def _prepare_desktop(
                         warn_unclosed=writer.warn_unclosed,
                         warn_checks=writer.warn_checks,
                         warn_left=writer.warn_left,
+                        warn_folders=writer.warn_folders,
                         report=writer.report_recovery,
                     )
                     if check_move and writer.recovery_runs == 1:
@@ -865,7 +889,7 @@ def _prepare_desktop(
             restore,
             recovery_notice,
             unclosed_changes,
-            unknown_preferences,
+            unread,
         )
     except BaseException:
         if writer is not None:
@@ -1287,6 +1311,19 @@ def _start_review_index_check(
     return review_check
 
 
+def _say_unread_settings(
+    unread: UnreadSettings | None, cache_dir: Path, show_startup_notice: Any
+) -> None:
+    """Name the saved settings this version could not read, each once (0.9.12)."""
+
+    if unread is None or not callable(show_startup_notice):
+        return
+    diagnostic_event("saved_settings_unread", settings=list(unread.names))
+    message = new_notice(unread, cache_dir)
+    if message is not None:
+        show_startup_notice(notices.SAVED_CHOICES(), message, warning=True)
+
+
 def _run_desktop(
     app: QApplication,
     window: MainWindow,
@@ -1319,6 +1356,7 @@ def _run_desktop(
     overnight: Any | None = None
     playlist_tags: Any | None = None
     new_songs: Any | None = None
+    copies: Any | None = None
     navidrome: Any | None = None
     restored_songs: Any | None = None
     review_check: ReviewIndexMaintenance | None = None
@@ -1335,8 +1373,7 @@ def _run_desktop(
             elif callable(show_startup_notice):
                 show_startup_notice(title, message, warning=True)
 
-        if prepared.unknown_preferences and callable(show_startup_notice):
-            show_startup_notice(notices.SAVED_CHOICES(), notices.UNKNOWN_CHOICES(), warning=True)
+        _say_unread_settings(prepared.unread_settings, paths.cache_dir, show_startup_notice)
         if restore_error:
             startup_health_notice(
                 "Database restore needs attention",
@@ -1413,6 +1450,8 @@ def _run_desktop(
         playlist_tags = start_playlist_tag_catch_up(window, writer, safe_mode=safe_mode)
         # 0.9.11: the chosen recipe of the Sound workshop on new songs.
         new_songs = start_sound_new_songs(window, writer, safe_mode=safe_mode)
+        # 0.9.12: the playlist copies in other programs that are renewed every night.
+        copies = start_playlist_copies(window, writer, safe_mode=safe_mode)
         navidrome = start_navidrome_scans(session_factory, safe_mode=safe_mode)
         restored_songs = follow_restored_songs(window, safe_mode=safe_mode)
         if isinstance(window, QObject):
@@ -1445,6 +1484,8 @@ def _run_desktop(
             playlist_tags.stop()
         if new_songs is not None:
             new_songs.stop()
+        if copies is not None:
+            copies.stop()
         if navidrome is not None:
             navidrome.stop()
         if restored_songs is not None:

@@ -104,6 +104,7 @@ from beatneat.db.plex_repair_journal import (
     RepairJournal,
     validate_hex_id,
 )
+from beatneat.domain.not_in_library import NO_RECORD
 from beatneat.domain.plex_agent_identity import (
     CandidateFacts,
     FilesContext,
@@ -1160,7 +1161,7 @@ class PlexAgentMismatchOperations:
                 if found is not None:
                     entries.append(found)
         if not entries:
-            raise ValueError("No such agent-match fix in the journal.")
+            raise ValueError(NO_RECORD)
         _settings, client, _mapper = self._service._configured_plex()
         results: list[dict[str, Any]] = []
         for entry in entries:

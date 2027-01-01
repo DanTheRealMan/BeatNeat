@@ -6,6 +6,7 @@ import errno
 import os
 import stat
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
@@ -14,13 +15,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from beatneat.filesystem import no_replace
+from beatneat.domain.work_folders import work_folder_id
+from beatneat.filesystem import no_replace, work_folder_notes
+from beatneat.filesystem.work_folder_notes import WorkFolderNote
 
 if TYPE_CHECKING:
     from beatneat.application.exact_files import Content, Opened
 
 # The folder beside a copy in which it waits for its removal.
 PRIVATE_FOLDER = ".beatneat-recovery-"
+# How long a player or a scan may still read a song that such a drive hides until then.
+_READ_SECONDS = 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +49,25 @@ class _Entry:
         from beatneat.application.exact_files import Opened
 
         flags = os.O_RDONLY | vars(os)["O_NOFOLLOW"] | vars(os)["O_NONBLOCK"]
-        return Opened(os.open(self.name, flags, dir_fd=self.directory))
+        descriptor = os.open(self.name, flags, dir_fd=self.directory)
+        try:
+            return Opened(descriptor)
+        except OSError:
+            os.close(descriptor)
+            raise
+
+    def open_moved(self) -> Opened:
+        """Some drives hide a moved file as long as any program has it open. Most only read it
+        for a moment."""
+
+        until = time.monotonic() + _READ_SECONDS
+        while True:
+            try:
+                return self.open_read()
+            except FileNotFoundError:
+                if time.monotonic() >= until:
+                    raise
+            time.sleep(0.05)
 
     def move_to(self, other: _Entry) -> None:
         no_replace.move_posix(
@@ -86,8 +109,28 @@ def _private(directory: int) -> bool:
 
 
 @contextmanager
-def _private_folder(parent: int) -> Iterator[tuple[Path, int]]:
+def _private_folder(parent: int, path: Path, status: os.stat_result) -> Iterator[tuple[Path, int]]:
+    """0.9.12: a note says where the folder will be and what for, before it is made. It goes when
+    the folder is gone. So the next start finds what a stopped program left
+    (``application/left_folders``)."""
+
     folder = Path(f"{PRIVATE_FOLDER}{uuid4().hex}")
+    place = Path(os.path.abspath(path.parent)) / folder
+    work_folder_notes.write(WorkFolderNote(place, path.name, status.st_size, status.st_mtime_ns))
+    try:
+        with _made(folder, parent) as directory:
+            yield folder, directory
+    finally:
+        try:
+            os.stat(folder, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            work_folder_notes.forget(place)
+        except OSError:
+            pass  # nobody can tell now: the next start looks
+
+
+@contextmanager
+def _made(folder: Path, parent: int) -> Iterator[int]:
     os.mkdir(folder, mode=0o700, dir_fd=parent)
     created = os.stat(folder, dir_fd=parent, follow_symlinks=False)
     with _directory(folder, parent=parent) as directory:
@@ -96,7 +139,7 @@ def _private_folder(parent: int) -> Iterator[tuple[Path, int]]:
         try:
             if not _private(directory):
                 raise PermissionError(errno.EACCES, "Recovery needs a private folder", folder)
-            yield folder, directory
+            yield directory
         finally:
             # A failed return leaves the held file here. Never follow a replacement directory.
             with suppress(OSError):
@@ -104,22 +147,59 @@ def _private_folder(parent: int) -> Iterator[tuple[Path, int]]:
                     os.rmdir(folder, dir_fd=parent)
 
 
-def _take(source: _Entry, held: _Entry, descriptor: Opened) -> Content | None:
-    """The bytes from before a plain move: the drive may need the file closed and opened again."""
+def _still_held(
+    entry: _Entry, opened: Opened, before: os.stat_result, *, identified: bool = False
+) -> bool:
+    """Check the open file and the private name against the same post-move stamp."""
+    from beatneat.application.exact_files import same_id
+
+    current = os.fstat(opened)
+    if not current.st_nlink or not _unchanged(before, current):
+        return False
+    named = entry.stat()
+    return (
+        stat.S_ISREG(named.st_mode)
+        and named.st_nlink > 0
+        and (not identified or same_id(opened.info, named))
+        and _unchanged(before, named)
+    )
+
+
+def _bytes(opened: Opened) -> Content:
+    """What the last check read of this open file. Only a check that did not read it all, such as
+    one of the file number, leaves that to us: a long song on a share takes many seconds."""
     from beatneat.application.exact_files import descriptor_content
 
+    return opened.seen or descriptor_content(opened)
+
+
+def _take(
+    source: _Entry, held: _Entry, descriptor: Opened, path: Path
+) -> tuple[bool, Content | None]:
+    """Whether the file was still the one opened and was moved, and the proof a plain move needs.
+
+    A plain move can invalidate the open handle. Save its proof while we can.
+    """
     try:
         source.move_to(held)
-        return None
     except OSError as error:
-        if error.errno not in no_replace.NO_EXCLUSIVE_MOVE or not held.absent():
+        if error.errno not in no_replace.NO_EXCLUSIVE_MOVE:
             raise
-        proof = descriptor_content(descriptor)
-        # Only this operation can write into its new private folder. Never use a replacing
-        # rename in the other direction, where a writer can take the name.
-        held.require_private()
-        os.rename(source.name, held.name, src_dir_fd=source.directory, dst_dir_fd=held.directory)
-        return proof
+    else:
+        return True, None
+
+    proof = _bytes(descriptor)
+    if not _still_held(source, descriptor, descriptor.info) or not _bound(
+        source.directory, path.parent
+    ):
+        return False, None
+    # Only this operation can write into its new private folder. Never use a replacing
+    # rename in the other direction, where a writer can take the name.
+    held.require_private()
+    if not held.absent():
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), held.name)
+    os.rename(source.name, held.name, src_dir_fd=source.directory, dst_dir_fd=held.directory)
+    return True, proof
 
 
 def _matches(entry: _Entry, descriptor: Opened, *, look: bool = False) -> bool:
@@ -248,55 +328,72 @@ def _retire(
     close_source: Callable[[], None],
     release: Callable[[], None] | None,
 ) -> bool:
-    from beatneat.application.exact_files import descriptor_content, same_id, version
+    from beatneat.application.exact_files import same_id, version
 
-    proof = _take(source, held, descriptor)
+    taken, proof = _take(source, held, descriptor, path)
+    if not taken:
+        return False
     removed = False
-    moved = descriptor
+    reopened = None
     try:
-        # The move changes ctime. From here even a same-length write invalidates the proof.
+        before: os.stat_result | None
         try:
-            linked = os.fstat(descriptor)
-        except FileNotFoundError:
-            # A Windows folder shared with a container finds a moved file when nobody has it open.
+            os.fstat(descriptor)  # fails first on a folder shared with a container
+            named = held.stat()
+            # Some drives show the open file's new change time only after a look at the name.
+            before = os.fstat(descriptor)
+        except OSError:
             if proof is None:
                 raise
+            before = None
+        if before is None:
+            # On a Windows folder shared with a container even fstat and lookup by the new
+            # name can fail until close. The OS may reuse the descriptor number immediately.
             close_source()
-            if release is not None:
-                release()
-            moved = held.open_read()
-            if (
-                not same_id(descriptor.info, moved.info)
-                or version(descriptor.info) != version(moved.info)
-                or descriptor_content(moved) != proof
-            ):
+            try:
+                reopened = held.open_read()
+            except FileNotFoundError:
+                if release is not None:
+                    release()  # the caller has the same file open
+                reopened = held.open_moved()
+            before = reopened.info
+            named = held.stat()
+            # Only this operation writes into its private folder. So size and bytes decide here,
+            # also on a drive without steady file numbers.
+            if version(descriptor.info) != version(before):
                 return False
-            linked = moved.info
-        if not linked.st_nlink:
-            return False
-        if moved is descriptor and not same_id(descriptor.info, held.stat()):
-            # Nothing says that the file in the private folder is the one opened before. Read
-            # the file that will be removed.
-            moved = held.open_read()
-        before = os.fstat(moved)
+        else:
+            if not before.st_nlink or not _unchanged(before, named):
+                return False
+            if not same_id(descriptor.info, named):
+                # Nothing says that the file in the private folder is the one opened before. The
+                # last check gets the file that goes, and that has to have the same bytes.
+                proof = proof or _bytes(descriptor)
+                reopened = held.open_read()
+                before = os.fstat(reopened)
+                if not _unchanged(before, named):
+                    return False
+        moved = descriptor if reopened is None else reopened
+        # The move changes ctime. From here even a same-length write invalidates the proof.
+        moved.seen = None
         os.lseek(moved, 0, os.SEEK_SET)
         if (
             not _matches(held, moved, look=True)
             or not verifier(moved)
+            or (proof is not None and _bytes(moved) != proof)
             or not source.absent()
             or not _bound(source.directory, path.parent)
             or not _bound(held.directory, folder, parent=source.directory)
             or not _private(held.directory)
-            or not _unchanged(before, os.fstat(moved))
-            or not _matches(held, moved, look=True)
+            or not _still_held(held, moved, before, identified=same_id(moved.info, named))
         ):
             return False
         os.unlink(held.name, dir_fd=held.directory)
         removed = True
         return True
     finally:
-        if moved is not descriptor:
-            os.close(moved)
+        if reopened is not None:
+            os.close(reopened)
         if not removed:
             try:
                 _put_back(held, source)
@@ -304,10 +401,35 @@ def _retire(
                 raise _return_error(path, source, held, folder, error) from error
 
 
+def _retire_held(
+    path: Path, held: _Entry, descriptor: Opened, verifier: Callable[[Opened], bool]
+) -> bool:
+    """A stopped removal or conversion already has a private folder. Never nest another.
+
+    The name alone grants no permission. Require the same private directory, the original
+    open file and the caller's final check of the bytes and any surviving copy.
+    Nothing is moved here, so one check is the first and the last.
+    """
+    from beatneat.application.exact_files import same_id
+
+    if not _private(held.directory) or not _still_held(held, descriptor, descriptor.info):
+        return False
+    identified = same_id(descriptor.info, held.stat())
+    if (
+        not verifier(descriptor)
+        or not _bound(held.directory, path.parent)
+        or not _private(held.directory)
+        or not _still_held(held, descriptor, descriptor.info, identified=identified)
+    ):
+        return False
+    os.unlink(held.name, dir_fd=held.directory)
+    return True
+
+
 def retire_posix_copy(
     path: Path, verifier: Callable[[Opened], bool], release: Callable[[], None] | None = None
 ) -> bool:
-    """Keep the inode and both directories open. Never unlink a name in the shared folder.
+    """Keep both directories open. Never unlink a name in the shared folder.
 
     ``release`` closes what the caller has open of this file. It is only called after a plain
     move, on a drive that finds a moved file again when nobody has it open."""
@@ -319,17 +441,21 @@ def retire_posix_copy(
             source = _Entry(parent, Path(path.name))
             descriptor = source.open_read()
             original.callback(os.close, descriptor)
+            if not _unchanged(metadata, os.fstat(descriptor)) or not _matches(
+                source, descriptor, look=True
+            ):
+                return False
+            if work_folder_id(path.parent.name) is not None:
+                return _retire_held(path, source, descriptor, verifier)
             if (
-                not _unchanged(metadata, os.fstat(descriptor))
-                or not _matches(source, descriptor, look=True)
-                or not verifier(descriptor)
+                not verifier(descriptor)
                 or not _unchanged(metadata, os.fstat(descriptor))
                 or not _unchanged(metadata, source.stat())
                 or not _matches(source, descriptor, look=True)
                 or not _bound(parent, path.parent)
             ):
                 return False
-            with _private_folder(parent) as (folder, directory):
+            with _private_folder(parent, path, metadata) as (folder, directory):
                 held = _Entry(directory, source.name)
                 return _retire(
                     descriptor, path, source, held, folder, verifier, original.close, release

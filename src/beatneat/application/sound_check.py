@@ -62,6 +62,7 @@ from beatneat.application.sound_readings import (
     Reading,
     ReadSilence,
     SongFacts,
+    cut_chapters,
     cut_of,
     plays_on,
     times_that_would_move,
@@ -76,12 +77,13 @@ from beatneat.application.sound_rows import (
     notes_of,
     step_rows,
 )
-from beatneat.audio.chapters import chapter_track
+from beatneat.audio.chapters import lose_frames, read_chapters
 from beatneat.audio.format_conversion_tags import read_conversion_tags
 from beatneat.audio.lossless_codec import LosslessCodecError
 from beatneat.audio.whole_tags import places_inside
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.domain.audio_leveling import LevelingMode
+from beatneat.domain.chapters import CUT_UNREADABLE, UNREADABLE, cut_texts
 from beatneat.domain.format_conversion import (
     ConversionAudioPlan,
     ConversionPlanningError,
@@ -124,7 +126,7 @@ NAME_TAKEN: Final = (
     "The new file would have the name of the song itself. Choose another folder, another format, "
     "or let it replace the song."
 )
-# The page has this sentence in every language (``ui/sound_words.said_by_service``).
+# The page has these sentences in every language (``ui/sound_words.said_by_service``).
 SONG_GONE: Final = (
     "The file isn't there now. Turn on its drive or share, or scan its folder if you moved the "
     "file."
@@ -730,9 +732,33 @@ class SoundCheck:
             tags = read_conversion_tags(source, plan.audio.target)
             same = not one.new_format or source.suffix.casefold() == plan.audio.target.suffix
             inside = places_inside(source) if same and _places_move(plan) else None
-            if same and source.suffix.casefold() == ".m4a" and chapter_track(source):
-                one.notes.append("Its chapters can't go along.")
-        except (LosslessCodecError, MutagenError, OSError, ValueError) as error:
+            stays = () if same else tags.unmapped
+            if same and source.suffix.casefold() == ".m4a":
+                # Its chapters are no tags, so they are planned like those of another format.
+                stays = tuple(name for name in tags.unmapped if "hapter" in name)
+            elif same and UNREADABLE in tags.unmapped and lose_frames(source):
+                stays = (UNREADABLE,)
+            if plan.does(StepKind.CUT):
+                try:
+                    # Also for another format: marks that can't be read are no marks to it.
+                    marks = read_chapters(source)
+                except ValueError:
+                    one.out("held", CUT_UNREADABLE)
+                    return
+                moved = cut_chapters(marks if same else tags.chapters, plan)
+                one.notes += cut_texts(moved)
+                tags = replace(tags, chapters=moved.chapters)
+            chapters = tags.chapter_preview(
+                source,
+                plan.audio,
+                length_ms=round(plan.output_samples * 1000 / plan.audio.sample_rate_hz),
+            )
+            if chapters.reason:
+                one.out("held", chapters.reason)
+                return
+            if chapters.note:
+                one.notes.append(chapters.note)
+        except (LosslessCodecError, MutagenError, OSError, ValueError, MemoryError) as error:
             one.out("refused", cannot_read(error), "unreadable")
             return
         if inside is not None:
@@ -741,7 +767,8 @@ class SoundCheck:
         one.item = replace(
             one.item,
             tags_to_copy=tags.names(),
-            unmapped_fields=() if same else tags.unmapped,
+            unmapped_fields=stays,
+            chapters=chapters,
         )
 
     def _targets(self, looked: Sequence[_Looked], claims: Claims) -> None:
@@ -861,7 +888,9 @@ class SoundCheck:
             ),
             "before": before,
             "after": (
-                after_of(one.reading, planned) if written and one.reading is not None else None
+                after_of(one.reading, planned, item.chapters)
+                if written and one.reading is not None
+                else None
             ),
         }
         document: Document = {"row": row, "why": one.why}

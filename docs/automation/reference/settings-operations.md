@@ -93,6 +93,9 @@ AcoustID tests use the built-in application key if available and no override is 
 <details>
 <summary><code>settings.get</code>: Read every credential-free setting.</summary>
 
+The optional `_unread_settings` lists names under `careful`, `default`, `partial` and `kept_lists`
+when saved choices could not be read. It is read-only.
+
 - **Arguments:** none.
 - **Result:** the settings document: desktop prompts (`write_confirmation_policy`: `current`,
   `always`, `significant`, `approved`; automation confirmation is still mandatory), immediate Apply,
@@ -296,15 +299,19 @@ refused under `rule_conflict_updates` = `refuse_unresolvable` (the default); a r
 refused with the name of its replacement.
 
 - **Arguments:** `changes`. `changes` (an object of setting keys and new values).
-- **Result:** the saved settings, `rule_conflicts` (the conflicts the change introduces, as
-  `settings.conflicts` reports them), `warnings` (a recovery limit above the limit proposed from the
-  recovery volume, or more than the volume could hold; it never refuses for them) and
+- **Result:** the saved settings, `_unread_settings` when present (as in `settings.get`),
+  `rule_conflicts` (the conflicts the change introduces, as `settings.conflicts` reports them),
+  `warnings` (a recovery limit above the limit proposed from the recovery volume, more than the
+  volume could hold, or a damaged MusicBrainz mirror address that keeps lookups off) and
   `sqlite.pending_restart` when `sqlite_library` changed (written beside the database for the next
   start).
 - **Safety:** writes the database (settings).
-- **Settings:** `rule_conflict_updates`. Use `trusted_tag_folders` for up to 64 local folder paths.
-  Prefix a path with ! for normal research. The closest folder wins. The AudD pilot has three
-  machine-local settings, `commercial_recognition`, `commercial_recognition_invoice_microunits` and
+- **Settings:** `rule_conflict_updates`. Naming a setting confirms even its displayed fallback. To
+  use public MusicBrainz after a damaged mirror address, send `musicbrainz_enabled` as true and
+  `musicbrainz_mirror_url` as null or empty together. Use `trusted_tag_folders` for up to 64 local
+  folder paths. Prefix a path with ! for normal research. The closest folder wins. The AudD pilot
+  has three machine-local settings, `commercial_recognition`,
+  `commercial_recognition_invoice_microunits` and
   `commercial_recognition_spending_limit_microunits`. The amounts are integer millionths of one US
   dollar. Use desktop Settings to change these choices and confirm the shown quote and limit.
   Sending requires separate approval after completed playback. Only desktop Settings can turn on

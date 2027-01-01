@@ -195,7 +195,9 @@ No song is changed.
   `status`, `reason`, `steps`, `left_out`, `notes`, `before`, `after` (sizes and bitrates are
   estimates), `gain_db`, `made_from_lossy`, `album_group` (songs that only go together) and
   `change`, the key that `library.sound.preview` takes. A song written since the check is no longer
-  ready.
+  ready. The estimate in `after.size_bytes` includes the chapter pictures the new file keeps. Extra
+  MP3 copies of 5 MB or more appear in `notes`. A song whose pictures exceed the MP3 tag limit or
+  whose chapters run too late for M4A is held with a reason and no change key.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_sound_rows` · HTTP `POST /v1/library/sound/rows` · terminal
@@ -232,7 +234,8 @@ No song is changed.
   an album that share one gain are written as a whole or not at all. Pause, Continue and Cancel work
   between songs.
 - **Result:** `items` with `operation_id`, `path`, `target`, `state` (`COMMITTED` is done),
-  `message` and `can_undo`, `counts` and `stopped`.
+  `message` and `can_undo`, `counts` and `stopped`. `notes` says what a song lost, such as chapter
+  marks that went with a cut or that the new format can't hold.
 - **Safety:** confirmed media writes with verified recovery and Undo.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `preview_id`.
@@ -339,12 +342,15 @@ the last scan, and `out_of_reach_count` (files of any kind that it could not rea
   beside-original or replace-original candidates, the confirmation binds only the first 50
   candidates. Preview `pilot.remaining_paths` separately for the rest.
 - **Result:** a one-use `confirmation_id` and a preview of the exact sources, targets, verification
-  and unmapped fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`.
-  `quality_loss` says what the sound loses for good: empty, `reduced` (fewer bits or a lower rate),
-  `lossy` or `lossy_again`; `quality_note` says it in words. A lossless file of a loud lossy song is
-  made quieter so that it doesn't clip: `audio` has the decibels as `headroom_db`. `named_in` lists
-  cue and checksum files that go on naming a replaced file. When conversion leaves out ARTISTS, the
-  row includes `song_artists_note`. The WAV and SHN preset lists untouched companion files. Result
+  and unmapped fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`. Ready rows
+  give `chapter_picture_bytes` for the new format. `chapters_note` explains lost chapters or extra
+  MP3 copies of 5 MB or more. A song whose chapter pictures exceed the MP3 tag limit or whose
+  chapters run too late for M4A is `unsupported` with a reason. `quality_loss` says what the sound
+  loses for good: empty, `reduced` (fewer bits or a lower rate), `lossy` or `lossy_again`;
+  `quality_note` says it in words. A lossless file of a loud lossy song is made quieter so that it
+  doesn't clip: `audio` has the decibels as `headroom_db`. `named_in` lists cue and checksum files
+  that go on naming a replaced file. When conversion leaves out ARTISTS, the row includes
+  `song_artists_note`. The WAV and SHN preset lists untouched companion files. Result
   `playlist_edits` shows exact local entries that follow a replaced path. `playlist_problems` lists
   exceptions and `playlist_exception_confirmation_id` binds the choice to leave those playlists
   unchanged. A library folder the search could not look in (`kind` `folder`) asks for no choice:
@@ -1003,14 +1009,17 @@ An MP3 can need both of its repairs; the second one is planned for the file as t
 it.
 
 - **Arguments:** `paths`, *`accept_possible_loss`*, *`repairs`*. `paths`; optional `repairs` (only
-  these of the four); optional `accept_possible_loss`, the songs whose possible audio loss the
-  person accepted one by one.
-- **Result:** per song its `status` (`ready`, `needs_choice`, `not_needed`, `refused` with a
-  `reason`, or `skipped` for another format) and its `repairs` in the order they run, each with its
-  own status, `plan` and `messages`; `needs_choice_count`, `repair_count`, `recovery_capacity` and
-  the `confirmation_id`. A song waits as `needs_choice` when a gap in an MP3 may once have been
-  audio, or when a FLAC to encode again does not match its own audio checksum (MD5) or has none; it
-  is left out whole until its path is in `accept_possible_loss`.
+  the named checks). On Windows, explicitly include `hidden_songs` to check the Hidden mark. A
+  hidden song gets only this repair. Choose songs individually. The step reports `changed_on` from
+  matching journals, or null when nothing is known. A dot name, a hidden folder, a link, the System
+  mark or a song that is only online prevents this repair. Optional `accept_possible_loss`, the
+  songs whose possible audio loss the person accepted one by one.
+- **Result:** each `status` (`ready`, `needs_choice`, `not_needed`, `refused` with a `reason`, or
+  `skipped` for another format) and its `repairs` in the order they run, each with its own status,
+  `plan` and `messages`; `needs_choice_count`, `repair_count`, `recovery_capacity` and the
+  `confirmation_id`. A song waits as `needs_choice` when a gap in an MP3 may once have been audio,
+  or when a FLAC to encode again does not match its own audio checksum (MD5) or has none; it is left
+  out whole until its path is in `accept_possible_loss`.
 - **Safety:** preview; changes nothing. Each song is read whole, so many songs are best as a run.
   The older previews of the single repairs stay available.
 - **Effect:** preview.
@@ -1074,12 +1083,12 @@ own backup, checks and receipt.
   `error`), the seconds removed at each end, the length before and after, the tags that are removed
   or set because they measured the whole old audio, how a player that ignores an MP3's gapless
   header differs, `recovery_capacity` and the `confirmation_id`. MP3 (whole frames, nothing is
-  encoded again), FLAC (encoded again without loss), WAV and AIFF are trimmed to the sample.
-  Refused: other formats, chapters, cue sheets, cue points and beat grids of DJ programs,
-  synchronized lyrics the cut would move, damaged files, and a file that changed since the plan or
-  left the Library (`not_in_library`); one refused file does not stop the others. `library_note`
-  says when a proposal waiting in Review goes because it was made from the old audio, or an approval
-  because the file has changed after it.
+  encoded again), FLAC (encoded again without loss), WAV and AIFF are trimmed to the sample. Chapter
+  marks move with the cut. Refused: other formats, cue sheets, cue points and beat grids of DJ
+  programs, synchronized lyrics the cut would move, damaged files, and a file that changed since the
+  plan or left the Library (`not_in_library`); one refused file does not stop the others.
+  `library_note` says when a proposal waiting in Review goes because it was made from the old audio,
+  or an approval because the file has changed after it.
 - **Safety:** preview; changes nothing.
 - **Settings:** `flac_compression_level` is bound.
 - **Limits:** never run automatically.

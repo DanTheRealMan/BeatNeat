@@ -55,7 +55,13 @@ from beatneat.automation.format_conversion_operations import ConversionScope
 from beatneat.automation.measure_left_out import LEFT_OUT_ARGUMENT, SongsLeftOut, songs_left_out
 from beatneat.automation.runs import SCHEDULED_BY
 from beatneat.automation.writer_permit import WriterPermit, WriterPermitRefused
-from beatneat.db.inventory_scope import ABSENT_AT_SCAN_REASONS, library_files, normalize_path
+from beatneat.db.folded_text import folded_text, text_key
+from beatneat.db.inventory_scope import (
+    ABSENT_AT_SCAN_REASONS,
+    library_files,
+    normalize_path,
+    of_album,
+)
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository
 from beatneat.db.tempo_key_batch_repository import (
@@ -980,11 +986,11 @@ def _scope_query(
     else:
         query = query.where(*library)
     if scope.album is not None:
-        query = query.where(func.lower(model.album) == scope.album.lower())
+        query = query.where(of_album(model, scope.album))
         if scope.album_artist is not None:
             query = query.where(
-                func.lower(func.coalesce(model.album_artist, model.artist))
-                == scope.album_artist.lower()
+                text_key(func.coalesce(model.album_artist, model.artist))
+                == folded_text(scope.album_artist)
             )
     if scope.suffixes:
         query = query.where(_suffixes(tuple(f".{s.lstrip('.').lower()}" for s in scope.suffixes)))

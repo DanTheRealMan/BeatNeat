@@ -123,6 +123,8 @@ _LOOK_SECONDS = 1.0
 # How many readings are listed while the measurement still runs. The rest come at its end.
 LIVE_ROWS: Final = 500
 _EVERY: Final = ""
+# How many of the files that an Undo left are named in the card.
+_NAMED: Final = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +399,19 @@ def run_items(run: Mapping[str, Any], *, in_doubt: bool = False) -> list[Documen
 
     items = (run.get("result") or {}).get("items") or ()
     return [item for item in items if bool(item.get("in_doubt")) == in_doubt]
+
+
+def undo_left_words(left: Mapping[str, str]) -> str:
+    """How many files an Undo left as they are. Of several, the first five by name with the
+    reason of each."""
+
+    first = list(left.items())[:_NAMED]
+    if len(left) == 1:
+        return labels.TOOL_MEASURE_UNDO_LEFT(n=1, detail=first[0][1])
+    names = " ".join(f"{PureWindowsPath(path).name}: {why}" for path, why in first)
+    if more := len(left) - len(first):
+        names = labels.CHANGE_MORE(names=names, n=more)
+    return labels.TOOL_MEASURE_UNDO_LEFT(n=len(left), detail=names)
 
 
 def _doubt_words(doubts: Mapping[str, str]) -> str:
@@ -1944,8 +1959,8 @@ class MeasuringPage(ToolShell):
         if result.stopped:
             words.append(labels.TOOL_MEASURE_UNDO_STOPPED(n=len(self._undoable())))
         open_ones = result.unsure | result.in_doubt
-        if stays := [why for path, why in result.left_out.items() if path not in open_ones]:
-            words.append(labels.TOOL_MEASURE_UNDO_LEFT(n=len(stays), detail=stays[0]))
+        if stays := {path: why for path, why in result.left_out.items() if path not in open_ones}:
+            words.append(undo_left_words(stays))
         words.append(
             _doubt_words(
                 {path: why for path, why in result.left_out.items() if path in result.in_doubt}
@@ -2525,5 +2540,6 @@ __all__ = [
     "run_items",
     "setting_name",
     "submit_run",
+    "undo_left_words",
     "writer",
 ]

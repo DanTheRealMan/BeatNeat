@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -69,6 +70,7 @@ from beatneat.application.playlist_file_updates import require_playlist_roots
 from beatneat.application.playlist_turns import PlaylistTurnTimeout, playlist_turn
 from beatneat.application.playlists_left import PLAYLISTS_LEFT, playlists_left_sentences
 from beatneat.application.recovery_retirement import PRIVATE_FOLDER
+from beatneat.application.write_space import drive_full, space_status
 from beatneat.audio.decoded_audio import DecodeUnavailableError
 from beatneat.audio.fingerprint import FingerprintGenerationError
 from beatneat.audio.format_conversion_codec import ConversionEncoding, conversion_encoding
@@ -117,11 +119,14 @@ from beatneat.domain.format_conversion import (
 from beatneat.domain.path_limits import bounded_operation_name
 from beatneat.domain.sound_chain import ENHANCED_STAYS_AWAY, may_replace
 from beatneat.domain.sound_plan import SoundRecord
+from beatneat.domain.work_folders import work_folder_id
+from beatneat.filesystem import work_folder_notes
 
 if TYPE_CHECKING:
     from beatneat.application.recovery_memo import RecoveryMemo
 
 RECOVERY_NAMESPACE = "format-conversion-recovery"
+_STAGE_FOLDER: Final = ".convert-"
 _COMPANION: Final = ".companion-"
 _ALBUM_COMPENSATION = "leveling_album_compensation"
 # Why recovery closes a conversion that never got into place. Its original is there.
@@ -203,6 +208,10 @@ _CHECK_ERRORS = (
     ID3WriteError,
     MutagenError,
 )
+# What a value that no format foresees can lead to while a song's new file is made. Only that song
+# stops for it, and Python's own words for it say nothing to a person.
+_ODD_VALUES = (struct.error, ArithmeticError, LookupError, MemoryError)
+_ODD_SONG: Final = "Something in this song can't be written, so the song stays as it is."
 
 
 class _AsItStands(ValueError):
@@ -257,7 +266,7 @@ class _Paths:
             target=target,
             recovery_root=root,
             backup=root / RECOVERY_NAMESPACE / entry / f"original{source.suffix}",
-            stage=target.parent / f".convert-{entry}" / f".audio{target.suffix}",
+            stage=target.parent / f"{_STAGE_FOLDER}{entry}" / f".audio{target.suffix}",
             retire_source=retire_source,
             original_stays=original_stays,
         )
@@ -634,14 +643,17 @@ class FormatConversionTransactions:
         be the same file before and after, byte for byte."""
         paths, original = work.paths, work.original
         folder_stat = None
+        saving = False
         try:
             self._require_original(work)
             if (refusal := wavpack_path_change_refusal(paths.source)) is not None:
                 raise ValueError(refusal)
             self._require_open_target(paths)
             if not paths.original_stays:
+                saving = True
                 paths.backup.parent.mkdir(parents=True, exist_ok=False)
                 _copy_exact(paths.source, paths.backup, _bytes(original))
+                saving = False
             created = self._make_destination(paths)
             _assert_no_reparse_components(paths.stage)
             paths.stage.parent.mkdir(mode=0o700)
@@ -693,11 +705,19 @@ class FormatConversionTransactions:
                 # tags or moves it.
                 proof["stream_md5"], proof["stream_seconds"] = stream
             return ConversionStage(work, proof)
-        except _CHECK_ERRORS as error:
+        except (*_CHECK_ERRORS, *_ODD_VALUES) as error:
             for index in range(len(work.companions)):
                 _clean_partial_stage(_companion_stage(paths, index), folder_stat)
             _clean_partial_stage(paths.stage, folder_stat)
-            return ConversionStage(work, None, conversion_error(error))
+            if drive_full(error):
+                # Encoded output can be larger or smaller than the original.
+                message = (
+                    space_status(paths.recovery_root, original.size_bytes, backup=True)
+                    if saving
+                    else space_status(paths.target.parent)
+                )
+                return ConversionStage(work, None, message)
+            return ConversionStage(work, None, _stage_error(error))
 
     def retag_prepared(self, stage: ConversionStage, prepare: StagePreparation) -> ConversionStage:
         """Bind separately verified metadata to an owned audio stage before publication."""
@@ -743,9 +763,13 @@ class FormatConversionTransactions:
             if not _owns(current_stage, complete):
                 raise ValueError("The completed audio and tag stage could not be verified.")
             return ConversionStage(stage.work, complete)
-        except _CHECK_ERRORS as error:
+        except (*_CHECK_ERRORS, *_ODD_VALUES) as error:
             _clean_partial_stage(tagged_stage, folder_stat)
-            return ConversionStage(stage.work, proof, conversion_error(error))
+            if drive_full(error):
+                return ConversionStage(
+                    stage.work, proof, space_status(paths.target.parent, proof["size"])
+                )
+            return ConversionStage(stage.work, proof, _stage_error(error))
 
     def with_ready_file(self, stage: ConversionStage, target: Path, data: bytes) -> ConversionStage:
         """0.9.11: a file of ready bytes that takes its place right after this song and leaves with
@@ -1191,6 +1215,21 @@ class FormatConversionTransactions:
                     if named and named[1] not in waiting and (of_others or named[1] in own):
                         with suppress(*_CHECK_ERRORS):
                             self._clear_playlist_copy(path, named[1])
+
+    def settle_left_folder(self, folder: Path) -> bool:
+        """0.9.12: the hidden folder of a conversion that ended long ago, or that went along when
+        its album moved. What BeatNeat made in there goes to the recovery folder and nothing is
+        deleted; a file of somebody else keeps all of it (ValueError). True as well while the
+        conversion is open: its own entry says what waits. False: no entry has this id."""
+
+        entry = self.journal.entry(work_folder_id(folder.name) or "")
+        if entry is None or folder.name != f"{_STAGE_FOLDER}{entry.entry_id}":
+            return False
+        if entry.state in _ENDED:
+            paths = _Paths.from_entry(entry)
+            place = replace(paths, stage=folder / paths.stage.name)
+            _set_unfinished_aside(place, entry.entry_id, self._sessions)
+        return True
 
     def _clear_playlist_copy(self, path: Path, operation_id: str) -> None:
         entry = self.journal.entry(operation_id)
@@ -1762,7 +1801,7 @@ class FormatConversionTransactions:
                     paths, entry.entry_id, source_bytes, proof, stays_out=changed
                 )
             else:
-                _set_unfinished_aside(paths, entry.entry_id)
+                _set_unfinished_aside(paths, entry.entry_id, self._sessions)
                 if settlement == "cancelled":
                     reason = UNTOUCHED
             if not changed:  # else the new file never had its name, so no playlist was touched
@@ -2848,7 +2887,9 @@ def taken_back(entry: JournalEntry) -> str:
     return entry.message
 
 
-def _set_unfinished_aside(paths: _Paths, operation_id: str) -> None:
+def _set_unfinished_aside(
+    paths: _Paths, operation_id: str, sessions: SessionFactory | None = None
+) -> None:
     """0.9.9: take away what a stopped program was still making.
 
     The journal has only the start, so nothing was put in place and the original was never touched.
@@ -2876,8 +2917,23 @@ def _set_unfinished_aside(paths: _Paths, operation_id: str) -> None:
                 f'BeatNeat did not write "{path}", so it moved nothing there. Move it to another '
                 "place. The next start of BeatNeat then goes on."
             )
-    for path in files:
-        _set_aside(paths, path, operation_id)
+    moved: list[tuple[str, str]] = []
+    try:
+        for path in files:
+            destination = _set_aside(paths, path, operation_id)
+            moved.append((path.name, destination))
+    finally:
+        if moved and sessions is not None:
+            from beatneat.application.tool_run_activity import record_places
+            from beatneat.ui import messages_pages as words
+
+            record_places(
+                sessions,
+                tool="Recovery",
+                title=words.RECOVERY_ASIDE(),
+                summary=words.RECOVERY_DESTINATION(),
+                entries=moved,
+            )
     for path in reversed(private):
         path.rmdir()
 
@@ -2899,7 +2955,11 @@ def _is_unfinished(paths: _Paths, path: Path) -> bool:
     return path.name in {file.name for file in (*made, *map(joined_file, made))} and path.is_file()
 
 
-def _set_aside(paths: _Paths, unfinished: Path, operation_id: str) -> None:
+class RecoveryFolderUnavailable(ValueError):
+    """A file could not be verified and put aside in recovery."""
+
+
+def _set_aside(paths: _Paths, unfinished: Path, operation_id: str) -> str:
     """Move an unfinished file of this conversion to the recovery folder."""
 
     first, place = unfinished.name == paths.stage.name, unfinished.parent
@@ -2920,7 +2980,10 @@ def _set_aside(paths: _Paths, unfinished: Path, operation_id: str) -> None:
         remove=remove_verified_file_by_handle,
     )
     if moved is None:
-        raise ValueError("An unfinished file could not be moved to the recovery folder.")
+        raise RecoveryFolderUnavailable(
+            "An unfinished file could not be moved to the recovery folder."
+        )
+    return moved.recovery_path
 
 
 def was_interrupted(entry: JournalEntry) -> bool:
@@ -2962,7 +3025,17 @@ def _remove_created_folders(paths: _Paths, proof: dict[str, Any]) -> None:
 def _remove_empty_stage_folder(stage: Path) -> None:
     with suppress(OSError, MetadataMutationError):
         _assert_no_reparse_components(stage.parent)
-        stage.parent.rmdir()
+        try:
+            stage.parent.rmdir()
+        except FileNotFoundError:
+            return
+        except OSError:
+            # 0.9.12: another program looks into it right now, or something is still in there.
+            work_folder_notes.found(stage.parent)
+
+
+def _stage_error(error: BaseException) -> str:
+    return conversion_error(error) if isinstance(error, _CHECK_ERRORS) else _ODD_SONG
 
 
 def _clean_partial_stage(stage: Path, folder_stat: os.stat_result | None) -> None:

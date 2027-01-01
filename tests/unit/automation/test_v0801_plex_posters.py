@@ -1016,5 +1016,5 @@ def test_repair_undo_selects_the_former_poster_or_says_it_is_gone(
     }
     with pytest.raises(ValueError, match="repair_ids or a run_id"):
         operations.repair_undo()
-    with pytest.raises(ValueError, match="No such poster repair"):
+    with pytest.raises(ValueError, match="has no record of this change"):
         operations.repair_undo(run_id="f" * 32)

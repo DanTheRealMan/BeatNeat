@@ -36,10 +36,21 @@
   ya no la necesites.
 - En Linux y macOS, BeatNeat vuelve a comprobar la copia sobrante en una carpeta privada
   antes de retirarla. Si otro archivo ocupa el nombre anterior, BeatNeat lo deja intacto.
-  Conserva cualquier carpeta oculta `.beatneat-recovery-…` que haya junto a él hasta que
-  hayas comprobado ambos archivos. Si la restauración se detuvo a medias, el archivo con
-  el nombre anterior podría estar incompleto. Si no se puede crear una carpeta privada
-  en la unidad, comprueba el cambio interrumpido en **Actividad**.
+  Si BeatNeat se detiene entretanto, el siguiente inicio devuelve la copia a su nombre
+  anterior o termina de retirarla. Si no se puede crear una carpeta privada en la unidad,
+  comprueba el cambio interrumpido en **Actividad**.
+  En una carpeta de Windows compartida con un contenedor de Linux, BeatNeat puede tener
+  que cerrar el archivo y volver a abrirlo después de moverlo. BeatNeat comprueba que
+  sea el mismo archivo y que su contenido sea idéntico. Si la unidad no permite identificar
+  el archivo, BeatNeat lo deja en su sitio.
+- **Archivos en una carpeta oculta.** Cuando nada demuestra de quién son los archivos de una carpeta
+  `.beatneat-recovery-…` o `.convert-…`, BeatNeat los deja allí. El siguiente inicio nombra la
+  carpeta una vez. **Actividad** indica todos los lugares, incluidas las carpetas sin revisar
+  y los archivos devueltos o apartados. Si una copia debe quedarse allí, BeatNeat la deja
+  en la misma carpeta al volver a iniciarse. Conecta las unidades y comprueba el espacio en la
+  carpeta de recuperación. El escaneo también encuentra carpetas antiguas. Compara los archivos
+  con tus canciones antes de moverlos o borrarlos. Un archivo en su lugar anterior puede
+  estar incompleto.
 - Si los bytes de un archivo no coinciden ni con la escritura aprobada ni con el original,
   se mantiene el estado **Recuperación necesaria**.
 

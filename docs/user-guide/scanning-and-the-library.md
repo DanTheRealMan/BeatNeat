@@ -64,6 +64,10 @@ button: scanned, fingerprinted and identified clear the filters and list those t
 Library; to review opens Review with the proposals to decide. **Cancel scan** shows beside Scan
 now while a scan runs.
 
+**Not fingerprinted** on Home opens the same list in Library. It includes songs that have
+yet to start, songs waiting their turn and songs being fingerprinted now. Songs that failed,
+are blocked or are too short to fingerprint are outside this count.
+
 ## Trust tags by folder
 
 If you have already checked the tags and covers in a folder, open **Settings > Library and
@@ -230,6 +234,8 @@ library into memory.
 - **Suggestions.** Press **/** in Tracks or Review and type part of a name. Matches show
   artist, album, title or file and a count. Use the arrow keys to highlight a match,
   **Enter** to use it or **Esc** to close the list. You can keep typing your own search.
+  **Esc** also clears the text of a search or filter field, on every page. Press it again to
+  close the dialog or go back.
   For **Genre**, typing “rock” can show both Rock and Classic Rock. Choose Rock to see
   only tracks tagged with that genre. A large Library can take a few seconds to offer
   suggestions the first time.

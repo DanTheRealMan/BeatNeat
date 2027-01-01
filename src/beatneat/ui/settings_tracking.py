@@ -127,6 +127,7 @@ class SettingsChangeTracker(QObject):
         self._timer.setInterval(DELAY_MS)
         self._timer.timeout.connect(self.refresh)
         workspace.deferred_editors_ready.connect(self._watch)
+        workspace.unread_choice_edited.connect(self.schedule)
         for form in workspace.edit_surfaces():
             self._watch(form)
 
@@ -241,7 +242,11 @@ class SettingsChangeTracker(QObject):
                     self.value_text(field, getattr(candidate, field)),
                 )
                 for field in UserSettings.model_fields
-                if field not in _NOT_PENDING and getattr(saved, field) != getattr(candidate, field)
+                if field not in _NOT_PENDING
+                and (
+                    field in self._workspace.confirmed_choices
+                    or getattr(saved, field) != getattr(candidate, field)
+                )
             )
         named_change = self._named_change()
         pending = self._pending if named_change is None else (*self._pending, named_change)

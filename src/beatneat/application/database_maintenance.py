@@ -24,6 +24,7 @@ from filelock import FileLock, Timeout
 
 from beatneat.application.diagnostics import inspect_application_database
 from beatneat.application.filesystem_safety import discard_created_file, discard_partial_copy
+from beatneat.application.write_space import drive_full, space_status
 from beatneat.db import sqlite_library
 from beatneat.db.engine import register_sqlite_validation_functions
 from beatneat.db.sqlite_uri import sqlite_file_uri
@@ -204,10 +205,10 @@ class DatabaseMaintenanceService:
         if target.exists() and not replace:
             raise DatabaseMaintenanceError("The backup destination already exists.")
         _check_cancelled(cancelled)
-        target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
         created = None
         try:
+            target.parent.mkdir(parents=True, exist_ok=True)
             created = reserve_database_copy(temporary)
             _sqlite_backup(self.database_path, temporary, progress=progress, cancelled=cancelled)
             receipt = _validate_database(temporary, progress=progress, cancelled=cancelled)
@@ -236,6 +237,13 @@ class DatabaseMaintenanceService:
                 "replaced."
             ) from exc
         except sqlite_library.error_types(OSError) as exc:
+            if drive_full(exc):
+                needed = None
+                with suppress(*sqlite_library.error_types(OSError)):
+                    needed = self.backup_source_bytes()
+                raise DatabaseMaintenanceError(
+                    space_status(target.parent, needed, backup=True)
+                ) from exc
             raise DatabaseMaintenanceError(
                 "Database backup could not be completed safely."
             ) from exc

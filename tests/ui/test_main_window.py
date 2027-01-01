@@ -11624,8 +11624,11 @@ def test_inventory_pipeline_filter_uses_persisted_stage_state(tmp_path: Path) ->
 
     model.set_filter(InventoryFilter(pipeline="not_fingerprinted"))
 
-    assert model.total_rows == 1
-    assert model.record_at(0).path == pending_path
+    # A song that is being fingerprinted has no fingerprint yet either.
+    assert model.total_rows == 2
+    assert {model.record_at(row).path for row in range(2)} == {pending_path, running_path}
+    model.set_filter(InventoryFilter(pipeline="fingerprinted"))
+    assert [model.record_at(row).path for row in range(model.total_rows)] == [ready_path]
 
 
 def test_completed_fingerprint_is_labeled_completed(tmp_path: Path) -> None:

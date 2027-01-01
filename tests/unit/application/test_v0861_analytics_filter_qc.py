@@ -496,8 +496,7 @@ def test_genre_counts_hold_for_every_shape_of_genre_list(tmp_path: Path) -> None
         "pop": 1,
         "1985": 1,
         "rock, pop": 1,
-        "Électro": 1,
-        "électro": 1,
+        "électro": 1,  # 0.9.12: "Électro" and "électro" are one genre
     }
     no_genre = next(row for row in result.rows if row.key == "")
     assert no_genre.values[0] == 5 and "Includes 2 tracks" in no_genre.detail

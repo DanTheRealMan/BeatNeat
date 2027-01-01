@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.automation.format_conversion_operations import ConversionScope
-from beatneat.db.inventory_scope import library_files, normalize_path
+from beatneat.db.folded_text import folded_text, text_key
+from beatneat.db.inventory_scope import library_files, normalize_path, of_album
 from beatneat.db.left_out_files import SavedFolder, SavedFolders, left_out_files
 from beatneat.db.models import InventoryRecordModel
 
@@ -65,10 +66,10 @@ def songs_left_out(
     if scope.suffixes:
         narrowed.append(_named([f".{suffix.lstrip('.').lower()}" for suffix in scope.suffixes]))
     if scope.album is not None:
-        narrowed.append(func.lower(song.album) == scope.album.lower())
+        narrowed.append(of_album(song, scope.album))
         if scope.album_artist is not None:
-            artist = func.lower(func.coalesce(song.album_artist, song.artist))
-            narrowed.append(artist == scope.album_artist.lower())
+            artist = text_key(func.coalesce(song.album_artist, song.artist))
+            narrowed.append(artist == folded_text(scope.album_artist))
     lost_songs = [song.status == "unavailable", *narrowed]
     paths: list[str] | None = None
     if scope.paths is not None:

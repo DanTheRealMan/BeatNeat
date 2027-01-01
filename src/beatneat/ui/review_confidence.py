@@ -14,6 +14,18 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.window_text import format_confidence
 
 
+def review_confidence_tone(score: float | None) -> str | None:
+    """Map Review confidence to the documented strong/medium/low row tone."""
+
+    if score is None:
+        return None
+    if score >= 0.80:
+        return "success"
+    if score >= 0.55:
+        return "attention"
+    return "failure"
+
+
 def warning_text(reason: str) -> str:
     return messages_review.TITLE_WARNING() if reason == TITLE_WARNING else reason
 

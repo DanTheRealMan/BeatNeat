@@ -30,6 +30,7 @@ from beatneat.domain.identification import (
     TAG_EDITOR_WRITE_PROVIDER,
 )
 from beatneat.messages import viewing_draft
+from beatneat.ui import messages_activity as activity
 from beatneat.ui import messages_pages as pages
 from beatneat.ui import review_messages as msg
 from beatneat.ui.activity_jobs import job_name
@@ -148,6 +149,18 @@ def entry_words(entry: ActivityEntry) -> tuple[str, str]:
 
 def _entry_words(entry: ActivityEntry) -> tuple[str, str]:
     """Only replace captions assembled from structured facts. Preserve recorded reasons."""
+    if (
+        entry.source == "lossless_audio_repair"
+        and entry.tracks
+        and entry.tracks[0].operation == "hidden_songs"
+    ):
+        caption = {"done": activity.HIDDEN_DONE, "undone": activity.HIDDEN_UNDONE}.get(
+            entry.outcome, activity.HIDDEN_STOPPED
+        )
+        songs = entry.tracks[0].title
+        if entry.count > 1:
+            songs += " " + msg.ACTIVITY_ROW_MORE(n=entry.count - 1)
+        return caption(), entry.detail if entry.outcome == "failed" else songs
     if entry.source == "unreadable_entry":
         return msg.ACTIVITY_ENTRY_UNREADABLE(), ""
     facts = entry.description

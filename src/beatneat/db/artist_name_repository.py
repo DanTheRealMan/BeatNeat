@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from beatneat.db.models import InventoryRecordModel, ReviewDecisionModel
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.identification import ARTIST_NAMES_PROVIDER
+from beatneat.domain.not_in_library import not_in_library
 
 type AuthoritySource = Literal["user_override", "plex", "musicbrainz", "majority"]
 type ArtistNameOperationKind = Literal["unify", "unify_undo", "plex_artist_merge", "override"]
@@ -706,7 +707,7 @@ def record_unify_decision(
         .one_or_none()
     )
     if inventory is None:
-        raise ValueError(f"Unknown inventory path: {path}")
+        raise ValueError(not_in_library(path))
     candidate = candidate_id or f"{UNIFY_CANDIDATE_PREFIX}{uuid.uuid4()}"
     if not candidate.startswith(UNIFY_CANDIDATE_PREFIX) or len(candidate) > 200:
         raise ValueError("A unification decision's candidate id starts with 'artist-names:'.")

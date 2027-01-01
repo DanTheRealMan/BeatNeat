@@ -448,13 +448,15 @@ def test_the_caption_names_the_platform_modifier(window: MainWindow) -> None:
 
 def test_the_tabs_and_the_filter_menu_share_the_genre_split_until_a_write(
     window: MainWindow,
+    qtbot: Any,
 ) -> None:
     workspace = _analytics(window, "overview")
     shared = workspace.shared
     assert shared is not None
     assert shared._genre, "the Overview read kept the whole Library's genre split"
-    options = workspace._ensure_options()
-    assert options.genres
+    workspace._fill_choices()
+    qtbot.waitUntil(lambda: workspace._options is not None)
+    assert workspace._options.genres
     shared.keep_genre_rows(("before the write",), [])
     workspace.mark_stale()  # a write: cleared, then read again for the shown tab
     assert ("before the write",) not in shared._genre

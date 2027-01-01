@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from beatneat.messages import display_number
 from beatneat.ui import review_messages as labels
 from beatneat.ui.focus_order import one_tab_stop
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.tool_choices import ResponsiveChoice
 from beatneat.ui.tool_model import ToolFilter, ToolOption
@@ -132,7 +133,7 @@ class FilterRow(QWidget):
                 or (labels.TOOL_RUN_FILTER_LIVE() if spec.live else labels.TOOL_RUN_FILTER_ENTER())
             )
             self.widgets[spec.key] = widget
-        self.setVisible(bool(filters))
+        show_part(self, bool(filters))
 
     def _folder(self, field: QLineEdit) -> None:
         folder = QFileDialog.getExistingDirectory(
@@ -235,7 +236,7 @@ class CountChips(ResponsiveChoice):
         if self.chips:
             self.buttons[self.chips[0].value].setChecked(True)
         self._show_counts()
-        self.setVisible(bool(self.chips))
+        show_part(self, bool(self.chips))
 
     def offer(self, value: str, offered: bool, *, choose: bool = False) -> None:
         """Show or hide one chip (nothing is emitted). ``choose``: it is the chosen one now. The

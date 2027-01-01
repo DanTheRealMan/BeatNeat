@@ -1,5 +1,6 @@
 """Saved rules use the same confirmations and run boundary for local playlists."""
 
+import shutil
 from contextlib import closing
 from pathlib import Path
 from threading import Event
@@ -8,6 +9,7 @@ from typing import Any
 import pytest
 
 from beatneat.application.media_server_settings import NavidromeConnection, NavidromePathMapping
+from beatneat.application.playlist_recipe_files import PlaylistFileTransactions
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation.plex_playlist_recipes import PlexPlaylistRecipes
 from beatneat.automation.service import AutomationService
@@ -203,3 +205,63 @@ def test_unsaved_edits_of_a_file_recipe_that_wrote_its_file_preview_as_that_reci
             )
         assert target.read_bytes() == written
         assert recipes.listing()["recipes"][0]["name"] == "Evening"
+
+
+def test_two_refreshes_of_one_file_are_undone_one_after_the_other(tmp_path: Path) -> None:
+    """0.9.12: the first Undo puts the old content back as a new file, which is still BeatNeat's."""
+
+    fixture = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-playlist-twice")
+    root = fixture.media_directory
+    target, second = root / "Evening.m3u", root / "Second.mp3"
+    shutil.copyfile(fixture.source_path, second)
+
+    with closing(AutomationService.open(fixture.app_paths)) as service:
+        service.scan(roots=[root])
+        service.update_settings(
+            {
+                "media_server_navidrome": NavidromeConnection(
+                    enabled=True,
+                    url="https://navidrome.example.test",
+                    username="listener",
+                    mappings=(NavidromePathMapping(local_root=str(root), library_id=3),),
+                ),
+            }
+        )
+        with service.session_factory() as session:
+            found = [
+                InventoryRepository(session).get_by_path(path)
+                for path in (fixture.source_path, second)
+            ]
+        songs = [row.id for row in found if row is not None]
+        recipes = PlexPlaylistRecipes(service)
+        identifier, contents, changes = None, [], []
+        for chosen in (songs, songs[:1], songs[1:]):
+            wanted = {"name": "Evening", "track_ids": chosen, "file_path": str(target)}
+            identifier = recipes.save(wanted, identifier)["recipe_id"]
+            confirmation = recipes.preview(identifier)["confirmation_id"]
+            changes.append(recipes.execute(identifier, confirmation)["change_id"])
+            contents.append(target.read_bytes())
+        assert len(set(contents)) == 3
+        assert recipes.undo(changes[2])["status"] == "undone"
+        assert target.read_bytes() == contents[1]
+        assert recipes.undo(changes[1])["status"] == "undone"
+        assert target.read_bytes() == contents[0]
+        # Another program's content stops the Undo. The same content doesn't: Linux gives a new file
+        # the number of a removed one, so only the bytes say what BeatNeat wrote. A copy stays.
+        target.unlink()
+        target.write_bytes(contents[0] + b"# mine\n")
+        with pytest.raises(ValueError, match="changed after the write"):
+            recipes.undo(changes[0])
+        assert target.read_bytes() == contents[0] + b"# mine\n"
+        target.write_bytes(contents[0])
+        assert recipes.undo(changes[0])["status"] == "undone"
+        assert not target.exists()
+        [prepared] = [
+            event
+            for event in PlaylistFileTransactions(service.session_factory).store.transaction(
+                changes[0]
+            )
+            if event.phase == "UNDO_PREPARED"
+        ]
+        kept = Path(prepared.details["safety"]["identity"]["path"])
+        assert kept.read_bytes() == contents[0]

@@ -162,6 +162,13 @@ def _volume_root(path: Path | str, mount_table: _LinuxMountTable | None) -> Path
     return Path(candidate.anchor or "/")
 
 
+def volume_root_finder() -> Callable[[Path | str], Path]:
+    """``volume_root`` for many paths. Linux's list of drives is read only once."""
+
+    mount_table = _linux_mount_table()
+    return lambda path: _volume_root(path, mount_table)
+
+
 def volume_roots(paths: Iterable[Path | str]) -> list[Path]:
     """The distinct volume roots of ``paths``, in first-seen order."""
 

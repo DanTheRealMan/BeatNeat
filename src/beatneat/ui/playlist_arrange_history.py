@@ -146,11 +146,11 @@ class ArrangeHistory(QWidget):
         self.table.setRowCount(len(self.changes))
         for row, change in enumerate(self.changes):
             copied = change.get("copy_name")
-            what = (
-                words.LISTS_HISTORY_COPY(name=str(copied))
-                if copied
-                else words.LISTS_HISTORY_NEW_ORDER()
-            )
+            what = words.LISTS_HISTORY_NEW_ORDER()
+            if copied:
+                in_jriver = change.get("copy_program") == "jriver"
+                label = words.LISTS_HISTORY_JRIVER if in_jriver else words.LISTS_HISTORY_COPY
+                what = label(name=str(copied))
             state = _STATES.get(str(change["state"]))
             texts = (
                 _when(change),

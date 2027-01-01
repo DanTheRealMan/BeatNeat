@@ -67,6 +67,7 @@ class Song:
     plan: SongPlan | None = None
     proof: SoundProof | None = None
     refused: str = ""
+    said: tuple[str, ...] = ()  # what the answer says besides, such as chapter marks that went
 
     @property
     def source(self) -> Path:
@@ -287,7 +288,7 @@ class SoundWriteRun:
                     return lambda: _still(stage, made, proof)
             else:
                 song.proof = proof = self.maker.make_alone(original, stage, plan, song.context)
-            self.maker.tag(original, stage, plan, proof)
+            song.said = self.maker.tag(original, stage, plan, proof)
             return self._recheck(stage, proof)
 
         return self.transaction.stage_prepared(begun, prepare)
@@ -340,7 +341,7 @@ class SoundWriteRun:
             if unit.together:
                 made = sha256_of(stage)
                 return lambda: _still(stage, made, proof)
-            self.maker.tag(original, stage, plan, proof)
+            song.said = self.maker.tag(original, stage, plan, proof)
             return self._recheck(stage, proof)
 
         return prepare
@@ -353,7 +354,7 @@ class SoundWriteRun:
             if plan is None or proof is None:
                 raise ValueError("The song was not made.")
             copy_as_it_is(first, stage)
-            self.maker.tag(_original(song), stage, plan, proof, album)
+            song.said = self.maker.tag(_original(song), stage, plan, proof, album)
             return self._recheck(stage, proof)
 
         return prepare
@@ -478,6 +479,8 @@ class SoundWriteRun:
             if song.work.plan and song.plan:
                 reduction = song.work.plan.headroom_db - song.plan.headroom_db
             result["measured"] = measured_values(song.proof, reduction)
+            if song.said:
+                result["notes"] = list(song.said)
         self.results.append(result)
         self.progress(len(self.results), song.source)
 

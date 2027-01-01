@@ -5788,9 +5788,7 @@ class ReviewApplyController(JobController):
             self.mutation_job.notify_failure(self._window)
         title = failure_title(self._file_mutation_action)
         self._window.review_page.review_action_status.setText(
-            f"{title} · the reason is in Activity"
-            if title
-            else "Tag/path transaction failed closed"
+            f"{title} · the reason is in Activity" if title else words.WRITE_STOPPED()
         )
         shown = display_status(detail)
         self._window.review_page.review_action_status.setToolTip(shown)
@@ -5825,8 +5823,7 @@ class ReviewApplyController(JobController):
             self._window._show_operation_failure(title, shown, actions=actions)
         else:
             self._window._show_operation_failure(
-                title or "Tag and path transaction failed",
-                f"No MP3 was changed, or a committed write requires recovery.\n\n{shown}",
+                title or words.WRITE_STOPPED(), f"{shown}\n\n{words.WRITE_STOPPED_CHECK()}"
             )
         self._window.job_surface_controller.refresh_job_drawer()
 

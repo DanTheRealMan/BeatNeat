@@ -86,12 +86,10 @@ def test_the_most_common_spelling_labels_a_group() -> None:
     assert most_common_spelling({"ROCK": 1, "Rock": 1}) == "Rock"
     assert most_common_spelling({"rock": 1, "ROCK": 1}) == "ROCK"
     assert most_common_spelling({"Pop/rock": 2, "Pop/Rock": 2}) == "Pop/Rock"
-    # SQLite's NOCASE folds only ASCII letters, and so does the key.
-    assert spelling_key("ROCK É") == "rock É"
-    # "É" and "é" stay apart, as the charts group them; "ÉLECTRO" folds into "Électro".
+    # 0.9.12: a letter outside ASCII folds too, as in SQL.
+    assert spelling_key("ROCK É") == "rock é"
     assert spelling_groups([("Électro", 1), ("électro", 2), ("ÉLECTRO", 1)]) == {
-        "Électro": {"Électro": 1.0, "ÉLECTRO": 1.0},
-        "électro": {"électro": 2.0},
+        "électro": {"Électro": 1.0, "électro": 2.0, "ÉLECTRO": 1.0}
     }
 
 

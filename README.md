@@ -16,8 +16,9 @@ anything changes. BeatNeat verifies a backup before changing file contents. When
 your whole library, you choose whether to keep a copy of every song that moves. Use the
 desktop app, or just ask your AI agent.
 
-[New in 0.9.11](CHANGELOG.md#0911-2027-01-01) · Put playlists in order on one page and change how
-songs sound in the Sound workshop. Songs on a NAS stay visible, and Review's filters are clearer.
+[New in 0.9.12](CHANGELOG.md#0912-2027-01-01) · Copy a playlist to JRiver and let your copies renew
+themselves every night. Chapter marks stay when you convert or cut a song, and Repair files finds
+songs hidden from Windows Explorer.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -52,7 +53,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 653 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 656 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).
@@ -1078,7 +1079,8 @@ uv run mypy --strict src
 
 The coverage gate requires at least 85.0 % statements, 67.0 % branches and 81.5 % combined. Tests
 use synthetic media and offline provider doubles, so no credentials or network access are needed.
-CI runs the suite in twelve shards, followed by Ruff, mypy, dependency and Bandit security scans,
+CI runs the suite in 15 groups on public repositories and 12 on private repositories.
+The remaining checks include Ruff, mypy, dependency and Bandit security scans,
 and release-artifact verification. See
 [Testing, CI and release](docs/testing-ci-release.md)
 and the [developer guide](docs/developer-guide.md).

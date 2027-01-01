@@ -3024,6 +3024,9 @@ def create_mcp_server(
     from .playlist_export_operations import add_playlist_export_tools
 
     add_playlist_export_tools(server, service, _present)
+    from .playlist_nightly_operations import add_playlist_nightly_tools
+
+    add_playlist_nightly_tools(server, service, _present)
 
     # 0.8.6: the Analytics figures.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -3542,6 +3545,9 @@ def create_mcp_server(
         the group's album_units and kept_paths, and kept_because / removed_because in words.
         In saved comparisons, search title and artist words or apply the requested subsets.
         For the skipped subset, pass the group IDs skipped in the current review session.
+        Filtered saved results add matching_groups to each summary.patterns entry alongside
+        whole groups and removable_groups. matching_skipped counts skipped groups within
+        the selected pattern and filters before paging.
         A compare pauses at a group boundary after max_groups more groups or when asked, and
         continues later (from_checkpoint: auto, continue or start_over); patterns checkpoint
         reads the paused comparison, and control pause (stop is a deprecated alias) or cancel
@@ -7115,6 +7121,8 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Read-only: the repairs selected songs need, in the order they would run: a cut-short
         last MP3 frame, a wrong MP3 playing-time header, a damaged FLAC, a wrong MP4 size field.
+        Explicitly include hidden_songs in repairs to check the Windows Hidden mark. Ask which
+        songs to make visible. Preview just those paths again before executing.
         A song that may lose audio, or a FLAC whose audio does not match its own checksum, says
         needs_choice. Ask the person about each such song, then preview again with only the accepted
         paths in accept_possible_loss. Returns a confirmation_id."""

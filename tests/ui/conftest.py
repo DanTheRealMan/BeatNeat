@@ -5,19 +5,26 @@ from __future__ import annotations
 import gc
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
+from functools import cache
+from typing import TYPE_CHECKING
 
 import pytest
 import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QStyleFactory, QWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget, QStyleFactory, QWidget
+from sqlalchemy import event
 
 from beatneat.ui import thread_lifetime
 from beatneat.ui.appearance import set_application_style_sheet
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.theme_restyle import key_style
+
+if TYPE_CHECKING:
+    from beatneat.ui.main_window import MainWindow
 
 # 0.9.9: Qt keeps the first thread that uses it as its main thread for the whole process. A test
 # without a window whose worker thread read a picture first (the folder pictures in
@@ -37,6 +44,48 @@ def qapp(qapp: QApplication) -> QApplication:
     if qapp.platformName() == "offscreen" and not QFontDatabase.families():
         assert register_bundled_fonts().complete
     return qapp
+
+
+@pytest.fixture(scope="module")
+def _search_window(
+    qapp: QApplication, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Callable[[], MainWindow]]:
+    """Build lazily, inside the first query's database, network and credential fixtures."""
+
+    from beatneat.db.engine import create_database, create_session_factory
+    from beatneat.ui.main_window import MainWindow
+
+    with ExitStack() as cleanup:
+
+        @cache
+        def open_window() -> MainWindow:
+            engine = create_database(tmp_path_factory.mktemp("search") / "inventory.sqlite3")
+            cleanup.callback(engine.dispose)
+            window = MainWindow(create_session_factory(engine))
+            cleanup.callback(window.deleteLater)
+            cleanup.callback(window.close)
+
+            # Queries use the window's index. Never share a writable store between cases.
+            @event.listens_for(engine, "checkout")
+            def read_only(connection, _record, _proxy):
+                connection.execute("PRAGMA query_only = ON")
+
+            return window
+
+        yield open_window
+
+
+@pytest.fixture
+def settings_search(_search_window: Callable[[], MainWindow]) -> tuple[QLineEdit, QListWidget]:
+    """Only for lookups. Editing and saving settings still require independent windows."""
+
+    window = _search_window()
+    search = window.findChild(QLineEdit, "settingsSearchEdit")
+    results = window.findChild(QListWidget, "settingsSearchResults")
+    assert search is not None and results is not None
+    search.setText("")
+    assert not search.text() and results.count() == 0 and results.currentRow() == -1
+    return search, results
 
 
 @pytest.fixture(autouse=True)

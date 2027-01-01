@@ -822,7 +822,7 @@ class SoundWrites:
             if item.target is None:
                 continue
             if plan is not None:
-                size = expected_bytes(plan, size)
+                size = expected_bytes(plan, size, item.chapters)
             needed.append((item.target.parent, size))
         return no_room_now(needed, free_bytes)
 

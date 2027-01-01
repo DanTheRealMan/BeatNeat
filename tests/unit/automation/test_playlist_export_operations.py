@@ -8,6 +8,7 @@ import csv
 import errno
 import json
 import os
+import re
 from collections.abc import Iterator
 from configparser import RawConfigParser
 from io import StringIO
@@ -295,8 +296,16 @@ def test_a_full_disk_leaves_no_file_and_the_old_one(
 
     monkeypatch.setattr(playlist_copies.os, "fsync", full)
     result = _write(service, row, replace=there)
-    assert result["status"] == "refused" and "The disk is full." in result["message"]
+    said = result["message"]
+    assert result["status"] == "refused" and "Nothing changed." in said, said
+    assert re.match(
+        r"(Drive [A-Z]:|The drive for the (backup|destination) folder) is full\. ", said
+    )
     assert list(target.parent.iterdir()) == ([target] if there else [])
+    # The copy for Undo already held something. It stays, and the message says where.
+    left = re.search(r'unfinished file may be left at "(.+)"\.', said)
+    assert (left is not None) == there, said
+    assert left is None or Path(left[1]).read_bytes() == b"mine.mp3\n"
     assert not there or target.read_bytes() == b"mine.mp3\n"
 
 

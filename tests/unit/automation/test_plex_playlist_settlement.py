@@ -186,6 +186,7 @@ class Server:
         )
         api = p.PlexPlaylistOperations(service)
         api._store = lambda: self.journal
+        api._followed_playlists = lambda: []  # no settings here, so no nightly copies
         try:
             self.result = api._apply_locked(
                 None, self, None, carry_ids=None, rating_keys_by_path=self.keys, record_missing=True

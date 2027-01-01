@@ -19,6 +19,7 @@ from beatneat.application.mutation_plan import CompanionMove
 from beatneat.application.sound_choice import PlannedSong, lufs_of
 from beatneat.application.sound_readings import Reading
 from beatneat.application.sound_sizes import PACKED, larger, lossy_kbps, packed_bytes, plain_bytes
+from beatneat.domain.chapters import ChapterPreview, lost_count, lost_text
 from beatneat.domain.format_conversion import (
     ConversionAudioPlan,
     ConversionTarget,
@@ -121,7 +122,7 @@ def before_of(reading: Reading) -> dict[str, Any]:
     }
 
 
-def after_of(reading: Reading, planned: PlannedSong) -> dict[str, Any]:
+def after_of(reading: Reading, planned: PlannedSong, chapters: ChapterPreview) -> dict[str, Any]:
     """The new file as it is expected: its size and bitrate are estimates.
 
     ``bits`` are those the file holds: FLAC has 16 or 24, a lossy file none. ``sample_rate_hz``
@@ -132,12 +133,12 @@ def after_of(reading: Reading, planned: PlannedSong) -> dict[str, Any]:
         return before_of(reading)
     audio = plan.audio
     seconds = plan.output_samples / audio.sample_rate_hz
-    size = expected_bytes(plan, reading.size_bytes)
+    size = expected_bytes(plan, reading.size_bytes, chapters)
     return {
         "format": FORMAT_NAMES[audio.target],
         "estimated": not audio.target.lossless,
         "lossless": audio.target.lossless,
-        "bitrate_kbps": _kbps(size, seconds),
+        "bitrate_kbps": _kbps(size - chapters.picture_bytes, seconds),
         "sample_rate_hz": audio.decoded_sample_rate_hz,
         "bits": file_bits(audio),
         "channels": audio.channels,
@@ -159,9 +160,14 @@ def measured_values(proof: SoundProof, album_reduction: float) -> dict[str, floa
     }
 
 
-def expected_bytes(plan: SongPlan, source_bytes: int = 0) -> int:
+def expected_bytes(plan: SongPlan, source_bytes: int, chapters: ChapterPreview) -> int:
     """About how large the new file of a song gets."""
 
+    source_audio = max(0, source_bytes - chapters.source_picture_bytes)
+    return _audio_bytes(plan, source_audio) + chapters.picture_bytes
+
+
+def _audio_bytes(plan: SongPlan, source_bytes: int) -> int:
     audio, source = plan.audio, plan.source
     seconds = plan.output_samples / audio.sample_rate_hz
     if not audio.target.lossless:
@@ -278,8 +284,10 @@ def notes_of(plan: SongPlan, item: ConversionPreviewItem, extra: Sequence[str]) 
         notes.append(rate_note)
     if plan.headroom_db:
         notes.append(f"Made {-plan.headroom_db:.1f} dB quieter, so that the new file doesn't clip.")
-    if item.unmapped_fields:
-        notes.append(f"These tags can't go along: {', '.join(item.unmapped_fields)}.")
+    lost = {name: lost_count(name) for name in item.unmapped_fields}
+    notes += [lost_text(count) for count in lost.values() if count is not None]
+    if names := [name for name, count in lost.items() if count is None]:
+        notes.append(f"These tags can't go along: {', '.join(names)}.")
     return notes
 
 

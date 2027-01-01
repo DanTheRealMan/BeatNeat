@@ -97,6 +97,32 @@ def pending_playlist_target(factory: SessionFactory, paths: Iterable[Path]) -> P
     return targets[key] if key is not None else None
 
 
+def abandoned_playlist_stages(factory: SessionFactory) -> tuple[PlexNfoEvent, ...]:
+    """Only preparations whose next event proves the change ended without publication.
+
+    A successful publication moved the staged file onto the destination. Its old
+    name can no longer be assumed to belong to BeatNeat.
+    """
+    prepared = PlaylistFileEventModel
+    end = aliased(prepared)
+    query = (
+        select(prepared)
+        .join(
+            end,
+            (end.operation_id == prepared.operation_id)
+            & (end.event_index == prepared.event_index + 1),
+        )
+        .where(
+            end.phase.in_(("ABORTED", "UNDO_ABORTED")),
+            prepared.phase.in_(("PREPARED", "UNDO_PREPARED")),
+            func.json_type(prepared.plan_document, "$.purpose") == "text",
+            func.json_type(end.details_document, "$.kept_stage").is_(None),
+        )
+    )
+    with factory() as session:
+        return tuple(_event(row) for row in session.scalars(query))
+
+
 def playlist_file_heads(
     factory: SessionFactory,
     *,
@@ -116,16 +142,44 @@ def playlist_file_heads(
         .where(later.operation_id == event.operation_id, later.event_index > event.event_index)
         .exists(),
     )
-    if limit is None:
-        query = query.where(event.phase.in_((*_PENDING, "RECOVERY_REQUIRED")))
-    if not rules:
-        query = query.where(func.json_type(event.plan_document, "$.purpose") == "text")
+    newest = select(func.max(later.sequence)).where(later.phase != "PREVIEWED")
     if target is not None:
         query = query.where(event.target_key == playlist_target_key(target))
+        newest = newest.where(later.target_key == playlist_target_key(target))
+    if limit is None:
+        # So it is the newest event of its file, which the index finds without the documents.
+        query = query.where(
+            event.sequence.in_(newest.group_by(later.target_key)),
+            event.phase.in_((*_PENDING, "RECOVERY_REQUIRED")),
+        )
+    if not rules:
+        query = query.where(func.json_type(event.plan_document, "$.purpose") == "text")
     with factory() as session:
         return tuple(
             _event(cast(_ReviewedSidecarEventColumns, row))
             for row in session.scalars(query.order_by(event.sequence.desc()).limit(limit))
+        )
+
+
+def written_playlist_copies(factory: SessionFactory) -> tuple[PlexNfoEvent, ...]:
+    """0.9.12: for each file that is a playlist's copy for another program, the last time that a
+    copy was written there or taken back, the newest first."""
+
+    event = PlaylistFileEventModel
+    newest = (
+        select(func.max(event.sequence))
+        .where(
+            event.phase.in_(("COMMITTED", "UNDONE")),
+            func.json_extract(event.plan_document, "$.purpose") == "copy",
+        )
+        .group_by(event.target_key)
+    )
+    with factory() as session:
+        return tuple(
+            _event(cast(_ReviewedSidecarEventColumns, row))
+            for row in session.scalars(
+                select(event).where(event.sequence.in_(newest)).order_by(event.sequence.desc())
+            )
         )
 
 

@@ -17,13 +17,13 @@ Three rules hold everywhere:
 
 from __future__ import annotations
 
-import errno
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Literal, Protocol, runtime_checkable
 
 from sqlalchemy.orm import Session
 
+from beatneat.application.write_space import drive_full, unfinished_copy
 from beatneat.domain.playlist_arrange import (
     PictureMark,
     PlaylistPicture,
@@ -218,6 +218,11 @@ BLOCKS: Final[Mapping[str, tuple[str, str, bool]]] = {
         "Look at the reason of each song, then choose another kind of file or another place.",
         False,
     ),
+    "none_listed": (
+        "JRiver lists none of these songs.",
+        "Import the files in JRiver first. After a Rename, send it the waiting changes.",
+        False,
+    ),
     "same_file": (
         "This is the playlist itself.",
         "Choose another file.",
@@ -233,9 +238,119 @@ BLOCKS: Final[Mapping[str, tuple[str, str, bool]]] = {
         "Nothing was written.",
         False,
     ),
+    "not_ours": (
+        "There already is a file with this name. BeatNeat did not write it for this playlist, or "
+        "it changed since then, so BeatNeat never replaces it.",
+        "Choose another name for the copy.",
+        False,
+    ),
+    # A copy to a playlist of another program (0.9.12: JRiver).
+    "copy_missing": (
+        'JRiver has no playlist with the name "{name}".',
+        "Make an empty playlist with this name in JRiver, then check again.",
+        False,
+    ),
+    "copy_smart": (
+        'JRiver has a Smartlist or a group with the name "{name}". BeatNeat never changes one.',
+        "Choose the name of an ordinary playlist.",
+        False,
+    ),
+    "copy_several": (
+        'JRiver has more than one playlist with the name "{name}".',
+        "Choose another name, or rename one of them in JRiver.",
+        False,
+    ),
+    "copy_not_ours": (
+        'The playlist "{name}" in JRiver holds something else than BeatNeat put there for this '
+        "playlist, so BeatNeat leaves it alone.",
+        "Choose another name, or empty that playlist in JRiver first.",
+        False,
+    ),
+    "copy_same": (
+        'The playlist "{name}" in JRiver already has these songs in this order.',
+        "There is nothing to write.",
+        False,
+    ),
+    "no_answer": (
+        "{program} didn't answer.",
+        "Check that it is running, then try again.",
+        False,
+    ),
+    "cannot_fill": (
+        "{detail}",
+        "Check JRiver in Settings, then try again.",
+        False,
+    ),
+    # A copy that is renewed every night (0.9.12). It stays as it is.
+    "source_empty": (
+        "The playlist has no songs now, so its copy stays as it was.",
+        "BeatNeat renews the copy when the playlist has songs again.",
+        False,
+    ),
+    "songs_away": (
+        "{folder} doesn't answer. Songs of this playlist that are there: {count}. The copy stays "
+        "as it was.",
+        "Turn on the drive or the share. BeatNeat then tries again.",
+        False,
+    ),
+    "songs_missing": (
+        "Songs of this playlist that BeatNeat can't find now: {count}. The copy stays as it was.",
+        "Check that the files are there. After a Rename, let Plex scan its library. BeatNeat then "
+        "tries again. To go without these songs, copy the playlist again yourself.",
+        False,
+    ),
+    "songs_not_listed": (
+        "Songs of this playlist that JRiver doesn't list now: {count}. The copy stays as it was.",
+        "After a Rename, send JRiver the waiting changes. Import new files there. BeatNeat then "
+        "tries again. To go without these songs, copy the playlist again yourself.",
+        False,
+    ),
+    "copy_off": (
+        "{program} is switched off in Settings, so BeatNeat doesn't renew this copy.",
+        "Turn it on in Settings. BeatNeat then renews the copy again.",
+        False,
+    ),
+    "copy_elsewhere": (
+        "{program} now has another address in Settings. This copy is at the old one.",
+        "Enter the old address again, or copy the playlist again and renew the new copy.",
+        False,
+    ),
+    "other_playlist": (
+        "Plex now has another playlist under this number, so BeatNeat leaves the copy alone.",
+        "This happens with another Plex server or a new library. Copy the playlist again there.",
+        False,
+    ),
+    "copy_changed": (
+        'Somebody changed the copy "{name}" in {program}, so BeatNeat leaves it alone.',
+        "Copy the playlist again under another name to renew that copy instead.",
+        False,
+    ),
+    "copy_gone": (
+        'The copy "{name}" is no longer in {program}. BeatNeat does not make it again by itself.',
+        "Copy the playlist again if you want it back.",
+        False,
+    ),
+    "copy_moved": (
+        "{program} now has another playlist folder in Settings, so BeatNeat leaves this copy "
+        "alone.",
+        "Copy the playlist again, then renew the new copy.",
+        False,
+    ),
+    "copy_undone": (
+        "You undid the last renewal. BeatNeat renews this copy again when the playlist changes.",
+        "There is nothing to write.",
+        False,
+    ),
     "waiting_song": (
         "BeatNeat still has to put a song back into this playlist after its file moved.",
         "Sync with Plex first. Then preview again.",
+        False,
+    ),
+    "song_overdue": (
+        "BeatNeat could not put a song back into this playlist after its file moved. This needs "
+        "your attention.",
+        "Sync with Plex. If that doesn't help, choose what to do with this playlist under Build on "
+        "the Playlists page. BeatNeat then renews the copy again.",
         False,
     ),
 }
@@ -244,14 +359,10 @@ BLOCKS: Final[Mapping[str, tuple[str, str, bool]]] = {
 def error_words(error: Exception) -> str:
     """Why a write failed, for a person: a full disk by its name, not by the system's number."""
 
-    cause: BaseException | None = error
-    while cause is not None:
-        if isinstance(cause, OSError) and (
-            cause.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}
-            or getattr(cause, "winerror", None) in {39, 112}
-        ):
-            return "The disk is full."
-        cause = cause.__cause__
+    from beatneat.application.plex_nfo_transactions import SidecarSpaceError
+
+    if not isinstance(error, SidecarSpaceError) and drive_full(error):
+        return " ".join(filter(None, ("The disk is full.", unfinished_copy(error))))
     return str(error)
 
 
@@ -260,6 +371,23 @@ def blocked(code: str, *, change_id: str | None = None, **words: object) -> Play
 
     reason, help_text, copy = BLOCKS[code]
     return PlaylistNotice(code, reason.format(**words).strip(), help_text, copy, change_id)
+
+
+# What helps in one case only; the other cases have the words of the list above.
+# A playlist in a file has nothing to do with Plex.
+FILES_MISSING_HELP: Final = (
+    "Check that the files are there. BeatNeat then tries again. To go without these songs, copy "
+    "the playlist again yourself."
+)
+# The nightly renewal goes on by itself.
+SONG_WAITS_HELP: Final = (
+    "Sync with Plex. BeatNeat then renews the copy. To copy the playlist as it is now, copy it "
+    "again yourself."
+)
+COPY_WHILE_WAITING: Final = (
+    "A song may be missing while BeatNeat puts it back in Plex. A nightly copy waits. "
+    "Copying now uses the playlist as it is."
+)
 
 
 # ---- what a source reads ------------------------------------------------------------------------
@@ -329,7 +457,9 @@ class SourceListing:
 class PlaylistReading:
     """One playlist as it is now. ``digest`` covers the program, the name and every entry in its
     order: any change to one of them gives another. ``songs`` counts the entries, also when a
-    block kept them from being read. ``notes`` don't stop a change."""
+    block kept them from being read. ``notes`` don't stop a change. ``origin`` (0.9.12): the
+    program's own lasting name for the playlist, when it has one: a number can come again on
+    another server."""
 
     ref: PlaylistRef
     name: str
@@ -338,6 +468,7 @@ class PlaylistReading:
     songs: int
     blocked: PlaylistNotice | None = None
     notes: tuple[PlaylistNotice, ...] = ()
+    origin: str = ""
 
     def places(self, entry_ids: Sequence[str]) -> tuple[int, ...]:
         """Where these entries stand, for the engine (which counts places from 0)."""
@@ -494,6 +625,8 @@ class ArrangeChange:
     message: str
     choices: tuple[Choice, ...] = ()
     copy_name: str | None = None
+    # 0.9.12: "jriver" for a copy that is a playlist in JRiver. Its Undo gives the old list back.
+    copy_program: str | None = None
 
     def document(self) -> Document:
         return {
@@ -502,6 +635,7 @@ class ArrangeChange:
             "program": self.ref.program,
             "name": self.name,
             "copy_name": self.copy_name,
+            "copy_program": self.copy_program,
             "state": self.state,
             "changed_at": self.changed_at,
             "message": self.message,
@@ -542,7 +676,34 @@ class WriteResult:
         }
 
 
-class PlaylistWriter(Protocol):
+class PlaylistChanges(Protocol):
+    """What was done to playlists, and what can still be done about it. The arranger holds the right
+    to write while it calls ``settle``."""
+
+    def settle(self, change_id: str, choice: Choice, controls: PlaylistControls) -> WriteResult:
+        """Undo a finished change, or continue, put back or keep one that stopped."""
+        ...
+
+    def changes(self, limit: int) -> tuple[ArrangeChange, ...]:
+        """The newest changes first, and every open one however old it is."""
+        ...
+
+    def change(self, change_id: str) -> ArrangeChange | None: ...
+
+
+@runtime_checkable
+class LooksFirst(Protocol):
+    """0.9.12: a program where the look before an Undo takes long. The arranger calls it before it
+    takes the right to write, so other work goes on meanwhile."""
+
+    def look_first(
+        self, change_id: str, choice: Choice, controls: PlaylistControls
+    ) -> WriteResult | None:
+        """None: go on with ``settle``. A ValueError says why it can't be done."""
+        ...
+
+
+class PlaylistWriter(PlaylistChanges, Protocol):
     """Changes the playlists of one program, each change journaled before it is made. The arranger
     holds the right to write while it calls ``execute`` or ``settle``."""
 
@@ -563,16 +724,6 @@ class PlaylistWriter(Protocol):
         Record what comes next before every write. After an error the arranger asks
         :meth:`change`: without a record nothing was written, else the change is open."""
         ...
-
-    def settle(self, change_id: str, choice: Choice, controls: PlaylistControls) -> WriteResult:
-        """Undo a finished change, or continue, put back or keep one that stopped."""
-        ...
-
-    def changes(self, limit: int) -> tuple[ArrangeChange, ...]:
-        """The newest changes first, and every open one however old it is."""
-        ...
-
-    def change(self, change_id: str) -> ArrangeChange | None: ...
 
 
 # ---- the documents of a reading and a picture ---------------------------------------------------

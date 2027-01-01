@@ -27,7 +27,13 @@ from tests.unit.application.library_statistics_support import (
     seed_tracks,
 )
 
-from beatneat.application import genre_reading, genre_repair, title_repeats, track_totals_audit
+from beatneat.application import (
+    genre_reading,
+    genre_repair,
+    provider_runtime,
+    title_repeats,
+    track_totals_audit,
+)
 from beatneat.application.album_artwork_cohort import AlbumArtworkCohortService
 from beatneat.application.album_review import inspect_album
 from beatneat.application.album_spelling import LibraryAlbumSpellings
@@ -154,7 +160,9 @@ def _place(service: AutomationService, base: Path) -> None:
 
 
 @pytest.fixture
-def service(tmp_path: Path) -> Iterator[AutomationService]:
+def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[AutomationService]:
+    # A provider that an earlier test left paused would hold its due songs back.
+    monkeypatch.setattr(provider_runtime, "_SHARED_CIRCUIT_BREAKERS", {})
     opened = AutomationService.open(AppPaths.from_base(tmp_path / "app"))
     _place(opened, tmp_path)
     yield opened

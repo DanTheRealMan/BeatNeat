@@ -54,7 +54,7 @@ def test_estimates_use_an_exact_library_path_and_leave_file_bytes_untouched(
         with service.session_factory.begin() as session:
             session.execute(update(InventoryRecordModel).values(duration_seconds=90.0))
         operation = "library.tempo_key.measure"
-        with pytest.raises(ValueError, match="Unknown inventory path"):
+        with pytest.raises(ValueError, match="is not in the Library"):
             service.invoke(operation, {"path": str(unknown)})
         assert calls == []
 

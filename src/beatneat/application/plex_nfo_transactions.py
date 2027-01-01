@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import BinaryIO, Literal, Protocol
 
 from beatneat import platform_paths
+from beatneat.application import filesystem_safety
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import CompanionFileError, path_present
 from beatneat.application.filename_rename import (
     FilenameRenameError,
     _publish_without_replace,
     _remove_verified_source,
-)
-from beatneat.application.filesystem_safety import (
-    discard_created_file,
-    restore_windows_picture_attributes,
 )
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
@@ -37,9 +34,16 @@ from beatneat.application.plex_nfo_planning import (
 )
 from beatneat.application.sidecar_streams import require_safe_streams
 from beatneat.application.streamed_payload import StreamedPayload, payload_identity
+from beatneat.application.write_space import (
+    UnfinishedCopy,
+    drive_full,
+    space_status,
+    unfinished_copy,
+)
 from beatneat.db.engine import SessionFactory
 from beatneat.db.plex_nfo_repository import PlexNfoEvent, PlexNfoEventStore, PlexNfoPhase
 from beatneat.domain.path_limits import bounded_operation_name
+from beatneat.filesystem import file_identity
 
 _FILE_ERRORS = (CompanionFileError, FilenameRenameError, MetadataMutationError, OSError, ValueError)
 
@@ -103,6 +107,10 @@ def _refusal(error: BaseException, target: Path) -> str | None:
         )
     reason = cause.strerror or type(cause).__name__
     return f"{target.name} was not changed. {folder}: {reason}."
+
+
+class SidecarSpaceError(CompanionFileError):
+    """The journal confirmed the write was aborted. Keep its drive and byte counts."""
 
 
 class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
@@ -184,10 +192,12 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
         if path_present(stage_path):
             raise CompanionFileError("The sidecar staging name is already occupied.")
         event = self._advance(events[0], "INTENT_RECORDED")
+        saving = plan.existing is not None
         try:
             if plan.existing is not None:
                 recorded = _original_backup(plan, event.operation_id)
                 _copy_exact(plan.existing, active_backup_path(plan, recorded))
+                saving = False
             staged = _write_new(stage_path, data)
             event = self._advance(event, "PREPARED", {"stage": staged.document()})
             self._require_current(plan)
@@ -207,9 +217,18 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
             if receipt.phase == "COMMITTED":
                 return receipt
             if receipt.phase == "RECOVERY_REQUIRED":
-                raise CompanionFileError(
-                    f"The {self._label} publication needs recovery. Review its receipt."
-                ) from exc
+                said = (
+                    f"The {self._label} publication needs recovery. Review its receipt.",
+                    unfinished_copy(exc),
+                )
+                raise CompanionFileError(" ".join(filter(None, said))) from exc
+            if receipt.phase == "ABORTED" and drive_full(exc):
+                if saving and plan.existing is not None:
+                    folder = platform_paths.managed_path(plan.backup_root)
+                    words = space_status(folder, _content(plan.existing)[0], backup=True, error=exc)
+                else:
+                    words = space_status(stage_path.parent, payload_identity(data)[0], error=exc)
+                raise SidecarSpaceError(words) from exc
             refused = _refusal(exc, plan.target) if receipt.phase == "ABORTED" else None
             raise CompanionFileError(refused or self._preview_again) from exc
 
@@ -231,8 +250,8 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
         operation_id = events[-1].operation_id
         plan = self._deserialize(events[-1].plan_document)
         self._guard(plan)
-        published = _published(events, plan)
-        if plan.current_target() != published:
+        published = plan.current_target()
+        if published is None or not _matches_publication(published, _published(events, plan)):
             raise CompanionFileError(f"The published {self._label} changed after the write.")
         require_safe_streams(plan.target)
         original = _require_original_backup(plan, operation_id)
@@ -278,12 +297,16 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
             if receipt.phase == "UNDONE":
                 return receipt
             if receipt.phase == "RECOVERY_REQUIRED":
-                raise CompanionFileError(
-                    f"{self._label} Undo needs recovery. Review its receipt."
-                ) from exc
+                said = (
+                    f"{self._label} Undo needs recovery. Review its receipt.",
+                    unfinished_copy(exc),
+                )
+                raise CompanionFileError(" ".join(filter(None, said))) from exc
             stopped = f"{self._label} Undo stopped before the sidecar changed."
             refused = _refusal(exc, plan.target) if receipt.phase == "UNDO_ABORTED" else None
-            raise CompanionFileError(f"{stopped} {refused}" if refused else stopped) from exc
+            raise CompanionFileError(
+                " ".join(filter(None, (stopped, refused, unfinished_copy(exc))))
+            ) from exc
 
         receipt = self._settle(event, plan, events)
         if receipt.phase == "UNDO_ABORTED":  # another program saved a playlist file over this one
@@ -299,7 +322,7 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
         if not events or events[-1].phase not in {"COMMITTED", "UNDO_ABORTED"}:
             raise CompanionFileError(f"Select a committed {self._label} receipt to check.")
         plan = self._deserialize(events[-1].plan_document)
-        if plan.current_target() != _published(events, plan):
+        if not _matches_publication(plan.current_target(), _published(events, plan)):
             raise CompanionFileError(f"The written {self._label} changed after the write.")
         return plan
 
@@ -511,7 +534,8 @@ def _settle_write(
         current is None or plan.existing is None or _content(current) != _content(plan.existing)
     ):
         return "RECOVERY_REQUIRED"
-    _discard_exact_stage(staged, operation_id)
+    if plan.stage_prefix != "playlist-file":
+        _discard_exact_stage(staged, operation_id)
     return "ABORTED"
 
 
@@ -521,6 +545,10 @@ def _release_unrecorded_stage(
     """Remove a complete copy that the change had made before it recorded it. Any other file at
     that name stays, and the entry names it."""
 
+    # A playlist stage can have another owner even when its bytes match the plan.
+    # Its cleanup runs after the terminal event and needs a recorded file ID.
+    if plan.stage_prefix == "playlist-file":
+        return
     stage_path = _stage_path(plan, operation_id, "stage")
     if "kept_stage" in details or not path_present(stage_path):
         return
@@ -539,13 +567,27 @@ def _release_unrecorded_stage(
             details["kept_stage"] = str(stage_path)
 
 
+def _matches_publication(current: NfoFileSnapshot | None, published: NfoFileSnapshot) -> bool:
+    """Undo of a newer change may have restored these bytes in a different file. Linux can give
+    that file the number of the first one, so the number and the time say nothing here.
+
+    Only match the receipt this way. Copy and retire the freshly checked object
+    by its exact identity, so another replacement during Undo still stops it.
+    """
+    return (
+        current is not None
+        and current.identity.path == published.identity.path
+        and _content(current) == _content(published)
+    )
+
+
 def _settle_undo(
     event: PlexNfoEvent, plan: ReviewedSidecarPlan, *, published: NfoFileSnapshot
 ) -> Literal["UNDONE", "UNDO_ABORTED", "RECOVERY_REQUIRED"]:
     current = plan.current_target()
     restore_path = _undo_stage_path(plan, event)
     if event.phase == "UNDO_INTENT":
-        if current != published:
+        if not _matches_publication(current, published):
             return "RECOVERY_REQUIRED"
         # No retirement until UNDO_PREPARED. Verify both sides of a retry and leave any
         # unproved stage alone. The next Undo has its own event index and staging name.
@@ -554,8 +596,8 @@ def _settle_undo(
 
     _require_undo_safety(event, plan, published)
     restore = None if plan.existing is None else _proof(event, "restore", restore_path)
-    if current == published:
-        if restore is not None:
+    if _matches_publication(current, published):
+        if restore is not None and plan.stage_prefix != "playlist-file":
             _discard_exact_stage(restore, event.operation_id)
         return "UNDO_ABORTED"
     if restore is None:
@@ -647,39 +689,79 @@ def _read_exact(expected: NfoFileSnapshot) -> tuple[NfoFileSnapshot, bytes]:
     return read_sidecar_file(expected.identity.path, maximum_bytes=expected.identity.size_bytes)
 
 
+def _only_ours(fd: int, path: Path) -> os.stat_result | None:
+    """The new file's number where it proves which file this is, or None.
+
+    Another program can take the name away and make a file of its own there. On NTFS and on the
+    usual Linux drives that file never has the number of ours. FAT can give it the same one, a
+    share gets its numbers from the server, and a Windows folder in a container can make them from
+    the name. Every other drive counts as unproven, too.
+    """
+    try:
+        facts = file_identity.handle_facts(fd, path)
+        proven = facts.stable_id and not facts.volume.remote
+        return os.fstat(fd) if proven and file_identity.supported(facts.volume) else None
+    except OSError:
+        return None
+
+
+@contextmanager
+def _exclusive_copy(path: Path) -> Iterator[BinaryIO]:
+    """A full drive can leave an empty file before there is any content to prove ownership."""
+    with path.open("xb") as stream:
+        try:
+            yield stream
+        except OSError as error:
+            if not drive_full(error):
+                raise
+            created = _only_ours(stream.fileno(), path)
+            # Windows needs the writer closed first. A failed flush can fail again on close.
+            # Elsewhere the open file keeps its number from going to another one.
+            if os.name == "nt":
+                with suppress(OSError):
+                    stream.close()
+            if created is not None:
+                with suppress(OSError):
+                    filesystem_safety.remove_verified_file_by_handle(
+                        path,
+                        lambda fd: (
+                            os.path.samestat(created, os.fstat(fd)) and os.fstat(fd).st_size == 0
+                        ),
+                    )
+            try:
+                left = path_present(path)
+            except OSError:
+                left = True  # the drive no longer answers, so the file may still be there
+            if left:
+                raise UnfinishedCopy(path, error) from error
+            raise
+
+
 def _write_new(
     path: Path, data: bytes | StreamedPayload | NfoFileSnapshot, *, attributes: int = 0
 ) -> NfoFileSnapshot:
     _assert_no_reparse_components(path)
-    created: os.stat_result | None = None
-    try:
-        with path.open("xb") as stream:
-            created = os.fstat(stream.fileno())
-            if isinstance(data, NfoFileSnapshot):
-                expected = _content(data)
-                current = stream_sidecar(
-                    data.identity.path, maximum_bytes=expected[0], consume=stream.write
-                )
-                if current != data:
-                    raise CompanionFileError("The exact sidecar changed before it could be saved.")
+    with _exclusive_copy(path) as stream:
+        if isinstance(data, NfoFileSnapshot):
+            expected = _content(data)
+            current = stream_sidecar(
+                data.identity.path, maximum_bytes=expected[0], consume=stream.write
+            )
+            if current != data:
+                raise CompanionFileError("The exact sidecar changed before it could be saved.")
+        else:
+            expected = payload_identity(data)
+            if isinstance(data, StreamedPayload):
+                stream.writelines(data.chunks())
             else:
-                expected = payload_identity(data)
-                if isinstance(data, StreamedPayload):
-                    stream.writelines(data.chunks())
-                else:
-                    stream.write(data)
-            stream.flush()
-            if attributes:
-                restore_windows_picture_attributes(stream.fileno(), attributes)
-            os.fsync(stream.fileno())
-            written = os.fstat(stream.fileno())
-    except BaseException:
-        if created is not None:
-            # 0.9.11: a full drive. Nothing else knows this unfinished file, so nothing would ever
-            # remove it. Only our own file goes, and the write's own error is what is reported.
-            with suppress(Exception):
-                discard_created_file(path, created)
-        raise
+                stream.write(data)
+        stream.flush()
+        if attributes:
+            from beatneat.application.filesystem_safety import restore_windows_picture_attributes
+
+            restore_windows_picture_attributes(stream.fileno(), attributes)
+        os.fsync(stream.fileno())
+        written = os.fstat(stream.fileno())
     checked = stream_sidecar(path, maximum_bytes=expected[0])
     if _content(checked) != expected or (checked.device, checked.inode) != (
         written.st_dev,

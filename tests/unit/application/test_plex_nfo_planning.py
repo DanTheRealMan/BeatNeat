@@ -363,6 +363,20 @@ def test_replacement_demands_preview_and_restarts_exact_undo(library: Library) -
     assert target.read_bytes() == original
 
 
+def test_undo_recognizes_the_same_nfo_restored_under_a_new_file_id(library: Library) -> None:
+    target = library.album / "album.nfo"
+    target.write_bytes(b"earlier")
+    plan = plan_plex_nfo(library.factory, library.track, library.root, library.recovery, "album")
+    files = PlexNfoTransactions(library.factory)
+    preview = files.preview(plan, replace_existing=True)
+    receipt = files.execute(plan, preview.operation_id)
+    replacement = target.with_suffix(".other")
+    replacement.write_bytes(target.read_bytes())
+    replacement.replace(target)
+    assert files.undo(receipt.operation_id).phase == "UNDONE"
+    assert target.read_bytes() == b"earlier"
+
+
 def test_sidecar_appearing_after_confirmation_is_left_in_place(library: Library) -> None:
     plan = plan_plex_nfo(library.factory, library.track, library.root, library.recovery, "artist")
     transactions = PlexNfoTransactions(library.factory)

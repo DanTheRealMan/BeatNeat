@@ -973,6 +973,11 @@ class HomeWorkspace(QWidget):
                 decisions.set_pipeline(*pair)
                 self._activity_fit.start()
 
+    def set_review_decide_count(self, count: int) -> None:
+        counts = self._pipeline_counts
+        if counts is not None and counts.awaiting_review != count:
+            self.set_pipeline_counts(replace(counts, awaiting_review=count))
+
     def set_review_apply_count(self, count: int) -> None:
         """Review can finish refreshing before or after the inventory summary."""
         counts = self._pipeline_counts

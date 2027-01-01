@@ -3096,7 +3096,7 @@ NAV_DOCS = Message(
 )
 NAV_HOME_TIP = Message(
     "nav.home_tip",
-    "See where your library stands, the next step and recent changes.",
+    "See how your library is doing and what changed recently.",
     "Home rail tooltip.",
 )
 NAV_REVIEW_TIP = Message(
@@ -27016,9 +27016,9 @@ AUDIO_REPAIR_EXISTING = Message(
 )
 AUDIO_REPAIR_COUNTS = Message(
     "tools.audio.repair.counts",
-    "{frames} frames, {size} bytes and rebuilt seek table",
+    "{frames} frames, {size} and rebuilt seek table",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-    fields={"frames": "number", "size": "number"},
+    fields={"frames": "number", "size": "text"},
 )
 AUDIO_REPAIR_HEADER = Message(
     "tools.audio.repair.header",
@@ -27104,17 +27104,15 @@ AUDIO_REPAIR_SIZE = Message(
 )
 AUDIO_REPAIR_DECLARED = Message(
     "tools.audio.repair.declared",
-    "{n} byte declared",
+    "{size} declared",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-    plural="{n} bytes declared",
-    fields={"n": "number"},
+    fields={"size": "text"},
 )
 AUDIO_REPAIR_ACTUAL = Message(
     "tools.audio.repair.actual",
-    "{n} byte, what the file holds",
+    "{size}, what the file holds",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-    plural="{n} bytes, what the file holds",
-    fields={"n": "number"},
+    fields={"size": "text"},
 )
 AUDIO_REPAIR_AUDIO = Message(
     "tools.audio.repair.audio",
@@ -33189,9 +33187,9 @@ TOOL_NFO_SCANNED = Message(
 )
 TOOL_NFO_EXISTING = Message(
     "tools.nfo.existing",
-    "Existing sidecar · {size} bytes",
+    "Existing sidecar · {size}",
     "Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.",
-    fields={"size": "number"},
+    fields={"size": "text"},
 )
 TOOL_NFO_REVIEW_REPLACE = Message(
     "tools.nfo.review_replace",
@@ -33411,17 +33409,17 @@ TOOL_KODI_FOLDER_CHANGED = Message(
 )
 TOOL_KODI_CURRENT = Message(
     "tools.kodi.current",
-    "Current picture · {size} bytes",
+    "Current picture · {size}",
     "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
     "and paths are data.",
-    fields={"size": "number"},
+    fields={"size": "text"},
 )
 TOOL_KODI_NEW = Message(
     "tools.kodi.new",
-    "New picture · {size} bytes",
+    "New picture · {size}",
     "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
     "and paths are data.",
-    fields={"size": "number"},
+    fields={"size": "text"},
 )
 TOOL_KODI_BOTH = Message(
     "tools.kodi.both",
@@ -35607,10 +35605,9 @@ COVERS_PICKER_CHANGED = Message(
 )
 COVERS_PICKER_INFO = Message(
     "tools.covers.picker.info",
-    "{size} px · {kind} · {n} bytes",
+    "{size} px · {kind} · {storage}",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
-    plural="{size} px · {kind} · {n} bytes",
-    fields={"size": "text", "kind": "text", "n": "number"},
+    fields={"size": "text", "kind": "text", "storage": "text"},
 )
 COVERS_PICKER_REQUEST_ALBUM = Message(
     "tools.covers.picker.request_album",
@@ -38550,6 +38547,12 @@ ANALYTICS_LABEL_CARRY = Message(
     "analytics.label.carry",
     "Playlist entries carried",
     "Analytics. Read a chart, select marks or show their tracks. Leave user data intact.",
+)
+ANALYTICS_LABEL_PLAYLIST_COPIES = Message(
+    "analytics.label.playlist_copies",
+    "Playlist copies",
+    "Analytics, chart of the answers kept on this PC. What BeatNeat found for the copies of "
+    "playlists in other programs.",
 )
 ANALYTICS_LABEL_REPAIR = Message(
     "analytics.label.repair",

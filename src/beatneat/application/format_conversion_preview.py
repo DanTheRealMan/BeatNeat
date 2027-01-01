@@ -44,6 +44,7 @@ from beatneat.audio.lossless_codec import (
 from beatneat.audio.media import inspect_media
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
 from beatneat.db.inventory_scope import normalize_path
+from beatneat.domain.chapters import NO_CHAPTERS, ChapterPreview
 from beatneat.domain.format_conversion import (
     DAMAGED_SONG,
     ConversionAudioPlan,
@@ -126,9 +127,16 @@ class ConversionCandidate:
 
 SAME_TARGET: Final = "Another selected track uses this path."
 
-type InspectTags = Callable[
-    [Path, ConversionAudioPlan], tuple[tuple[str, ...], str | None, tuple[str, ...]]
-]
+
+@dataclass(frozen=True, slots=True)
+class TagNotes:
+    unmapped: tuple[str, ...] = ()
+    loudness: str | None = None
+    names: tuple[str, ...] = ()
+    chapters: ChapterPreview = NO_CHAPTERS
+
+
+type InspectTags = Callable[[Path, ConversionAudioPlan], TagNotes]
 
 
 type ConversionPreviewStatus = Literal[
@@ -158,6 +166,7 @@ class ConversionPreviewItem:
     tags_to_copy: tuple[str, ...] = ()
     unmapped_fields: tuple[str, ...] = ()
     loudness: str | None = None
+    chapters: ChapterPreview = NO_CHAPTERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,9 +429,9 @@ def _preview_item(
             return replace(base, status="already", reason=f"Already {name}")
         if leave_headroom is not None:
             audio_plan = leave_headroom(source, audio_plan)
-        unmapped, loudness, names = (
-            ((), None, ()) if inspect_tags is None else inspect_tags(source, audio_plan)
-        )
+        tags = TagNotes() if inspect_tags is None else inspect_tags(source, audio_plan)
+        if tags.chapters.reason:
+            return replace(base, status="unsupported", reason=tags.chapters.reason)
         identity = capture_file_identity(source)
         if changed_since(source, placed.status, identity):
             return replace(base, status="unreadable", reason="The audio changed during preview.")
@@ -438,9 +447,10 @@ def _preview_item(
         status="ready",
         source_identity=identity,
         audio=audio_plan,
-        tags_to_copy=names,
-        unmapped_fields=unmapped,
-        loudness=loudness,
+        tags_to_copy=tags.names,
+        unmapped_fields=tags.unmapped,
+        loudness=tags.loudness,
+        chapters=tags.chapters,
     )
 
 

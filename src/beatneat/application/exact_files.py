@@ -21,6 +21,7 @@ from typing import Any, cast
 from beatneat.application import comparison_access
 from beatneat.application import filesystem_safety as safety
 from beatneat.application.mutation_plan import PathIdentity
+from beatneat.domain.work_folders import work_folder_id
 from beatneat.filesystem import no_replace
 from beatneat.media_reads import read_slot
 from beatneat.writing_authority import changes_files
@@ -73,12 +74,15 @@ class Opened(int):
     """
 
     info: os.stat_result
+    # What the last whole read of this file found (``descriptor_content``).
+    seen: Content | None
 
     def __new__(cls, fd: int) -> Opened:
         if isinstance(fd, cls):
             return fd
         opened = super().__new__(cls, fd)
         opened.info = os.fstat(fd)
+        opened.seen = None
         return opened
 
     def at(self, path: Path) -> bool:
@@ -286,7 +290,10 @@ def descriptor_content(fd: int, *, opened: os.stat_result | None = None) -> Cont
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     if stamp(before) != stamp(os.fstat(fd)):
         raise Changed("The file changed while it was being read. Check the file and try again.")
-    return before.st_size, digest
+    result = before.st_size, digest
+    if isinstance(fd, Opened):
+        fd.seen = result
+    return result
 
 
 @dataclass(slots=True)
@@ -403,10 +410,12 @@ def retire(
     keep: Held | None = None,
     last_original: bool = False,
     require_object: bool = False,
+    release: Callable[[], None] | None = None,
 ) -> None:
     """Retire only the verified object, keeping the other copy where it belongs.
 
     ``last_original``: nothing but ``keep`` may have these bytes afterwards (``Held.check``).
+    ``release`` closes what the caller has open of this file, where a drive needs that.
     """
     _regular(path)
 
@@ -429,15 +438,20 @@ def retire(
 
             require_safe_streams(path, descriptor=fd)
         if keep is not None:
-            # Linux and macOS ask twice: at the name, and in the private folder where the file
-            # waits for its removal. Only the second answer decides, so it needs the last look.
-            if os.name == "nt" or not _present(path):
+            # A file already in a private folder keeps its name even at the final check.
+            if (
+                os.name == "nt"
+                or work_folder_id(path.parent.name) is not None
+                or not _present(path)
+            ):
                 keep.check(last_original=last_original)
             elif not keep.unchanged():
                 return False
         return True
 
-    if not safety.remove_verified_file_by_handle(path, verify, readonly_picture=readonly_picture):
+    if not safety.remove_verified_file_by_handle(
+        path, verify, readonly_picture=readonly_picture, release=release
+    ):
         raise Changed(
             f'Another program changed, moved or replaced "{path}". BeatNeat removed nothing there.'
         )
@@ -492,16 +506,23 @@ def _move_by_link(held: Held, target: Path) -> None:
             "The original file is still in place."
         ) from None
 
-    def verified(fd: int) -> bool:
+    # A file in a hidden work folder is asked about once. That answer decides.
+    first = work_folder_id(source.parent.name) is None
+
+    def verified(fd: Opened) -> bool:
+        nonlocal first
+        early, first = first, False
         _regular(target)
         if (
-            sys.platform != "win32"
+            early
+            and sys.platform != "win32"
             and _present(source)
             and held.reaches(source)
             and (held.opened.at(target) or marks(os.fstat(held.fd)) == marks(target.lstat()))
         ):
             # Linux and macOS ask twice. At the old name nothing is removed yet. The second
             # answer decides, when the old copy waits in the private retirement folder.
+            fd.seen = held.data  # read already, through ``held``
             return True
         # Linking changed the ctime. Read the bytes again, also at the destination.
         return descriptor_content(fd) == held.data and matches_name(target, held.info, held.data)
@@ -724,8 +745,14 @@ def replace(
 
 def _recycled(held: Held) -> bool:
     # The shell may remove a link or rename the file to the volume's recycle folder.
-    if os.fstat(held.fd).st_nlink < held.info.st_nlink:
-        return True
+    try:
+        if os.fstat(held.fd).st_nlink < held.info.st_nlink:
+            return True
+    except FileNotFoundError:
+        # A Windows folder shared with a container answers like this for a file that was moved
+        # while it is open. Its new place is still known below.
+        if os.name == "nt":
+            raise
     if os.name == "nt":
         from beatneat.file_locations import _opened_path
 

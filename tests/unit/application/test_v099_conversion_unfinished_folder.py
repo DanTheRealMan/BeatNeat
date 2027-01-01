@@ -47,7 +47,7 @@ def test_a_start_settles_a_conversion_that_ended_while_it_took_its_own_file_away
     hidden = _ends_before_the_check(library, monkeypatch)
     (stage,) = hidden.iterdir()
     private = hidden / f"{PRIVATE_FOLDER}{'0' * 32}"
-    private.mkdir()
+    private.mkdir(mode=0o700)
     if removed:
         stage.unlink()
     else:
@@ -71,7 +71,7 @@ def test_a_start_that_ended_on_the_way_is_finished_by_the_next_one(
 
     def ends(path: Path, *_arguments: Any) -> bool:
         private = path.parent / f"{PRIVATE_FOLDER}{uuid4().hex}"
-        private.mkdir()
+        private.mkdir(mode=0o700)
         path.rename(private / path.name)
         raise Killed
 
@@ -97,7 +97,7 @@ def test_nothing_moves_while_a_file_of_somebody_else_is_in_there(
     hidden = _ends_before_the_check(library, monkeypatch)
     (stage,) = hidden.iterdir()
     private = hidden / f"{PRIVATE_FOLDER}{'0' * 32}"
-    private.mkdir()
+    private.mkdir(mode=0o700)
     stage.rename(private / stage.name)
     foreign = (private if lower else hidden) / "zz notes.txt"
     foreign.write_bytes(b"somebody else's")
@@ -150,7 +150,7 @@ def test_the_tagged_file_of_a_leveling_goes_as_well(
     hidden = _ends_before_the_check(library, monkeypatch)
     (stage,) = hidden.iterdir()
     private = hidden / f"{PRIVATE_FOLDER}{'0' * 32}"
-    private.mkdir()
+    private.mkdir(mode=0o700)
     stage.rename(private / stage.name)
     (hidden / f"leveling-tags{stage.suffix}").write_bytes(b"with its tags")
     (hidden / ".companion-0").write_bytes(b"words")

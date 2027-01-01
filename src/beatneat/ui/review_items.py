@@ -15,7 +15,7 @@ import os
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from beatneat.application.artwork_mutation import ArtworkProvenance
 from beatneat.application.artwork_service import ArtworkCandidate
@@ -81,7 +81,9 @@ from beatneat.ui.song_artists import (
     tag_version_count,
     tag_version_warning,
 )
-from beatneat.ui.write_confirmation import ChangeRow
+
+if TYPE_CHECKING:
+    from beatneat.ui.write_confirmation import ChangeRow
 
 # 0.7.74: the settings a Review queue row is read with (IdentificationReviewRepository reads
 # them when it opens): a change reads the queue again after a settings save.
@@ -531,6 +533,7 @@ def managed_field_pairs(
 
 def folder_rest_rows(folders: Iterable[Mapping[str, Any]]) -> tuple[ChangeRow, ...]:
     """0.9.2: one row for each album whose other files move along (a preview's documents)."""
+    from beatneat.ui.write_confirmation import ChangeRow
 
     return tuple(
         ChangeRow(
@@ -585,6 +588,7 @@ def apply_change_rows(
     0.8.65: each row names its file, its kind and the album and artist it counts under in the
     Apply Changes window's Most changes (the album and album artist after the write).
     0.8.67: ``place``: where the file goes once Navidrome has read its new tags."""
+    from beatneat.ui.write_confirmation import ChangeRow
 
     values = manifest.managed_values
     album = values.album or current.album or ""

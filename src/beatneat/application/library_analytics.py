@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import json
 import os
-import string
 import sys
 import threading
 import time
@@ -99,6 +98,7 @@ from beatneat.db.analytics_expressions import (
     root_keys,
     top_folder,
 )
+from beatneat.db.folded_text import folded_text, text_key
 from beatneat.db.inventory_scope import scope_expressions
 from beatneat.db.library_statistics_repository import LibraryStatisticsRepository
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
@@ -109,6 +109,7 @@ from beatneat.domain.analytics import (
     NO_GENRE_LABEL,
     AnalyticsFilters,
 )
+from beatneat.domain.genre_text import without_brackets
 from beatneat.domain.library import InventoryFilter
 
 type ChartForm = Literal[
@@ -420,6 +421,7 @@ PROVIDER_LABELS: Final[dict[str, str]] = {
     "itunes": "iTunes",
     "deezer": "Deezer",
     "lastfm": "Last.fm",
+    "playlist-copies": "Playlist copies",
 }
 _UNKNOWN_KEYS: Final = frozenset(
     {"unknown", "none", "no_track_total", "other", "unreadable", "not_read"}
@@ -472,15 +474,12 @@ def percent_text(value: float, total: float) -> str:
 
 
 # ---- spellings -----------------------------------------------------------------------------------
-# A genre, an artist or a folder is grouped without regard to ASCII case (SQLite's NOCASE and
-# lower() fold only the letters A to Z), and each group is labelled with its most common spelling.
-_ASCII_FOLD: Final = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
-
-
+# A genre is grouped by its text key (``db/folded_text``: letter case and the ways to write an
+# accent aside), here and in SQL. Each group is labelled with its most common spelling.
 def spelling_key(text: str) -> str:
-    """What SQLite's NOCASE compares: ``text`` with only its ASCII letters in lower case."""
+    """What the genres group by, here and with ``text_key`` in SQL."""
 
-    return text.translate(_ASCII_FOLD)
+    return folded_text(text)
 
 
 def _uniform_case(text: str) -> bool:
@@ -497,7 +496,7 @@ def most_common_spelling(counts: Mapping[str, float]) -> str:
 def spelling_groups(
     counts: Iterable[tuple[str, float]], key: Callable[[str], str] = spelling_key
 ) -> dict[str, dict[str, float]]:
-    """``{key: {spelling: count}}``: the spellings grouped as SQLite's NOCASE groups them."""
+    """``{key: {spelling: count}}``: the spellings grouped as ``text_key`` groups them."""
 
     groups: dict[str, dict[str, float]] = {}
     for spelling, count in counts:
@@ -722,7 +721,7 @@ def _album_selects(parts: Iterable[str], albums: CTE) -> list[Select[Any]]:
             ranked = album_main_genre_from(albums)
             selects.append(
                 select(*_arm(part, key=func.min(ranked.c.genre), values=(func.count(),))).group_by(
-                    ranked.c.genre.collate("NOCASE")
+                    text_key(ranked.c.genre)
                 )
             )
     return selects
@@ -740,19 +739,20 @@ def _artist_columns(wanted: Iterable[str], tracks: Any, year: Any) -> list[Any]:
 
 
 def _shared_groups(rows: CTE, artist_parts: Iterable[str]) -> tuple[CTE, CTE]:
-    """The albums' and the artists' rows from ONE grouping of the tracks by album, genre and
-    artist (a few rows per album), when a read wants both: one sort of the tracks, not two."""
+    """The albums' and the artists' rows from ONE grouping of the tracks by album, genre as
+    spelled and artist (a few rows per album), when a read wants both: one sort of the tracks,
+    not two."""
 
     r = rows.c
     year = r.year if "artist_debut" in artist_parts else None
     tracks = (
         select(
             r.album_key.label("album_key"),
-            func.min(r.genre).label("genre"),
+            r.genre.label("genre"),
             r.artist_key.label("artist_key"),
             *_artist_columns(artist_parts, func.count(), year),
         )
-        .group_by(r.album_key, r.genre.collate("NOCASE"), r.artist_key)
+        .group_by(r.album_key, r.genre, r.artist_key)
         .cte("track_groups")
         .prefix_with("MATERIALIZED")
     )
@@ -764,7 +764,7 @@ def _shared_groups(rows: CTE, artist_parts: Iterable[str]) -> tuple[CTE, CTE]:
             func.sum(t.tracks).label("tracks"),
         )
         .where(t.album_key.is_not(None))
-        .group_by(t.album_key, t.genre.collate("NOCASE"))
+        .group_by(t.album_key, text_key(t.genre))
         .cte("album_rows")
     )
     first_year = t.first_year if "artist_debut" in artist_parts else None
@@ -931,6 +931,7 @@ def fold_genre_counts(
     (the comma tracks repeat a few thousand spellings)."""
 
     junk_keys = {spelling_key(name) for name in junk}
+    junk_names: set[str] = set()
     folded_of: dict[str, str] = {}
     net: dict[str, float] = {}
     label_counts: dict[str, float] = {}
@@ -940,6 +941,9 @@ def fold_genre_counts(
         found = folded_of.get(name)
         if found is None:
             found = folded_of[name] = spelling_key(name)
+            # "<Unknown>" is Unknown, as the facet that opens "No genre" reads it.
+            if found in junk_keys or without_brackets(found) in junk_keys:
+                junk_names.add(found)
         return found
 
     for key, kind, _label2, *values in rows:
@@ -953,7 +957,7 @@ def fold_genre_counts(
                     named = True
                     name = str(entry)
                     folded = fold(name)
-                    if folded not in junk_keys:
+                    if folded not in junk_names:
                         real.add(folded)
                         label_counts[name] = label_counts.get(name, 0.0) + 1
                 for folded in real:
@@ -968,7 +972,7 @@ def fold_genre_counts(
             continue
         name = str(key)
         folded = fold(name)
-        if folded in junk_keys:
+        if folded in junk_names:
             none += value
             junk_tracks += value
         else:
@@ -4014,12 +4018,22 @@ def _below_counts(
 
 
 def filter_options(
-    session_factory: sessionmaker[Session], *, shared: SharedReads | None = None
+    session_factory: sessionmaker[Session],
+    *,
+    shared: SharedReads | None = None,
+    filters: AnalyticsFilters | None = None,
+    choices: FilterOptions | None = None,
 ) -> FilterOptions:
     """The roots and the folders below them, the genres and the year range (read-only): one scan
     of the Library's tracks (0.8.8; before, every path was read into Python). ``shared``: the
     whole Library's genre split, when a tab read it since the last write (0.8.61)."""
 
+    if filters is not None and filters.active:
+        return _filtered_choices(
+            session_factory,
+            filters.for_library(),
+            choices or filter_options(session_factory, shared=shared),
+        )
     c = InventoryRecordModel
     with session_factory() as session, _mapped(session):
         _begin_read(session)
@@ -4095,6 +4109,59 @@ def filter_options(
     return FilterOptions(
         folders=folders, genres=genre_options, year_range=year_range, no_genre=no_genre
     )
+
+
+def _filtered_choices(
+    factory: sessionmaker[Session],
+    filters: AnalyticsFilters,
+    choices: FilterOptions,
+) -> FilterOptions:
+    """Count each menu within the other choices. Keep zeroes and the original spellings."""
+    folders, genres, no_genre = choices.folders, choices.genres, choices.no_genre
+    c = InventoryRecordModel
+    with factory() as session, _mapped(session):
+        _begin_read(session)
+        base = library_filter(session)
+        junk = junk_genres_in(session)
+        scope = scope_expressions(base, c)
+        roots = _root_keys(base)
+        if roots and (filters.genres or filters.has_range):
+            folder = top_folder(c, roots)
+            spelling = folder_spelling(folder, c.path)
+            counts = (
+                select(folder, spelling, func.count())
+                .where(*scope, *filters_expressions(c, replace(filters, folders=()), junk))
+                .group_by(folder, spelling)
+            )
+            root_counts, below = _below_counts(
+                _folder_groups(
+                    (key, label, None, 0, count) for key, label, count in session.execute(counts)
+                ),
+                roots,
+            )
+            by_path = {
+                os.path.normcase(path): count for path, count in {**below, **root_counts}.items()
+            }
+            folders = tuple((path, by_path.get(os.path.normcase(path), 0)) for path, _ in folders)
+        if filters.folders or filters.has_range:
+            rows = (
+                select(
+                    c.id.label("id"),
+                    genre_list(c).label("genre_list"),
+                    genre_several(c).label("genre_several"),
+                )
+                .where(*scope, *filters_expressions(c, replace(filters, genres=()), junk))
+                .cte("menu_tracks")
+                .prefix_with("MATERIALIZED")
+            )
+            statement = union_all(*genre_track_counts("genres", rows, junk))
+            named, none, _ = fold_genre_counts(
+                [tuple(row[1:]) for row in session.execute(statement)], junk
+            )
+            by_key = {spelling_key(name): int(count) for name, count in named}
+            genres = tuple((name, by_key.get(spelling_key(name), 0)) for name, _ in genres)
+            no_genre = int(none)
+    return replace(choices, folders=folders, genres=genres, no_genre=no_genre)
 
 
 def catalog_document() -> dict[str, Any]:

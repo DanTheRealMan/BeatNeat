@@ -421,12 +421,10 @@ def test_library_coverage_finishes_before_its_settings_rows_exist(
         ("missing files", "Library and scanning · Advanced  \N{RIGHTWARDS ARROW}  Coverage check"),
     ],
 )
-def test_the_settings_search_finds_them(qtbot: Any, tmp_path: Path, query: str, entry: str) -> None:
-    window, _factory = _window(qtbot, tmp_path)
-    search = window.findChild(QLineEdit, "settingsSearchEdit")
-    results = window.findChild(QListWidget, "settingsSearchResults")
-    assert search is not None and results is not None
-
+def test_the_settings_search_finds_them(
+    settings_search: tuple[QLineEdit, QListWidget], query: str, entry: str
+) -> None:
+    search, results = settings_search
     search.setText(query)
 
     assert entry in [results.item(index).text() for index in range(results.count())]

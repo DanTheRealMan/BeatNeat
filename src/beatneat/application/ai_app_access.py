@@ -24,6 +24,7 @@ from beatneat.ai_app_choice import (
     choice_text,
     parse_choice,
 )
+from beatneat.application.playlist_copy_state import end_app_ticks
 from beatneat.db.models import AppSettingModel
 
 
@@ -49,6 +50,8 @@ def save_ai_app_access(
         session.add(model)
     model.value = choice_text(access)
     model.updated_at = datetime.now(UTC)
+    if not may_apply:
+        end_app_ticks(session)  # 0.9.12: what an app chose to renew every night ends with it
     return access
 
 

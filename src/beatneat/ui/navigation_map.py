@@ -82,7 +82,7 @@ NAV_ENTRIES: Final[tuple[NavEntry, ...]] = (
         "Home",
         "Home",
         "home",
-        "See where your library stands, the next step and recent changes.",
+        "See how your library is doing and what changed recently.",
         "homeNavItem",
     ),
     NavEntry(

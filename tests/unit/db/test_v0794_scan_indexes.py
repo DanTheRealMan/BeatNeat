@@ -154,7 +154,7 @@ def test_artist_spellings_count_as_before(engine: Any, tmp_path: Path) -> None:
             ("a/3.mp3", "queen"),
             ("b/1.mp3", "The Cars"),
             ("b/2.mp3", "Sérgio Mendes"),
-            ("b/3.mp3", "SÉRGIO MENDES"),  # SQLite's lower() folds ASCII only, as before
+            ("b/3.mp3", "SÉRGIO MENDES"),  # 0.9.12: one name, which SQLite's lower() misses
         ],
     )
     factory = create_session_factory(engine)
@@ -172,10 +172,10 @@ def test_artist_spellings_count_as_before(engine: Any, tmp_path: Path) -> None:
                 )
                 or 0
             )
-            for name in ("Queen", "queen", "The Cars", "Sérgio Mendes", "Nobody")
+            for name in ("Queen", "queen", "The Cars", "Nobody")
         }
-    assert counts == expected
-    assert counts == {"Queen": 3, "queen": 3, "The Cars": 1, "Sérgio Mendes": 1, "Nobody": 0}
+    assert counts == {**expected, "Sérgio Mendes": 2}
+    assert counts == {"Queen": 3, "queen": 3, "The Cars": 1, "Sérgio Mendes": 2, "Nobody": 0}
 
 
 def test_a_folder_lists_only_its_own_files(engine: Any, tmp_path: Path) -> None:

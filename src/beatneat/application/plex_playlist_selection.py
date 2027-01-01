@@ -74,6 +74,12 @@ class PlaylistSelection:
     # 0.8.64: ordered tracks whose BPM or key is measured from the audio (no such tag).
     measured_order_facts: int = 0
     tempos: tuple[float | None, ...] = ()
+    # 0.9.12: a rule by tempo found nothing, and with ``bpm_variants`` it would find this many.
+    half_double_tempo_matches: int = 0
+
+    def tempo_offer(self) -> dict[str, int]:
+        found = self.half_double_tempo_matches
+        return {"half_double_tempo_matches": found} if found else {}
 
     def show_tempos(self, rows: list[dict[str, Any]], ordering: dict[str, Any]) -> None:
         if self.tempos:
@@ -176,6 +182,16 @@ def select_playlist_tracks(
         ordered_limit=ordered_limit or RECIPE_LIMIT,
         plex_source=plex_source,
     )
+    if wider := _with_half_and_double_tempo(recipe, selected):
+        found = _select_playlist_tracks(
+            session,
+            wider,
+            root,
+            include_low_confidence=include_low_confidence,
+            ordered_limit=1,
+            plex_source=plex_source,
+        )
+        return replace(selected, half_double_tempo_matches=found.match_count)
     if recipe.sort is None or selected.unindexed or selected.too_many or not selected.tracks:
         return selected
     tracks = {track.id: track for track in selected.tracks}
@@ -196,6 +212,23 @@ def select_playlist_tracks(
         }
         selected = replace(selected, tempos=tuple(values.get(i) for i in sorted_ids))
     return replace(selected, tracks=tuple(tracks[track_id] for track_id in sorted_ids))
+
+
+def _with_half_and_double_tempo(
+    recipe: PlaylistRecipeInput, selected: PlaylistSelection
+) -> PlaylistRecipeInput | None:
+    """The recipe to count again when its tempo limits found nothing.
+
+    A tempo is kept in its usual range (180 as 90, 71 as 142), so a rule written for the other
+    count matches no song. A rule that matches, or waits for tags, is read only once."""
+
+    rule = recipe.rule
+    if rule is None or rule.bpm_variants or (rule.bpm_min is None and rule.bpm_max is None):
+        return None
+    if selected.match_count or selected.unindexed:
+        return None
+    wider = rule.model_copy(update={"bpm_variants": True, "order": "as_listed"})
+    return recipe.model_copy(update={"rule": wider, "sort": None})
 
 
 def selected_review_playlist_basis(

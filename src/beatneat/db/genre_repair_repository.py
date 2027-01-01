@@ -27,6 +27,7 @@ from beatneat.db.models import (
 )
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.identification import GENRE_REPAIR_PROVIDER
+from beatneat.domain.not_in_library import not_in_library
 
 GENRE_REPAIR_CANDIDATE_PREFIX: Final = "genre-repair:"
 # How a write of a file ends when it is written, or when the file is as it was.
@@ -63,7 +64,7 @@ def record_genre_repair_decision(
         )
     )
     if inventory is None:
-        raise ValueError(f"Unknown inventory path: {path}")
+        raise ValueError(not_in_library(path))
     if not values.title or not values.artist:
         raise ValueError("A genre repair needs the file's title and artist.")
     candidate = candidate_id or f"{GENRE_REPAIR_CANDIDATE_PREFIX}{uuid.uuid4()}"

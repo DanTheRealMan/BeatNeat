@@ -2,6 +2,20 @@
 
 from beatneat.messages import Message
 
+HIDDEN_DONE = Message(
+    "activity.hidden_done", "Removed the Hidden mark", "Activity, Windows Hidden mark."
+)
+HIDDEN_UNDONE = Message(
+    "activity.hidden_undone", "Put the Hidden mark back", "Activity, Windows Hidden mark."
+)
+HIDDEN_STOPPED = Message(
+    "activity.hidden_stopped", "Hidden song repair stopped", "Activity, Windows Hidden mark."
+)
+HIDDEN_UNDO = Message(
+    "activity.hidden_undo",
+    "Put the Hidden mark back on the same song. The file stays in place.",
+    "Activity, Windows Hidden mark.",
+)
 UNDO_ALBUM = Message(
     "activity.action.undo_album",
     "Undo this album…",

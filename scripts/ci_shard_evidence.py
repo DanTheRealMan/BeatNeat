@@ -15,7 +15,7 @@ from pathlib import Path
 
 from coverage import CoverageData
 from coverage.exceptions import CoverageException
-from scripts.ci_test_plan import TEST_SHARDS
+from scripts.ci_test_plan import QT_COUNTS, TEST_SHARDS, shards_for_layout
 from scripts.ci_test_timings import junit_nodeid
 
 SHARDS = tuple(shard.name for shard in TEST_SHARDS)
@@ -94,14 +94,14 @@ def _manifest(folder: Path, shard: str, run: dict[str, str]) -> bytes:
     return (json.dumps(manifest, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _verify_qt(folder: Path) -> None:
+def _verify_qt(folder: Path, layout: str = "private") -> None:
     # A clean exit and a checksum cannot prove that separate hosts collected
     # the same tests. Each batch records its entire deterministic assignment.
     reference = None
     seen: set[str] = set()
     observed: dict[str, dict[str, int]] = {}
     root = Path.cwd()
-    for part in TEST_SHARDS:
+    for part in shards_for_layout(layout):
         if part.lane != "serial-qt":
             continue
         suites = ET.parse(folder / _names(part.name)[0]).getroot()
@@ -131,6 +131,23 @@ def _verify_qt(folder: Path) -> None:
         payload = json.dumps(assignment, sort_keys=True).encode()
         if hashlib.sha256(payload).hexdigest() != digest:
             raise ValueError("Reported Qt cases differ from the collection assignment")
+
+
+def _check_pairs(folder: Path, layout: str) -> None:
+    """Require independent evidence of every planned group before coverage can combine."""
+    expected = {name for part in shards_for_layout(layout) for name in _names(part.name)[:2]}
+    actual = {p.name for p in folder.iterdir() if p.name.startswith(("junit-", ".coverage."))}
+    if expected != actual:
+        raise ValueError(
+            f"Missing: {sorted(expected - actual)}; unexpected: {sorted(actual - expected)}"
+        )
+    for name in sorted(expected):
+        path = folder / name
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Missing or empty test file: {name}")
+        if name.startswith("junit-"):
+            _check_junit(path)
+    _verify_qt(folder, layout)
 
 
 def _verify(folder: Path, run: dict[str, str]) -> None:
@@ -171,11 +188,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
     commands.add_parser("seal").add_argument("shard", choices=SHARDS)
+    check = commands.add_parser("check")
+    check.add_argument("directory", type=Path)
+    check.add_argument("--layout", choices=QT_COUNTS, required=True)
     verify = commands.add_parser("verify")
     verify.add_argument("directory", type=Path)
     verify.add_argument("--downloads", nargs="+", metavar="DIR_OR_SHARD")
     args = parser.parse_args(argv)
     try:
+        if args.command == "check":
+            _check_pairs(args.directory, args.layout)
+            return 0
         run = _run()
         if args.command == "seal":
             payload = _manifest(Path.cwd(), args.shard, run)

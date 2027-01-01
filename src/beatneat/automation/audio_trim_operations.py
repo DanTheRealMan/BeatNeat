@@ -34,6 +34,7 @@ from beatneat.db.plex_repair_journal import JournalEntry, validate_hex_id
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.trimmed_audio import approval_would_go
 from beatneat.domain.audio_trim import TrimRequest
+from beatneat.domain.not_in_library import NO_RECORD
 from beatneat.domain.pipeline import ReviewState
 
 if TYPE_CHECKING:
@@ -225,7 +226,7 @@ class AudioTrimOperations:
                 if (found := journal.entry(value)) is not None:
                     entries.append(found)
         if not entries or any(entry.started.get("kind") != audio_trim.KIND for entry in entries):
-            raise ValueError("No such trim in the journal.")
+            raise ValueError(NO_RECORD)
         return self._repairs.undo(
             repair_ids=repair_ids, run_id=run_id, is_cancelled=is_cancelled, progress=progress
         )

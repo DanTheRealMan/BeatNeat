@@ -1256,6 +1256,7 @@ from beatneat.domain.naming_parts import (
     album_year,
     parse_naming_pattern,
 )
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.pipeline import LOOKING_UP, RECORDING_HOLDS
 from beatneat.domain.pipeline import ReviewState as _ReviewState
 from beatneat.domain.plugin_provider import PLUGIN_NEEDS_REVIEW, is_plugin_provider
@@ -1370,6 +1371,13 @@ from .playlist_export_operations import (
     export_preview,
     export_targets,
     playlist_copies,
+)
+from .playlist_nightly_operations import (
+    PLAYLIST_NIGHTLY_CATALOG,
+    copies_list,
+    copies_renew,
+    copies_set,
+    nightly_copies,
 )
 from .plex_album_split_repair import (
     HELD_IN_FOLDERS,
@@ -4078,7 +4086,10 @@ _CAPABILITIES = (
         "`status`, `reason`, `steps`, `left_out`, `notes`, `before`, `after` (sizes and bitrates "
         "are estimates), `gain_db`, `made_from_lossy`, `album_group` (songs that only go "
         "together) and `change`, the key that `library.sound.preview` takes. A song written since "
-        "the check is no longer ready. Safety: read-only.",
+        "the check is no longer ready. The estimate in `after.size_bytes` includes the chapter "
+        "pictures the new file keeps. Extra MP3 copies of 5 MB or more appear in `notes`. "
+        "A song whose pictures exceed the MP3 tag limit or whose chapters run too late for "
+        "M4A is held with a reason and no change key. Safety: read-only.",
     ),
     AutomationCapability(
         "library.sound.preview",
@@ -4103,7 +4114,8 @@ _CAPABILITIES = (
         "its place. The songs of an album that share one gain are written as a whole or not at "
         "all. Pause, Continue and Cancel work between songs. Result: `items` with "
         "`operation_id`, `path`, `target`, `state` (`COMMITTED` is done), `message` and "
-        "`can_undo`, `counts` and `stopped`. "
+        "`can_undo`, `counts` and `stopped`. `notes` says what a song lost, such as chapter "
+        "marks that went with a cut or that the new format can't hold. "
         "Safety: confirmed media writes with verified recovery and Undo.",
         mutates_media=True,
         mutates_database=True,
@@ -4175,6 +4187,10 @@ _CAPABILITIES = (
         "Preview format, quality, location and recovery for the counted scope. Result: a one-use "
         "`confirmation_id` and a preview of the exact sources, targets, verification and unmapped "
         "fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`. "
+        "Ready rows give `chapter_picture_bytes` for the new format. `chapters_note` explains "
+        "lost chapters or extra MP3 copies of 5 MB or more. A song whose chapter pictures "
+        "exceed the MP3 tag limit or whose chapters run too late for M4A is `unsupported` "
+        "with a reason. "
         "`quality_loss` says what the sound loses for good: empty, `reduced` (fewer bits or a "
         "lower rate), `lossy` or `lossy_again`; `quality_note` says it in words. "
         "A lossless file of a loud lossy song is made quieter so that it doesn't clip: `audio` has "
@@ -6299,8 +6315,12 @@ _CAPABILITIES = (
         "(`duration_header`) of an MP3, a damaged FLAC (`flac_rebuild`), and a wrong size field "
         "in an MP4 or M4A (`mp4_container`). An MP3 can need both of its repairs; the second one "
         "is planned for the file as the first one leaves it. Arguments: `paths`; optional "
-        "`repairs` (only these of the four); optional `accept_possible_loss`, the songs whose "
-        "possible audio loss the person accepted one by one. Result: per song its `status` "
+        "`repairs` (only the named checks). On Windows, explicitly include `hidden_songs` to "
+        "check the Hidden mark. A hidden song gets only this repair. Choose songs individually. "
+        "The step reports `changed_on` from matching journals, or null when nothing is known. A "
+        "dot name, a hidden folder, a link, the System mark or a song that is only online "
+        "prevents this repair. Optional `accept_possible_loss`, the "
+        "songs whose possible audio loss the person accepted one by one. Result: each `status` "
         "(`ready`, `needs_choice`, `not_needed`, `refused` with a `reason`, or `skipped` for "
         "another format) and its `repairs` in the order they run, each with its own status, "
         "`plan` and `messages`; `needs_choice_count`, `repair_count`, `recovery_capacity` and "
@@ -6360,7 +6380,8 @@ _CAPABILITIES = (
         "set because they measured the whole old audio, how a player that ignores an MP3's "
         "gapless header differs, `recovery_capacity` and the `confirmation_id`. MP3 (whole "
         "frames, nothing is encoded again), FLAC (encoded again without loss), WAV and AIFF are "
-        "trimmed to the sample. Refused: other formats, chapters, cue sheets, cue points and beat "
+        "trimmed to the sample. Chapter marks move with the cut. Refused: other formats, "
+        "cue sheets, cue points and beat "
         "grids of DJ programs, synchronized lyrics the cut would move, damaged files, and a file "
         "that changed since the plan or left the Library (`not_in_library`); one refused file "
         "does not stop the others. `library_note` "
@@ -7480,7 +7501,11 @@ _CAPABILITIES = (
     # 0.9.11: the Playlists page (automation/playlist_arrange_operations).
     *(
         AutomationCapability(name, "library", summary, **flags)
-        for name, summary, flags in (*PLAYLIST_ARRANGE_CATALOG, *PLAYLIST_EXPORT_CATALOG)
+        for name, summary, flags in (
+            *PLAYLIST_ARRANGE_CATALOG,
+            *PLAYLIST_EXPORT_CATALOG,
+            *PLAYLIST_NIGHTLY_CATALOG,
+        )
     ),
     AutomationCapability(
         "library.manifest.export",
@@ -9375,7 +9400,9 @@ _CAPABILITIES = (
     AutomationCapability(
         "settings.get",
         "settings",
-        "Read every credential-free setting. Result: the settings document: desktop prompts "
+        "Read every credential-free setting. The optional `_unread_settings` lists names under "
+        "`careful`, `default`, `partial` and `kept_lists` when saved choices could not be read. "
+        "It is read-only. Result: the settings document: desktop prompts "
         "(`write_confirmation_policy`: `current`, `always`, `significant`, `approved`; automation "
         "confirmation is still mandatory), immediate Apply, the "
         "retained-file or database-history backup strategy, the recovery capacity policy "
@@ -10143,12 +10170,17 @@ _CAPABILITIES = (
         "chain, one variant with two preferred spellings) is refused under `rule_conflict_updates` "
         "= `refuse_unresolvable` (the default); a retired setting is refused with the name of its "
         "replacement. Arguments: `changes` (an object of setting keys and new values). Result: the "
-        "saved settings, `rule_conflicts` (the conflicts the change introduces, as "
+        "saved settings, `_unread_settings` when present (as in `settings.get`), "
+        "`rule_conflicts` (the conflicts the change introduces, as "
         "`settings.conflicts` reports them), `warnings` (a recovery limit above the limit proposed "
-        "from the recovery volume, or more than the volume could hold; it never refuses for them) "
+        "from the recovery volume, more than the volume could hold, or a damaged MusicBrainz "
+        "mirror address that keeps lookups off) "
         "and `sqlite.pending_restart` when `sqlite_library` changed (written beside the database "
         "for the next start). Safety: writes the database (settings). Settings: "
-        "`rule_conflict_updates`. Use `trusted_tag_folders` for up to 64 local folder paths. "
+        "`rule_conflict_updates`. Naming a setting confirms even its displayed fallback. "
+        "To use public MusicBrainz after a damaged mirror address, send `musicbrainz_enabled` "
+        "as true and `musicbrainz_mirror_url` as null or empty together. "
+        "Use `trusted_tag_folders` for up to 64 local folder paths. "
         "Prefix a path with ! for normal research. The closest folder wins. "
         "The AudD pilot has three machine-local settings, "
         "`commercial_recognition`, `commercial_recognition_invoice_microunits` and "
@@ -12476,7 +12508,10 @@ _CAPABILITIES = (
         "`subsets` (`lossless`, `many_copies`, `skipped`, `plex`, `removable` for groups with "
         "copies to remove, `kept` for the rest), and `skipped_groups` "
         "(current review session IDs for the Skipped subset). Filters combine and `matching` "
-        "counts all qualifying groups before paging. A `compare` keeps a checkpoint and pauses at"
+        "counts all qualifying groups before paging. With filters each entry in `summary.patterns` "
+        "keeps `groups` and `removable_groups` for the whole comparison and adds `matching_groups` "
+        "for that pattern. `matching_skipped` counts skipped groups in the chosen pattern "
+        "and filters before paging. A `compare` keeps a checkpoint and pauses at"
         " a group boundary when `max_groups` more groups are compared or when asked (Pause in the"
         " window, closing it, or `patterns` = `checkpoint` with `control` = `pause`; `stop` is a "
         "deprecated alias); `from_checkpoint` = `auto` (the default: continue a paused comparison"
@@ -13114,7 +13149,9 @@ _CAPABILITIES = (
         "playlist entries of each moved file before it moves and give them to its successor. "
         "Arguments: `states`, `limit`. Result: the open carries, labelled `waiting` (for Plex), "
         "`failed` or `needs_successor` (a removed file without a named successor), and the most "
-        "recent carries. `recoveries` lists choices for interrupted playlists and recent restores. "
+        "recent carries. `recoveries` lists choices for interrupted playlists, for songs that "
+        "hold up a nightly copy for more than 7 days (`waiting` counts entries recorded together) "
+        "and for recent restores. "
         "Safety: read-only. Settings: `plex_playlist_carry` (default true).",
     ),
     AutomationCapability(
@@ -13124,7 +13161,9 @@ _CAPABILITIES = (
         "into a confirmation identifier. Arguments: `carry_ids` (default all open carries); "
         "`successors` (removed source path to an existing file); `dismiss` (carry ids to drop). "
         "For a recovery, supply only one ID in `carry_ids` and `settle` (`restore` the saved list, "
-        "`leave` the current list or `undo` a restore). Result: the planned changes and "
+        "`leave` the current list or `undo` a restore). For an overdue group, `waiting` counts "
+        "the entries, `entries` lists their original files and `closing` names every affected ID. "
+        "Result: the planned changes and "
         "`confirmation_id`. Safety: read-only. Restore and Undo read the live Plex playlist.",
         uses_network=True,
     ),
@@ -13135,6 +13174,8 @@ _CAPABILITIES = (
         "playlist after the entry's nearest surviving neighbour, remove the moved file's stale "
         "entry, verify and journal. Arguments: `confirmation_id`, `carry_ids`, `successors`, "
         "`dismiss`, `settle` (same as preview). Leave closes the row without editing Plex. "
+        "For an overdue group it gives up every previewed entry without Undo and returns their "
+        "`carry_ids`. A nightly copy can then lose those songs. "
         "Restore replaces the current list with the saved copy, including repeats. Undo requires "
         "the verified restored order. Result: per carry its outcome. Safety: writes Plex "
         "playlists and the journal; uses the network; "
@@ -13375,6 +13416,9 @@ _CAPABILITIES = (
         "`kept_count` for proposed tracks, unindexed count and a confirmation ID when a saved "
         "recipe is ready. Unsaved rules return `unsaved` and never a confirmation ID: save the "
         "recipe and preview it again to apply it. "
+        "`half_double_tempo_matches`: the rule's BPM limits match no song, and this many would "
+        "match with `rule.bpm_variants` on (it counts half and double the tempo too; off unless "
+        "you set it). Offer that; nothing turns it on by itself. "
         "Key-and-energy order also shows musical key, BPM, eligible Energy, a transition "
         "summary and a tag read offer when key or BPM is unavailable. "
         "Plex previews list skipped songs and distinguish missing from ambiguous matches. "
@@ -14318,6 +14362,9 @@ class AutomationService(ReviewAlbumArtistRules):
         # 0.9.11: a recipe of the Sound workshop on songs that are new in the Library
         # (automation/sound_new_songs.py), while this server writes.
         self.sound_new_songs_monitor: Any | None = None
+        # 0.9.12: the nightly renewal of playlist copies in other programs
+        # (automation/playlist_nightly_operations.py), while this server writes.
+        self.playlist_copies_monitor: Any | None = None
         # 0.8.63: the copy of ratings and plays and the hourly retry of waiting media server
         # changes (automation/jriver_operations.py).
         self.media_server_monitors: tuple[Any, Any] | None = None
@@ -16419,6 +16466,18 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "library.playlists.export.execute": lambda: export_execute(
                 playlist_copies(self, "library.playlists.export.execute"),
+                values,
+                _run_hooks(controls, "m3u"),
+            ),
+            # 0.9.12: the copies in other programs, renewed every night.
+            "library.playlists.copies.list": lambda: copies_list(
+                nightly_copies(self, "library.playlists.copies.list"), values, {}
+            ),
+            "library.playlists.copies.set": lambda: copies_set(
+                nightly_copies(self, "library.playlists.copies.set"), values, {}
+            ),
+            "library.playlists.copies.renew": lambda: copies_renew(
+                nightly_copies(self, "library.playlists.copies.renew"),
                 values,
                 _run_hooks(controls, "m3u"),
             ),
@@ -20797,7 +20856,7 @@ class AutomationService(ReviewAlbumArtistRules):
         with self.session_factory() as session:
             record = InventoryRepository(session).get_by_path(absolute, with_applied=True)
         if record is None:
-            raise ValueError("Unknown inventory path.")
+            raise ValueError(not_in_library(absolute))
         return {**document(record), "recording_check_pending": record.recording_check_pending}
 
     def scan(
@@ -23892,7 +23951,7 @@ class AutomationService(ReviewAlbumArtistRules):
         try:
             selected = tuple(Path(current[normalize_path(path)]) for path in absolute)
         except KeyError as exc:
-            raise ValueError(f"Unknown inventory path: {exc.args[0]}") from None
+            raise ValueError(not_in_library(exc.args[0])) from None
         del absolute, current, scope
         settings = self._settings()
         result = self._library_processing_service(settings).process(
@@ -31387,7 +31446,13 @@ class AutomationService(ReviewAlbumArtistRules):
         and never counts as a split (0.7.9).
         """
 
-        if not current or not proposed or not _text_differs(current, proposed):
+        from beatneat.db.folded_text import credit_key
+
+        if (
+            not current
+            or not proposed
+            or credit_key(current.strip()) == credit_key(proposed.strip())
+        ):
             return False
         if _is_featured_reduction(current, proposed):
             return False
@@ -38221,7 +38286,7 @@ class AutomationService(ReviewAlbumArtistRules):
             raise ValueError("Disc numbers cannot be both supplied and kept current.")
         with self.session_factory() as session:
             if InventoryRepository(session).get_by_path(absolute) is None:
-                raise ValueError(f"Unknown inventory path: {absolute}")
+                raise ValueError(not_in_library(absolute))
         current = inspect_media(absolute)
         if current.status == "error":
             raise ValueError("The current media file could not be inspected for approval.")
@@ -44706,7 +44771,7 @@ class AutomationService(ReviewAlbumArtistRules):
         with self.session_factory() as session:
             record = InventoryRepository(session).get_by_path(source)
         if record is None:
-            raise ValueError(f"Unknown inventory path: {source}")
+            raise ValueError(not_in_library(source))
         effective = values.with_tags(record)
         context_id = effective.context_id()
         processor = create_artwork_discovery_service(self.session_factory, self._settings())
@@ -49399,8 +49464,11 @@ class AutomationService(ReviewAlbumArtistRules):
 
     def get_settings(self) -> dict[str, Any]:
         with self.session_factory() as session:
-            settings = UserSettingsRepository(session).load()
-        return settings.model_dump(mode="json")
+            repository = UserSettingsRepository(session)
+            result = repository.load().model_dump(mode="json")
+            if unread := repository.unread():
+                result["_unread_settings"] = unread.choices()
+        return result
 
     def _recovery_capacity(
         self,
@@ -50089,6 +50157,22 @@ class AutomationService(ReviewAlbumArtistRules):
             current = repository.load()
             updated = current.model_copy(update=changes)
             updated = UserSettings.model_validate(updated.model_dump())
+            chosen = frozenset(changes)
+            mirror = "musicbrainz_mirror_url"
+            switch = "musicbrainz_enabled"
+            mirror_warning = False
+            if (
+                (mirror in chosen or switch in chosen)
+                and updated.musicbrainz_mirror_url is None
+                and not (mirror in chosen and switch in chosen and updated.musicbrainz_enabled)
+                and repository.mirror_unread()
+            ):
+                # Never make two separate requests add up to public lookup consent.
+                mirror_warning = updated.musicbrainz_enabled or mirror in chosen
+                if updated.musicbrainz_enabled:
+                    updated = updated.model_copy(update={switch: False})
+                    chosen = chosen.difference({switch})
+                chosen = chosen.difference({mirror})
             if updated.naming_template != current.naming_template:
                 # 0.9.2: desktop Settings always checked the pattern; so does every client now.
                 validate_naming_template(updated.naming_template)
@@ -50101,7 +50185,8 @@ class AutomationService(ReviewAlbumArtistRules):
             conflict_check = rule_conflicts.check_update(current, updated)
             if conflict_check.refused:
                 raise ValueError(conflict_check.refusal_message())
-            repository.save(updated)
+            repository.save(updated, chosen=chosen)
+            unread = repository.unread()
             if plex_configuration_signature(current) != plex_configuration_signature(updated):
                 PlexVerificationRepository(session).clear()
                 self._clear_plex_path_identity_cache()
@@ -50113,12 +50198,18 @@ class AutomationService(ReviewAlbumArtistRules):
             if RECOVERY_LIMIT_FIELDS.intersection(changes)
             else ([], None)
         )
+        if mirror_warning:
+            from beatneat.ui.messages_pages import UNREAD_MIRROR
+
+            warnings.append(UNREAD_MIRROR())
         if "intake_folders" in changes:
             with self.session_factory() as session:
                 roots = RootRepository(session).list_roots()
             if intake_warning := intake_scope_warning(updated, (root.path for root in roots)):
                 warnings.append(intake_warning)
         extra: dict[str, Any] = {}
+        if unread:
+            extra["_unread_settings"] = unread.choices()
         if conflict_check.introduced:
             extra["rule_conflicts"] = conflict_check.document()
         if "sqlite_library" in changes:
@@ -58919,6 +59010,18 @@ class AutomationService(ReviewAlbumArtistRules):
                     sound_new_songs.FIRST_DELAY_SECONDS, self.update_check_start_delay_seconds
                 ),
             )
+        if self.playlist_copies_monitor is None:
+            from beatneat.automation import playlist_nightly_operations as nightly
+
+            self.playlist_copies_monitor = nightly.start_monitor(
+                lambda: self,
+                transport="schedule",
+                paused=self._update_checks_paused,
+                report=report,
+                first_delay_seconds=max(
+                    nightly.FIRST_DELAY_SECONDS, self.update_check_start_delay_seconds
+                ),
+            )
         if self.accuracy_report_monitor is None:
             # 0.8.58: the monthly accuracy report, a read-only operation run; a refit is only
             # ever suggested.
@@ -58973,6 +59076,9 @@ class AutomationService(ReviewAlbumArtistRules):
         new_songs = self.sound_new_songs_monitor
         if new_songs is not None:
             stopped = new_songs.stop(timeout=timeout) and stopped
+        copies = self.playlist_copies_monitor
+        if copies is not None:
+            stopped = copies.stop(timeout=timeout) and stopped
         accuracy = self.accuracy_report_monitor
         if accuracy is not None:
             stopped = accuracy.stop(timeout=timeout) and stopped
@@ -59231,7 +59337,11 @@ class AutomationService(ReviewAlbumArtistRules):
 
     def preview_settings_import(self, source: Path) -> dict[str, Any]:
         current = self._settings()
-        preview = SettingsProfileService().preview_import(_absolute(source), current)
+        with self.session_factory() as session:
+            mirror_unread = UserSettingsRepository(session).mirror_unread()
+        preview = SettingsProfileService().preview_import(
+            _absolute(source), current, mirror_unread=mirror_unread
+        )
         preview_id = _settings_import_digest(current, preview.settings)
         # 0.7.88 (part A): the warnings the import's recovery limits would give (not bound).
         warnings, recovery_limit = self._recovery_limit_warnings(current, preview.settings)
@@ -59258,7 +59368,9 @@ class AutomationService(ReviewAlbumArtistRules):
             # so a settings change saved at the same moment is not undone by the import.
             repository.lock_for_update()
             current = repository.load()
-            preview = profiles.preview_document(document, current)
+            preview = profiles.preview_document(
+                document, current, mirror_unread=repository.mirror_unread()
+            )
             # 0.9.10: bound to the saved settings too, so an import never undoes a choice made
             # after its preview (which did not list it).
             if confirmation_id != _settings_import_digest(current, preview.settings):
@@ -59989,7 +60101,7 @@ class AutomationService(ReviewAlbumArtistRules):
         found = self._library_records(paths, maximum=maximum)
         unknown = [str(path) for path, record in found if record is None]
         if unknown:
-            raise ValueError(f"Unknown inventory path: {unknown[0]}")
+            raise ValueError(not_in_library(unknown[0]))
         return [record for _path, record in found]
 
 

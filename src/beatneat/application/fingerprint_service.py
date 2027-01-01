@@ -53,6 +53,7 @@ from beatneat.db.identification_repository import (
 from beatneat.db.repositories import InventoryRecord, InventoryRepository
 from beatneat.domain.chromaprint import SECONDS_PER_ITEM, decompress_fingerprint
 from beatneat.domain.content_class import TOO_SHORT_TO_FINGERPRINT_SECONDS
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.pipeline import FingerprintState, MetadataState
 from beatneat.media_reads import read_slot
 
@@ -231,7 +232,7 @@ class FingerprintService:
         with self._session_factory() as session:
             current = InventoryRepository(session).get_by_path(path)
         if current is None:
-            raise ValueError(f"Unknown inventory path: {path}")
+            raise ValueError(not_in_library(path))
         if current.metadata_state == MetadataState.FAILED:
             reason = current.error_message or "Metadata inspection failed."
             return self._persist_blocked(
@@ -410,7 +411,7 @@ class FingerprintService:
                 inventory = InventoryRepository(session)
                 current = inventory.get_by_path(path)
                 if current is None:
-                    raise ValueError(f"Unknown inventory path: {path}")
+                    raise ValueError(not_in_library(path))
                 IdentificationWorkRepository(session).attach_fingerprint(
                     inventory_record_id=current.id,
                     fingerprint_payload=result.fingerprint,
@@ -490,7 +491,7 @@ class FingerprintService:
         with self._session_factory() as session:
             current = InventoryRepository(session).get_by_path(path)
             if current is None:
-                raise ValueError(f"Unknown inventory path: {path}")
+                raise ValueError(not_in_library(path))
             return current
 
 

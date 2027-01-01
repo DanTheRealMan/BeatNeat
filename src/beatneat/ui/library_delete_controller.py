@@ -154,6 +154,22 @@ def _not_restorable(preview: Mapping[str, Any]) -> tuple[NotRestored, ...]:
     return tuple(left)
 
 
+def _file_lines(items: object) -> str:
+    """0.9.12: the first files that a step left out, each with its reason, one on a line."""
+
+    found = [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+    lines = [
+        msg.LOOK_ALIKES_NOT_BACK(
+            name=folder_and_name(str(item.get("path") or "")),
+            why=safe_status_error(str(item.get("message") or removal.REMOVAL_NO_RESULT())),
+        )
+        for item in found[:_NAMED]
+    ]
+    if len(found) > _NAMED:
+        lines.append(msg.LOOK_ALIKES_NOT_BACK_MORE(n=len(found) - _NAMED))
+    return "\n".join(lines)
+
+
 class LibraryDeleteController(JobController):
     """Moves the selected tracks to the Recycle Bin or managed recovery."""
 
@@ -821,10 +837,8 @@ class LibraryDeleteController(JobController):
             )
         playlists = removal_left_words(result.get("completed", ()) or ())
         if failed or companion_failures or playlists:
-            details = result.get("failed", [])
             companion_summary = (
-                "\n\n"
-                + removal.REMOVAL_COMPANIONS(detail=safe_status_error(str(companion_failures)))
+                "\n\n" + removal.REMOVAL_COMPANIONS(detail=_file_lines(companion_failures))
                 if companion_failures
                 else ""
             )
@@ -834,9 +848,7 @@ class LibraryDeleteController(JobController):
                     files=msg.COVERS_PICKER_FILES(n=completed), left=display_number(failed)
                 )
                 + "\n\n"
-                + "\n\n".join(
-                    filter(None, (safe_status_error(str(details)) if details else "", playlists))
-                )
+                + "\n\n".join(filter(None, (_file_lines(result.get("failed")), playlists)))
                 + companion_summary,
             )
         self._clear_library_delete_context()
@@ -1044,17 +1056,17 @@ class LibraryDeleteController(JobController):
         if failed:
             window._show_operation_warning(
                 removal.REMOVAL_RESTORE_ISSUES(),
-                removal.REMOVAL_BACK(files=noun)
+                (removal.REMOVAL_BACK(files=noun) if count else msg.TOOL_RESTORE_NONE())
                 + " "
                 + removal.REMOVAL_LEFT(count=display_number(len(failed)))
                 + "\n\n"
-                + safe_status_error("; ".join(str(item.get("message", "")) for item in failed[:5])),
+                + _file_lines(failed),
             )
         # A recovery copy had to stay. Each text says why, and where it is.
         notices = [str(item["notice"]) for item in restored if item.get("notice")]
         if notices:
             window._show_operation_warning(
-                "Recovery copies were kept", "\n\n".join(shown_notices(notices))
+                msg.RESTORE_COPIES_KEPT(), "\n\n".join(shown_notices(notices))
             )
 
     def _confirm_restore(self, preview: dict[str, Any]) -> None:

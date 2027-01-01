@@ -16,6 +16,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.audio_problems import audio_problem
 from beatneat.ui.audio_trim_detail import seconds_text, song_name
 from beatneat.ui.audio_trim_work import Document
+from beatneat.ui.sound_words import said_by_service
 from beatneat.ui.tool_left_open import CHANGED, SCAN, UNREACHABLE, UNREADABLE, LeftOpen
 from beatneat.ui.trim_waveform import Side
 from beatneat.ui.whole_check_tool import away_text
@@ -219,7 +220,15 @@ def change_rows(item: Mapping[str, Any], song: Mapping[str, Any]) -> list[Change
                 tooltip=path,
             )
         )
-    for change in (item.get("plan") or {}).get("tag_changes") or ():
+    plan = item.get("plan") or {}
+    for change in plan.get("tag_changes") or ():
+        if change["action"] == "moved":
+            said = [f"{audio_words.TRIM_MARKS_MOVED()}."]
+            said += map(said_by_service, plan.get("notes") or ())
+            rows.append(
+                ChangeRow(name, audio_words.TRIM_MARKS(), None, " ".join(said), tooltip=path)
+            )
+            continue
         done = (
             words.AUDIO_TRIM_REMOVED()
             if change["action"] == "removed"

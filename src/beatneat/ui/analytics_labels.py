@@ -222,6 +222,9 @@ _ROWS: dict[str, dict[str, Message]] = {
     "provider_errors": {
         "none": words.ANALYTICS_LABEL_NO_RESPONSE,
     },
+    "provider_cache": {
+        "playlist-copies": words.ANALYTICS_LABEL_PLAYLIST_COPIES,
+    },
     "provider_cache_freshness": {
         "fresh": words.ANALYTICS_LABEL_FRESH,
         "expired": words.ANALYTICS_LABEL_EXPIRED,

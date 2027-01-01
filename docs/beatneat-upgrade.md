@@ -116,8 +116,15 @@ Close the desktop and stop the server. If you used guided setup, choose
 previous version. When the update upgraded the database, it also restores the backup taken
 before the update.
 
-If a saved preference is newer than this version, BeatNeat keeps it for later and tells you
-it skipped it. Other preferences still apply. Invalid values for known settings still stop startup.
+If a saved setting is newer than this version, or damaged, BeatNeat still starts. It names the
+setting once and goes on like this:
+
+- The other settings apply as before.
+- That one setting uses its default. Settings that protect your files, backups, money or accounts use
+  their most careful choice instead.
+- Settings tells you where a careful choice is in use until you choose again. If you edit a
+  list with entries BeatNeat couldn't read, it keeps the old list separately in the database.
+  Only the list you see is in use. Other unreadable values stay saved until you change them.
 
 The Windows desktop, including a start from source, offers a verified backup before an upgrade.
 If that upgrade fails, look for the backup name in the startup message.

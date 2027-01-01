@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -52,9 +53,11 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QStackedWidget,
     QStyle,
     QToolButton,
@@ -668,6 +671,7 @@ class SettingsWorkspace(QWidget):
     bar, with stable object names and controller callbacks."""
 
     deferred_editors_ready = Signal(QWidget)
+    unread_choice_edited = Signal()
     # 0.8.58: the names column's share after the user moved the divider (None: put back to half
     # and half), a moment after the last move; the window remembers it (interface state).
     description_share_changed = Signal(object)
@@ -714,6 +718,9 @@ class SettingsWorkspace(QWidget):
         self._inspector_layout_timer.timeout.connect(self._layout_inspector)
         self._form_editors: dict[str, tuple[QFormLayout, QWidget]] = {}
         self._validation_rows: dict[str, QLabel] = {}
+        self._unread_rows: dict[str, QLabel] = {}
+        self._unread_choices: dict[str, str] = {}
+        self.confirmed_choices: set[str] = set()
         self._invalid_field: str | None = None
         self._credential_attention: frozenset[str] = frozenset()
         self._value_problem = ""
@@ -1762,6 +1769,8 @@ class SettingsWorkspace(QWidget):
                 self._title_fields.setdefault(label, []).append(reference.field)
                 self._row_fields[reference.field] = row.fields
                 self._form_editors[reference.field] = (form, field)
+                if reference.field in self._unread_choices:
+                    self._show_unread_choice(reference.field)
                 control = (
                     field
                     if field.objectName() == reference.control
@@ -2698,6 +2707,76 @@ class SettingsWorkspace(QWidget):
         self.save_bar.setProperty("pending", bool(count))
         self.save_bar.setVisible(bool(count) or bool(problem))
         _repolish(self.save_bar)
+
+    def show_unread_choices(self, choices: dict[str, list[str]]) -> None:
+        """These notices follow committed choices, independently of profile differences."""
+        from beatneat.ui import messages_pages as messages
+
+        self._unread_choices = {
+            field: text()
+            for group, text in (
+                ("default", messages.UNREAD_DEFAULT),
+                ("partial", messages.UNREAD_PART),
+                ("careful", messages.UNREAD_CAREFUL),
+                ("kept_lists", messages.UNREAD_LIST),
+            )
+            for field in choices.get(group, ())
+        }
+        self.confirmed_choices.intersection_update(self._unread_choices)
+        for field in self._unread_rows.keys() | self._unread_choices.keys():
+            self._show_unread_choice(field)
+
+    @property
+    def mirror_unread(self) -> bool:
+        """Whether the saved MusicBrainz mirror address can't be read and wasn't edited here."""
+        mirror = "musicbrainz_mirror_url"
+        return mirror in self._unread_choices and mirror not in self.confirmed_choices
+
+    def _show_unread_choice(self, field: str) -> None:
+        if field not in self._form_editors:
+            return
+        text = self._unread_choices.get(field)
+        line = self._unread_rows.get(field)
+        if not text:
+            if line is not None:
+                line.hide()
+            return
+        if line is None:
+            form, editor = self._form_editors[field]
+            row, _role = cast(tuple[int, QFormLayout.ItemRole], form.getWidgetPosition(editor))
+            if row < 0:
+                return
+            line = QLabel()
+            line.setObjectName("settingsUnreadChoice")
+            line.setWordWrap(True)
+            line.setTextFormat(Qt.TextFormat.PlainText)
+            form.insertRow(row + 1, line)
+            self._unread_rows[field] = line
+            self._watch_unread_choice(field, editor)
+        line.setText(text)
+        line.setAccessibleName(text)
+        line.show()
+
+    def _watch_unread_choice(self, field: str, editor: QWidget) -> None:
+        """A user can pick the displayed value. Populating a control is never a choice."""
+        name = SETTINGS_BY_FIELD[field].control
+        control = editor if editor.objectName() == name else editor.findChild(QWidget, name)
+
+        def chosen() -> None:
+            if field in self._unread_choices:
+                self.confirmed_choices.add(field)
+                self.unread_choice_edited.emit()
+
+        if isinstance(control, QAbstractButton) and control.isCheckable():
+            control.clicked.connect(chosen)
+        elif isinstance(control, QComboBox):
+            control.activated.connect(chosen)
+        elif isinstance(control, QLineEdit):
+            control.textEdited.connect(chosen)
+        elif isinstance(control, (QSpinBox, QDoubleSpinBox)):
+            control.valueChanged.connect(lambda: chosen() if control.hasFocus() else None)
+        elif isinstance(control, QPlainTextEdit):
+            control.textChanged.connect(lambda: chosen() if control.hasFocus() else None)
 
     def _show_inline_validation(self, field: str | None, problem: str) -> None:
         previous = self._invalid_field

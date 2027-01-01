@@ -117,6 +117,10 @@ def _background(s: UserSettings) -> tuple[Row, ...]:
             ),
         ),
         Row(
+            "",
+            msg.COPIES_CHECK(start=s.overnight_measure_start, end=s.overnight_measure_end),
+        ),
+        Row(
             "plex_post_scan_sweep", msg.SWEEP(state=state(plex and s.plex_post_scan_sweep != "off"))
         ),
         Row(

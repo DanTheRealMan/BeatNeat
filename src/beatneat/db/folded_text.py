@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import unicodedata
 from functools import lru_cache
+from string import ascii_lowercase, ascii_uppercase
 from typing import Any, Final
 
 from sqlalchemy import LargeBinary, SQLColumnExpression, case, cast, func
@@ -41,6 +42,33 @@ def text_key(value: SQLColumnExpression[Any]) -> ColumnElement[Any]:
     """A single tag for an exact match, with the same folding as its parameter."""
     key: ColumnElement[Any] = func.mp3_cleaner_text_key(value)
     return key
+
+
+_ASCII_LOWER: Final = str.maketrans(ascii_uppercase, ascii_lowercase)
+
+
+def credit_key(value: str) -> str:
+    """Exact artist spelling for the Full Auto split check. ß and ss can be separate credits."""
+    return unicodedata.normalize("NFC", value).lower()
+
+
+def written_ways(name: str) -> frozenset[str]:
+    """What SQLite's ``lower`` gives for the usual ways to write ``name``: as it is, in small or
+    capital letters or folded, accents in one character or two. For a read by an index on
+    ``lower``, which knows the letters A to Z alone. The caller decides which are one."""
+
+    return frozenset(
+        unicodedata.normalize(form, way).translate(_ASCII_LOWER)
+        for way in (
+            name,
+            name.lower(),
+            name.upper(),
+            name.title(),
+            name.casefold(),
+            name.lower().replace("ß", "ẞ"),
+        )
+        for form in ("NFC", "NFD")
+    )
 
 
 def folded_name(name: str) -> str:
@@ -106,4 +134,5 @@ __all__ = [
     "name_key",
     "register_folding_functions",
     "text_key",
+    "written_ways",
 ]

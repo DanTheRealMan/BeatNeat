@@ -15,11 +15,13 @@ from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 
 from beatneat.ui.image_decode import decode_image
+from beatneat.ui.pixmap_cache import PixmapCache
 from beatneat.ui.service_task import Progress, TaskRunner
 
 type PictureKey = tuple[str, int]
 
 KEPT_PICTURES: Final = 600
+PICTURE_BYTES: Final = 64 * 1024 * 1024
 _BATCH: Final = 48
 # More than this many asked for at once means that the list flew past: the last ones count.
 _WAITING: Final = 96
@@ -48,7 +50,7 @@ class CoverPictures(QObject):
 
     def __init__(self, owner: QObject) -> None:
         super().__init__(owner)
-        self._kept: OrderedDict[PictureKey, QPixmap] = OrderedDict()
+        self._kept = PixmapCache[PictureKey](KEPT_PICTURES, PICTURE_BYTES)
         self._wanted: OrderedDict[PictureKey, bytes] = OrderedDict()
         self._runner = TaskRunner(owner, asked=False)
         self._runner.succeeded.connect(self._decoded)
@@ -73,7 +75,6 @@ class CoverPictures(QObject):
         key = (digest, side)
         found = self._kept.get(key)
         if found is not None:
-            self._kept.move_to_end(key)
             return found
         if key not in self._wanted:
             self._wanted[key] = data
@@ -88,6 +89,7 @@ class CoverPictures(QObject):
 
         self._soon.stop()
         self._wanted.clear()
+        self._kept.clear()
         self._runner.discard()
 
     def _start(self) -> None:
@@ -103,9 +105,7 @@ class CoverPictures(QObject):
     def _decoded(self, _phase: str, result: object) -> None:
         for key, image in cast("tuple[tuple[PictureKey, QImage], ...]", result):
             self._wanted.pop(key, None)
-            self._kept[key] = QPixmap.fromImage(image)
-        while len(self._kept) > KEPT_PICTURES:
-            self._kept.popitem(last=False)
+            self._kept.keep(key, QPixmap.fromImage(image))
         self.ready.emit()
         self._start()
 

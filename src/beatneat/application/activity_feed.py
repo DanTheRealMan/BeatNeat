@@ -300,6 +300,11 @@ _LOSSLESS_REPAIR_TITLES: Final[dict[str, tuple[str, str, str]]] = {
         "Duration header repair stopped",
     ),
     "flac_rebuild": ("Repaired a FLAC file", "Undid a FLAC repair", "FLAC repair stopped"),
+    "hidden_songs": (
+        "Removed the Hidden mark",
+        "Put the Hidden mark back",
+        "Hidden song repair stopped",
+    ),
     "backup_replacement": (
         "Took a file's audio from a backup copy",
         "Undid audio taken from a backup copy",
@@ -743,8 +748,7 @@ def _format_conversion_detail(
         active = active_runs(session_factory, {item.run_id for item in items})
     except Exception:  # an older database without the journal, or a moved file
         return ActivityDetail(entry.key, entry.tracks, ())
-    # Files that started in the same moment stand in the order of their names.
-    items.sort(key=lambda found: (found.started_at, found.scope))
+    items.sort(key=lambda found: (found.started_at, found.sequence))
     undo_items = tuple(
         chunk
         for found in items
@@ -863,6 +867,7 @@ def read_activity(
     count = len(wanted) + older_count
     if older:
         wanted.extend(_past_entries(session_factory, older))
+        # Stable merge: recent rows already tie by key and archive pages by family in SQL.
         wanted.sort(key=lambda e: e.at, reverse=True)
     start = 0 if offset is None else _activity_page_start(wanted, offset, limit, focus)
     laps.lap("rows", matching_rows=count)
@@ -2059,6 +2064,12 @@ def _program_words(change: ProgramChange) -> tuple[str, str]:
                 f"{_counted(change.left, 'playlist')} that changed in JRiver since "
                 f"{'stays as it is' if one else 'stay as they are'}"
             )
+    elif source == "jriver_copy":
+        title = f"JRiver · Playlist copy · {name}"
+        if change.failed:
+            parts.append("JRiver did not keep every song")
+        elif finished:
+            parts.append(_counted(count, "song"))
     elif source == "approval_restore":
         title = f"Gave back {_counted(count, 'approval')}"
         parts.append("Give back lost approvals")
@@ -2075,6 +2086,10 @@ def _program_words(change: ProgramChange) -> tuple[str, str]:
         if file:
             parts += ("Playlist file written",) if change.state in {"done", "undone"} else ()
             parts += (short_folder(name), *_kept_words(change.kept)) if finished else ()
+            if change.copy_unavailable:
+                parts.append(
+                    "Can't undo. The recovery copy is missing, unreadable or the wrong size"
+                )
         elif finished:
             parts.append(
                 f"Created with {_counted(count, 'song')}"
@@ -3167,7 +3182,7 @@ def _build(
     entries = _join_steps(entries, collected)
     folded, absorbed = _fold_full_auto_runs(entries, collected.runs)
     folded = _fold_chunk_runs(folded, collected.chunk_runs)
-    folded.sort(key=lambda entry: entry.at, reverse=True)
+    folded.sort(key=lambda entry: (entry.at, entry.key), reverse=True)
     return folded, absorbed, unresolved
 
 
@@ -5829,7 +5844,10 @@ def _lossless_repair_entries(session_factory: sessionmaker[Session]) -> list[Act
             continue
         seen.add(receipt.run_id)
         members = journal.run_entries(receipt.run_id)
-        entries.extend(reversed(members))
+        # A Repair files run can hold other repairs too: those have their own rows.
+        entries.extend(
+            part for part in reversed(members) if part.started.get("selection_id") == receipt.run_id
+        )
         # Only complete, homogeneous groups may use the native whole-run Undo.
         # Unsettled members retain their individual recovery actions.
         if len(members) > 1 and all(
@@ -5904,7 +5922,14 @@ def _lossless_repair_entries(session_factory: sessionmaker[Session]) -> list[Act
                     else None
                 ),
                 undo_operation_id=item.entry_id if repaired or kept or again else None,
-                tracks=(ActivityTrack(name, said, item.scope),),
+                tracks=(
+                    ActivityTrack(
+                        name,
+                        said,
+                        item.scope,
+                        operation="hidden_songs" if kind == "hidden_songs" else "",
+                    ),
+                ),
             )
         )
     if not selections:
@@ -6280,7 +6305,9 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
     rows: list[ActivityEntry] = []
     for run_id, entries in runs.items():
         members = without_replaced(entries)
-        members.sort(key=lambda item: item.started_at)
+        # list_recent supplies newest first. Match the whole-run folder order even when
+        # several starts share a clock tick.
+        members.sort(key=lambda item: (item.started_at, item.sequence))
         leveling = any(item.started.get("write_kind") == "audio_leveling" for item in members)
         whole = larger.get(run_id)
         stands = Counter(whole.ended if whole else {})
@@ -6387,7 +6414,7 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
             )
         )
         stopped = outcome in {"failed", "interrupted"}
-        newest = max(members, key=lambda item: item.updated_at)
+        newest = max(members, key=lambda item: (item.updated_at, item.last_sequence))
         rows.append(
             ActivityEntry(
                 key=f"format_conversion:{run_id}",

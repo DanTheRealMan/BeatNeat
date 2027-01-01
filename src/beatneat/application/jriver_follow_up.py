@@ -129,7 +129,7 @@ import hashlib
 import json
 import os
 import threading
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -247,6 +247,11 @@ _FIELD_WORDS: Final = {RATING: "rating", PLAYS: "plays", LAST_PLAYED: "last play
 # 0.8.64: a follow-up made by Repair JRiver playlists (automation/jriver_playlist_operations):
 # its lines are its own, so a waiting-changes preview never plans it again.
 PLAYLIST_REPAIR_KIND: Final = "playlist_repair"
+# 0.9.12: the kind of a playlist copied to JRiver (``application/playlist_jriver_copies.py``). Its
+# line has the whole new list (``order``) instead of single changes. Like a repair it keeps the
+# lines its own confirmation bound, and only a person continues it.
+PLAYLIST_COPY_KIND: Final = "playlist_copy"
+_OWN_CONFIRMATION: Final = frozenset({PLAYLIST_REPAIR_KIND, PLAYLIST_COPY_KIND})
 # 0.8.64: how long Home names the removed copies whose history could not be carried.
 NOT_CARRIED_DAYS: Final = 14
 
@@ -482,6 +487,39 @@ def _listed(client: JRiverClient, key: int, server_path: str, separator: str) ->
 
     found = client.entry_by_path(server_path, separator)
     return found is not None and found.key == key
+
+
+# 0.9.12: why the old list of a copied playlist can't come back.
+GONE_ENTRY: Final = (
+    "A song of the old list is gone from JRiver, so the list can't come back as it was. The "
+    "playlist was left alone."
+)
+
+
+def _is_copy(line: Mapping[str, Any]) -> bool:
+    """0.9.12: whether a playlist line gives the whole list of a copied playlist."""
+
+    return isinstance(line.get("order"), list)
+
+
+def _wanted_order(before: Sequence[int], line: Mapping[str, Any]) -> list[int]:
+    """The keys a playlist line gives its playlist."""
+
+    if _is_copy(line):
+        return [int(key) for key in line["order"]]
+    return apply_changes(before, line["changes"])
+
+
+def gone_from_jriver(client: JRiverClient, keys: Iterable[int]) -> bool:
+    """0.9.12: whether one of these entries is no longer in the library: JRiver can't put it into a
+    playlist. An entry still tells its file name after it was removed; only a search says more."""
+
+    for key in keys:
+        entry = client.entry(key)
+        name = "" if entry is None else entry.filename
+        if not name or not _listed(client, key, name, "\\" if "\\" in name else "/"):
+            return True
+    return False
 
 
 def _line_matches_mappings(line: Mapping[str, Any], mappings: Sequence[NetworkPathMapping]) -> bool:
@@ -903,7 +941,7 @@ class JRiverFollowUp:
             for entry in self.journal.open_entries(view.scope)
             if (follow_up_ids is None or entry.entry_id in follow_up_ids)
             # 0.8.64: a playlist repair keeps the lines its own confirmation bound.
-            and entry.started.get("kind") != PLAYLIST_REPAIR_KIND
+            and entry.started.get("kind") not in _OWN_CONFIRMATION
         ]
         if not entries:
             return {"status": "no_changes", "lines": [], "follow_up_ids": []}
@@ -2455,8 +2493,8 @@ class JRiverFollowUp:
                 or (follow_up_ids is not None and entry.entry_id not in follow_up_ids)
             ):
                 continue
-            if automatic and entry.started.get("kind") == PLAYLIST_REPAIR_KIND:
-                continue  # a stopped playlist repair continues from its own run only
+            if automatic and entry.started.get("kind") in _OWN_CONFIRMATION:
+                continue  # a stopped playlist repair or copy continues from its own run only
             preview = latest_preview(self.journal.events(entry.entry_id))
             if preview is not None and isinstance(preview.details.get("confirmation_id"), str):
                 confirmations.add(preview.details["confirmation_id"])
@@ -3191,7 +3229,7 @@ class JRiverFollowUp:
         back, rebuild it with Clear + AddFiles in the new order and read it back."""
 
         playlist_id = int(line["playlist_id"])
-        name = str(line.get("name") or "")
+        name, copied = str(line.get("name") or ""), _is_copy(line)
         if not support.playlist_edits:
             return "refused", {
                 "message": "Playlist edits wait until this JRiver build is verified.",
@@ -3219,7 +3257,10 @@ class JRiverFollowUp:
                 if not _listed(client, int(target), str(target_path), str(target_separator)):
                     # 0.8.64 (T1018): a kept copy's key names another file (or none) now.
                     return "refused", {
-                        "message": f'A kept copy\'s JRiver entry for "{name}" no longer names its '
+                        "message": f'A song for "{name}" has another entry in JRiver now. '
+                        "Preview again."
+                        if copied
+                        else f'A kept copy\'s JRiver entry for "{name}" no longer names its '
                         "file. Preview again.",
                         "reason": "changed",
                         "key": playlist_id,
@@ -3240,7 +3281,7 @@ class JRiverFollowUp:
             values = saved["values"]
             before = self.snapshots.load(str(values["snapshot_id"]), str(values["sha256"]))
         try:
-            after = apply_changes(before, line["changes"])
+            after = _wanted_order(before, line)
         except PlaylistChanged:
             return "refused", {
                 "message": f'"{name}" no longer matches the preview. Preview again.',
@@ -3249,7 +3290,9 @@ class JRiverFollowUp:
             }
         if current == after:
             return "applied", {
-                "message": f'Verified "{name}": the kept copies hold the places.',
+                "message": f'Verified "{name}": every song is in its place.'
+                if copied
+                else f'Verified "{name}": the kept copies hold the places.',
                 "key": playlist_id,
                 "after": {"sha256": keys_digest(after), "count": str(len(after))},
             }
@@ -3260,7 +3303,10 @@ class JRiverFollowUp:
             client.rebuild_playlist(playlist_id, after[len(current) :], support, clear=False)
         else:
             return "refused", {
-                "message": f'"{name}" was changed in JRiver during the interrupted repair. It '
+                "message": f'"{name}" was changed in JRiver before the change was finished. It '
+                "was left alone."
+                if copied
+                else f'"{name}" was changed in JRiver during the interrupted repair. It '
                 "was left alone.",
                 "reason": "changed",
                 "key": playlist_id,
@@ -3276,7 +3322,9 @@ class JRiverFollowUp:
                 "left": {"sha256": keys_digest(readback), "count": len(readback)},
             }
         return "applied", {
-            "message": f'"{name}": the kept copies took the removed copies\' places.',
+            "message": f'"{name}": every song is in its place.'
+            if copied
+            else f'"{name}": the kept copies took the removed copies\' places.',
             "key": playlist_id,
             "after": {"sha256": keys_digest(after), "count": str(len(after))},
         }
@@ -3319,7 +3367,7 @@ class JRiverFollowUp:
             try:
                 before = self.snapshots.load(str(saved["snapshot_id"]), str(saved["sha256"]))
                 given = (
-                    apply_changes(before, line["changes"])
+                    _wanted_order(before, line)
                     if action == "playlist"
                     else _places_order(self.snapshots, part, int(backup["old"]["key"]))
                 )
@@ -3735,7 +3783,9 @@ class JRiverFollowUp:
         return result
 
     # ---- 4. Undo -----------------------------------------------------------------------------
-    def _unlocked_undo(self, follow_up_id: str) -> dict[str, Any]:
+    def _unlocked_undo(
+        self, follow_up_id: str, listed: Collection[int] = frozenset()
+    ) -> dict[str, Any]:
         """Write back what each changed entry held, after checking it before restoring."""
 
         view = self.view()
@@ -3859,6 +3909,7 @@ class JRiverFollowUp:
                     rebuild_mark,
                     interrupted=sent is None,
                     left=kept_instead.get(int(line["n"])),
+                    known=listed,
                 )
             if line.get("action") == "import":
                 # 0.8.64 (bus 0120): exactly the values before the import, or left alone.
@@ -4332,13 +4383,15 @@ class JRiverFollowUp:
         *,
         interrupted: bool = False,
         left: Mapping[str, Any] | None = None,
+        known: Collection[int] = frozenset(),
     ) -> tuple[bool, str]:
         """0.8.64: rebuild a playlist exactly from its journaled order with Clear + AddFiles
         and read it back, unless it changed in JRiver since (then it is left alone). T1018: a
         shorter (or empty) playlist counts as a rebuild cut off part-way only when this Undo
         journaled that it started rebuilding it, or (0.9.9) when the send journaled its backup
         and never its end (``interrupted``): then the start of the new order is the send's own.
-        ``left`` is the order a failed send read back."""
+        ``left`` is the order a failed send read back. ``known``: entries the caller just found in
+        JRiver's library, which are not asked for again."""
 
         if not support.playlist_edits:
             return False, (
@@ -4348,7 +4401,7 @@ class JRiverFollowUp:
         playlist_id = int(line["playlist_id"])
         try:
             before = self.snapshots.load(str(values["snapshot_id"]), str(values["sha256"]))
-            after = apply_changes(before, line["changes"])
+            after = _wanted_order(before, line)
         except (KeyError, ValueError):
             return False, "The journal's copy of the playlist could not be read back."
         listed = {playlist.playlist_id: playlist for playlist in client.playlists()}
@@ -4379,8 +4432,10 @@ class JRiverFollowUp:
         # entry is in the library is a search by its file name: File/GetInfo still answers for
         # a removed entry.
         present = set(current)
+        if _is_copy(line) and gone_from_jriver(client, set(before) - present - set(known)):
+            return False, GONE_ENTRY
         paths = line.get("paths") or {}
-        for change in line["changes"]:
+        for change in line.get("changes") or ():
             old = int(change[1])
             key = key_map.get(old, old)
             if key in present:
@@ -4432,9 +4487,12 @@ class JRiverFollowUp:
                 follow_up_ids, is_cancelled=is_cancelled, progress=progress
             )
 
-    def undo(self, follow_up_id: str) -> dict[str, Any]:
+    def undo(self, follow_up_id: str, *, listed: Collection[int] = frozenset()) -> dict[str, Any]:
+        """``listed`` (0.9.12): entries of a copied playlist's old list that the caller just found
+        in JRiver's library."""
+
         with self._lock:
-            return self._unlocked_undo(follow_up_id)
+            return self._unlocked_undo(follow_up_id, listed)
 
     def send_waiting_automatically(self) -> dict[str, Any]:
         with self._lock:
@@ -5169,12 +5227,15 @@ def _reason(error: Exception) -> str:
 
 
 __all__ = [
+    "GONE_ENTRY",
     "LABEL",
+    "PLAYLIST_COPY_KIND",
     "SERVER",
     "UNDO_OPERATION",
     "FollowUpRefused",
     "JRiverFollowUp",
     "JRiverSettings",
+    "gone_from_jriver",
     "jriver_requester",
     "separator_for",
     "summarize",

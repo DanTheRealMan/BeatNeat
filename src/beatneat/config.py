@@ -307,6 +307,7 @@ class UserSettings(BaseModel):
     tool_check_duration_header: bool = True
     tool_check_flac_rebuild: bool = True
     tool_check_mp4_container: bool = True
+    tool_check_hidden_songs: bool = False
     tool_trim_seconds: Literal[5, 10, 20] = 10
     tool_playlist_order: Literal["as_listed", "random", "field", "key_and_energy"] = "as_listed"
     scan_hidden_folders: bool = False
@@ -4011,7 +4012,11 @@ class UserSettings(BaseModel):
         """0.8.59: a section Home no longer has (``RETIRED_HOME_SECTIONS``) is left out."""
 
         if isinstance(value, list | tuple):
-            return [section for section in value if section not in RETIRED_HOME_SECTIONS]
+            return [
+                section
+                for section in value
+                if not (isinstance(section, str) and section in RETIRED_HOME_SECTIONS)
+            ]
         return value
 
     @field_validator("home_sections")

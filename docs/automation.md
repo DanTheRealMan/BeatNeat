@@ -627,7 +627,7 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 61 |
 | [Processing and research operations](automation/reference/processing-and-research-operations.md) | 82 |
 | [Full Auto and tranche operations](automation/reference/full-auto-and-tranche-operations.md) | 15 |
-| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 88 |
+| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 91 |
 | [History operations](automation/reference/history-operations.md) | 15 |
 | [Artwork operations](automation/reference/artwork-operations.md) | 32 |
 | [Duplicate operations](automation/reference/duplicate-operations.md) | 33 |

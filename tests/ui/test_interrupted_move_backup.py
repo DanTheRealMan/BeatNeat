@@ -136,7 +136,9 @@ def test_the_backup_controls_offer_only_a_review_then_an_explicit_recycle(
     review.show()
     qtbot.waitUntil(review.remove.isEnabled, timeout=15000)
     assert str(stage) in review.details.toPlainText()
-    assert f"{copies.review(old)[0].size:,} bytes" in review.details.toPlainText()
+    from beatneat.domain.byte_sizes import size_text
+
+    assert size_text(copies.review(old)[0].size) in review.details.toPlainText()
     assert review.keep.isDefault() and review.remove.accessibleName()
     review.reject()
     assert stage.is_dir()

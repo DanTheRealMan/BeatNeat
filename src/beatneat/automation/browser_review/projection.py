@@ -819,7 +819,6 @@ class ReviewReadModel:
         self._database = None if database is None else str(database)
         # None: not decided yet; False: reads run here; True: in the reads' worker processes.
         self._offload: bool | None = None if offload else False
-        self._held_pool = False
         self._settings_text: tuple[Any, str] | None = None
 
     # -- settings and roots ---------------------------------------------------------------------
@@ -1582,16 +1581,19 @@ class ReviewReadModel:
         executor = self._executor()
         if executor is None:
             return None
-        future = executor.submit(
-            _remote_read,
-            self._database,
-            self._settings_json(),
-            tuple(str(root) for root in self.roots()),
-            self.revision.current(),
-            self.revision.local,
-            name,
-            args,
-        )
+        try:
+            future = executor.submit(
+                _remote_read,
+                self._database,
+                self._settings_json(),
+                tuple(str(root) for root in self.roots()),
+                self.revision.current(),
+                self.revision.local,
+                name,
+                args,
+            )
+        finally:
+            READ_WORKERS.release(executor)
         try:
             return future.result(timeout=READ_TASK_SECONDS)
         except FutureTimeout:
@@ -1632,11 +1634,6 @@ class ReviewReadModel:
         if executor is None:
             self._offload = False
             return None
-        # The pool is shared by every request: the use counted here is never given back.
-        with self._lock:
-            if self._held_pool:
-                READ_WORKERS.release(executor)
-            self._held_pool = True
         return executor
 
     def warm_workers(self) -> None:
@@ -1645,22 +1642,25 @@ class ReviewReadModel:
         executor = self._executor()
         if executor is None:
             return
-        futures = [
-            executor.submit(
-                _remote_read,
-                self._database,
-                self._settings_json(),
-                tuple(str(root) for root in self.roots()),
-                self.revision.current(),
-                self.revision.local,
-                "warm",
-                (),
-            )
-            for _worker in range(READ_WORKER_PROCESSES)
-        ]
-        for future in futures:
-            with contextlib.suppress(Exception):
-                future.result(timeout=120)
+        try:
+            futures = [
+                executor.submit(
+                    _remote_read,
+                    self._database,
+                    self._settings_json(),
+                    tuple(str(root) for root in self.roots()),
+                    self.revision.current(),
+                    self.revision.local,
+                    "warm",
+                    (),
+                )
+                for _worker in range(READ_WORKER_PROCESSES)
+            ]
+            for future in futures:
+                with contextlib.suppress(Exception):
+                    future.result(timeout=120)
+        finally:
+            READ_WORKERS.release(executor)
 
     def item(self, record_id: int) -> ReviewQueueItem | None:
         return self.rows_for([record_id]).get(record_id)

@@ -8,7 +8,7 @@ server's event loop wait for the lock between their own steps. Here such work ru
 processes:
 
 * :class:`WorkerPool` (one shared pool, :data:`SHARED_POOL`): spawned processes, created on first
-  use and kept for the next operation (each process imports the code it runs once), at
+  use and kept for five idle minutes (each process imports the code it runs once), at
   below-normal priority (Windows' priority class; ``nice`` elsewhere), so the window, the server
   and other programs come first. :func:`shutdown_worker_pool` ends them (the desktop when its
   window closes, the automation servers when they stop, and at exit in any case).
@@ -49,7 +49,8 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Generator, Iterator, Sequence
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent import futures
+from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from pathlib import PurePath
@@ -77,6 +78,7 @@ MEMORY_SHARE: Final = 0.5
 MAX_READ_LANES: Final = 32
 # Fewer items than this are worked in this process: starting or waking workers costs more.
 MINIMUM_ITEMS: Final = 16
+IDLE_SECONDS: Final = 5 * 60
 MAX_CHUNK: Final = 256
 # 0.8.64 review (T1013c): how often ``ordered_map`` looks at ``should_stop`` while it waits for a
 # chunk a worker is working.
@@ -445,8 +447,23 @@ class ParallelStats:
         }
 
 
+class ProcessPoolExecutor(futures.ProcessPoolExecutor):
+    """Keep a shared pool busy until even an abandoned future has finished."""
+
+    owner: WorkerPool | None = None
+
+    def submit[**P, T](self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> Future[T]:
+        future = super().submit(fn, *args, **kwargs)
+        # The submitting caller still holds its own use here. A timeout or early stop can
+        # return that use before the last running or queued chunk completes.
+        owner = self.owner
+        if owner is not None:
+            owner.track(self, future)
+        return future
+
+
 class WorkerPool:
-    """One pool of spawned worker processes, created on first use and kept (see the module)."""
+    """One pool of spawned worker processes, started on demand and retired when idle."""
 
     def __init__(self, *, below_normal_priority: bool = True) -> None:
         self._lock = threading.Lock()
@@ -454,6 +471,8 @@ class WorkerPool:
         self._private: set[ProcessPoolExecutor] = set()
         self._size = 0
         self._users = 0
+        self._idle_timer: threading.Timer | None = None
+        self._deadline = 0.0
         self._below_normal = below_normal_priority
         self._registered = False
         # ``close``: no executor starts again until ``reopen`` (the window that used it closed).
@@ -505,12 +524,14 @@ class WorkerPool:
             if self._closed:
                 return None
             if self._executor is not None and self._size < processes and self._users == 0:
+                self._cancel_idle()
                 self._close(self._executor, wait_seconds=2.0)
                 self._executor = None
             if self._executor is None:
                 self._executor = self._new_executor(processes)
                 if self._executor is None:
                     return None
+                self._executor.owner = self
                 self._size = processes
                 self.started += 1
                 if not self._registered:
@@ -519,15 +540,57 @@ class WorkerPool:
             self._users += 1
             return self._executor
 
+    def track(self, executor: ProcessPoolExecutor, future: Future[Any]) -> None:
+        with self._lock:
+            if executor is not self._executor:
+                return
+            self._users += 1
+        # An already finished future calls this immediately, outside the lock.
+        future.add_done_callback(lambda _: self.release(executor))
+
     def release(self, executor: ProcessPoolExecutor | None, *, broken: bool = False) -> None:
         with self._lock:
-            if executor is None:
+            if executor is None or executor is not self._executor:
                 return
             self._users = max(0, self._users - 1)
-            if broken and executor is self._executor:
-                self._executor = None
-                self._size = 0
-                self._close(executor, wait_seconds=0.5)
+            if not broken:
+                if not self._users:
+                    self._deadline = time.monotonic() + IDLE_SECONDS
+                    if self._idle_timer is None:
+                        self._arm_idle(IDLE_SECONDS)
+                return
+            self._cancel_idle()
+            self._executor, self._size, self._users = None, 0, 0
+        self._close(executor, wait_seconds=0.5)
+
+    def _arm_idle(self, delay: float) -> None:
+        # Reuse one wake-up across a burst of reads, instead of a thread per request.
+        timer = threading.Timer(delay, self._expire)
+        timer.name = "worker-pool-idle"
+        timer.daemon = True
+        self._idle_timer = timer
+        timer.start()
+
+    def _cancel_idle(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def _expire(self) -> None:
+        with self._lock:
+            if self._idle_timer is not threading.current_thread():
+                return  # close, shutdown or replacement won the race
+            self._idle_timer = None
+            executor = self._executor
+            if self._users or executor is None:
+                return
+            remaining = self._deadline - time.monotonic()
+            if remaining > 0:
+                self._arm_idle(remaining)
+                return
+            self._executor, self._size = None, 0
+        # Idle retirement never cancels work or joins a process on the caller's thread.
+        executor.shutdown(wait=True)
 
     def shutdown(self, *, wait_seconds: float = 2.0) -> None:
         """End the workers: pending chunks are dropped, running ones get ``wait_seconds``."""
@@ -538,6 +601,8 @@ class WorkerPool:
             self._close(executor, wait_seconds=wait_seconds)
 
     def _detach(self) -> set[ProcessPoolExecutor]:
+        self._cancel_idle()
+        self._users = 0
         workers, self._private = self._private, set()
         if self._executor is not None:
             workers.add(self._executor)

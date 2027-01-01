@@ -32,12 +32,58 @@ def test_saved_duplicate_filters_find_words_and_keep_the_full_count(tmp_path: Pa
             }
             index.add(pattern, item)
             write_line(stream, item)
-        index.finish(summary={}, clusters=4, inventory=14, compared_at="2026-11-26T04:00:00")
+        index.finish(
+            summary={
+                "patterns": [{"id": "bitrate", "groups": 3}, {"id": "folder_fit", "groups": 1}]
+            },
+            clusters=4,
+            inventory=14,
+            compared_at="2026-11-26T04:00:00",
+        )
 
     words = pattern_page(
         snapshot, generation="generation", pattern=None, limit=1, offset=0, search="  BLue  "
     )
     assert words["matching"] == 2 and words["next_offset"] == 1
+    from beatneat.db.plex_facts import PlexMarkedGroups
+
+    for search, subsets in [
+        ("blue", ()),
+        ("", ("lossless",)),
+        ("", ("many_copies",)),
+        ("", ("skipped",)),
+        ("", ("plex",)),
+        ("", ("removable",)),
+        ("", ("kept",)),
+        ("blue", ("lossless",)),
+    ]:
+
+        def opened(
+            pattern: str | None,
+            *,
+            skipped: bool = False,
+            search: str = search,
+            subsets: tuple[str, ...] = subsets,
+        ) -> dict:
+            return pattern_page(
+                snapshot,
+                generation="generation",
+                pattern=pattern,
+                limit=1,
+                offset=0,
+                search=search,
+                subsets=(*subsets, "skipped") if skipped else subsets,
+                skipped_groups=("first", "third"),
+                plex=PlexMarkedGroups(words["comparison_id"], group_ids=frozenset({"second"})),
+            )
+
+        page = opened("bitrate")
+        patterns = page["summary"]["patterns"]
+        assert [entry["groups"] for entry in patterns] == [3, 1]
+        assert sum(entry["matching_groups"] for entry in patterns) == opened(None)["matching"]
+        for entry in patterns:
+            assert entry["matching_groups"] == opened(entry["id"])["matching"]
+        assert page["matching_skipped"] == opened("bitrate", skipped=True)["matching"]
     assert [item["group_id"] for item in words["items"]] == ["first"]
     next_page = pattern_page(
         snapshot, generation="generation", pattern=None, limit=1, offset=1, search="blue"

@@ -73,6 +73,7 @@ from beatneat.application.removal_settling import (
     settle_removal,
 )
 from beatneat.application.taken_names import TakenNames
+from beatneat.application.write_space import drive_full, space_status
 from beatneat.audio.id3_writer import (
     EmbeddedArtwork,
     ID3WriteError,
@@ -1169,6 +1170,17 @@ class MetadataMutationExecutor:
             )
         except Exception as exc:
             checks.close()
+            space_error = None
+            if step in {
+                "create_verified_backup",
+                "create_target_folder",
+                "write_staged_copy",
+            } and drive_full(exc):
+                saving = step == "create_verified_backup"
+                folder = backup.parent.parent if saving else staged.parent
+                # The staged rewrite starts with a whole copy. Its final tag can grow.
+                words = space_status(folder, before.size_bytes, backup=saving)
+                space_error = MetadataMutationError(words, reason=words)
             # 0.7.60: what failed, where, and which of the write's paths the system refused.
             failure = failure_detail(
                 exc,
@@ -1182,6 +1194,9 @@ class MetadataMutationExecutor:
                 },
                 step=step,
             )
+            if space_error is not None:
+                # Keep the original OS evidence, but never journal a guess about damaged tags.
+                failure["message"] = failure["reason"] = str(space_error)
             if intent_recorded and not terminal:
                 try:
                     self._record(
@@ -1296,12 +1311,15 @@ class MetadataMutationExecutor:
             ):
                 raise held from exc
             error = (
-                _apply_error(exc, failure)
+                _apply_error(space_error or exc, failure)
                 if changing_playlist is None
                 else _playlist_error(exc, failure, changing_playlist)
             )
             if error is exc:
                 raise
+            if error is space_error:
+                # The automation interfaces also display the immediate cause.
+                raise error from None
             raise error from exc
         finally:
             checks.close()

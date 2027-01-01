@@ -13,12 +13,14 @@ l’artiste de l’album. Voir les [règles de sélection de l’album](album-ch
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "021b630e1900a877ccd2f32f1df1fa16ecde4b7cade346fe534cdee30239b8ef"
+source_sha256 = "c2a461dff85c6c0f9359b1c4914d84d5e13a0c8f3ac9c873f4d0d77a9ccde73e"
 approved = false
 text = '''
 # Activité, annulation et récupération
 
 **[Guide d’utilisation](../user-guide.md)** · Précédent : [Doublons](duplicates.md) · Suivant : [Outils](tools.md)
+
+L’aperçu des sauvegardes et des fichiers indique les tailles en Ko, Mo ou Go selon leur volume. BeatNeat contrôle toujours le nombre exact d’octets lors de la vérification d’une copie.
 
 Dans Activité, vous pouvez vérifier ou annuler une modification. L’option
 **Sauvegarde complète du fichier · Recommandé**, sélectionnée par défaut, conserve les originaux
@@ -34,6 +36,11 @@ vous laisse choisir de conserver des copies même avec la sauvegarde complète. 
 se fait album par album. Dans une liste de lecture partagée avec d’autres albums, elle
 ne rétablit que les lignes de cet album. Si l’aperçu indique un déplacement sans copie, le
 morceau doit être intact à son nouvel emplacement pour annuler ce déplacement.
+
+Si un renommage ne peut pas être annulé, BeatNeat indique chaque morceau et chaque image de dossier
+en cause, avec la raison. L’album reste alors tel quel. Si vous avez renommé plusieurs albums à la
+fois, l’annulation rétablit tous ceux qui peuvent l’être et nomme les autres. Corrigez ce que
+BeatNeat indique, puis réessayez.
 
 L’annulation traite chaque fichier de liste de lecture séparément :
 
@@ -71,7 +78,7 @@ flowchart LR
 '''
 
 [sections."recovery.when-a-drive-is-unavailable"]
-source_sha256 = "24e73a237aff84b1097cf70705092ee9fe962f55acd86b6a07d94dff95f92b08"
+source_sha256 = "28737ec5b5115a5e7c7ab162c6862a8ab6f706fb95d605e0d9d967dfc17b1fb9"
 approved = false
 text = '''
 ## Quand un lecteur est indisponible
@@ -83,6 +90,14 @@ sur ce serveur. Si une vérification a entièrement échoué, suivez l’instruc
 **Redémarrez le serveur** pour réessayer.
 Si c’est l’application de bureau qui a effectué la vérification, redémarrez BeatNeat. Le message
 disparaît automatiquement dès que la vérification réussit.
+
+Si un lecteur se remplit pendant la copie, BeatNeat indique le lecteur ou le dossier
+et l’espace libre. Il précise aussi la taille minimale de la copie si elle est connue.
+Un nouvel enregistrement ou un changement de format peut prendre plus ou moins de place
+que l’original. Si le message indique que rien n’a changé, libérez de la place à cet endroit
+et vérifiez à nouveau l’aperçu. Dans Activité, vous pouvez voir quels morceaux du groupe
+ont déjà été enregistrés. S’il peut rester un fichier inachevé, le message indique où.
+Vérifiez-le avant de le supprimer.
 
 Lors de la récupération, BeatNeat met la modification en attente si un lecteur ne répond plus,
 si un autre programme verrouille un fichier ou si la bibliothèque est occupée. Cela vaut pour
@@ -263,7 +278,7 @@ volumineuse, vous devez intervenir dans le dossier avant de réessayer.
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "7894cba6c23c34274cdfed37e130f6b7be6f066fa9d336783f0934dca2896806"
+source_sha256 = "22170e8aa681af2278c12ed2519eaefe413901551f214622f2e63e7f8035adc3"
 approved = false
 parts = 2
 continued_list = false
@@ -334,7 +349,7 @@ Lancez une analyse du dossier dans Kodi pour afficher à nouveau une image inté
 '''
 
 [sections."recovery.changes-in-other-programs"]
-source_sha256 = "beb85988efc67576b94d42bd561b8b8ddc1959fd7c6ca2fe3495ad8cb1e7b6d1"
+source_sha256 = "a2f50f79586f46e99b3771ecc34e068502dd7f7c5923687ceab278b9ed31bfed"
 approved = false
 text = '''
 ### Modifications dans d’autres programmes
@@ -352,6 +367,11 @@ une ligne dans Activité, sous **Outils** ou **Plex**. Il en va de même chaque 
 | *12 approbations rétablies* | Elles sont de nouveau marquées comme utilisées. |
 
 - L’annulation est la même que dans l’outil, avec la même confirmation.
+- Si vous avez exporté deux fois vers le même fichier de liste de lecture, annulez d’abord
+  le dernier export. Activité vérifie la présence et la taille de la copie de récupération.
+  Sur la page Listes de lecture, **Historique** garde en mémoire les copies vérifiées jusqu’à la
+  fermeture de BeatNeat.
+  L’annulation vérifie toujours à nouveau le contenu des deux fichiers.
 - Ce qui a changé depuis dans Plex ou JRiver reste tel quel. La ligne ou le message l’indique.
 - **L’annulation n’est pas terminée** signifie qu’il en reste une partie à faire. Choisissez à nouveau
   **Annuler la modification…**.
@@ -411,7 +431,7 @@ est indiqué. Revenez à la première page pour actualiser la liste.
 '''
 
 [sections."recovery.recovery-attention"]
-source_sha256 = "2de6eb5a4ea176ad61114f7c81c1c40a2aae3bd345692e5c424ef1fa7a9cb9ac"
+source_sha256 = "18284878c1de60387956800676a5b0c1607422413ffc927efccabb2184887f3e"
 approved = false
 text = '''
 ## Récupération
@@ -463,7 +483,10 @@ lignes pour voir les solutions possibles.
 - **Rapprocher l’inventaire** revérifie un fichier déjà enregistré sur le disque et termine
   uniquement la mise à jour de Bibliothèque et de Vérification. Aucun octet n’est écrit dans
   les fichiers multimédias. Une analyse fait de même pour les morceaux qu’elle lit, même si
-  vous avez retiré l’approbation entre-temps. Si un autre programme a modifié le fichier après
+  vous avez retiré l’approbation entre-temps. Si le morceau a changé de nom lors de l’écriture,
+  la proposition le suit et attend votre vérification. Si vous avez choisi de laisser le morceau
+  sans identification, ce choix et son motif sont conservés.
+  Si un autre programme a modifié le fichier après
   BeatNeat, l’analyse montre le fichier tel qu’il est maintenant. L’entrée est fermée et ne
   propose pas **Annuler la modification**.
 - **Ouvrir dans Vérification** envoie tous les chemins concernés disponibles dans Vérification.
@@ -534,7 +557,7 @@ son `facts_token`, `history.recovery_attention.resolve` pour la confirmation et
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "4cddf39ed22f4811b48d8127c8108e4ff0586d692843ffe160f02f126a1e3db9"
+source_sha256 = "3d1df0c44eed8922e2b99e11d1643003e0f08491412b4bb850f7bbec0edf4f06"
 approved = false
 parts = 2
 continued_list = true
@@ -829,7 +852,7 @@ Démarrer. Vérifiez la bibliothèque dans cette fenêtre avant de réessayer de
 '''
 
 [sections."upgrade.going-back"]
-source_sha256 = "c45f0a65145069a882a13a1b9934f11f0bde35023911bf781ef2099be7978614"
+source_sha256 = "c7f185ea1a93fc74029f07d6ae93b611b6e22bb4b78f75cea8aaba63b94b7951"
 approved = false
 text = '''
 ## Revenir à la version précédente
@@ -864,7 +887,11 @@ guidée, choisissez [Version précédente…](user-guide.md#update-modify-repair
 Cette commande rétablit la version précédente. Si la mise à jour a entraîné une mise à niveau
 de la base de données, elle restaure aussi la sauvegarde effectuée avant la mise à jour.
 
-Si une préférence enregistrée vient d’une version plus récente, BeatNeat vous signale qu’il l’a ignorée et la conserve pour plus tard. Les autres préférences restent en vigueur. Une valeur incorrecte pour un réglage connu empêche toujours le démarrage.
+Si un paramètre enregistré vient d’une version plus récente ou s’il est endommagé, BeatNeat démarre quand même. Il nomme ce paramètre une fois, puis continue ainsi :
+
+- Les autres paramètres s’appliquent comme avant.
+- Ce paramètre prend sa valeur par défaut. Ceux qui protègent vos fichiers, vos sauvegardes, votre argent ou vos comptes prennent plutôt le choix le plus prudent.
+- Les paramètres indiquent où le choix prudent s’applique jusqu’à votre prochaine sélection. Si vous modifiez une liste contenant des entrées illisibles, l’ancienne liste reste à part dans la base. Seule la liste affichée est utilisée. Les autres valeurs illisibles restent enregistrées jusqu’à leur modification.
 
 Sous Windows, l’application propose une sauvegarde vérifiée avant la mise à jour, même si vous la lancez à partir du code source. Si la mise à jour échoue, le message au démarrage indique le nom de la sauvegarde. Il en indique l’emplacement. Le fichier `inventory-before-upgrade-….sqlite3` se trouve à côté de votre bibliothèque. La version précédente ne prend pas en charge la bibliothèque plus récente et ne peut donc pas restaurer cette sauvegarde depuis ses propres paramètres. Restaurez-la manuellement.
 
@@ -1262,7 +1289,7 @@ le rôle de producteur de TIPL/IPLS et TPUB.
 '''
 
 [sections."review.the-review-queue"]
-source_sha256 = "b321c25641d372ad42e0fbb95aebef91d399f0732fe3167c790fe15aea2f9538"
+source_sha256 = "05bebda1814ac264724ac07bae716190d24f49e5a75db47f53b79b1ef52d6710"
 approved = false
 parts = 2
 continued_list = true
@@ -2901,7 +2928,7 @@ est activé.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "cd5ee68933b5069c2e88a24688068ffbfd406dc5db0746e415aa870c0fc5e8b8"
+source_sha256 = "13a60e1d773ae64b52bf3536bd5bd16f3dde2ba4a5d090e103dca5a358a7375a"
 approved = false
 text = '''
 ## Conversion de format
@@ -2970,8 +2997,12 @@ fichier audio.
 Les tags, les paroles, les chapitres et le recto de la pochette sont transférés vers chaque format qui
 peut les contenir. Cela comprend les noms de tri, le BPM, la tonalité, l’ambiance, l’ISRC, le parolier,
 l’auteur du remix, le regroupement, le copyright et la date d’origine. La liste nomme chaque tag absent
-du nouveau format. WAV et AIFF ne peuvent pas contenir de chapitres. Dans un fichier M4A, le nom d’un
-chapitre peut occuper 255 octets et les liens sont omis.
+du nouveau format.
+
+Les marques de chapitre gardent leur début, leur fin, leur ordre, leurs noms et leurs images si le
+nouveau format peut les contenir. WAV et AIFF ne le peuvent pas, et la liste indique combien sont perdues.
+Ce que chaque format peut contenir se trouve sous
+[Marques de chapitre](../business-logic/lossless-conversion-and-file-formats.md#chapter-marks).
 
 La taille maximale de la pochette, dans **Paramètres**, ne modifie que l’image du nouveau fichier. Si les
 nouveaux fichiers vont dans un autre dossier, les paroles `.lrc` et les images communes à l’album sont
@@ -3007,7 +3038,7 @@ Avant de commencer, définissez un dossier de récupération dans **Paramètres 
 '''
 
 [sections."review.convert-wav-and-shn-files-to-flac"]
-source_sha256 = "e51d11a3021af29c8fb93fb1133f9d5bca916a2572a211b4c7adf06c2a0c87ae"
+source_sha256 = "b248d13a848a345bfb8a6808435ab54298d550fa14446b45bb8568d3b78c6b0a"
 approved = false
 text = '''
 ### Convertir des fichiers WAV et SHN en FLAC
@@ -3034,6 +3065,14 @@ Pour Shorten, BeatNeat lit le tag APEv2 ou ID3 joint au fichier. Un fichier `.ta
 figure dans la liste des autres fichiers associés. Il reste en place et BeatNeat ne tente pas de
 deviner à quel morceau il appartient. Après un remplacement, laissez Navidrome lire le nouveau
 chemin avant de modifier les tags.
+
+**Annuler la modification** remet l’original en place et déplace le fichier FLAC dans le dossier de
+récupération. Les listes de lecture qui désignaient le fichier FLAC désignent de nouveau l’original.
+
+- Si un autre programme a renommé ou supprimé le fichier FLAC, l’original revient quand même. BeatNeat
+  indique le fichier FLAC et son ancien emplacement, car il s’y trouve peut-être sous un autre nom.
+- Si l’original n’est plus dans le dossier de récupération, BeatNeat l’indique et ne modifie rien.
+  Remettez-le à cet endroit, puis réessayez.
 
 **Mettre en pause et reprendre** fonctionne comme pour tout autre format :
 

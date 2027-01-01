@@ -158,8 +158,8 @@ def test_an_unknown_path_is_refused_everywhere(service: AutomationService, tmp_p
         response = client.post(
             "/v1/review/keep", json={"path": missing, "note": "x"}, headers=HEADERS
         )
-    assert response.status_code == 400 and "Unknown inventory path" in response.text
-    with pytest.raises(ValueError, match="Unknown inventory path"):
+    assert response.status_code == 400 and "is not in the Library" in response.text
+    with pytest.raises(ValueError, match="is not in the Library"):
         service.invoke("review.decisions.record", {"path": missing, "kind": "hold", "note": "x"})
     assert service.invoke("library.paths.resolve", {"paths": [missing]})["unknown_count"] == 1
 

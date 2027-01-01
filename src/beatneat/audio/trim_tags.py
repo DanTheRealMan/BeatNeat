@@ -7,9 +7,10 @@ other writers use (``audio/tag_preservation``):
   iTunes' and Windows Media Player's volume values, the audio's size, a seek table inside the tag.
   They are removed, and the plan names each one. The length (``TLEN``) is set to the new length,
   as the duration-header repair does.
-* **Times inside the audio** (chapters, a cue sheet, synchronized lyrics, a DJ program's cue points
-  and beat grid) would point to another moment. Such a file is refused, unless only its end is cut
-  and every lyric line is still inside.
+* **Chapter marks** move with the music (0.9.12, ``audio/chapters``).
+* **Other times inside the audio** (a cue sheet, synchronized lyrics, a DJ program's cue points and
+  beat grid) would point to another moment. Such a file is refused, unless only its end is cut and
+  every lyric line is still inside.
 
 What stays, stays byte for byte where the usual readers would lose it: FLAC comments and APEv2
 items are cut out of the stored bytes, never read and written again.
@@ -20,19 +21,27 @@ from __future__ import annotations
 import json
 import re
 import struct
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 from beatneat.audio import song_artists, tag_preservation
+from beatneat.audio.chapters import VORBIS_CHAPTER, move_frames, of_tags, put_in_tags
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.tag_preservation import TagItem, TagSnapshot, WriteScope
+from beatneat.domain.chapters import Chapter, MovedChapters
 from beatneat.domain.loudness import managed_name
 
-type TagAction = Literal["removed", "set"]
+type TagAction = Literal["removed", "set", "moved"]
+# What a cut does to the chapter marks of a song.
+type MoveChapters = Callable[[Sequence[Chapter]], MovedChapters]
 
 _FREE_TEXT: Final = ("ID3:TXXX:", "FLAC:VORBIS:", "APE:")
+# Only the Sound workshop cuts these. What was measured over the whole song it leaves out itself.
+_FREE_TEXT_ELSEWHERE: Final = ("OGG:VORBIS:", "OGG:OPUS:", "MP4:----:com.apple.iTunes:")
+_MP4_LYRICS: Final = "MP4:\xa9lyr"
+_MP4_SERATO: Final = "MP4:----:com.serato.dj:"
 LOUDNESS: Final = "Loudness values (ReplayGain)"
 _SOUND_CHECK: Final = "iTunes Sound Check value"
 _ITUNES_GAPLESS: Final = "iTunes gapless playback value"
@@ -41,6 +50,7 @@ _FINGERPRINT: Final = "AcoustID fingerprint"
 _LENGTH: Final = "Length"
 _SIZE: Final = "Size of the audio"
 _SEEK: Final = "Seek table inside the tag"
+CHAPTER_MARKS: Final = "Chapter marks"
 _REASONS: Final[dict[str, str]] = {
     LOUDNESS: "They were measured over the whole file. Measure the loudness of the album again.",
     _SOUND_CHECK: "It was measured over the whole file. iTunes measures it again.",
@@ -50,6 +60,7 @@ _REASONS: Final[dict[str, str]] = {
     _LENGTH: "It is set to the new length.",
     _SIZE: "It is the size of the old audio.",
     _SEEK: "It points into the old audio.",
+    CHAPTER_MARKS: "They move with the music.",
 }
 _TIMED: Final[dict[str, tuple[str, str]]] = {
     "CHAP": ("chapters", "chapters"),
@@ -64,7 +75,7 @@ _SERATO: Final = "Serato's cue points and beat grid"
 _TRAKTOR: Final = "Traktor's cue points and beat grid"
 _OTHER_DJ: Final = "cue points or a beat grid"
 _DJ_NAMES: Final = {"TRAKTOR4": _TRAKTOR, "CUEPOINTS": _OTHER_DJ, "BEATGRID": _OTHER_DJ}
-_CHAPTER: Final = re.compile(r"CHAPTER\d{2,4}(?:NAME|URL)?", re.ASCII)
+_CHAPTER_FRAMES: Final = frozenset({"CHAP", "CTOC"})
 _LYRIC_NAMES: Final = frozenset(
     {"LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "SYNCEDLYRICS", "LRC", "LYRIC"}
 )
@@ -127,10 +138,21 @@ def _name(key: str) -> str | None:
     return None
 
 
+def _timed_name(key: str) -> str | None:
+    """:func:`_name`, also for an Ogg, Opus or M4A file."""
+
+    for prefix in _FREE_TEXT_ELSEWHERE:
+        if key.startswith(prefix):
+            return key[len(prefix) :].upper()
+    if key.startswith(_MP4_SERATO):
+        return f"SERATO_{key[len(_MP4_SERATO) :].upper()}"
+    return "LYRICS" if key == _MP4_LYRICS else _name(key)
+
+
 def _dj_data(key: str) -> str | None:
     """The plain name of a DJ program's places in the audio, else None."""
 
-    name = _name(key)
+    name = _timed_name(key)
     if name is not None:
         if name.startswith("SERATO_") and name != "SERATO_PLAYCOUNT":
             return _SERATO
@@ -176,15 +198,31 @@ def stale_value(key: str) -> str | None:
     return {"TLEN": _LENGTH, "TSIZ": _SIZE, "MLLT": _SEEK, "ASPI": _SEEK}.get(frame)
 
 
+def is_chapter(key: str) -> bool:
+    """Whether a snapshot key is a chapter mark that a cut moves: an ID3 chapter frame, or a
+    comment of a FLAC file."""
+
+    kind, _, rest = key.partition(":")
+    if kind == "ID3":
+        return rest.partition(":")[0] in _CHAPTER_FRAMES
+    name = rest.partition(":")[2].upper() if kind in {"FLAC", "OGG"} else ""
+    return VORBIS_CHAPTER.fullmatch(name) is not None
+
+
 def require_no_moved_times(
     snapshot: TagSnapshot, *, cuts_start: bool, kept_seconds: float
 ) -> tuple[str, ...]:
-    """Raise :class:`TimedTagError` for times the cut would move; else the notes for the plan."""
+    """Raise :class:`TimedTagError` for times the cut would move; else the notes for the plan.
+
+    The caller moves the chapter marks with the cut. A copy of them in another kind of tag, such
+    as an APE tag, still counts."""
 
     notes: set[str] = set()
     for item in snapshot.items:
-        name = _name(item.key)
+        name = _timed_name(item.key)
         frame = item.key[4:].partition(":")[0] if item.key.startswith("ID3:") else ""
+        if is_chapter(item.key):
+            continue
         if frame in _TIMED:
             what, code = _TIMED[frame]
             raise TimedTagError(what, code=code)
@@ -192,7 +230,7 @@ def require_no_moved_times(
             raise TimedTagError(places, code="cue_points")
         if name in _CUE_NAMES or item.key == "FLAC:CUESHEET":
             raise TimedTagError("a cue sheet", code="cue_sheet")
-        if name is not None and _CHAPTER.fullmatch(name):
+        if name is not None and VORBIS_CHAPTER.fullmatch(name):
             raise TimedTagError("chapters", code="chapters")
         latest: float | None = None
         if frame == "SYLT":
@@ -217,18 +255,21 @@ def _last_synchronized(item: TagItem) -> float:
     return max((float(line[1]) / 1000 for line in lines if len(line) == 2), default=0.0)
 
 
-def plan_changes(items: Iterable[TagItem], kept_milliseconds: int) -> tuple[TagChange, ...]:
-    """The values the cut removes or sets, one entry per plain name."""
+def plan_changes(
+    items: Iterable[TagItem], kept_milliseconds: int, *, chapters: bool = False
+) -> tuple[TagChange, ...]:
+    """The values the cut removes, sets or (``chapters``) moves, one entry per plain name."""
 
     found: dict[str, list[str]] = {}
+    actions: dict[str, TagAction] = {_LENGTH: "set", CHAPTER_MARKS: "moved"}
     for item in items:
-        name = stale_value(item.key)
+        name = CHAPTER_MARKS if chapters and is_chapter(item.key) else stale_value(item.key)
         if name is not None and item.key not in found.setdefault(name, []):
             found[name].append(item.key)
     return tuple(
         TagChange(
             name,
-            "set" if name == _LENGTH else "removed",
+            actions.get(name, "removed"),
             _REASONS[name],
             tuple(keys),
             f"{kept_milliseconds} ms" if name == _LENGTH else None,
@@ -250,19 +291,20 @@ def apply_changes(
     kept_milliseconds: int,
     *,
     keep_artist_list_version: bool = False,
+    move: MoveChapters | None = None,
 ) -> None:
-    """Remove and set the planned values in ``staged``; every other value stays as it is."""
+    """Remove, set and move the planned values in ``staged``; every other value stays as it is."""
 
     keys = {key for change in changes for key in change.keys}
     if not keys:
         return
     if any(not key.startswith(("ID3:", "APE:")) for key in keys):
-        _change_flac(staged, keys)
+        _change_flac(staged, keys, move)
         return
     if ape := {key for key in keys if key.startswith("APE:")}:
         _change_ape(staged, ape)
     if native := {key for key in keys if key.startswith("ID3:")}:
-        _change_id3(staged, suffix, native, kept_milliseconds, keep_artist_list_version)
+        _change_id3(staged, suffix, native, kept_milliseconds, keep_artist_list_version, move)
 
 
 def rehearse(
@@ -272,27 +314,31 @@ def rehearse(
     kept_milliseconds: int,
     *,
     keep_artist_list_version: bool = False,
+    move: MoveChapters | None = None,
 ) -> None:
     """Everything :func:`apply_changes` does except the write: the preview refuses a file whose
     tags could not be changed safely."""
 
     keys = {key for change in changes for key in change.keys}
     if any(not key.startswith(("ID3:", "APE:")) for key in keys):
-        _changed_blocks(path, keys)
+        _changed_blocks(path, keys, move)
     if ape := {key for key in keys if key.startswith("APE:")}:
         _changed_ape(path, ape)
     if native := {key for key in keys if key.startswith("ID3:")}:
-        _changed_id3(path, suffix, native, kept_milliseconds, keep_artist_list_version)
+        _changed_id3(path, suffix, native, kept_milliseconds, keep_artist_list_version, move)
 
 
-def require_same_blocks(path: Path, staged: Path, changes: tuple[TagChange, ...]) -> None:
-    """The staged FLAC holds the original's metadata byte for byte without the planned comments
-    (the stream's own description, seek table and padding are its own)."""
+def require_same_blocks(
+    path: Path, staged: Path, changes: tuple[TagChange, ...], move: MoveChapters | None = None
+) -> None:
+    """The staged FLAC holds the original's metadata byte for byte without the planned comments,
+    and with the moved chapters (the stream's own description, seek table and padding are its
+    own)."""
 
     keys = {key for change in changes for key in change.keys}
     before, after = (
-        [block for block in _changed_blocks(found, taken) if block[0] not in _OWN_BLOCKS]
-        for found, taken in ((path, keys), (staged, set[str]()))
+        [block for block in _changed_blocks(found, taken, how) if block[0] not in _OWN_BLOCKS]
+        for found, taken, how in ((path, keys, move), (staged, set[str](), None))
     )
     if before != after:
         raise ID3WriteError("The new file's metadata is not the original's.")
@@ -314,6 +360,7 @@ def _changed_id3(
     keys: set[str],
     kept_milliseconds: int,
     keep_artist_list_version: bool,
+    move: MoveChapters | None,
 ) -> tuple[Any, Any]:
     """The tag without the planned values, and the ID3 version to store it as."""
 
@@ -330,6 +377,9 @@ def _changed_id3(
         tags, stored = _embedded_tag(staged, suffix)
     writer.keep_unparsed_frames(tags, stored, scope)
     writer.keep_empty_text_frames(tags, stored, scope)
+    if move is not None and tags.getall("CHAP"):
+        move_frames(tags, move(of_tags(tags)))
+        keys = {key for key in keys if not is_chapter(key)}
     for key in list(tags):
         if any(item.key in keys for item in tag_preservation._id3_frame_items(tags[key])):
             del tags[key]
@@ -346,8 +396,11 @@ def _change_id3(
     keys: set[str],
     kept_milliseconds: int,
     keep_artist_list_version: bool,
+    move: MoveChapters | None,
 ) -> None:
-    tags, version = _changed_id3(staged, suffix, keys, kept_milliseconds, keep_artist_list_version)
+    tags, version = _changed_id3(
+        staged, suffix, keys, kept_milliseconds, keep_artist_list_version, move
+    )
     if suffix != ".mp3":
         tags.save(staged, v2_version=version, v23_sep=None)
         return
@@ -432,19 +485,21 @@ def _change_ape(staged: Path, keys: set[str]) -> None:
         stream.truncate()
 
 
-def _changed_blocks(path: Path, keys: set[str]) -> list[tuple[int, bytes]]:
-    """The FLAC's metadata blocks without the planned comments."""
+def _changed_blocks(
+    path: Path, keys: set[str], move: MoveChapters | None = None
+) -> list[tuple[int, bytes]]:
+    """The FLAC's metadata blocks without the planned comments, and with the moved chapters."""
 
     from beatneat.audio.flac_rebuild import read_flac_blocks
 
     return [
-        (code, _without_comments(content, keys) if code == _COMMENT_BLOCK else content)
+        (code, _without_comments(content, keys, move) if code == _COMMENT_BLOCK else content)
         for code, content in read_flac_blocks(path)
         if code != _PADDING_BLOCK
     ]
 
 
-def _without_comments(content: bytes, keys: set[str]) -> bytes:
+def _without_comments(content: bytes, keys: set[str], move: MoveChapters | None) -> bytes:
     from beatneat.audio.flac_rebuild import FlacRebuildError, flac_comments
 
     try:
@@ -452,28 +507,41 @@ def _without_comments(content: bytes, keys: set[str]) -> bytes:
     except FlacRebuildError as error:
         raise ID3WriteError(str(error)) from error
     kept: list[bytes] = []
+    marks: dict[str, list[str]] = {}
     for comment in comments:
-        name, equals, _value = comment[4:].partition(b"=")
-        if not equals or f"FLAC:VORBIS:{name.decode('ascii', 'replace')}" not in keys:
+        name, equals, value = comment[4:].partition(b"=")
+        text = name.decode("ascii", "replace")
+        if not equals or f"FLAC:VORBIS:{text}" not in keys:
             kept.append(comment)
+        elif move is not None and VORBIS_CHAPTER.fullmatch(text.upper()):
+            marks.setdefault(text.upper(), []).append(value.decode("utf-8", "replace"))
+    if marks and move is not None:
+        moved = move(of_tags(marks)).chapters
+        put_in_tags(marks, moved, length_ms=0)
+        for text, values in marks.items():
+            data = f"{text}={values[0]}".encode()
+            kept.append(struct.pack("<I", len(data)) + data)
     return vendor + struct.pack("<I", len(kept)) + b"".join(kept)
 
 
-def _change_flac(staged: Path, keys: set[str]) -> None:
+def _change_flac(staged: Path, keys: set[str], move: MoveChapters | None) -> None:
     from beatneat.audio.flac_rebuild import FlacRebuildError, write_flac_blocks
 
     try:
-        write_flac_blocks(staged, _changed_blocks(staged, keys))
+        write_flac_blocks(staged, _changed_blocks(staged, keys, move))
     except FlacRebuildError as error:
         raise ID3WriteError(str(error)) from error
 
 
 __all__ = [
+    "CHAPTER_MARKS",
     "LOUDNESS",
+    "MoveChapters",
     "TagChange",
     "TimedTagError",
     "ape_snapshot",
     "apply_changes",
+    "is_chapter",
     "last_lyric_time",
     "plan_changes",
     "rehearse",

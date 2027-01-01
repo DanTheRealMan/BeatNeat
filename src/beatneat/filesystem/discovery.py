@@ -18,6 +18,7 @@ from beatneat.audio.media import (
 )
 from beatneat.audio.unsupported_audio import unsupported_audio_format
 from beatneat.domain.scope import OperationScope, ScanRoot
+from beatneat.domain.work_folders import work_folder_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +79,9 @@ LISTING_ENTRIES_WAITING: Final = 65_536
 # FindNextFileW returns); elsewhere a listing has only names and kinds.
 LISTING_HAS_STATS: Final = os.name == "nt"
 
-type _Entry = tuple[int, Path, os.stat_result | None]
+# A hidden work folder is only reported, never entered. Retain its directory entry's
+# string instead of constructing and immediately dismantling a Path for each one.
+type _Entry = tuple[int, Path, os.stat_result | None] | str
 type _Listing = list[_Entry]
 # A read-ahead's answer that the walk lists the folder itself (too large, or not started).
 _STREAM: Final = "stream"
@@ -146,6 +149,13 @@ def _classified(
                 and is_library_directory_name(entry.name, include_hidden=include_hidden_folders)
             ):
                 yield _FOLDER, Path(entry.path), None
+            elif (
+                recursive
+                and work_folder_id(entry.name) is not None
+                and entry.is_dir(follow_symlinks=False)
+                and not entry.is_junction()
+            ):
+                yield entry.path
 
 
 def scanned_entries(
@@ -156,7 +166,7 @@ def scanned_entries(
 
     OSError: the folder can't be listed. For checks that must agree with the scan (0.9.10)."""
 
-    for kind, path, _listed in _classified(
+    for entry in _classified(
         os.scandir(directory),
         recursive=True,
         unsupported=False,
@@ -164,7 +174,9 @@ def scanned_entries(
         include_hidden_folders=include_hidden_folders,
         follow_junctions=True,
     ):
-        yield path, kind == _FOLDER
+        if not isinstance(entry, str):
+            kind, path, _listed = entry
+            yield path, kind == _FOLDER
 
 
 class _ListingAhead:
@@ -285,7 +297,14 @@ class _ListingAhead:
                 self._ready[directory] = listing
                 if isinstance(listing, list):
                     self._ready_entries += len(listing)
-                    self._place(directory, [path for kind, path, _ in listing if kind == _FOLDER])
+                    self._place(
+                        directory,
+                        [
+                            item[1]
+                            for item in listing
+                            if not isinstance(item, str) and item[0] == _FOLDER
+                        ],
+                    )
                 self._condition.notify_all()
 
     def take(self, directory: Path) -> _Listing | str | None:
@@ -323,6 +342,8 @@ def discover_media_entries(
     listing_lanes: int = 1,
     include_hidden_folders: bool = False,
     follow_junctions: bool = True,
+    on_work_folder: Callable[[Path], None] | None = None,
+    on_work_folder_name: Callable[[str], None] | None = None,
 ) -> Iterator[tuple[Path, os.stat_result | None]]:
     """``discover_mp3_files`` with what each folder listing said of the file (0.8.36, part RC).
 
@@ -332,6 +353,9 @@ def discover_media_entries(
     ``listing_lanes`` above 1 reads folder listings ahead in that many threads
     (``_ListingAhead``); the files, their order and every ``on_unsupported`` call are the serial
     walk's, and a folder is still streamed (a million entries in bounded memory).
+    ``on_work_folder`` (0.9.12): called with each hidden folder in which BeatNeat works beside
+    songs. The walk never enters one. A scan collecting names can use ``on_work_folder_name``
+    to avoid a round trip through Path.
     """
 
     selected_file_keys: set[str] = set()
@@ -386,9 +410,16 @@ def discover_media_entries(
                 if entries is None:
                     continue
                 folders: list[Path] = []
-                for kind, path, listed in entries:
+                for entry in entries:
                     if _is_cancelled(cancellation_token):
                         return
+                    if isinstance(entry, str):
+                        if on_work_folder_name is not None:
+                            on_work_folder_name(entry)
+                        if on_work_folder is not None:
+                            on_work_folder(Path(entry))
+                        continue
+                    kind, path, listed = entry
                     if kind == _MEDIA:
                         # 0.8.36: a file's key is needed only to leave out a selected file.
                         if not selected_file_keys or _path_key(path) not in selected_file_keys:

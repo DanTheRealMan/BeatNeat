@@ -52,6 +52,7 @@ from beatneat.ui.measuring_page import (
     run_items,
 )
 from beatneat.ui.measuring_parts import Cell, MeasureColumn, MeasureRow
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.path_words import path_end
 from beatneat.ui.playlist_file_confirmation import (
     playlist_exception_dialog_fields,
@@ -608,7 +609,7 @@ class SoundSteps(MeasuringPage):
         self.splitter.setVisible(shown)
         self.steps.setVisible(shown)
         self.bar.setVisible(shown)
-        self._room.setVisible(not shown)
+        show_part(self._room, not shown)
 
     # The list -------------------------------------------------------------------------------------
 
@@ -685,7 +686,10 @@ class SoundSteps(MeasuringPage):
         if row.group == _WRITTEN:
             here = row.key in self._undoable()
             if song.can_undo:
-                notes = [self._undo_words(song) if here else labels.TOOL_MEASURE_UNDO_THERE()]
+                notes = [
+                    *song.written_notes,
+                    self._undo_words(song) if here else labels.TOOL_MEASURE_UNDO_THERE(),
+                ]
         if song.after.estimated:
             notes.append(labels.SOUND_ESTIMATES())
         if song.attenuation_db:
@@ -700,10 +704,10 @@ class SoundSteps(MeasuringPage):
             note=" ".join(notes),
         )
 
-    @staticmethod
-    def _undo_words(song: SoundRow) -> str:
-        copies = song.target != song.path
-        return (labels.SOUND_ASK_UNDO_COPIES if copies else labels.SOUND_ASK_UNDO_REPLACE)()
+    def _undo_words(self, song: SoundRow) -> str:
+        # Another format gives a replaced song a new name too, so the name alone doesn't tell.
+        replaced = self._replaced.get(song.path, song.target == song.path)
+        return (labels.SOUND_ASK_UNDO_REPLACE if replaced else labels.SOUND_ASK_UNDO_COPIES)()
 
     def row_actions(self, row: MeasureRow) -> Sequence[InspectorAction]:
         song: SoundRow = row.data
@@ -937,6 +941,8 @@ class SoundSteps(MeasuringPage):
 
 
 def _saved_song(song: SoundRow, item: Document) -> SoundRow:
+    said = tuple(said_by_service(str(note)) for note in item.get("notes") or ())
+    song = replace(song, written_notes=said)
     measured = item.get("measured")
     if not isinstance(measured, Mapping):
         return song

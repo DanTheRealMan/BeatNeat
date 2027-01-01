@@ -53,6 +53,12 @@ def program_words(change: ProgramChange) -> tuple[str, str]:
                 parts.append(msg.JRIVER_NOT_DONE(n=change.failed))
             if change.left:
                 parts.append(msg.JRIVER_LEFT(n=change.left))
+        case "jriver_copy":
+            title = f"JRiver · {msg.ACTIVITY_PLAYLIST_COPY()} · {name}"
+            if change.failed:
+                parts.append(msg.ACTIVITY_COPY_FAILED())
+            elif finished:
+                parts.append(msg.PLEX_PLAYLISTS_SONGS(n=count))
         case "approval_restore":
             title = msg.ACTIVITY_GAVE_BACK(n=count)
             parts.append(msg.LOST_APPROVALS_NAME())
@@ -67,6 +73,8 @@ def program_words(change: ProgramChange) -> tuple[str, str]:
                 parts.append(msg.PLEX_PLAYLISTS_DID_FILE())
             if finished:
                 parts += (short_folder(name), *_kept_words(change.kept))
+            if change.copy_unavailable:
+                parts.append(msg.ACTIVITY_PLAYLIST_COPY_UNAVAILABLE())
         case _:
             title = _of_playlists(name)
             if finished:

@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Generator, Iterator, Mapping, Sequence
+from contextlib import closing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -309,13 +309,14 @@ def _changed_by_another(
     key = normalize_path(edit.path)
     if newer_order(sessions, edit.path, since, sha256):
         return True
-    for document in _others_changes(sessions, since, sha256):
-        for found in _edits(document, sha256):
-            newer = PlaylistEdit.from_document(found)
-            if normalize_path(newer.path) == key and (
-                newer.shared_base is None or newer.shared_base != edit.shared_base
-            ):
-                return True
+    with closing(_others_changes(sessions, since, sha256)) as changes:
+        for document in changes:
+            for found in _edits(document, sha256):
+                newer = PlaylistEdit.from_document(found)
+                if normalize_path(newer.path) == key and (
+                    newer.shared_base is None or newer.shared_base != edit.shared_base
+                ):
+                    return True
     return False
 
 
@@ -346,7 +347,7 @@ def newer_order(sessions: SessionFactory, path: Path, since: datetime, sha256: s
         )
 
 
-def _others_changes(sessions: SessionFactory, since: datetime, sha256: Any) -> Iterator[Any]:
+def _others_changes(sessions: SessionFactory, since: datetime, sha256: Any) -> Generator[Any]:
     files, renames = FileTransactionEventModel, FilenameRenameEventModel
     with sessions() as session:
         yield from session.scalars(

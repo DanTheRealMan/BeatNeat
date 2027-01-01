@@ -117,6 +117,7 @@ class FilePlaylistRecipes:
             "match_count": selection.match_count,
             "kept_count": len(selection.tracks),
             "unindexed": selection.unindexed,
+            **selection.tempo_offer(),
         }
         if recipe.data.track_ids and len(selection.tracks) != len(recipe.data.track_ids):
             raise ValueError("Every selected track must be ready and inside the mapped library.")

@@ -6,7 +6,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, is_dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -19,6 +19,11 @@ from beatneat.application.audio_integrity import AUDIT_VERSION, zero_length_audi
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.cover_fact_reader import facts_from_inspection
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.inspection_worker import (
+    COVER_FACTS_FAILED,
+    inspection_mapping,
+)
+from beatneat.application.inspection_worker import inspection_outcome as _inspection_outcome
 from beatneat.application.library_coverage import record_completed_scan
 from beatneat.application.metadata_mutation import MetadataMutationError, capture_file_identity
 from beatneat.application.parallel_work import (
@@ -58,6 +63,7 @@ from beatneat.domain.cover_facts import CoverFacts
 from beatneat.domain.library import channel_count_current, metadata_inspection_current
 from beatneat.domain.scope import OperationScope, ScanRoot
 from beatneat.domain.transient_errors import is_transient_message
+from beatneat.filesystem import work_folder_notes
 from beatneat.filesystem.discovery import discover_media_entries
 
 _LOGGER = logging.getLogger(__name__)
@@ -295,33 +301,6 @@ class _CommitClock:
 
     def committed(self) -> None:
         self.last = time.monotonic()
-
-
-COVER_FACTS_HERE = object()
-COVER_FACTS_FAILED = "cover_facts_failed"
-
-
-def _inspection_outcome(
-    inspector: Callable[[Path], object], cover_facts: bool, path: Path
-) -> tuple[bool, object, object]:
-    """(True, the inspection, its cover facts) or (False, the exception it raised, None):
-    worked in a worker process, raised in the scan's loop exactly where the inspection ran
-    before. With ``cover_facts`` the facts are worked out here from the picture the inspection
-    kept (one decode), and the picture's bytes stay in the worker."""
-
-    try:
-        raw = inspector(path)
-    except Exception as error:
-        return False, error, None
-    if not cover_facts:
-        return True, raw, COVER_FACTS_HERE
-    try:
-        facts = facts_from_inspection(raw, ScanService._inspection_mapping(raw))
-    except Exception:  # the same outcome as in the loop: no facts stored, the scan goes on
-        return True, raw, COVER_FACTS_FAILED
-    if getattr(raw, "front_cover", None) is not None and is_dataclass(raw):
-        raw = replace(raw, front_cover=None)  # type: ignore[type-var]
-    return True, raw, facts
 
 
 def _outcome_reader(outcome: tuple[bool, object, object]) -> Callable[[], object]:
@@ -629,7 +608,7 @@ class ScanService:
         clock = _CommitClock()
         pending: list[_PendingWrite] = []
 
-        with self._session_factory() as session:
+        with self._session_factory() as session, work_folder_notes.scan() as found_folder:
             roots = RootRepository(session)
             inventory = InventoryRepository(session)
             jobs = ScanJobRepository(session)
@@ -750,6 +729,7 @@ class ScanService:
                 on_unsupported=list_unsupported if self._list_unsupported_audio else None,
                 listing_lanes=self._read_lanes,
                 include_hidden_folders=self._include_hidden_folders,
+                on_work_folder_name=found_folder,
             )
             # 0.8.35 (part QD): each file's stat, unchanged check and inspection, prepared in
             # order (ahead, in thread lanes and worker processes, for a scan with them).
@@ -1643,16 +1623,7 @@ class ScanService:
             playlist_audio_fields=inspected.get("playlist_audio_fields"),
         )
 
-    @staticmethod
-    def _inspection_mapping(value: object) -> Mapping[str, Any]:
-        if isinstance(value, Mapping):
-            return value
-        to_dict = getattr(value, "to_record", None)
-        if callable(to_dict):
-            mapped = to_dict()
-            if isinstance(mapped, Mapping):
-                return mapped
-        raise TypeError("Inspector must return a mapping or an object with to_record().")
+    _inspection_mapping = staticmethod(inspection_mapping)
 
 
 def _unreachable_inspection(path: Path, inspected: Mapping[str, Any]) -> bool:

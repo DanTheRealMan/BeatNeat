@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any, Final
 from uuid import uuid4
@@ -38,6 +39,7 @@ from beatneat.db.plex_repair_journal import (
     RepairJournal,
     validate_hex_id,
 )
+from beatneat.domain.not_in_library import NO_RECORD
 
 _STEPS = ("ENTRY_BACKUP", "ENTRY_APPLIED", "ENTRY_REFUSED", "ENTRY_FAILED")
 _UNDO_STEPS = ("ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED")
@@ -126,6 +128,19 @@ def server_scope(server: str, base_url: str) -> str:
     return hashlib.sha256(f"{server}|{base_url}".encode()).hexdigest()
 
 
+@dataclass(frozen=True, slots=True)
+class PlaylistHead:
+    """0.9.12: ``newest``: the newest follow-up for a playlist, with its newest event (``state``)
+    and the newest step of its line. ``standing``: the one whose songs the playlist holds as far as
+    the journal says (None: none)."""
+
+    playlist_id: int
+    newest: str
+    state: str
+    line: str | None
+    standing: str | None
+
+
 class MediaServerFollowUpJournal:
     """Append and read follow-ups (see the module)."""
 
@@ -133,8 +148,19 @@ class MediaServerFollowUpJournal:
         self._factory = factory
         self.journal = RepairJournal(factory, FOLLOW_UP_SPEC)
 
-    def start(self, scope: str, message: str, details: Mapping[str, Any]) -> JournalEvent:
-        follow_up = uuid4().hex
+    def start(
+        self,
+        scope: str,
+        message: str,
+        details: Mapping[str, Any],
+        *,
+        follow_up_id: str | None = None,
+    ) -> JournalEvent:
+        """``follow_up_id`` (0.9.12): the ID its caller gave out before, so an answer that got
+        lost can be looked up."""
+
+        follow_up = uuid4().hex if follow_up_id is None else follow_up_id
+        validate_hex_id(follow_up, "A follow-up id")
         return self.journal.append(
             NewJournalEvent(follow_up, "STARTED", follow_up, scope, message, dict(details))
         )
@@ -349,7 +375,11 @@ class MediaServerFollowUpJournal:
         return self.journal.list_recent(limit=limit)
 
     def entries_of_kind(
-        self, kind: str, *, scope: str | None = None, limit: int = 200
+        self,
+        kind: str,
+        *,
+        scope: str | None = None,
+        limit: int = 200,
     ) -> tuple[JournalEntry, ...]:
         """0.8.64: the follow-ups whose ``STARTED`` names ``kind`` (``playlist_repair``), the
         newest first."""
@@ -372,6 +402,149 @@ class MediaServerFollowUpJournal:
         return tuple(
             entry for identifier in identifiers if (entry := self.entry(identifier)) is not None
         )
+
+    def playlist_heads(
+        self, kind: str, scope: str, *, passing: Collection[str], playlist_id: int | None = None
+    ) -> tuple[PlaylistHead, ...]:
+        """0.9.12: the newest follow-up of ``kind`` for each playlist, the last one first, and for
+        each the newest whose line isn't one of ``passing`` (nor without a step). Only for a kind
+        with one line. The large documents stay unread: a page lists hundreds of playlists after
+        hundreds of nights."""
+
+        with self._factory() as session:
+            rows = session.execute(
+                text(
+                    "SELECT follow_up_id, "
+                    "json_extract(payload_document, '$.details.playlist_id') AS playlist "
+                    "FROM media_server_follow_up_events "
+                    "WHERE server_scope = :scope AND event_type = 'STARTED' "
+                    "AND json_extract(payload_document, '$.details.kind') = :kind "
+                    "ORDER BY sequence DESC"
+                ),
+                {"kind": kind, "scope": scope},
+            ).all()
+            waiting: dict[int, list[str]] = {}
+            for row in rows:
+                if row.playlist is not None and playlist_id in {None, int(row.playlist)}:
+                    waiting.setdefault(int(row.playlist), []).append(str(row.follow_up_id))
+            newest = {playlist: ids[0] for playlist, ids in waiting.items()}
+            steps: dict[str, tuple[str, str | None]] = {}
+            standing: dict[int, str] = {}
+            while waiting:
+                self._read_steps(session, [ids[0] for ids in waiting.values()], steps)
+                for playlist, ids in list(waiting.items()):
+                    line = steps[ids[0]][1]
+                    if line is not None and line not in passing:
+                        standing[playlist] = ids[0]
+                    if playlist in standing or len(ids) == 1:
+                        del waiting[playlist]
+                    else:
+                        ids.pop(0)
+        return tuple(
+            PlaylistHead(playlist, first, *steps[first], standing.get(playlist))
+            for playlist, first in newest.items()
+        )
+
+    @staticmethod
+    def _read_steps(
+        session: Session, identifiers: Sequence[str], steps: dict[str, tuple[str, str | None]]
+    ) -> None:
+        """Each follow-up's newest event, and the newest step of its line since its preview."""
+
+        for some in batched(identifiers, 500):
+            names = {f"f{number}": identifier for number, identifier in enumerate(some)}
+            for row in session.execute(
+                text(
+                    "SELECT follow_up_id, event_type FROM media_server_follow_up_events "  # nosec B608
+                    f"WHERE follow_up_id IN ({','.join(f':{name}' for name in names)}) "
+                    "ORDER BY follow_up_id, event_index"
+                ),
+                names,
+            ):
+                line = steps.get(str(row.follow_up_id), ("", None))[1]
+                kind = str(row.event_type)
+                if kind == "PREVIEWED":
+                    line = None
+                elif kind.startswith("ENTRY_"):
+                    line = kind
+                steps[str(row.follow_up_id)] = (kind, line)
+
+    def started(self, identifiers: Sequence[str]) -> dict[str, tuple[Mapping[str, Any], datetime]]:
+        """0.9.12: how these follow-ups began (the details), and the time of their newest event."""
+
+        found: dict[str, tuple[Mapping[str, Any], datetime]] = {}
+        with self._factory() as session:
+            for some in batched(identifiers, 500):
+                names = {f"f{number}": identifier for number, identifier in enumerate(some)}
+                rows = session.execute(
+                    text(
+                        "SELECT first.follow_up_id AS name, "  # nosec B608
+                        "first.payload_document AS document, last.occurred_at AS moment "
+                        "FROM media_server_follow_up_events first "
+                        "JOIN media_server_follow_up_events last "
+                        "ON last.follow_up_id = first.follow_up_id AND last.event_index = "
+                        "(SELECT max(event_index) FROM media_server_follow_up_events "
+                        "WHERE follow_up_id = first.follow_up_id) "
+                        f"WHERE first.follow_up_id IN ({','.join(f':{name}' for name in names)}) "
+                        "AND first.event_type = 'STARTED'"
+                    ),
+                    names,
+                )
+                for row in rows:
+                    moment = row.moment
+                    if isinstance(moment, str):
+                        moment = datetime.fromisoformat(moment)
+                    if moment.tzinfo is None:
+                        moment = moment.replace(tzinfo=UTC)
+                    found[str(row.name)] = (json.loads(row.document)["details"], moment)
+        return found
+
+    def playlist_steps(
+        self, scope: str, playlist_id: int, *, after: int
+    ) -> tuple[tuple[str, str], ...]:
+        """0.9.12: what BeatNeat's other changes made of a playlist since the event ``after``, the
+        earliest first: the SHA-256 of its songs before and after each."""
+
+        with self._factory() as session:
+            rows = session.execute(
+                text(
+                    "SELECT follow_up_id, event_type, "
+                    "json_extract(payload_document, '$.details') AS details "
+                    "FROM media_server_follow_up_events "
+                    "WHERE server_scope = :scope AND sequence > :after "
+                    "AND event_type IN ('ENTRY_BACKUP', 'ENTRY_APPLIED') "
+                    "AND (json_extract(payload_document, '$.details.key') = :playlist "
+                    "OR json_type(payload_document, '$.details.playlists') = 'array') "
+                    "ORDER BY sequence"
+                ),
+                {"scope": scope, "after": after, "playlist": playlist_id},
+            ).all()
+        steps: list[tuple[str, str]] = []
+        before: dict[tuple[str, int], str] = {}
+        for row in rows:
+            details = json.loads(row.details)
+            started = row.event_type == "ENTRY_BACKUP"
+            whole = details.get("values" if started else "after")
+            found = [
+                *(details.get("playlists") or ()),
+                {**(whole if isinstance(whole, dict) else {}), "playlist_id": details.get("key")},
+            ]
+            digest = next(
+                (
+                    str(part["sha256"])
+                    for part in found
+                    if part.get("playlist_id") == playlist_id and "sha256" in part
+                ),
+                None,
+            )
+            line = (str(row.follow_up_id), int(details.get("n", 0)))
+            if digest is None:
+                continue
+            if started:
+                before[line] = digest
+            elif line in before:
+                steps.append((before[line], digest))
+        return tuple(steps)
 
     def with_confirmation(self, confirmation_id: str) -> tuple[JournalEntry, ...]:
         """The open follow-ups whose newest preview carries ``confirmation_id``."""
@@ -478,7 +651,7 @@ class PlaylistSnapshotStore:
                 )
                 if row is None:
                     if not part:
-                        raise ValueError("That playlist snapshot is not in the journal.")
+                        raise ValueError(NO_RECORD)
                     break
                 page = json.loads(str(row["keys_document"]))
                 if (

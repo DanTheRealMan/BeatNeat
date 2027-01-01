@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from beatneat.messages import Catalog, using_catalog
@@ -114,8 +116,9 @@ def test_no_scope_is_chosen_for_the_person(qtbot: Any) -> None:
     cards.set_value("one")
     assert chosen == ["one"], "a value that is chosen already changes nothing"
 
-    line = CoverageLine()
-    qtbot.addWidget(line)
+    page, line = QWidget(), CoverageLine()
+    qtbot.addWidget(page)
+    QVBoxLayout(page).addWidget(line)
     assert line.isHidden()
     line.show_text("2,410 files")
     assert not line.isHidden() and line.accessibleName() == "2,410 files"

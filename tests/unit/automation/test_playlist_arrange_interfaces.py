@@ -28,6 +28,10 @@ from beatneat.automation.playlist_export_operations import (
     PLAYLIST_EXPORT_CALLS,
     PLAYLIST_EXPORT_CATALOG,
 )
+from beatneat.automation.playlist_nightly_operations import (
+    PLAYLIST_NIGHTLY_CALLS,
+    PLAYLIST_NIGHTLY_CATALOG,
+)
 from beatneat.automation.runs import RUN_SPECS
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
@@ -166,9 +170,12 @@ def test_a_program_without_a_writer_is_read_but_not_changed(
 
 
 def test_every_operation_is_known_everywhere_it_must_be() -> None:
-    calls = PLAYLIST_ARRANGE_CALLS.keys() | PLAYLIST_EXPORT_CALLS.keys()
-    rows = (*PLAYLIST_ARRANGE_CATALOG, *PLAYLIST_EXPORT_CATALOG)
+    calls = (
+        PLAYLIST_ARRANGE_CALLS.keys() | PLAYLIST_EXPORT_CALLS.keys() | PLAYLIST_NIGHTLY_CALLS.keys()
+    )
+    rows = (*PLAYLIST_ARRANGE_CATALOG, *PLAYLIST_EXPORT_CATALOG, *PLAYLIST_NIGHTLY_CATALOG)
     names = {name for name, _summary, _flags in rows}
     assert names == calls and names <= tool_server_service._INVOKE
-    long = names - {LIST, ARRANGE + "changes", "library.playlists.export.targets"}
+    quick = {"export.targets", "copies.list", "copies.set"}
+    long = names - {LIST, ARRANGE + "changes", *(f"library.playlists.{name}" for name in quick)}
     assert long == tool_server_service._PLAYLIST_ARRANGE_RUNS and long <= set(RUN_SPECS)

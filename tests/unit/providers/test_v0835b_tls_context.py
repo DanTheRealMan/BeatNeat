@@ -52,6 +52,11 @@ def test_building_transports_loads_no_certificate_store(created: list[ssl.SSLCon
     assert len(created) == 1
 
 
+def test_the_shared_context_asks_for_a_current_encryption(created: list[ssl.SSLContext]) -> None:
+    assert default_tls_context().minimum_version == ssl.TLSVersion.TLSv1_2
+    assert len(created) == 1
+
+
 def test_the_shared_context_is_made_once_across_threads(created: list[ssl.SSLContext]) -> None:
     seen: list[ssl.SSLContext] = []
     start = threading.Barrier(8)

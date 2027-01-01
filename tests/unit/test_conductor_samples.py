@@ -1,5 +1,6 @@
 """Offline import fixtures differ only in conductor metadata, never in decoded audio."""
 
+import csv
 import hashlib
 import shutil
 import subprocess
@@ -156,3 +157,65 @@ def test_matched_player_libraries_and_manifest(tmp_path: Path) -> None:
     }
     note = (root / "README.txt").read_text(encoding="utf-8")
     assert all(word in note for word in ("with", "without", "Mira Dahl", "Éva Sol"))
+
+
+def test_player_trials_separate_tag_readback_from_player_results(tmp_path: Path) -> None:
+    from scripts.conductor_samples import generate
+
+    from beatneat.audio.classical_credits import read_credit
+    from beatneat.audio.conductor import read_conductor
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("The playable credit samples require ffmpeg")
+    root = tmp_path / "three credits"
+    generate(root, classical=True)
+    with (root / "trials.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert all(r[key] == "" for r in rows for key in ("version", "displayed", "found", "notes"))
+    trials = set()
+    expected = {}
+    for kind in _KINDS:
+        names = {
+            ("conductor", "Mira Dahl"): "01 03",
+            ("conductor", "Éva Sol"): "02",
+            ("orchestra", "Forest Orchestra"): "01",
+            ("orchestra", "Lake Orchestra"): "02 03",
+            ("soloist", "Ana Vale"): "not encoded" if kind == "mp3-23" else "01 02",
+            ("soloist", "Bo Ström"): "not encoded" if kind == "mp3-23" else "01 03",
+        }
+        for player in ("Plex", "Jellyfin", "Emby", "Navidrome", "Kodi"):
+            for (role, person), tracks in names.items():
+                trials.add((player, "with", kind, role, person, tracks))
+                trials.add((player, "without", kind, role, person, "none"))
+        for index, name in enumerate(_NAMES, 1):
+            filename = f"{index:02d}.{kind.split('-')[0]}"
+            control = root / "without" / kind / filename
+            sample = root / "with" / kind / filename
+            absent = read_conductor(control)
+            assert not absent.protected and absent.value is None
+            assert read_conductor(sample).value == name
+            for role in ("orchestra", "soloists"):
+                empty = read_credit(role, control)
+                assert not empty.protected and not empty.values
+            band = "Forest Orchestra" if index == 1 else "Lake Orchestra"
+            assert read_credit("orchestra", sample).values == (band,)
+            solo = ("Ana Vale (violin)", "Bo Ström (piano)")
+            players = {1: solo, 2: solo[:1], 3: solo[1:]}[index]
+            soloists = read_credit("soloists", sample)
+            assert not soloists.protected
+            assert soloists.values == (() if kind == "mp3-23" else players)
+            if kind.startswith("mp3"):
+                assert ID3(sample, translate=False).version[1] == int(kind[-1])
+            pcm = _decode(control, ffmpeg)
+            assert pcm and _decode(sample, ffmpeg) == pcm
+            for path in (control, sample):
+                expected[path.relative_to(root).as_posix()] = hashlib.sha256(
+                    path.read_bytes()
+                ).hexdigest()
+    assert (root / "SHA256SUMS.txt").read_text().splitlines() == [
+        f"{digest}  {key}" for key, digest in sorted(expected.items())
+    ]
+    assert len(rows) == len(trials) == 360
+    fields = ("player", "library", "format", "role", "search", "expected")
+    assert {tuple(r[k] for k in fields) for r in rows} == trials

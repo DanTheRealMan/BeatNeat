@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui import messages_pages as msg
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.service_task import TaskRunner
 
 
@@ -107,10 +108,18 @@ class Names[Row: tuple[Any, ...]]:
     through 300,000 of them held the window up for a quarter of a second."""
 
     def __init__(self, rows: Sequence[Row]) -> None:
-        self.rows = rows
+        self.rows = rows if isinstance(rows, list) else list(rows)
         names = [row[0] for row in rows]
         self.text = "\0".join(("", *names, ""))
         self.starts = array("q", accumulate((len(name) + 1 for name in names), initial=0))
+
+    def let_go(self, count: int) -> bool:
+        """Free the text and the last rows of a list nobody reads any more. Whether some are left:
+        the caller goes on in a later turn, so that the window never waits for all of them."""
+
+        self.text, self.starts = "", array("q", (0,))
+        del self.rows[-count:]
+        return bool(self.rows)
 
     def having(self, part: str) -> Iterator[Row]:
         """The rows with this text. ``\\0`` stands for the beginning and the end of a name."""
@@ -318,6 +327,7 @@ class Suggestions(QObject):
         allow_empty: bool = False,
         reuse_read: bool = False,
         existing: bool | Callable[[], bool] = False,
+        on_hide: Callable[[], None] | None = None,
     ) -> None:
         """``existing``: the field must name a listed thing, so Enter always takes a row."""
 
@@ -330,6 +340,7 @@ class Suggestions(QObject):
         self.allow_empty = allow_empty
         self.reuse_read = reuse_read
         self.existing = existing if callable(existing) else lambda: bool(existing)
+        self._on_hide = on_hide
         self.read_scope: object = None
         self.popup = QListWidget(edit)
         self.popup.setObjectName("localChoices")
@@ -478,6 +489,8 @@ class Suggestions(QObject):
             self.dismiss()
             if kind == QEvent.Type.Hide:
                 self.runner.leave_read()
+                if self._on_hide is not None:
+                    self._on_hide()
         if not isinstance(event, QKeyEvent) or kind not in (
             QEvent.Type.KeyPress,
             QEvent.Type.ShortcutOverride,
@@ -715,6 +728,7 @@ class ColumnSearch(QLineEdit):
         self.setAccessibleName(msg.LIBRARY_FIND_COLUMNS())
         self.setPlaceholderText(msg.LIBRARY_FIND_COLUMNS())
         self.setMinimumHeight(28)
+        enable_search_clear(self)
         self.row = QWidgetAction(menu)
         self.row.setDefaultWidget(self)
         menu.addAction(self.row)

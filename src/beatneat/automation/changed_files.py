@@ -22,7 +22,13 @@ from beatneat.application.comparison_evidence import (
     manifests,
 )
 from beatneat.application.comparison_history import History, history
-from beatneat.application.comparison_reader import Interrupted, Read, Reader, sound_version
+from beatneat.application.comparison_reader import (
+    LEGACY_M4A_VERSION,
+    Interrupted,
+    Read,
+    Reader,
+    sound_version,
+)
 from beatneat.application.file_checks import check_version
 from beatneat.audio import playback
 from beatneat.automation import comparison_undo
@@ -416,7 +422,7 @@ class ChangedFiles:
         accept: str | None,
         writes: History,
     ) -> tuple[str, Evidence]:
-        version = sound_version(file.key)
+        version = LEGACY_M4A_VERSION if read.legacy_m4a else sound_version(file.key)
 
         def fresh(source: str) -> Evidence:
             now = time.time_ns()
@@ -484,6 +490,10 @@ class ChangedFiles:
             if not remember:
                 return "audio_same", prior
         elif prior.audio:
+            if not comparable and LEGACY_M4A_VERSION in (version, prior.version):
+                if not prior.whole:
+                    return "audio_unknown", prior
+                return ("sound_lost" if sound is None else "different"), prior
             if sound is None and comparable:
                 return "sound_lost", prior
             if not prior.whole:

@@ -1056,6 +1056,8 @@ def default_tls_context() -> ssl.SSLContext:
             context = _DEFAULT_TLS_CONTEXT
             if context is None:
                 context = ssl.create_default_context()
+                # Python's own minimum since 3.10, said here whatever the system's OpenSSL allows.
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
                 _DEFAULT_TLS_CONTEXT = context
     return context
 

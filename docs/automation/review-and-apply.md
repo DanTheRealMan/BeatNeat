@@ -1798,12 +1798,12 @@ More about a stop:
 - An M3U file does not say which letters it uses. When its names would then read as other files,
   BeatNeat does not write it. Save the playlist as M3U8 first.
 
-## Export a playlist or copy it to Kodi or Navidrome
+## Export a playlist or copy it to another program
 
 A playlist can become a file for another program. The playlist itself stays as it is.
 
-1. **Where:** `library.playlists.export.targets` lists the kinds of file, your Kodi devices and
-   Navidrome's folders.
+1. **Where:** `library.playlists.export.targets` lists the kinds of file, your Kodi devices,
+   Navidrome's folders and JRiver.
 2. **Preview:** `library.playlists.export.preview` names the file and every song it leaves out.
 3. **Write:** `library.playlists.export.execute` with the `confirmation_id`.
 
@@ -1820,6 +1820,8 @@ A playlist can become a file for another program. The playlist itself stays as i
   with the paths Kodi uses.
 - **Navidrome:** `"program": "navidrome"`. The file goes to the music folder, and BeatNeat asks
   Navidrome for a scan.
+- **JRiver:** `"program": "jriver"` and `name`. BeatNeat writes no file. It fills the ordinary
+  playlist with this name, which must be there and empty, or still hold BeatNeat's own copy.
 - **Another order:** give `digest` and `order`, the entry IDs of that reading.
 - **Left-out songs:** `left_out` gives the reason for each. Often the file is outside the folders
   the other program knows.
@@ -1830,12 +1832,63 @@ A playlist can become a file for another program. The playlist itself stays as i
   title they become `?`, and `titles_changed` counts those titles. M3U8 keeps them all. Both
   formats leave out paths longer than 4,096 characters, including any added `./`.
 - **A file that is there already:** the preview shows it in `replaces`. It goes only with
-  `"replace": true`, and BeatNeat keeps it in the recovery folder. For Kodi and Navidrome, BeatNeat
+  `"replace": true`, and BeatNeat keeps it in the recovery folder. For the other programs, BeatNeat
   replaces only its own copy of the same playlist.
-- **Undo** uses the `change_id` from a replacement or a copy for Kodi or Navidrome.
-  Call `library.playlists.arrange.undo` to restore the earlier file or remove a new copy.
+- **Undo** uses the `change_id` from a replacement or a copy for Kodi, Navidrome or JRiver.
+  Call `library.playlists.arrange.undo` to restore the earlier version or remove a new copy.
   An export to an unused file name has no earlier version to restore.
-- **Later changes:** the file does not follow them. Export again.
+- **Later changes:** a file does not follow them. Export again. A copy can be renewed every night.
+
+## Renew playlist copies every night
+
+BeatNeat can renew its copies in Kodi, Navidrome and JRiver in the overnight hours
+(`overnight_measure_start` and `overnight_measure_end`). None is renewed until you choose it.
+
+1. **Look:** `library.playlists.copies.list` gives each copy with its `copy_id`, `every_night` and
+   how its `last` renewal ended. `next_at` is the next time and `last_run` the last one.
+2. **Choose:** `library.playlists.copies.set` with `copy_id` and `every_night`.
+3. **Renew now:** `library.playlists.copies.renew` does what the night does. It runs for the chosen
+   copies, or for those in `copies`. It asks for no confirmation.
+
+```json
+{"copy_id": "3f0c5a0d9b7e4c1f8a62d5b0c7e91f34", "every_night": true}
+```
+
+| `last.status` | What happened |
+| --- | --- |
+| `renewed` | The copy has the songs of the playlist again. Undo it with `last.change_id`. |
+| `current` | There was nothing to do. |
+| `left` | Somebody changed the copy or took it away. BeatNeat left it alone. |
+| `kept` | The playlist is empty, gone or can't be read, something doesn't answer, or songs can't be found or wait for Plex. The old copy stays. |
+| `failed` | A write stopped halfway. Decide with `library.playlists.arrange.resolve`. |
+
+- **Tries:** in one night, BeatNeat tries copies that ended as `kept` up to three times, half an hour
+  apart. If you cancel the run, it is over for that night.
+- **After an Undo**, the copy waits until its playlist changes. Undo the newest renewal first.
+- **Songs that can't be found:** a renewal never makes a copy shorter for them. It ends as `kept` with
+  the `code` `songs_missing`, `songs_not_listed` or `songs_away`. `left_out` counts them, each once,
+  and `songs` names the first five. Only a song that already stayed behind when the copy was made is
+  passed over.
+- **Songs that wait for Plex:** after a Rename, a conversion or a removal, BeatNeat puts the song back
+  into the playlists in Plex. While that is open for this playlist, a renewal doesn't read or write
+  anything (`waiting_song`). After 7 days, or when the person has to choose, the `code` is
+  `song_overdue`. `plex.playlists.carry.list` then has the playlist in `recoveries`. Close it with
+  `settle` = `leave`. Preview one row at a time. For overdue entries recorded together, check
+  `waiting` (count), `entries` (original files) and `closing` (all affected IDs and event counts).
+  Leave stops those retries without Undo. Plex stays as it is, so a later copy can lose those songs.
+  A manual `library.playlists.export.preview` returns a `waiting_song` warning instead of waiting.
+  Show it before confirming. If the wait starts after preview, ask for a fresh preview.
+- **`unreadable`** is true when BeatNeat could not read every choice. Those copies aren't renewed. It
+  ends when the person chooses any copy again.
+- **`blocked`** says why Settings keep BeatNeat from renewing a copy: `copy_off`, `copy_elsewhere` or
+  `copy_moved`. Such a copy doesn't count for `next_at`.
+- **`open`** is a change that stopped while it was writing this copy, with its `choices` for
+  `library.playlists.arrange.resolve`.
+- **`by_app`** is true when an AI app chose the renewal. It ends when the person no longer lets AI
+  apps apply changes.
+- **Two calls at once:** the second one waits for the first.
+- **HTTP:** `GET /v1/library/playlists/copies/list`, `POST /v1/library/playlists/copies/set` and
+  `POST /v1/library/playlists/copies/renew`.
 
 ## Proposal quality checks
 
@@ -1972,8 +2025,11 @@ recovery folder), or closes it as superseded by a later committed write of the s
 ([interrupted Applies](safety-model.md#interrupted-applies)); every item names its `resolution` and the result
 counts them in `resolutions`.
 
-A finished file Apply whose approval was taken back is recorded as committed and keeps its Undo; the
-later decision stays. If something else changed the file afterwards and the Library already shows
+A finished file Apply is recorded as committed and keeps its Undo even if you took back the
+approval before the Library caught up. If the write also renamed the song, its current proposal
+follows it. A withdrawn approval leaves the proposal waiting for review. If you kept the song
+unresolved, it stays unresolved with your reason. Recovery makes no new decision and does not
+apply the proposal again. If something else changed the file afterwards and the Library already shows
 that, the entry closes as superseded and `review.undo` refuses it. A folder scan
 does the same for the songs it reads.
 

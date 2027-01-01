@@ -6,6 +6,19 @@
 `application/settings_profile.py` exports and imports portable profiles;
 `application/rule_conflicts.py` reports rules that contradict each other.
 
+The desktop and terminal read effective choices through `db/unread_settings.py`. The
+`settings.get` and `settings.update` operations include read-only `_unread_settings` when
+a saved choice could not be read. Its four lists contain setting names only. `careful` and
+`default` identify temporary choices. `partial` means only the readable parts are in use.
+`kept_lists` names lists whose earlier contents remain in a separate database row.
+The repository keeps those notices in `user-settings-unread-marks-v1` and the original
+text in rows prefixed with `user-settings-unreadable-v1:`. Neither grants permission.
+An explicit choice clears the notice even when it matches the temporary value. Other
+saves preserve unread settings. A damaged MusicBrainz mirror forces lookups off. To
+choose the public service in `settings.update`, send `musicbrainz_enabled` as true and
+`musicbrainz_mirror_url` as null or empty in the same request. The previous address is
+kept separately. A switch alone leaves MusicBrainz off and returns a warning.
+
 [Trust tags by folder](../user-guide/scanning-and-the-library.md#trust-tags-by-folder)
 uses the machine-local `trusted_tag_folders` list. The v118 profile keeps the receiving
 computer's paths. `domain/folder_trust.py` matches scanned path components without disk

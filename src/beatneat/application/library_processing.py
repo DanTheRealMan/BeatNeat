@@ -89,6 +89,7 @@ from beatneat.db.reviewer_decision_repository import (
 )
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.identification import WRITTEN_TWIN_PROVIDER, CandidateRecord
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.pipeline import FingerprintState, IdentificationState, ReviewState
 from beatneat.providers.http import tagged_cancellation
 
@@ -1610,7 +1611,7 @@ class LibraryProcessingService:
         with self._session_factory() as session:
             record = InventoryRepository(session).get_by_path(path)
         if record is None:
-            raise ValueError(f"Unknown inventory path: {path}")
+            raise ValueError(not_in_library(path))
         return record
 
     def _research_is_settled(self, record: InventoryRecord) -> bool:

@@ -9539,7 +9539,7 @@ def test_automation_selection_and_generic_dispatch_validation(tmp_path: Path) ->
             service.fingerprint([])
         with pytest.raises(ValueError, match="distinct"):
             service.fingerprint([tmp_path / "same.mp3", tmp_path / "same.mp3"])
-        with pytest.raises(ValueError, match="Unknown inventory"):
+        with pytest.raises(ValueError, match="is not in the Library"):
             service.integrity_audit([tmp_path / "missing.mp3"])
         with pytest.raises(ValueError, match="not available"):
             service.invoke("not.real", {})
@@ -9551,7 +9551,7 @@ def test_automation_selection_and_generic_dispatch_validation(tmp_path: Path) ->
             service.history(limit=0)
         with pytest.raises(ValueError, match="pagination"):
             service.list_review(limit=0)
-        with pytest.raises(ValueError, match="Unknown inventory path"):
+        with pytest.raises(ValueError, match="is not in the Library"):
             service.list_candidates(tmp_path / "missing.mp3")
         with pytest.raises(ValueError, match="Unknown Review candidate"):
             service.get_dossier("missing-candidate")

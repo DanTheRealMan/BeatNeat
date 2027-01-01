@@ -21,9 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.messages import display_date, display_number, display_time, viewing_draft
+from beatneat.ui import messages_duplicates as words
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, install_menu_painting
 from beatneat.ui.overflow_toolbar import KEEP, OverflowToolbar
+from beatneat.ui.search_clear import enable_search_clear
 
 _PATTERNS = {
     "identical_files": (msg.DUP_PATTERN_IDENTICAL_FILES, msg.DUP_PATTERN_IDENTICAL_FILES_RULE),
@@ -136,6 +138,7 @@ class DuplicatePatternsView(QFrame):
         self.search.setAccessibleName(msg.DUP_FILTER_SEARCH())
         self.search.setPlaceholderText(msg.DUP_FILTER_SEARCH())
         self.search.setMaxLength(160)
+        enable_search_clear(self.search)
         self.search.setMinimumSize(210, 24)
         self.search.textChanged.connect(self._filter_changed)
         bar.add(self.search, KEEP)
@@ -244,8 +247,15 @@ class DuplicatePatternsView(QFrame):
     def set_plex_busy(self, busy: bool) -> None:
         self.plex_refresh.setEnabled(self._plex_configured and not busy)
 
-    def set_skipped_count(self, count: int) -> None:
+    def set_skipped_count(self, count: int, *, matching: int | None = None) -> None:
         skipped = self.subset_buttons["skipped"]
+        if count and matching is not None and (self.has_filters() or self.rail.currentRow() > 0):
+            skipped.setText(
+                words.DUP_FILTER_SKIPPED_MATCHING(
+                    counts=words.DUP_FILTER_MATCHING(matching=matching, total=count)
+                )
+            )
+            return
         skipped.setText(
             msg.DUP_FILTER_SKIPPED_COUNT(count=count) if count else msg.DUP_FILTER_SKIPPED()
         )
@@ -269,9 +279,11 @@ class DuplicatePatternsView(QFrame):
             return groups - actionable if held else actionable
 
         total = sum(map(visible, counts))
+        filtered = self.has_filters() and all("matching_groups" in entry for entry in counts)
+        matched = sum(int(entry["matching_groups"]) for entry in counts) if filtered else None
         with QSignalBlocker(self.rail):
             self.rail.clear()
-            self._add(msg.DUP_FILTER_ALL(), total, "", "")
+            self._add(msg.DUP_FILTER_ALL(), total, "", "", matching=matched)
             target = 0
             for entry in counts:
                 count = visible(entry)
@@ -285,6 +297,7 @@ class DuplicatePatternsView(QFrame):
                     identity,
                     rule,
                     removable=0 if held else int(entry.get("removable_groups") or 0),
+                    matching=int(entry["matching_groups"]) if filtered else None,
                 )
                 if identity == selected:
                     target = self.rail.count() - 1
@@ -293,14 +306,29 @@ class DuplicatePatternsView(QFrame):
         self._show_rule(current)
         self._update_removal()
 
-    def _add(self, label: str, count: int, identity: str, rule: str, *, removable: int = 0) -> None:
-        item = QListWidgetItem(f"{label}   {display_number(count)}", self.rail)
+    def _add(
+        self,
+        label: str,
+        count: int,
+        identity: str,
+        rule: str,
+        *,
+        removable: int = 0,
+        matching: int | None = None,
+    ) -> None:
+        shown = (
+            display_number(count)
+            if matching is None
+            else words.DUP_FILTER_MATCHING(matching=matching, total=count)
+        )
+        item = QListWidgetItem(f"{label}   {shown}", self.rail)
         item.setData(_PATTERN_ID, identity)
         item.setData(_PATTERN_RULE, rule)
         item.setData(_PATTERN_REMOVABLE, removable)
         item.setData(_PATTERN_COUNT, count)
         item.setData(
-            Qt.ItemDataRole.AccessibleTextRole, msg.DUP_FILTER_SPOKEN(label=label, n=count)
+            Qt.ItemDataRole.AccessibleTextRole,
+            msg.DUP_FILTER_SPOKEN(label=label, n=count) if matching is None else item.text(),
         )
         item.setToolTip(rule or msg.DUP_FILTER_EVERY())
 

@@ -38,7 +38,9 @@ Durchlauf verdeckt nie die Einträge davor.
 
 - **„Stimmung“ und „BPM und Tonart“.** Mit **Rückgängig machen…** in der Zeile nehmen Sie alles zurück, was noch besteht. Die Details zeigen die Lieder in Gruppen von 50. Mit **Nächste Lieder** oder **Vorherige Lieder** blättern Sie weiter. Die separate Liste zum einzelnen Rückgängigmachen umfasst die aktuelle Gruppe von bis zu 1.000 Dateien.
 - **„Lautstärke angleichen“ und „Formatkonvertierung“.** Die Zeile hat kein **Rückgängig machen** für
-  den ganzen Durchlauf. Die Details listen jede Datei mit einem eigenen **Rückgängig machen** auf. Um
+  den ganzen Durchlauf. Die Details listen jede Datei mit einem eigenen **Rückgängig machen** auf.
+  Dateien, die gleichzeitig gestartet wurden, bleiben auch beim Blättern in der Reihenfolge,
+  in der BeatNeat sie erfasst hat. Um
   eine ganze Lautstärkeanpassung auf einmal zurückzunehmen, wählen Sie **Rückgängig machen…** auf der
   Seite des Werkzeugs, bevor Sie BeatNeat schließen.
 

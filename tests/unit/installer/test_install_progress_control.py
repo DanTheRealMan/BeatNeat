@@ -194,7 +194,7 @@ def test_mood_setup_waits_for_the_bridge_checkpoint_before_continue_or_stop(
     worker.start()
     try:
         _wait_for_pause(control)
-        assert "4 of 8 bytes" in control.snapshot().detail
+        assert "4 bytes of 8 bytes" in control.snapshot().detail
         assert not bridge_calls[0].exists()
     finally:
         if stop:

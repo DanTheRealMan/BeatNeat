@@ -78,19 +78,28 @@ class _Compound:
         self._widget = widget
         self._policy = widget.focusPolicy()
         self._proxied = False
-        if inside and widget.focusProxy() is None and not _takes_focus(widget):
+        stand_in = widget.focusProxy()
+        proxy = None
+        if inside and stand_in is None and not _takes_focus(widget):
             proxy = first_focus_widget(widget)
-            if proxy is not None:
-                widget.setFocusProxy(proxy)
-                self._proxied = True
+        # Qt hands each policy on to the widget that stands in. A search field that is left with
+        # "only with Tab" takes no click any more: a proxy of its own keeps what it had, and the
+        # one for this moment comes after the policy and goes before it.
+        self._kept = None if stand_in is None else (stand_in, stand_in.focusPolicy())
         if self._policy == Qt.FocusPolicy.NoFocus:
             widget.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        if proxy is not None:
+            widget.setFocusProxy(proxy)
+            self._proxied = True
 
     def restore(self) -> None:
         if self._proxied:
             self._widget.setFocusProxy(None)  # type: ignore[arg-type]  # None clears it
         if self._widget.focusPolicy() != self._policy:
             self._widget.setFocusPolicy(self._policy)
+        if self._kept is not None:
+            stand_in, policy = self._kept
+            stand_in.setFocusPolicy(policy)
 
 
 def focus_run(root: QWidget) -> Iterator[QWidget]:

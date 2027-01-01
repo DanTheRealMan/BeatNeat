@@ -99,10 +99,12 @@ from beatneat.ui.acoustid_link_dialog import (
 )
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
+from beatneat.ui.messages_tools_shared import PLEX_ANSWER_UNREADABLE
 from beatneat.ui.notices import show_notice
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_credentials import CredentialStatusLabel, writable_reference
 from beatneat.ui.shell_banners import BannerAction
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.update_checks import ManualCheckFailure
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
 from beatneat.ui.window_text import format_bytes, local_time_text, safe_status_error
@@ -1625,8 +1627,9 @@ class MaintenanceController(JobController):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.path.parent)))
 
             self._window.settings_controls.database_maintenance_status.setText(
-                f"Database backup verified · {result.size_bytes:,} bytes · "
-                f"SHA-256 {result.sha256[:12]}…"
+                words.BACKUP_VERIFIED_SIZE(
+                    size=storage_size(result.size_bytes), digest=result.sha256[:12]
+                )
             )
             self._window.shell.announce(
                 "Database backup verified",
@@ -1663,7 +1666,7 @@ class MaintenanceController(JobController):
             if not isinstance(status, PlexServerStatus) or not isinstance(libraries, tuple):
                 self._window.plex_sync_controller.invalidate_plex_verification(persist=True)
                 self._window.settings_controls.plex_connection_status.setText(
-                    "Connection failed closed · Plex returned an invalid discovery result"
+                    PLEX_ANSWER_UNREADABLE()
                 )
                 return
             typed_libraries = tuple(

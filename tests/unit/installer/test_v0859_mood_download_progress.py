@@ -204,9 +204,9 @@ def test_the_install_step_moves_the_bar_with_the_download(
     # (never a fixed 95 %).
     texts = [text.split("Mood models: ", 1)[1] for _percent, text in lines]
     assert [text.split(" · about", 1)[0] for text in texts] == [
-        "0 of 4,000 bytes · 0%",
-        "1,000 of 4,000 bytes · 25%",
-        "4,000 of 4,000 bytes · 100%",
+        "0 bytes of 4.00 KB · 0%",
+        "1.00 KB of 4.00 KB · 25%",
+        "4.00 KB of 4.00 KB · 100%",
     ]
     assert "s left" in texts[1]
     percents = [percent for percent, _text in lines]

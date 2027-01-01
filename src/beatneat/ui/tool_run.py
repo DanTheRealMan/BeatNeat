@@ -131,6 +131,7 @@ from beatneat.ui.job_choices import ask_cancel, cancel_question, start_choice
 from beatneat.ui.notices import show_notice
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.system_error_words import plain_words
 from beatneat.ui.table_fit import fit_table, fitter_for
 from beatneat.ui.table_widgets import (
     PersistentTableBehavior,
@@ -3422,7 +3423,7 @@ class ToolRunPage(QWidget):
     def _show_applied(self, result: ApplyOutcome) -> None:
         """What a write did, with anything that went wrong."""
 
-        text = " ".join(part for part in (result.message, *result.problems) if part)
+        text = plain_words(" ".join(part for part in (result.message, *result.problems) if part))
         if self._scoped and self._view is not None:
             self._view.applied(result, text)
             if result.result_files:
@@ -3553,6 +3554,7 @@ class ToolRunPage(QWidget):
             "action_apply": labels.TOOL_RUN_FAIL_WRITE,
         }.get("" if follows else phase, labels.TOOL_RUN_FAIL_STEP)
         detail = display.adapter_error(self.adapter, message) if phase == "audit" else message
+        detail = plain_words(detail)
         if self._scoped and self._view is not None:
             self._view.failed(phase)
         self._set_message(self._say(banner)(detail=detail[:400]), "danger")

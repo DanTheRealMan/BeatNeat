@@ -11,8 +11,6 @@ import ctypes
 import errno
 import json
 import os
-import shutil
-import sqlite3
 import stat
 import sys
 import time
@@ -29,6 +27,7 @@ from beatneat.application.data_cutover_state import sync_directory
 from beatneat.application.duplicate_recycle import is_network_path
 from beatneat.application.folder_startup import SERVER_STOP_STEPS
 from beatneat.application.upgrade_reservation import API_SERVER_KIND, MCP_SERVER_KIND
+from beatneat.application.write_space import drive_full, free_bytes
 from beatneat.db import sqlite_library
 from beatneat.db.engine import register_sqlite_validation_functions
 from beatneat.db.sqlite_uri import sqlite_file_uri
@@ -110,35 +109,18 @@ def _busy(holder: LeaseHolder | None) -> TemporaryMoveError:
     return TemporaryMoveError(_BUSY)
 
 
-def _drive_full(error: BaseException) -> bool:
-    """Follow the explicit causes from folder probes, staging and SQLite backup."""
-    cause: BaseException | None = error
-    seen: set[int] = set()
-    while cause is not None and id(cause) not in seen:
-        seen.add(id(cause))
-        if isinstance(cause, OSError) and (
-            cause.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}
-            or getattr(cause, "winerror", None) in {39, 112}
-        ):
-            return True
-        if isinstance(cause, sqlite_library.error_types()):
-            code = getattr(cause, "sqlite_errorcode", None)
-            if isinstance(code, int) and code & 0xFF == sqlite3.SQLITE_FULL:
-                return True
-            if code is None and str(cause).casefold() == "database or disk is full":
-                return True
-        cause = cause.__cause__
-    return False
+# The startup, move and restore helpers share this check.
+_drive_full = drive_full
 
 
 def _space_status(folder: Path, free: int | None = None) -> str:
-    """After a failed write the free space can differ from the earlier estimate."""
-    try:
-        if free is None:
-            free = shutil.disk_usage(folder).free
-        reading = f"{free:,} bytes available now."
-    except OSError:
-        reading = "BeatNeat couldn't check how much space is available."
+    if free is None:
+        free = free_bytes(folder)
+    reading = (
+        "BeatNeat couldn't check how much space is available."
+        if free is None
+        else f"{free:,} bytes available now."
+    )
     return f"Too little space on the drive for {folder}. {reading}"
 
 

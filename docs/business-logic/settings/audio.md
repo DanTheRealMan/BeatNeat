@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Duplicates](duplicates.md) · Next: [Plex and media servers](plex.md)
 
-Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or unsupported files. This page explains the 66 settings of **Settings > Audio and formats**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Conversion, the Sound workshop, playback loudness, song starts and ends, and damaged or unsupported files. This page explains the 67 settings of **Settings > Audio and formats**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 66 Audio and formats settings at a glance</summary>
+<summary>The 67 Audio and formats settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -33,10 +33,11 @@ Conversion, the Sound workshop, playback loudness, song starts and ends, and dam
 | `audio_trim_silence_seconds` | [Audio and formats → Song starts and ends → Shortest silence to report](#setting-audio-trim-silence-seconds) | 3 s | 1-2.9 s · 3 s (default) · 3.1-60 s | List songs with at least this much silence at an end. Range 1 to 60 seconds. | yes |
 | `audio_trim_keep_seconds` | [Audio and formats → Song starts and ends → Silence kept at a cut](#setting-audio-trim-keep-seconds) | 0.5 s | 0 s · 0.5 s (default) · 0.6-5 s | How long a trimmed song stays quiet at each end. Range 0 to 5 seconds. | yes |
 | `tool_trim_seconds` | [Audio and formats → Song starts and ends → Listening preview](#setting-tool-trim-seconds) | 10 s | `5` · `10` · `20` | Listen to ten seconds of the new start or end by default. | yes |
-| `tool_check_final_frames` | [Audio and formats → Damaged and unsupported files → Check final MP3 frames](#setting-tool-check-final-frames) | On | On · Off | Repair files starts with all four checks. | yes |
-| `tool_check_duration_header` | [Audio and formats → Damaged and unsupported files → Check MP3 duration headers](#setting-tool-check-duration-header) | On | On · Off | Repair files starts with all four checks. | yes |
-| `tool_check_flac_rebuild` | [Audio and formats → Damaged and unsupported files → Check for FLAC files to rebuild](#setting-tool-check-flac-rebuild) | On | On · Off | Repair files starts with all four checks. | yes |
-| `tool_check_mp4_container` | [Audio and formats → Damaged and unsupported files → Check MP4 containers](#setting-tool-check-mp4-container) | On | On · Off | Repair files starts with all four checks. | yes |
+| `tool_check_final_frames` | [Audio and formats → Damaged and unsupported files → Check final MP3 frames](#setting-tool-check-final-frames) | On | On · Off | Repair files starts with the four audio checks. | yes |
+| `tool_check_duration_header` | [Audio and formats → Damaged and unsupported files → Check MP3 duration headers](#setting-tool-check-duration-header) | On | On · Off | Repair files starts with the four audio checks. | yes |
+| `tool_check_flac_rebuild` | [Audio and formats → Damaged and unsupported files → Check for FLAC files to rebuild](#setting-tool-check-flac-rebuild) | On | On · Off | Repair files starts with the four audio checks. | yes |
+| `tool_check_mp4_container` | [Audio and formats → Damaged and unsupported files → Check MP4 containers](#setting-tool-check-mp4-container) | On | On · Off | Repair files starts with the four audio checks. | yes |
+| `tool_check_hidden_songs` | [Audio and formats → Damaged and unsupported files → Check for hidden songs](#setting-tool-check-hidden-songs) | Off | On · Off | Repair files looks for hidden songs only when you choose it. | yes |
 | `flac_compression_level` | [Audio and formats → Formats and conversion → Advanced → FLAC compression level](#setting-flac-compression-level) | 8 | 0 (minimum) · 1-7 · 8 (maximum, default) | 0 (fastest) to 8 (smallest); every level is lossless. | yes |
 | `conversion_workers` | [Audio and formats → Formats and conversion → Advanced → Conversion workers](#setting-conversion-workers) | 8 | 1 · 2 to 32 | Maximum simultaneous conversion stages on this computer. | machine-local |
 | `conversion_location` | [Audio and formats → Formats and conversion → Advanced → Default conversion location](#setting-conversion-location) | Beside the original | `beside` · `mirror_tree` · `replace` · `export_only` | Where a new conversion starts. The tool can change it before preview. | yes |
@@ -652,7 +653,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 - **On**: Start with this box checked. You can clear it for one run.
 - **Off**: Start with this box clear. You can select it for one run.
 
-**Default.** All four checks start on so a normal check can find different problems together.
+**Default.** The four audio checks start on. Hidden songs starts off.
 
 **Example.** A song that stops abruptly may have an unfinished last frame, so review the possible loss before deciding.
 
@@ -677,7 +678,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 - **On**: Start with this box checked. You can clear it for one run.
 - **Off**: Start with this box clear. You can select it for one run.
 
-**Default.** All four checks start on so a normal check can find different problems together.
+**Default.** The four audio checks start on. Hidden songs starts off.
 
 **Example.** If a player shows a short running time for a full song, look at the duration header first.
 
@@ -702,7 +703,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 - **On**: Start with this box checked. You can clear it for one run.
 - **Off**: Start with this box clear. You can select it for one run.
 
-**Default.** All four checks start on so a normal check can find different problems together.
+**Default.** The four audio checks start on. Hidden songs starts off.
 
 **Example.** When a player rejects an album, review which songs can be rebuilt and which have to be skipped.
 
@@ -727,7 +728,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 - **On**: Start with this box checked. You can clear it for one run.
 - **Off**: Start with this box clear. You can select it for one run.
 
-**Default.** All four checks start on so a normal check can find different problems together.
+**Default.** The four audio checks start on. Hidden songs starts off.
 
 **Example.** If a player cannot open a recording, check its container before considering a different format.
 
@@ -738,6 +739,31 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 **What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
 
 *Settings → Audio and formats → Damaged and unsupported files → Check MP4 containers · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-tool-check-hidden-songs"></a>
+<details>
+<summary><b>Check for hidden songs</b> · <code>tool_check_hidden_songs</code> · default: Off</summary>
+
+**What it decides.** Check songs for the Windows Hidden mark.
+
+**Choices and their effect**
+
+- **On**: Start with this box checked. You can clear it for one run.
+- **Off**: Start with this box clear. You can select it for one run.
+
+**Default.** Off until you choose it. Each song waits for your choice.
+
+**Example.** When an album is in BeatNeat but a player or File Explorer leaves some of its songs out, this check shows which ones are marked.
+
+**Works with other settings.** Only Windows uses this mark, so the check finds nothing on other systems.
+
+**When to change it.** Change this if you often make the same choice when opening the tool. For example, try a different choice for one preview. The next time you open the tool, your saved choice still applies.
+
+**What never changes.** A starting choice never gives permission to change files or update a server. Check the preview before you decide.
+
+*Settings → Audio and formats → Damaged and unsupported files → Check for hidden songs · exported and imported with settings profiles.*
 
 </details>
 

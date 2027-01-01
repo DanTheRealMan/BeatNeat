@@ -182,7 +182,10 @@ def register_sql_function(dbapi_connection: Any) -> None:
 
 def _register_on_connect(dbapi_connection: Any, _connection_record: object) -> None:
     # Python's sqlite3 (module ``sqlite3``) or the bundled pysqlite3 (``pysqlite3.dbapi2``).
-    if type(dbapi_connection).__module__.split(".")[0] in {"sqlite3", "pysqlite3"}:
+    if any(
+        base.__module__.split(".")[0] in {"sqlite3", "pysqlite3"}
+        for base in type(dbapi_connection).__mro__
+    ):
         register_sql_function(dbapi_connection)
 
 

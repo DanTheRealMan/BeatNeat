@@ -70,7 +70,7 @@ def run(args: list[str], *, batch_size: int = BATCH_SIZE) -> int:
                 f"--junitxml={xml}",
                 f"--basetemp={base / 'lane'}",
             ]
-            if os.environ.get("CI_DUAL_QT") == "true" and "scripts.ci_shard_plugin" in common:
+            if "scripts.ci_shard_plugin" in common:
                 command.append(f"--ci-qt-partition={partition}")
             code = subprocess.call(command, env={**os.environ, "COVERAGE_FILE": str(cov)})
             # Collection failures (exit 2) can leave a useful report, even without coverage.

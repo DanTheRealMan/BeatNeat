@@ -153,7 +153,7 @@ def test_speech_setup_reports_bytes_and_stop_cleans_only_its_attempt(
     step = SpeechModel("Fetch the speech model (small)", {"version_id": "v1", "model": "small"})
     result = Transaction(ctx, "install", [step], journal_dir=ctx.layout.journal_dir).run()
 
-    assert len(observed) == 1 and "4,096 of 8,192 bytes (50%)" in observed[0]
+    assert len(observed) == 1 and "4.10 KB of 8.19 KB (50%)" in observed[0]
     assert "About 12 s remaining" in observed[0]
     assert not list(cache.glob(".mp3c-speech-*"))
     assert unchanged.read_bytes() == b"belongs to an existing use of the Hub"

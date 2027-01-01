@@ -25,9 +25,11 @@ from tests.unit.automation.test_v0761_duplicate_copies import (  # noqa: F401
 from tests.unit.automation.test_v0766_duplicate_whole_albums import _album, _track
 
 from beatneat.application.batch_planning import RefusalMemory
+from beatneat.automation.batched_operations import _refusal_status
 from beatneat.automation.duplicate_copy_operations import DuplicateCopyOperations
 from beatneat.automation.service import AutomationService
 from beatneat.db.repositories import normalize_path
+from beatneat.domain.not_in_library import not_in_library
 
 
 def _rush(music: Path) -> tuple[list[Path], list[Path]]:
@@ -271,6 +273,11 @@ def test_a_batch_that_changed_since_the_preview_is_skipped_and_the_others_run(
     assert statuses == {12: "completed", 2: "batch_changed"}
     assert result["status"] == "partial" and result["files_removed"] == 6
     assert loose[0].is_file() and loose[1].is_file()
+
+
+def test_the_words_for_a_song_outside_the_library_mean_a_changed_batch() -> None:
+    assert _refusal_status(ValueError(not_in_library("C:/Music/A.mp3"))) == "batch_changed"
+    assert _refusal_status(ValueError("The recovery folder is full.")) == "batch_refused"
 
 
 def test_a_refused_group_is_a_standing_refusal_next_time(

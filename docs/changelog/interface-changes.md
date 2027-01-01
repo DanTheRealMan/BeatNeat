@@ -14,6 +14,36 @@ share the operations, so one table serves all three.
 The tables come from the generated [operation reference](../automation.md#operation-reference), with
 `scripts/interface_changes.py`.
 
+## 0.9.12
+
+No operation, argument or field is gone.
+
+- **A playlist can go to JRiver:** `library.playlists.export.*` takes the `program` `jriver`. Such a
+  copy has a `copy_name` and no `path`.
+- **Copies in other programs can follow their playlist:** `library.playlists.copies.*` lists them,
+  chooses which BeatNeat renews every night, and renews them now.
+- **Hidden songs:** `audio.repair_files.*` takes the repair `hidden_songs`. It is never part of the
+  default repairs: name it in `repairs`. Its Undo is `audio.lossless_repairs.undo`.
+- **A song that holds up such a copy for more than 7 days** gives its playlist a row in the
+  `recoveries` of `plex.playlists.carry.list`, with `waiting`, the number of songs.
+
+| Operation | New arguments | New fields and values |
+|---|---|---|
+| `audio.repair_files.preview` |  | `changed_on`, `hidden_songs` |
+| `library.convert_formats.preview` |  | `chapter_picture_bytes`, `chapters_note`, `unsupported` |
+| `library.duplicates.audit` |  | `groups`, `matching_groups`, `matching_skipped`, `removable_groups` |
+| `library.playlists.arrange.changes` |  | `copy_program`, `jriver` |
+| `library.playlists.copies.list` (new operation) |  | `at`, `blocked`, `by_app`, `change_id`, `choices`, `code`, `copies`, `copy_id`, `current`, `device`, `end`, `every_night`, `failed`, `folder`, `help`, `jriver`, `kept`, `kodi`, `last`, `last_run`, `left`, `left_out`, `message`, `name`, `navidrome`, `next_at`, `open`, `path`, `playlist`, `playlist_name`, `program`, `reason`, `renewed`, `schedule`, `songs`, `start`, `status`, `unreadable`, `written`, `written_at` |
+| `library.playlists.copies.renew` (new operation) | `copies` | `code`, `copy_id`, `counts`, `current`, `every_night`, `failed`, `kept`, `left`, `renewed`, `song_overdue`, `stopped`, `total`, `waiting_song` |
+| `library.playlists.copies.set` (new operation) | `copy_id` (needed), `every_night` (needed) |  |
+| `library.playlists.export.execute` |  | `copy_name` |
+| `library.playlists.export.preview` |  | `copy_name`, `jriver`, `waiting_song` |
+| `library.playlists.export.targets` |  | `jriver` |
+| `library.sound.execute` |  | `notes` |
+| `plex.playlists.carry.preview` |  | `closing`, `entries`, `waiting` |
+| `plex.playlists.recipes.preview` |  | `half_double_tempo_matches` |
+| `settings.get` |  | `default`, `kept_lists`, `partial` |
+
 ## 0.9.11
 
 No operation, argument or field is gone. Two things can stop a call that worked before.

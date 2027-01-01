@@ -74,6 +74,7 @@ from beatneat.domain.identification import (
     ResearchSummaryKind,
     carries_exact_values,
 )
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.release_identity import canonical_uuid
 from beatneat.domain.review_dates import (
     manual_review_date,
@@ -366,7 +367,7 @@ class IdentificationService:
         with self._session_factory() as session:
             inventory = InventoryRepository(session).get_by_path(path)
             if inventory is None:
-                raise ValueError(f"Unknown inventory path: {path}")
+                raise ValueError(not_in_library(path))
             if inventory.fingerprint is None or inventory.fingerprint_duration_seconds is None:
                 raise ValueError("Identification requires a current fingerprint.")
             work = IdentificationWorkRepository(session)

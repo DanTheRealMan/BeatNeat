@@ -7,7 +7,7 @@ import os
 import re
 import stat
 from collections.abc import Sequence
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -2130,15 +2130,16 @@ def _retire_recovered_destination(
     path: Path, expected: SourceIdentity, *, operation_id: str
 ) -> None:
     """Retire the exact published audio after restoring a companion Apply on POSIX."""
-    descriptor = _open_stable_source_handle(path)
-    try:
+    with ExitStack() as opened:
+        descriptor = _open_stable_source_handle(path)
+        opened.callback(os.close, descriptor)
         approved_stat = os.fstat(descriptor)
         current = _path_identity_from_open_handle(path, descriptor, PathIdentity)
         if (current.size_bytes, current.sha256_hex) != (expected.size_bytes, expected.sha256_hex):
             raise MetadataMutationError("Recovery refused a changed Apply destination.")
-        _remove_verified_source(path, current, approved_stat, operation_id=operation_id)
-    finally:
-        os.close(descriptor)
+        _remove_verified_source(
+            path, current, approved_stat, operation_id=operation_id, release=opened.close
+        )
 
 
 def _remove_verified_stage(staged: Path, expected: SourceIdentity) -> bool:

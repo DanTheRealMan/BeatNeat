@@ -112,20 +112,87 @@ def test_a_finished_write_reaches_the_library_after_its_approval_changed(
     assert store.list_incomplete() == ()
 
 
-def test_the_later_decision_stays(tmp_path: Path) -> None:
-    setup, receipt, _original = _write(tmp_path, moved=False)
-    _decide(setup.session_factory, setup.source, setup.candidate_id, "takes it back")
-    with setup.session_factory() as session:
-        before = InventoryRepository(session).get_by_path(setup.source)
-    FileProjectionService(session_factory=setup.session_factory).project(receipt.operation_id)
-    with setup.session_factory() as session:
-        after = InventoryRepository(session).get_by_path(setup.source)
-    assert before is not None and after is not None
-    assert after.title == "Projected title"
-    assert (after.review_state, after.candidate_count) == (
-        before.review_state,
-        before.candidate_count,
-    )
+@pytest.mark.parametrize("person", ["takes it back", "rejects"])
+@pytest.mark.parametrize("moved", [False, True])
+def test_the_later_decision_stays(tmp_path: Path, moved: bool, person: str) -> None:
+    setup, receipt, _original = _write(tmp_path, moved=moved)
+    factory = setup.session_factory
+    _decide(factory, setup.source, setup.candidate_id, person)
+
+    def facts(path: Path) -> tuple[object, ...]:
+        with factory() as session:
+            row = InventoryRepository(session).get_by_path(path)
+            review = IdentificationReviewRepository(session)
+            candidates = review.list_current_candidates(path, limit=10)
+            assert row is not None
+            dossier = review.get_dossier(setup.candidate_id)
+            assert dossier is not None and dossier.candidate.inventory_record_id == row.id
+            assert dossier.candidate.status == ("rejected" if person == "rejects" else "proposed")
+            assert review.get_approved_decision(path, setup.candidate_id) is None
+            return (
+                row.id,
+                row.review_state,
+                row.candidate_count,
+                row.unresolved_reason,
+                [(item.id, item.status) for item in candidates],
+                review.count_decision_history(),
+            )
+
+    before = facts(setup.source)
+    _scan(factory, tmp_path / "library")
+    assert _shown(factory, receipt.target_path) == "Projected title"
+    assert facts(receipt.target_path) == before
+    undo = setup.executor.undo(receipt)
+    FileProjectionService(session_factory=factory).project(undo.operation_id)
+    assert facts(setup.source) == before
+
+
+@pytest.mark.parametrize("newer", ["the same", "own values", "another proposal"])
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_newer_approval_is_neither_used_up_nor_lost(
+    tmp_path: Path, moved: bool, newer: str
+) -> None:
+    """The person withdrew the approval and approved again before the Library caught up. The song
+    holds what the first approval said. A second one with other values has to be asked again."""
+    setup, receipt, _original = _write(tmp_path, moved=moved)
+    factory = setup.session_factory
+    _decide(factory, setup.source, setup.candidate_id, "takes it back")
+    with factory.begin() as session:
+        review = IdentificationReviewRepository(session)
+        chosen = setup.candidate_id
+        values = {}
+        if newer == "another proposal":
+            other = replace(_candidate(), title="Another title", provider_recording_id="another")
+            [record] = review.replace_candidates(setup.source, (other,))
+            chosen = record.id
+        if newer == "own values":
+            values[chosen] = ReviewDecisionValues(
+                "My own title", "Projected artist", None, None, None, None, None, None
+            )
+        target = ReviewDecisionTarget(setup.source, chosen)
+        review.approve_candidates((target,), values_by_candidate=values)
+
+    def shown(path: Path) -> tuple[object, ...]:
+        with factory() as session:
+            row = InventoryRepository(session).get_by_path(path)
+            review = IdentificationReviewRepository(session)
+            dossier = review.get_dossier(chosen)
+            assert row is not None and dossier is not None
+            assert dossier.candidate.inventory_record_id == row.id
+            assert review.get_approved_decision(path, chosen) is None
+            notice = review_notice(row.unresolved_reason)
+            return row.review_state, row.candidate_count, notice, dossier.candidate.status
+
+    _scan(factory, tmp_path / "library")
+    assert _shown(factory, receipt.target_path) == "Projected title"
+    if newer == "the same":
+        assert shown(receipt.target_path) == ("not_ready", 0, None, "applied")
+        return
+    assert shown(receipt.target_path) == ("required", 1, NOW_CHANGED, "proposed")
+    if moved:  # Undo in place gives the approval of these exact bytes back. A rename asks again.
+        undo = setup.executor.undo(receipt)
+        FileProjectionService(session_factory=factory).project(undo.operation_id)
+        assert shown(setup.source) == ("required", 1, NOW_CHANGED, "proposed")
 
 
 @pytest.mark.parametrize("newer", ["the same", "own values", "another proposal"])

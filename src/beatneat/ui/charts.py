@@ -98,6 +98,7 @@ from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.analytics_labels import display_result, heading, metric_title, note
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import theme_tokens
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.table_widgets import (
     PersistentTableBehavior,
@@ -164,18 +165,7 @@ _COUNTS = {
 def format_bytes(value: float) -> str:
     """``1.21 TB``, ``412 MB``, ``980 KB``, ``512 bytes`` (decimal units, three figures)."""
 
-    amount = float(value)
-    if abs(amount) < 1000:
-        return (
-            f"{display_number(amount, decimals=0)} B" if viewing_draft() else f"{amount:,.0f} bytes"
-        )
-    for unit in ("KB", "MB", "GB", "TB", "PB"):
-        amount /= 1000
-        if abs(amount) < 1000 or unit == "PB":
-            digits = 2 if abs(amount) < 10 else 1 if abs(amount) < 100 else 0
-            label = words.SOUND_MB() if unit == "MB" else unit
-            return f"{display_number(amount, decimals=digits)} {label}"
-    raise AssertionError("unreachable")
+    return storage_size(value)
 
 
 def format_duration(value: float) -> str:

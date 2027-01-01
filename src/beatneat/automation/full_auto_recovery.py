@@ -19,6 +19,7 @@ from beatneat.application.recovery_capacity import (
 )
 from beatneat.ui import messages_full_auto as words
 from beatneat.ui import messages_review as review
+from beatneat.ui.storage_sizes import storage_size
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -42,8 +43,8 @@ def unwritten(row: Mapping[str, Any]) -> bool:
 def pause_text(details: Mapping[str, Any]) -> str:
     return words.SPACE_PAUSE(
         count=f"{details['planned_file_count']:,}",
-        needed=f"{details['planned_bytes']:,}",
-        free=f"{details['disk_free_bytes']:,}",
+        needed=storage_size(details["planned_bytes"]),
+        free=storage_size(details["disk_free_bytes"]),
     )
 
 

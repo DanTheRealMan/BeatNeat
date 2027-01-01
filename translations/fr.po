@@ -2426,6 +2426,30 @@ msgctxt "activity.help.undo_scope"
 msgid "Open a row to see whether you can undo one song, one album or the batch."
 msgstr "Ouvrez une ligne pour voir si vous pouvez annuler les changements pour un morceau, un album ou tout le lot."
 
+#. Activity, Windows Hidden mark.
+#: src/beatneat/ui/messages_activity.py:HIDDEN_DONE
+msgctxt "activity.hidden_done"
+msgid "Removed the Hidden mark"
+msgstr "Attribut Masqué retiré"
+
+#. Activity, Windows Hidden mark.
+#: src/beatneat/ui/messages_activity.py:HIDDEN_STOPPED
+msgctxt "activity.hidden_stopped"
+msgid "Hidden song repair stopped"
+msgstr "Réparation du morceau masqué interrompue"
+
+#. Activity, Windows Hidden mark.
+#: src/beatneat/ui/messages_activity.py:HIDDEN_UNDO
+msgctxt "activity.hidden_undo"
+msgid "Put the Hidden mark back on the same song. The file stays in place."
+msgstr "Rétablir l’attribut Masqué sur le même morceau. Le fichier reste en place."
+
+#. Activity, Windows Hidden mark.
+#: src/beatneat/ui/messages_activity.py:HIDDEN_UNDONE
+msgctxt "activity.hidden_undone"
+msgid "Put the Hidden mark back"
+msgstr "Attribut Masqué rétabli"
+
 #. Journal Undo controls. A separate confirmation follows for each eligible action.
 #: src/beatneat/ui/review_messages.py:ACTIVITY_HISTORY_ART
 msgctxt "activity.history.art"
@@ -3776,6 +3800,12 @@ msgctxt "activity.pictures.verify"
 msgid "Verify a recovery copy before removing each matching picture."
 msgstr "Vérifier une copie de récupération avant de retirer chaque image correspondante."
 
+#. Activity, why a playlist file cannot be restored.
+#: src/beatneat/ui/messages_tools_plex.py:ACTIVITY_PLAYLIST_COPY_UNAVAILABLE
+msgctxt "activity.playlist_copy_unavailable"
+msgid "Can't undo. The recovery copy is missing, unreadable or the wrong size"
+msgstr "Annulation impossible. La copie de récupération est absente, illisible ou de taille incorrecte"
+
 #. Activity, a change that left a playlist as another program had saved it. The names of the playlists.
 #: src/beatneat/ui/messages_tools_plex.py:ACTIVITY_PLAYLIST_LEFT
 msgctxt "activity.playlist_left"
@@ -3793,6 +3823,12 @@ msgstr "Ancienne version : {path}"
 msgctxt "activity.plays_to"
 msgid "Plex plays went to {path}"
 msgstr "Les lectures Plex ont été transférées vers {path}"
+
+#. Activity, a row for what BeatNeat changed outside your music files.
+#: src/beatneat/ui/messages_tools_shared.py:ACTIVITY_COPY_FAILED
+msgctxt "activity.program.copy_failed"
+msgid "JRiver did not keep every song"
+msgstr "JRiver n’a pas gardé tous les morceaux"
 
 #. Activity, a row for what BeatNeat changed outside your music files. The tool is Give back lost approvals.
 #: src/beatneat/ui/messages_tools_shared.py:ACTIVITY_GAVE_BACK
@@ -3823,6 +3859,12 @@ msgstr "Une nouvelle vérification l’a remplacé"
 msgctxt "activity.program.kodi_uncertain"
 msgid "Kodi may have received the Clean request. Continue checks the result."
 msgstr "Kodi a peut-être reçu la demande de nettoyage. Continuer permet de vérifier le résultat."
+
+#. Activity, a row for what BeatNeat changed outside your music files. Between JRiver and the playlist's name.
+#: src/beatneat/ui/messages_tools_shared.py:ACTIVITY_PLAYLIST_COPY
+msgctxt "activity.program.playlist_copy"
+msgid "Playlist copy"
+msgstr "Copie d’une liste"
 
 #. Interrupted Review action in Activity. Keep the original journal reason below the title.
 #: src/beatneat/ui/review_messages.py:RECOVERY_ROW_APPROVE
@@ -7564,6 +7606,12 @@ msgstr "Pourcentage"
 msgctxt "analytics.label.playing_time"
 msgid "Playing time"
 msgstr "Durée d’écoute"
+
+#. Analytics, chart of the answers kept on this PC. What BeatNeat found for the copies of playlists in other programs.
+#: src/beatneat/ui/review_messages.py:ANALYTICS_LABEL_PLAYLIST_COPIES
+msgctxt "analytics.label.playlist_copies"
+msgid "Playlist copies"
+msgstr "Copies de listes de lecture"
 
 #. Analytics. Read a chart, select marks or show their tracks. Leave user data intact.
 #: src/beatneat/ui/review_messages.py:ANALYTICS_LABEL_POSTER
@@ -14006,6 +14054,12 @@ msgctxt "duplicates.filter.many"
 msgid "6 or more copies"
 msgstr "6 copies ou plus"
 
+#. Groups matching the search and filters out of all groups in this entry.
+#: src/beatneat/ui/messages_duplicates.py:DUP_FILTER_MATCHING
+msgctxt "duplicates.filter.matching"
+msgid "{matching} of {total}"
+msgstr "{matching} sur {total}"
+
 #. Duplicates queue. A pilot removes a limited selection after preview and confirmation.
 #: src/beatneat/ui/review_messages.py:DUP_FILTER_MORE
 msgctxt "duplicates.filter.more"
@@ -14125,6 +14179,12 @@ msgstr "Passés"
 msgctxt "duplicates.filter.skipped_count"
 msgid "Skipped ({count})"
 msgstr "Passés ({count})"
+
+#. Skipped groups matching the current filters out of all skipped groups.
+#: src/beatneat/ui/messages_duplicates.py:DUP_FILTER_SKIPPED_MATCHING
+msgctxt "duplicates.filter.skipped_matching"
+msgid "Skipped ({counts})"
+msgstr "Passés ({counts})"
 
 #. Duplicates queue. A pilot removes a limited selection after preview and confirmation.
 #: src/beatneat/ui/review_messages.py:DUP_FILTER_SPOKEN
@@ -20048,8 +20108,8 @@ msgstr "Il n’y a pas assez d’espace pour une copie dans le dossier de récup
 #. Full Auto recovery space check.
 #: src/beatneat/ui/messages_full_auto.py:SPACE_PAUSE
 msgctxt "full_auto.space_pause"
-msgid "Full Auto paused. The recovery folder needs {count} more copies ({needed} bytes). The drive has {free} bytes free. Make room, then choose Continue to check again."
-msgstr "Mode automatique en pause. Le dossier de récupération doit accueillir {count} copies de plus ({needed} octets). Le disque a {free} octets libres. Libérez de la place et choisissez Continuer pour vérifier à nouveau."
+msgid "Full Auto paused. The recovery folder needs {count} more copies ({needed}). The drive has {free} free. Make room, then choose Continue to check again."
+msgstr "Full Auto en pause. Le dossier de récupération doit accueillir {count} copies de plus ({needed}). Il reste {free} sur le disque. Libérez de la place et choisissez Continuer pour vérifier à nouveau."
 
 #. Incomplete album moves.
 #: src/beatneat/ui/messages_full_auto.py:SPLIT
@@ -39638,8 +39698,8 @@ msgstr "Accueil"
 #. Home rail tooltip.
 #: src/beatneat/ui/review_messages.py:NAV_HOME_TIP
 msgctxt "nav.home_tip"
-msgid "See where your library stands, the next step and recent changes."
-msgstr "Consultez l’état de votre bibliothèque, la prochaine étape et les changements récents."
+msgid "See how your library is doing and what changed recently."
+msgstr "Voyez où en est votre bibliothèque et ce qui a changé récemment."
 
 #. Shortcut hint for all visible workspaces. Keep the Ctrl key.
 #: src/beatneat/ui/review_messages.py:NAV_KEYS
@@ -41384,6 +41444,54 @@ msgctxt "recover.none"
 msgid "No removal of duplicates can be undone now."
 msgstr "Aucun retrait de doublons ne peut être annulé pour le moment."
 
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_ACCESS
+msgctxt "recovery.hidden.access"
+msgid "BeatNeat couldn't access this place. It will try again."
+msgstr "BeatNeat n’a pas pu accéder à cet emplacement. Il réessaiera."
+
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_ASIDE
+msgctxt "recovery.hidden.aside"
+msgid "Unfinished files set aside"
+msgstr "Fichiers inachevés mis de côté"
+
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_FOLDERS
+msgctxt "recovery.hidden.check"
+msgid "Hidden folders to check"
+msgstr "Dossiers cachés à vérifier"
+
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_COMPARE
+msgctxt "recovery.hidden.compare"
+msgid "Compare the files with your songs before moving or deleting anything."
+msgstr "Comparez les fichiers à vos morceaux avant tout déplacement ou suppression."
+
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_DESTINATION
+msgctxt "recovery.hidden.destination"
+msgid "Files in the recovery folder"
+msgstr "Fichiers dans le dossier de récupération"
+
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_ORIGINAL
+msgctxt "recovery.hidden.original"
+msgid "Songs in their original places"
+msgstr "Morceaux à leur emplacement d’origine"
+
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_BACK
+msgctxt "recovery.hidden.returned"
+msgid "Songs back in place after a stopped change"
+msgstr "Morceaux remis en place après une modification interrompue"
+
+#. Activity. Recovery after a stopped change.
+#: src/beatneat/ui/messages_pages.py:RECOVERY_SPACE
+msgctxt "recovery.hidden.space"
+msgid "Check the recovery folder and its free space. BeatNeat will try again."
+msgstr "Vérifiez le dossier de récupération et son espace libre. BeatNeat réessaiera."
+
 #. Accuracy. A preview compares models. Only a confirmed Apply or Undo changes the model.
 #: src/beatneat/ui/review_messages.py:REFIT_AFTER
 msgctxt "refit.after"
@@ -42455,6 +42563,39 @@ msgctxt "removal.waits"
 msgid "Restore waits for the running job to finish"
 msgstr "La restauration attend la fin de la tâche en cours"
 
+#. Title and status line when a Rename or its Undo stopped. The reason follows.
+#: src/beatneat/ui/messages_tools_shared.py:RENAME_STOPPED
+msgctxt "rename.stopped"
+msgid "Rename did not finish"
+msgstr "Le changement de noms ne s’est pas terminé"
+
+#. Undo of a Rename of several albums. The reasons follow, one line for each album.
+#: src/beatneat/ui/messages_tools_shared.py:RENAME_UNDO_ALBUMS_LEFT
+msgctxt "rename.undo_albums_left"
+msgid "{n} album keeps its new names:"
+msgid_plural "{n} albums keep their new names:"
+msgstr[0] "{n} album garde ses nouveaux noms :"
+msgstr[1] "{n} albums gardent leurs nouveaux noms :"
+msgstr[2] "{n} albums gardent leurs nouveaux noms :"
+
+#. The Undo of a Rename, after the sentence about the first file. Shown as a message.
+#: src/beatneat/ui/messages_tools_shared.py:RENAME_UNDO_ALSO
+msgctxt "rename.undo_also"
+msgid "Undo would also stop at {n} more file: {files}."
+msgid_plural "Undo would also stop at {n} more files: {files}."
+msgstr[0] "L’annulation buterait aussi sur {n} autre fichier : {files}."
+msgstr[1] "L’annulation buterait aussi sur {n} autres fichiers : {files}."
+msgstr[2] "L’annulation buterait aussi sur {n} autres fichiers : {files}."
+
+#. Undo of a Rename of several albums, when some of the albums could not go back.
+#: src/beatneat/ui/messages_tools_shared.py:RENAME_UNDO_BACK
+msgctxt "rename.undo_back"
+msgid "{n} song has its earlier name back."
+msgid_plural "{n} songs have their earlier names back."
+msgstr[0] "{n} chanson a retrouvé son ancien nom."
+msgstr[1] "{n} chansons ont retrouvé leur ancien nom."
+msgstr[2] "{n} chansons ont retrouvé leur ancien nom."
+
 #. Rename, the original copy cannot be verified.
 #: src/beatneat/ui/messages_tools_shared.py:RENAME_UNDO_BACKUP
 msgctxt "rename.undo_backup"
@@ -42472,6 +42613,24 @@ msgstr "Annulation impossible. Le fichier renommé « {file} » a été modifié
 msgctxt "rename.undo_occupied"
 msgid "Undo refused. The original name is in use for \"{file}\"."
 msgstr "Annulation impossible. Le nom d’origine de « {file} » est déjà pris."
+
+#. The Undo of a Rename failed at this file, and every file kept its new name. A reason follows.
+#: src/beatneat/ui/messages_tools_shared.py:RENAME_UNDO_STOPPED
+msgctxt "rename.undo_stopped"
+msgid "Nothing was undone. \"{file}\" could not get its earlier name back."
+msgstr "Rien n’a été annulé. « {file} » n’a pas pu reprendre son ancien nom."
+
+#. The Undo of a Rename.
+#: src/beatneat/ui/messages_tools_shared.py:RENAME_UNDO_TWICE
+msgctxt "rename.undo_twice"
+msgid "Undo refused. This Rename has already been undone."
+msgstr "Annulation impossible. Ce changement de noms a déjà été annulé."
+
+#. The Undo of a Rename. Activity is a page, Refresh a button there.
+#: src/beatneat/ui/messages_tools_shared.py:RENAME_UNDO_UNFINISHED
+msgctxt "rename.undo_unfinished"
+msgid "Undo refused. This Rename did not finish, so it has no Undo. Refresh Activity to see where its files are."
+msgstr "Annulation impossible. Ce changement de noms ne s’est pas terminé et n’a donc pas d’annulation. Actualisez l’activité pour voir où sont les fichiers."
 
 #. Review: button and menu entry that opens Activity. Another text quotes it.
 #: src/beatneat/ui/messages_tools_shared.py:ACTIVITY_AND_UNDO
@@ -45056,6 +45215,27 @@ msgctxt "settings.backup.folder"
 msgid "Cannot save the backup in {folder}. {reason} Try a writable folder such as {other}."
 msgstr "Impossible d’enregistrer la sauvegarde dans {folder}. {reason} Essayez un dossier où vous pouvez écrire, comme {other}."
 
+#. Settings. Size and number of files in the incomplete backup.
+#: src/beatneat/ui/messages_pages.py:BACKUP_INCOMPLETE_DETAIL
+msgctxt "settings.backup.incomplete_detail"
+msgid "{size} in {n} file"
+msgid_plural "{size} in {n} files"
+msgstr[0] "{size} dans {n} fichier"
+msgstr[1] "{size} dans {n} fichiers"
+msgstr[2] "{size} dans {n} fichiers"
+
+#. Settings. What happens when removing an incomplete backup.
+#: src/beatneat/ui/messages_pages.py:BACKUP_INCOMPLETE_NOTE
+msgctxt "settings.backup.incomplete_note"
+msgid "Back up first stopped before this copy was ready. Removing this folder leaves your library, music and completed backups in place."
+msgstr "La sauvegarde s’est arrêtée avant la fin. Supprimer ce dossier laisse votre bibliothèque, votre musique et les sauvegardes terminées intactes."
+
+#. Settings. Review an incomplete backup before removal.
+#: src/beatneat/ui/messages_pages.py:BACKUP_INCOMPLETE_TITLE
+msgctxt "settings.backup.incomplete_title"
+msgid "Incomplete backup"
+msgstr "Sauvegarde incomplète"
+
 #. Settings, creating a verified database backup.
 #: src/beatneat/ui/messages_pages.py:BACKUP_LOW_SPACE
 msgctxt "settings.backup.low_space"
@@ -45073,6 +45253,12 @@ msgstr "Un fichier ou un dossier est indisponible."
 msgctxt "settings.backup.space"
 msgid "There is too little free space."
 msgstr "Il manque de l’espace libre."
+
+#. Settings. The beginning of the verified backup's checksum.
+#: src/beatneat/ui/messages_pages.py:BACKUP_VERIFIED_SIZE
+msgctxt "settings.backup.verified_size"
+msgid "Database backup verified · {size} · SHA-256 {digest}…"
+msgstr "Sauvegarde de la base vérifiée · {size} · SHA-256 {digest}…"
 
 #. Settings, read-only batch comparison.
 #: src/beatneat/ui/messages_settings.py:BATCH_AT_ONCE
@@ -46695,6 +46881,12 @@ msgid "An online source can rest for up to {seconds} s after repeated failures."
 msgstr "Une source en ligne peut être suspendue jusqu’à {seconds} s après plusieurs échecs."
 
 #. Settings, read-only overview.
+#: src/beatneat/ui/messages_settings_overviews.py:COPIES_CHECK
+msgctxt "settings.overview.copies_check"
+msgid "Desktop or server · renew the playlist copies you chose between {start} and {end}"
+msgstr "Bureau ou serveur · renouveler les copies de listes choisies entre {start} et {end}"
+
+#. Settings, read-only overview.
 #: src/beatneat/ui/messages_settings_overviews.py:CUSTOM
 msgctxt "settings.overview.custom"
 msgid "OpenAI-compatible service"
@@ -47972,6 +48164,18 @@ msgctxt "settings.places.view_note"
 msgid "The details pane, recent changes and covers in the track list."
 msgstr "Le volet de détails, les changements récents et les pochettes dans la liste des titres."
 
+#. Settings. A profile exported without private information.
+#: src/beatneat/ui/messages_pages.py:PROFILE_EXPORT_SIZE
+msgctxt "settings.profile.export_size"
+msgid "Portable profile exported · {count} preferences · {size} · no credentials or machine paths"
+msgstr "Profil portable exporté · {count} préférences · {size} · sans identifiants ni chemins locaux"
+
+#. Settings. Size and licence of a program offered for download.
+#: src/beatneat/ui/messages_pages.py:PROGRAM_DOWNLOAD_SIZE
+msgctxt "settings.program.download_size"
+msgid "{size} · Licence {licence}"
+msgstr "{size} · Licence {licence}"
+
 #. Recovery limit reached before a write.
 #: src/beatneat/ui/messages_pages.py:RECOVERY_COUNT_FULL
 msgctxt "settings.recovery.file_total"
@@ -48212,6 +48416,12 @@ msgctxt "settings.tool_check_flac_rebuild"
 msgid "Check for FLAC files to rebuild"
 msgstr "Chercher les FLAC à reconstruire"
 
+#. Hidden songs, tool check hidden songs.
+#: src/beatneat/ui/messages_settings.py:TOOL_CHECK_HIDDEN_SONGS
+msgctxt "settings.tool_check_hidden_songs"
+msgid "Check for hidden songs"
+msgstr "Rechercher les morceaux masqués"
+
 #. Tools, tool check mp4 container.
 #: src/beatneat/ui/messages_settings.py:TOOL_CHECK_MP4_CONTAINER
 msgctxt "settings.tool_check_mp4_container"
@@ -48362,6 +48572,12 @@ msgctxt "settings.tool_pref_depth"
 msgid "Subfolders are included unless you choose otherwise. Follow Library uses the Library switch each time you open Folder artwork."
 msgstr "Les sous-dossiers sont inclus par défaut. Comme la bibliothèque reprend son réglage à chaque ouverture des images de dossier."
 
+#. Hidden songs, tool pref hidden songs.
+#: src/beatneat/ui/messages_settings.py:TOOL_PREF_HIDDEN_SONGS
+msgctxt "settings.tool_pref_hidden_songs"
+msgid "Repair files looks for hidden songs only when you choose it. Only Windows uses this mark, so the check finds nothing on other systems."
+msgstr "La réparation des fichiers ne recherche les morceaux masqués que si vous le choisissez. Seul Windows utilise cet attribut : la vérification ne trouve donc rien sur les autres systèmes."
+
 #. Tools, tool pref order.
 #: src/beatneat/ui/messages_settings.py:TOOL_PREF_ORDER
 msgctxt "settings.tool_pref_order"
@@ -48371,8 +48587,8 @@ msgstr "Les nouvelles listes gardent l’ordre initial. Les recettes gardent leu
 #. Tools, tool pref repair.
 #: src/beatneat/ui/messages_settings.py:TOOL_PREF_REPAIR
 msgctxt "settings.tool_pref_repair"
-msgid "Repair files starts with all four checks. A shortcut for one problem still checks only that problem."
-msgstr "Réparer les fichiers démarre avec les quatre contrôles. Un raccourci ciblé vérifie uniquement le problème choisi."
+msgid "Repair files starts with the four audio checks. A shortcut for one problem still checks only that problem."
+msgstr "La réparation des fichiers commence par les quatre vérifications audio. Un raccourci pour un problème ne vérifie que ce problème."
 
 #. Tools, tool pref sync.
 #: src/beatneat/ui/messages_settings.py:TOOL_PREF_SYNC
@@ -48428,6 +48644,12 @@ msgctxt "settings.tool_start_depth"
 msgid "Include subfolders finds pictures inside each album folder as before."
 msgstr "Inclure les sous-dossiers retrouve comme avant les images dans chaque dossier d’album."
 
+#. Hidden songs, tool start hidden songs.
+#: src/beatneat/ui/messages_settings.py:TOOL_START_HIDDEN_SONGS
+msgctxt "settings.tool_start_hidden_songs"
+msgid "Off until you choose it. Each song waits for your choice."
+msgstr "Désactivé par défaut. Vous choisissez chaque morceau."
+
 #. Tools, tool start order.
 #: src/beatneat/ui/messages_settings.py:TOOL_START_ORDER
 msgctxt "settings.tool_start_order"
@@ -48437,8 +48659,8 @@ msgstr "Dans l’ordre de la liste garde la séquence initiale sans trier ni mé
 #. Tools, tool start repair.
 #: src/beatneat/ui/messages_settings.py:TOOL_START_REPAIR
 msgctxt "settings.tool_start_repair"
-msgid "All four checks start on so a normal check can find different problems together."
-msgstr "Les quatre vérifications sont activées au départ pour repérer plusieurs problèmes à la fois."
+msgid "The four audio checks start on. Hidden songs starts off."
+msgstr "Les quatre vérifications audio sont activées au départ. Morceaux masqués est désactivé."
 
 #. Tools, tool start sync.
 #: src/beatneat/ui/messages_settings.py:TOOL_START_SYNC
@@ -48487,6 +48709,12 @@ msgstr "Cherchez les fins de morceaux MP3 incomplètes. Si le morceau s’arrêt
 msgctxt "settings.tool_use_check_flac_rebuild"
 msgid "Look for FLAC files that could be rebuilt from readable sound. When a player rejects an album, review which songs can be rebuilt and which have to be skipped."
 msgstr "Recherchez les fichiers FLAC dont le son lisible permet une reconstruction. Si un lecteur refuse un album, vérifiez les morceaux récupérables et ceux à ignorer."
+
+#. Hidden songs, tool use check hidden songs.
+#: src/beatneat/ui/messages_settings.py:TOOL_USE_CHECK_HIDDEN_SONGS
+msgctxt "settings.tool_use_check_hidden_songs"
+msgid "Check songs for the Windows Hidden mark. When an album is in BeatNeat but a player or File Explorer leaves some of its songs out, this check shows which ones are marked."
+msgstr "Recherchez les morceaux marqués comme masqués par Windows. Si un album est complet dans BeatNeat, mais qu’un lecteur ou l’Explorateur de fichiers n’affiche pas certains morceaux, cette vérification montre lesquels sont masqués."
 
 #. Tools, tool use check mp4 container.
 #: src/beatneat/ui/messages_settings.py:TOOL_USE_CHECK_MP4_CONTAINER
@@ -48901,6 +49129,42 @@ msgstr "Le dossier de récupération a changé. Recommencez pour vérifier le no
 msgctxt "settings.undo.sleeve"
 msgid "When Full Auto moves songs off a compilation, its old cover can hide the new album covers in Plex. Move unused pictures to the Recovery folder. Restore them from Folder artwork. Pictures still used by an album and pictures in intake folders stay where they are."
 msgstr "Quand le mode automatique sort des morceaux d’une compilation, son ancienne pochette peut masquer celles des nouveaux albums dans Plex. Déplacer les images inutilisées dans le dossier de récupération. Restaurez-les dans « Images des dossiers ». Les images encore utilisées par un album et celles des dossiers d’arrivée restent en place."
+
+#. Settings. Explanation below a saved choice.
+#: src/beatneat/ui/messages_pages.py:UNREAD_CAREFUL
+msgctxt "settings.unread.careful"
+msgid "BeatNeat couldn't read this setting. It uses the careful choice until you choose again."
+msgstr "BeatNeat n’a pas pu lire ce réglage. Le choix prudent s’applique jusqu’à votre prochaine sélection."
+
+#. Settings. Explanation below a saved choice.
+#: src/beatneat/ui/messages_pages.py:UNREAD_DEFAULT
+msgctxt "settings.unread.default"
+msgid "BeatNeat couldn't read this setting. It uses the default until you choose again."
+msgstr "BeatNeat n’a pas pu lire ce réglage. La valeur par défaut s’applique jusqu’à votre prochaine sélection."
+
+#. Settings. Explanation below a saved choice.
+#: src/beatneat/ui/messages_pages.py:UNREAD_LIST
+msgctxt "settings.unread.list"
+msgid "BeatNeat kept the old list separately, including entries it couldn't read. Only the list shown here is in use."
+msgstr "BeatNeat a gardé l’ancienne liste à part avec les entrées illisibles. Seule la liste affichée est utilisée."
+
+#. Settings. Answer to a request from a connected app.
+#: src/beatneat/ui/messages_pages.py:UNREAD_MIRROR
+msgctxt "settings.unread.mirror"
+msgid "MusicBrainz stayed off because BeatNeat couldn't read the mirror address. To use the public service, turn MusicBrainz on and send an empty mirror address in the same request."
+msgstr "MusicBrainz est resté désactivé car BeatNeat n’a pas pu lire l’adresse du miroir. Pour utiliser le service public, activez MusicBrainz et laissez l’adresse du miroir vide dans la même demande."
+
+#. Settings. Explanation below a saved choice.
+#: src/beatneat/ui/messages_pages.py:UNREAD_PART
+msgctxt "settings.unread.part"
+msgid "BeatNeat kept the parts it couldn't read and uses only the parts it knows."
+msgstr "BeatNeat a conservé les parties illisibles et utilise seulement celles qu’il reconnaît."
+
+#. Settings. A loaded profile or Reset would have turned MusicBrainz on.
+#: src/beatneat/ui/messages_pages.py:PROFILE_MIRROR
+msgctxt "settings.unread.profile_mirror"
+msgid "MusicBrainz stays off because BeatNeat couldn't read the mirror address. Turn it on to use the public service."
+msgstr "MusicBrainz reste désactivé car BeatNeat n’a pas pu lire l’adresse du miroir. Activez-le pour utiliser le service public."
 
 #. Settings, limits and previews.
 #: src/beatneat/ui/messages_pages.py:WORKLOAD_AUTO
@@ -49841,8 +50105,8 @@ msgstr "Ce plan utilise uniquement le dossier habituel. Libérez de la place et 
 #. Settings, Recovery space.
 #: src/beatneat/ui/messages_write_safety.py:ROOM_NEEDED
 msgctxt "settings.writes.room_needed"
-msgid "Recovery needs {count} copies ({needed} bytes). The drive has {free} bytes available."
-msgstr "La récupération nécessite {count} copies ({needed} octets). Le disque a {free} octets disponibles."
+msgid "Recovery needs {count} copies ({needed}). The drive has {free} available."
+msgstr "La récupération nécessite {count} copies ({needed}). Il reste {free} sur le disque."
 
 #. Settings, Recovery space.
 #: src/beatneat/ui/messages_write_safety.py:ROOM_NOTICE
@@ -51815,17 +52079,56 @@ msgctxt "standing.written"
 msgid "Written: the file carries it"
 msgstr "Écrite dans le fichier"
 
+#. Startup. Check the places listed in Activity.
+#: src/beatneat/ui/messages_pages.py:FOLDERS_ACTIVITY
+msgctxt "startup.folders_activity"
+msgid "Open Activity"
+msgstr "Ouvrir Activité"
+
+#. Startup. Check the places listed in Activity.
+#: src/beatneat/ui/messages_pages.py:FOLDERS_MORE
+msgctxt "startup.folders_more"
+msgid "{n} more in Activity"
+msgstr "{n} de plus dans Activité"
+
+#. Startup notice title. An earlier run stopped in the middle of a change to files.
+#: src/beatneat/ui/messages_pages.py:HIDDEN_FOLDERS
+msgctxt "startup.hidden_folders"
+msgid "Files in a hidden folder"
+msgstr "Fichiers dans un dossier masqué"
+
+#. Startup. The places of the folders, with commas. Activity lists them too.
+#: src/beatneat/ui/messages_pages.py:HIDDEN_FOLDERS_LEFT
+msgctxt "startup.hidden_folders_left"
+msgid "BeatNeat stopped in the middle of a change and left {n} hidden folder. Activity lists the places to check. Compare the files with your songs before moving or deleting anything. {places}"
+msgid_plural "BeatNeat stopped in the middle of a change and left {n} hidden folders. Activity lists the places to check. Compare the files with your songs before moving or deleting anything. {places}"
+msgstr[0] "BeatNeat s’est arrêté en cours de modification et a laissé {n} dossier caché. Activité indique les emplacements à vérifier. Comparez les fichiers à vos morceaux avant tout déplacement ou suppression. {places}"
+msgstr[1] "BeatNeat s’est arrêté en cours de modification et a laissé {n} dossiers cachés. Activité indique les emplacements à vérifier. Comparez les fichiers à vos morceaux avant tout déplacement ou suppression. {places}"
+msgstr[2] "BeatNeat s’est arrêté en cours de modification et a laissé {n} dossiers cachés. Activité indique les emplacements à vérifier. Comparez les fichiers à vos morceaux avant tout déplacement ou suppression. {places}"
+
+#. Startup, saved settings with a value this version can't read. Their names, with commas.
+#: src/beatneat/ui/messages_pages.py:REPLACED_CHOICES
+msgctxt "startup.replaced_choices"
+msgid "BeatNeat can't read what is saved for: {names}. For now it uses the default or a more careful choice. What is saved stays until you choose another value in Settings."
+msgstr "BeatNeat ne peut pas lire ce qui est enregistré pour : {names}. Pour l’instant, il utilise la valeur par défaut ou un choix plus prudent. Ce qui est enregistré reste jusqu’à ce que vous choisissiez une autre valeur dans les Paramètres."
+
 #. Startup notice title.
 #: src/beatneat/ui/messages_pages.py:SAVED_CHOICES
 msgctxt "startup.saved_choices"
 msgid "Saved preferences"
 msgstr "Préférences enregistrées"
 
-#. Startup, unknown saved preferences.
+#. Startup, saved settings a newer version wrote. The names of the settings, with commas.
 #: src/beatneat/ui/messages_pages.py:UNKNOWN_CHOICES
 msgctxt "startup.unknown_choices"
-msgid "This version skipped preferences it doesn't recognize. They're still saved for a version that can use them."
-msgstr "Cette version a ignoré les préférences qu’elle ne reconnaît pas. Elles restent enregistrées pour une version qui pourra les utiliser."
+msgid "This version doesn't know everything that is saved for: {names}. It leaves out what it doesn't know. What is saved stays for a version that knows it."
+msgstr "Cette version ne connaît pas tout ce qui est enregistré pour : {names}. Elle laisse de côté ce qu’elle ne connaît pas. Ce qui est enregistré reste pour une version qui le connaît."
+
+#. Startup, the whole saved settings text is damaged.
+#: src/beatneat/ui/messages_pages.py:UNREADABLE_SETTINGS
+msgctxt "startup.unreadable_settings"
+msgid "BeatNeat can't read your saved settings. For now it uses the defaults, and the most careful choices for writing, backups and online services. Check them in Settings. The old text stays in your library's database."
+msgstr "BeatNeat ne peut pas lire vos paramètres enregistrés. Pour l’instant, il utilise les valeurs par défaut, et les choix les plus prudents pour l’écriture, les sauvegardes et les services en ligne. Vérifiez-les dans les Paramètres. L’ancien texte reste dans la base de données de votre bibliothèque."
 
 #. Startup, database update failed. Keep the backup path.
 #: src/beatneat/ui/messages_pages.py:UPGRADE_COPY
@@ -52135,6 +52438,72 @@ msgstr "Morceau inconnu"
 msgctxt "sync_dialog.update_stopped"
 msgid "The update stopped before it finished. Plex may have received a part of it. Compare again to see what is left."
 msgstr "La mise à jour s’est arrêtée avant la fin. Plex en a peut-être reçu une partie. Relancez la comparaison pour voir ce qu’il reste."
+
+#. What the system said about a file, and what to do. Follows another sentence.
+#: src/beatneat/ui/messages_tools_shared.py:SYSTEM_AWAY
+msgctxt "system.away"
+msgid "The drive or the network did not answer. Check the connection, then try again."
+msgstr "Le disque ou le réseau n’a pas répondu. Vérifiez la connexion, puis réessayez."
+
+#. An Undo that finds nothing. Activity is a page. Refresh and Undo are buttons there.
+#: src/beatneat/ui/messages_tools_shared.py:CHANGE_NOT_RECORDED
+msgctxt "system.change_not_recorded"
+msgid "BeatNeat has no record of this change. Refresh Activity, then choose Undo there again."
+msgstr "BeatNeat n’a aucune trace de cette modification. Actualisez l’activité, puis choisissez-y de nouveau Annuler."
+
+#. After the Undo of a conversion. {file} is the full path of the converted song.
+#: src/beatneat/ui/messages_tools_shared.py:CONVERTED_FILE_MISSED
+msgctxt "system.converted_file_missed"
+msgid "\"{file}\" was not there any more, so the FLAC may be there under another name."
+msgstr "« {file} » n’était plus là. Le fichier FLAC s’y trouve peut-être sous un autre nom."
+
+#. What the system said about a file, and what to do. Follows another sentence.
+#: src/beatneat/ui/messages_tools_shared.py:SYSTEM_FULL
+msgctxt "system.full"
+msgid "The drive is full. Free some space, then try again."
+msgstr "Le disque est plein. Libérez de la place, puis réessayez."
+
+#. What the system said about a file, and what to do. Follows another sentence.
+#: src/beatneat/ui/messages_tools_shared.py:SYSTEM_MISSING
+msgctxt "system.missing"
+msgid "A file or folder is not there any more. Put it back, then try again."
+msgstr "Un fichier ou un dossier n’est plus là. Remettez-le à sa place, puis réessayez."
+
+#. What the system said about a file, and what to do. Follows another sentence. {file} is the full path.
+#: src/beatneat/ui/messages_tools_shared.py:SYSTEM_MISSING_FILE
+msgctxt "system.missing_file"
+msgid "\"{file}\" is not there any more. Put it back, then try again."
+msgstr "« {file} » n’est plus là. Remettez le fichier à sa place, puis réessayez."
+
+#. What the system said about a file, and what to do. Follows another sentence.
+#: src/beatneat/ui/messages_tools_shared.py:SYSTEM_NAME
+msgctxt "system.name"
+msgid "The name is too long, or the drive does not take one of its characters. Choose another name, then try again."
+msgstr "Le nom est trop long, ou le disque refuse l’un de ses caractères. Choisissez un autre nom, puis réessayez."
+
+#. What the system said about a file, and what to do. Follows another sentence.
+#: src/beatneat/ui/messages_tools_shared.py:SYSTEM_NO_ACCESS
+msgctxt "system.no_access"
+msgid "Another program uses the file, or BeatNeat may not change it. Close that program or check the permissions, then try again."
+msgstr "Un autre programme utilise le fichier, ou BeatNeat n’a pas le droit de le modifier. Fermez ce programme ou vérifiez les autorisations, puis réessayez."
+
+#. What the system said about a file, and what to do. Follows another sentence.
+#: src/beatneat/ui/messages_tools_shared.py:SYSTEM_OCCUPIED
+msgctxt "system.occupied"
+msgid "Another file already has this name. Move it or rename it, then try again."
+msgstr "Un autre fichier porte déjà ce nom. Déplacez-le ou renommez-le, puis réessayez."
+
+#. The Undo of a conversion can't start. {file} is the full path of the kept original, {name} the file name of the converted song.
+#: src/beatneat/ui/messages_tools_shared.py:ORIGINAL_MISSING
+msgctxt "system.original_missing"
+msgid "Undo refused. \"{file}\" is missing. It is the original of \"{name}\". Put it back there, then undo again. Nothing changed."
+msgstr "Annulation impossible. « {file} » est introuvable. C’est l’original de « {name} ». Remettez-le à cet endroit, puis réessayez. Rien n’a été modifié."
+
+#. A tool or a preview asked for a song the Library does not know. {file} is the full path.
+#: src/beatneat/ui/messages_tools_shared.py:SONG_NOT_SCANNED
+msgctxt "system.song_not_scanned"
+msgid "\"{file}\" is not in the Library. If it was moved or renamed, scan its folder, then try again."
+msgstr "« {file} » n’est pas dans la bibliothèque. Si le fichier a été déplacé ou renommé, analysez son dossier, puis réessayez."
 
 #. Media and Plex tools, activity artist back.
 #: src/beatneat/ui/messages_tools_plex.py:ACTIVITY_ARTIST_BACK
@@ -56585,11 +56954,8 @@ msgstr "Aucun en-tête"
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_ACTUAL
 msgctxt "tools.audio.repair.actual"
-msgid "{n} byte, what the file holds"
-msgid_plural "{n} bytes, what the file holds"
-msgstr[0] "{n} octet, contenu réel du fichier"
-msgstr[1] "{n} octets, contenu réel du fichier"
-msgstr[2] "{n} octets, contenu réel du fichier"
+msgid "{size}, what the file holds"
+msgstr "Taille réelle de {size}"
 
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_AUDIO
@@ -56753,8 +57119,8 @@ msgstr "la taille du conteneur correspond déjà au fichier"
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_COUNTS
 msgctxt "tools.audio.repair.counts"
-msgid "{frames} frames, {size} bytes and rebuilt seek table"
-msgstr "{frames} trames, {size} octets et table de recherche reconstruite"
+msgid "{frames} frames, {size} and rebuilt seek table"
+msgstr "{frames} trames, {size} et table de recherche reconstruite"
 
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_COVERS
@@ -56777,11 +57143,8 @@ msgstr "les trames endommagées contiennent peut-être du son. Utilisez une copi
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_DECLARED
 msgctxt "tools.audio.repair.declared"
-msgid "{n} byte declared"
-msgid_plural "{n} bytes declared"
-msgstr[0] "{n} octet déclaré"
-msgstr[1] "{n} octets déclarés"
-msgstr[2] "{n} octets déclarés"
+msgid "{size} declared"
+msgstr "Taille déclarée de {size}"
 
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_DECODE
@@ -63692,11 +64055,8 @@ msgstr "Adresse web de l’image"
 #. Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.
 #: src/beatneat/ui/review_messages.py:COVERS_PICKER_INFO
 msgctxt "tools.covers.picker.info"
-msgid "{size} px · {kind} · {n} bytes"
-msgid_plural "{size} px · {kind} · {n} bytes"
-msgstr[0] "{size} px · {kind} · {n} octet"
-msgstr[1] "{size} px · {kind} · {n} octets"
-msgstr[2] "{size} px · {kind} · {n} octets"
+msgid "{size} px · {kind} · {storage}"
+msgstr "{size} px · {kind} · {storage}"
 
 #. Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.
 #: src/beatneat/ui/review_messages.py:COVERS_PICKER_INSTALL
@@ -69227,8 +69587,8 @@ msgstr "Fichier de pochette"
 #. Kodi album picture preview, replacement acknowledgement, scan or undo. Device names and paths are data.
 #: src/beatneat/ui/review_messages.py:TOOL_KODI_CURRENT
 msgctxt "tools.kodi.current"
-msgid "Current picture · {size} bytes"
-msgstr "Image actuelle · {size} octets"
+msgid "Current picture · {size}"
+msgstr "Image actuelle · {size}"
 
 #. Kodi library preview. Explain permanent effects on the library and preserve file safety.
 #: src/beatneat/ui/review_messages.py:TOOL_KODI_DROP
@@ -69278,8 +69638,8 @@ msgstr "fichiers musicaux"
 #. Kodi album picture preview, replacement acknowledgement, scan or undo. Device names and paths are data.
 #: src/beatneat/ui/review_messages.py:TOOL_KODI_NEW
 msgctxt "tools.kodi.new"
-msgid "New picture · {size} bytes"
-msgstr "Nouvelle image · {size} octets"
+msgid "New picture · {size}"
+msgstr "Nouvelle image · {size}"
 
 #. Kodi playlist repair confirmation. Keep device names and line numbers intact.
 #: src/beatneat/ui/review_messages.py:TOOL_KODI_NO_ENTRIES
@@ -73706,14 +74066,14 @@ msgctxt "tools.measure.undo_confirm"
 msgid "Undo"
 msgstr "Annuler la modification"
 
-#. Card after Undo, with the reason of the first file.
+#. Card after Undo, with the reason; for several files each name with its reason.
 #: src/beatneat/ui/messages_tools_audio.py:TOOL_MEASURE_UNDO_LEFT
 msgctxt "tools.measure.undo_left"
 msgid "{n} file stays as it is: {detail}"
-msgid_plural "{n} files stay as they are. The first one: {detail}"
+msgid_plural "{n} files stay as they are. {detail}"
 msgstr[0] "{n} fichier reste tel quel : {detail}"
-msgstr[1] "{n} fichiers restent tels quels. Le premier : {detail}"
-msgstr[2] "{n} fichiers restent tels quels. Le premier : {detail}"
+msgstr[1] "{n} fichiers restent tels quels. {detail}"
+msgstr[2] "{n} fichiers restent tels quels. {detail}"
 
 #. Button beside a song that was just changed.
 #: src/beatneat/ui/messages_tools_audio.py:TOOL_MEASURE_UNDO_ONE
@@ -76187,8 +76547,8 @@ msgstr "Différent"
 #. Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.
 #: src/beatneat/ui/review_messages.py:TOOL_NFO_EXISTING
 msgctxt "tools.nfo.existing"
-msgid "Existing sidecar · {size} bytes"
-msgstr "Fichier annexe existant · {size} octets"
+msgid "Existing sidecar · {size}"
+msgstr "Fichier annexe existant · {size}"
 
 #. Plex NFO sidecar dialog. Translate the display text only and preserve access keys.
 #: src/beatneat/ui/review_messages.py:TOOL_NFO_FIELD_ARTIST
@@ -78387,6 +78747,72 @@ msgid "This playlist changed after it was read."
 msgstr "Cette liste a changé après sa lecture."
 
 #. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_CHANGED
+msgctxt "tools.playlists.block_copy_changed"
+msgid "Somebody changed the copy \"{name}\" in {program}, so BeatNeat leaves it alone."
+msgstr "Quelqu’un a modifié la copie « {name} » dans {program}. BeatNeat n’y touche donc pas."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_ELSEWHERE
+msgctxt "tools.playlists.block_copy_elsewhere"
+msgid "{program} now has another address in Settings. This copy is at the old one."
+msgstr "{program} a maintenant une autre adresse dans les réglages. Cette copie se trouve à l’ancienne."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_GONE
+msgctxt "tools.playlists.block_copy_gone"
+msgid "The copy \"{name}\" is no longer in {program}. BeatNeat does not make it again by itself."
+msgstr "La copie « {name} » n’est plus dans {program}. BeatNeat ne la recrée pas de lui-même."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_MISSING
+msgctxt "tools.playlists.block_copy_missing"
+msgid "JRiver has no playlist with the name \"{name}\"."
+msgstr "JRiver n’a aucune liste de lecture nommée « {name} »."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_MOVED
+msgctxt "tools.playlists.block_copy_moved"
+msgid "{program} now has another playlist folder in Settings, so BeatNeat leaves this copy alone."
+msgstr "{program} a maintenant un autre dossier de listes dans Paramètres. BeatNeat ne touche donc pas à cette copie."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_OFF
+msgctxt "tools.playlists.block_copy_off"
+msgid "{program} is switched off in Settings, so BeatNeat doesn't renew this copy."
+msgstr "{program} est désactivé dans les réglages, donc BeatNeat ne renouvelle pas cette copie."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_OTHER
+msgctxt "tools.playlists.block_copy_other"
+msgid "The playlist \"{name}\" in JRiver holds something else than BeatNeat put there for this playlist, so BeatNeat leaves it alone."
+msgstr "La liste « {name} » dans JRiver contient autre chose que ce que BeatNeat y avait mis pour cette liste. BeatNeat n’y touche donc pas."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_SAME
+msgctxt "tools.playlists.block_copy_same"
+msgid "The playlist \"{name}\" in JRiver already has these songs in this order."
+msgstr "La liste « {name} » dans JRiver contient déjà ces morceaux dans cet ordre."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_SEVERAL
+msgctxt "tools.playlists.block_copy_several"
+msgid "JRiver has more than one playlist with the name \"{name}\"."
+msgstr "JRiver a plusieurs listes de lecture nommées « {name} »."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_SMART
+msgctxt "tools.playlists.block_copy_smart"
+msgid "JRiver has a Smartlist or a group with the name \"{name}\". BeatNeat never changes one."
+msgstr "JRiver a une Smartlist ou un groupe nommé « {name} ». BeatNeat n’en modifie jamais."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_COPY_UNDONE
+msgctxt "tools.playlists.block_copy_undone"
+msgid "You undid the last renewal. BeatNeat renews this copy again when the playlist changes."
+msgstr "Vous avez annulé le dernier renouvellement. BeatNeat renouvelle à nouveau cette copie quand la liste change."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_FOLDER
 msgctxt "tools.playlists.block_folder"
 msgid "BeatNeat doesn't know where {device} keeps its playlists."
@@ -78416,6 +78842,12 @@ msgctxt "tools.playlists.block_inside"
 msgid "The recovery folder and the playlist's music folder lie in one another."
 msgstr "Le dossier de récupération et le dossier de musique de la liste sont l’un dans l’autre."
 
+#. Playlists page. Why JRiver takes no copy: only the reason itself, a whole sentence.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_JRIVER
+msgctxt "tools.playlists.block_jriver"
+msgid "{detail}"
+msgstr "{detail}"
+
 #. Playlists page. Why a playlist or a program needs you. Same words as the server's.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_LONG
 msgctxt "tools.playlists.block_long"
@@ -78427,6 +78859,24 @@ msgstr "BeatNeat n’a pas pu lire les {songs} morceaux de cette liste en entier
 msgctxt "tools.playlists.block_name"
 msgid "There already is a playlist with the name {name}."
 msgstr "Il existe déjà une liste nommée « {name} »."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_NO_ANSWER
+msgctxt "tools.playlists.block_no_answer"
+msgid "{program} didn't answer."
+msgstr "{program} n’a pas répondu."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_NONE_LISTED
+msgctxt "tools.playlists.block_none_listed"
+msgid "JRiver lists none of these songs."
+msgstr "JRiver ne répertorie aucun de ces morceaux."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_NOT_OURS
+msgctxt "tools.playlists.block_not_ours"
+msgid "There already is a file with this name. BeatNeat did not write it for this playlist, or it changed since then, so BeatNeat never replaces it."
+msgstr "Un fichier porte déjà ce nom. BeatNeat ne l’a pas écrit pour cette liste, ou il a changé depuis. BeatNeat ne le remplace donc jamais."
 
 #. Playlists page. Why a playlist or a program needs you. Same words as the server's.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_NOT_YET
@@ -78445,6 +78895,12 @@ msgstr "Aucun des morceaux ne peut être écrit dans ce fichier."
 msgctxt "tools.playlists.block_open"
 msgid "A change to the playlist {playlist} stopped before it was finished."
 msgstr "Une modification de la liste « {playlist} » s’est arrêtée avant la fin."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_OTHER_PLAYLIST
+msgctxt "tools.playlists.block_other_playlist"
+msgid "Plex now has another playlist under this number, so BeatNeat leaves the copy alone."
+msgstr "Plex a maintenant une autre liste sous ce numéro, donc BeatNeat laisse la copie telle quelle."
 
 #. Playlists page. Why a playlist or a program needs you. Same words as the server's.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_OUTSIDE
@@ -78487,6 +78943,36 @@ msgstr "{program} n’est pas configuré dans BeatNeat."
 msgctxt "tools.playlists.block_smart"
 msgid "Plex fills this smart playlist by its own rules, so its order can't be changed here."
 msgstr "Plex remplit cette liste intelligente selon ses propres règles. Son ordre ne peut donc pas être modifié ici."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_SONG_OVERDUE
+msgctxt "tools.playlists.block_song_overdue"
+msgid "BeatNeat could not put a song back into this playlist after its file moved. This needs your attention."
+msgstr "BeatNeat n’a pas pu remettre un morceau dans cette liste après le déplacement de son fichier. Votre intervention est nécessaire."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_SONGS_AWAY
+msgctxt "tools.playlists.block_songs_away"
+msgid "{folder} doesn't answer. Songs of this playlist that are there: {count}. The copy stays as it was."
+msgstr "{folder} ne répond pas. Morceaux de cette liste qui s’y trouvent : {count}. La copie reste telle quelle."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_SONGS_MISSING
+msgctxt "tools.playlists.block_songs_missing"
+msgid "Songs of this playlist that BeatNeat can't find now: {count}. The copy stays as it was."
+msgstr "Morceaux de cette liste que BeatNeat ne trouve pas pour le moment : {count}. La copie reste telle quelle."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_SONGS_NOT_LISTED
+msgctxt "tools.playlists.block_songs_not_listed"
+msgid "Songs of this playlist that JRiver doesn't list now: {count}. The copy stays as it was."
+msgstr "Morceaux de cette liste que JRiver ne répertorie pas pour le moment : {count}. La copie reste telle quelle."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_SOURCE_EMPTY
+msgctxt "tools.playlists.block_source_empty"
+msgid "The playlist has no songs now, so its copy stays as it was."
+msgstr "La liste n’a aucun morceau pour l’instant. Sa copie reste donc telle quelle."
 
 #. Playlists page. Why a playlist or a program needs you. Same words as the server's.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_BLOCK_UNCHECKED
@@ -78635,6 +79121,237 @@ msgctxt "tools.playlists.continue"
 msgid "Continue"
 msgstr "Reprendre"
 
+#. Playlists page, view Copies. The switch to it.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES
+msgctxt "tools.playlists.copies"
+msgid "Copies"
+msgstr "Copies"
+
+#. Playlists page, view Copies. What it is about. The times are from Settings.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_ABOUT
+msgctxt "tools.playlists.copies_about"
+msgid "Between {start} and {end} BeatNeat can renew the copies you choose, when their playlists changed. BeatNeat must be running then. It only replaces what it wrote there itself."
+msgstr "Entre {start} et {end}, BeatNeat peut renouveler les copies que vous choisissez, quand leurs listes ont changé. BeatNeat doit alors être ouvert. Il ne remplace que ce qu’il y a écrit lui-même."
+
+#. Playlists page, view Copies. About the chosen copy.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_BY_APP
+msgctxt "tools.playlists.copies_by_app"
+msgid "An AI app chose the nightly renewal."
+msgstr "Une application d’IA a choisi le renouvellement chaque nuit."
+
+#. Playlists page, view Copies. Column: a noun, the copy and its program.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_COPY
+msgctxt "tools.playlists.copies_copy"
+msgid "Copy"
+msgstr "Copie"
+
+#. Playlists page, view Copies. What the last night did.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_COUNT_RENEWED
+msgctxt "tools.playlists.copies_count_renewed"
+msgid "{n} copy renewed."
+msgid_plural "{n} copies renewed."
+msgstr[0] "{n} copie renouvelée."
+msgstr[1] "{n} copies renouvelées."
+msgstr[2] "{n} copies renouvelées."
+
+#. Playlists page, view Copies. What the last night did.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_COUNT_SAME
+msgctxt "tools.playlists.copies_count_same"
+msgid "{n} copy needed nothing."
+msgid_plural "{n} copies needed nothing."
+msgstr[0] "{n} copie n’avait besoin de rien."
+msgstr[1] "{n} copies n’avaient besoin de rien."
+msgstr[2] "{n} copies n’avaient besoin de rien."
+
+#. Playlists page, view Copies. What the last night did.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_COUNT_STAYED
+msgctxt "tools.playlists.copies_count_stayed"
+msgid "{n} copy was not renewed."
+msgid_plural "{n} copies were not renewed."
+msgstr[0] "{n} copie n’a pas été renouvelée."
+msgstr[1] "{n} copies n’ont pas été renouvelées."
+msgstr[2] "{n} copies n’ont pas été renouvelées."
+
+#. Playlists page, view Copies. About the chosen copy.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_CURRENT
+msgctxt "tools.playlists.copies_current"
+msgid "The copy already has these songs in this order."
+msgstr "La copie contient déjà ces morceaux dans cet ordre."
+
+#. Playlists page, view Copies. The empty table.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_EMPTY
+msgctxt "tools.playlists.copies_empty"
+msgid "There are no copies yet. Open a playlist under Arrange, then choose More and Copy to another program."
+msgstr "Il n’y a pas encore de copie. Ouvrez une liste sous Réorganiser, puis choisissez Plus et Copier vers un autre programme."
+
+#. Playlists page, view Copies. In the column Last renewal.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_FAILED
+msgctxt "tools.playlists.copies_failed"
+msgid "Stopped halfway"
+msgstr "Arrêtée en cours de route"
+
+#. Playlists page, view Copies. A copy and the program it is in.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_IN
+msgctxt "tools.playlists.copies_in"
+msgid "{name} in {program}"
+msgstr "{name} dans {program}"
+
+#. Playlists page, view Copies. In the column Last renewal: the old copy stayed.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_KEPT
+msgctxt "tools.playlists.copies_kept"
+msgid "Not renewed"
+msgstr "Pas renouvelée"
+
+#. Playlists page, view Copies. Column.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_LAST
+msgctxt "tools.playlists.copies_last"
+msgid "Last renewal"
+msgstr "Dernier renouvellement"
+
+#. Playlists page, view Copies. In the column Last renewal: the copy was changed or taken away.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_LEFT
+msgctxt "tools.playlists.copies_left"
+msgid "Left alone"
+msgstr "Laissée telle quelle"
+
+#. Playlists page, view Copies. The name of the table.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_LIST
+msgctxt "tools.playlists.copies_list"
+msgid "Copies in other programs"
+msgstr "Copies dans d’autres programmes"
+
+#. Playlists page, view Copies. Above the table. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_LOST
+msgctxt "tools.playlists.copies_lost"
+msgid "BeatNeat could not read for every copy whether you want it renewed every night. Those copies stay as they are. Look at the list and choose them again."
+msgstr "BeatNeat n’a pas pu lire pour chaque copie si vous voulez la renouveler chaque nuit. Ces copies restent telles quelles. Parcourez la liste et choisissez-les de nouveau."
+
+#. Playlists page, view Copies. When BeatNeat renews copies next.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_NEXT
+msgctxt "tools.playlists.copies_next"
+msgid "Next time: {when}."
+msgstr "Prochaine fois : {when}."
+
+#. Playlists page, view Copies. Column: whether the copy is renewed every night.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_NIGHT
+msgctxt "tools.playlists.copies_night"
+msgid "Every night"
+msgstr "Chaque nuit"
+
+#. Playlists page, view Copies. Before the first night.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_NO_TIME
+msgctxt "tools.playlists.copies_no_time"
+msgid "No copy was renewed yet."
+msgstr "Aucune copie n’a encore été renouvelée."
+
+#. Playlists page, view Copies. When no copy is chosen for it.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_NONE_ON
+msgctxt "tools.playlists.copies_none_on"
+msgid "No copy is renewed every night now."
+msgstr "Aucune copie n’est renouvelée chaque nuit pour l’instant."
+
+#. Playlists page, view Copies. Instead of the table.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_NOT_READ
+msgctxt "tools.playlists.copies_not_read"
+msgid "The copies could not be read."
+msgstr "Les copies n’ont pas pu être lues."
+
+#. Playlists page, view Copies. In the column Every night.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_OFF
+msgctxt "tools.playlists.copies_off"
+msgid "Off"
+msgstr "Non"
+
+#. Playlists page, view Copies. In the column Every night.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_ON
+msgctxt "tools.playlists.copies_on"
+msgid "On"
+msgstr "Oui"
+
+#. Playlists page, view Copies. When no copy is chosen.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_PICK
+msgctxt "tools.playlists.copies_pick"
+msgid "Choose a copy to see more about it."
+msgstr "Choisissez une copie pour en savoir plus."
+
+#. Playlists page, view Copies. When BeatNeat last renewed copies.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_RAN
+msgctxt "tools.playlists.copies_ran"
+msgid "Last time: {when}."
+msgstr "Dernière fois : {when}."
+
+#. Playlists page, view Copies. While it reads.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_READING
+msgctxt "tools.playlists.copies_reading"
+msgid "Looking at the copies"
+msgstr "Lecture des copies"
+
+#. Playlists page, view Copies. In the column Last renewal.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_RENEWED
+msgctxt "tools.playlists.copies_renewed"
+msgid "Renewed"
+msgstr "Renouvelée"
+
+#. Playlists page, view Copies. In the column Last renewal: the copy already had the same songs.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_SAME
+msgctxt "tools.playlists.copies_same"
+msgid "Nothing to do"
+msgstr "Rien à faire"
+
+#. Playlists page, view Copies. After the checkbox was clicked.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_SAVING
+msgctxt "tools.playlists.copies_saving"
+msgid "Saving your choice"
+msgstr "Enregistrement de votre choix"
+
+#. Playlists page, view Copies. The songs that aren't in the copy, by name.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_SONGS
+msgctxt "tools.playlists.copies_songs"
+msgid "Songs: {names}."
+msgstr "Morceaux : {names}."
+
+#. Playlists page, view Copies. The first of the songs that aren't in the copy, by name.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_SONGS_MORE
+msgctxt "tools.playlists.copies_songs_more"
+msgid "Songs: {names} and more."
+msgstr "Morceaux : {names} et d’autres."
+
+#. Playlists page, view Copies. A checkbox for the chosen copy.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_TICK
+msgctxt "tools.playlists.copies_tick"
+msgid "Renew this copy every night"
+msgstr "Renouveler cette copie chaque nuit"
+
+#. Playlists page, view Copies. After a renewal.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_UNDO
+msgctxt "tools.playlists.copies_undo"
+msgid "You can undo it in Activity."
+msgstr "Vous pouvez l’annuler dans Activité."
+
+#. Playlists page, view Copies. About the chosen copy.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_WITH
+msgctxt "tools.playlists.copies_with"
+msgid "Renewed with {n} song."
+msgid_plural "Renewed with {n} songs."
+msgstr[0] "Renouvelée avec {n} morceau."
+msgstr[1] "Renouvelée avec {n} morceaux."
+msgstr[2] "Renouvelée avec {n} morceaux."
+
+#. Playlists page, view Copies. About the chosen copy.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_WITHOUT
+msgctxt "tools.playlists.copies_without"
+msgid "{n} song could not go along."
+msgid_plural "{n} songs could not go along."
+msgstr[0] "{n} morceau n’a pas pu suivre."
+msgstr[1] "{n} morceaux n’ont pas pu suivre."
+msgstr[2] "{n} morceaux n’ont pas pu suivre."
+
+#. Playlists page, view Copies. About the chosen copy, before its first renewal.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPIES_WRITTEN
+msgctxt "tools.playlists.copies_written"
+msgid "Written {when}."
+msgstr "Écrite : {when}."
+
 #. Playlists page. What the file or the copy holds.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_ALL_IN
 msgctxt "tools.playlists.copy_all_in"
@@ -78668,6 +79385,12 @@ msgctxt "tools.playlists.copy_close"
 msgid "Close"
 msgstr "Fermer"
 
+#. Playlists page. Where the copy goes, when the program is JRiver.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_FILLS
+msgctxt "tools.playlists.copy_fills"
+msgid "Goes into the playlist {name} in JRiver"
+msgstr "Destination : la liste {name} dans JRiver"
+
 #. Playlists page. Where the copy will be written.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_GOES_TO
 msgctxt "tools.playlists.copy_goes_to"
@@ -78695,8 +79418,8 @@ msgstr "{place}. {song} : {reason}"
 #. Playlists page. When the server did not answer.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_LOST
 msgctxt "tools.playlists.copy_lost"
-msgid "BeatNeat lost the answer, so the file may be there or not. Look for it before you use it."
-msgstr "BeatNeat a perdu la réponse. Le fichier existe peut-être, ou peut-être pas. Cherchez-le avant de l’utiliser."
+msgid "BeatNeat lost the answer, so the copy may be there or not. Look for it before you use it."
+msgstr "BeatNeat a perdu la réponse. La copie existe peut-être, ou peut-être pas. Cherchez-la avant de l’utiliser."
 
 #. Playlists page. After the file was written.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_MADE
@@ -78719,8 +79442,8 @@ msgstr "{program} : {name}"
 #. Playlists page. When no other program is set up.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_NONE
 msgctxt "tools.playlists.copy_none"
-msgid "Set up Kodi or Navidrome in Settings first."
-msgstr "Configurez d’abord Kodi ou Navidrome dans Paramètres."
+msgid "Set up Kodi, Navidrome or JRiver in Settings first."
+msgstr "Configurez d’abord Kodi, Navidrome ou JRiver dans Paramètres."
 
 #. Playlists page. At the top of the window Copy to another program.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_NOTE
@@ -78797,11 +79520,17 @@ msgstr[0] "M3U ne peut pas écrire toutes les lettres de {n} titre. M3U8 les con
 msgstr[1] "M3U ne peut pas écrire toutes les lettres de {n} titres. M3U8 les conserve."
 msgstr[2] "M3U ne peut pas écrire toutes les lettres de {n} titres. M3U8 les conserve."
 
-#. Playlists page. After the copy was written.
+#. Playlists page. After the copy was written. Copies is the name of a view.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_UNDO
 msgctxt "tools.playlists.copy_undo"
-msgid "Undo is in Activity."
-msgstr "L’annulation est possible dans Activité."
+msgid "Undo is in Activity. Under Copies you can let BeatNeat renew this copy every night."
+msgstr "L’annulation est possible dans Activité. Sous Copies, BeatNeat peut renouveler cette copie chaque nuit."
+
+#. Playlists page, warning before copying a playlist that Plex has yet to finish.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_WAITING
+msgctxt "tools.playlists.copy_waiting"
+msgid "A song may be missing while BeatNeat puts it back in Plex. A nightly copy waits. Copying now uses the playlist as it is."
+msgstr "Un morceau peut manquer pendant que BeatNeat le remet dans Plex. La copie de nuit attend. Si vous copiez maintenant, la liste sera copiée telle quelle."
 
 #. Playlists page. The new file loses the start or stop time.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_COPY_WHOLE_FILE
@@ -79158,6 +79887,66 @@ msgid "Read it again to see its songs as they are now."
 msgstr "Relisez-la pour voir ses morceaux actuels."
 
 #. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_CHANGED
+msgctxt "tools.playlists.help_copy_changed"
+msgid "Copy the playlist again under another name to renew that copy instead."
+msgstr "Copiez à nouveau la liste sous un autre nom pour que BeatNeat renouvelle plutôt cette copie."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_ELSEWHERE
+msgctxt "tools.playlists.help_copy_elsewhere"
+msgid "Enter the old address again, or copy the playlist again and renew the new copy."
+msgstr "Saisissez de nouveau l’ancienne adresse, ou copiez de nouveau la liste et renouvelez la nouvelle copie."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_GONE
+msgctxt "tools.playlists.help_copy_gone"
+msgid "Copy the playlist again if you want it back."
+msgstr "Copiez à nouveau la liste si vous voulez la retrouver."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_MISSING
+msgctxt "tools.playlists.help_copy_missing"
+msgid "Make an empty playlist with this name in JRiver, then check again."
+msgstr "Créez dans JRiver une liste vide portant ce nom, puis vérifiez à nouveau."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_MOVED
+msgctxt "tools.playlists.help_copy_moved"
+msgid "Copy the playlist again, then renew the new copy."
+msgstr "Copiez à nouveau la liste, puis choisissez de renouveler la nouvelle copie."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_OFF
+msgctxt "tools.playlists.help_copy_off"
+msgid "Turn it on in Settings. BeatNeat then renews the copy again."
+msgstr "Activez-le dans les réglages. BeatNeat renouvelle alors de nouveau la copie."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_OTHER
+msgctxt "tools.playlists.help_copy_other"
+msgid "Choose another name, or empty that playlist in JRiver first."
+msgstr "Choisissez un autre nom ou videz d’abord cette liste dans JRiver."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_SEVERAL
+msgctxt "tools.playlists.help_copy_several"
+msgid "Choose another name, or rename one of them in JRiver."
+msgstr "Choisissez un autre nom ou renommez l’une d’elles dans JRiver."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_COPY_SMART
+msgctxt "tools.playlists.help_copy_smart"
+msgid "Choose the name of an ordinary playlist."
+msgstr "Choisissez le nom d’une liste ordinaire."
+
+#. Playlists page. What helps, after the reason. For a playlist in a file.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_FILES_MISSING
+msgctxt "tools.playlists.help_files_missing"
+msgid "Check that the files are there. BeatNeat then tries again. To go without these songs, copy the playlist again yourself."
+msgstr "Vérifiez que les fichiers sont là. BeatNeat réessaie ensuite. Pour vous passer de ces morceaux, copiez de nouveau la liste vous-même."
+
+#. Playlists page. What helps, after the reason.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_FOLDER
 msgctxt "tools.playlists.help_folder"
 msgid "Set the playlist folder of this device in Settings."
@@ -79188,6 +79977,12 @@ msgid "Choose a recovery folder outside your music folders in Settings."
 msgstr "Dans Paramètres, choisissez un dossier de récupération hors de vos dossiers de musique."
 
 #. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_JRIVER
+msgctxt "tools.playlists.help_jriver"
+msgid "Check JRiver in Settings, then try again."
+msgstr "Vérifiez JRiver dans Paramètres, puis réessayez."
+
+#. Playlists page. What helps, after the reason.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_LONG
 msgctxt "tools.playlists.help_long"
 msgid "Split it into smaller playlists first."
@@ -79196,6 +79991,24 @@ msgstr "Divisez-la d’abord en listes plus petites."
 #. Playlists page. What helps, after the reason.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_NAME
 msgctxt "tools.playlists.help_name"
+msgid "Choose another name for the copy."
+msgstr "Choisissez un autre nom pour la copie."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_NO_ANSWER
+msgctxt "tools.playlists.help_no_answer"
+msgid "Check that it is running, then try again."
+msgstr "Vérifiez que le programme est ouvert, puis réessayez."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_NONE_LISTED
+msgctxt "tools.playlists.help_none_listed"
+msgid "Import the files in JRiver first. After a Rename, send it the waiting changes."
+msgstr "Importez d’abord les fichiers dans JRiver. Après un renommage, envoyez-lui les modifications en attente."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_NOT_OURS
+msgctxt "tools.playlists.help_not_ours"
 msgid "Choose another name for the copy."
 msgstr "Choisissez un autre nom pour la copie."
 
@@ -79218,6 +80031,12 @@ msgid "Finish it or put the old order back first."
 msgstr "Terminez-la ou rétablissez d’abord l’ancien ordre."
 
 #. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_OTHER_PLAYLIST
+msgctxt "tools.playlists.help_other_playlist"
+msgid "This happens with another Plex server or a new library. Copy the playlist again there."
+msgstr "Cela arrive avec un autre serveur Plex ou une nouvelle bibliothèque. Copiez de nouveau la liste depuis celui-ci."
+
+#. Playlists page. What helps, after the reason.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_OUTSIDE
 msgctxt "tools.playlists.help_outside"
 msgid "Add its folder in Settings, or move the playlist into a music folder."
@@ -79234,6 +80053,12 @@ msgstr "Retirez d’abord le mot de passe de la liste."
 msgctxt "tools.playlists.help_recovery"
 msgid "Choose one in Settings, then try again."
 msgstr "Choisissez-en un dans Paramètres, puis réessayez."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_REFUSED
+msgctxt "tools.playlists.help_refused"
+msgid "Nothing was written."
+msgstr "Rien n’a été écrit."
 
 #. Playlists page. What helps, after the reason.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_RULE
@@ -79258,6 +80083,42 @@ msgstr "Configurez-le dans Paramètres pour voir ses listes ici."
 msgctxt "tools.playlists.help_smart"
 msgid "Arrange an ordinary copy. The smart playlist stays as it is."
 msgstr "Réorganisez une copie ordinaire. La liste intelligente reste telle quelle."
+
+#. Playlists page. What helps, after the reason. Build is the page's switch at the top.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_SONG_OVERDUE
+msgctxt "tools.playlists.help_song_overdue"
+msgid "Sync with Plex. If that doesn't help, choose what to do with this playlist under Build on the Playlists page. BeatNeat then renews the copy again."
+msgstr "Synchronisez avec Plex. Si cela ne suffit pas, choisissez quoi faire de cette liste dans Créer, sur la page Listes de lecture. BeatNeat renouvelle ensuite de nouveau la copie."
+
+#. Playlists page, view Copies. What helps, after the reason that a song still has to go back into the playlist.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_SONG_WAITS
+msgctxt "tools.playlists.help_song_waits"
+msgid "Sync with Plex. BeatNeat then renews the copy. To copy the playlist as it is now, copy it again yourself."
+msgstr "Synchronisez avec Plex. BeatNeat renouvelle ensuite la copie. Pour copier la liste telle qu’elle est maintenant, copiez-la de nouveau vous-même."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_SONGS_AWAY
+msgctxt "tools.playlists.help_songs_away"
+msgid "Turn on the drive or the share. BeatNeat then tries again."
+msgstr "Allumez le disque ou le partage. BeatNeat réessaie ensuite."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_SONGS_MISSING
+msgctxt "tools.playlists.help_songs_missing"
+msgid "Check that the files are there. After a Rename, let Plex scan its library. BeatNeat then tries again. To go without these songs, copy the playlist again yourself."
+msgstr "Vérifiez que les fichiers sont là. Après un renommage, laissez Plex analyser sa bibliothèque. BeatNeat réessaie ensuite. Pour vous en passer, copiez de nouveau la liste vous-même."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_SONGS_NOT_LISTED
+msgctxt "tools.playlists.help_songs_not_listed"
+msgid "After a Rename, send JRiver the waiting changes. Import new files there. BeatNeat then tries again. To go without these songs, copy the playlist again yourself."
+msgstr "Après un renommage, envoyez à JRiver les modifications en attente. Importez-y les nouveaux fichiers. BeatNeat réessaie ensuite. Pour vous en passer, copiez de nouveau la liste vous-même."
+
+#. Playlists page. What helps, after the reason.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_SOURCE_EMPTY
+msgctxt "tools.playlists.help_source_empty"
+msgid "BeatNeat renews the copy when the playlist has songs again."
+msgstr "BeatNeat renouvelle la copie dès que la liste contient à nouveau des morceaux."
 
 #. Playlists page. What helps, after the reason.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_HELP_UNCHECKED
@@ -79324,6 +80185,12 @@ msgstr "Effectuée"
 msgctxt "tools.playlists.history_empty"
 msgid "Nothing arranged yet. Each change shows here with its Undo."
 msgstr "Rien n’a encore été réorganisé. Chaque modification s’affiche ici avec son annulation."
+
+#. Playlists page. In the column What. {name} is the playlist's name in JRiver.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_HISTORY_JRIVER
+msgctxt "tools.playlists.history_jriver"
+msgid "Copy in JRiver: {name}"
+msgstr "Copie dans JRiver : {name}"
 
 #. Playlists page. Name of the switch under History, for screen readers.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_HISTORY_KIND
@@ -79400,6 +80267,105 @@ msgctxt "tools.playlists.history_when"
 msgid "When"
 msgstr "Date"
 
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_BACK
+msgctxt "tools.playlists.jriver_back"
+msgid "The old list of \"{name}\" in JRiver is back."
+msgstr "L’ancienne liste de « {name} » est rétablie dans JRiver."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_CHANGED
+msgctxt "tools.playlists.jriver_changed"
+msgid "This playlist was changed in JRiver since. It was left alone."
+msgstr "Cette liste a été modifiée dans JRiver depuis. BeatNeat n’y a pas touché."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_COPIED
+msgctxt "tools.playlists.jriver_copied"
+msgid "Copied {n} song to \"{name}\" in JRiver."
+msgid_plural "Copied {n} songs to \"{name}\" in JRiver."
+msgstr[0] "{n} morceau copié dans « {name} » dans JRiver."
+msgstr[1] "{n} morceaux copiés dans « {name} » dans JRiver."
+msgstr[2] "{n} morceaux copiés dans « {name} » dans JRiver."
+
+#. Playlists page. After a copy to JRiver that stopped halfway. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_GO_ON
+msgctxt "tools.playlists.jriver_go_on"
+msgid "Continue it or put the old list back under History on the Playlists page."
+msgstr "Continuez ou rétablissez l’ancienne liste dans Historique, sur la page Listes de lecture."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_NO_SIGN_IN
+msgctxt "tools.playlists.jriver_no_sign_in"
+msgid "BeatNeat has no user name and password for JRiver."
+msgstr "BeatNeat n’a pas de nom d’utilisateur ni de mot de passe pour JRiver."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_NOT_FILLED
+msgctxt "tools.playlists.jriver_not_filled"
+msgid "Stopped. \"{name}\" in JRiver was not changed."
+msgstr "Arrêté. « {name} » dans JRiver n’a pas été modifiée."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_NOT_KEPT
+msgctxt "tools.playlists.jriver_not_kept"
+msgid "JRiver did not keep every song in \"{name}\"."
+msgstr "JRiver n’a pas gardé tous les morceaux dans « {name} »."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_NOT_TESTED
+msgctxt "tools.playlists.jriver_not_tested"
+msgid "BeatNeat's playlist copies are not tested with this version of JRiver yet."
+msgstr "Les copies de listes de BeatNeat ne sont pas encore testées avec cette version de JRiver."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_NOTHING
+msgctxt "tools.playlists.jriver_nothing"
+msgid "Nothing was changed in JRiver."
+msgstr "Rien n’a été modifié dans JRiver."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_OTHER_LIBRARY
+msgctxt "tools.playlists.jriver_other_library"
+msgid "JRiver has another library open now."
+msgstr "Une autre bibliothèque est maintenant ouverte dans JRiver."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_READ_ONLY
+msgctxt "tools.playlists.jriver_read_only"
+msgid "JRiver lets BeatNeat read only. Enter a JRiver user who may change things."
+msgstr "JRiver laisse BeatNeat seulement lire. Saisissez un utilisateur JRiver autorisé à modifier."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_SAME_NAMES
+msgctxt "tools.playlists.jriver_same_names"
+msgid "JRiver has two libraries with one name, so BeatNeat can't tell them apart."
+msgstr "JRiver a deux bibliothèques du même nom. BeatNeat ne peut pas les distinguer."
+
+#. Playlists page. Why a playlist or a program needs you. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_SIGN_IN
+msgctxt "tools.playlists.jriver_sign_in"
+msgid "JRiver refused the user name or the password."
+msgstr "JRiver a refusé le nom d’utilisateur ou le mot de passe."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_STOPPED
+msgctxt "tools.playlists.jriver_stopped"
+msgid "BeatNeat stopped while it was filling \"{name}\" in JRiver."
+msgstr "BeatNeat s’est arrêté pendant qu’il remplissait « {name} » dans JRiver."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_STOPPED_IN
+msgctxt "tools.playlists.jriver_stopped_in"
+msgid "BeatNeat stopped while it was filling \"{name}\" in JRiver. Songs can be missing there."
+msgstr "BeatNeat s’est arrêté pendant qu’il remplissait « {name} » dans JRiver. Des morceaux peuvent y manquer."
+
+#. Playlists page. What became of a copy in JRiver. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_JRIVER_UNDO_STOPPED
+msgctxt "tools.playlists.jriver_undo_stopped"
+msgid "The Undo of \"{name}\" in JRiver stopped. Songs can be missing there."
+msgstr "L’annulation de « {name} » dans JRiver s’est arrêtée. Des morceaux peuvent y manquer."
+
 #. Playlists page. Button: close a change that stopped and leave the playlist as it is now.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_KEEP
 msgctxt "tools.playlists.keep"
@@ -79458,10 +80424,22 @@ msgid "BeatNeat knows no file for this song."
 msgstr "BeatNeat ne connaît aucun fichier pour ce morceau."
 
 #. Playlists page. Why a song stays behind. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_LEFT_NOT_LISTED
+msgctxt "tools.playlists.left_not_listed"
+msgid "JRiver doesn't list this file. Import it in JRiver first."
+msgstr "JRiver ne répertorie pas ce fichier. Importez-le d’abord dans JRiver."
+
+#. Playlists page. Why a song stays behind. Same words as the server's.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_LEFT_OUTSIDE
 msgctxt "tools.playlists.left_outside"
 msgid "Its file is outside the folders the other program knows."
 msgstr "Son fichier se trouve hors des dossiers que l’autre programme connaît."
+
+#. Playlists page. Why a song stays behind. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_LEFT_TWICE
+msgctxt "tools.playlists.left_twice"
+msgid "JRiver lists this file twice. Remove one of the two entries in JRiver."
+msgstr "JRiver répertorie ce fichier deux fois. Retirez l’une des deux entrées dans JRiver."
 
 #. Playlists page. Legend of the picture.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_LEGEND_BESIDE_ARTIST
@@ -80000,8 +80978,8 @@ msgstr "Nouveau contrôle de la liste…"
 #. Playlists page. Menu entry.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_PROGRAM_ACTION
 msgctxt "tools.playlists.program_action"
-msgid "Copy to Kodi or Navidrome…"
-msgstr "Copier vers Kodi ou Navidrome…"
+msgid "Copy to another program…"
+msgstr "Copier vers un autre programme…"
 
 #. Playlists page. Button: undo a change that stopped halfway.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_PUT_BACK
@@ -80077,6 +81055,96 @@ msgstr "Aucune répétition"
 msgctxt "tools.playlists.repeats_note"
 msgid "The same song again leaves. The first one stays."
 msgstr "Un morceau déjà présent est retiré. Le premier reste."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_COPY_AGAIN
+msgctxt "tools.playlists.says_copy_again"
+msgid "BeatNeat wrote this copy again since. Undo the newer change first, then this one."
+msgstr "BeatNeat a de nouveau écrit cette copie depuis. Annulez d’abord la modification la plus récente, puis celle-ci."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_DISK_FULL
+msgctxt "tools.playlists.says_disk_full"
+msgid "The disk is full."
+msgstr "Le disque est plein."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_FILE_AGAIN
+msgctxt "tools.playlists.says_file_again"
+msgid "BeatNeat wrote this file again since. Undo the newer change first, then this one."
+msgstr "BeatNeat a de nouveau écrit ce fichier depuis. Annulez d’abord la modification la plus récente, puis celle-ci."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_FILE_CHANGED
+msgctxt "tools.playlists.says_file_changed"
+msgid "{file} changed after the preview. Preview again."
+msgstr "{file} a changé après l’aperçu. Affichez de nouveau l’aperçu."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_GONE_ENTRY
+msgctxt "tools.playlists.says_gone_entry"
+msgid "A song of the old list is gone from JRiver, so the list can't come back as it was. The playlist was left alone."
+msgstr "Un morceau de l’ancienne liste n’est plus dans JRiver : la liste ne peut donc pas revenir telle qu’elle était. La liste de lecture n’a pas été modifiée."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_IS_THERE
+msgctxt "tools.playlists.says_is_there"
+msgid "There now is a file with the name {file}."
+msgstr "Il y a maintenant un fichier nommé {file}."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_NO_FILE
+msgctxt "tools.playlists.says_no_file"
+msgid "{file} is not an ordinary file."
+msgstr "{file} n’est pas un fichier ordinaire."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_NO_FOLDER
+msgctxt "tools.playlists.says_no_folder"
+msgid "The folder {folder} is not there."
+msgstr "Le dossier {folder} n’existe pas."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_NOT_KEPT
+msgctxt "tools.playlists.says_not_kept"
+msgid "{file} could not be kept, so it was not replaced."
+msgstr "{file} n’a pas pu être conservé, il n’a donc pas été remplacé."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_NOT_WRITTEN
+msgctxt "tools.playlists.says_not_written"
+msgid "{file} could not be written."
+msgstr "{file} n’a pas pu être écrit."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_NOTHING_DONE
+msgctxt "tools.playlists.says_nothing_done"
+msgid "Stopped. Nothing was changed in JRiver."
+msgstr "Arrêté. Rien n’a été modifié dans JRiver."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_OLD_PREVIEW
+msgctxt "tools.playlists.says_old_preview"
+msgid "This preview was replaced, used or expired. Preview the playlist again."
+msgstr "Cet aperçu a été remplacé, utilisé ou a expiré. Affichez de nouveau l’aperçu de la liste."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_OTHER_SONGS
+msgctxt "tools.playlists.says_other_songs"
+msgid "BeatNeat read the new file and found other songs, so it can't write this kind of file. Choose M3U8."
+msgstr "BeatNeat a relu le nouveau fichier et y a trouvé d’autres morceaux : il ne peut donc pas écrire ce type de fichier. Choisissez M3U8."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_TOO_LARGE
+msgctxt "tools.playlists.says_too_large"
+msgid "{file} is too large to be a playlist."
+msgstr "{file} est trop volumineux pour être une liste de lecture."
+
+#. Playlists page. Why something could not be written or undone. Same words as the server's.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_SAYS_UNDO_CHANGED
+msgctxt "tools.playlists.says_undo_changed"
+msgid "{file} changed after BeatNeat wrote it. Undo left it alone."
+msgstr "{file} a changé après avoir été écrit par BeatNeat. L’annulation l’a laissé tel quel."
 
 #. Playlists page. Heading of the running step: Undo, Continue or Put the old order back.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_SETTLING
@@ -80260,6 +81328,12 @@ msgstr "« {name} » est à nouveau comme avant."
 msgctxt "tools.playlists.undone_copy"
 msgid "The new playlist {name} is gone again."
 msgstr "La nouvelle liste « {name} » a été retirée."
+
+#. Playlists page. After Undo of a copy to JRiver.
+#: src/beatneat/ui/messages_tools_plex.py:LISTS_UNDONE_JRIVER
+msgctxt "tools.playlists.undone_jriver"
+msgid "{name} in JRiver has its old list again."
+msgstr "{name} a retrouvé son ancienne liste dans JRiver."
 
 #. Playlists page. Card when the page opens. What stands in the playlist follows.
 #: src/beatneat/ui/messages_tools_plex.py:LISTS_UNFINISHED
@@ -81452,11 +82526,14 @@ msgctxt "tools.plex_playlists.asking"
 msgid "Finding the songs in Plex: {done} of {total}"
 msgstr "Recherche des morceaux dans Plex : {done} sur {total}"
 
-#. Playlists, no songs matched the BPM rule.
+#. Playlists, no song matched the BPM rule. {choice} is the option in that rule.
 #: src/beatneat/ui/messages_tools_plex.py:PLAYLIST_BPM_HINT
-msgctxt "tools.plex_playlists.bpm_hint"
-msgid "Try including half and double tempo in the BPM rule."
-msgstr "Essayez d’inclure les tempos divisés et multipliés par deux dans la règle de BPM."
+msgctxt "tools.plex_playlists.bpm_found"
+msgid "{n} song matches with “{choice}” in the BPM rule."
+msgid_plural "{n} songs match with “{choice}” in the BPM rule."
+msgstr[0] "{n} titre correspond avec « {choice} » dans la règle de BPM."
+msgstr[1] "{n} titres correspondent avec « {choice} » dans la règle de BPM."
+msgstr[2] "{n} titres correspondent avec « {choice} » dans la règle de BPM."
 
 #. Plex playlists, why there is no preview.
 #: src/beatneat/ui/messages_tools_plex.py:PLEX_PLAYLISTS_BPM_ORDER
@@ -81467,8 +82544,8 @@ msgstr "Entrez un BPM minimum inférieur ou égal au maximum."
 #. Playlists, BPM rule option.
 #: src/beatneat/ui/messages_tools_plex.py:PLAYLIST_BPM_VARIANTS
 msgctxt "tools.plex_playlists.bpm_variants"
-msgid "Include half and double tempo"
-msgstr "Inclure les tempos divisés et multipliés par deux"
+msgid "Count half and double tempo too"
+msgstr "Compter aussi le demi-tempo et le double tempo"
 
 #. Plex playlists, resolving an interrupted change.
 #: src/beatneat/ui/messages_tools_plex.py:PLAYLIST_BRING_BACK
@@ -81841,6 +82918,15 @@ msgstr "Enregistrer la recette"
 msgctxt "tools.plex_playlists.leave_stay"
 msgid "Keep editing"
 msgstr "Continuer à modifier"
+
+#. Plex playlists, giving up on overdue entries from one change.
+#: src/beatneat/ui/messages_tools_plex.py:PLAYLIST_LEAVE_WAITING
+msgctxt "tools.plex_playlists.leave_waiting"
+msgid "Stop trying to put {n} entry back? Plex stays as it is. A nightly copy may lose this song. This choice cannot be undone."
+msgid_plural "Stop trying to put {n} entries back? Plex stays as it is. A nightly copy may lose these songs. This choice cannot be undone."
+msgstr[0] "Ne plus essayer de remettre {n} entrée ? Plex reste tel quel. Une copie de nuit peut perdre ce morceau. Ce choix est irréversible."
+msgstr[1] "Ne plus essayer de remettre {n} entrées ? Plex reste tel quel. Une copie de nuit peut perdre ces morceaux. Ce choix est irréversible."
+msgstr[2] "Ne plus essayer de remettre {n} d’entrées ? Plex reste tel quel. Une copie de nuit peut perdre ces morceaux. Ce choix est irréversible."
 
 #. Plex playlists, resolving an interrupted change.
 #: src/beatneat/ui/messages_tools_plex.py:PLAYLIST_LEAVE_WARNING
@@ -82312,6 +83398,15 @@ msgstr "Inachevée"
 msgctxt "tools.plex_playlists.state_undone"
 msgid "Undone"
 msgstr "Annulée"
+
+#. Plex playlists, a song that BeatNeat could not put back.
+#: src/beatneat/ui/messages_tools_plex.py:PLAYLIST_STILL_WAITING
+msgctxt "tools.plex_playlists.still_waiting"
+msgid "“{name}” has waited more than 7 days for {n} entry. Choose what to do with this playlist."
+msgid_plural "“{name}” has waited more than 7 days for {n} entries. Choose what to do with this playlist."
+msgstr[0] "« {name} » attend depuis plus de 7 jours {n} entrée. Choisissez quoi faire de cette liste de lecture."
+msgstr[1] "« {name} » attend depuis plus de 7 jours {n} entrées. Choisissez quoi faire de cette liste de lecture."
+msgstr[2] "« {name} » attend depuis plus de 7 jours {n} d’entrées. Choisissez quoi faire de cette liste de lecture."
 
 #. Plex playlists, headline after a preview that failed or was refused.
 #: src/beatneat/ui/messages_tools_plex.py:PLEX_PLAYLISTS_STOPPED
@@ -87293,6 +88388,90 @@ msgctxt "tools.repair_files.headers_tip"
 msgid "Correct the playing time shown by music players."
 msgstr "Corriger la durée affichée par les lecteurs."
 
+#. Hidden songs, hidden.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN
+msgctxt "tools.repair_files.hidden"
+msgid "Hidden songs"
+msgstr "Morceaux masqués"
+
+#. Hidden songs, hidden after.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_AFTER
+msgctxt "tools.repair_files.hidden_after"
+msgid "Visible"
+msgstr "Visible"
+
+#. Hidden songs, hidden change.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_CHANGE
+msgctxt "tools.repair_files.hidden_change"
+msgid "Only the Hidden mark goes. The song itself is not touched. Undo puts the mark back."
+msgstr "Seul l’attribut Masqué est retiré. Le morceau lui-même reste intact. Annuler rétablit cet attribut."
+
+#. Hidden songs, hidden folder.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_FOLDER
+msgctxt "tools.repair_files.hidden_folder"
+msgid "Choose a folder or selected songs to check for hidden songs."
+msgstr "Choisissez un dossier ou les morceaux sélectionnés pour rechercher des morceaux masqués."
+
+#. Hidden songs, hidden group.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_GROUP
+msgctxt "tools.repair_files.hidden_group"
+msgid "Hidden by name or folder"
+msgstr "Masqués par le nom ou le dossier"
+
+#. Repair files, incomplete check.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_INCOMPLETE
+msgctxt "tools.repair_files.hidden_incomplete"
+msgid "Some songs still need checking."
+msgstr "Il reste des morceaux à vérifier."
+
+#. Hidden songs, hidden known.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_KNOWN
+msgctxt "tools.repair_files.hidden_known"
+msgid "BeatNeat changed this song on {day}."
+msgstr "BeatNeat a modifié ce morceau le {day}."
+
+#. Hidden songs, hidden now.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_NOW
+msgctxt "tools.repair_files.hidden_now"
+msgid "Hidden"
+msgstr "Masqué"
+
+#. Hidden songs, a song that a cloud drive has not downloaded.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_ONLINE
+msgctxt "tools.repair_files.hidden_online"
+msgid "This song is only online. BeatNeat leaves it alone."
+msgstr "Ce morceau est uniquement en ligne. BeatNeat le laisse tel quel."
+
+#. Hidden songs, hidden place.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_PLACE
+msgctxt "tools.repair_files.hidden_place"
+msgid "A name starts with a dot or a folder is hidden. The song stays as it is."
+msgstr "Un nom commence par un point ou un dossier est masqué. Le morceau reste tel quel."
+
+#. Hidden songs, hidden system.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_SYSTEM
+msgctxt "tools.repair_files.hidden_system"
+msgid "Windows marks this as a system file. BeatNeat leaves it alone."
+msgstr "Windows indique qu’il s’agit d’un fichier système. BeatNeat le laisse tel quel."
+
+#. Hidden songs, hidden tip.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_TIP
+msgctxt "tools.repair_files.hidden_tip"
+msgid "Check for the Windows Hidden mark. Choose each song to make visible."
+msgstr "Recherchez l’attribut Masqué de Windows. Choisissez chaque morceau à rendre visible."
+
+#. Hidden songs, hidden unknown.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_UNKNOWN
+msgctxt "tools.repair_files.hidden_unknown"
+msgid "BeatNeat can't tell what hid this song."
+msgstr "BeatNeat ne peut pas dire ce qui a masqué ce morceau."
+
+#. Hidden songs, hidden windows.
+#: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_HIDDEN_WINDOWS
+msgctxt "tools.repair_files.hidden_windows"
+msgid "Only Windows uses the Hidden mark on songs."
+msgstr "Seul Windows utilise l’attribut Masqué pour les morceaux."
+
 #. Repair files, why the check can't start.
 #: src/beatneat/ui/messages_tools_audio.py:REPAIR_FILES_INCOMPLETE
 msgctxt "tools.repair_files.incomplete"
@@ -88468,6 +89647,12 @@ msgid_plural "{n} need a fingerprint first and are left out."
 msgstr[0] "{n} morceau a d’abord besoin d’une empreinte et est exclu."
 msgstr[1] "{n} morceaux ont d’abord besoin d’une empreinte et sont exclus."
 msgstr[2] "{n} morceaux ont d’abord besoin d’une empreinte et sont exclus."
+
+#. Title after a restore. The text says which copies had to stay, and why.
+#: src/beatneat/ui/messages_tools_shared.py:RESTORE_COPIES_KEPT
+msgctxt "tools.restore_copies_kept"
+msgid "Copies stay in the recovery folder"
+msgstr "Des copies restent dans le dossier de récupération"
 
 #. Status line after a restore that did not put any files back.
 #: src/beatneat/ui/messages_tools_shared.py:TOOL_RESTORE_NONE
@@ -90790,6 +91975,12 @@ msgstr "Copie actuelle et nouvelle"
 msgctxt "tools.servers.jriver_continue"
 msgid "Continue the repair"
 msgstr "Reprendre la réparation"
+
+#. JRiver, title of the question before Undo of a copied playlist.
+#: src/beatneat/ui/messages_tools_shared.py:JRIVER_COPY_UNDO
+msgctxt "tools.servers.jriver_copy_undo"
+msgid "Undo the copy in JRiver"
+msgstr "Annuler la copie dans JRiver"
 
 #. Media and Plex tools, servers jriver done.
 #: src/beatneat/ui/messages_tools_plex.py:SERVERS_JRIVER_DONE
@@ -93860,6 +95051,63 @@ msgctxt "tools.sound.said_gone"
 msgid "The file isn't there now. Turn on its drive or share, or scan its folder if you moved the file."
 msgstr "Le fichier est introuvable. Connectez le disque ou le partage, ou analysez le dossier si vous avez déplacé le fichier."
 
+#. Sound workshop. A note on a song, before and after the new file is written. Chapter marks are the places in a long song or a book to which a player can jump. Silence was cut off the song, and a part of these chapters with it.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_MARKS_CUT
+msgctxt "tools.sound.said_marks_cut"
+msgid "{n} chapter mark begins or ends at the cut now."
+msgid_plural "{n} chapter marks begin or end at the cut now."
+msgstr[0] "{n} marque de chapitre commence ou se termine maintenant à la coupe."
+msgstr[1] "{n} marques de chapitre commencent ou se terminent maintenant à la coupe."
+msgstr[2] "{n} marques de chapitre commencent ou se terminent maintenant à la coupe."
+
+#. Sound workshop. A note on a song, before and after the new file is written. Chapter marks are the places in a long song or a book to which a player can jump. Why this song can't be saved as MP3.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_MARKS_FULL
+msgctxt "tools.sound.said_marks_full"
+msgid "The chapter pictures take up more room than an MP3 can hold."
+msgstr "Les images des chapitres prennent trop de place pour un fichier MP3."
+
+#. Sound workshop. A note on a song, before and after the new file is written. Chapter marks are the places in a long song or a book to which a player can jump. Silence was cut off the song, and these whole chapters with it.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_MARKS_GONE
+msgctxt "tools.sound.said_marks_gone"
+msgid "{n} chapter mark lies in the part that is cut away and goes with it."
+msgid_plural "{n} chapter marks lie in the part that is cut away and go with it."
+msgstr[0] "{n} marque de chapitre se trouve dans la partie coupée et disparaît avec elle."
+msgstr[1] "{n} marques de chapitre se trouvent dans la partie coupée et disparaissent avec elle."
+msgstr[2] "{n} marques de chapitre se trouvent dans la partie coupée et disparaissent avec elle."
+
+#. Sound workshop. A note on a song, before and after the new file is written. Chapter marks are the places in a long song or a book to which a player can jump. Why this song can't be saved as AAC or ALAC.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_MARKS_LATE
+msgctxt "tools.sound.said_marks_late"
+msgid "A chapter mark comes too late for an M4A file."
+msgstr "Une marque de chapitre arrive trop tard pour un fichier M4A."
+
+#. Sound workshop. A note on a song, before and after the new file is written. Chapter marks are the places in a long song or a book to which a player can jump. The new format, such as WAV, has no place for them.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_MARKS_LOST
+msgctxt "tools.sound.said_marks_lost"
+msgid "{n} chapter mark can't be kept in this format."
+msgid_plural "The {n} chapter marks can't be kept in this format."
+msgstr[0] "{n} marque de chapitre ne peut pas être conservée dans ce format."
+msgstr[1] "Les {n} marques de chapitre ne peuvent pas être conservées dans ce format."
+msgstr[2] "Les {n} marques de chapitre ne peuvent pas être conservées dans ce format."
+
+#. Sound workshop. A note on a song, before and after the new file is written. Chapter marks are the places in a long song or a book to which a player can jump. How much extra space the copies take, in megabytes.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_MARKS_PICTURES
+msgctxt "tools.sound.said_marks_pictures"
+msgid "The chapter pictures make the new file about {n} MB larger, because an MP3 keeps a copy for each chapter."
+msgstr "Les images des chapitres rendent le nouveau fichier plus lourd d'environ {n} Mo, car un MP3 garde une copie pour chaque chapitre."
+
+#. Sound workshop. A note on a song, before and after the new file is written. Chapter marks are the places in a long song or a book to which a player can jump. Why a song that would be cut is left as it is.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_MARKS_UNREADABLE
+msgctxt "tools.sound.said_marks_unreadable"
+msgid "Its chapter marks can't be read, so they can't move with the cut."
+msgstr "Les marques de chapitre sont illisibles et ne peuvent donc pas être décalées avec la coupe."
+
+#. Sound workshop and Convert songs. Why one song of a run was not written: its tags hold a value that no format foresees.
+#: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_ODD
+msgctxt "tools.sound.said_odd"
+msgid "Something in this song can't be written, so the song stays as it is."
+msgstr "Quelque chose dans ce titre ne peut pas être écrit, le titre reste donc tel quel."
+
 #. Sound workshop. Beside Check, which is off. The place is a drive such as E:\ or a share.
 #: src/beatneat/ui/messages_tools_audio.py:SOUND_SAID_REACH
 msgctxt "tools.sound.said_reach"
@@ -95173,6 +96421,18 @@ msgstr "Votre bibliothèque contient une autre copie. Comparez-les ou cochez d�
 msgctxt "tools.trim.marked"
 msgid "Marked to trim"
 msgstr "À couper"
+
+#. Trim song starts and ends. A row of the question before a song is cut. The next column says that they move with the music.
+#: src/beatneat/ui/messages_tools_audio.py:TRIM_MARKS
+msgctxt "tools.trim.marks"
+msgid "Chapter marks"
+msgstr "Marques de chapitre"
+
+#. Trim song starts and ends. What happens to the chapter marks of a song that is cut.
+#: src/beatneat/ui/messages_tools_audio.py:TRIM_MARKS_MOVED
+msgctxt "tools.trim.marks_moved"
+msgid "Move with the music"
+msgstr "Se décalent avec la musique"
 
 #. Trim cannot check for silence until FFmpeg is available.
 #: src/beatneat/ui/messages_tools_audio.py:TRIM_NEEDS_FFMPEG
@@ -100954,3 +102214,75 @@ msgstr "{time} pour cette étape"
 msgctxt "work.stage_pace"
 msgid "The time left for this step comes from recently finished songs."
 msgstr "La durée restante de cette étape est calculée d’après les derniers morceaux terminés."
+
+#. Title and status line when a Full Auto run stopped. The reason follows.
+#: src/beatneat/ui/messages_tools_shared.py:FULL_AUTO_STOPPED
+msgctxt "write.full_auto_stopped"
+msgid "Full Auto did not finish"
+msgstr "Le mode automatique ne s’est pas terminé"
+
+#. Settings, Plex: the connection test got an answer that is not one of Plex.
+#: src/beatneat/ui/messages_tools_shared.py:PLEX_ANSWER_UNREADABLE
+msgctxt "write.plex_answer_unreadable"
+msgid "BeatNeat can't read the server's answer. Check the address, then connect again."
+msgstr "BeatNeat ne peut pas lire la réponse du serveur. Vérifiez l’adresse, puis reconnectez-vous."
+
+#. Title and status line when a write of tags, names or covers stopped. The reason follows.
+#: src/beatneat/ui/messages_tools_shared.py:WRITE_STOPPED
+msgctxt "write.stopped"
+msgid "The change did not finish"
+msgstr "La modification ne s’est pas terminée"
+
+#. After a change that stopped, when the reason does not say what happened to the files.
+#: src/beatneat/ui/messages_tools_shared.py:WRITE_STOPPED_CHECK
+msgctxt "write.stopped_check"
+msgid "Check Activity to see which files changed before you try again."
+msgstr "Regardez dans l’activité quels fichiers ont changé avant de réessayer."
+
+#. A copy stopped before the original changed. Only the drive letter may be shown.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_BACKUP
+msgctxt "write_space.backup"
+msgid "The drive for the backup folder is full."
+msgstr "Le lecteur du dossier de sauvegarde est plein."
+
+#. A copy stopped before the original changed. Only the drive letter may be shown.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_DESTINATION
+msgctxt "write_space.destination"
+msgid "The drive for the destination folder is full."
+msgstr "Le lecteur du dossier de destination est plein."
+
+#. A copy stopped before the original changed. Only the drive letter may be shown.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_DRIVE
+msgctxt "write_space.drive"
+msgid "Drive {drive} is full."
+msgstr "Le lecteur {drive} est plein."
+
+#. A copy stopped before the original changed. Only the drive letter may be shown.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_FREE
+msgctxt "write_space.free"
+msgid "{size} free."
+msgstr "{size} libres."
+
+#. A full drive stopped a copy, and BeatNeat can't prove that the file is its own.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_LEFT
+msgctxt "write_space.left"
+msgid "An unfinished file may be left at “{path}”. Check it before you delete it."
+msgstr "Un fichier inachevé peut encore se trouver dans « {path} ». Vérifiez-le avant de le supprimer."
+
+#. A copy stopped before the original changed. Only the drive letter may be shown.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_NEEDED
+msgctxt "write_space.needed"
+msgid "This copy needs at least {size}."
+msgstr "Cette copie nécessite au moins {size}."
+
+#. A copy stopped before the original changed. Only the drive letter may be shown.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_UNCHANGED
+msgctxt "write_space.unchanged"
+msgid "Nothing changed."
+msgstr "Rien n’a changé."
+
+#. A copy stopped before the original changed. Only the drive letter may be shown.
+#: src/beatneat/ui/messages_tools_shared.py:SPACE_UNKNOWN
+msgctxt "write_space.unknown"
+msgid "BeatNeat couldn't check the free space."
+msgstr "BeatNeat n’a pas pu vérifier l’espace libre."

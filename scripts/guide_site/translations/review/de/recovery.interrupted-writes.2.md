@@ -38,11 +38,21 @@
   wenn Sie ihn nicht mehr brauchen.
 - Unter Linux und macOS prüft BeatNeat eine übrig gebliebene Kopie vor dem Entfernen
   erneut in einem privaten Ordner. Belegt eine andere Datei den alten Namen, lässt
-  BeatNeat diese Datei unberührt. Bewahren Sie jeden danebenliegenden versteckten Ordner
-  namens `.beatneat-recovery-…` auf, bis Sie beide Dateien geprüft haben. Wurde die
-  Wiederherstellung vorzeitig gestoppt, ist die Datei unter dem alten Namen möglicherweise
-  unvollständig. Lässt sich auf dem Laufwerk kein privater Ordner anlegen, prüfen Sie
-  die unterbrochene Änderung unter **Aktivität**.
+  BeatNeat diese Datei unberührt. Stoppt BeatNeat dazwischen, gibt der nächste Start der
+  Kopie ihren alten Namen zurück oder schließt das Entfernen ab. Lässt sich auf dem Laufwerk
+  kein privater Ordner anlegen, prüfen Sie die unterbrochene Änderung unter **Aktivität**.
+  In einem Windows-Ordner, den ein Linux-Container mitnutzt, muss BeatNeat die Datei nach
+  dem Verschieben eventuell schließen und erneut öffnen. BeatNeat prüft, ob es dieselbe
+  Datei mit demselben Inhalt ist. Kann das Laufwerk die Datei nicht eindeutig erkennen,
+  lässt BeatNeat sie an ihrem Platz.
+- **Dateien in einem versteckten Ordner.** Belegt nichts, wem die Dateien in einem Ordner namens
+  `.beatneat-recovery-…` oder `.convert-…` gehören, lässt BeatNeat sie dort. Der nächste Start
+  nennt den Ordner einmal. **Aktivität** zeigt alle Orte, auch ungeprüfte Ordner und
+  zurückgelegte oder beiseitegelegte Dateien. Muss eine Kopie dort bleiben, lässt BeatNeat
+  sie beim nächsten Start im selben Ordner. Schließen Sie fehlende Laufwerke an und prüfen
+  Sie den freien Platz im Wiederherstellungsordner. Ein Scan findet auch ältere Ordner.
+  Vergleichen Sie die Dateien vor dem Verschieben oder Löschen mit Ihren Titeln.
+  Eine Datei am alten Ort kann unvollständig sein.
 - Entspricht der Inhalt einer Datei weder den zum Schreiben freigegebenen Daten noch dem
   Original, bleibt ihr Status **Wiederherstellung nötig**.
 

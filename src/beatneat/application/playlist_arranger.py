@@ -31,6 +31,8 @@ from beatneat.application.playlist_contract import (
     Claim,
     Document,
     FactReader,
+    LooksFirst,
+    PlaylistChanges,
     PlaylistControls,
     PlaylistNotice,
     PlaylistReading,
@@ -91,13 +93,17 @@ class PlaylistArranger:
         previews: ArrangePreviews,
         facts: FactReader,
         writing: Callable[[], AbstractContextManager[object]] = nullcontext,
+        copies: Sequence[PlaylistChanges] = (),
     ) -> None:
         """``writing``: takes the right to write for one confirmation or one playlist, so other
-        work gets its turn between two playlists. It raises when another program has it."""
+        work gets its turn between two playlists. It raises when another program has it.
+        ``copies`` (0.9.12): copies in programs whose own playlists are not listed here (JRiver).
+        History shows them, and they are undone here too."""
 
         self.sources = {source.program: source for source in sources}
         self.writers = {writer.program: writer for writer in writers}
         self.previews, self.facts, self.writing = previews, facts, writing
+        self.changers: tuple[PlaylistChanges, ...] = (*self.writers.values(), *copies)
 
     # ---- reading --------------------------------------------------------------------------------
     def listing(self, controls: PlaylistControls | None = None) -> Document:
@@ -168,7 +174,7 @@ class PlaylistArranger:
 
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("Choose 1 to 500 changes.")
-        rows = [change for writer in self.writers.values() for change in writer.changes(limit)]
+        rows = [change for changer in self.changers for change in changer.changes(limit)]
         rows.sort(key=lambda change: change.changed_at, reverse=True)
         opened = [change for change in rows if change.state == "open"]
         ended = [change for change in rows if change.state != "open"]
@@ -313,7 +319,7 @@ class PlaylistArranger:
             else:
                 named = _named_controls(controls, order.name, number, len(confirmed))
                 result = self._execute_one(confirmation, saved, order, named)
-            rows.append(_result_document(order.ref, order.name, order.copy_name, result))
+            rows.append(_result_document(order.ref, order.name, order.copy_name, None, result))
         return _results(rows)
 
     def _execute_one(
@@ -359,25 +365,40 @@ class PlaylistArranger:
                 change.ref,
                 change.name,
                 change.copy_name,
+                change.copy_program,
                 WriteResult("refused", change.message, change_id),
             )
         if choice not in change.choices:
             raise ValueError("This can't be done with the change any more. Look at it again.")
         self._require_writing()
+        controls = controls or PlaylistControls()
         result = self._written(
             writer,
             change_id,
-            lambda: writer.settle(change_id, choice, controls or PlaylistControls()),
+            lambda: writer.settle(change_id, choice, controls),
+            (lambda: writer.look_first(change_id, choice, controls))
+            if isinstance(writer, LooksFirst)
+            else None,
         )
-        return _result_document(change.ref, change.name, change.copy_name, result)
+        return _result_document(
+            change.ref, change.name, change.copy_name, change.copy_program, result
+        )
 
     def _written(
-        self, writer: PlaylistWriter, change_id: str, write: Callable[[], WriteResult]
+        self,
+        writer: PlaylistChanges,
+        change_id: str,
+        write: Callable[[], WriteResult],
+        look: Callable[[], WriteResult | None] | None = None,
     ) -> WriteResult:
-        """After an error the journal decides whether the playlist was touched."""
+        """After an error the journal decides whether the playlist was touched. ``look`` comes
+        before the right to write is taken, and can end it."""
 
         before = writer.change(change_id)
         try:
+            ended = None if look is None else look()
+            if ended is not None:
+                return ended
             with self.writing():
                 return write()
         except Exception as exc:
@@ -412,11 +433,11 @@ class PlaylistArranger:
             if change.state == "open"
         )
 
-    def _change(self, change_id: str) -> tuple[PlaylistWriter, ArrangeChange]:
-        for writer in self.writers.values():
-            change = writer.change(change_id)
+    def _change(self, change_id: str) -> tuple[PlaylistChanges, ArrangeChange]:
+        for changer in self.changers:
+            change = changer.change(change_id)
             if change is not None:
-                return writer, change
+                return changer, change
         raise ValueError("BeatNeat has no such change of a playlist.")
 
     def reading(self, ref: PlaylistRef, controls: PlaylistControls) -> PlaylistReading:
@@ -509,13 +530,18 @@ def _named_controls(
 
 
 def _result_document(
-    ref: PlaylistRef, name: str, copy_name: str | None, result: WriteResult
+    ref: PlaylistRef,
+    name: str,
+    copy_name: str | None,
+    copy_program: str | None,
+    result: WriteResult,
 ) -> Document:
     return {
         "playlist": str(ref),
         "program": ref.program,
         "name": name,
         "copy_name": copy_name,
+        "copy_program": copy_program,
         **result.document(),
     }
 

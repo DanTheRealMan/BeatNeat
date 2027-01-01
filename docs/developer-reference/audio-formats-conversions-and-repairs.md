@@ -797,6 +797,13 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
   MP3) and returns the backend's result with `content_format`. `inspect_audio_integrity` sniffs
   from its own open handle (64-byte windows) and audits the content's container.
 - `write_readiness` and the writer's MP4 guard name the rename the file needs.
+- Only `application/comparison_reader.py` can use `audio/legacy_m4a.py` for an
+  `.m4a` without `ftyp`. The read-only comparison requires one local, contiguous AAC-LC
+  stream, 32-bit offsets and at most 500,000 explicit sample sizes. It binds playback
+  headers, edits, decoder configuration, timing, sizes and media bytes. Unknown freeform
+  tags, including gapless trim, prevent a sound comparison. No decode is implied.
+  Sound version 1002 is separate from the ordinary media payload used by Duplicates.
+  A change of method alone cannot prove a tag-only edit. No writer or repair uses this path.
 - `automation/content_mismatch_operations.ContentMismatchAudit` is `library.content_mismatch.audit`
   (catalog, dispatch, run spec, HTTP, MCP). Each file is opened once (`media.read_container`, which
   raises where `sniff_container` answers None), so one that can't be opened counts as `unreadable`
@@ -994,7 +1001,11 @@ The same samples go to BeatNeat through a pipe, which hashes them.
 - **Cut** keeps whole samples. A song that is only cut keeps every other sample as it was.
 - **Mono or stereo** mixes the channels by their loudspeakers, not by their number, and so that no
   sum can clip (`audio/speaker_layouts.py`). The channel for low effects is left out. A file with
-  three or more channels that doesn't say where they belong is refused.
+  three or more channels that doesn't say where they belong is refused. FFmpeg and fpcalc can't mix
+  one or two channels that are marked as back or side. `ordinary_names` calls these mono or stereo
+  for the formats that have no such marks, for the sample to listen to and for the copies that
+  fpcalc reads. It moves no sample: the copy of a new file is made from the samples that were
+  proven, and their hash is compared.
 - **Rumble** is a fourth-order Butterworth high-pass.
 - **Tone** uses the shelves and bells of the audio EQ cookbook.
 - **Range** has one gain for all channels and looks 50 ms ahead. 2:1 or 3:1 begins at -48 dB, and
@@ -1179,8 +1190,15 @@ change is a jump inside it (`PlaybackEngine.move`), and the first new sound come
 
 What a new file gets, and how BeatNeat knows it later (0.9.11):
 
+- `domain/chapters.py` (0.9.12): the rules without files. `as_held` says what a format keeps of the
+  marks and names the rest, `after_cut` moves them, `same_marks` compares them.
 - `audio/chapters.py`: `read_chapters` and `write_chapters` for ID3 `CHAP`, Vorbis `CHAPTER001` and
-  the MP4 chapter list. MP4 is written by its own code, which moves the sample offsets with it.
+  MP4. `carry_chapters` gives a new file the marks of its song, moved by a cut, and reads them back.
+  In the same format, ID3 frames keep all their parts.
+- `audio/mp4_chapters.py` (0.9.12): the chapter track of an MP4 file (text and pictures) and its
+  `chpl` list. The samples go into an `mdat` box of their own, which begins with `CHAPTER_BOX_MARK`,
+  and the offsets of the sound move with the box that holds them. `mp4_media_payload_digest` leaves
+  that box out, and the audit doesn't take the pictures for a video.
 - `audio/sound_note.py` and `application/sound_marks.py`: the `BEATNEAT_SOUND` tag. `mark_tags` for
   another format, `mark_file` for the same one, `counted_file` for what a file counts as.
 - `application/audio_origins.py`: `sound_of` says from the journal what was done to a file, also after

@@ -168,6 +168,32 @@ def test_a_large_run_never_hides_the_ones_before_it(runs: Runs) -> None:
     assert "tidewater 3" in row.search_text
 
 
+def test_tied_times_keep_the_same_folders_and_pages(runs: Runs) -> None:
+    # One append gives every event the very same time. Neither name order nor newest first
+    # puts the first folder in the right place.
+    runs.journal.append_many(
+        [
+            runs._event(run, place, state)
+            for run, place in ((_SMALL, 2), (_SMALL, 0), (_RUN, 1))
+            for state in ("STARTED", "STAGED", "COMMITTED")
+        ]
+    )
+    first = runs.row(_SMALL)
+    assert first.detail.startswith("Tidewater 2 and 1 more folder")
+    assert first.count == 2
+    details = read_activity_detail(runs.sessions, first)
+    assert [item.operation_id for item in details.undo_items] == [
+        f"3{place:031}" for place in (2, 0)
+    ]
+    pages = [read_activity(runs.sessions, offset=n, limit=1) for n in (0, 1)]
+    assert [page.total for page in pages] == [2, 2]
+    assert [page.entries[0] for page in pages] == [first, runs.row(_RUN)]
+    for place in range(TOOL_JOURNAL_LIMIT):
+        runs.add(_LATER, place, "STAGED", "COMMITTED")
+    counted = runs.row(_SMALL)
+    assert (counted.detail, counted.count) == (first.detail, first.count)
+
+
 def test_a_run_that_was_read_whole_keeps_its_folders_when_a_newer_one_comes(runs: Runs) -> None:
     for place in range(4):
         runs.add(_SMALL, place, "STAGED", "COMMITTED")

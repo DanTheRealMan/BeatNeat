@@ -1458,10 +1458,10 @@ class FullAutoController(JobController):
                 # 0.8.62: a batch that failed while it ran leaves nothing to continue (one
                 # that could not start keeps a paused batch's tracks left).
                 self.durable.finished()
-        self._window.status_label.setText("Full Auto Process failed closed")
+        self._window.status_label.setText(words.FULL_AUTO_STOPPED())
         self._window.status_label.setToolTip(detail)
         self._window._show_operation_warning(
-            "Full Auto Process unavailable", f"No unverified change was allowed.\n\n{detail}"
+            words.FULL_AUTO_STOPPED(), f"{detail}\n\n{words.WRITE_STOPPED_CHECK()}"
         )
 
     @Slot()

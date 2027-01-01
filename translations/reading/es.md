@@ -1088,18 +1088,18 @@ Esta lista tiene 2 partes. Así encuentras el número de una frase:
 | 3264 | 1 · Kodi forgot {n} picture<br>2 · Kodi forgot {n} pictures<br>1 000 000 · Kodi forgot {n} pictures | 1 · Kodi olvidó {n} imagen<br>2 · Kodi olvidó {n} imágenes<br>1 000 000 · Kodi olvidó {n} de imágenes |
 | 3265 | 1 · Gave back {n} approval<br>2 · Gave back {n} approvals<br>1 000 000 · Gave back {n} approvals | 1 · {n} aprobación restablecida<br>2 · {n} aprobaciones restablecidas<br>1 000 000 · {n} de aprobaciones restablecidas |
 
-## 2. Otros textos por página (13803)
+## 2. Otros textos por página (14018)
 
 | Página | Cantidad |
 | --- | ---: |
-| [Inicio](../es.po) | 666 |
+| [Inicio](../es.po) | 672 |
 | [Revisión](../es.po) | 1216 |
 | [Biblioteca](../es.po) | 1140 |
-| [Duplicados](../es.po) | 934 |
-| [Actividad](../es.po) | 734 |
-| [Herramientas](../es.po) | 6291 |
-| [Estadísticas](../es.po) | 1245 |
-| [Ajustes](../es.po) | 900 |
+| [Duplicados](../es.po) | 936 |
+| [Actividad](../es.po) | 764 |
+| [Herramientas](../es.po) | 6450 |
+| [Estadísticas](../es.po) | 1246 |
+| [Ajustes](../es.po) | 917 |
 | [Configuración inicial](../es.po) | 319 |
 | [Modo automático](../es.po) | 132 |
 | [Entrada](../es.po) | 2 |

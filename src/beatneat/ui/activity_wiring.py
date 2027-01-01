@@ -67,6 +67,7 @@ from beatneat.application.activity_feed import (
     read_activity_detail,
 )
 from beatneat.application.external_edits import ExternalEdit, collect_external_edits
+from beatneat.application.filename_rename import FilenameRenameError
 from beatneat.application.format_conversion_transactions import ORIGINAL_BACK
 from beatneat.application.gui_yield import wait_for_drawing
 from beatneat.application.program_activity import ProgramChange
@@ -137,6 +138,7 @@ from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.shell_banners import BannerAction
 from beatneat.ui.sidecar_settlement_dialog import ask_sidecar_choice, checked_preview
 from beatneat.ui.sound_activity_words import sound_undo_done, sound_undo_spec, sound_undo_target
+from beatneat.ui.system_error_words import plain_words
 from beatneat.ui.table_widgets import save_list_preferences
 from beatneat.ui.tool_server_service import NoAnswer, ToolWriteRoute
 from beatneat.ui.window_jobs import JobControls, WindowJob
@@ -412,6 +414,8 @@ class ActivityController(QObject):
         self._comparison_holder: LeaseHolder | None = None
         self._comparison_token: str | None = None
         self._picture_review: PictureReview | None = None
+        # The albums of a Rename that can't go back, by operation: their songs and the reason.
+        self._albums_left: Mapping[str, tuple[int, str]] = {}
         self._comparison_choice: str | None = None
         self._closed = False
         # 0.8.59: "Always show the journal", remembered as interface state (not a setting):
@@ -1096,6 +1100,8 @@ class ActivityController(QObject):
             self.update_undo_state()
             return
         factory = window._create_ui_automation_service
+        # The question named the albums that can't go back: the Undo leaves those alone.
+        left = self._albums_left if phase == _RENAME_UNDO else {}
         boundary = self._begin_undo(
             phase, entry.undo_asked, cancellable=holder is not None or bool(entry.undo_parts)
         )
@@ -1122,7 +1128,7 @@ class ActivityController(QObject):
             try:
                 if not entry.undo_parts:
                     return call(entry.undo_operation_id or "")
-                return _selected_rename_undo(entry, phase, call, progress, boundary)
+                return _selected_rename_undo(entry, phase, call, progress, boundary, left)
             finally:
                 if service is not None:
                     service.close()
@@ -1140,25 +1146,30 @@ class ActivityController(QObject):
             or result.get("operation_id") != entry.undo_operation_id
             or not isinstance(result.get("restored_paths"), list)
             or not result["restored_paths"]
-            or len(result["restored_paths"]) != entry.undo_asked
+            or len(result["restored_paths"]) + _songs_left(result) != entry.undo_asked
         ):
             self._on_tool_undo_failed(_RENAME_PREVIEW, msg.WHOLE_INVALID())
             return
-        notes = tuple(
-            str(value)
-            for name in (
-                "restored_paths",
-                "restored_companion_paths",
-                "folder_image_notes",
-                "lyrics_notes",
-                "restored_playlist_paths",
+        self._albums_left = result.get("albums_left", {})
+        notes = (
+            _albums_left_words(result)
+            + tuple(
+                str(value)
+                for name in (
+                    "restored_paths",
+                    "restored_companion_paths",
+                    "folder_image_notes",
+                    "lyrics_notes",
+                    "restored_playlist_paths",
+                )
+                for value in result.get(name, ())
             )
-            for value in result.get(name, ())
-        ) + tuple(filter(None, [playlists_left_words([result])]))
+            + tuple(filter(None, [playlists_left_words([result])]))
+        )
         spec = WriteDialogSpec(
             title=msg.WHOLE_UNDO(),
             operation=msg.WHOLE_RESTORE(),
-            scope=msg.WHOLE_SONGS(n=entry.undo_asked),
+            scope=msg.WHOLE_SONGS(n=len(result["restored_paths"])),
             changes=notes,
             unchanged=(msg.WHOLE_UNCHANGED_TAGS(),),
             sequence=(msg.WHOLE_VERIFY(),),
@@ -1781,11 +1792,14 @@ class ActivityController(QObject):
                 not isinstance(result, dict)
                 or not result.get("operation_id")
                 or result.get("parent_operation_id") != entry.undo_operation_id
-                or result.get("restored_count") != entry.undo_asked
+                or result.get("restored_count", 0) + _songs_left(result) != entry.undo_asked
             ):
                 self._on_tool_undo_failed(phase, msg.ACTIVITY_NOTICE_RESULT_MISSING())
                 return
             window.library_page._after_whole_rename()
+            if result.get("albums_left") or result.get("unfinished"):
+                self._some_albums_back(result)
+                return
             self.workspace.show_notice(
                 f"{msg.WHOLE_RESTORED()} {playlists_left_words([result])}".strip()
             )
@@ -2017,7 +2031,8 @@ class ActivityController(QObject):
                     undone.words or msg.ACTIVITY_NOTICE_REPAIR_INCOMPLETE(),
                 )
                 return
-            detail = msg.ACTIVITY_NOTICE_RESTORED()
+            hidden = entry.tracks and entry.tracks[0].operation == "hidden_songs"
+            detail = activity.HIDDEN_UNDONE() if hidden else msg.ACTIVITY_NOTICE_RESTORED()
             if entry.undo_operation == _FRAME_UNDO:
                 if isinstance(result, dict) and result.get("projection_pending"):
                     # 0.8.64: its cleanup waits; Needs you shows it with its choices.
@@ -2035,7 +2050,8 @@ class ActivityController(QObject):
                 return
             detail = str(result.get("message") or msg.ACTIVITY_NOTICE_ALBUM_VERIFIED())
         if isinstance(result, dict) and result.get("new_file_note"):
-            detail += f" {result['new_file_note']}"  # 0.9.10: the song can be there twice now
+            # 0.9.10: the song can be there twice now.
+            detail += f" {plain_words(str(result['new_file_note']))}"
         if isinstance(result, dict) and result.get("saved_covers_note"):
             detail += f" {result['saved_covers_note']}"
         if isinstance(result, dict) and result.get("navidrome_note"):
@@ -2047,7 +2063,10 @@ class ActivityController(QObject):
         else:
             window.tools_wiring.after_tool_write(entry.source if entry is not None else "")
         if entry is not None and entry.undo_operation_id:
-            window.tools_wiring.undone_in_activity((entry.undo_operation_id,))
+            songs = entry.undo_parts if entry.undo_operation == _LOSSLESS_UNDO else ()
+            window.tools_wiring.undone_in_activity(
+                (entry.undo_operation_id, *(song.operation_id for song in songs))
+            )
         title = (
             msg.ACTIVITY_UNDO_FINISHED(title=entry_words(entry)[0])
             if entry is not None
@@ -2064,6 +2083,25 @@ class ActivityController(QObject):
         )
         if isinstance(result, dict):
             window.report_media_server_refresh(result.get("media_server_refresh"))
+        self.mark_stale()
+        self.update_undo_state()
+
+    def _some_albums_back(self, result: Mapping[str, Any]) -> None:
+        """0.9.12: one album that can't go back does not keep the others from it."""
+
+        back = msg.RENAME_UNDO_BACK(n=result["restored_count"])
+        _songs, unfinished = result.get("unfinished", (0, ""))
+        lines = (
+            back,
+            rename_failure(plain_words(unfinished)),
+            *_albums_left_words(result),
+            playlists_left_words([result]),
+        )
+        self._window._show_operation_warning(
+            msg.ACTIVITY_NOTICE_INCOMPLETE(), "\n".join(filter(None, lines))[:2000]
+        )
+        self.workspace.show_notice(f"{msg.ACTIVITY_NOTICE_INCOMPLETE()} · {back}")
+        self._window.report_media_server_refresh(result.get("media_server_refresh"))
         self.mark_stale()
         self.update_undo_state()
 
@@ -2161,8 +2199,10 @@ class ActivityController(QObject):
             self.mark_stale()
             self.update_undo_state()
             return
-        # 0.9.10: a tool's Undo that was refused says so too, with its reason.
-        refused = message.startswith(("Nothing was undone", "Undo refused"))
+        # 0.9.10: a tool's Undo that was refused says so too, with its reason (0.9.12: known from
+        # the record itself, before its words are in the desktop's language).
+        refused = message.startswith(("Nothing was undone", "Undo refused", "Undo was refused"))
+        message = plain_words(message)
         if refused:
             message = rename_failure(message)
         missing_repair = message == msg.JRIVER_REPAIR_ADDRESS.text
@@ -2753,9 +2793,17 @@ def _selected_rename_undo(
     call: Callable[[str], object],
     progress: Callable[[int, int, str], None],
     boundary: ScanCancellationToken | None,
+    leave: Mapping[str, tuple[int, str]] | None = None,
 ) -> object:
-    """Validate every album receipt in newest-first order, in preview and again in Undo."""
+    """Validate every album receipt in newest-first order, in preview and again in Undo.
+
+    0.9.12: each album is one Rename in the journal, so an album that is refused stays whole at
+    its new names and the others go back. ``albums_left`` has its songs and the reason. The Undo
+    passes over the albums of ``leave``, which the question already named. An album that stopped
+    in the middle ends the Undo: ``unfinished`` has the reason and the songs not asked for, because
+    nobody can say of them yet that they keep their new names."""
     result: dict[str, Any] = {}
+    left = dict(leave or {})
     done = 0
     total = entry.undo_asked
     last_operation = None
@@ -2767,7 +2815,20 @@ def _selected_rename_undo(
         )
         if boundary and boundary.checkpoint():
             return {"cancelled": True, "restored_count": done if phase == _RENAME_UNDO else 0}
-        reply = call(part.operation_id)
+        if part.operation_id in left:
+            continue
+        try:
+            reply = call(part.operation_id)
+        except FilenameRenameError as error:
+            if error.code == "filename_rename_recovery_required":
+                if not done:
+                    raise
+                if phase == _RENAME_UNDO:
+                    rest = total - done - sum(count for count, _reason in left.values())
+                    result["unfinished"] = (rest, str(error))
+                    break
+            left[part.operation_id] = (part.count, str(error))
+            continue
         if isinstance(reply, NoAnswer):
             return reply
         if not isinstance(reply, dict) or reply.get("cancelled"):
@@ -2799,12 +2860,32 @@ def _selected_rename_undo(
         ):
             result.setdefault(key, []).extend(reply.get(key, ()))
         done += part.count
+    if not done:
+        # What the question already named is no news: the first new reason, when there is one.
+        new = [reason for key, (_count, reason) in left.items() if key not in (leave or {})]
+        raise FilenameRenameError(next(iter(new or [reason for _, reason in left.values()])))
+    if left:
+        result["albums_left"] = left
     result.update(
         operation_id=entry.undo_operation_id if phase == _RENAME_PREVIEW else last_operation,
         parent_operation_id=entry.undo_operation_id,
         restored_count=done,
     )
     return result
+
+
+def _songs_left(result: Mapping[str, Any]) -> int:
+    unfinished, _reason = result.get("unfinished", (0, ""))
+    left = result.get("albums_left", {})
+    return int(unfinished + sum(count for count, _reason in left.values()))
+
+
+def _albums_left_words(result: Mapping[str, Any]) -> tuple[str, ...]:
+    left = result.get("albums_left", {})
+    if not left:
+        return ()
+    reasons = (rename_failure(plain_words(reason)) for _count, reason in left.values())
+    return (msg.RENAME_UNDO_ALBUMS_LEFT(n=len(left)), *reasons)
 
 
 def _ended_early(phase: str, result: Mapping[str, Any]) -> bool:
@@ -3360,6 +3441,26 @@ def tool_undo_spec(entry: ActivityEntry) -> WriteConfirmationSpec:
             scope=scope,
         )
     if entry.source == "lossless_audio_repair":
+        if entry.tracks and entry.tracks[0].operation == "hidden_songs":
+            from beatneat.ui import messages_tools_audio as audio
+
+            return WriteConfirmationSpec(
+                title=title,
+                summary=activity.HIDDEN_UNDO(),
+                scope=scope,
+                rows=tuple(
+                    ChangeRow(
+                        track.title,
+                        audio.REPAIR_FILES_HIDDEN(),
+                        audio.REPAIR_FILES_HIDDEN_AFTER(),
+                        audio.REPAIR_FILES_HIDDEN_NOW(),
+                        track.path or "",
+                    )
+                    for track in entry.tracks[:50]
+                ),
+                steps=(msg.ACTIVITY_REPAIR_CHECK(),),
+                confirm_label=msg.ACTIVITY_REPAIR_CONFIRM(),
+            )
         # 0.8.x (part D): the original comes back whole from managed recovery.
         return WriteConfirmationSpec(
             title=title,

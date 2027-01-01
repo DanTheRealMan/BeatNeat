@@ -1183,6 +1183,18 @@ DUP_MISSING_CHANGED = Message(
     "The songs have changed. Check again before making fingerprints.",
     "Duplicates and fingerprint look-alikes, comparison evidence.",
 )
+DUP_FILTER_MATCHING = Message(
+    "duplicates.filter.matching",
+    "{matching} of {total}",
+    "Groups matching the search and filters out of all groups in this entry.",
+    fields={"matching": "number", "total": "number"},
+)
+DUP_FILTER_SKIPPED_MATCHING = Message(
+    "duplicates.filter.skipped_matching",
+    "Skipped ({counts})",
+    "Skipped groups matching the current filters out of all skipped groups.",
+    fields={"counts": "text"},
+)
 DUP_FILTER_HIDDEN = Message(
     "duplicates.filter_hidden",
     "These filters hide {groups} ({filters}).",

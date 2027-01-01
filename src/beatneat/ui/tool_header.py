@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui import review_messages as labels
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # 0.8.36 (V-12): running text on the page stays near 65 characters wide.
@@ -140,7 +141,7 @@ class TouchChips(QWidget):
             chip.setAccessibleDescription(tip)
             self.chips.append(chip)
             self._row.addWidget(chip)
-        self.setVisible(bool(self.chips))
+        show_part(self, bool(self.chips))
 
     def set_tip(self, touch: Touch, tip: str) -> None:
         """What ``touch`` means for this tool, where the usual explanation would not be true."""

@@ -364,6 +364,9 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.playlists.export.execute": RunKind(
         "Writing a playlist file", "songs", "sync", True, title="Playlist file written"
     ),
+    "library.playlists.copies.renew": RunKind(
+        "Renewing playlist copies", "playlists", "sync", True, title="Playlist copies renewed"
+    ),
     "media_servers.kodi.covers.refresh": RunKind(
         "Refreshing Kodi's covers", "covers", "sync", False, title="Kodi covers refreshed"
     ),

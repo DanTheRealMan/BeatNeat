@@ -38,6 +38,7 @@ from beatneat.domain.playlist_arrange import (
 from beatneat.messages import Message, display_number
 from beatneat.ui import review_messages as words
 from beatneat.ui.table_fit import explain_cut_titles
+from beatneat.ui.write_space_words import space_words, without_left_file
 
 type Index = QModelIndex | QPersistentModelIndex
 
@@ -61,33 +62,38 @@ def notice_words(notice: Mapping[str, Any]) -> tuple[str, str]:
         return words.LISTS_BLOCK_UNREADABLE(
             detail=words.LISTS_BAD_IMPORT()
         ), words.LISTS_HELP_UNREADABLE()
+    if code == "refused":
+        # Its reason is any sentence of the writer.
+        same = helps == words.LISTS_HELP_REFUSED.text
+        return playlist_words(reason), words.LISTS_HELP_REFUSED() if same else helps
     known = _NOTICES.get(code)
     if code in {"export_refused", "refused"}:
         return playlist_words(reason), playlist_words(helps)
     if known is None:
         return reason, helps
-    if helps == known[1].text:
-        helps = known[1]()
-    pattern = re.escape(known[0].text)
-    for field in known[0].fields:
-        pattern = pattern.replace(re.escape(f"{{{field}}}"), f"(?P<{field}>.*)")
-    found = re.fullmatch(pattern, reason, re.DOTALL)
-    if found is None:
+    for help_words in (known[1], *_OTHER_HELP.get(code, ())):
+        if helps == help_words.text:
+            helps = help_words()
+            break
+    fields = _fields(known[0], reason)
+    if fields is None:
         return reason, helps
-    fields = found.groupdict()
     if code == "too_long" and re.fullmatch(r"[0-9,]{1,16}", fields["songs"]):
         digits = fields["songs"].replace(",", "")
         if digits:
             fields["songs"] = display_number(int(digits))
     if code == "not_yet":
         fields["what"] = playlist_words(fields["what"])
-    if code == "unreadable":
+    if code in {"unreadable", "cannot_fill"}:
         fields["detail"] = playlist_words(fields["detail"])
     return known[0](**fields), helps
 
 
 def playlist_words(text: str) -> str:
     """Translate known writer messages at display time. Preserve any unfamiliar evidence."""
+    text, left = without_left_file(text)
+    if left:
+        return f"{playlist_words(text)} {left}"
     for label in (
         words.LISTS_EXPORT_INSIDE,
         words.LISTS_EXPORT_DESTINATION,
@@ -108,6 +114,13 @@ def playlist_words(text: str) -> str:
     ):
         if text == label.text:
             return label()
+    for label in _COPY_SAYS:
+        fields = _fields(label, text)
+        if fields is not None:
+            return label(**fields)
+    copied = _COPIED.fullmatch(text)
+    if copied:
+        return words.LISTS_JRIVER_COPIED(n=int(copied[1].replace(",", "")), name=copied[2])
     copy = re.fullmatch(
         r"BeatNeat makes the new playlist (.+) in Plex\. (.+) stays as it is\.", text, re.S
     )
@@ -131,7 +144,7 @@ def playlist_words(text: str) -> str:
             )
             if count
         )
-    return text
+    return space_words(text)
 
 
 _NOTICES: Final[Mapping[str, tuple[Message, Message]]] = {
@@ -164,7 +177,80 @@ _NOTICES: Final[Mapping[str, tuple[Message, Message]]] = {
     "nothing_to_write": (words.LISTS_BLOCK_NOTHING, words.LISTS_HELP_NOTHING),
     "same_file": (words.LISTS_BLOCK_SAME_FILE, words.LISTS_HELP_SAME_FILE),
     "in_order": (words.LISTS_BLOCK_IN_ORDER, words.LISTS_HELP_IN_ORDER),
+    "copy_missing": (words.LISTS_BLOCK_COPY_MISSING, words.LISTS_HELP_COPY_MISSING),
+    "copy_smart": (words.LISTS_BLOCK_COPY_SMART, words.LISTS_HELP_COPY_SMART),
+    "copy_several": (words.LISTS_BLOCK_COPY_SEVERAL, words.LISTS_HELP_COPY_SEVERAL),
+    "copy_not_ours": (words.LISTS_BLOCK_COPY_OTHER, words.LISTS_HELP_COPY_OTHER),
+    "copy_same": (words.LISTS_BLOCK_COPY_SAME, words.LISTS_HELP_IN_ORDER),
+    "no_answer": (words.LISTS_BLOCK_NO_ANSWER, words.LISTS_HELP_NO_ANSWER),
+    "cannot_fill": (words.LISTS_BLOCK_JRIVER, words.LISTS_HELP_JRIVER),
+    "not_ours": (words.LISTS_BLOCK_NOT_OURS, words.LISTS_HELP_NOT_OURS),
+    "source_empty": (words.LISTS_BLOCK_SOURCE_EMPTY, words.LISTS_HELP_SOURCE_EMPTY),
+    "songs_away": (words.LISTS_BLOCK_SONGS_AWAY, words.LISTS_HELP_SONGS_AWAY),
+    "copy_changed": (words.LISTS_BLOCK_COPY_CHANGED, words.LISTS_HELP_COPY_CHANGED),
+    "copy_gone": (words.LISTS_BLOCK_COPY_GONE, words.LISTS_HELP_COPY_GONE),
+    "copy_moved": (words.LISTS_BLOCK_COPY_MOVED, words.LISTS_HELP_COPY_MOVED),
+    "copy_undone": (words.LISTS_BLOCK_COPY_UNDONE, words.LISTS_HELP_IN_ORDER),
+    "none_listed": (words.LISTS_BLOCK_NONE_LISTED, words.LISTS_HELP_NONE_LISTED),
+    "songs_missing": (words.LISTS_BLOCK_SONGS_MISSING, words.LISTS_HELP_SONGS_MISSING),
+    "songs_not_listed": (words.LISTS_BLOCK_SONGS_NOT_LISTED, words.LISTS_HELP_SONGS_NOT_LISTED),
+    "copy_off": (words.LISTS_BLOCK_COPY_OFF, words.LISTS_HELP_COPY_OFF),
+    "copy_elsewhere": (words.LISTS_BLOCK_COPY_ELSEWHERE, words.LISTS_HELP_COPY_ELSEWHERE),
+    "other_playlist": (words.LISTS_BLOCK_OTHER_PLAYLIST, words.LISTS_HELP_OTHER_PLAYLIST),
+    "song_overdue": (words.LISTS_BLOCK_SONG_OVERDUE, words.LISTS_HELP_SONG_OVERDUE),
 }
+# What helps in one case only.
+_OTHER_HELP: Final[Mapping[str, tuple[Message, ...]]] = {
+    "waiting_song": (words.LISTS_HELP_SONG_WAITS,),
+    "songs_missing": (words.LISTS_HELP_FILES_MISSING,),
+}
+# What the server says of a copy: whole sentences, with the playlist's or the file's name in some.
+_COPY_SAYS: Final[tuple[Message, ...]] = (
+    words.LISTS_BLOCK_COPY_MISSING,
+    words.LISTS_BLOCK_NO_ANSWER,
+    words.LISTS_HELP_JRIVER,
+    words.LISTS_JRIVER_READ_ONLY,
+    words.LISTS_JRIVER_NOT_TESTED,
+    words.LISTS_JRIVER_SIGN_IN,
+    words.LISTS_JRIVER_NO_SIGN_IN,
+    words.LISTS_JRIVER_SAME_NAMES,
+    words.LISTS_JRIVER_OTHER_LIBRARY,
+    words.LISTS_JRIVER_NOTHING,
+    words.LISTS_JRIVER_GO_ON,
+    words.LISTS_JRIVER_BACK,
+    words.LISTS_JRIVER_CHANGED,
+    words.LISTS_JRIVER_STOPPED,
+    words.LISTS_JRIVER_STOPPED_IN,
+    words.LISTS_JRIVER_UNDO_STOPPED,
+    words.LISTS_JRIVER_NOT_KEPT,
+    words.LISTS_JRIVER_NOT_FILLED,
+    words.LISTS_SAYS_GONE_ENTRY,
+    words.LISTS_SAYS_COPY_AGAIN,
+    words.LISTS_SAYS_FILE_AGAIN,
+    words.LISTS_SAYS_NOTHING_DONE,
+    words.LISTS_SAYS_DISK_FULL,
+    words.LISTS_SAYS_OLD_PREVIEW,
+    words.LISTS_SAYS_OTHER_SONGS,
+    words.LISTS_SAYS_NO_FOLDER,
+    words.LISTS_SAYS_NO_FILE,
+    words.LISTS_SAYS_TOO_LARGE,
+    words.LISTS_SAYS_NOT_WRITTEN,
+    words.LISTS_SAYS_IS_THERE,
+    words.LISTS_SAYS_FILE_CHANGED,
+    words.LISTS_SAYS_NOT_KEPT,
+    words.LISTS_SAYS_UNDO_CHANGED,
+)
+_COPIED: Final = re.compile(r'Copied ([0-9][0-9,]{0,15}) songs? to "(.+)" in JRiver\.', re.S)
+
+
+def _fields(label: Message, text: str) -> dict[str, str] | None:
+    """What stands in the places of a sentence. None: ``text`` is another sentence."""
+
+    pattern = re.escape(label.text)
+    for field in label.fields:
+        pattern = pattern.replace(re.escape(f"{{{field}}}"), f"(?P<{field}>.*)")
+    found = re.fullmatch(pattern, text, re.DOTALL)
+    return None if found is None else found.groupdict()
 
 
 def notice_text(notice: Mapping[str, Any]) -> str:

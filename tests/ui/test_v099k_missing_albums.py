@@ -288,10 +288,13 @@ def test_an_artist_is_chosen_and_can_be_chosen_again(qtbot: Any) -> None:
     # The box may say something else by then: the choice is for the artist that was checked.
     from PySide6.QtWidgets import QPushButton
 
-    use = next(
-        b for b in page.findChildren(QPushButton) if b.text() == "Use this artist" and b.isVisible()
-    )
-    use.click()
+    def use() -> list[QPushButton]:
+        buttons = page.findChildren(QPushButton)
+        return [b for b in buttons if b.text() == "Use this artist" and b.isVisible()]
+
+    # The first artist is chosen from the start. The second one gets a button of its own.
+    qtbot.waitUntil(lambda: bool(use()))
+    use()[0].click()
     idle(qtbot, page, lambda: len(page.rows) == 5)
     assert service.calls[-1]["artist_id"] == _PRODUCER["musicbrainz_id"]
     assert "Delta Fenwick · producer (your choice)" in page.note_label.text()

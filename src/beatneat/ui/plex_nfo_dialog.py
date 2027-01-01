@@ -26,6 +26,7 @@ from beatneat.domain.plex_music_nfo import MAX_NFO_BYTES, PLEX_NFO_SUPPORT_NOTE
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.tool_server_service import ToolWriteRoute
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
@@ -323,7 +324,7 @@ class PlexNfoDialog(QDialog):
         details = [f"{path} · {msg.TOOL_NFO_SCANNED(count=result['scope_track_count'])}"]
         if isinstance(previous, dict):
             identity = previous["identity"]
-            details.append(msg.TOOL_NFO_EXISTING(size=identity["size_bytes"]))
+            details.append(msg.TOOL_NFO_EXISTING(size=storage_size(identity["size_bytes"])))
             details.append(f"SHA-256 {identity['sha256_hex']}")
         self.target.setText("\n".join(details))
         replaces = result["action"] == "replace"
@@ -423,7 +424,7 @@ def sidecar_preview_spec(result: dict[str, Any]) -> WriteConfirmationSpec:
     if isinstance(previous := result.get("existing"), dict):
         identity = previous["identity"]
         summary += (
-            f"\n{msg.TOOL_NFO_EXISTING(size=identity['size_bytes'])}\n"
+            f"\n{msg.TOOL_NFO_EXISTING(size=storage_size(identity['size_bytes']))}\n"
             f"SHA-256 {identity['sha256_hex']}"
         )
     return WriteConfirmationSpec(

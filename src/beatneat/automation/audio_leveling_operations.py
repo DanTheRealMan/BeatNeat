@@ -72,7 +72,8 @@ from beatneat.automation.measure_left_out import songs_left_out
 from beatneat.config import UserSettings
 from beatneat.db.audio_leveling_repository import AudioLevelingStore
 from beatneat.db.engine import SessionFactory
-from beatneat.db.inventory_scope import library_files
+from beatneat.db.folded_text import folded_text, text_key
+from beatneat.db.inventory_scope import library_files, of_album
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.audio_leveling import (
@@ -435,11 +436,11 @@ class AudioLevelingOperations:
         elif scope.folder is not None:
             query = query.where(_under(model, _absolute_key(scope.folder, roots)))
         elif scope.album is not None:
-            query = query.where(func.lower(model.album) == scope.album.lower())
+            query = query.where(of_album(model, scope.album))
             if scope.album_artist is not None:
                 query = query.where(
-                    func.lower(func.coalesce(model.album_artist, model.artist))
-                    == scope.album_artist.lower()
+                    text_key(func.coalesce(model.album_artist, model.artist))
+                    == folded_text(scope.album_artist)
                 )
         if scope.suffixes:
             filename = func.lower(model.filename)

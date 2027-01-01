@@ -2226,7 +2226,7 @@ on a radio recording, off the start and end of the selected songs. Nothing runs 
 **The preview** gives each song a `status`:
 
 - `ready`: `removed` (seconds at each end), `length_before_seconds`, `length_after_seconds`,
-  `plan.tag_changes`, `plan.notes`, and for an MP3 `header_ignored`: how many milliseconds more a
+  `plan.tag_changes` (each `removed`, `set`, or `moved` for chapter marks), `plan.notes`, and for an MP3 `header_ignored`: how many milliseconds more a
   player without gapless playback plays. `library_note` says what goes in Review: a waiting proposal,
   because it was made from the old audio, or an approval the file has changed after. The execute's
   result repeats it.
@@ -2239,7 +2239,7 @@ The main reasons:
 |---|---|
 | `unsupported_format` | Not MP3, FLAC, WAV or AIFF |
 | `changed_since_plan`, `plan_mismatch` | Another file, or audio of another length or rate, than the request's |
-| `chapters`, `cue_sheet`, `cue_points`, `times_in_tag`, `timed_lyrics`, `timed_sidecar`, `positions_in_audio` | Times the cut would move, in the file or beside it. `cue_points` are a DJ program's |
+| `chapters`, `cue_sheet`, `cue_points`, `times_in_tag`, `timed_lyrics`, `timed_sidecar`, `positions_in_audio` | Times the cut would move, in the file or beside it. `cue_points` are a DJ program's. Chapter marks move with the cut; `chapters` means that they can't be read |
 | `starts_mid_stream` | The MP3's first frames cannot be kept exactly; the message gives the shortest start cut that works |
 | `header_limit`, `header_mismatch` | The MP3's length header cannot describe the cut, or describes another stream |
 | `damaged`, `truncated_final_frame`, `leading_junk`, `changing_stream` | Repair or replace the file first |
@@ -2303,7 +2303,15 @@ says `needs_choice` and takes `accept_possible_loss`.
 uv run beatneat automation call audio.repair_files.preview --input '{"paths": ["D:/Music/Example/01 Song.mp3"]}'
 ```
 
-**The preview** takes the selected `paths`. `repairs` limits it to some of the four. Each song has a
+For **Hidden songs** send `"repairs": ["hidden_songs"]` with the paths. This works through
+`automation call`, HTTP `/v1/audio/repair-files/preview` and MCP `audio_repair_files_preview`.
+A matching journal gives the step a local `changed_on` date. Null means that nothing is known, not
+that BeatNeat never changed the song. Ask which songs to show and preview just those paths before
+executing. A hidden file gets only the mark repair in a mixed request. Omit this check to use the
+original audio defaults. The desktop preference `tool_check_hidden_songs` never adds it to an
+automation request.
+
+**The preview** takes the selected `paths`. `repairs` limits it to the chosen checks. Each song has a
 `status` and its `repairs`, in the order they run:
 
 - `ready`: at least one repair can run. A second repair is planned for the file as the first one

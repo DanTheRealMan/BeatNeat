@@ -486,6 +486,7 @@ def test_one_write_only_lists_eligible_receipts_and_keeps_folder_separate(qtbot:
     browse = page.findChild(QPushButton, "toolRunBrowse_scope_value")
     assert browse.isHidden() and len(picker.items) == 1
     calls = list(service.calls)
+    field.setFocus()  # a person types here; the window keeps its focus while a page is built
     for term in ("echo", "entry", first["at"][:10]):
         field.clear()
         qtbot.keyClicks(field, term)

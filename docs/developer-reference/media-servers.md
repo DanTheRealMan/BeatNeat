@@ -18,6 +18,30 @@ The resolver looks up that entry in the operating system's keyring only when it 
 request. Profile v93 lists all four settings in `V0848MS_MACHINE_LOCAL_FIELDS` and carries forward
 the portable field set from v92.
 
+## Local evidence for future comparisons
+
+These helpers are internal, not new operations. They open no connection, request no
+scan and change no Library or server records.
+
+- `application/inventory_album_splits.py` compares **only** explicitly selected Library
+  IDs and paths, from two to 256 songs. The last successful, current-format inspection
+  supplies album, album artist and date. Missing tags, stale rows, absent records and
+  failed reads stay distinct. No agreement is possible unless every song has the value.
+  The inventory does not supply a verified release ID or a server album.
+- `domain/media_server_album_splits.py` can also compare caller-verified native credits,
+  release IDs and Jellyfin or Navidrome album groups from one server and library.
+  Do not pass IDs from a reader that silently drops invalid values. Unknown is not a
+  second album. Different tags are not evidence of a server split. Even a complete
+  match between two groupings does not prove the cause or authorize a merge.
+- `application/moved_music_folder.py` compares a pair of single-root audio manifests by
+  relative path, length and full SHA-256. Supply every inventory row under **both** paths,
+  including unreachable records. `folder_records` checks loaded current keys and the
+  saved folders that answered. A copy, overlap, partial scan, reused hash, collision or
+  one unmatched song prevents a whole-folder match. The caller must independently prove
+  both scans were exhaustive and link-free. A completed manifest alone cannot prove that.
+  The result pairs original IDs with evidence. It neither relinks a folder nor transfers
+  reviews, write permissions or history.
+
 ## History warnings before a write
 
 `application/move_warnings.py` uses enabled connections with a configured address.
@@ -664,6 +688,52 @@ holds exactly what that carry moved.
 | `media_servers.jriver.playlists.repair.execute` | `POST /v1/media-servers/jriver/playlists/repair/execute` | `media_servers_jriver_playlists_repair_execute` (destructive) |
 | `media_servers.jriver.playlists.repair.undo` | `POST /v1/media-servers/jriver/playlists/repair/undo` | `media_servers_jriver_playlists_repair_undo` (destructive) |
 | `media_servers.jriver.playlists.journal` | `GET /v1/media-servers/jriver/playlists/journal` | `media_servers_jriver_playlists_journal` |
+
+**A playlist copied to JRiver (0.9.12).** `application/playlist_jriver_copies.py` (`JRiverCopies`)
+fills one static playlist through the same follow-up journal, with the kind `playlist_copy`.
+
+- **BeatNeat creates no playlist.** No call for it is verified, so the person makes an empty one. The
+  copy finds it by its name. A Smartlist, a group or two playlists with that name are refused.
+- **Whose copy it is:** a playlist that holds songs is filled again only when it holds what the last
+  copy of the same source playlist left there. The playlist repair of BeatNeat itself doesn't count
+  as somebody else's change.
+- **The songs** are looked up by their path as JRiver sees it. Each one that JRiver doesn't list, or
+  lists twice, is named in `left_out`.
+- **After a stop,** the line has its backup and no end. `library.playlists.arrange.resolve` takes
+  `continue` or `put_back`. The sender of waiting changes leaves such a copy alone.
+
+**Nightly renewal (0.9.12).** `application/playlist_nightly_copies.py` finds the copies in the
+journals of the playlist files and of JRiver. The choices, the last results and the tries of the night
+are one JSON row in `app_settings`, with the key `playlist-copies`.
+`automation/playlist_nightly_operations.tick` looks every two minutes and starts
+`library.playlists.copies.renew` once the overnight window has begun. A renewal is an ordinary preview
+and write, with `replace` only for BeatNeat's own unchanged copy.
+
+- **No copy gets shorter by mistake.** `_Look` sees each copy as it would be written. If the copy
+  would lose a song while another one isn't found, the whole copy stays. After a Rename the two
+  programs learn of the new file name at different times, and nobody can tell which song it is.
+- **Songs that Plex took out.** After a Rename, a conversion or a duplicate removal, Plex drops the
+  old file from its playlists until BeatNeat puts the new one there. While a note about that is open
+  for the playlist's number (`application/plex_playlist_waits.py`), a renewal reads nothing. It looks
+  again under the playlist writer lock after the final read. A deleted song without another file
+  in its place holds nothing up. The
+  notes don't name their server, so one from another server with the same number counts too.
+- **After 7 days** the reason is `song_overdue`, and `PlexPlaylistOperations.recovery_rows` offers
+  `leave` for overdue entries of one playlist captured in the same batch. Notes without a batch
+  stay separate. Confirmation checks the tick and every journal head again under the writer lock.
+- **A choice that can't be read** counts as not ticked and takes no other one with it. `lost` in the
+  row stays until the person chooses again.
+- **What the last look found** is one row for each copy in `provider_cache_entries`, with the provider
+  `playlist-copies` (`application/playlist_copy_memory.py`). It has JRiver's entry for each place, or
+  why a song stayed behind. JRiver is only asked for the places that changed, and for all of them once
+  a week or when the mapped folders or the library change. A lost row costs one full look.
+- **The same playlist:** Plex's number can belong to another playlist on another server. So the row
+  also keeps Plex's `guid` of the playlist, or the server's own ID with the playlist's name.
+  If the other playlist has the same songs, there is nothing to write, and the row takes that one.
+- **An Undo in JRiver** first looks for every old song, one search for each album folder or song, with
+  progress and Cancel. Only then it takes the right to write.
+- **The list of copies** reads one line of the journal for each playlist
+  (`MediaServerFollowUpJournal.playlist_heads`), not the stored lists of songs.
 
 **A playlist BeatNeat emptied (0.9.9).** A rebuild is `Playlist/Clear` and then
 `Playlist/AddFiles`, so a stop between the two leaves the playlist short. The journal tells it from

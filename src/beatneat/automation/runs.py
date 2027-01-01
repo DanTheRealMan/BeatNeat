@@ -413,6 +413,8 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "library.playlists.arrange.resolve": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "library.playlists.export.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "library.playlists.export.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    # 0.9.12: Stop between two copies leaves the finished ones renewed.
+    "library.playlists.copies.renew": RunSpec(hooks="m3u", items=None, stop="between_items"),
     # 0.9.9: Cancel also ends the lookups in Plex, one request for each folder.
     "plex.playlists.recipes.preview": RunSpec(
         hooks="playlist_preview", items=None, stop="before_write"

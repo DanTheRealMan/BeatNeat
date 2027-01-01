@@ -28,6 +28,7 @@ from beatneat.domain.playlist_arrange import DEFAULT_STRENGTH, ArrangeOptions
 
 if TYPE_CHECKING:
     from beatneat.application.playlist_file_writer import PlaylistFileSettings
+    from beatneat.application.playlist_jriver_copies import JRiverCopies
     from beatneat.automation.service import AutomationService
 
 _BLOCKED: Final = (
@@ -96,7 +97,7 @@ PLAYLIST_ARRANGE_CATALOG: Final[tuple[tuple[str, str, dict[str, Any]], ...]] = (
     ),
     (
         "library.playlists.arrange.undo",
-        "Put the old order of an arranged playlist back, or remove the copy it made. Arguments: "
+        "Put the old order of an arranged playlist back, or take back the copy it made. Arguments: "
         f"`change_id`. Result: {_RESULT}. Safety: only for a finished change, and only when the "
         "playlist is still as that change left it.",
         {
@@ -123,7 +124,8 @@ PLAYLIST_ARRANGE_CATALOG: Final[tuple[tuple[str, str, dict[str, Any]], ...]] = (
         "library.playlists.arrange.changes",
         "List the arranged playlists' changes: every unfinished one first, then the newest. "
         "Arguments: optional `limit` (1 to 500, default 50). Result: `changes` (`change_id`, "
-        "`playlist`, `name`, `copy_name`, `state`: `open`, `done`, `undone` or `closed`, "
+        "`playlist`, `name`, `copy_name`, `copy_program`: `jriver` for a copy that is a playlist "
+        "in JRiver, else null, `state`: `open`, `done`, `undone` or `closed`, "
         "`changed_at`, `message` and `choices`). Safety: read-only.",
         {},
     ),
@@ -161,6 +163,18 @@ def playlist_file_settings(service: AutomationService) -> PlaylistFileSettings:
     return PlaylistFileSettings(service._settings, lambda: playlist_file_permit(service), written)
 
 
+def playlist_jriver(service: AutomationService) -> JRiverCopies | None:
+    """0.9.12: the copies in JRiver (None: this service has no JRiver)."""
+
+    from beatneat.application.playlist_copy_memory import CopyMemory
+    from beatneat.application.playlist_jriver_copies import JRiverCopies
+
+    jriver = service.media_server_operations.jriver
+    if jriver is None:
+        return None
+    return JRiverCopies(jriver.follow_up, CopyMemory(service.session_factory))
+
+
 def playlist_arranger(service: AutomationService, operation: str) -> PlaylistArranger:
     from beatneat.application.playlist_sources import (
         PlaylistFileSource,
@@ -170,13 +184,14 @@ def playlist_arranger(service: AutomationService, operation: str) -> PlaylistArr
     from beatneat.automation.plex_playlist_operations import playlist_writer
     from beatneat.db.m3u_previews import SavedArrangements
 
-    factory = service.session_factory
+    factory, jriver = service.session_factory, playlist_jriver(service)
     return PlaylistArranger(
         (PlexPlaylistSource(factory, service._configured_plex), PlaylistFileSource(factory)),
         playlist_writers(service),
         SavedArrangements(factory),
         library_facts(factory),
         lambda: playlist_writer(service, operation, "Playlists"),
+        () if jriver is None else (jriver,),
     )
 
 

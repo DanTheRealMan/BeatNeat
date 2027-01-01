@@ -9,6 +9,7 @@ from PySide6.QtGui import QFocusEvent
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QWidget
 
 from beatneat.ui.focus_order import leave_arrows_to_page, one_tab_stop
+from beatneat.ui.page_parts import show_part
 from beatneat.ui.segment_width import keep_room_for_checked_words
 
 
@@ -91,7 +92,7 @@ class Segmented(QWidget):
             self._layout.addWidget(button)
         if self._values:
             self.set_value(current if current in self._values else self._values[0], quiet=True)
-        self.setVisible(len(self._values) > 1)
+        show_part(self, len(self._values) > 1)
 
     def _clicked(self, index: int) -> None:
         if 0 <= index < len(self._values):

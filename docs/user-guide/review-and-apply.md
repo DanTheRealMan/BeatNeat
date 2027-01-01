@@ -162,7 +162,9 @@ When the tags already match, you can still confirm the song. Click **To decide**
 to see all proposals, select the song marked **Already so** and choose **Approve as is**.
 This records your decision without changing the file.
 
-Skip moves a proposal from **To decide** to **Skipped** for this session. Undo returns
+Library's **To review** counts the songs in **To decide** and opens that list with any
+earlier search and filters cleared. Skip moves a proposal from **To decide** to
+**Skipped** for this session and takes it out of both counts. Undo returns
 a written proposal to **To decide** with the local time of the Undo. The old approval
 is spent. Choose **More** and research the track again for a fresh proposal.
 
@@ -2852,8 +2854,11 @@ Export by artist and album uses available track tags for the folder names. An ex
 
 Tags, lyrics, chapters and the front cover carry across to every format that can hold them. That
 includes sort names, BPM, key, mood, ISRC, lyricist, remixer, grouping, copyright and the original
-date. The list names each tag the new format leaves out. WAV and AIFF have no place for
-chapters. In an M4A file a chapter name can be 255 bytes long and links are left out.
+date. The list names each tag the new format leaves out.
+
+Chapter marks keep their start, end, order, names and pictures where the new format has a place for
+them. WAV and AIFF have none, and the list says how many get lost. Which format holds what is in
+[Chapter marks](../business-logic/lossless-conversion-and-file-formats.md#chapter-marks).
 
 The largest cover size in **Settings** changes only the picture in the new file. When the new files
 go into another folder, `.lrc` lyrics and shared album images are copied along. Undo takes the new
@@ -2902,6 +2907,14 @@ stays in the original, and the rest of the song can still be converted.
 For Shorten, BeatNeat reads an attached APEv2 or ID3 tag. A separate `.tag` file is listed
 alongside other companion files. It stays where it is and BeatNeat does not guess which song
 it belongs to. After replacement, let Navidrome read the new path before changing tags.
+
+**Undo** puts the original back and moves the FLAC to the recovery folder. The playlists that
+named the FLAC name the original again.
+
+- When another program renamed or deleted the FLAC, the original still comes back. Undo names the
+  FLAC and where it was, because it may be there under another name.
+- When the original is missing from the recovery folder, Undo names it and changes nothing. Put it
+  back there, then undo again.
 
 **Pause and Continue** work as for every format:
 

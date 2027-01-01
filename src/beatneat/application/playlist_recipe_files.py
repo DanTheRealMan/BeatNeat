@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal, get_args
 
@@ -47,6 +49,7 @@ from beatneat.db.plex_nfo_repository import (
     PlexNfoEvent,
     PlexNfoEventStore,
     PlexNfoPhase,
+    abandoned_playlist_stages,
     playlist_file_heads,
     playlist_target_key,
 )
@@ -66,11 +69,15 @@ MAX_PLAYLIST_FILE_BYTES = 8 * 1024 * 1024
 # What the journal takes: the length of "#EXTM3U" with its line ending.
 SHORTEST_PLAYLIST_FILE = 8
 _PREVIEW_AGAIN = "Preview this playlist file again to review the current order and destination."
-_NOT_OURS = (
+NOT_OURS: Final = (
     "There already is a file with this name. BeatNeat did not write it for this playlist, or it "
-    "changed since then, so BeatNeat never replaces it. Choose another name."
+    "changed since then, so BeatNeat never replaces it."
 )
 _UNOWNED = "This file is not the last verified output of this rule. Choose another file name."
+
+
+class NotOurFile(CompanionFileError):
+    """The file in the way of a playlist's copy isn't the one BeatNeat wrote for it."""
 
 
 def playlist_file_bytes(target: Path, library_root: Path, tracks: Sequence[Path]) -> bytes:
@@ -143,10 +150,14 @@ class PlaylistFilePlan:
     name: str = ""
     copy_name: str | None = None
     place: str = ""
+    # 0.9.12, for a copy: the person wants the lines of songs whose files are missing in it too.
+    keep_missing: bool = False
 
     def __post_init__(self) -> None:
         if (
             self.purpose not in _PURPOSES
+            or type(self.keep_missing) is not bool
+            or (self.keep_missing and self.purpose != "copy")
             or (self.purpose == "recipe") != (not self.playlist)
             or (self.purpose in {"new", "copy", "export"}) != (self.copy_name is not None)
             or (self.purpose in {"arrange", "export"} and self.existing is None)
@@ -209,6 +220,8 @@ class PlaylistFilePlan:
                 "copy_name": self.copy_name,
                 "place": self.place,
             }
+        if self.keep_missing:  # an older document, without the word, stays the same text
+            about["keep_missing"] = True
         return {
             **about,
             "version": 1,
@@ -247,12 +260,67 @@ class PlaylistFilePlan:
                 name=fields.get("name", ""),
                 copy_name=fields.get("copy_name"),
                 place=fields.get("place", ""),
+                keep_missing=fields.get("keep_missing", False),
             )
             if document != plan.serialize():
                 raise ValueError("The plan differs from its canonical evidence.")
         except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
             raise CompanionFileError("The stored playlist file evidence is invalid.") from exc
         return plan
+
+
+def recovery_copy_facts(path: Path, size: int) -> tuple[Path, int, int, int, int] | None:
+    """A quick check for display only. Undo must always read and verify the copy."""
+    try:
+        _assert_no_reparse_components(path)
+        info = path.lstat()
+    except _FILE_ERRORS:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size != size or info.st_ino <= 0:
+        return None
+    return path, info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino
+
+
+def _discard_abandoned_stage(event: PlexNfoEvent) -> None:
+    """Retry cleanup only with the recorded file ID, exact name and planned bytes."""
+    try:
+        plan = PlaylistFilePlan.deserialize(event.plan_document)
+        operation = event.operation_id
+        if (
+            plan.purpose == "recipe"
+            or plan.target_key != event.target_key
+            or not re.fullmatch(r"[0-9a-f]{32}", operation)
+        ):
+            return
+        # Every start looks at every such entry. Within a recovery each drive is asked once.
+        if not availability.accessible(
+            [plan.target, platform_paths.managed_path(plan.backup_root)]
+        ):
+            return
+        if event.phase == "PREPARED":
+            stage = _proof(event, "stage", _stage_path(plan, operation, "stage"))
+            expected = plan.size_bytes, plan.sha256
+        elif event.phase == "UNDO_PREPARED" and plan.existing is not None:
+            stage = _proof(event, "restore", _undo_stage_path(plan, event))
+            original = plan.existing.identity
+            expected = original.size_bytes, original.sha256_hex
+        else:
+            return
+        if (stage.identity.size_bytes, stage.identity.sha256_hex) != expected:
+            return
+        info = stage.identity.path.lstat()
+        if (
+            info.st_nlink != 1
+            or (info.st_dev, info.st_ino) != (stage.device, stage.inode)
+            # A playlist that was there and is gone: this can be its last copy in the folder.
+            # A stopped new playlist never was there.
+            or (plan.existing is not None and not path_present(plan.target))
+        ):
+            return
+        _require_original_backup(plan, operation)
+        _discard_exact_stage(stage, operation)
+    except _FILE_ERRORS:
+        return  # Missing, unavailable or no longer ours. Never reopen a finished change.
 
 
 class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
@@ -267,10 +335,21 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
         )
         self._factory = factory
 
+    def _advance(
+        self, event: PlexNfoEvent, phase: PlexNfoPhase, details: dict[str, object] | None = None
+    ) -> PlexNfoEvent:
+        closed = super()._advance(event, phase, details)
+        if phase in {"ABORTED", "UNDO_ABORTED"} and event.phase in {"PREPARED", "UNDO_PREPARED"}:
+            _discard_abandoned_stage(event)
+        return closed
+
     def recover_pending(self) -> int:
         """0.9.11: also ends what an earlier start had to leave open because another program had
         saved the file. Any other stopped change stays open."""
 
+        # Retry work files that were busy or left by a stop after the closing record.
+        for prepared in abandoned_playlist_stages(self._factory):
+            _discard_abandoned_stage(prepared)
         recovered = super().recover_pending()
         for head in playlist_file_heads(self._factory):
             if head.phase == "RECOVERY_REQUIRED":
@@ -292,6 +371,7 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
             return  # nothing proves why it stopped
         if phase is not None:
             self._advance(head, phase, details)
+            _discard_abandoned_stage(stopped)
 
     def _other_version(
         self,
@@ -333,7 +413,7 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
             else:
                 _require_original_backup(plan, event.operation_id)
                 old_version = str(old)
-            if stage is not None:
+            if stage is not None and plan.purpose == "recipe":
                 _discard_exact_stage(stage, event.operation_id)
         except _FILE_ERRORS as error:
             availability.check_read(error)
@@ -364,6 +444,7 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
         name: str = "",
         copy_name: str | None = None,
         place: str = "",
+        keep_missing: bool = False,
     ) -> PlaylistFilePlan:
         _require_destination(target, root, purpose)
         plan = PlaylistFilePlan(
@@ -379,6 +460,7 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
             name,
             copy_name,
             place,
+            keep_missing,
         )
         self._require_current(plan)
         return plan
@@ -391,11 +473,32 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
         if (
             plan.purpose not in {"arrange", "export"}
             and plan.existing is not None
-            and self._last_written(plan) != plan.existing
+            and not self._is_ours(plan, plan.existing)
         ):
-            raise CompanionFileError(_UNOWNED if plan.purpose == "recipe" else _NOT_OURS)
+            if plan.purpose == "recipe":
+                raise CompanionFileError(_UNOWNED)
+            raise NotOurFile(NOT_OURS)
 
-    def _last_written(self, plan: PlaylistFilePlan) -> NfoFileSnapshot | None:
+    def _is_ours(self, plan: PlaylistFilePlan, now: NfoFileSnapshot) -> bool:
+        """Whether the file is what BeatNeat wrote for the same owner. A copy in a music folder
+        also follows BeatNeat's own changes, such as a Rename of its songs: those are no other
+        hand (0.9.12)."""
+
+        from beatneat.db.newer_playlist_changes import saved_elsewhere
+
+        last = self._last_written(plan)
+        if last is None or last[0] == now:
+            return last is not None
+        written, at = last
+        found = now.identity.sha256_hex
+        return plan.purpose == "copy" and (
+            saved_elsewhere(self._factory, plan.target, written.identity.sha256_hex, at, found)
+            is None
+        )
+
+    def _last_written(self, plan: PlaylistFilePlan) -> tuple[NfoFileSnapshot, datetime] | None:
+        """The file as the last change of the same owner left it, and when."""
+
         model = PlaylistFileEventModel
         with self._factory() as session:
             operation = session.scalar(
@@ -413,13 +516,14 @@ class PlaylistFileTransactions(ReviewedSidecarTransactions[PlaylistFilePlan]):
         previous = PlaylistFilePlan.deserialize(events[0].plan_document)
         if previous.recipe_id != plan.recipe_id or previous.target != plan.target:
             return None
+        at = datetime.fromtimestamp(events[-1].occurred_at, UTC)
         if events[-1].phase in {"COMMITTED", "UNDO_ABORTED"}:
-            return _published(events, previous)
+            return _published(events, previous), at
         if events[-1].phase == "UNDONE" and previous.existing is not None:
             restore = next(
                 event.details.get("restore")
                 for event in reversed(events)
                 if event.phase == "UNDO_PREPARED"
             )
-            return playlist_at(NfoFileSnapshot.from_document(restore), previous.target)
+            return playlist_at(NfoFileSnapshot.from_document(restore), previous.target), at
         return None

@@ -732,7 +732,9 @@ removal decision.
   the groups.
 - **Find a song or artist** searches the saved comparison by the beginnings of title and
   artist words. Combine it with **Lossless involved**, **6 or more copies**, and **Skipped**.
-  While a filter is on, the result count covers all matching groups, and **Clear all** restores
+  With a search or filter on, **12 of 340** under **By what decides** means 12 groups match
+  out of 340 in that entry. **Skipped** also shows how many of the groups you skipped match
+  the current view. Both counts include matches on other pages. **Clear all** restores
   the full view of this pattern. A whole-pattern removal can be previewed after these filters are
   cleared.
 - **In playlists or rated** uses the latest verified Plex snapshot for this saved comparison.

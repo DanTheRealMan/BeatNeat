@@ -89,6 +89,7 @@ FILE_PROPERTIES_GUID = _guid("8CABDCA1-A947-11CF-8EE4-00C00C205365")
 STREAM_PROPERTIES_GUID = _guid("B7DC0791-A9B7-11CF-8EE6-00C00C205365")
 AUDIO_STREAM_GUID = _guid("F8699E40-5B4D-11CF-A8FD-00805F5C442B")
 VIDEO_STREAM_GUID = _guid("BC19EFC0-5B4D-11CF-A8FD-00805F5C442B")
+MARKER_GUID = _guid("F487CD01-A951-11CF-8EE6-00C00C205365")
 _ENCRYPTION_GUIDS = frozenset(
     {
         _guid("2211B3FB-BD23-11D2-B4B7-00A0C955FC6E"),  # Content Encryption
@@ -127,6 +128,7 @@ class AsfLayout:
     file_properties: bytes
     stream_properties: tuple[bytes, ...]
     encrypted: bool
+    marks: int = 0  # 0.9.12: the entries of the Marker Object, as chapters have them
 
     def stream_types(self) -> tuple[bytes, ...]:
         return tuple(payload[:16] for payload in self.stream_properties)
@@ -404,6 +406,7 @@ def read_asf_layout(stream: BinaryIO, file_size: int) -> AsfLayout:
     file_properties = b""
     stream_properties: list[bytes] = []
     encrypted = False
+    marks = 0
     for _index in range(count):
         if position + 24 > header_size:
             raise AsfStructureError("An ASF header object runs past the header.")
@@ -419,6 +422,8 @@ def read_asf_layout(stream: BinaryIO, file_size: int) -> AsfLayout:
                 stream_properties.append(payload)
         elif guid in _ENCRYPTION_GUIDS:
             encrypted = True
+        elif guid == MARKER_GUID and size >= 44:
+            marks += int.from_bytes(stream.read(20)[16:], "little")
         position += size
     if len(file_properties) < 80:
         raise AsfStructureError("The ASF File Properties Object is missing or truncated.")
@@ -429,7 +434,18 @@ def read_asf_layout(stream: BinaryIO, file_size: int) -> AsfLayout:
         file_properties=file_properties,
         stream_properties=tuple(stream_properties),
         encrypted=encrypted,
+        marks=marks,
     )
+
+
+def has_marks(path: Path) -> bool:
+    """0.9.12: whether a WMA file has chapter marks. They are no tags, so Mutagen shows none."""
+
+    try:
+        with path.open("rb") as stream:
+            return read_asf_layout(stream, path.stat().st_size).marks > 0
+    except AsfStructureError:
+        return False
 
 
 def audit_asf_structure(handle: BinaryIO, file_size: int) -> StructureAudit:

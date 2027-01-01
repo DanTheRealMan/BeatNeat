@@ -48,6 +48,7 @@ from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.scope import ScanRoot
 from beatneat.ui import messages_review
 from beatneat.ui import review_messages as words
+from beatneat.ui.review_confidence import review_confidence_tone
 from beatneat.ui.review_facets import (
     BITS,
     ReviewFacets,
@@ -73,7 +74,6 @@ from beatneat.ui.review_items import (
 from beatneat.ui.review_proposal_rows import ReviewProposalEdit, ReviewProposalRows
 from beatneat.ui.review_removals import removal_summary
 from beatneat.ui.window_text import format_confidence, format_duration_mentions
-from beatneat.ui.window_widgets import review_confidence_tone
 
 if TYPE_CHECKING:
     from beatneat.config import UserSettings

@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
+from beatneat.domain.byte_sizes import size_text
 from beatneat.installer.desktop_program import ProgramDownloadCancelled
 from beatneat.installer.programs import program_archive
 
@@ -39,7 +40,7 @@ def test_confirmation_shows_exact_terms_and_escape_starts_nothing(download, name
     dialog.open()
     text = " ".join(label.text() for label in dialog.findChildren(QLabel))
     assert all(
-        term in text for term in (pin.distributor, pin.version, pin.license, f"{pin.size:,}")
+        term in text for term in (pin.distributor, pin.version, pin.license, size_text(pin.size))
     )
     assert pin.url in text.replace("\u200b", "")
     assert "SHA-256" in text

@@ -53,6 +53,7 @@ def test_tab_keys_genre_values_and_years_survive_the_catalog(qtbot: Any, languag
             assert workspace.tab_bar.tabData(index) == tab.tab
             assert workspace.tab_bar.tabToolTip(index) != tab.description
         workspace._fill_choices()
+        qtbot.waitUntil(lambda: workspace._options is not None)
         choices = workspace.genres_choice
         assert choices.list.item(0).text() == f"No genre  ({display_number(12000)})"
         assert choices.list.item(1).text() == f"{words.LIBRARY_NO_GENRE()}  (1)"

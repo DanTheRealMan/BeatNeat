@@ -28,6 +28,7 @@ from beatneat.messages import display_date, display_time, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.closing import accepted
 from beatneat.ui.kodi_album_cover_tool import _picture
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.write_confirmation import _picture_label
 
 
@@ -134,7 +135,7 @@ def _file_column(title: str, shown: dict[str, Any], button: QPushButton | None) 
             if viewing_draft()
             else f"{date:%Y-%m-%d %H:%M:%S}"
         )
-        size = msg.ACTIVITY_SETTLE_BYTES(n=shown["size_bytes"])
+        size = storage_size(shown["size_bytes"])
         column.addWidget(_label(f"{shown['name']}\n{size} · {stamp}"))
     if shown.get("message"):
         column.addWidget(_label(str(shown["message"])))

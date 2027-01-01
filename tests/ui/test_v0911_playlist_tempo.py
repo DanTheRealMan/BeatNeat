@@ -37,15 +37,23 @@ def test_tempo_variants_are_optional_and_use_both_bounds(tmp_path, low, high, va
 
 
 def test_empty_preview_suggests_only_an_explicit_edit(qtbot):
-    service = PlaylistService(after=[])
+    service = PlaylistService(after=[], report={"half_double_tempo_matches": 1200})
     page, _ = playlist_page(qtbot, service)
     page.recipe.setCurrentIndex(page.recipe.findData(LATE))
     settle(qtbot, page)
-    assert "half and double" in page._report_words(page._preview)[1]
+    choice = page.rules.bpm_variants
+    assert choice.text() == "Count half and double tempo too" and not choice.isChecked()
+    said = page._report_words(page._preview)[1]
+    assert said.startswith(f"1,200 songs match with “{choice.text()}” in the BPM rule.")
     page.rules.bpm_variants.click()
     settle(qtbot, page)
     changed = service.named(".preview")[-1]["recipe"]["rule"]
     assert changed["bpm_variants"] is True
+    assert "half and double" not in page._report_words(page._preview)[1]
+    # 0.9.12: without the count the page promises nothing.
+    service.report = {}
+    page.rules.bpm_variants.click()
+    settle(qtbot, page)
     assert "half and double" not in page._report_words(page._preview)[1]
     page.rules.set_rule(changed)
     assert page.rules.bpm_variants.isChecked()

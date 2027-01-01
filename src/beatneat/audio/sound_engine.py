@@ -21,7 +21,7 @@ import tempfile
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Lock
@@ -66,6 +66,7 @@ from beatneat.audio.lossless_codec import (
     FfmpegCodec,
     LosslessCodecError,
     StreamingRunner,
+    check_encoder_space,
     run_streaming,
 )
 from beatneat.audio.planned_level import refuse_another_level
@@ -77,6 +78,7 @@ from beatneat.audio.sound_filters import (
     filter_graph,
     keeps_every_sample,
     measured_graph,
+    ordinary_names,
     places,
     resampled,
     song_itself,
@@ -126,6 +128,10 @@ _CUT_OFF: Final = 1.01
 # So far above the limit a song may go before the look at its level loses the tops of its waves.
 _QUIETER_DB: Final = 12.0
 _REMEMBERED: Final = 1_024
+# A copy for fpcalc. Said in the graph: given to the output, an older ffmpeg changes the sample rate
+# somewhere in the middle, and the steps after it count other samples.
+_SMALL: Final = "aresample=11025,aformat=sample_fmts=s16:channel_layouts=mono[small]"
+_AS_WAV: Final = ("-c:a", "pcm_s16le", "-f", "wav")
 # These hold checksums of their own sound.
 _CHECKED: Final = frozenset({".flac", ".wv"})
 _ERRORS: Final = (
@@ -316,8 +322,9 @@ class FfmpegSoundEngine:
                 if (kept.sample_frames, kept.sha256) != (found.sample_frames, found.sha256):
                     raise SoundEngineError("The new file doesn't hold the song's own samples.")
                 return SoundProof("identical_pcm", found.sample_frames, found.sha256, measured)
+            alike = self._named_plainly(stage, facts, found, is_cancelled)
             difference = self._recording_difference(
-                source, stage, plan, excerpt, same_sound, is_cancelled
+                source, alike, plan, excerpt, same_sound, is_cancelled
             )
             return SoundProof(
                 (
@@ -337,7 +344,7 @@ class FfmpegSoundEngine:
         with in_plain_words(is_cancelled):
             require_absolute(stage)
             facts = self._codec.probe(stage, local_audio_only=True)
-            found = self._audible(stage, facts, is_cancelled)
+            found = self._audible(stage, facts, is_cancelled, proven=proof.samples)
             if (found.sample_frames, found.sha256) != (proof.samples, proof.output_pcm_sha256):
                 raise SoundEngineError("The tags changed the sound of the new file.")
 
@@ -435,15 +442,22 @@ class FfmpegSoundEngine:
         facts: AudioStreamFacts,
         is_cancelled: Cancelled | None,
         listener: Callable[[bytes], None] | None = None,
+        *,
+        proven: int | None = None,
     ) -> DecodedAudio:
         """Read every packet, but exclude final packet padding from the sound and its digest.
 
         Only trust a containing format with a clock, never a duration guessed for raw AAC.
         An excess larger than a final packet isn't padding.
+
+        ``proven``: how many samples the sound had before its tags came. With chapters that go on
+        behind the sound, the file can say that length to the millisecond only.
         """
         rate, channels = facts.sample_rate, facts.channels
         end = _packet_end(facts)
         if end is not None:
+            if proven is not None and abs(end - proven) * 1000 <= rate:
+                end = proven
             raw = self._decoded(whole_file(path, 0, rate), channels, is_cancelled)
             end = _playing_length(raw.sample_frames, end)
             if raw.sample_frames == end and listener is None:
@@ -485,6 +499,7 @@ class FfmpegSoundEngine:
             listener=listener,
             needs_md5=False,
         )
+        check_encoder_space(found.returncode, "\n".join(found.error_sample))
         return _read_whole(found, channels)
 
     def _reading(self, graph: SoundGraph, then: str = "", out: str = "[out]") -> list[str]:
@@ -672,7 +687,7 @@ class FfmpegSoundEngine:
     def _recording_difference(
         self,
         source: Path,
-        stage: Path,
+        new: AbstractContextManager[Path],
         plan: SongPlan,
         excerpt: SampleRange | None,
         same_sound: bool,
@@ -690,7 +705,8 @@ class FfmpegSoundEngine:
             with self._comparable(source, plan, excerpt, is_cancelled) as song:
                 first = self._fingerprints.fingerprint(song, full_track=True).fingerprint
             try:
-                second = self._fingerprints.fingerprint(stage, full_track=True).fingerprint
+                with new as stage:
+                    second = self._fingerprints.fingerprint(stage, full_track=True).fingerprint
             except FingerprintDecodeError:
                 second = None
             if loses_its_fingerprint(first, second):
@@ -718,19 +734,15 @@ class FfmpegSoundEngine:
         """The song as it should sound: the file itself, or a small copy of the kept part."""
 
         graph = source_graph(source, plan, excerpt=excerpt)
-        if graph == whole_file(source, plan.source.samples, graph.sample_rate_hz):
+        names = ordinary_names(places(plan))
+        if not names and graph == whole_file(source, plan.source.samples, graph.sample_rate_hz):
             yield source
             return
-        with tempfile.TemporaryDirectory(
-            prefix="beatneat-sound-", ignore_cleanup_errors=True
-        ) as folder:
-            copy = Path(folder) / "part.wav"
+        with _small_copy() as copy:
             with self._steady(graph, plan.source.audio.channels, is_cancelled) as graph:
-                # Said in the graph: given to the output, an older ffmpeg changes the sample rate
-                # somewhere in the middle, and the steps after it count other samples.
-                small = "aresample=11025,aformat=sample_fmts=s16:channel_layouts=mono[small]"
+                small = ",".join(filter(None, (names, _SMALL)))
                 command = self._reading(graph, small, "[small]")
-                command += ["-c:a", "pcm_s16le", "-f", "wav", str(copy)]
+                command += [*_AS_WAV, str(copy)]
                 run = self._runner(
                     command,
                     timeout=time_limit(graph),
@@ -740,9 +752,46 @@ class FfmpegSoundEngine:
             require_clean(run, "FFmpeg could not read the song for the comparison.")
             yield copy
 
+    @contextmanager
+    def _named_plainly(
+        self,
+        stage: Path,
+        facts: AudioStreamFacts,
+        found: DecodedAudio,
+        is_cancelled: Cancelled | None,
+    ) -> Iterator[Path]:
+        """A new file for fpcalc: the file itself, or a small copy when its one or two channels
+        are named as those from the back or the side. What goes into the copy is held against
+        ``found``, the samples that were proven."""
+
+        names = ordinary_names(speakers(facts.channel_layout, facts.channels))
+        if not names:
+            yield stage
+            return
+        graph = whole_file(stage, found.sample_frames, facts.sample_rate, codec=facts.codec_name)
+        with _small_copy() as copy:
+            both = f"{names},asplit=2[same][wide];[wide]{_SMALL}"
+            command = self._reading(graph, both, "[small]")
+            command += [*_AS_WAV, str(copy)]
+            command += ["-map", "[same]", "-c:a", "pcm_s32le", "-f", "s32le", "pipe:1"]
+            same = self._pcm(command, graph, facts.channels, is_cancelled)
+            if (same.sample_frames, same.sha256) != (found.sample_frames, found.sha256):
+                raise SoundEngineError("FFmpeg read the new file in two ways.")
+            yield copy
+
+
+@contextmanager
+def _small_copy() -> Iterator[Path]:
+    """Where a copy for fpcalc goes. It is gone afterwards."""
+
+    with tempfile.TemporaryDirectory(prefix="beatneat-sound-", ignore_cleanup_errors=True) as own:
+        yield Path(own) / "part.wav"
+
 
 def _packet_end(facts: AudioStreamFacts) -> int | None:
-    seconds = facts.duration_seconds
+    whole, seconds = facts.duration_seconds, facts.stream_seconds or facts.duration_seconds
+    if whole and seconds and seconds < whole and _is_rounded(seconds, facts.sample_rate):
+        seconds = min(whole, seconds + 0.001)
     formats = (facts.format_name or "").split(",")
     clock = (facts.codec_name == "aac" and "mov" in formats) or (
         facts.codec_name == "vorbis" and "ogg" in formats
@@ -750,6 +799,13 @@ def _packet_end(facts: AudioStreamFacts) -> int | None:
     if clock and seconds and math.isfinite(seconds) and seconds > 0:
         return round(seconds * facts.sample_rate)
     return None
+
+
+def _is_rounded(seconds: float, rate: int) -> bool:
+    """Whether a length can be one in whole milliseconds, as an older FFmpeg notes that of the
+    sound. It cuts the rest off, so up to a millisecond of the sound is missing."""
+
+    return abs(seconds * 1000 - round(seconds * 1000)) < 1000 / rate
 
 
 def _playing_length(decoded: int, end: int | None) -> int:

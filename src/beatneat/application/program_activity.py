@@ -1,8 +1,9 @@
 """What BeatNeat changed in other programs and in its own Library, for Activity's rows (0.9.9).
 
-Kodi's Clean library and Cached pictures, JRiver's playlist repair, the Plex playlists page (Plex
-playlists, imported M3U files and playlist files), Plex playlist repeats, the playlist repair of
-Duplicate copies and Give back lost approvals each keep a journal of their own.
+Kodi's Clean library and Cached pictures, JRiver's playlist repair, the playlists copied to JRiver
+(0.9.12), the Plex playlists page (Plex playlists, imported M3U files and playlist files), Plex
+playlist repeats, the playlist repair of Duplicate copies and Give back lost approvals each keep a
+journal of their own.
 ``read_program_changes`` folds the newest changes of each into one ``ProgramChange``: when it was,
 how many, how it ended and which Undo there is.
 
@@ -17,7 +18,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -27,8 +28,11 @@ from weakref import WeakKeyDictionary
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application import volume_reachability
 from beatneat.application.companion_files import CompanionFileError
-from beatneat.application.playlist_recipe_files import PlaylistFilePlan
+from beatneat.application.playlist_recipe_files import PlaylistFilePlan, recovery_copy_facts
+from beatneat.application.plex_nfo_transactions import active_backup_path
+from beatneat.application.recovery_availability import START_SECONDS
 from beatneat.db.models import PlaylistFileEventModel
 from beatneat.db.playlist_versions import KeptPlaylist, recent_kept_playlists
 from beatneat.db.plex_arrange_journal import kept_looks
@@ -38,6 +42,7 @@ type ProgramSource = Literal[
     "kodi_clean",
     "kodi_pictures",
     "jriver_playlists",
+    "jriver_copy",
     "plex_playlist",
     "m3u_playlist",
     "plex_arranged",
@@ -65,6 +70,8 @@ type ProgramState = Literal[
 # The Undo of each, by its source; a source that isn't here has none.
 PROGRAM_UNDO_OPERATIONS: Final[dict[str, str]] = {
     "jriver_playlists": "media_servers.jriver.playlists.repair.undo",
+    # 0.9.12: a playlist copied to JRiver.
+    "jriver_copy": "library.playlists.arrange.undo",
     "plex_playlist": "plex.playlists.recipes.undo",
     "m3u_playlist": "plex.playlists.m3u.undo",
     "plex_arranged": "library.playlists.arrange.undo",
@@ -91,6 +98,7 @@ _FOLLOW_UP_KINDS: Final[dict[str, ProgramSource]] = {
     "clean": "kodi_clean",
     "covers": "kodi_pictures",
     "playlist_repair": "jriver_playlists",
+    "playlist_copy": "jriver_copy",
 }
 _LINE_CHANGED: Final = frozenset(
     {"ENTRY_BACKUP", "ENTRY_APPLIED", "ENTRY_FAILED", "ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED"}
@@ -128,6 +136,11 @@ class ProgramChange:
     # that must stay until then, and what BeatNeat found when it looked again.
     late: Mapping[str, Any] | None = field(default=None, hash=False)
     look: Mapping[str, Any] | None = field(default=None, hash=False)
+    recovery_copy: tuple[Path, int] | None = field(default=None, repr=False)
+
+    @property
+    def copy_unavailable(self) -> bool:
+        return self.recovery_copy is not None and not self.undoable
 
     @property
     def undo_operation(self) -> str | None:
@@ -155,6 +168,9 @@ class _Start:
     source: ProgramSource
     device: str
     repair: str
+    # Of a playlist copied to JRiver: its name there and its songs.
+    copy_name: str = ""
+    songs: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +192,30 @@ def clear_program_cache() -> None:
 
 
 def read_program_changes(factory: sessionmaker[Session], *, limit: int) -> list[ProgramChange]:
+    """A recovery copy can disappear or come back without a new journal event.
+
+    Each read asks a drive once whether it answers. A share that is away can keep every single
+    look at a file waiting for many seconds.
+    """
+    answers: dict[Path, bool] = {}
+
+    def there(path: Path, size: int) -> bool:
+        root = volume_reachability.volume_root(path)
+        if root not in answers:
+            answers[root] = volume_reachability.volume_answers(
+                root, timeout=START_SECONDS, refusal=True
+            )
+        return answers[root] and recovery_copy_facts(path, size) is not None
+
+    return [
+        replace(change, undoable=False)
+        if change.recovery_copy is not None and not there(*change.recovery_copy)
+        else change
+        for change in _journal_changes(factory, limit)
+    ]
+
+
+def _journal_changes(factory: sessionmaker[Session], limit: int) -> list[ProgramChange]:
     """The newest ``limit`` changes of each journal, read again only after a new event."""
 
     with factory() as session:
@@ -244,7 +284,9 @@ def _new_starts(session: Session, seen: int) -> tuple[_Start, ...]:
             "SELECT sequence, follow_up_id AS id, "
             "json_extract(payload_document, '$.details.kind') AS kind, "
             "json_extract(payload_document, '$.details.device') AS device, "
-            "json_extract(payload_document, '$.details.repair_id') AS repair "
+            "json_extract(payload_document, '$.details.repair_id') AS repair, "
+            "json_extract(payload_document, '$.details.copy_name') AS copy_name, "
+            "json_extract(payload_document, '$.details.songs') AS songs "
             f"FROM media_server_follow_up_events WHERE {'TRUE' if seen else scopes} "  # nosec B608
             "AND event_type = 'STARTED' AND sequence > :seen AND kind IN :kinds "
             "ORDER BY sequence DESC"
@@ -258,6 +300,8 @@ def _new_starts(session: Session, seen: int) -> tuple[_Start, ...]:
             _FOLLOW_UP_KINDS[row.kind],
             str(row.device or ""),
             str(row.repair or row.id),
+            str(row.copy_name or ""),
+            row.songs if isinstance(row.songs, int) else 0,
         )
         for row in rows
     )
@@ -293,6 +337,10 @@ def _follow_ups(session: Session, starts: Sequence[_Start], limit: int) -> Itera
         entry = entries[start.follow_up]
         if start.source == "jriver_playlists":
             repairs.setdefault(start.repair, []).append(entry)
+            continue
+        if start.source == "jriver_copy":
+            if (copied := _jriver_copy(start, entry)) is not None:
+                yield copied
             continue
         try:
             change = (_clean if start.source == "kodi_clean" else _pictures)(entry)
@@ -403,6 +451,32 @@ def _pictures(entry: _FollowUp) -> tuple[ProgramState, int] | None:
 
     count = sum(len(details.get("removed") or ()) for details in entry.applied)
     return ("done" if entry.state == "COMPLETED" else "open", count) if count else None
+
+
+def _jriver_copy(start: _Start, entry: _FollowUp) -> ProgramChange | None:
+    """A playlist copied to JRiver (0.9.12). None: JRiver kept what it had."""
+
+    line = entry.lines.get(0)
+    state: ProgramState = "open"  # the Playlists page has the choices for one that stopped
+    if entry.unreadable:
+        state = "unreadable"
+    elif line in {None, "ENTRY_REFUSED"}:
+        return None
+    elif entry.state == "UNDONE":
+        state = "undone" if line == "ENTRY_UNDONE" else "kept"
+    elif entry.state == "COMPLETED" and line != "ENTRY_BACKUP":
+        state = "done"
+    return ProgramChange(
+        "jriver_copy",
+        start.follow_up,
+        state,
+        entry.first_at,
+        entry.at,
+        name=start.copy_name,
+        count=start.songs,
+        failed=int(line == "ENTRY_FAILED"),
+        undoable=state == "done",
+    )
 
 
 def _repair(repair: str, parts: Sequence[_FollowUp]) -> ProgramChange | None:
@@ -633,6 +707,12 @@ def _playlist_files(factory: sessionmaker[Session], limit: int) -> Iterable[Prog
             count=1,
             made_file=plan.existing is None,
             undoable=done,
+            recovery_copy=(
+                active_backup_path(plan, plan.backup_path(event.operation_id, "original")),
+                plan.existing.identity.size_bytes,
+            )
+            if done and plan.existing is not None
+            else None,
             kept=(KeptPlaylist(target, Path(old) if isinstance(old, str) else None),)
             if other
             else (),

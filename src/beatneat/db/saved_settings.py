@@ -20,6 +20,18 @@ USER_SETTINGS_KEY = "user-settings-v1"
 
 
 def read_saved_settings_document(database_path: Path) -> dict[str, Any] | None:
+    """Lightweight read for screen hints, before loading the settings model."""
+    raw = saved_settings_text(database_path)
+    if raw is None:
+        return None
+    try:
+        document = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def saved_settings_text(database_path: Path) -> str | None:
     """The saved settings document, read through a read-only SQLite connection (no writer, no
     migration); None when the database or the settings are absent or unreadable."""
 
@@ -36,8 +48,4 @@ def read_saved_settings_document(database_path: Path) -> dict[str, Any] | None:
         return None
     if row is None or not isinstance(row[0], str):
         return None
-    try:
-        document = json.loads(row[0])
-    except ValueError:
-        return None
-    return document if isinstance(document, dict) else None
+    return row[0]

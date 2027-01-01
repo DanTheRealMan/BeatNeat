@@ -58,6 +58,7 @@ from beatneat.ui.cover_only_run import (
 )
 from beatneat.ui.lastfm_cover_credit import preview_source
 from beatneat.ui.service_task import Progress
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.tool_common import entries, plural
 from beatneat.ui.tool_left_open import MISSING, SETTING, UNREACHABLE, UNREADABLE
 from beatneat.ui.tool_run import (
@@ -403,7 +404,7 @@ def cover_batches(documents: Sequence[dict[str, Any]]) -> list[list[dict[str, An
 
 
 def picture_bytes(label: str, count: int) -> str:
-    return f"{label} · {words.COVER_BYTES(n=count)}" if count else label
+    return f"{label} · {storage_size(count)}" if count else label
 
 
 def folder_note(documents: Sequence[Mapping[str, Any]], *, done: bool) -> str:

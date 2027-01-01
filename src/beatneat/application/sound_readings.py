@@ -10,13 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 from mutagen import MutagenError
-from mutagen.mp4 import MP4
 from pydantic import TypeAdapter
 
 from beatneat.application.audio_trim import FolderNotes
@@ -24,6 +23,7 @@ from beatneat.audio import tag_preservation, trim_tags
 from beatneat.audio.edge_audio import WholeRead, read_whole
 from beatneat.audio.edge_texture import EdgeSound
 from beatneat.audio.id3_writer import ID3WriteError
+from beatneat.domain.chapters import Chapter, MovedChapters, after_cut
 from beatneat.domain.edge_silence import (
     EdgeQuiet,
     edge_quiet,
@@ -180,7 +180,8 @@ def cut_of(
 def times_that_would_move(
     source: Path, keep: SampleRange, sound: SourceSound, folders: FolderNotes
 ) -> str | None:
-    """Why a cut would leave wrong times behind: in lyrics, chapters or a cue sheet."""
+    """Why a cut would leave wrong times behind: in lyrics or a cue sheet. Chapter marks move with
+    the cut (``cut_chapters``)."""
 
     cuts_start = keep.start > 0
     kept_seconds = keep.length / sound.audio.sample_rate_hz
@@ -190,8 +191,6 @@ def times_that_would_move(
         if source.suffix.casefold() == ".mp3":
             tail = trim_tags.ape_snapshot(source)
             trim_tags.require_no_moved_times(tail, cuts_start=cuts_start, kept_seconds=kept_seconds)
-        if has_chapters(source):
-            return "The file holds chapters; after the cut they would point to the wrong moment."
     except trim_tags.TimedTagError as error:
         return str(error)
     except (ID3WriteError, MutagenError, OSError, ValueError) as error:
@@ -199,13 +198,16 @@ def times_that_would_move(
     return folders.timed_sidecar(source, cuts_start=cuts_start, kept_seconds=kept_seconds)
 
 
-def has_chapters(source: Path) -> bool:
-    """Whether an M4A file has chapters. They are no tag, so nothing else names them."""
+def cut_chapters(chapters: Sequence[Chapter], plan: SongPlan) -> MovedChapters:
+    """The chapter marks of a song as they are in its new file."""
 
-    if source.suffix.casefold() != ".m4a":
-        return False
-    song: Any = MP4(source)  # type: ignore[no-untyped-call]
-    return bool(song.chapters)
+    keep, rate = plan.keep, plan.source.audio.sample_rate_hz
+    return after_cut(
+        chapters,
+        from_ms=keep.start * 1000 / rate,
+        to_ms=keep.end * 1000 / rate,
+        length_ms=plan.source.samples * 1000 / rate,
+    )
 
 
 __all__ = [
@@ -215,8 +217,8 @@ __all__ = [
     "Silence",
     "SongFacts",
     "coarse",
+    "cut_chapters",
     "cut_of",
-    "has_chapters",
     "measure_key",
     "plays_on",
     "silence_reader",

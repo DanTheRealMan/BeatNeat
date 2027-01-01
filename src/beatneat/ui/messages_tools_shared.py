@@ -21,6 +21,52 @@ class DurationMessage(Message):
 
 
 _LIVE = "Progress of a running check or change, also shown in the activity strip."
+_SPACE = "A copy stopped before the original changed. Only the drive letter may be shown."
+SPACE_DRIVE = Message(
+    "write_space.drive",
+    "Drive {drive} is full.",
+    _SPACE,
+    fields={"drive": "text"},
+)
+SPACE_BACKUP = Message(
+    "write_space.backup",
+    "The drive for the backup folder is full.",
+    _SPACE,
+)
+SPACE_DESTINATION = Message(
+    "write_space.destination",
+    "The drive for the destination folder is full.",
+    _SPACE,
+)
+SPACE_NEEDED = Message(
+    "write_space.needed",
+    "This copy needs at least {size}.",
+    _SPACE,
+    fields={"size": "text"},
+)
+SPACE_FREE = Message(
+    "write_space.free",
+    "{size} free.",
+    _SPACE,
+    fields={"size": "text"},
+)
+SPACE_LEFT = Message(
+    "write_space.left",
+    "An unfinished file may be left at “{path}”. Check it before you delete it.",
+    "A full drive stopped a copy, and BeatNeat can't prove that the file is its own.",
+    fields={"path": "text"},
+)
+SPACE_UNKNOWN = Message(
+    "write_space.unknown",
+    "BeatNeat couldn't check the free space.",
+    _SPACE,
+)
+SPACE_UNCHANGED = Message(
+    "write_space.unchanged",
+    "Nothing changed.",
+    _SPACE,
+)
+
 WORK_DRIVE = Message("tools.work.drive", work_wait.DRIVE, _LIVE)
 WORK_PLEX = Message("tools.work.plex", work_wait.PLEX, _LIVE)
 WORK_COUNT = Message(
@@ -1218,6 +1264,130 @@ RENAME_UNDO_BACKUP = Message(
     "Rename, the original copy cannot be verified.",
     fields={"file": "text"},
 )
+_UNDO_NAMES = "The Undo of a Rename, after the sentence about the first file. Shown as a message."
+RENAME_UNDO_ALSO = Message(
+    "rename.undo_also",
+    "Undo would also stop at {n} more file: {files}.",
+    _UNDO_NAMES,
+    plural="Undo would also stop at {n} more files: {files}.",
+    fields={"n": "number", "files": "text"},
+)
+RENAME_UNDO_STOPPED = Message(
+    "rename.undo_stopped",
+    'Nothing was undone. "{file}" could not get its earlier name back.',
+    "The Undo of a Rename failed at this file, and every file kept its new name. A reason follows.",
+    fields={"file": "text"},
+)
+RENAME_UNDO_TWICE = Message(
+    "rename.undo_twice",
+    "Undo refused. This Rename has already been undone.",
+    "The Undo of a Rename.",
+)
+RENAME_UNDO_UNFINISHED = Message(
+    "rename.undo_unfinished",
+    "Undo refused. This Rename did not finish, so it has no Undo. Refresh Activity to see where "
+    "its files are.",
+    "The Undo of a Rename. Activity is a page, Refresh a button there.",
+)
+RENAME_UNDO_BACK = Message(
+    "rename.undo_back",
+    "{n} song has its earlier name back.",
+    "Undo of a Rename of several albums, when some of the albums could not go back.",
+    plural="{n} songs have their earlier names back.",
+    fields={"n": "number"},
+)
+RENAME_UNDO_ALBUMS_LEFT = Message(
+    "rename.undo_albums_left",
+    "{n} album keeps its new names:",
+    "Undo of a Rename of several albums. The reasons follow, one line for each album.",
+    plural="{n} albums keep their new names:",
+    fields={"n": "number"},
+)
+RENAME_STOPPED = Message(
+    "rename.stopped",
+    "Rename did not finish",
+    "Title and status line when a Rename or its Undo stopped. The reason follows.",
+)
+WRITE_STOPPED = Message(
+    "write.stopped",
+    "The change did not finish",
+    "Title and status line when a write of tags, names or covers stopped. The reason follows.",
+)
+WRITE_STOPPED_CHECK = Message(
+    "write.stopped_check",
+    "Check Activity to see which files changed before you try again.",
+    "After a change that stopped, when the reason does not say what happened to the files.",
+)
+FULL_AUTO_STOPPED = Message(
+    "write.full_auto_stopped",
+    "Full Auto did not finish",
+    "Title and status line when a Full Auto run stopped. The reason follows.",
+)
+PLEX_ANSWER_UNREADABLE = Message(
+    "write.plex_answer_unreadable",
+    "BeatNeat can't read the server's answer. Check the address, then connect again.",
+    "Settings, Plex: the connection test got an answer that is not one of Plex.",
+)
+_SYSTEM = "What the system said about a file, and what to do. Follows another sentence."
+SYSTEM_MISSING = Message(
+    "system.missing",
+    "A file or folder is not there any more. Put it back, then try again.",
+    _SYSTEM,
+)
+SYSTEM_MISSING_FILE = Message(
+    "system.missing_file",
+    '"{file}" is not there any more. Put it back, then try again.',
+    _SYSTEM + " {file} is the full path.",
+    fields={"file": "text"},
+)
+SYSTEM_NO_ACCESS = Message(
+    "system.no_access",
+    "Another program uses the file, or BeatNeat may not change it. Close that program or check "
+    "the permissions, then try again.",
+    _SYSTEM,
+)
+SYSTEM_FULL = Message("system.full", "The drive is full. Free some space, then try again.", _SYSTEM)
+SYSTEM_AWAY = Message(
+    "system.away",
+    "The drive or the network did not answer. Check the connection, then try again.",
+    _SYSTEM,
+)
+SYSTEM_OCCUPIED = Message(
+    "system.occupied",
+    "Another file already has this name. Move it or rename it, then try again.",
+    _SYSTEM,
+)
+SYSTEM_NAME = Message(
+    "system.name",
+    "The name is too long, or the drive does not take one of its characters. Choose another "
+    "name, then try again.",
+    _SYSTEM,
+)
+CHANGE_NOT_RECORDED = Message(
+    "system.change_not_recorded",
+    "BeatNeat has no record of this change. Refresh Activity, then choose Undo there again.",
+    "An Undo that finds nothing. Activity is a page. Refresh and Undo are buttons there.",
+)
+SONG_NOT_SCANNED = Message(
+    "system.song_not_scanned",
+    '"{file}" is not in the Library. If it was moved or renamed, scan its folder, then try again.',
+    "A tool or a preview asked for a song the Library does not know. {file} is the full path.",
+    fields={"file": "text"},
+)
+CONVERTED_FILE_MISSED = Message(
+    "system.converted_file_missed",
+    '"{file}" was not there any more, so the FLAC may be there under another name.',
+    "After the Undo of a conversion. {file} is the full path of the converted song.",
+    fields={"file": "text"},
+)
+ORIGINAL_MISSING = Message(
+    "system.original_missing",
+    'Undo refused. "{file}" is missing. It is the original of "{name}". Put it back there, then '
+    "undo again. Nothing changed.",
+    "The Undo of a conversion can't start. {file} is the full path of the kept original, "
+    "{name} the file name of the converted song.",
+    fields={"file": "text", "name": "text"},
+)
 ACTIVITY_ENTRY_UNREADABLE = Message(
     "activity.entry_unreadable",
     "One Activity entry could not be read.",
@@ -1240,6 +1410,21 @@ ACTIVITY_KODI_FORGOT = Message(
     plural="Kodi forgot {n} pictures",
     fields={"n": "number"},
 )
+ACTIVITY_PLAYLIST_COPY = Message(
+    "activity.program.playlist_copy",
+    "Playlist copy",
+    _PROGRAM_ROW + " Between JRiver and the playlist's name.",
+)
+ACTIVITY_COPY_FAILED = Message(
+    "activity.program.copy_failed",
+    "JRiver did not keep every song",
+    _PROGRAM_ROW,
+)
+JRIVER_COPY_UNDO = Message(
+    "tools.servers.jriver_copy_undo",
+    "Undo the copy in JRiver",
+    "JRiver, title of the question before Undo of a copied playlist.",
+)
 ACTIVITY_GAVE_BACK = Message(
     "activity.program.gave_back",
     "Gave back {n} approval",
@@ -1256,6 +1441,11 @@ TOOL_RESTORE_NONE = Message(
     "tools.restore_none",
     "No files were restored.",
     "Status line after a restore that did not put any files back.",
+)
+RESTORE_COPIES_KEPT = Message(
+    "tools.restore_copies_kept",
+    "Copies stay in the recovery folder",
+    "Title after a restore. The text says which copies had to stay, and why.",
 )
 TOOL_RESTORE_UNFINISHED = Message(
     "tools.restore_unfinished",

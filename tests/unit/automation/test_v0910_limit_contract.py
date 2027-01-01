@@ -121,6 +121,7 @@ _ALLOWED_CUTS = {
     ("application/activity_feed.py", "[:CHANGE_TRACK_LIMIT]"): 4,
     ("application/activity_feed.py", "[:_NAMED_SONGS]"): 2,
     ("application/assistant_tools.py", "[:MAXIMUM_CONTEXT_TRACKS]"): 1,
+    ("application/playlist_nightly_copies.py", "[:SONGS_NAMED]"): 1,
     ("application/recovery_attention.py", "[:_FILES_NAMED]"): 1,
     ("application/recovery_check.py", "[:MAX_CHECKED_PATHS]"): 1,
     ("automation/sidecar_settlement_operations.py", "[:16384]"): 1,

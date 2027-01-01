@@ -28,6 +28,7 @@ from beatneat.automation.desktop_server import DesktopServerDisconnected, Deskto
 from beatneat.automation.service import AutomationService
 from beatneat.config import UserSettings
 from beatneat.db.inventory_scope import normalize_path
+from beatneat.domain.byte_sizes import size_text
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.coverartarchive import CoverArtImage
 from beatneat.ui import write_cover_cards, write_cover_page
@@ -715,7 +716,7 @@ def test_a_cover_nobody_saw_is_never_written_over(
     apply(qtbot, page)
     assert len(album.specs) == 2, page.message_label.text()
     assert [(row.track, row.before) for row in album.specs[1].rows] == [
-        (second.name, f"{px(size)} · {len(unseen):,} bytes")
+        (second.name, f"{px(size)} · {size_text(len(unseen))}")
     ]
 
 
@@ -1117,7 +1118,7 @@ def test_apply_writes_exactly_the_ticked_tracks_and_undo_restores_them(
         apply(qtbot, page)
         assert len(specs) == 1 and [row.track for row in specs[0].rows] == [others[0].name]
         assert "Paper Moons" in specs[0].scope and "new.png" in specs[0].scope
-        assert "bytes" in specs[0].rows[0].after
+        assert size_text(image.stat().st_size) in specs[0].rows[0].after
         assert "No separate picture" in specs[0].summary
         assert all(path.read_bytes() == data for path, data in before.items())
         assert ticked(page) == [others[0].name]  # a declined confirmation keeps the ticks
@@ -1250,7 +1251,7 @@ def test_folder_choice_and_old_picture_size_are_explained() -> None:
     from beatneat.ui.write_cover_page import folder_note, picture_bytes
 
     old = picture_bytes("240 x 240 px", 1234)
-    assert "1,234 bytes" in old
+    assert "1.23 KB" in old
     new = {"companion_images": [{"path": "Folder.png", "kind": "cover_front"}]}
     assert "Folder.png" in folder_note([new], done=False)
     assert "Folder.png" in folder_note([new], done=True)

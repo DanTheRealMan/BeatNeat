@@ -44,14 +44,14 @@ class InventorySelection:
         name = InventoryRecordModel.normalized_path
         query = query.order_by(name)
         if self.keys is None:
-            for part in session.execute(query.execution_options(yield_per=PAGE_SIZE)).partitions(
-                PAGE_SIZE
-            ):
-                self.check()
-                yield from part
+            with session.execute(query.execution_options(yield_per=PAGE_SIZE)) as rows:
+                for part in rows.partitions(PAGE_SIZE):
+                    self.check()
+                    yield from part
         else:
             for keys in batched(self.keys, PAGE_SIZE):
                 self.check()
-                for row in session.execute(query.where(name.in_(keys))):
-                    self.unknown -= 1
-                    yield row
+                with session.execute(query.where(name.in_(keys))) as rows:
+                    for row in rows:
+                        self.unknown -= 1
+                        yield row

@@ -183,11 +183,10 @@ def test_the_sqlite_line_and_the_check_button(qtbot: Any, tmp_path: Path) -> Non
         ("pysqlite3", "Updates and diagnostics · Advanced  \N{RIGHTWARDS ARROW}  SQLite library"),
     ],
 )
-def test_the_settings_search_finds_them(qtbot: Any, tmp_path: Path, query: str, entry: str) -> None:
-    window, _factory = _window(qtbot, tmp_path)
-    search = window.findChild(QLineEdit, "settingsSearchEdit")
-    results = window.findChild(QListWidget, "settingsSearchResults")
-    assert search is not None and results is not None
+def test_the_settings_search_finds_them(
+    settings_search: tuple[QLineEdit, QListWidget], query: str, entry: str
+) -> None:
+    search, results = settings_search
     search.setText(query)
     texts = [results.item(index).text() for index in range(results.count())]
     assert entry in texts, texts

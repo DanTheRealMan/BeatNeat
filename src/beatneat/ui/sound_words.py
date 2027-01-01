@@ -38,6 +38,7 @@ from beatneat.messages import Message, display_number
 from beatneat.ui import review_messages as labels
 from beatneat.ui.tool_texts import tool_text
 from beatneat.ui.window_text import BREAK_MARK, breakable_at_separators
+from beatneat.ui.write_space_words import space_words
 
 MARK_WORDS: Final[Mapping[SoundMark, tuple[Message, Message]]] = {
     SoundMark.KEEPS: (labels.SOUND_MARK_KEEPS, labels.SOUND_MARK_KEEPS_TIP),
@@ -98,7 +99,28 @@ _PLACES: Final[Mapping[SoundPlace, tuple[Message, Message]]] = {
 # Sentences of the service that name something, as patterns.
 _SAID: Final[tuple[tuple[Message, re.Pattern[str]], ...]] = tuple(
     (message, re.compile(re.sub(r"\\{(\w+)\\}", r"(?P<\1>.+)", re.escape(message.text))))
-    for message in (labels.SOUND_SAID_REACH, labels.SOUND_SAID_CHANNELS)
+    for message in (
+        labels.SOUND_SAID_REACH,
+        labels.SOUND_SAID_CHANNELS,
+        labels.SOUND_SAID_MARKS_PICTURES,
+    )
+)
+# The same with a count (``domain/chapters``).
+_COUNTED: Final[tuple[tuple[Message, re.Pattern[str]], ...]] = tuple(
+    (
+        message,
+        re.compile(
+            "|".join(
+                re.escape(form).replace(r"\{n\}", r"(\d+)")
+                for form in (message.text, message.plural)
+            )
+        ),
+    )
+    for message in (
+        labels.SOUND_SAID_MARKS_LOST,
+        labels.SOUND_SAID_MARKS_CUT,
+        labels.SOUND_SAID_MARKS_GONE,
+    )
 )
 _LONG_WORD: Final = re.compile(rf"([^\s{BREAK_MARK}]{{24}})(?=[^\s{BREAK_MARK}])")
 # Around the parts of the sentence that the person chose.
@@ -137,7 +159,10 @@ def said_by_service(said: str) -> str:
     for message, pattern in _SAID:
         if found := pattern.fullmatch(said):
             return message(**found.groupdict())
-    return tool_text(said)
+    for message, pattern in _COUNTED:
+        if found := pattern.fullmatch(said):
+            return message(n=int(found[1] or found[2]))
+    return space_words(tool_text(said))
 
 
 def step_detail(detail: str) -> str:

@@ -1088,18 +1088,18 @@ Cette liste compte 2 parties. Pour retrouver le numéro d’une phrase :
 | 3264 | 1 · Kodi forgot {n} picture<br>2 · Kodi forgot {n} pictures<br>1 000 000 · Kodi forgot {n} pictures | 1 · Kodi a oublié {n} image<br>2 · Kodi a oublié {n} images<br>1 000 000 · Kodi a oublié {n} images |
 | 3265 | 1 · Gave back {n} approval<br>2 · Gave back {n} approvals<br>1 000 000 · Gave back {n} approvals | 1 · {n} approbation rétablie<br>2 · {n} approbations rétablies<br>1 000 000 · {n} approbations rétablies |
 
-## 2. Autres textes par page (13803)
+## 2. Autres textes par page (14018)
 
 | Page | Nombre |
 | --- | ---: |
-| [Accueil](../fr.po) | 666 |
+| [Accueil](../fr.po) | 672 |
 | [Vérification](../fr.po) | 1216 |
 | [Bibliothèque](../fr.po) | 1140 |
-| [Doublons](../fr.po) | 934 |
-| [Activité](../fr.po) | 734 |
-| [Outils](../fr.po) | 6291 |
-| [Statistiques](../fr.po) | 1245 |
-| [Paramètres](../fr.po) | 900 |
+| [Doublons](../fr.po) | 936 |
+| [Activité](../fr.po) | 764 |
+| [Outils](../fr.po) | 6450 |
+| [Statistiques](../fr.po) | 1246 |
+| [Paramètres](../fr.po) | 917 |
 | [Installation](../fr.po) | 319 |
 | [Mode automatique](../fr.po) | 132 |
 | [Arrivée](../fr.po) | 2 |

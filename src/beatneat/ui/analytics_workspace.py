@@ -125,6 +125,7 @@ class _OptionsRead:
     # The choices read while ``generation`` was current (a write since makes them stale).
     generation: int
     options: FilterOptions
+    whole: bool
 
 
 class ChartGrid(QWidget):
@@ -396,12 +397,14 @@ class _ChoiceList(QWidget):
         self.list.setMinimumSize(QSize(320, 260))
         layout.addWidget(self.list)
 
-    def set_choices(self, choices: list[tuple[str, str, int]], chosen: set[str]) -> None:
+    def set_choices(
+        self, choices: list[tuple[str, str, int]], chosen: set[str], *, numbers: bool = True
+    ) -> None:
         """``(value, label, tracks)`` choices; the chosen values start checked."""
 
         self.list.clear()
         for value, label, tracks in choices:
-            item = QListWidgetItem(f"{label}  ({display_number(tracks)})")
+            item = QListWidgetItem(f"{label}  ({display_number(tracks)})" if numbers else label)
             item.setData(Qt.ItemDataRole.UserRole, value)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
@@ -439,6 +442,7 @@ class AnalyticsWorkspace(QWidget):
         read_tab: ReadTab,
         read_options: ReadOptions,
         *,
+        filtered_options: Callable[[AnalyticsFilters, FilterOptions], FilterOptions] | None = None,
         background: Callable[[], bool] = lambda: True,
         save_path: Callable[[str, str], Path | None] | None = None,
         accuracy_panel: QWidget | None = None,
@@ -453,6 +457,8 @@ class AnalyticsWorkspace(QWidget):
         self.setAccessibleName(words.ANALYTICS_WORKSPACE())
         self._read_tab = read_tab
         self._read_options = read_options
+        self._filtered_options = filtered_options
+        self._whole_options: FilterOptions | None = None
         self._background = background
         self._save_path = save_path or self._ask_save_path
         self._filters = AnalyticsFilters()
@@ -729,27 +735,33 @@ class AnalyticsWorkspace(QWidget):
         menu.close()
         self._apply_years(first, last)
 
-    def _fill_choices(self) -> None:
-        options = self._ensure_options()
+    def _fill_choices(self, *, preserve: bool = False, request: bool = True) -> None:
+        options = self._options or self._whole_options
+        if self._options is None and request:
+            self._start_options_read(requested=True)
+        if options is None:
+            return
+        numbers = self._options is not None
+        folders = set(self.folders_choice.chosen()) if preserve else set(self._filters.folders)
+        genres = set(self.genres_choice.chosen()) if preserve else set(self._filters.genres)
         self.folders_choice.set_choices(
-            [(path, path, count) for path, count in options.folders], set(self._filters.folders)
+            [(path, path, count) for path, count in options.folders], folders, numbers=numbers
         )
         self.genres_choice.set_choices(
             [(genre, genre, count) for genre, count in options.genres]
             + [("", words.LIBRARY_NO_GENRE(), options.no_genre)],
-            set(self._filters.genres),
+            genres,
+            numbers=numbers,
         )
 
     def _fill_years(self) -> None:
-        options = self._ensure_options()
+        options = self._whole_options
+        if options is None:
+            self._start_options_read(requested=True)
+            return
         first, last = options.year_range or (1950, 2026)
         self.year_from.setValue(self._filters.year_from or first)
         self.year_to.setValue(self._filters.year_to or last)
-
-    def _ensure_options(self) -> FilterOptions:
-        if self._options is None:
-            self._options = self._read_options()
-        return self._options
 
     def _apply_folders(self, folders: list[str]) -> None:
         self.set_filters(replace(self._filters, folders=tuple(folders)))
@@ -789,6 +801,11 @@ class AnalyticsWorkspace(QWidget):
         if changed:
             self._invalidate_tabs()
         self._filters = filters
+        if changed:
+            self._options_generation += 1
+            self._options = None if library.active else self._whole_options
+            if self._whole_options is not None:
+                self._fill_choices(request=False)
         folders = len(filters.folders)
         self.folders_button.setText(
             words.ANALYTICS_FOLDERS_ALL()
@@ -813,9 +830,11 @@ class AnalyticsWorkspace(QWidget):
         self._update_scope_note()
         for widget in self._section_widgets.values():
             _call(widget, "set_filters", library)
-        if self._section_shown() or not changed:
+        if not changed:
             return
-        self.refresh()
+        if not self._section_shown():
+            self.refresh()
+        self._start_read()
 
     def _update_scope_note(self) -> None:
         if self._section_shown():
@@ -908,6 +927,9 @@ class AnalyticsWorkspace(QWidget):
         if self.shared is not None:
             self.shared.clear()
         self._options = None
+        self._whole_options = None
+        self.folders_choice.list.clear()
+        self.genres_choice.list.clear()
         self._options_generation += 1
         for widget in self._section_widgets.values():
             _call(widget, "mark_stale")
@@ -979,14 +1001,32 @@ class AnalyticsWorkspace(QWidget):
             lambda _progress: self._read(tab_id, filters, generation),
         )
 
-    def _start_options_read(self) -> None:
+    def _start_options_read(self, *, requested: bool = False) -> None:
         # The filter row's choices, after the tab (a tab read always goes first).
-        if self._options is not None or not self._shown_once:
+        if (
+            self._closed
+            or self._runner.busy
+            or self._options is not None
+            or not (requested or self._shown_once)
+        ):
             return
         generation = self._options_generation
+        whole, filters, read = (
+            self._whole_options,
+            self._filters.for_library(),
+            self._filtered_options,
+        )
+        if whole is not None and read is None:
+            return
+
+        def work(_progress: object) -> _OptionsRead:
+            if whole is None or read is None:
+                return _OptionsRead(generation, self._read_options(), True)
+            return _OptionsRead(generation, read(filters, whole), False)
+
         self._runner.start(
             "analytics:options",
-            lambda _progress: _OptionsRead(generation, self._read_options()),
+            work,
         )
 
     def _read(self, tab_id: str, filters: AnalyticsFilters, generation: int) -> _TabRead:
@@ -1004,14 +1044,19 @@ class AnalyticsWorkspace(QWidget):
             and result.generation == self._options_generation
             and self._options is None
         ):
-            self._options = result.options
+            if result.whole:
+                self._whole_options = result.options
+                self._fill_years()
+            if not result.whole or not self._filters.for_library().active:
+                self._options = result.options
+            self._fill_choices(preserve=not result.whole, request=False)
         self._start_read()
 
     def _on_failed(self, phase: str, message: str) -> None:
         if self._closed:
             return
         if phase == "analytics:options":
-            # The menus read the choices themselves when they open.
+            # A failed read leaves names only. The menu can request a retry.
             if self._wanted is not None:
                 self._start_read()
             return

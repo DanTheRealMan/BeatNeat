@@ -27,6 +27,7 @@ from typing import Any, Final
 from uuid import uuid4
 
 from beatneat.data_folders import ensure_folder_location, verify_file_location
+from beatneat.domain.byte_sizes import size_text
 from beatneat.installation_stamp import write_installation_stamp
 from beatneat.installer import launcher as launcher_module
 from beatneat.installer.ai_app_texts import LATER, still_lists
@@ -322,7 +323,7 @@ class VenvCreate(Step):
                     if type(saved) is int and type(total) is int and 0 <= saved <= total and total:
                         ctx.report(
                             self.title,
-                            f"{saved:,} bytes saved · {total - saved:,} bytes left",
+                            f"{size_text(saved)} saved · {size_text(total - saved)} left",
                             start + (1.0 - start) * saved / total,
                         )
                     if control is None or not control.wait_after_download_checkpoint():

@@ -54,6 +54,41 @@ remain the song and album artist, with Nora Field as composer. Record the player
 versions, settings, format, imported count, names displayed and exact tracks found in each
 library. Note merged or missing tracks and unavailable filters separately.
 
+**Test orchestras and soloists as well**
+
+For Plex, Jellyfin, Emby, Navidrome and Kodi, use the expanded trial in a **new** folder:
+
+```powershell
+$credits = Join-Path $env:TEMP "BeatNeat-Classical"
+uv run --frozen python scripts/conductor_samples.py --classical $credits
+```
+
+Use the same two empty libraries and offline procedure above. Keep the player and client
+versions, options and number of imported songs with the results. Work on a copy of
+`trials.csv` outside the libraries. For each name and format, first record where the player
+**displays** it, then record the tracks a **search** returns. A missing filter is different
+from an empty result. Check both soloists on the first track. MP3 with ID3v2.3 has no separate
+soloist field in this trial, so a missing soloist there is intentional.
+
+The expected column lists track numbers from the synthetic credits. It does not describe
+what a player supports. Blank result cells mean that nobody has recorded a trial yet.
+
+</details>
+
+<details>
+<summary><strong>Check single-file cue boundaries</strong></summary>
+
+`application/cue_segments.py` calculates sample ranges, not output files. It accepts one
+matching WAV or FLAC basename and 2 to 99 consecutive audio tracks with one `INDEX 01`
+each, starting at zero. The supplied sample rate and exact frame count determine the
+boundaries. Pregaps, extra indexes, multiple files and fractional samples get no plan.
+Titles and performers are optional labels, never filenames.
+
+Run `tests/unit/application/test_cue_sample_continuity.py` with ffmpeg to include FLAC.
+The test puts different pulses on each side of a cut, in both channels, at 44.1 and 48 kHz.
+It compares the decoded slices and the full reassembled stream, including the last 17 frames.
+This tests the planner only. It does not prove a writer, a split operation or Undo.
+
 </details>
 
 <details>

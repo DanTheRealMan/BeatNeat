@@ -315,10 +315,8 @@ stable shard assignments.
 - The shard plugin assigns cases by longest processing time first, with stable tie-breakers.
   In CI each Qt shard reads the same ordered file batches and balances cases within each batch.
   The local matrix balances the whole Qt lane, so individual cases can land in different shards.
-  Qt runs in five shards since 0.9.8. The 0.9.8 timings, measured on one Windows development PC
-  rather than on the Linux runners, put the Qt work at about 389 to 402 minutes, so four shards
-  were each expected at 97 to 100 minutes and five at about 78 to 80. Refresh the baseline from
-  the next representative CI run. For Qt it balances the measured work first. It then distributes untimed cases in file order,
+  The public workflow uses eight Qt groups. Private and local runs keep five.
+  Qt balances tests with recorded times first. It then spreads new tests in file order,
   using a stable hash within each file. Each gets the mean measured time for the selected Qt
   tests, so quick parameter checks and slower window tests both contribute to the estimate.
   Other lanes use the median for untimed cases and sort them alongside timed cases.
@@ -331,6 +329,11 @@ stable shard assignments.
   the new run). The combined evidence artifact includes `ci-test-durations-next.json`; after you
   review a successful representative run, copy it over the checked-in baseline in a normal
   development commit.
+- To fill gaps in Linux desktop timings from Windows, use finished reports and match the
+  full test names, including parameters. Divide the total Linux time for the shared tests
+  by their total Windows time. Multiply the other Windows times by that ratio. Keep the
+  Linux measurement wherever both exist. Leave new cases without a measurement for the
+  planner to distribute. Timings help divide the work. They never count as a test pass.
 - **Single-pool evidence stays on the runners' PC.** The eight self-hosted runners of a pool share that PC's
   Docker volume `ci-evidence`, mounted at `/ci-evidence` (`CI_EVIDENCE_ROOT` in the workflow); a
   run stays in one pool ([Runner pools](#runner-pools)). Each lane keeps its
@@ -815,10 +818,10 @@ That reproduces the runners' Python, SQLite and ffmpeg 4.4.2 exactly.
 
 `.github/workflows/ci.yml` runs on branch pushes, pull requests and manual `workflow_dispatch`. A
 tag push runs nothing, because a release tag points at a commit that already passed on its branch. A
-push to the default branch (`master`) first runs the small `already-tested` job: when this workflow
-already passed for the same commit on another branch (a branch push or a manual run), the test and
-quality jobs are skipped, because a release fast-forwards `master` to a commit its branch has just
-tested.
+push to the default branch (`master`) first runs the small `already-tested` job. It checks for a
+successful push or manual run of the same commit on another branch. It skips testing only if
+the earlier run passed the same set of groups and the combined quality checks. For example,
+a private run with five desktop groups cannot stand in for a public run with eight.
 
 A commit pushed straight to `master`, or a failed check, runs everything as usual. On the
 self-hosted runners a run waits for the run before it on its pool (`tests-<pool>`, see the
@@ -829,13 +832,13 @@ it consumes more runner time.
 ```mermaid
 flowchart LR
   T["branch push, pull request,<br/>workflow_dispatch"] --> S
-  subgraph S["12 test shards, 120 min each (serial Qt: 240 min)"]
+  subgraph S["15 public or 12 private groups, 120 min each (serial Qt: 240 min)"]
     U["unit, unit-automation-1 and -2, unit-rest<br/>2 / 2 / 2 / 3 workers"]
-    I["integration with 2 workers<br/>and qt-1 to qt-5"]
+    I["integration with 2 workers<br/>and qt-1 to qt-8 (private through qt-5)"]
     ST["stateful-1, -2<br/>serial-stateful"]
     U -->|all four finished| ST
   end
-  S --> E["ci-evidence volume<br/>JUnit and .coverage per shard"]
+  S --> E["Artifacts or shared volume<br/>JUnit and .coverage per group"]
   S --> M["Private Linux offscreen<br/>desktop and installer smoke"]
   E --> Q1
   subgraph Q["quality job, 45 min"]
@@ -859,31 +862,34 @@ flowchart LR
 | `unit-rest` | `parallel-unit` | 3 | 1 of 1 |
 | `integration` | `parallel-integration` | 2 | 1 of 1 |
 | `stateful-1`, `stateful-2` | `serial-stateful` | none | 1, 2 of 2 |
-| `qt-1` to `qt-5` | `serial-qt` | none | 1 to 5 of 5 |
+| `qt-1` to `qt-8` on public runs | `serial-qt` | none | 1 to 8 of 8 |
+| `qt-1` to `qt-5` on private runs | `serial-qt` | none | 1 to 5 of 5 |
 
 - Every test job runs on the [Linux CI runners](#linux-ci-runners) with
-  `fail-fast: false` and a 120-minute limit, except the five serial Qt jobs. Those have
-  240 minutes each: a shared runner reached only 68% after two hours while individual tests
-  were still completing, and the slowest part took 110 minutes on GitHub's own runners. The 180-second default
-  per-test timeout and Qt thread watchdog are unchanged. Each matrix uses the same condition as
-  `runs-on` to select its parallelism. Private pools normally run one job per matrix at a time
-  (`max-parallel: 1`; see [split mode](#split-qt-across-two-hosts)). GitHub-hosted runners use `max-parallel: 8`, so every job in a
-  matrix can run on its own machine. Worker counts stay the same.
+  `fail-fast: false`. Each desktop group has 240 minutes. The other jobs have 120 minutes.
+  The default limit for one test stays at 180 seconds and the Qt thread watchdog stays on.
+  The same matrix lists integration first, followed by the desktop groups in number order.
+  Public runs can start all nine jobs together on separate machines. Private pools normally
+  run one job per matrix at a time (see [split mode](#split-qt-across-two-hosts)).
+  Worker counts stay the same.
   On both types of runner, `test-stateful` waits for all four `test-unit` parts to finish,
   even on failure. The integration and Qt matrix can run alongside either group.
   No step depends on the order of jobs within a matrix.
-  The tested-commit check skips all twelve together. Combined coverage and the private desktop
-  smoke test require all twelve to pass.
+  The tested-commit check skips the groups together. Combined coverage and the private
+  desktop smoke test depend on all three matrices passing.
 - Each job sets `COVERAGE_FILE=.coverage.<shard>`, `QT_QPA_PLATFORM=offscreen` and
   `BEATNEAT_SQLITE_LIBRARY=bundled`.
 - The serial lanes distribute their cases by retained per-test timings into process-isolated
-  jobs: two for the stateful lane, five for the Qt lane, which takes most of the time.
+  jobs. Two groups run the stateful tests. Five or eight groups run the desktop tests.
   Transaction, recovery, migration, mutation and Qt tests stay serial within a job.
 - `scripts/ci_qt_batches.py` divides the Qt files into consecutive batches of at most 96
   files, spreading any remainder evenly. Each batch starts a fresh pytest process after
   the previous one exits. This limits the cost of collecting old windows on the GUI
   thread without changing cleanup, the worker count or the timeout. Each file belongs to
-  one batch. The five shard indices partition each batch's cases exactly once.
+  one batch. Each desktop group reads the same list. The planner gives each case to one
+  group and records that choice in the results. The final job compares all the groups'
+  lists and assignments. A missing group, a repeated test or a different assignment fails
+  the run before coverage is combined.
   The runner writes cumulative JUnit results and combines branch data after each batch.
   A test failure still fails the job even if later batches pass. A collection error,
   stopped process or missing evidence stops the job. CI keeps any JUnit report from
@@ -901,9 +907,11 @@ Steps of each test job:
    see [SQLite portability](#sqlite-portability)).
 5. *Python's own SQLite (fallback floor)*, in the `unit` shard only: the three SQLite test files
    with `BEATNEAT_SQLITE_LIBRARY=python` and `--timeout=480`.
-6. *Verify exhaustive test plan*: `uv run python scripts/ci_test_plan.py --check --summary`.
+6. *Verify exhaustive test plan* runs `scripts/ci_test_plan.py --layout LAYOUT --check --summary`.
 7. *Run test lane with timings, timeout, and branch coverage*: the lane's files from
-   `scripts/ci_test_plan.py --lane LANE --shard SHARD`, `--timeout=180`,
+   `scripts/ci_test_plan.py --lane LANE --shard SHARD --layout LAYOUT --selection`.
+   Use `public` or `private` for `LAYOUT`. The planner supplies the files and the case split.
+   The job passes `--timeout=180`,
    `--durations=50 --durations-min=0.10`, a JUnit file,
    `--cov=beatneat --cov-branch --cov-report=`, the shard plugin with
    `--ci-shard-index`, `--ci-shard-count` and `--ci-shard-durations=.github/ci-test-durations.json`,
@@ -967,9 +975,9 @@ and only `contents: read` permission.
 |---|---|
 | Set-up | checkout, uv `0.12.1`, Python `3.12.10`, `uv sync --frozen --all-groups` |
 | The bundled SQLite package is current | `uv run python scripts/check_sqlite_package.py --check --warn-only` |
-| Collect shard evidence from the runners' shared volume | each lane's files from `/ci-evidence/<repository id>/<run id>/shards`, into the runner's temporary folder outside the checkout so Hatchling cannot mistake JUnit files for release payload. The lanes are the workflow's own `- shard:` entries |
+| Collect shard evidence from the runners' shared volume | each lane's files from `/ci-evidence/<repository id>/<run id>/shards`, into the runner's temporary folder outside the checkout so Hatchling cannot mistake JUnit files for release payload. The planner lists the groups for this layout independently of the workflow's job list. |
 | Download shard evidence | only when a lane is missing from the volume: every `test-evidence-*` artifact, into the same folder |
-| Every lane's evidence is here | `ci_test_plan.py --check-shards` requires each planned shard name once. The job requires exactly twelve nonempty `junit-<shard>.xml` and `.coverage.<shard>` pairs. |
+| Every lane's evidence is here | `ci_shard_evidence check` requires one nonempty `junit-<shard>.xml` and `.coverage.<shard>` pair per planned group. It checks all 15 public or 12 private pairs and the desktop test assignments. |
 | Combine and enforce coverage | `coverage combine --keep`, `coverage report --show-missing`, `coverage json -o coverage.json`, `scripts/verify_coverage.py coverage.json` |
 | Produce the next timing-balanced shard baseline | `scripts/ci_test_timings.py` over every JUnit file, with `--previous .github/ci-test-durations.json` |
 | Keep combined coverage and timing evidence on the runners' shared volume | `coverage.json`, `ci-test-durations-next.json` and the JUnit files into `.../<run id>/combined`; runs older than 7 days are deleted |
@@ -988,7 +996,7 @@ Only the separate `attest` job has `id-token: write` and `attestations: write`. 
 sdist and evidence and uses `actions/attest` with the SBOM. It never checks out or runs
 the project's source.
 
-The quality job combines twelve coverage files and enforces the 85.0 % statement, 67.0 % branch
+The quality job combines coverage from every group and enforces the 85.0 % statement, 67.0 % branch
 and 81.5 % combined minimums. It checks Ruff format and lint, strict mypy, the frozen runtime
 export with pip-audit and Bandit. It builds the wheel and sdist on Linux, verifies release
 artifacts against the exact commit and installs the wheel with dependencies on Python 3.12.10.

@@ -20,7 +20,9 @@ from PySide6.QtWidgets import (
 
 from beatneat.application import incomplete_move_backup as copies
 from beatneat.application.data_move import _guard
+from beatneat.ui import messages_pages as words
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.storage_sizes import storage_size
 
 
 def _button(label: str) -> QPushButton:
@@ -123,11 +125,10 @@ class IncompleteBackupDialog(QDialog):
         if not 0 <= index < len(self._items):
             return
         item = self._items[index]
+        amount = words.BACKUP_INCOMPLETE_DETAIL(size=storage_size(item.size), n=item.count)
         self.details.setPlainText(
-            f"Incomplete backup\n{item.path}\n\n"
-            f"{item.size:,} bytes in {item.count:,} files\n\n"
-            "Back up first stopped before this copy was ready. Removing this folder leaves "
-            "your library, music and completed backups in place."
+            f"{words.BACKUP_INCOMPLETE_TITLE()}\n{item.path}\n\n"
+            f"{amount}\n\n{words.BACKUP_INCOMPLETE_NOTE()}"
         )
         self.status.setText("Close to keep this copy.")
         self.remove.setEnabled(True)

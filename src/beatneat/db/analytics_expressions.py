@@ -50,7 +50,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import FromClause, Select, Subquery
 
 from beatneat.db.audit_currency_sql import effective_state_expression
-from beatneat.db.folded_text import NAME_SEPARATOR, name_key
+from beatneat.db.folded_text import NAME_SEPARATOR, folded_text, name_key, text_key
 from beatneat.db.inventory_scope import normalize_path, scope_expressions
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.analytics import (
@@ -61,7 +61,7 @@ from beatneat.domain.analytics import (
     DateBasis,
 )
 from beatneat.domain.cover_facts import FACTS_VERSION as COVER_FACTS_VERSION
-from beatneat.domain.genre_text import BRACKETS
+from beatneat.domain.genre_text import BRACKETS, without_brackets
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.pipeline import MetadataState
 from beatneat.domain.scope import ScanRoot
@@ -120,18 +120,18 @@ def _junk(value: ColumnElement[Any], junk_genres: Sequence[str]) -> ColumnElemen
     """``value`` is a junk genre, also in brackets, with or without spaces inside them
     ("< Unknown >"): ``genre_policy.is_junk_genre`` in SQL."""
 
-    junk = tuple(junk_genres)
+    junk = tuple(folded_text(name) for name in junk_genres)
     ends = func.substr(value, 1, 1).op("||")(func.substr(value, -1))
     inside = func.trim(func.substr(value, 2, func.length(value) - 2))
     return or_(
-        value.collate("NOCASE").in_(junk),
-        and_(func.length(value) > 2, ends.in_(BRACKETS), inside.collate("NOCASE").in_(junk)),
+        text_key(value).in_(junk),
+        and_(func.length(value) > 2, ends.in_(BRACKETS), text_key(inside).in_(junk)),
     )
 
 
 def genre_of(c: Columns, junk_genres: Sequence[str] = DEFAULT_JUNK_GENRES) -> ColumnElement[Any]:
     """A track's genre: its trimmed text, NULL when empty or a junk genre (``junk_genres``,
-    compared without regard to ASCII case, as the genres group)."""
+    compared by their text key, as the genres group)."""
 
     genre = nonempty(c.genre)
     if not junk_genres:
@@ -163,14 +163,15 @@ def genre_several(c: Columns) -> ColumnElement[Any]:
 def has_genre(
     c: Columns, named: Sequence[str], junk_genres: Sequence[str] = DEFAULT_JUNK_GENRES
 ) -> ColumnElement[bool]:
-    """0.8.36 part LM: one of the track's genres is one of ``named`` (ASCII case aside, as the
+    """0.8.36 part LM: one of the track's genres is one of ``named`` (by its text key, as the
     genres group; a junk genre never matches): a track matches each of its genres."""
 
+    junk = {folded_text(name) for name in junk_genres}
+    # 0.9.12: a value that matches has the key of a wanted name, so only those can be junk.
+    wanted = {folded_text(name) for name in named}
+    wanted = {key for key in wanted if key not in junk and without_brackets(key) not in junk}
     each = func.json_each(genre_list(c)).table_valued("value").alias("genre_each")
-    value = func.trim(each.c.value).collate("NOCASE")
-    condition: ColumnElement[bool] = value.in_(tuple(named))
-    if junk_genres:
-        condition = and_(condition, ~_junk(value, junk_genres))
+    condition = text_key(func.trim(each.c.value)).in_(sorted(wanted))
     return exists(select(literal(1)).select_from(each).where(condition))
 
 
@@ -634,18 +635,20 @@ def disc_key(c: Columns) -> ColumnElement[Any]:
 def album_genre_rows_of(
     key: ColumnElement[Any], genre: ColumnElement[Any], where: Sequence[ColumnElement[bool]] = ()
 ) -> Select[Any]:
-    """One row per album and genre (compared without regard to ASCII case) from an album key and
-    a trimmed genre (NULL when empty): ``album_key``, ``genre``, ``tracks``."""
+    """One row per album and genre (compared by its text key) from an album key and a trimmed
+    genre (NULL when empty): ``album_key``, ``genre``, ``tracks``."""
 
-    return (
-        select(
-            key.label("album_key"),
-            func.min(genre).label("genre"),
-            func.count().label("tracks"),
-        )
+    # 0.9.12: first by the exact spelling, so that the key is made per album and not per track.
+    spelled = (
+        select(key.label("album_key"), genre.label("genre"), func.count().label("tracks"))
         .where(*where, key.is_not(None))
-        .group_by(key, genre.collate("NOCASE"))
+        .group_by(key, genre)
+        .subquery("album_spellings")
     )
+    s = spelled.c
+    return select(
+        s.album_key, func.min(s.genre).label("genre"), func.sum(s.tracks).label("tracks")
+    ).group_by(s.album_key, text_key(s.genre))
 
 
 def album_main_genre_from(per_album: Any) -> Subquery:
@@ -928,7 +931,9 @@ def facet_expression(
     if dimension == "album_genre":
         ranked = album_main_genre(alias, where, junk_genres)
         match = (
-            ranked.c.genre.is_(None) if value == "" else ranked.c.genre.collate("NOCASE") == value
+            ranked.c.genre.is_(None)
+            if value == ""
+            else text_key(ranked.c.genre) == folded_text(value)
         )
         return album_key(c).in_(select(ranked.c.album_key).where(match))
     if dimension == "artist_debut_decade":

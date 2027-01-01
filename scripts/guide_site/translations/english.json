@@ -17,7 +17,7 @@
     }
   },
   "docs/beatneat-upgrade.md": {
-    "words": 1276,
+    "words": 1345,
     "sections": {
       "upgrade.intro": "bd43ffd629c209088bcaa8ab51186ae1a4b66823889fc5ad99024410d9daa136",
       "upgrade.before-you-update": "799b3513fa0959d48746e9179b49876ed07c2af0355f4fdbc2f3f7fe5cd1390b",
@@ -26,16 +26,16 @@
       "upgrade.your-saved-keys": "cbb07cb041ef1a7138e710bf708bb000987600ec4b4b36e09a414e4d8a45ad20",
       "upgrade.windows-installer-notes": "10884ea55518d719b13a61c1f45bf61822edbb1ce5898a9e22cd3b682f9a97bf",
       "upgrade.a-start-from-another-app": "bcd816ef1a860f2f87f68b84647af7f25fee9b0e3ea4a52670acf1aac0fc0a86",
-      "upgrade.going-back": "c45f0a65145069a882a13a1b9934f11f0bde35023911bf781ef2099be7978614",
+      "upgrade.going-back": "c7f185ea1a93fc74029f07d6ae93b611b6e22bb4b78f75cea8aaba63b94b7951",
       "upgrade.missing-from-installed-apps": "fd35d523490a2d9161c015c0f1b61da133099c213215f9510dba7dfe452481dc"
     }
   },
   "docs/user-guide/review-and-apply.md": {
-    "words": 31303,
+    "words": 31419,
     "sections": {
       "review.intro": "44b4ec83e695bd54a2b2995d442070f884d6c0a221f163485caa7afbe08578c5",
       "review.reading-a-proposal": "c8e06f1c453e999588c66ab9465db43aa04f6ea18aec4fd30fe09c97986383a3",
-      "review.the-review-queue": "b321c25641d372ad42e0fbb95aebef91d399f0732fe3167c790fe15aea2f9538",
+      "review.the-review-queue": "05bebda1814ac264724ac07bae716190d24f49e5a75db47f53b79b1ef52d6710",
       "review.review-an-album": "ca68620b81fbf9945e97c027e8320ec19ce3f400da3304a86b3953de819305d9",
       "review.working-in-review-while-a-batch-runs": "f3cd855a1fc9dce3a1298b702fb53458ad06f443197895dc5824f631ffff6b7d",
       "review.keep-current-choices": "4c4905c1cb426715a9f2522340c04ac0b9288dd4c06df52f2a2cdd6cd0bf24b0",
@@ -80,27 +80,27 @@
       "review.damaged-sources-manual-review": "7b30330101f798aa5d0b69f7da7a92cf7532c568081b39aaf1a8409a3478f661",
       "review.review-in-a-browser": "5362050e40263ad05111f5ade01f53876f0eb6128367fd4567d77e0707246c96",
       "review.apply-approved-tracks-from-the-browser": "7e43a388d9cdaf13d3b1fe8a9faacf1d68e8ee8afa6c8ac4a7f339fe9f7a423c",
-      "review.format-conversion": "cd5ee68933b5069c2e88a24688068ffbfd406dc5db0746e415aa870c0fc5e8b8",
+      "review.format-conversion": "13a60e1d773ae64b52bf3536bd5bd16f3dde2ba4a5d090e103dca5a358a7375a",
       "review.make-flac-copies-of-two-wav-tracks": "998f047c9d857f0ee9992f906a3efec8d735fa3082977213ae7eb906189ed4d4",
-      "review.convert-wav-and-shn-files-to-flac": "e51d11a3021af29c8fb93fb1133f9d5bca916a2572a211b4c7adf06c2a0c87ae",
+      "review.convert-wav-and-shn-files-to-flac": "b248d13a848a345bfb8a6808435ab54298d550fa14446b45bb8568d3b78c6b0a",
       "review.keeping-your-own-edits": "b5bae044ba9821e0c550731db1d784823cbcb1baf257efa36dbf02995e06f619"
     }
   },
   "docs/user-guide/activity-undo-and-recovery.md": {
-    "words": 10057,
+    "words": 10473,
     "sections": {
-      "recovery.intro": "021b630e1900a877ccd2f32f1df1fa16ecde4b7cade346fe534cdee30239b8ef",
-      "recovery.when-a-drive-is-unavailable": "24e73a237aff84b1097cf70705092ee9fe962f55acd86b6a07d94dff95f92b08",
+      "recovery.intro": "c2a461dff85c6c0f9359b1c4914d84d5e13a0c8f3ac9c873f4d0d77a9ccde73e",
+      "recovery.when-a-drive-is-unavailable": "28737ec5b5115a5e7c7ab162c6862a8ab6f706fb95d605e0d9d967dfc17b1fb9",
       "recovery.check-earlier-failures": "6fc03acc2bb335ff45bc744e9f70f26e12b94937f322fe2c2b2a0625b981f97e",
       "recovery.settle-a-folder-file": "d96355e1e6ab903d33b9a55821952a113f215b11da954f8b427fd54ddf7d3e90",
-      "recovery.activity": "7894cba6c23c34274cdfed37e130f6b7be6f066fa9d336783f0934dca2896806",
+      "recovery.activity": "22170e8aa681af2278c12ed2519eaefe413901551f214622f2e63e7f8035adc3",
       "recovery.undo-covers-names-and-plex-artist-items": "92f45e1554e37ba75029829225cced874d156dffb83c922d1ebbac596f554f14",
       "recovery.undo-album-pictures": "2891ede207c41585b5ebc06ce626dc30171400d257ce2cce415f159126ad3180",
-      "recovery.changes-in-other-programs": "beb85988efc67576b94d42bd561b8b8ddc1959fd7c6ca2fe3495ad8cb1e7b6d1",
+      "recovery.changes-in-other-programs": "a2f50f79586f46e99b3771ecc34e068502dd7f7c5923687ceab278b9ed31bfed",
       "recovery.all-journal-entries": "477e95eb097947b3da962608224bbab99fa94bbcb0a00e73a8cf86ced37483a3",
-      "recovery.recovery-attention": "2de6eb5a4ea176ad61114f7c81c1c40a2aae3bd345692e5c424ef1fa7a9cb9ac",
+      "recovery.recovery-attention": "18284878c1de60387956800676a5b0c1607422413ffc927efccabb2184887f3e",
       "recovery.check-and-resolve": "74b469f1d4e711443bbce65e38aac5cf385878562b1dfeafbba4e3be9a80e160",
-      "recovery.interrupted-writes": "4cddf39ed22f4811b48d8127c8108e4ff0586d692843ffe160f02f126a1e3db9",
+      "recovery.interrupted-writes": "3d1df0c44eed8922e2b99e11d1643003e0f08491412b4bb850f7bbec0edf4f06",
       "recovery.backup-retention-and-cleanup": "4ec90743706c4c1bfbfd49bd687cbadbdabe04d75b14275a7e69c181a43ff2bb",
       "recovery.current-backup-usage": "95c044f8cfeb58e322d2f9eb67b15a400d02e9c7aaa5b94c81aabb4ae5d474ea",
       "recovery.database-size-and-make-the-database-smaller": "92661ec48f3292b05ab21d456143fef02ec0b1fad4ea0cc390f003e2ffa7f186",

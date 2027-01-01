@@ -90,6 +90,7 @@ from beatneat.application.why_builder import (
 )
 from beatneat.config import UserSettings
 from beatneat.db.decode_verify_repository import glitch_phrases_in
+from beatneat.db.folded_text import folded_text, text_key
 from beatneat.db.identification_repository import (
     MANUAL_FINGERPRINT_ALGORITHM,
     MANUAL_VALUES_RUN_VERSION,
@@ -146,6 +147,7 @@ from beatneat.domain.identification import (
     carries_exact_values,
 )
 from beatneat.domain.metadata import Positions, normalize_position
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.pipeline import (
     RECORDING_CHECK_REASONS,
     IdentificationState,
@@ -2423,11 +2425,11 @@ class IdentificationReviewRepository:
             IdentificationCandidateModel.rank == 1,
             IdentificationCandidateModel.status.in_(("proposed", "selected")),
             IdentificationCandidateModel.genre.is_not(None),
-            func.lower(func.trim(IdentificationCandidateModel.artist)) == clean_artist.casefold(),
+            text_key(func.trim(IdentificationCandidateModel.artist)) == folded_text(clean_artist),
         ]
         if clean_album:
             conditions.append(
-                func.lower(func.trim(IdentificationCandidateModel.album)) == clean_album.casefold()
+                text_key(func.trim(IdentificationCandidateModel.album)) == folded_text(clean_album)
             )
         values = self._session.scalars(
             select(IdentificationCandidateModel.genre)
@@ -4090,7 +4092,7 @@ class IdentificationReviewRepository:
             )
         )
         if model is None:
-            raise ValueError(f"Unknown inventory path: {path}")
+            raise ValueError(not_in_library(path))
         return model
 
     @staticmethod

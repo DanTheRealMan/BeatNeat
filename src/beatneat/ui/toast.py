@@ -44,6 +44,7 @@ from PySide6.QtGui import (
     QPalette,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -51,11 +52,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from beatneat.ui import review_messages as msg
+from beatneat.ui.history_buttons import HistoryButton
 from beatneat.ui.home_health_icons import IconTile
 
 MESSAGE_LIFETIME_MS: Final = 8_000
@@ -343,12 +346,58 @@ class Toast(QFrame):
         if isinstance(application, QApplication):
             with suppress(RuntimeError, TypeError):
                 application.focusChanged.disconnect(self._on_focus_changed)
-        if self._focused and self._return_focus is not None:
-            with suppress(RuntimeError):  # The originating page may have closed.
-                if self._return_focus.isVisible() and self._return_focus.isEnabled():
-                    self._return_focus.setFocus(Qt.FocusReason.OtherFocusReason)
+        if self._focused:
+            self._give_focus_back()
         self._return_focus = None
         self.closed.emit(self)
+
+    def _give_focus_back(self) -> None:
+        """To where the person was, else to the page's list. 0.9.12: Qt alone goes on to the next
+        control, which is Back at the other end of the window."""
+
+        place = self._return_focus
+        with suppress(RuntimeError):  # The originating page may have closed.
+            if (
+                place is not None
+                and place.isVisible()
+                and place.isEnabled()
+                and not _is_back(place)
+            ):
+                place.setFocus(Qt.FocusReason.OtherFocusReason)
+                return
+        if (place := _list_of_page(self)) is not None:
+            place.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
+def _is_back(widget: QWidget) -> bool:
+    """Tab goes from the last control round to Back, so a message is often entered from there."""
+
+    return isinstance(widget, HistoryButton)
+
+
+def _list_of_page(toast: QWidget) -> QWidget | None:
+    """The largest list or table that the window shows, or else its first field or button."""
+
+    host = toast.parentWidget()
+    window = host.parentWidget() if host is not None else None
+    if window is None:
+        return None
+    pages = [page.currentWidget() for page in window.findChildren(QStackedWidget)]
+    page = next((page for page in pages if page is not None and page.isVisible()), window)
+
+    def usable(widget: QWidget) -> bool:
+        return (
+            widget.isVisible()
+            and widget.isEnabled()
+            and bool(widget.focusPolicy() & Qt.FocusPolicy.TabFocus)
+            and not toast.isAncestorOf(widget)
+            and not _is_back(widget)
+        )
+
+    lists = [view for view in page.findChildren(QAbstractItemView) if usable(view)]
+    if lists:
+        return max(lists, key=lambda view: view.width() * view.height())
+    return next((control for control in page.findChildren(QWidget) if usable(control)), None)
 
 
 class ToastHost(QWidget):

@@ -432,6 +432,9 @@ file or a tag. The only thing it stores is an accuracy report you ask for on the
 - **Headline numbers.** The numbers at the top of a tab sit in cards of one height. A long name or
   note wraps, a value too long for its card ends in "…" (hover it for the full value), and when the
   cards do not fit side by side they wrap into even lines.
+- **Folder and genre counts.** Each folder counts songs from the selected genres and years.
+  Each genre counts songs from the selected folders and years. You can choose a name while
+  BeatNeat counts. The numbers appear when the count is ready.
 - **Every chart opens what it counts.** Click a bar, segment, point or headline number (or press
   `Enter` on it) to open its tracks in **Library**, which lists exactly the tracks the bar counts,
   with the filters you set. Library shows its track list for it, even when it last showed the
@@ -598,7 +601,8 @@ amber **Undo…** reverses it through the usual Undo and its confirmation.
   is inside it.
 - At most three messages stack; a fourth retires the oldest.
 - Screen readers announce each message. `Tab` reaches it, `Ctrl+Shift+M` moves the focus to the
-  newest one, and `Esc` dismisses the focused message.
+  newest one, and `Esc` dismisses the focused message. `Enter` or `Space` presses its **View** or
+  **Undo…**. The focus then returns to where you were, or to the page's list if that button is gone.
 - Errors are never completion messages: they wait as a notice until you deal with them (see
   [Needs you and notices](#needs-you-and-notices)). A new failure also shows a short red message
   in the same corner that points at it.

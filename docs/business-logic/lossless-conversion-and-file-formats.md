@@ -69,8 +69,8 @@ Format conversion and the Sound workshop use the same rules (0.9.11).
 | Tags with a field of their own in both formats | go along, also several values of one field | every tag goes along |
 | Tags the new format has no field for | stay behind; the preview names them | go along |
 | Front cover | goes along; other pictures only within one format | every picture |
-| Chapters | go along, except into WAV and AIFF. MP4 takes 255 of them, with names of up to 255 bytes and without links | go along |
-| Timed lyrics and chapters of a song that is cut | stay behind, because their times would be wrong | the same |
+| Chapters | go along, except into WAV and AIFF; the preview says how many get lost | go along |
+| Timed lyrics of a song that is cut | stay behind, because their times would be wrong | the same |
 | Loudness tags | go along only while the sound is the same; else they are measured again | the same |
 | Rating and play count | go along | go along |
 
@@ -81,6 +81,37 @@ the Undo of that song takes it back.
 
 **The note about the sound.** A file whose sound was changed carries a tag that says so
 (`BEATNEAT_SOUND`). It can lower what the file counts as in Duplicates, never raise it.
+
+### Chapter marks
+
+A chapter mark is a place in a long song or a book to which a player can jump (0.9.12). It has a
+start, and it can have an end, a name, a picture and a link.
+
+| Format | Where BeatNeat reads and writes them | What it can't hold |
+|---|---|---|
+| MP3 | `CHAP` and `CTOC` frames | |
+| M4A (AAC, ALAC) | the chapter track of iTunes and QuickTime, and the short list (`chpl`) for other players | links; pictures of both kinds, JPEG and PNG, in one file; a pictured chapter before one without |
+| FLAC, Ogg Vorbis, Opus | `CHAPTER001` comments | pictures; an end that isn't the start of the next one |
+| WAV, AIFF | | chapters |
+
+1. The preview names what the new format can't hold, such as **Chapter pictures**, or says *The 14
+   chapter marks can't be kept in this format.*
+2. BeatNeat reads the marks back from the finished file before it takes its place. When one differs,
+   nothing is written.
+3. **Cut silence** moves the marks with the music. A chapter that reaches into the silence begins or
+   ends at the cut. One that lies whole in it goes. The preview and the result say how many. A first
+   chapter that began with the song, and a last one that ended with it, still do and aren't counted.
+4. When the marks of a song can't be read, it isn't cut. Saved in another format, it says that they
+   stay behind.
+5. Undo brings the original back byte for byte, with its marks.
+
+The size in the Sound workshop includes the chapter pictures left after a cut. M4A stores identical
+pictures once. MP3 stores a copy for each chapter. From 5 MB of extra copies, both previews say
+how much space those copies take. If the pictures won't fit in the MP3 tag or the chapter times
+won't fit in an M4A file, the song stays unticked and the preview says why.
+
+In an M4A file the names and the pictures of the chapters lie in a part of their own behind the
+sound. BeatNeat's check that the sound is the same leaves that part out.
 
 ## Copies follow the corrections of their original
 

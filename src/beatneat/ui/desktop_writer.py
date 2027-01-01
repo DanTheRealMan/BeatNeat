@@ -150,6 +150,7 @@ class DesktopWriter:
         self._unclosed: tuple[str, ...] = ()
         # 0.9.2: files this recovery couldn't move after their album.
         self.album_files_left: tuple[str, ...] = ()
+        self.hidden_folders_left: tuple[str, ...] = ()
         self.failed_checks: tuple[str, ...] = ()
         self.recovery_started_at: datetime | None = None
         self._lock = threading.Lock()
@@ -290,6 +291,9 @@ class DesktopWriter:
     def warn_left(self, names: tuple[str, ...]) -> None:
         self.album_files_left = names
 
+    def warn_folders(self, places: tuple[str, ...]) -> None:
+        self.hidden_folders_left = places
+
     def warn_checks(self, checks: tuple[str, ...]) -> None:
         """Plain names only, including checks which do not block writes."""
         self.failed_checks = checks
@@ -316,6 +320,7 @@ class DesktopWriter:
             self._state = "recovering"
             self._unclosed = ()
             self.album_files_left = ()
+            self.hidden_folders_left = ()
             self.failed_checks = ()
             self.recovery_started_at = datetime.now(UTC)
         if at_start:
@@ -661,6 +666,15 @@ def album_files_left_message(names: tuple[str, ...]) -> str:
         f"BeatNeat finished moving an album. {shown}{more} {stays} old folder. "
         "Activity says why, at the change that moved the album."
     )
+
+
+def hidden_folders_message(places: tuple[str, ...]) -> str:
+    """The start-up notice of folders whose files nobody can place (0.9.12)."""
+
+    shown = ", ".join(places[:3])
+    if len(places) > 3:
+        shown += " · " + words.FOLDERS_MORE(n=len(places) - 3)
+    return words.HIDDEN_FOLDERS_LEFT(n=len(places), places=shown)
 
 
 def read_only_reason(holder: str | None) -> str:

@@ -15,8 +15,6 @@ from tests.unit.audio.test_format_conversion_codec import pcm_source as pcm_sour
 
 from beatneat.audio.chapters import (
     Chapter,
-    chapter_track,
-    for_mp4,
     of_tags,
     read_chapters,
     write_chapters,
@@ -29,6 +27,7 @@ from beatneat.audio.format_conversion_tags import (
     write_conversion_tags,
 )
 from beatneat.audio.lossless_codec import FfmpegCodec
+from beatneat.domain.chapters import ChapterForm, ChapterPicture, as_held
 from beatneat.domain.format_conversion import (
     ConversionOptions,
     ConversionSourceAudio,
@@ -99,7 +98,7 @@ def test_chapters_go_to_every_format_that_holds_them(
     assert codec.pcm_digest(copy, sample_bits=16) == sound
 
     if target in {ConversionTarget.WAV, ConversionTarget.AIFF}:
-        assert planned.chapters == () and planned.unmapped == ("Chapters",)
+        assert planned.chapters == () and planned.unmapped == ("Chapters (3)",)
         assert read_chapters(copy) == ()
         return
     mp4 = target in {ConversionTarget.ALAC, ConversionTarget.AAC}
@@ -128,22 +127,17 @@ def test_an_mp4_keeps_its_sound_its_tags_and_its_free_space(
 
     before = path.read_bytes()
     with pytest.raises(ValueError, match="can't hold"):
-        write_chapters(path, [Chapter(it) for it in range(256)])
+        write_chapters(path, [Chapter(0, "x" * 70_000)])
     assert path.read_bytes() == before
 
 
 def test_what_an_mp4_cant_hold_has_a_name() -> None:
     long = "é" * 200
-    kept, left = for_mp4([Chapter(0, long, "https://example.invalid")])
-    assert kept[0].title == "é" * 127 and kept[0].url == ""
-    assert left == ("The end of a long chapter name", "Chapter links")
-    assert for_mp4([Chapter(it) for it in range(300)]) == (
-        (),
-        ("Chapters (300, an MP4 file holds 255)",),
-    )
+    kept, left = as_held([Chapter(0, long, "https://example.invalid")], ChapterForm.MP4)
+    assert kept == (Chapter(0, long),) and left == ("Chapter links",)
 
 
-def test_chapters_keep_the_order_the_end_and_the_name_of_what_stays(
+def test_chapters_keep_the_order_the_end_and_their_pictures(
     tmp_path: Path, made: dict[ConversionTarget, bytes]
 ) -> None:
     path = song(tmp_path, made, ConversionTarget.MP3)
@@ -162,12 +156,9 @@ def test_chapters_keep_the_order_the_end_and_the_name_of_what_stays(
     planned = read_conversion_tags(path, ConversionTarget.MP3)
     assert planned.chapters == (
         Chapter(0, "A", "https://example.invalid", 400),
-        Chapter(500, "B", "", 800),
+        Chapter(500, "B", "", 800, (ChapterPicture(b"x", "image/png"),)),
     )
-    assert planned.unmapped == (
-        "Chapter pictures",
-        "Timed lyrics (in an ID3 frame of their own)",
-    )
+    assert planned.unmapped == ("Timed lyrics (in an ID3 frame of their own)",)
     copy = song(tmp_path, made, ConversionTarget.MP3)
     write_conversion_tags(copy, planned, ConversionTarget.MP3)
     assert read_chapters(copy) == planned.chapters
@@ -190,9 +181,7 @@ def test_ogg_hours_and_short_fractions_are_read_right() -> None:
     assert of_tags(tags) == (Chapter(1500), Chapter(3_723_000, "Late"))
 
 
-def test_a_flac_cue_sheet_and_a_chapter_track_are_named(
-    tmp_path: Path, made: dict[ConversionTarget, bytes]
-) -> None:
+def test_a_flac_cue_sheet_is_named(tmp_path: Path, made: dict[ConversionTarget, bytes]) -> None:
     path = song(tmp_path, made, ConversionTarget.FLAC)
     data = path.read_bytes()
     sheet = b"\0" * 128 + b"\0" * 8 + b"\x80" + b"\0" * 258 + b"\0"
@@ -201,13 +190,6 @@ def test_a_flac_cue_sheet_and_a_chapter_track_are_named(
     if data[4] & 0x80 == 0:
         path.write_bytes(path.read_bytes() + data[42:])
     assert "Cue sheet inside the file" in read_conversion_tags(path, ConversionTarget.MP3).unmapped
-
-    song_file = song(tmp_path, made, ConversionTarget.AAC)
-    assert not chapter_track(song_file)
-    trap = MP4(song_file)
-    trap["----:com.apple.iTunes:NOTE"] = [b"a tref chap in a text"]
-    trap.save()
-    assert not chapter_track(song_file)
 
 
 def test_a_copy_without_chapters_is_written_as_before(

@@ -44,7 +44,8 @@ def test_convert_names_the_separate_list_it_leaves_out(
     audio = plan_conversion_audio(
         ConversionSourceAudio(44100, 2, 16, True), ConversionOptions(target)
     )
-    missing, _, copied = _tag_notes(song, audio)
+    notes = _tag_notes(song, audio)
+    missing, copied = notes.unmapped, notes.names
     assert "artist" in copied
     assert "artists" in {key.casefold() for key in missing}
 
@@ -74,7 +75,8 @@ def test_convert_does_not_warn_about_other_artist_fields(tmp_path: Path) -> None
     audio = plan_conversion_audio(
         ConversionSourceAudio(44100, 2, None, False), ConversionOptions(ConversionTarget.FLAC)
     )
-    missing, _, copied = _tag_notes(song, audio)
+    notes = _tag_notes(song, audio)
+    missing, copied = notes.unmapped, notes.names
     item = ConversionPreviewItem(
         song,
         song.with_suffix(".flac"),

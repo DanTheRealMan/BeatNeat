@@ -106,6 +106,7 @@ from beatneat.ui.albums_view import (
 from beatneat.ui.gui_thread_priority import full_collections_paused
 from beatneat.ui.image_decode import decode_image, decode_to_fit
 from beatneat.ui.mixed_covers_flow import MixedCoversFlow, MixedCoversHost
+from beatneat.ui.pixmap_cache import PixmapCache
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior
 
@@ -114,6 +115,7 @@ THUMBNAIL_SIDE: Final = 384
 THUMBNAIL_FOLDER: Final = "album-thumbnails"
 # Pixmaps kept in memory (a few screens of tiles); covers read per call of a lane.
 MEMORY_THUMBNAILS: Final = 600
+THUMBNAIL_BYTES: Final = 64 * 1024 * 1024
 THUMBNAIL_BATCH: Final = 8
 THUMBNAIL_LANES: Final = 2
 # Requests waiting beyond this are dropped, oldest first (the user scrolled past them).
@@ -325,7 +327,7 @@ class AlbumThumbnails(QObject):
         self._cache_dir = None if cache_dir is None else cache_dir / THUMBNAIL_FOLDER
         self._side = side
         self._exact_track = exact_track
-        self._memory: OrderedDict[str, QPixmap] = OrderedDict()
+        self._memory = PixmapCache[str](MEMORY_THUMBNAILS, THUMBNAIL_BYTES)
         self._meta: dict[str, CoverMeta] = {}
         self._pending: OrderedDict[str, tuple[str, int]] = OrderedDict()
         self._in_flight: dict[int, tuple[str, ...]] = {}
@@ -385,7 +387,6 @@ class AlbumThumbnails(QObject):
     def _pixmap_or_request(self, token: str, key: str, record_id: int) -> QPixmap | None:
         found = self._memory.get(token)
         if found is not None:
-            self._memory.move_to_end(token)
             return found
         self._request(token, key, record_id)
         return None
@@ -420,7 +421,7 @@ class AlbumThumbnails(QObject):
 
         wanted = set(keys)
         for token in [token for token in self._memory if token.split("\x1e")[0] in wanted]:
-            self._memory.pop(token, None)
+            self._memory.forget(token)
             self._meta.pop(token, None)
         for token in tuple(self._missing):
             if token.split("\x1e")[0] in wanted:
@@ -464,11 +465,10 @@ class AlbumThumbnails(QObject):
             if item.image is None:
                 self._remember_missing((item.token,))
                 continue
-            self._memory[item.token] = QPixmap.fromImage(item.image)
+            evicted = self._memory.keep(item.token, QPixmap.fromImage(item.image))
             if item.meta is not None:
                 self._meta[item.token] = item.meta
-            while len(self._memory) > MEMORY_THUMBNAILS:
-                old, _pixmap = self._memory.popitem(last=False)
+            for old in evicted:
                 self._meta.pop(old, None)
             self.ready.emit(item.key)
         self._pump()

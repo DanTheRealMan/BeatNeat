@@ -36,6 +36,186 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.12 (2027-01-01)
+
+**Copy a playlist to JRiver, let BeatNeat renew your copies every night, and keep chapter marks when
+a song is converted or cut.**
+
+No migration: the database stays at `0206_plex_field_locks`. The catalog has 656 operations, 3 of
+them new, and the same 875 settings. Settings profile v118.
+
+### Counts and filters
+
+- In Duplicates, **By what decides** and **Skipped** show how many groups match the search
+  and filters out of the full count. **Remove** still applies to the whole entry.
+- Analytics counts songs in each folder and genre using the other filters. You can
+  choose names while the counts load.
+- **Not fingerprinted** on Home and in Library includes songs waiting to start and songs
+  being fingerprinted.
+- **To review** in Library counts the same songs as **To decide**. Songs you skip
+  wait under **Skipped**.
+- The Home hint describes library health and recent changes.
+
+### Other fixes
+
+- Ctrl+C stops the MCP server even while an app keeps its input open.
+- File previews, cover pictures, repairs and downloads show large sizes in KB, MB or GB.
+- After a click, **Find a tool** takes what you type. Before, a letter could open another page,
+  such as A for Activity. Other pages had the same fault in the first field of the page.
+- When Undo leaves several files as they are, it names the first five with their reasons and
+  counts the rest.
+
+### Memory use
+
+- Helpers close after five idle minutes and start again when needed. Leaving Library frees
+  its search suggestions, and large cover pictures take up less space in memory.
+
+### Playlist copies
+
+- **Copy to JRiver:** the Playlists page fills a playlist in JRiver, next to Kodi and Navidrome. You
+  see first which songs go along, and which ones JRiver doesn't list. Undo gives the old list back.
+  JRiver needs an empty playlist with that name first: BeatNeat makes none there.
+- **Renew this copy every night:** choose it for each copy under **Copies** on the Playlists page. It
+  is off at first. BeatNeat renews the copy in the overnight hours when its playlist changed.
+- **Your own changes stay.** BeatNeat leaves a copy alone when somebody changed it or took it away.
+  If the playlist is empty or a program doesn't answer, the old copy stays. The page and Activity
+  say why.
+- **No song gets lost overnight.** After a Rename, Plex or JRiver may not know the new file names yet.
+  The copy then stays as it was, the page names the songs, and BeatNeat tries again. A song leaves the
+  copy only when it left the playlist.
+- **A copy waits for BeatNeat's own work in Plex.** After a Rename, a conversion or a removal, BeatNeat
+  puts the song back into the playlists in Plex. A copy follows its playlist only after that. After 7
+  days the page asks you what to do. **Leave it as it is** shows which entries you give up.
+  It keeps changes recorded separately on separate rows.
+- **Quick, also with long lists:** a night asks JRiver only for the songs that changed, and for all of
+  them once a week. Undo of a copy in JRiver shows how far it is and can be stopped.
+- **For scripts, the API and MCP:** three new operations, `library.playlists.copies.list`, `.set` and
+  `.renew`. `library.playlists.export.*` takes the program `jriver`.
+
+### Sound and formats
+
+- **Repair files** can find songs hidden from Windows Explorer, including on a network drive.
+  Choose which songs to show again. Undo puts the Hidden mark back. Only the mark changes, so this
+  repair makes no copy and needs no backup folder.
+- **Chapter marks stay in the new file**, with their start, end, order, names and
+  [pictures](docs/business-logic/lossless-conversion-and-file-formats.md#chapter-marks), in Format
+  conversion and in the Sound workshop. This now includes M4A files from iTunes, whose chapters lie
+  in a track of their own, and books with more than 255 chapters. BeatNeat reads the marks back
+  before the new file takes its place.
+- **The preview counts chapter pictures in the new file size.** It points out large MP3 copies
+  and leaves a song unticked if the pictures won't fit in MP3 or a mark comes too late for M4A.
+- **Cut silence moves the chapter marks with the music.** Before, a song with chapters was held back.
+  The preview and the result say how many begin or end at the cut, or go with it.
+- **A song whose chapter marks can't be read is never cut**, also when it is saved in another format.
+  BeatNeat names what it can't keep, such as chapters with the same name in one MP3 file, and one
+  such song no longer stops the others.
+- **A format without chapters says so before you save**, such as WAV: "The 14 chapter marks can't be
+  kept in this format." Undo brings the original back with all of them.
+- **A song whose two channels are marked as "back" or "side" takes every step**, such as Tone, and
+  has a sample to listen to. BeatNeat used to refuse it. FLAC and WAV keep these names. The other
+  formats have none for two channels, so there they are ordinary left and right.
+- **Timed lyrics, a cue sheet or cue points in an Ogg, Opus or M4A file hold a cut** in the Sound
+  workshop, as they do in MP3 and FLAC files. They used to stay, with the times of the uncut song.
+
+### Start and recovery
+
+- On Windows folders shared with a Linux container, BeatNeat can finish a removal even when
+  it needs to close and reopen the file to check it after a move.
+- **Rename, Undo and the trash work on such a folder too.** Each rename was reported as failed
+  there, and a second copy of the song could stay in a hidden folder. The Undo of a tag change
+  stopped, and the song kept its new tags. No song was lost.
+- **On some network drives, a song is read less often** when it is removed, moved or converted on
+  Linux or macOS. That matters most where the drive gives files no lasting number.
+- Restarting after an interrupted removal no longer creates more hidden folders. If a copy
+  has to stay, Activity lists its location once.
+- **A saved setting that this version doesn't know no longer stops the start**, also after you
+  [went back to an earlier version](docs/beatneat-upgrade.md#going-back) or when a value is damaged.
+  BeatNeat names the setting once and uses its default. Settings that protect your files, backups,
+  money or accounts use their most careful choice. What was saved stays for the newer version.
+- **Nothing stays behind unseen in a [hidden folder](docs/user-guide/activity-undo-and-recovery.md#interrupted-writes).**
+  When BeatNeat stops while it takes a file away on Linux or macOS, the next start puts the file
+  back or finishes. When nothing proves whose files are in such a folder, the start names it once
+  and changes nothing. Activity lists inaccessible folders and where recovered files went.
+- **Settings** marks careful choices and keeps an old list when some entries were unreadable.
+  Full Auto holds a change from ß to ss when fewer songs use the proposed artist credit.
+
+### Activity and free space
+
+- **Activity** keeps the same first folder and file order when several songs start at once.
+- **A full drive** no longer looks like a damaged tag. BeatNeat says where space ran out,
+  how much is free and how much the copy needs when it knows the size. If an unfinished file may
+  be left, the message says where.
+
+### Names and counts
+
+- **Names with accents or ß are counted as one name in every spelling.** "Straßenmusik" and
+  "STRASSENMUSIK", or "TRÄUMEREI" and "Träumerei", are one genre in
+  [Analytics](docs/user-guide/the-desktop-app.md#analytics), its filters and the library statistics,
+  and junk genres match the same way. Your tags and the names of files and folders stay as they are.
+- **Leveling, conversion, BPM and key and lyrics take the whole album** when its songs spell the
+  name differently. With 300,000 songs they find an album in 0.07 instead of 0.9 seconds.
+- A junk genre in brackets, such as "<Unknown>", counts as **No genre** in the charts too.
+
+### After a stopped write
+
+- If a write renamed a song and stopped before the Library caught up, the proposal now follows
+  the song even if you withdrew approval or chose to leave it unresolved. If you approved the
+  song again with other values in the meantime, the stopped write no longer uses that approval
+  up. BeatNeat asks you to check the proposal again.
+- After two exports to the same file, you can undo both, newest first. Undo still stops
+  if another program changed the contents.
+- Playlist History remembers recovery copies it has checked. Activity hides Undo if a required
+  copy is missing or the wrong size. Undo always checks the contents again. A drive that is
+  away keeps Activity and the start waiting for a few seconds at most, not for each playlist.
+- A busy temporary file no longer keeps a stopped playlist change open. BeatNeat retries
+  cleanup at startup only for a file it can still identify and verify.
+
+### Clear reasons
+
+- **A refused Undo of a Rename** names every song or folder picture that stops it, and why. An
+  album goes back whole or stays whole. After a Rename of several albums, Undo puts back every
+  album it can and names those that stay.
+- **Restored songs:** when some of them stay in the recovery folder, BeatNeat says which and why.
+  When none came back, it says so.
+- **Errors are sentences** that say what to do: which file is gone, that the drive is full, or that
+  another program uses the file. Texts such as "[Errno 2]" are gone, in every language.
+- A Rename, Apply or cover change that stopped says what happened first, and then where to look.
+
+### Convert lossless
+
+- When another program renamed or deleted the FLAC, Undo names the file and where it was, and the
+  original comes back. This also works after an Undo that stopped in the middle, or after a power
+  cut. Before, such an Undo could refuse for good.
+- When the kept original is missing, Undo names it and where it belongs. Put it back there and undo
+  again. Until then the FLAC and its playlist lines stay, so no line points to nothing.
+
+### Playlist rules by tempo
+
+- **Count half and double tempo too** in the BPM rule finds a song you count at 180 that BeatNeat
+  keeps at 90. It stays off, also in saved rules, until you tick it.
+- When a tempo rule finds nothing, the preview tells you how many songs would match with it. The
+  API, MCP and command line give the same count (`half_double_tempo_matches`).
+
+### First opening
+
+- The Sound workshop and Playlists start loading after the window appears, so they open faster
+  the first time you choose them.
+
+### Keyboard
+
+- Opening a tool no longer makes a small window flash on the screen for a moment.
+- **Esc clears every search field that has text**, now also in Duplicates, in the column menu and
+  in the Library's Genre and Year filters. Each field's tooltip says so. Press Esc again to close
+  the dialog or go back as before.
+- After **Undo**, **View** or Esc in a message at the edge, the focus returns to where you were. If
+  that button is gone, it goes to the page's list and no longer to **Back**.
+
+### For developers
+
+- Every read of the database ends with its session. A read that stopped early could keep the library
+  file open, and the next write then failed with "database is locked".
+- The public CI runs the desktop tests in eight groups and checks that each test ran exactly once.
+
 ## 0.9.11 (2027-01-01)
 
 **Shuffle a playlist, spread its artists and take repeats out, in Plex and in playlist files. And
@@ -87,7 +267,7 @@ The catalog has 653 operations and 875 settings, 27 of them new. Settings profil
   - One question names the repeats that leave. **Undo** brings the old order back.
   - Smart playlists and playlists that a saved rule fills stay as they are. The page offers a new
     playlist instead.
-- **[As a file](docs/user-guide/plex.md#a-playlist-as-a-file-or-in-kodi-and-navidrome):** M3U8, M3U,
+- **[As a file](docs/user-guide/plex.md#a-playlist-as-a-file-or-in-another-program):** M3U8, M3U,
   PLS, XSPF or CSV, or a copy for Kodi or Navidrome. Songs that can't go along are named.
   Two parts of one recording stay two entries, and the page says when a copy loses their times.
   If you replace a file, **Undo** in **Activity** brings the old file back.

@@ -34,7 +34,7 @@ from beatneat.automation.lyrics_operations import (
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.folded_text import folded_text, text_key
-from beatneat.db.inventory_scope import normalize_path, scope_expressions
+from beatneat.db.inventory_scope import normalize_path, of_album, scope_expressions
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.operation_run_repository import OperationRunRepository, retry_when_busy
 from beatneat.db.repositories import ProviderCacheRepository, RootRepository
@@ -483,7 +483,7 @@ def _scope_query(
     )
     if scope.album is not None and scope.album_artist is not None:
         query = query.where(
-            text_key(model.album) == folded_text(scope.album),
+            of_album(model, scope.album),
             text_key(func.coalesce(func.nullif(model.album_artist, ""), model.artist))
             == folded_text(scope.album_artist),
         )

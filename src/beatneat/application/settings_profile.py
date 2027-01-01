@@ -2580,6 +2580,16 @@ class SettingsProfileChange:
     imported_value: object
 
 
+def turns_public_lookups_on(current: UserSettings, changed: UserSettings) -> bool:
+    """Whether ``changed`` switches MusicBrainz on with no mirror address of its own."""
+
+    return (
+        changed.musicbrainz_enabled
+        and not current.musicbrainz_enabled
+        and changed.musicbrainz_mirror_url is None
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class SettingsProfilePreview:
     """Validated import preview; persistence still requires explicit confirmation."""
@@ -2590,6 +2600,8 @@ class SettingsProfilePreview:
     # 0.8.59: the profile's choices a release retired, imported as their replacements.
     conversions: tuple[RetiredSettingValue, ...] = ()
     warnings: tuple[str, ...] = ()
+    # 0.9.12: the unread mirror address kept MusicBrainz off. ``warnings`` has the translated text.
+    musicbrainz_left_off: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2674,8 +2686,12 @@ class SettingsProfileService:
             setting_count=len(_PORTABLE_FIELDS),
         )
 
-    def preview_import(self, source: Path, current: UserSettings) -> SettingsProfilePreview:
-        return self.preview_document(self.read_document(source), current)
+    def preview_import(
+        self, source: Path, current: UserSettings, *, mirror_unread: bool = False
+    ) -> SettingsProfilePreview:
+        return self.preview_document(
+            self.read_document(source), current, mirror_unread=mirror_unread
+        )
 
     @staticmethod
     def read_document(source: Path) -> object:
@@ -2700,8 +2716,14 @@ class SettingsProfileService:
             raise SettingsProfileError("The settings profile is not valid UTF-8 JSON.") from exc
         return document
 
-    def preview_document(self, document: object, current: UserSettings) -> SettingsProfilePreview:
-        """Validate an in-memory portable document using the same rules as file import."""
+    def preview_document(
+        self, document: object, current: UserSettings, *, mirror_unread: bool = False
+    ) -> SettingsProfilePreview:
+        """Validate an in-memory portable document using the same rules as file import.
+
+        ``mirror_unread`` (0.9.12): the saved MusicBrainz mirror address can't be read
+        (``UserSettingsRepository.mirror_unread``), so the profile may not turn MusicBrainz on.
+        """
 
         imported, conversions = self._validated_settings(document, current)
         if imported.naming_template != current.naming_template:
@@ -2716,6 +2738,12 @@ class SettingsProfileService:
         if imported.lastfm_enabled and not current.lastfm_enabled:
             imported = imported.model_copy(update={"lastfm_enabled": False})
             warnings = ("Last.fm covers were left off. " + LASTFM_DESKTOP_CONFIRMATION,)
+        left_off = mirror_unread and turns_public_lookups_on(current, imported)
+        if left_off:
+            from beatneat.ui.messages_pages import PROFILE_MIRROR
+
+            imported = imported.model_copy(update={"musicbrainz_enabled": False})
+            warnings += (PROFILE_MIRROR(),)
         changes = tuple(
             SettingsProfileChange(
                 field=field,
@@ -2731,6 +2759,7 @@ class SettingsProfileService:
             preserved_local_fields=tuple(sorted(_MACHINE_LOCAL_FIELDS)),
             conversions=conversions,
             warnings=warnings,
+            musicbrainz_left_off=left_off,
         )
 
     def comparison_settings(self, document: object) -> UserSettings:

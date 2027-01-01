@@ -13,12 +13,14 @@ del grupo. En Ajustes puedes decidir cómo elige BeatNeat al artista del álbum.
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "021b630e1900a877ccd2f32f1df1fa16ecde4b7cade346fe534cdee30239b8ef"
+source_sha256 = "c2a461dff85c6c0f9359b1c4914d84d5e13a0c8f3ac9c873f4d0d77a9ccde73e"
 approved = false
 text = '''
 # Actividad, Deshacer y recuperación
 
 **[Guía del usuario](../user-guide.md)** · Anterior: [Duplicados](duplicates.md) · Siguiente: [Herramientas](tools.md)
+
+Las vistas previas de archivos y copias de seguridad muestran los tamaños en KB, MB o GB según el volumen. BeatNeat sigue comprobando el número exacto de bytes al verificar cada copia.
 
 En Actividad puedes comprobar un cambio o deshacerlo. La opción predeterminada
 **Copia de seguridad del archivo completo · Recomendado** conserva los originales para que puedas
@@ -34,6 +36,11 @@ puedes elegir si quieres guardar copias incluso si usas copias de seguridad comp
 Los cambios se deshacen álbum por álbum. En una lista de reproducción que comparten
 varios álbumes, solo se restauran las líneas de ese álbum. Si la vista previa muestra un
 traslado sin copia, la canción debe seguir intacta en la nueva ruta para deshacer el traslado.
+
+Si no se puede deshacer un cambio de nombre, BeatNeat indica cada canción y cada imagen de carpeta que
+lo impide, y por qué. El álbum se queda entonces como está. Si cambiaste el nombre de varios álbumes a
+la vez, se restauran todos los que se puede y BeatNeat indica cuáles se quedan. Corrige lo que indica
+y vuelve a intentarlo.
 
 Al deshacer, BeatNeat decide por separado sobre cada archivo de lista de reproducción:
 
@@ -72,7 +79,7 @@ flowchart LR
 '''
 
 [sections."recovery.when-a-drive-is-unavailable"]
-source_sha256 = "24e73a237aff84b1097cf70705092ee9fe962f55acd86b6a07d94dff95f92b08"
+source_sha256 = "28737ec5b5115a5e7c7ab162c6862a8ab6f706fb95d605e0d9d967dfc17b1fb9"
 approved = false
 text = '''
 ## Cuando una unidad no está disponible
@@ -84,6 +91,13 @@ Si falló una comprobación entera, sigue la indicación **Reinicia el servidor*
 para volver a intentarlo.
 Si la hizo la aplicación de escritorio, reinicia BeatNeat. El aviso desaparece
 automáticamente cuando la comprobación termina con éxito.
+
+Si una unidad se llena mientras BeatNeat hace una copia, el mensaje indica la unidad o
+la carpeta, el espacio libre y el tamaño mínimo de la copia si se conoce. Una grabación
+nueva o un cambio de formato puede ocupar más o menos que el original. Si el mensaje
+dice que nada ha cambiado, libera espacio allí y vuelve a revisar la vista previa.
+En Actividad puedes ver qué canciones del grupo ya se han guardado. Si puede quedar un
+archivo sin terminar, el mensaje dice dónde. Compruébalo antes de eliminarlo.
 
 Si una unidad deja de responder, otro programa bloquea un archivo o la biblioteca está
 ocupada durante la recuperación de un cambio, este queda en espera. Esto se aplica al
@@ -265,7 +279,7 @@ demasiado grande, resuelve el problema en la propia carpeta antes de volver a in
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "7894cba6c23c34274cdfed37e130f6b7be6f066fa9d336783f0934dca2896806"
+source_sha256 = "22170e8aa681af2278c12ed2519eaefe413901551f214622f2e63e7f8035adc3"
 approved = false
 parts = 2
 continued_list = false
@@ -336,7 +350,7 @@ imagen incrustada, analiza la carpeta en Kodi.
 '''
 
 [sections."recovery.changes-in-other-programs"]
-source_sha256 = "beb85988efc67576b94d42bd561b8b8ddc1959fd7c6ca2fe3495ad8cb1e7b6d1"
+source_sha256 = "a2f50f79586f46e99b3771ecc34e068502dd7f7c5923687ceab278b9ed31bfed"
 approved = false
 text = '''
 ### Cambios en otros programas
@@ -354,6 +368,10 @@ Actividad, en **Herramientas** o en **Plex**. Lo mismo ocurre cada vez que usas
 | *12 aprobaciones restablecidas* | Vuelven a estar marcadas como usadas. |
 
 - Es la misma opción de deshacer que ofrece la herramienta, con la misma confirmación.
+- Si exportaste dos veces al mismo archivo de lista, deshaz primero la última exportación.
+  Actividad comprueba que la copia de recuperación esté disponible y tenga el tamaño previsto.
+  En la página Listas de reproducción, **Historial** recuerda las copias comprobadas hasta que
+  cierras BeatNeat. Al deshacer, se vuelve a comprobar siempre el contenido de ambos archivos.
 - Lo que cambió después en Plex o en JRiver se queda como está, y la fila o el mensaje lo indica.
 - **La restauración no ha terminado** significa que aún falta una parte. Vuelve a elegir **Deshacer…**.
 - Si eliminaste repeticiones de una misma lista dos veces, se deshacen de una en una, empezando
@@ -412,7 +430,7 @@ total. Vuelve a la primera página para actualizar la lista.
 '''
 
 [sections."recovery.recovery-attention"]
-source_sha256 = "2de6eb5a4ea176ad61114f7c81c1c40a2aae3bd345692e5c424ef1fa7a9cb9ac"
+source_sha256 = "18284878c1de60387956800676a5b0c1607422413ffc927efccabb2184887f3e"
 approved = false
 text = '''
 ## Recuperación
@@ -465,7 +483,9 @@ opciones disponibles.
 - **Conciliar inventario** vuelve a validar un archivo ya guardado y solo termina de
   actualizar los datos de la Biblioteca y Revisión. No escribe ni un byte en los archivos
   multimedia. Un análisis hace lo mismo con las canciones que lee, aunque hayas retirado
-  la aprobación entretanto. Si otro programa cambió el archivo después de BeatNeat, el
+  la aprobación entretanto. Si la canción cambió de nombre al guardar los cambios, la propuesta
+  sigue pendiente de revisión con el nuevo nombre. Si decidiste dejarla sin resolver, se conservan
+  tu decisión y el motivo. Si otro programa cambió el archivo después de BeatNeat, el
   análisis muestra el archivo tal como está ahora. La entrada se cierra y no ofrece
   **Deshacer**.
 - **Abrir en Revisión** envía a Revisión todas las rutas afectadas disponibles. Para
@@ -538,7 +558,7 @@ enumera las entradas marcadas en `marked_resolved`.
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "4cddf39ed22f4811b48d8127c8108e4ff0586d692843ffe160f02f126a1e3db9"
+source_sha256 = "3d1df0c44eed8922e2b99e11d1643003e0f08491412b4bb850f7bbec0edf4f06"
 approved = false
 parts = 2
 continued_list = true
@@ -831,7 +851,7 @@ Comprueba allí la biblioteca antes de volver a intentarlo desde la otra aplicac
 '''
 
 [sections."upgrade.going-back"]
-source_sha256 = "c45f0a65145069a882a13a1b9934f11f0bde35023911bf781ef2099be7978614"
+source_sha256 = "c7f185ea1a93fc74029f07d6ae93b611b6e22bb4b78f75cea8aaba63b94b7951"
 approved = false
 text = '''
 ## Volver a la versión anterior
@@ -865,7 +885,11 @@ elige [Volver atrás…](user-guide.md#update-modify-repair-roll-back-and-uninst
 El instalador vuelve a la versión anterior. Si la actualización cambió la versión de la
 base de datos, también restaura la copia de seguridad previa a la actualización.
 
-Si una preferencia guardada viene de una versión más reciente, BeatNeat te avisa de que la ha omitido y la conserva para más adelante. Las demás preferencias siguen en vigor. Un valor no válido en un ajuste conocido sigue impidiendo el inicio.
+Si un ajuste guardado procede de una versión más reciente o está dañado, BeatNeat se inicia de todos modos. Nombra ese ajuste una vez y sigue así:
+
+- Los demás ajustes se aplican como antes.
+- Ese ajuste usa su valor predeterminado. Los que protegen tus archivos, copias de seguridad, dinero o cuentas usan la opción más prudente.
+- Los ajustes indican dónde se usa la opción prudente hasta que vuelvas a elegir. Si editas una lista con entradas ilegibles, la lista anterior se conserva aparte en la base de datos. Solo se usa la lista que ves. Los demás valores ilegibles se conservan hasta que los cambies.
 
 En Windows, la aplicación de escritorio ofrece una copia de seguridad verificada antes de actualizar, incluso si la inicias desde el código fuente. Si la actualización falla, el mensaje de inicio indica el nombre de la copia. Te muestra la ubicación del archivo `inventory-before-upgrade-….sqlite3`, junto a tu biblioteca. La versión anterior no admite la biblioteca más reciente, así que no puede restaurar la copia desde sus propios ajustes. Restáurala a mano.
 
@@ -1267,7 +1291,7 @@ y TPUB.
 '''
 
 [sections."review.the-review-queue"]
-source_sha256 = "b321c25641d372ad42e0fbb95aebef91d399f0732fe3167c790fe15aea2f9538"
+source_sha256 = "05bebda1814ac264724ac07bae716190d24f49e5a75db47f53b79b1ef52d6710"
 approved = false
 parts = 2
 continued_list = true
@@ -2886,7 +2910,7 @@ de los propios archivos.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "cd5ee68933b5069c2e88a24688068ffbfd406dc5db0746e415aa870c0fc5e8b8"
+source_sha256 = "13a60e1d773ae64b52bf3536bd5bd16f3dde2ba4a5d090e103dca5a358a7375a"
 approved = false
 text = '''
 ## Conversión de formato
@@ -2955,8 +2979,12 @@ contiene un solo archivo de audio.
 Las etiquetas, la letra, los capítulos y la carátula frontal pasan a todos los formatos que pueden
 contenerlos. Eso incluye los nombres de ordenación, los BPM, la tonalidad, el estado de ánimo, el ISRC,
 el letrista, el autor de la remezcla, la agrupación, los derechos de autor y la fecha original. La
-lista nombra cada etiqueta que el formato nuevo deja fuera. WAV y AIFF no tienen lugar para capítulos.
-En un archivo M4A, el nombre de un capítulo puede ocupar 255 bytes y los enlaces se dejan fuera.
+lista nombra cada etiqueta que el formato nuevo deja fuera.
+
+Las marcas de capítulo conservan su inicio, su final, su orden, sus nombres y sus imágenes donde el
+formato nuevo tiene lugar para ellas. WAV y AIFF no lo tienen, y la lista dice cuántas se pierden. Qué
+admite cada formato se explica en
+[Marcas de capítulo](../business-logic/lossless-conversion-and-file-formats.md#chapter-marks).
 
 El tamaño máximo de la carátula en **Ajustes** solo cambia la imagen del archivo nuevo. Cuando los
 archivos nuevos van a otra carpeta, se copian también los archivos de letra `.lrc` y las imágenes
@@ -2993,7 +3021,7 @@ Antes de empezar, elige una carpeta de recuperación en
 '''
 
 [sections."review.convert-wav-and-shn-files-to-flac"]
-source_sha256 = "e51d11a3021af29c8fb93fb1133f9d5bca916a2572a211b4c7adf06c2a0c87ae"
+source_sha256 = "b248d13a848a345bfb8a6808435ab54298d550fa14446b45bb8568d3b78c6b0a"
 approved = false
 text = '''
 ### Convertir archivos WAV y SHN a FLAC
@@ -3020,6 +3048,14 @@ En los archivos Shorten, BeatNeat lee la etiqueta APEv2 o ID3 adjunta. Un archiv
 aparece junto con los demás archivos asociados. Se queda donde está y BeatNeat no intenta adivinar a
 qué canción pertenece. Tras la sustitución, espera a que Navidrome lea la ruta nueva antes de cambiar
 las etiquetas.
+
+**Deshacer** devuelve el original a su sitio y mueve el FLAC a la carpeta de recuperación. Las listas de
+reproducción que incluían el FLAC vuelven a incluir el original.
+
+- Si otro programa cambió el nombre del FLAC o lo eliminó, el original vuelve igualmente. BeatNeat
+  indica el FLAC y dónde estaba, porque puede que siga allí con otro nombre.
+- Si falta el original en la carpeta de recuperación, BeatNeat lo indica y no cambia nada. Vuelve a
+  ponerlo ahí e inténtalo de nuevo.
 
 **Pausar y continuar** funciona como en cualquier otro formato:
 

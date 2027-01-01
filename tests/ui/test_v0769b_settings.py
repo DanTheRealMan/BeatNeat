@@ -125,13 +125,10 @@ def test_the_settings_reference_names_each_control(
         ("hype sticker", "Covers and art · Advanced  \N{RIGHTWARDS ARROW}  Cover editions"),
     ],
 )
-def test_the_settings_search_finds_them(qtbot: Any, tmp_path: Path, query: str, entry: str) -> None:
-    window = MainWindow(create_session_factory(create_database(tmp_path / "inventory.sqlite3")))
-    qtbot.addWidget(window)
-    search = window.findChild(QLineEdit, "settingsSearchEdit")
-    results = window.findChild(QListWidget, "settingsSearchResults")
-    assert search is not None and results is not None
-
+def test_the_settings_search_finds_them(
+    settings_search: tuple[QLineEdit, QListWidget], query: str, entry: str
+) -> None:
+    search, results = settings_search
     search.setText(query)
 
     assert results.count() >= 1

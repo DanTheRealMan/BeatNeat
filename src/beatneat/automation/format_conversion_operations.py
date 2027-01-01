@@ -28,6 +28,7 @@ from beatneat.application.format_conversion_preview import (
     ConversionPlacement,
     ConversionPreview,
     ConversionPreviewItem,
+    TagNotes,
     preview_format_conversion,
 )
 from beatneat.application.format_conversion_transactions import (
@@ -74,12 +75,14 @@ from beatneat.audio.media import SUPPORTED_MEDIA_SUFFIXES, is_hidden_or_staging_
 from beatneat.audio.unsupported_audio import UNSUPPORTED_AUDIO
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
+from beatneat.db.folded_text import folded_text, text_key
 from beatneat.db.format_conversion_repository import FORMAT_CONVERSION_SPEC
-from beatneat.db.inventory_scope import SavedFolder, library_files, library_filter
+from beatneat.db.inventory_scope import SavedFolder, library_files, library_filter, of_album
 from beatneat.db.left_out_files import left_out_files
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.plex_repair_journal import JournalEntry, RepairJournal
 from beatneat.db.repositories import InventoryRepository, RootRepository, normalize_path
+from beatneat.domain.chapters import lost_count, lost_text
 from beatneat.domain.format_conversion import (
     ConversionAudioPlan,
     ConversionOptions,
@@ -317,9 +320,7 @@ class FormatConversionOperations:
             codec.check_source(path, audio, is_cancelled)
             return not request.convert_matching and _matches_quality(path, audio, request)
 
-        def inspect(
-            path: Path, audio: ConversionAudioPlan
-        ) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]:
+        def inspect(path: Path, audio: ConversionAudioPlan) -> TagNotes:
             codec.check_fingerprint(audio)
             return _tag_notes(path, audio)
 
@@ -984,11 +985,11 @@ class FormatConversionOperations:
 
         query = select(inventory.path, inventory.album_artist, inventory.artist, inventory.album)
         if scope.album:
-            query = query.where(func.lower(inventory.album) == scope.album.lower())
+            query = query.where(of_album(inventory, scope.album))
             if scope.album_artist:
                 query = query.where(
-                    func.lower(func.coalesce(inventory.album_artist, inventory.artist))
-                    == scope.album_artist.lower()
+                    text_key(func.coalesce(inventory.album_artist, inventory.artist))
+                    == folded_text(scope.album_artist)
                 )
         with self._sessions() as session:
             saved = [
@@ -1402,8 +1403,13 @@ def _result_document(entry: JournalEntry, item: ConversionPreviewItem) -> dict[s
 
 
 def _item_document(item: ConversionPreviewItem) -> dict[str, Any]:
-    result = cast(dict[str, Any], _ITEM_DOCUMENT.dump_python(item, mode="json"))
+    result = cast(
+        dict[str, Any], _ITEM_DOCUMENT.dump_python(item, mode="json", exclude={"chapters"})
+    )
     if item.audio is not None:
+        result["chapter_picture_bytes"] = item.chapters.picture_bytes
+        if item.chapters.note:
+            result["chapters_note"] = item.chapters.note
         result["verification"] = item.audio.verification_description
         result["quality_loss"] = item.audio.quality_loss
         result["quality_note"] = item.audio.quality_note
@@ -1412,6 +1418,8 @@ def _item_document(item: ConversionPreviewItem) -> dict[str, Any]:
             if item.tags_to_copy
             else "The new file will have no tags."
         )
+        for count in filter(None, map(lost_count, item.unmapped_fields)):
+            result["chapters_note"] = lost_text(count)
         if any(name.casefold() == "artists" for name in item.unmapped_fields):
             result["song_artists_note"] = (
                 "The converted file will leave out the separate artist list (ARTISTS)."
@@ -1457,14 +1465,12 @@ def _require_reviewed_playlist_scope(
             raise ValueError("Additional playlist entries need a fresh conversion preview.")
 
 
-def _tag_notes(
-    path: Path, audio: ConversionAudioPlan
-) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]:
+def _tag_notes(path: Path, audio: ConversionAudioPlan) -> TagNotes:
     tags = read_conversion_tags(path, audio.target)
     loudness = None
     if audio.headroom_db or (tags.loudness and audio.verification != "identical_pcm"):
         loudness = "Measure new track loudness after conversion."
-    return tags.unmapped, loudness, tags.names()
+    return TagNotes(tags.unmapped, loudness, tags.names(), tags.chapter_preview(path, audio))
 
 
 def _outside_reserved_folders(

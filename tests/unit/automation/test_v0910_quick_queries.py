@@ -135,5 +135,5 @@ def test_records_are_read_together_in_the_order_asked(library: Any) -> None:
         with _statements(service) as seen:
             together = repository.get_by_paths(asked)
     assert together == one_by_one and together[1] is None and len(seen) == 1
-    with pytest.raises(ValueError, match=r"Unknown inventory path: .*Not here"):
+    with pytest.raises(ValueError, match=r"Not here.* is not in the Library"):
         service._inventory_records(asked[:3], maximum=5)

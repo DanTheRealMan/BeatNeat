@@ -3,6 +3,9 @@
 
 **[User guide](../user-guide.md)** · Previous: [Duplicates](duplicates.md) · Next: [Tools](tools.md)
 
+Backup and file previews show sizes in KB, MB or GB as files get larger. BeatNeat still
+checks the exact number of bytes when it verifies a copy.
+
 Use Activity to check a change or undo it. **Full file backup** (the default) keeps
 the originals for file Undo. With **Database history**, BeatNeat saves the old tags and
 covers. It keeps the whole original for sound changes and any file it cannot rebuild exactly.
@@ -15,6 +18,10 @@ and finish them when safe.
 its own copy choice, even with full backups. Undo works one album at a time. In a
 playlist other albums share, it puts back only that album's lines. If the
 preview shows a move without a copy, Undo needs the unchanged song at its new path.
+
+When Undo can't put a Rename back, it names every song or folder picture that stops it and says
+why. The album then stays as it is. If you renamed several albums at once, Undo puts back every
+album it can and names those that stay. Correct what it names, then undo again.
 
 Undo decides about each playlist file by itself:
 
@@ -66,6 +73,13 @@ The other checks still run. In a read-only window connected to the local automat
 Home follows that server's current checks. If a whole check failed, **Restart the server** to
 try again. If the desktop ran the check, restart BeatNeat. The notice clears automatically
 when the check succeeds.
+
+If a drive fills up while BeatNeat is making a copy, the message identifies the drive or
+folder and tells you how much space is free. It gives the minimum size of the copy when
+known. A new recording or a change of format can take more or less space than the original.
+If the message says nothing changed, free some space there and preview the change again.
+In a group of songs, check Activity to see which ones already finished. When an unfinished
+file may be left, the message says where. Check it before you delete it.
 
 If a drive stops answering, another program locks a file or the library is busy during recovery
 of a Rename, tag change, Bulk Apply, cover change, album cover, artist picture, NFO or Undo, the change waits. **Home** keeps it in
@@ -257,7 +271,8 @@ the ones before it.
   the songs in groups of 50. Use **Next songs** or **Previous songs** to see more.
   The separate list of individual Undo choices covers the current group of up to 1,000 files.
 - **Audio leveling and Format conversion.** The row has no **Undo** for the whole run. Its details
-  list every file with its own **Undo**. To take back a whole Apply of Audio leveling at once, use
+  list every file with its own **Undo**. Files started at the same time stay in the order BeatNeat
+  recorded them, even when you turn the page. To take back a whole Apply of Audio leveling at once, use
   **Undo…** on its page before you close BeatNeat.
 
 Some long series are not recorded as one run: songs you wrote one by one in Review, and Mood or
@@ -493,6 +508,10 @@ they are:
 | *Gave back 12 approvals* | They are marked as used again. |
 
 - It is the same Undo as in the tool, with the same confirmation.
+- If you exported twice to the same playlist file, undo the newest export first. Activity
+  checks that the recovery copy is there and has the right size. On the Playlists page,
+  **History** remembers copies it has checked until you close BeatNeat. Undo always checks the
+  contents of both files again.
 - What changed in Plex or JRiver since stays as it is, and the row or the message says so.
 - **The Undo isn't finished** means that a part is still to do. Choose **Undo…** again.
 - Repeats that you removed twice from one playlist go back one at a time, the newest first.
@@ -579,7 +598,9 @@ resolution:
 
 - **Reconcile inventory** revalidates an already-durable file and completes only its Library/Review
   projection; it writes no media bytes. A scan does the same for the songs it reads, also when you
-  took the approval back in the meantime. If another program changed the file after BeatNeat wrote
+  took the approval back in the meantime. If the write renamed the song, the proposal follows it.
+  It waits for review unless you chose to leave it unresolved. Your choice and reason stay with
+  the song. If another program changed the file after BeatNeat wrote
   it, the scan shows the file as it is now. The entry is closed and has no **Undo**.
 - **Open in Review** routes every available affected path to Review, where any new media change
   still requires a fresh proposal and authorization.
@@ -730,10 +751,19 @@ a write when the bytes prove what happened, and leaves it **Recovery required** 
   `interrupted-stage\<operation id>` folder with a `receipt.json` that explains where it came from.
   Remove that folder when you no longer need it.
 - On Linux and macOS, BeatNeat checks a leftover copy again in a private folder before removing it.
-  If another file takes the old name, BeatNeat leaves that file alone. Keep any hidden
-  `.beatneat-recovery-…` folder beside it until you have checked both files. If the return
-  stopped partway, the file at the old name may be incomplete. If the drive cannot provide a
-  private folder, check the interrupted change in **Activity**.
+  If another file takes the old name, BeatNeat leaves that file alone. If BeatNeat stops in
+  between, the next start puts the copy back at its old name or finishes the removal. If the
+  drive cannot provide a private folder, check the interrupted change in **Activity**.
+  On a Windows folder shared with a Linux container, BeatNeat may need to close the file and
+  open it again after moving it. BeatNeat checks that it is the same file with the same contents.
+  If the drive cannot identify the file, BeatNeat leaves it in place.
+- **Files in a hidden folder.** When nothing proves whose files are in a `.beatneat-recovery-…` or
+  `.convert-…` folder, BeatNeat leaves them there. The next start names the folder once, and
+  **Activity** lists every place, including folders BeatNeat couldn't check and files it put
+  back or set aside. If a copy has to stay there, starting BeatNeat again leaves it in the
+  same folder. Reconnect missing drives and check the space in the recovery folder.
+  A scan finds folders from earlier versions too. Compare files with your songs before moving
+  or deleting anything. A file at its old name may be incomplete.
 - A file whose bytes match neither the approved write nor the original stays **Recovery required**.
 
 Older **Recovery Required** rows are checked again from their original transaction checkpoint. A

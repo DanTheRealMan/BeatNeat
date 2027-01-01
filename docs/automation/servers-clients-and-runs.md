@@ -149,6 +149,10 @@ run (said so).
 "playback", ...}}`. Scopes are a table in `automation/access.py` (`SCOPE_OPERATIONS`,
 `SCOPE_ROUTES`); a further scope is one more entry.
 
+**Stopping an MCP server.** Press Ctrl+C in the terminal running `beatneat automation mcp`.
+The server can stop even if the connected app still has the input pipe open. BeatNeat
+stops accepting changes and gives work already in progress time to reach a safe stopping point.
+
 **A playback client of the running instance.** `beatneat automation mcp --client` serves the
 playback tools over stdio by forwarding them to the running API server with the published playback
 token: `library_play`, `library_play_stop`, `library_play_pause`, `library_play_resume`,

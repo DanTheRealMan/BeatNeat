@@ -17,9 +17,9 @@ from typing import Any
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, event, text
-from sqlalchemy.engine import URL, Connection
+from sqlalchemy.engine import URL, Connection, IteratorResult
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction, sessionmaker
 
 from beatneat.application import phase_timing
 from beatneat.application.startup_progress import StartupSpan, StartupStep, startup_step
@@ -391,17 +391,16 @@ def create_database(database_path: Path | str, *, foreign_key_check: bool = Fals
     url = path_text if explicit_url else f"sqlite:///{path_text}"
     # 0.7.95: the process's SQLite library is chosen once, before its first
     # connection, from the choice saved beside the database (db/sqlite_library).
-    module: dict[str, Any] = {}
-    if url.startswith("sqlite"):
-        sqlite_library.activate(sqlite_library.folder_of_database(url))
-        module["module"] = sqlite_library.dbapi()
+    sqlite_library.activate(sqlite_library.folder_of_database(url))
+    module = sqlite_library.dbapi()
     # SQLAlchemy 2.1 URL-decodes database names in strings. A literal filename must
     # reach SQLite unchanged, including any percent escapes in a folder or basename.
     engine = create_engine(
         url if explicit_url else URL.create("sqlite", database=path_text),
         future=True,
-        **module,
+        module=module,
         connect_args={
+            "factory": sqlite_library.connection_factory(module),
             "check_same_thread": False,
             # Match the per-connection PRAGMA below. Full Auto intentionally overlaps the
             # next provider-preparation wave with ordered Apply work, so a preparation commit
@@ -416,6 +415,7 @@ def create_database(database_path: Path | str, *, foreign_key_check: bool = Fals
         from beatneat.db.rehearsal import refuse_writes_outside_rehearsal
         from beatneat.db.writer_lease import without_lease
 
+        event.listen(engine, "reset", sqlite_library.reset_reads)
         # 0.7.82: a write that bypasses a running rehearsal's session factory is refused.
         event.listen(engine, "before_cursor_execute", refuse_writes_outside_rehearsal)
         # 0.9.11: a file step after a write without a lease belongs to no writer's role.
@@ -469,6 +469,39 @@ def create_database(database_path: Path | str, *, foreign_key_check: bool = Fals
     return engine
 
 
+class LibrarySession(Session):
+    """Finish ORM results too, including any rows buffered above the driver cursor."""
+
+    _reads: weakref.WeakSet[Any] | None = None
+
+
+@event.listens_for(LibrarySession, "do_orm_execute")
+def _remember_orm_read(state: ORMExecuteState) -> Any:
+    if not state.is_orm_statement or not (state.is_select or state.is_from_statement):
+        return None
+    rows = state.invoke_statement()
+    session = state.session
+    # A UNION of ORM selects gives the driver's own rows. They end with their cursor, and that
+    # kind of result has no weak references.
+    if isinstance(session, LibrarySession) and isinstance(rows, IteratorResult):
+        if session._reads is None:
+            session._reads = weakref.WeakSet()
+        session._reads.add(rows)
+    return rows
+
+
+@event.listens_for(LibrarySession, "after_transaction_end")
+def _finish_orm_reads(session: LibrarySession, transaction: SessionTransaction) -> None:
+    if transaction.parent is None and session._reads is not None:
+        reads, session._reads = session._reads, None
+        for rows in reads:
+            # A returned connection already finished its cursors, and a pool without spare
+            # connections closed it: closing the cursor once more only logs an error.
+            if rows.raw is not None and rows.raw.connection.closed:
+                rows.raw = None
+            rows.close()
+
+
 def create_session_factory(engine: Engine) -> SessionFactory:
     """Return a typed SQLAlchemy session factory for short application transactions.
 
@@ -477,7 +510,9 @@ def create_session_factory(engine: Engine) -> SessionFactory:
     """
     from beatneat.db.rehearsal import RehearsalAwareSessionFactory
 
-    factory = RehearsalAwareSessionFactory(bind=engine, expire_on_commit=False, future=True)
+    factory = RehearsalAwareSessionFactory(
+        bind=engine, class_=LibrarySession, expire_on_commit=False, future=True
+    )
     with _FACTORIES_LOCK:
         _FACTORIES.add(factory)
     return factory

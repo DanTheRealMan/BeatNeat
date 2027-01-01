@@ -18,6 +18,14 @@ shows its essential settings and opens its own Advanced settings. On a category'
 its heading appears first and its sections fill in. You can switch categories while rows load,
 and search for a setting or load a profile before visiting its category.
 
+If BeatNeat can't read a setting, it shows which value it uses for now. Choose a value
+and save to clear the note, even if you choose the value already shown. Saving an
+unrelated change leaves your other choices alone. If BeatNeat can't read your MusicBrainz
+mirror address, it turns MusicBrainz off. Enter your mirror address before turning it
+back on, or leave the address empty and turn MusicBrainz on to use the public service.
+A profile or **Reset** leaves it off until then. BeatNeat keeps the damaged address
+separately.
+
 - **Narrow windows** (Settings narrower than about 880 px: the minimum window width, or 1366 px
   with Help open): the profile card becomes two short rows (Profile, then its changes beside
   Reset), the section index a **Group** choice box and the search a row of its own, all above

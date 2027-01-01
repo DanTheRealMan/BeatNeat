@@ -39,7 +39,10 @@ from beatneat.application.library_analytics import (
     outcome_of,
     read_home_health,
 )
+from beatneat.application.playlist_copy_memory import MEMORY_PROVIDER
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui.analytics_labels import display_result
 
 CLOCK = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 
@@ -403,6 +406,25 @@ def test_the_provider_figures_count_lookups_requests_and_the_cache(tmp_path: Pat
         "failed",
         "open",
     ]
+
+
+def test_what_beatneat_kept_about_playlist_copies_has_a_name(tmp_path: Path) -> None:
+    """0.9.12: the nightly renewal keeps its last look among the answers of the providers."""
+
+    engine = _engine(tmp_path)
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO provider_cache_entries (provider, cache_key, payload, retrieved_at) "
+            "VALUES (?, 'a', '{}', '2026-12-30')",
+            (MEMORY_PROVIDER,),
+        )
+    found = compute_tab(create_session_factory(engine), "providers", now=CLOCK).by_id()
+    (row,) = found["provider_cache"].rows
+    assert (row.key, row.label) == (MEMORY_PROVIDER, "Playlist copies")
+    for language in ("de", "fr", "es"):
+        with using_catalog(load_catalog(language)):
+            (shown,) = display_result(found["provider_cache"]).rows
+        assert shown.label not in {MEMORY_PROVIDER, "Playlist copies"}
 
 
 def test_an_empty_provider_tab_says_so(tmp_path: Path) -> None:

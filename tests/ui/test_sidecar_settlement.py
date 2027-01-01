@@ -121,7 +121,7 @@ def test_comparison_shows_both_files_with_no_default_write(qtbot, choice):
     assert sum(not label.pixmap().isNull() for label in labels) == 2
     words = "\n".join(label.text() for label in labels)
     assert words.count("folder.jpg") >= 2
-    assert words.count("2,048 bytes") == 2 and words.count("2026") == 2
+    assert words.count("2.05 KB") == 2 and words.count("2026") == 2
     assert "a" * 64 not in words
     assert dialog.keep_button.text() == preview["choices"][0]["label"]
     assert dialog.restore_button.text() == preview["choices"][1]["label"]

@@ -42,6 +42,7 @@ from beatneat.audio.id3_reader import (
     read_embedded_front_cover,
     read_id3_compilation_flag,
 )
+from beatneat.domain.work_folders import work_folder_id
 from beatneat.media_reads import read_slot
 
 __all__ = [
@@ -117,8 +118,11 @@ def is_library_media_path(path: str | PathLike[str]) -> bool:
 
 
 def is_library_directory_name(name: str, *, include_hidden: bool = False) -> bool:
-    """Eligible directory names. Staging names stay excluded from automatic traversal."""
+    """Eligible directory names. Staging names stay excluded from automatic traversal, and so do
+    the hidden folders in which BeatNeat works (0.9.12)."""
 
+    if work_folder_id(name) is not None:
+        return False
     return (include_hidden or not name.startswith(".")) and not _STAGING_MEDIA_NAME.search(name)
 
 

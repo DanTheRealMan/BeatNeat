@@ -58,6 +58,7 @@ from beatneat.automation.reviewed_cover_evidence import FailedRenditions
 from beatneat.automation.serialization import jsonable
 from beatneat.db.cover_marker_repository import MAX_MARKED_COVERS, marked_cover_commits
 from beatneat.db.repositories import InventoryRepository, normalize_path
+from beatneat.domain.not_in_library import not_in_library
 from beatneat.domain.representative_cover import (
     CONTEXT_PREFIX,
     KIND_LABELS,
@@ -210,7 +211,7 @@ class RepresentativeCoverOperations:
             with self._service.session_factory() as session:
                 record = InventoryRepository(session).get_by_path(source)
             if record is None:
-                raise ValueError(f"Unknown inventory path: {source}")
+                raise ValueError(not_in_library(source))
             if content_class is None and settings.content_class_detection != "off":
                 # 0.7.96 part B: the file's class by its names (no audio read):
                 # a show, film or brand weighs same-name music acts.

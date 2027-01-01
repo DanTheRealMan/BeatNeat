@@ -20,6 +20,7 @@ from beatneat.ui import messages_duplicates as msg
 from beatneat.ui.duplicates_presenter import trash_label
 from beatneat.ui.journal_time import journal_time_text
 from beatneat.ui.local_choices import Choice, PageChoices, Read, Suggestions
+from beatneat.ui.search_clear import enable_search_clear
 from beatneat.ui.table_fit import explain_cut_titles
 
 
@@ -54,6 +55,7 @@ class RemovalHistory(QWidget):
         self.search = QLineEdit(self)
         self.search.setPlaceholderText(msg.DUP_FIND_REMOVAL())
         self.search.setAccessibleName(msg.DUP_FIND_REMOVAL())
+        enable_search_clear(self.search)
         self._finder = Suggestions(
             self.search, self._find, self._jump, delay=75, reuse_read=True, existing=True
         )

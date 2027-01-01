@@ -63,6 +63,7 @@ from beatneat.ui.album_notes import (
 from beatneat.ui.background_workers import FileMutationWorker, FilePreflightWorker
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.messages_tools_audio import INTEGRITY_CHECK_CHANGED
+from beatneat.ui.messages_tools_shared import RENAME_STOPPED, WRITE_STOPPED_CHECK
 from beatneat.ui.messages_write_safety import NAMES_QUESTION, ROOM_CHANGED, ROOM_DESTINATION
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
 from beatneat.ui.playlists_left_words import playlists_left_words
@@ -980,15 +981,13 @@ class FilenameRenameController(JobController):
         self._pending_filename_plan = None
         detail = rename_failure(safe_status_error(message))
         self.mutation_job.notify_failure(self._window)
-        self._filename_terminal_status = ("Filename transaction failed closed", detail)
-        self._set_filename_rename_status("Filename transaction failed closed", detail=detail)
+        title = RENAME_STOPPED()
+        self._filename_terminal_status = (title, detail)
+        self._set_filename_rename_status(title, detail=detail)
+        # A refusal says itself that nothing changed. Any other end is only known in Activity.
+        settled = message.startswith(("Undo refused.", "Nothing was undone."))
         self._window._show_operation_warning(
-            "Filename transaction failed",
-            (
-                f"Check Activity for the server transaction result before trying again.\n\n{detail}"
-                if self._filename_mutation_remote
-                else f"No file was changed, or the transaction requires recovery.\n\n{detail}"
-            ),
+            title, detail if settled else f"{detail}\n\n{WRITE_STOPPED_CHECK()}"
         )
 
     @Slot()

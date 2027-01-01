@@ -37,6 +37,10 @@ CHECKED: Final = "library.playlists.check.status"
 TARGETS: Final = "library.playlists.export.targets"
 LOOK: Final = "library.playlists.export.preview"
 WRITE: Final = "library.playlists.export.execute"
+COPIES: Final = "library.playlists.copies.list"
+SET_COPY: Final = "library.playlists.copies.set"
+# What a row says about its playlist, whatever became of the change.
+_NAMED: Final = ("playlist", "program", "name", "copy_name", "copy_program")
 # What became of a change whose answer got lost.
 LOST: Final = "lost"
 _NEWEST: Final = 200
@@ -66,6 +70,9 @@ class PlaylistsRead:
     changes_problem: str = ""
     # Where a playlist can go besides a file. None: this BeatNeat can't write such files.
     targets: list[Document] | None = None
+    # The copies in other programs and their nightly renewal. None: they could not be read.
+    copies: Document | None = None
+    copies_problem: str = ""
 
 
 class _NeverStarted(ValueError):
@@ -108,6 +115,11 @@ class PlaylistClient:
         # Without an answer the page offers no files and no copies.
         with suppress(Exception):
             targets = cast("list[Document]", self._service.invoke(TARGETS, {})["targets"])
+        copies, copies_problem = None, ""
+        try:
+            copies = self.copies()
+        except Exception as error:
+            copies_problem = str(error)
         return PlaylistsRead(
             cast("list[Document]", listed["playlists"]),
             cast("list[Document]", listed["problems"]),
@@ -115,7 +127,18 @@ class PlaylistClient:
             changes,
             problem,
             targets,
+            copies,
+            copies_problem,
         )
+
+    def copies(self) -> Document:
+        return self._service.invoke(COPIES, {})
+
+    def renew_every_night(self, copy_id: str, on: bool) -> Document:
+        """Save the choice for one copy. The answer is the new list."""
+
+        self._service.invoke(SET_COPY, {"copy_id": copy_id, "every_night": on})
+        return self.copies()
 
     def changes(self) -> list[Document]:
         answer = self._service.invoke(CHANGES, {"limit": _NEWEST})
@@ -198,7 +221,7 @@ class PlaylistClient:
                 self._found_again(
                     str(row["confirmation_id"])[:32],
                     error,
-                    {key: row.get(key) for key in ("playlist", "program", "name", "copy_name")},
+                    {key: row.get(key) for key in _NAMED},
                 )
                 for row in previews
             ]
@@ -214,7 +237,7 @@ class PlaylistClient:
         try:
             return self._run(operation, values)
         except Exception as error:
-            named = {key: change.get(key) for key in ("playlist", "program", "name", "copy_name")}
+            named = {key: change.get(key) for key in _NAMED}
             return self._found_again(change_id, error, named, before=str(change["state"]))
 
     # A file or a copy for another program ---------------------------------------------------------

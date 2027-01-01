@@ -1619,6 +1619,16 @@ retention](database.md).
 <details>
 <summary><strong>Recovery capacity and usage measurement</strong></summary>
 
+- After a refused copy, `application/write_space.py` checks the error chain for a full drive,
+  reads free space again and reports a drive letter or the folder's role. The minimum comes from
+  the source, previewed payload or SQLite page count. An encoder's output size can be unknown.
+  Only use this refusal before publication or after the journal confirms an aborted write.
+  Sizes use the scale of `domain/byte_sizes.py`, as the window's do.
+- A full drive can leave an empty file at a new copy's name. `plex_nfo_transactions._exclusive_copy`
+  removes it only on a drive where a file number proves which file it is: local NTFS and the Linux
+  drives in `file_identity.LINUX_FILE_SYSTEMS`. On FAT, a share, an overlay or a Windows folder in a
+  container the file stays, and `UnfinishedCopy` names it in the message. A file that already holds
+  something stays and is named on every drive.
 - `application/recovery_capacity.py`: `measure_recovery_usage` (one cancellable walk of the
   recovery folder plus the disk), `evaluate_recovery_capacity` (no I/O), `recovery_disk_space`,
   `recovery_root_key`.

@@ -155,6 +155,10 @@ def _places(recording: str) -> list[tuple[Album, int]]:
     return sorted(found, key=lambda place: place[0].date)
 
 
+def _of(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
 def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.casefold())) - {"the", "a", "and", "of", "on"}
 
@@ -347,11 +351,11 @@ class MadeUpInternet:
         time.sleep(self._pace)
         query = {key: values[0] for key, values in parse_qs(address.query).items()}
         document: dict[str, Any] | None = None
-        if host.endswith("musicbrainz.org") and "/ws/2/" in address.path:
+        if _of(host, "musicbrainz.org") and "/ws/2/" in address.path:
             document = musicbrainz(unquote(address.path.split("/ws/2/", 1)[1]), query)
-        elif host.endswith("acoustid.org") and address.path.endswith("/lookup"):
+        elif _of(host, "acoustid.org") and address.path.endswith("/lookup"):
             document = self.acoustid(body or b"")
-        elif host.endswith("coverartarchive.org"):
+        elif _of(host, "coverartarchive.org"):
             return _cover(unquote(address.path))
         elif host in _EMPTY:
             document = _EMPTY[host]

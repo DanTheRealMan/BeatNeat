@@ -32,6 +32,7 @@ from beatneat.ui.media_servers_page import KODI_COVERS, OUTSIDE, KodiTask, Serve
 from beatneat.ui.path_words import path_end
 from beatneat.ui.server_job_watch import JobEnd
 from beatneat.ui.service_task import Progress
+from beatneat.ui.storage_sizes import storage_size
 from beatneat.ui.tool_common import mapping, plural
 from beatneat.ui.tool_left_open import UNREADABLE
 from beatneat.ui.tool_model import (
@@ -113,9 +114,9 @@ class _Cover:
         before = (
             words.TOOL_KODI_NO_PICTURE()
             if self.existing_size is None
-            else words.TOOL_KODI_BYTES(size=self.existing_size)
+            else storage_size(self.existing_size)
         )
-        after = words.TOOL_KODI_BYTES(size=self.size)
+        after = storage_size(self.size)
         if self.ignored_names:
             # Other pictures in the folder stay. Under "Now" they would be struck through.
             after += " · " + words.TOOL_KODI_KEEP(names=", ".join(self.ignored_names))
@@ -360,9 +361,11 @@ class KodiAlbumCoverTool(KodiTask):
             if cover.existing_size is not None:
                 current = _picture(
                     result.get("current_picture"),
-                    words.TOOL_KODI_CURRENT(size=cover.existing_size),
+                    words.TOOL_KODI_CURRENT(size=storage_size(cover.existing_size)),
                 )
-                new = _picture(result.get("new_picture"), words.TOOL_KODI_NEW(size=cover.size))
+                new = _picture(
+                    result.get("new_picture"), words.TOOL_KODI_NEW(size=storage_size(cover.size))
+                )
                 if current is None or new is None:
                     return PreviewOutcome(None, 0, words.TOOL_KODI_BOTH())
                 pictures = (current, new)

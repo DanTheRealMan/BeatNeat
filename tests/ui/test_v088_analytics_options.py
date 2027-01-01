@@ -75,10 +75,12 @@ def test_a_menu_opened_first_reads_the_choices_itself(qtbot: Any, factory: Any) 
         lambda tab, filters: compute_tab(factory, tab, filters), options, background=lambda: False
     )
     qtbot.addWidget(workspace)
-    # Without background reads nothing is prefetched; the menu reads once and keeps them.
+    # Even before a tab is shown the menus use a single worker.
     workspace._fill_choices()
     workspace._fill_years()
+    qtbot.waitUntil(lambda: not workspace.reading)
     assert reads == ["options"]
+    workspace.shutdown()
 
 
 def test_a_failed_choices_read_shows_no_error(qtbot: Any, factory: Any) -> None:

@@ -429,7 +429,8 @@ def test_the_journals_keep_the_name_of_the_run(
         songs, confirmation_id=plan["confirmation_id"], operation_run_id=name
     )
     receipts = set(done["undo"]["arguments"]["operation_ids"])
-    assert set(engine.journaled_repairs(service, songs, run_id=name)) == receipts
+    journaled = engine.journaled_repairs(service, songs, run_id=name)
+    assert set(journaled) == receipts, (journaled, done)
     assert engine.journaled_repairs(service, songs, run_id="cd" * 16) == {}
     assert set(engine.journaled_repairs(service, songs)) == receipts
 

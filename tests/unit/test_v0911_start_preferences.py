@@ -34,15 +34,17 @@ def test_unknown_saved_choice_survives_edits_without_entering_live_settings(tmp_
         assert current.notification_sounds == "never"
         assert "future_option" not in current.model_dump()
         assert session.get(AppSettingModel, USER_SETTINGS_KEY).value == raw
-        assert committed_screen_choices(session).unknown_preferences
+        assert committed_screen_choices(session).unread
         repo.save_changes(current, current.model_copy(update={"theme": "midnight"}))
     with factory() as session:
         saved = json.loads(session.get(AppSettingModel, USER_SETTINGS_KEY).value)
         assert saved["future_option"] == future
         assert saved["theme"] == "midnight"
         repo = UserSettingsRepository(session)
-        with pytest.raises(ValidationError):
-            repo.parse('{"future_option": true, "online_lookup_enabled": "yes"}')
+        # 0.9.12: a value this version can't read uses the default (test_v0912_safe_start.py).
+        assert not repo.parse(
+            '{"future_option": true, "online_lookup_enabled": "yes"}'
+        ).online_lookup_enabled
     with pytest.raises(ValidationError):
         UserSettings.model_validate_json(raw)
 

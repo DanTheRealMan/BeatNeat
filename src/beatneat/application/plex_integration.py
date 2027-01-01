@@ -752,12 +752,13 @@ class PlexArtistPosterItem:
 @dataclass(frozen=True, slots=True)
 class PlexPlaylist:
     """One audio playlist (0.7.45). Smart playlists are rules, not entries, and are never
-    edited."""
+    edited. ``guid`` (0.9.12): Plex's lasting name for it, which no other server uses."""
 
     rating_key: str
     title: str
     smart: bool
     leaf_count: int | None = None
+    guid: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3269,6 +3270,7 @@ class PlexClient:
                     title=_text(item.get("title")) or "",
                     smart=smart is True or _text(smart) in {"1", "true"},
                     leaf_count=_optional_integer(item.get("leafCount")),
+                    guid=_text(item.get("guid")),
                 )
             )
         return tuple(playlists)

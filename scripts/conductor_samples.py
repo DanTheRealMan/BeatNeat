@@ -6,6 +6,7 @@ Run uv run --frozen python scripts/conductor_samples.py NEW_FOLDER with ffmpeg o
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import io
 import shutil
@@ -17,7 +18,9 @@ from pathlib import Path
 import mutagen
 from mutagen.id3 import ID3, TALB, TCOM, TIT2, TPE1, TPE2, TRCK, TXXX
 
+from beatneat.audio.classical_credits import apply_credit, require_credit_written
 from beatneat.audio.conductor import apply_conductor, require_conductor_written
+from beatneat.domain.classical_credits import split_soloist
 
 
 @dataclass(frozen=True)
@@ -25,15 +28,26 @@ class _Track:
     title: str
     conductor: str
     frequency: int
+    orchestra: str
+    soloists: tuple[str, ...]
     work: str | None = None
 
 
 _ARTIST = "Willow House Ensemble"
 _COMPOSER = "Nora Field"
+_VIOLIN = "Ana Vale (violin)"
+_PIANO = "Bo Ström (piano)"
 _TRACKS = (
-    _Track("River Suite (Take 1)", "Mira Dahl", 330, "River Suite"),
-    _Track("River Suite (Take 2)", "Éva Sol", 440, "River Suite"),
-    _Track("Summer Rain", "Mira Dahl", 550),
+    _Track(
+        "River Suite (Take 1)",
+        "Mira Dahl",
+        330,
+        "Forest Orchestra",
+        (_VIOLIN, _PIANO),
+        "River Suite",
+    ),
+    _Track("River Suite (Take 2)", "Éva Sol", 440, "Lake Orchestra", (_VIOLIN,), "River Suite"),
+    _Track("Summer Rain", "Mira Dahl", 550, "Lake Orchestra", (_PIANO,)),
 )
 _CODECS = {
     "mp3": "libmp3lame",
@@ -126,25 +140,34 @@ def _control(tone: bytes, kind: str, number: int, track: _Track) -> bytes:
     return stream.getvalue()
 
 
-def _with_conductor(control: bytes, kind: str, name: str) -> bytes:
-    """Change only an in-memory copy, then verify the serialized native field."""
+def _with_credits(control: bytes, kind: str, track: _Track, classical: bool) -> bytes:
+    """Change only an in-memory copy, then verify each serialized native field."""
 
     stream = io.BytesIO(control)
-    if kind.startswith("mp3"):
+    native = "id3" if kind.startswith("mp3") else "mp4" if kind == "m4a" else "vorbis"
+    extra = {}
+    if classical:
+        extra["orchestra"] = (track.orchestra,)
+        if kind != "mp3-23":
+            extra["soloists"] = track.soloists
+    if native == "id3":
         tags = ID3(stream, translate=False)
-        apply_conductor(tags, name, kind="id3")
-        stream.seek(0)
-        tags.save(stream, v2_version=int(kind[-1]))
-        stream.seek(0)
-        require_conductor_written(ID3(stream, translate=False), name, kind="id3")
     else:
-        native = "mp4" if kind == "m4a" else "vorbis"
         audio = mutagen.File(stream)
-        apply_conductor(audio.tags, name, kind=native)
-        stream.seek(0)
+        tags = audio.tags
+    apply_conductor(tags, track.conductor, kind=native)
+    for role, values in extra.items():
+        apply_credit(tags, role, values, kind=native)
+    stream.seek(0)
+    if native == "id3":
+        tags.save(stream, v2_version=int(kind[-1]))
+    else:
         audio.save(stream)
-        stream.seek(0)
-        require_conductor_written(mutagen.File(stream).tags, name, kind=native)
+    stream.seek(0)
+    saved = ID3(stream, translate=False) if native == "id3" else mutagen.File(stream).tags
+    require_conductor_written(saved, track.conductor, kind=native)
+    for role, values in extra.items():
+        require_credit_written(saved, role, values, kind=native)
     return stream.getvalue()
 
 
@@ -153,7 +176,49 @@ def _create(path: Path, content: bytes) -> None:
         output.write(content)
 
 
-def generate(root: Path) -> None:
+def _worksheet(kinds: list[str]) -> bytes:
+    """List the names encoded in each library, not guesses about player behavior."""
+
+    credits: dict[tuple[str, str], list[str]] = {}
+    for index, track in enumerate(_TRACKS, 1):
+        people = [("conductor", track.conductor), ("orchestra", track.orchestra)]
+        for soloist in track.soloists:
+            pair = split_soloist(soloist)
+            if pair is None:
+                raise ValueError("The sample needs a soloist with an instrument.")
+            people.append(("soloist", pair[0]))
+        for person in people:
+            credits.setdefault(person, []).append(f"{index:02}")
+
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream)
+    writer.writerow(
+        (
+            "player",
+            "version",
+            "library",
+            "format",
+            "role",
+            "search",
+            "expected",
+            "displayed",
+            "found",
+            "notes",
+        )
+    )
+    for player in ("Plex", "Jellyfin", "Emby", "Navidrome", "Kodi"):
+        for variant in ("without", "with"):
+            for kind in kinds:
+                for (role, name), tracks in credits.items():
+                    expected = "none"
+                    if variant == "with":
+                        unsupported = kind == "mp3-23" and role == "soloist"
+                        expected = "not encoded" if unsupported else " ".join(tracks)
+                    writer.writerow((player, "", variant, kind, role, name, expected, "", "", ""))
+    return stream.getvalue().encode("utf-8")
+
+
+def generate(root: Path, *, classical: bool = False) -> None:
     """Write only new synthetic files. Never read media from the destination."""
 
     ffmpeg = shutil.which("ffmpeg")
@@ -163,9 +228,11 @@ def generate(root: Path) -> None:
     for variant in ("with", "without"):
         (root / variant).mkdir()
     checksums: dict[str, str] = {}
+    formats = []
     with tempfile.TemporaryDirectory(prefix="beatneat-tones-") as temp:
         for suffix, codec in _CODECS.items():
             kinds = ("mp3-23", "mp3-24") if suffix == "mp3" else (suffix,)
+            formats.extend(kinds)
             for kind in kinds:
                 for variant in ("with", "without"):
                     (root / variant / kind).mkdir()
@@ -174,17 +241,35 @@ def generate(root: Path) -> None:
                 tone = _tone(ffmpeg, Path(temp) / filename, codec, track.frequency)
                 for kind in kinds:
                     control = _control(tone, kind, number, track)
-                    sample = _with_conductor(control, kind, track.conductor)
+                    sample = _with_credits(control, kind, track, classical)
                     for variant, data in (("without", control), ("with", sample)):
                         relative = Path(variant) / kind / filename
                         _create(root / relative, data)
                         checksums[relative.as_posix()] = hashlib.sha256(data).hexdigest()
     manifest = "".join(f"{digest}  {key}\n" for key, digest in sorted(checksums.items()))
     _create(root / "SHA256SUMS.txt", manifest.encode("utf-8"))
-    _create(root / "README.txt", _README.encode("utf-8"))
+    note = _README
+    if classical:
+        _create(root / "trials.csv", _worksheet(formats))
+        note = """Import 'without' and 'with' into separate empty, offline test libraries.
+Use the same settings with online lookups and tag writing off. Do not import the parent.
+Each library has 18 synthetic five-second tones in six formats, three tracks per album.
+Only 'with' includes conductor, orchestra and soloists. ID3v2.3 omits soloists by design.
+The expected column of trials.csv lists track numbers from the tags, not player results.
+Record player and client version, displayed credits and actual search hits separately.
+Note missing filters, merged songs and missing files. Blank results mean not yet tested.
+SHA256SUMS.txt lists the original file hashes. See docs/developer-reference/tests-and-ci.md.
+"""
+    _create(root / "README.txt", note.encode("utf-8"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="New folder for two temporary test libraries")
-    generate(parser.parse_args().directory)
+    parser.add_argument(
+        "--classical",
+        action="store_true",
+        help="Include orchestras, soloists and a blank player worksheet",
+    )
+    args = parser.parse_args()
+    generate(args.directory, classical=args.classical)

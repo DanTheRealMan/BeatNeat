@@ -131,6 +131,7 @@ def _connect(database: str) -> Any:
     sqlite_library.activate(sqlite_library.folder_of_database(database))
     connection = sqlite_library.dbapi().connect(
         sqlite_file_uri(database, mode="ro"),
+        factory=sqlite_library.connection_factory(sqlite_library.dbapi()),
         uri=True,
         timeout=_BUSY_TIMEOUT_SECONDS,
         check_same_thread=False,
@@ -212,6 +213,7 @@ def worker_session_factory(database: str) -> Any:
             from sqlalchemy.pool import NullPool
 
             from beatneat.db import sqlite_library
+            from beatneat.db.engine import LibrarySession
 
             sqlite_library.activate(sqlite_library.folder_of_database(database))
             engine = create_engine(
@@ -220,7 +222,7 @@ def worker_session_factory(database: str) -> Any:
                 poolclass=NullPool,
                 module=sqlite_library.dbapi(),
             )
-            factory = sessionmaker(bind=engine, expire_on_commit=False)
+            factory = sessionmaker(bind=engine, class_=LibrarySession, expire_on_commit=False)
             _WORKER_FACTORIES[database] = (identity, factory)
         return factory
 
